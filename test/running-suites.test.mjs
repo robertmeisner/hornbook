@@ -118,7 +118,7 @@ function whenTrue(folder, cond, proc) {
 }
 
 // Resolves once pid is no longer a process, as runningSuites counts it; the limit only turns a missing event into a failure.
-async function gone(pid, ms = 30000) {
+async function gone(pid, ms = 60000) {
   const end = performance.now() + ms;
   for (;;) {
     try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return; }

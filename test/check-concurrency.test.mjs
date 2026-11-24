@@ -9,7 +9,7 @@ import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
-const SHARED = '.archon/workflows/harness/.shared';
+const SHARED = '.archon/workflows/hornbook/.shared';
 const RECORD = '# hb-test-concurrency ';
 const tmp = (p) => fs.mkdtempSync(path.join(TEST_TMP, p));
 const line = (obj) => `${RECORD}${JSON.stringify(obj)}`;
@@ -111,5 +111,5 @@ test('checks: an empty checks list still asks for the list', () => {
   r.setConfig({});
   const res = r.gate({}, 'implement');
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /GATE FAILED: set checks in harness.json/);
+  assert.match(res.stderr, /GATE FAILED: set checks in hornbook.json/);
 });

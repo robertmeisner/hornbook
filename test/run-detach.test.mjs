@@ -2,17 +2,28 @@
 // supervisor enforces the spend limit, and a launch that is not confirmed fails with one reason and no retry.
 import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { standInSource } from './archon-stand-in.mjs';
-import { branchName, supervisionOf } from '../src/archon.mjs';
-import { launchDetached } from '../src/detach.mjs';
+import { armStallDump } from './stall-dump.mjs';
+import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
+import { branchName, leftoverCommand, supervisionOf, unconfirmedCleanup } from '../src/archon.mjs';
+import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { endRecordedPid, startTimeOf } from './started-pid.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 
+// DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
+armStallDump(import.meta.url, { folders: [TEST_TMP] });
+
+const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-detach-'));
 const home = path.join(root, 'home');
@@ -21,20 +32,34 @@ const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
 const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
-const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', pid: process.pid }) + '\\n'); setTimeout(() => process.exit(), 120000);`;
+const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
+// A started grandchild records its own pid and start time in the file it is given, and says hello with the same record.
+const HELLO_GRANDCHILD = `import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => { const record = { pid: process.pid, startTime: startTimeOf(process.pid) }; require('fs').writeFileSync(process.argv[1], JSON.stringify(record)); require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', ...record }) + '\\n'); }); setTimeout(() => process.exit(), 120000);`;
 // Short timings: the supervisor writes every 100 ms and the confirmation polls every 50 ms.
-const FAST = { confirmMs: 20000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 5000 };
+const FAST = { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 30000 };
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
-fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
+const relDir = path.join(p, '.harness/releases/test');
+fs.mkdirSync(relDir, { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+const gates = { 'hornbook-selftest': ['x'] };
+const facts = writeWorkflows(relDir, gates);
+installWorkflows(p, relDir);
+const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+const lockFingerprint = writeLock(relDir, tools);
+const content = releaseContent(relDir);
+const builder = builderIdentity();
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), preexisting: {}, reused: {} }));
+fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, tools }));
+spawnSync('git', ['add', '-f', '.harness/active.json', '.harness/ledger.json'], { cwd: p, windowsHide: true });
+spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
+const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
+importHost(ROOT, builder, { HB_HOME: home });
 const shim = path.join(root, 'shim.cjs');
-fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD }));
+fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER }));
 const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, process.env[k]]));
 Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
 after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
@@ -45,6 +70,9 @@ const calls = (sub) => {
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return sub ? all.filter((a) => a[0] === sub) : all;
 };
+// The supervisor's spend poll is a --verbose get; a launcher's confirmation read never is, so a launch that stops at
+// its deadline still reads no status without racing that poll.
+const launcherGets = () => calls('get').filter((a) => !a.includes('--verbose'));
 // EPERM means a process exists that this one may not signal; only ESRCH means it is gone.
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -52,18 +80,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Polls a condition the code reaches on its own; the limit only turns a missing event into a failure. It is generous
 // because the stand-in Archon starts in about a second on Windows and several suite files share the machine.
 async function until(check, what, ms = 60000) {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   for (;;) {
     const v = check();
     if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (performance.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(50);
   }
 }
 
 // The stand-in run says hello on PIPE and stays alive until its connection is closed or it is killed.
 const peers = [];
+const sockets = new Set();
 const server = net.createServer((sock) => {
+  sockets.add(sock);
+  sock.on('close', () => sockets.delete(sock));
   let buf = '';
   sock.on('error', () => {});
   sock.on('data', (d) => {
@@ -73,28 +104,43 @@ const server = net.createServer((sock) => {
   });
 });
 await new Promise((r) => server.listen(PIPE, r));
-after(() => server.close());
+after(() => { server.close(); for (const sock of sockets) sock.destroy(); });
 const peer = (role) => until(() => peers.find((x) => x.role === role && !x.taken), `the stand-in ${role}`).then((x) => { x.taken = true; return x; });
 
-// Everything a test starts is ended at its end, so no process or folder is left behind.
-const started = [];
+// Everything a test starts is ended at its end, so no process or folder is left behind. Each record a started process
+// wrote about itself in STATE is ended separately, even after an assertion failed; the supervisor records itself too.
 const cleanup = async () => {
-  // The pids the stand-in wrote to STATE are ended too, so a case that fails before it finds them still leaves nothing.
-  for (const name of fs.existsSync(STATE) ? fs.readdirSync(STATE) : []) if (name.endsWith('.pid')) started.push(Number(fs.readFileSync(path.join(STATE, name), 'utf8')));
-  for (const pid of started.splice(0)) await endTree(pid);
-  for (const x of peers) x.sock.destroy();
+  const files = fs.existsSync(STATE) ? fs.readdirSync(STATE).filter((f) => f.endsWith('.pid')).map((f) => path.join(STATE, f)) : [];
+  for (const file of files) {
+    try {
+      const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+      await endRecordedPid(record.pid, record.startTime, { graceMs: 0 });
+    } catch { /* not a record, or it ended before its record was read */ }
+  }
+  for (const sock of sockets) sock.destroy();
   peers.length = 0;
   await sleep(100);
-  fs.rmSync(STATE, { recursive: true, force: true });
-  fs.mkdirSync(STATE, { recursive: true });
-  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: [] }));
+  resetStandInDirectory(fs, STATE);
+  publishStandInState(fs, STATE, { runs: [] });
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
   const dir = path.join(p, '.harness');
   if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) if (f.startsWith('last-run-')) fs.rmSync(path.join(dir, f), { force: true });
 };
 beforeEach(cleanup);
 
-const launch = (workflow = 'harness-selftest', opts = {}) => launchDetached(p, workflow, 'x', { noWorktree: true, actor: 'claude:test', timing: FAST, ...opts });
+const launch = (workflow = 'hornbook-selftest', opts = {}) => launchDetached(p, workflow, 'x', { noWorktree: true, actor: 'claude:test', timing: FAST, ...opts });
+
+// The stand-in's socket ending lets Archon's process exit normally, after it has published its terminal status.
+async function finishDetached(result, detail) {
+  const run = await peer('run');
+  const owner = await recordOf(`supervisor-${result.supervisorPid}.pid`);
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  Object.assign(state.runs.find((r) => r.id === UUID), detail);
+  publishStandInState(fs, STATE, state);
+  run.sock.end();
+  await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to finish');
+  return fs.readFileSync(result.started.log, 'utf8');
+}
 
 describe('hb run --detach starts a run that outlives its command', () => {
   // Processes this file starts are ended before the folder is removed; Windows will not remove a folder in use.
@@ -105,20 +151,18 @@ describe('hb run --detach starts a run that outlives its command', () => {
     const { run, launch: id, log, wait } = r.started;
     const { supervisorPid } = r;
     assert.equal(typeof supervisorPid, 'number', 'the launch names its supervisor');
-    started.push(supervisorPid);
     assert.equal(run, UUID);
     assert.equal(wait, `hb run --wait ${UUID} --as claude:test`);
     assert.ok(fs.existsSync(log) && path.basename(log).startsWith('last-run-'), log);
     const line = runsLines().find((l) => l.launch === id);
     assert.equal(line.run, UUID);
-    assert.equal(line.workflow, 'harness-selftest');
+    assert.equal(line.workflow, 'hornbook-selftest');
     assert.equal(line.host, os.hostname());
     const { pid } = await peer('run');
-    started.push(pid);
     assert.ok(alive(pid), 'the run is still going after the launch returned');
     assert.ok(alive(supervisorPid), `the supervisor is still going; log:
 ${fs.readFileSync(log, 'utf8')}`);
-    assert.equal(calls('run')[0][1], 'harness-selftest');
+    assert.equal(calls('run')[0][1], 'hornbook-selftest');
     assert.deepEqual(calls('run')[0].slice(-2), ['--no-worktree', 'x']);
     assert.match(fs.readFileSync(log, 'utf8'), /heartbeat [0-9a-f]{24} /);
     // The wait sees a real launch as supervised, which needs the launch line to name the log the supervisor writes to.
@@ -126,8 +170,27 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.equal(supervisionOf(p, UUID).state, 'supervised');
   });
 
+  test('polling survives a forward wall clock jump after it starts', async () => {
+    const now = Date.now;
+    let ready = false;
+    const pending = until(() => ready, 'condition', 1000);
+    Date.now = () => now() + 120000;
+    setTimeout(() => { ready = true; }, 100);
+    try { await pending; } finally { Date.now = now; }
+  });
+
+  test('a forward wall clock jump does not end confirmation early', async () => {
+    const now = Date.now;
+    const pending = launch();
+    Date.now = () => now() + 120000;
+    let r;
+    try { r = await pending; } finally { Date.now = now; }
+    assert.ok(r.started, JSON.stringify(r));
+    assert.equal(r.started.run, UUID);
+  });
+
   test('a launch Archon exits without naming a run fails with the reason, the log and no retry', async () => {
-    flag('print.none', 'run.completes');
+    flag('print.none', 'run.unlisted', 'run.completes');
     const r = await launch();
     assert.match(r.error, /^Archon exited before naming a run; the run may have started; log: .*last-run-/);
     assert.equal(calls('run').length, 1, 'nothing is retried');
@@ -135,13 +198,11 @@ ${fs.readFileSync(log, 'utf8')}`);
   });
 
   test('a launch that is not confirmed within the deadline fails with one reason and cancels nothing', async () => {
-    flag('print.none');
-    const r = await launch('harness-selftest', { timing: { ...FAST, confirmMs: 1500 } });
-    assert.match(r.error, /^no confirmation within 60 seconds; the run may have started; log: /);
-    started.push(r.supervisorPid);
+    flag('print.none', 'run.unlisted');
+    const r = await launch('hornbook-selftest', { timing: { ...FAST, confirmMs: 1500 } });
+    assert.match(r.error, /^no confirmation within 5 minutes; the run may have started; log: /);
     // The stand-in is started by the supervisor after the deadline in this test, so its run is awaited first.
     const { pid } = await peer('run');
-    started.push(pid);
     assert.equal(calls('run').length, 1);
     assert.equal(calls('cancel').length, 0);
     assert.ok(alive(pid), 'the run that was not confirmed is left alone');
@@ -150,53 +211,311 @@ ${fs.readFileSync(log, 'utf8')}`);
   test('a run that names another workflow is reported as a different workflow, not confirmed', async () => {
     flag('name.other');
     const r = await launch();
-    started.push(r.supervisorPid);
-    assert.match(r.error, /^the run named is a different workflow \(harness-other, not harness-selftest\)/);
+    assert.match(r.error, /^the run named is a different workflow \(harness-other, not hornbook-selftest\)/);
     const { pid } = await peer('run');
-    started.push(pid);
+  });
+
+  test('a terminal failure appends a precise structured evidence pointer without provider content or a verdict', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const transcript = path.join(STATE, 'archon with spaces', 'logs', `${UUID}.jsonl`);
+    const evidence = path.join(STATE, 'archon with spaces', 'artifacts', 'runs', UUID, 'failure-source.json');
+    const secret = 'sk-provider-secret-must-stay-out';
+    const raw = 'PRIVATE PROVIDER TRANSCRIPT';
+    fs.mkdirSync(path.dirname(transcript), { recursive: true });
+    fs.mkdirSync(path.dirname(evidence), { recursive: true });
+    fs.writeFileSync(transcript, `${secret}\n${raw}`);
+    fs.writeFileSync(evidence, JSON.stringify({ step: 'required-check', file: 'checks.json', cause: `${secret} ${raw}` }));
+    fs.writeFileSync(path.join(path.dirname(evidence), 'checks.json'), JSON.stringify([{ name: secret, log: raw, exitCode: 1 }]));
+    const before = runsLines();
+    const log = await finishDetached(r, { status: 'failed', transcript_path: transcript, error: secret, nodes: [{ nodeId: 'required-check', state: 'failed', outputPreview: raw }] });
+    assert.ok(log.includes(`hb: run ${UUID} failed; structured failure evidence: ${JSON.stringify(evidence)}`), log);
+    assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
+    assert.ok(!log.includes(secret) && !log.includes(raw), 'the new diagnostic never copies evidence contents or provider fields');
+    assert.deepEqual(runsLines(), before, 'the supervisor still records no verdict or receipts');
+    assert.equal(calls('cancel').length, 0);
+  });
+
+  for (const located of [false, true]) test(`a terminal failure says evidence is unavailable when ${located ? 'the retained files are missing' : 'its artifact location is missing'}`, async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const log = await finishDetached(r, { status: 'failed', ...(located && { transcript_path: path.join(STATE, 'absent', 'logs', `${UUID}.jsonl`) }) });
+    assert.ok(log.includes(`hb: run ${UUID} failed; structured failure evidence unavailable`), log);
+    assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
+    assert.ok(!log.includes('structured failure evidence:'), 'no nonexistent evidence is offered');
+    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
+  });
+
+  test('a terminal status read that hangs ends with a truthful unavailable diagnostic', async () => {
+    const r = await launch('hornbook-selftest', { timing: { ...FAST, readMs: 1000 } });
+    assert.ok(r.started, JSON.stringify(r));
+    flag('get.hang');
+    const log = await finishDetached(r, { status: 'failed', error: 'sk-private-provider-error' });
+    assert.ok(log.includes(`hb: final status and failure evidence unavailable for run ${UUID}`), log);
+    assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
+    assert.ok(!log.includes(`run ${UUID} failed`) && !log.includes('sk-private-provider-error'), 'an unavailable status is not a failure verdict or a provider error');
+    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
+  });
+
+  test('a terminal success adds no failure diagnostic and still records no verdict', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const log = await finishDetached(r, { status: 'completed' });
+    assert.ok(!log.includes('failure evidence') && !log.includes(`run ${UUID} failed`), log);
+    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
   });
 
   test('the supervisor stops a detached run at its spend limit after the launch has returned, with the reason in runs.jsonl', async () => {
     flag('spend.over');
     const r = await launch();
-    started.push(r.supervisorPid);
     const stop = await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
     assert.equal(stop.run, UUID);
     assert.match(stop.stopped, /^run limit \$40\.00 of \$30\.00 reached/);
     await until(() => calls('cancel').length > 0, 'Archon cancel');
     // Windows keeps a process's id readable while a handle to it is open, so the supervisor's end is seen in its log:
     // after the cancel line it writes no more heartbeats.
-    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('cancelled after its spend stop'), 'the cancel line');
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('process cleanup unconfirmed'), 'the cancel line');
     const size = fs.statSync(r.started.log).size;
     await sleep(400);
     assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
+    assert.ok(!fs.readFileSync(r.started.log, 'utf8').includes('failure evidence'), 'a spend stop keeps its own reason');
   });
 });
 
-// The pid a stand-in process wrote to its file in STATE: a bounded wait, so a missing pid fails the case.
-const pidOf = async (name) => Number(await until(() => { const file = path.join(STATE, name); return fs.existsSync(file) && fs.readFileSync(file, 'utf8'); }, `the pid in ${name}`, 10000));
+test('a default CLI launch survives its session and a later check records completion', async (t) => {
+  t.after(cleanup);
+  flag('complete.on.signal');
+  // The wrapper is the session leader and remains alive after hb returns, like a shell running a long-lived job.
+  const wrapper = `const { spawn } = require('node:child_process');
+const child = spawn(process.execPath, process.argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+let stdout = '', stderr = '';
+child.stdout.on('data', d => stdout += d);
+child.stderr.on('data', d => stderr += d);
+child.on('error', e => { process.stdout.write(JSON.stringify({ error: e.message }) + '\\n'); });
+child.on('close', code => { process.stdout.write(JSON.stringify({ code, stdout, stderr }) + '\\n'); });
+process.stdin.resume();`;
+  const child = spawn(process.execPath, ['-e', wrapper, path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', 'hornbook-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, detached: true, windowsHide: true });
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) await endTree(child, { graceMs: 0 }); });
+  let stdout = '', wrapperError = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { wrapperError += d; });
+  await until(() => stdout.includes('\n') || child.exitCode !== null || child.signalCode !== null, 'the session launcher to return');
+  assert.ok(stdout.includes('\n'), wrapperError);
+  const launched = JSON.parse(stdout);
+  assert.equal(launched.code, 0, launched.stderr ?? launched.error);
+  const result = JSON.parse(launched.stdout);
+  assert.equal(result.run, UUID);
+  assert.match(result.wait, new RegExp(`hb run --wait ${UUID}`));
+  const ended = new Promise((resolve) => child.on('close', resolve));
+  await endTree(child, { graceMs: 0 });
+  await ended;
+  assert.notEqual(child.signalCode ?? child.exitCode, null, 'the launching session ended');
+  const run = await peer('run');
+  assert.ok(alive(run.pid));
+  const supervisor = Number(fs.readFileSync(result.log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]);
+  assert.ok(supervisor && alive(supervisor), 'the supervisor survives the session');
+  const stateFile = path.join(STATE, 'state.json');
+  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  state.runs[0].transcript_path = path.join(root, 'arch', 'logs', `${UUID}.jsonl`);
+  state.runs[0].working_path = p;
+  state.runs[0].checkout_baseline = { commit: baseline };
+  publishStandInState(fs, STATE, state);
+  const artifacts = path.join(root, 'arch', 'artifacts', 'runs', UUID);
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+  run.sock.write('complete');
+  // the stand-in Archon rewrites the state file while the test polls it, so a partial read means not yet
+  await until(() => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')).runs[0].status === 'completed'; } catch { return false; } }, 'the run to complete');
+  const check = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--check', UUID, '--as', 'test:me', '--project', p], { encoding: 'utf8', env: process.env, windowsHide: true });
+  assert.equal(check.status, 1, check.stderr);
+  const summary = JSON.parse(check.stdout);
+  assert.equal(summary.run, UUID);
+  assert.equal(summary.status, 'completed');
+  assert.notEqual(summary.verdict, 'running');
+  assert.ok(fs.existsSync(path.join(artifacts, 'run-record.json')));
+});
+
+// The record a stand-in process wrote about itself in STATE: a bounded wait, so a missing record fails the case.
+const recordOf = async (name) => until(() => { try { return JSON.parse(fs.readFileSync(path.join(STATE, name), 'utf8')); } catch { return null; } }, `the record in ${name}`, 60000);
+
+function ownedGate(t) {
+  const repo = path.join(STATE, 'gate-repo'), out = path.join(STATE, 'gate-out');
+  const shared = path.join(repo, '.archon/workflows/hornbook/.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  const identityFile = path.join(STATE, 'check-identity.json');
+  const script = path.join(STATE, 'check.cjs');
+  fs.writeFileSync(script, `const fs = require('fs'); const stat = fs.readFileSync('/proc/' + process.pid + '/stat', 'utf8'); fs.writeFileSync(${JSON.stringify(identityFile)}, JSON.stringify({ pid: process.pid, startTime: stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] })); setTimeout(() => {}, 120000);`);
+  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" "${script}"` }));
+  fs.writeFileSync(path.join(STATE, 'gate.fixture'), JSON.stringify({ gate: path.join(ROOT, 'components/workflows/.shared/gate.mjs'), repo, out }));
+  const identity = () => { try { return JSON.parse(fs.readFileSync(identityFile)); } catch { return null; } };
+  const stillOwned = (id) => { try { const stat = fs.readFileSync(`/proc/${id.pid}/stat`, 'utf8'); const f = stat.slice(stat.lastIndexOf(')') + 2).split(' '); return f[0] !== 'Z' && f[19] === id.startTime; } catch { return false; } };
+  t.after(async () => { const id = identity(); if (id) await endRecordedPid(id.pid, id.startTime, { graceMs: 0 }); });
+  return { identity, stillOwned };
+}
+
+test('owned asynchronous gate check ends after detached spend stop', { skip: process.platform !== 'linux' }, async (t) => {
+  const fixture = ownedGate(t);
+  t.after(cleanup);
+  flag('spend.over');
+  const r = await launch('hornbook-selftest', { timing: { ...FAST, spendMs: 3000 } });
+  assert.ok(r.started, JSON.stringify(r));
+  const id = await until(fixture.identity, 'check identity', 60000);
+  assert.ok(fixture.stillOwned(id));
+  await until(() => runsLines().find((line) => line.stopped), 'spend stop', 60000);
+  await until(() => !fixture.stillOwned(id), 'owned check cleanup', 60000);
+});
 
 test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async (t) => {
   t.after(cleanup);
-  flag('spend.over', 'grandchild.tree', 'grandchild.resists');
+  flag('grandchild.tree', 'grandchild.resists');
   const r = await launch();
-  started.push(r.supervisorPid);
   assert.ok(r.started, JSON.stringify(r));
-  const run = await pidOf('run.pid');
-  const grandchild = await pidOf('grandchild.pid');
+  const run = await recordOf('run.pid');
+  const grandchild = await recordOf('grandchild.pid');
+  // The overspend shows only once both records exist, so a loaded machine cannot stop the run before its grandchild writes its own.
+  flag('spend.after-ready');
   await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
-  await until(() => !alive(run), 'the stand-in Archon to end');
-  await until(() => !alive(grandchild), 'the grandchild to end');
+  await until(() => !alive(run.pid), 'the stand-in Archon to end');
+  await until(() => !alive(grandchild.pid), 'the grandchild to end');
+});
+
+// DH-741: after a stop the supervisor's own read-only check says whether any process still has the run's working folder
+// as its own (Linux /proc); the line is a confirmed result, or names the process ids it found. It ends nothing.
+describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }, () => {
+  const worktree = () => { const dir = fs.mkdtempSync(path.join(root, 'wt-')); fs.writeFileSync(path.join(STATE, 'run.wt'), dir); return dir; };
+
+  test('a spend stop whose worktree holds no process says so, after its descendant in the worktree has ended', async (t) => {
+    t.after(cleanup);
+    const dir = worktree();
+    flag('grandchild.tree');
+    const r = await launch();
+    const grandchild = await recordOf('grandchild.pid');
+    assert.ok(alive(grandchild.pid));
+    assert.ok(!runsLines().some((l) => l.stopped));
+    flag('spend.after-ready');
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    assert.equal(line, `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup confirmed: no process hb can read has ${dir} as its working folder`);
+    assert.ok(!alive(grandchild.pid));
+  });
+
+  test('a spend stop names the process that survives in the worktree, and hb ends nothing', async (t) => {
+    t.after(cleanup);
+    const dir = worktree();
+    const stray = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true });
+    t.after(() => { try { process.kill(stray.pid); } catch { /* ended */ } });
+    flag('spend.over');
+    const r = await launch();
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    assert.ok(line.endsWith(`process cleanup incomplete: 1 process(es) still have ${dir} as their working folder (pid ${stray.pid}); hb ended none of them`), line);
+    assert.ok(alive(stray.pid));
+  });
+
+  test('hb run --cancel, another stop path, reports the same check', async (t) => {
+    t.after(cleanup);
+    const dir = worktree();
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    await peer('run');
+    const result = await cancelDetached(p, UUID);
+    assert.deepEqual([result.status, result.cleanup], ['cancelled', `process cleanup confirmed: no process hb can read has ${dir} as its working folder`]);
+  });
+});
+
+// DH-741 AC3, the fallback: when hb's own check cannot say, the line stays "unconfirmed" and names the one command that
+// looks for leftovers; the test runs exactly the command the line names, as the line prints it.
+describe('the cleanup line when hb cannot check', () => {
+  const stopLine = async (r) => {
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    return fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+  };
+  const namedCommand = (line, dir) => {
+    const prefix = `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup unconfirmed; to look for leftovers run: `;
+    assert.ok(line.startsWith(prefix), line);
+    const argv = leftoverCommand(dir);
+    if (!dir) assert.equal(line.slice(prefix.length), argv.join(' '));
+    return argv;
+  };
+  const runIt = ([cmd, ...args]) => {
+    const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true });
+    assert.equal(r.error, undefined, `the named command ${cmd} must exist`);
+    return r;
+  };
+
+  test('a spend stop of a run whose folder Archon does not name gives the process list command, and it runs', async (t) => {
+    t.after(cleanup);
+    flag('spend.over');
+    const r = await launch();
+    const argv = namedCommand(await stopLine(r), undefined);
+    assert.match(runIt(argv).stdout, process.platform === 'win32' ? /Image Name/i : /PID/);
+  });
+
+  test('a run that works in the project folder is not scanned: its line names the folder command, and it runs', { skip: process.platform === 'win32' }, async (t) => {
+    t.after(cleanup);
+    fs.writeFileSync(path.join(STATE, 'run.wt'), p);
+    flag('spend.over');
+    const r = await launch();
+    const argv = namedCommand(await stopLine(r), p);
+    if (argv[0] === 'lsof') assert.deepEqual(argv.slice(0, 5), ['lsof', '-a', '-d', 'cwd', '+D']);
+    else assert.deepEqual(argv, ['ps', '-eo', 'pid,ppid,etime,args']);
+    assert.ok([0, 1].includes(runIt(argv).status));
+  });
+
+  test('cancellation preserves a shell-safe diagnostic for a working folder', { skip: process.platform === 'win32' }, async (t) => {
+    t.after(cleanup);
+    const dir = path.join(p, "folder '$(touch injected)'");
+    fs.mkdirSync(dir, { recursive: true });
+    // A project-folder run takes the fallback without scanning /proc.
+    fs.writeFileSync(path.join(STATE, 'run.wt'), p);
+    const r = await launch();
+    assert.ok(r.started);
+    const result = await cancelDetached(p, UUID);
+    assert.equal(result.cleanup, unconfirmedCleanup(p));
+    const line = unconfirmedCleanup(dir);
+    const command = line.split('run: ')[1];
+    const resultShell = spawnSync('sh', ['-c', command], { cwd: p, encoding: 'utf8', windowsHide: true });
+    assert.ok([0, 1].includes(resultShell.status), resultShell.stderr);
+    assert.equal(fs.existsSync(path.join(p, 'injected')), false);
+  });
+
+  test('cancellation preserves a long diagnostic with a newline in the folder', { skip: process.platform === 'win32' }, async (t) => {
+    t.after(cleanup);
+    const dir = path.join(p, ...Array(5).fill('x'.repeat(100)), 'line\nbreak');
+    fs.writeFileSync(path.join(STATE, 'run.wt'), dir);
+    const r = await launch();
+    assert.ok(r.started);
+    const result = await cancelDetached(p, UUID);
+    assert.equal(result.cleanup, unconfirmedCleanup(dir));
+  });
+
+  test('missing lsof falls back to an executable process list', { skip: process.platform === 'win32' }, () => {
+    const previous = process.env.PATH;
+    try {
+      process.env.PATH = '';
+      const command = unconfirmedCleanup('/a b/c').split('run: ')[1];
+      assert.equal(command, 'ps -eo pid,ppid,etime,args');
+      const result = spawnSync('sh', ['-c', command], { env: { ...process.env, PATH: previous }, encoding: 'utf8', windowsHide: true });
+      assert.equal(result.status, 0);
+      assert.match(result.stdout, /PID/);
+    } finally { process.env.PATH = previous; }
+  });
+
+  test('the wording per platform, with a folder that has a space quoted', () => {
+    assert.equal(unconfirmedCleanup(undefined, 'win32'), 'process cleanup unconfirmed; to look for leftovers run: tasklist /v');
+    assert.match(unconfirmedCleanup('/a b/c', 'linux'), /to look for leftovers run: (lsof|ps)/);
+    assert.equal(unconfirmedCleanup(undefined, 'linux'), 'process cleanup unconfirmed; to look for leftovers run: ps -eo pid,ppid,etime,args');
+  });
 });
 
 test('a spend read that a descendant keeps open ends at its timeout, so a later read still enforces the limit', async (t) => {
   t.after(cleanup);
   flag('spend.over', 'spend.hang', 'spend.grandchild');
-  const r = await launch();
-  started.push(r.supervisorPid);
+  // The hung read ends at readMs, so this case keeps it short.
+  const r = await launch('hornbook-selftest', { timing: { ...FAST, readMs: 5000 } });
   assert.ok(r.started, JSON.stringify(r));
   // The grandchild comes from the first read, which hangs; once its pid is known, the later reads answer.
-  await pidOf('spend-grandchild.pid');
+  await recordOf('spend-grandchild.pid');
   fs.rmSync(path.join(STATE, 'spend.hang'));
   fs.rmSync(path.join(STATE, 'spend.grandchild'));
   await until(() => runsLines().find((l) => l.stopped), 'the spend stop line after the hung read ends');
@@ -204,8 +523,8 @@ test('a spend read that a descendant keeps open ends at its timeout, so a later 
 
 describe('branch names and supervision', () => {
   test('two launches in one millisecond get their own branch names, still ending in digits', () => {
-    const a = branchName('harness-task', 1700000000000, 4100);
-    const b = branchName('harness-task', 1700000000000, 4200);
+    const a = branchName('hornbook-task', 1700000000000, 4100);
+    const b = branchName('hornbook-task', 1700000000000, 4200);
     assert.notEqual(a, b);
     for (const name of [a, b]) assert.match(name, /^hb\/[a-z][a-z0-9-]*-\d+$/);
   });
@@ -217,7 +536,7 @@ describe('branch names and supervision', () => {
     return dir;
   };
   const now = Date.parse('2026-11-06T12:00:00.000Z');
-  const launchLine = (over = {}) => ({ launch: 'L1', run: UUID, workflow: 'harness-selftest', host: os.hostname(), token: 'tok1', log: '', at: '2026-11-06T11:59:00.000Z', ...over });
+  const launchLine = (over = {}) => ({ launch: 'L1', run: UUID, workflow: 'hornbook-selftest', host: os.hostname(), token: 'tok1', log: '', at: '2026-11-06T11:59:00.000Z', ...over });
 
   test('a heartbeat of another token does not count, and a stopped supervisor is unsupervised', () => {
     const log = path.join(TEST_TMP, `sup-${process.pid}-${Date.now()}.log`);
@@ -243,5 +562,118 @@ describe('branch names and supervision', () => {
     const dir = write([launchLine({ host: 'another-host' })]);
     assert.equal(supervisionOf(dir, UUID, { now }).state, 'unknown');
     assert.equal(supervisionOf(write([]), UUID, { now }).state, 'unsupervised');
+  });
+});
+
+test('fractional remaining confirmation keeps the named supervised run', async (t) => {
+  t.after(cleanup);
+  // readMs exceeds the full confirmation budget: the first read has a fractional remainder below readMs.
+  const r = await launch('hornbook-selftest', { timing: { ...FAST, readMs: FAST.confirmMs + 30000 } });
+  assert.equal(r.started?.run, UUID, JSON.stringify(r));
+  const line = runsLines().find((item) => item.run === UUID);
+  assert.equal(line.workflow, 'hornbook-selftest');
+  assert.equal(line.host, os.hostname());
+  assert.equal(line.log, r.started.log);
+  assert.match(line.token, /^[a-f0-9]{24}$/);
+  assert.equal(runsLines().filter((item) => item.run === UUID).length, 1);
+  assert.equal(calls('run').length, 1);
+  assert.ok(alive(r.supervisorPid));
+  assert.match(r.started.wait, new RegExp(UUID));
+});
+
+for (const remaining of [0.5, 0]) {
+  test(`named run with ${remaining} ms remaining is left supervised and unconfirmed`, async (t) => {
+    t.after(cleanup);
+    const actualNow = performance.now.bind(performance);
+    let start;
+    t.mock.method(performance, 'now', () => {
+      if (start === undefined) return (start = actualNow());
+      return runsLines().some((line) => line.run === UUID) ? start + FAST.confirmMs - remaining : start;
+    });
+    const r = await launch();
+      assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
+    assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as claude:test`));
+    assert.match(r.error, /log: .*last-run-/);
+    assert.equal(launcherGets().length, 0);
+    assert.equal(calls('run').length, 1);
+    assert.equal(runsLines().filter((line) => line.run === UUID).length, 1);
+    assert.ok(alive(r.supervisorPid));
+  });
+}
+
+test('expired confirmation preserves the actual task delivery launch proof', async (t) => {
+  const { project } = setup();
+  t.after(cleanup);
+  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
+  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+  git(project, 'add', '-f', '.harness/ledger.json');
+  git(project, 'commit', '-qm', 'activate test release');
+  git(project, 'push', '-q', 'origin', 'main');
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const journal = path.join(project, '.harness/runs.jsonl');
+  const lines = () => fs.existsSync(journal) ? fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse) : [];
+  const realNow = performance.now.bind(performance);
+  let start;
+  t.mock.method(performance, 'now', () => {
+    if (start === undefined) return (start = realNow());
+    return lines().some((line) => line.run === UUID) ? start + FAST.confirmMs - 0.5 : start;
+  });
+  const r = await launchDetached(project, 'hornbook-task', '', { task: 'DH-1', actor: 'codex:w1', timing: FAST });
+  assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
+  assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as codex:w1`));
+  assert.match(r.error, /log: .*last-run-/);
+  const proof = lines().find((line) => line.run === UUID && line.deliveryLaunch);
+  assert.equal(proof.deliveryLaunch.task, 'DH-1');
+  assert.match(proof.deliveryLaunch.branch, /^hb\/hornbook-task-\d+$/);
+  assert.equal(proof.workflow, 'hornbook-task');
+  assert.equal(proof.host, os.hostname());
+  assert.ok(alive(r.supervisorPid));
+  assert.equal(calls('run').length, 1);
+  assert.equal(launcherGets().length, 0);
+});
+
+// DH-934: through the supervisor, a stop that leaves a hornbook-task run's files uncommitted skips the abandon and says so,
+// both in the spend-stop line and in the answer of hb run --cancel. The run names no task here, so it is not checkpointed;
+// its one file is listed with the folder, and Archon's own abandon, which removes the folder, is never called.
+describe('a stop that leaves a hornbook-task run\'s files uncommitted', () => {
+  const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
+  const KEEP = 'hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.';
+  const left = (dir) => `The run's message names no task, so hb could not tell which files its claim covers and saved nothing. Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. ${KEEP} ${EFFECT}`;
+  // The launch is confirmed as a hornbook-selftest run, which the stand-in then records as a hornbook-task run in this folder.
+  async function launchedIn(t) {
+    t.after(cleanup);
+    const dir = fs.mkdtempSync(path.join(root, 'dirty-'));
+    spawnSync('git', ['init', '-q', dir], { windowsHide: true });
+    fs.writeFileSync(path.join(dir, 'leftover.txt'), 'x\n');
+    flag('cancel.keep');
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(state.runs.find((x) => x.id === UUID), { workflow_name: 'hornbook-task', working_path: dir, user_message: 'build it' });
+    publishStandInState(fs, STATE, state);
+    return { dir, r };
+  }
+
+  test('the spend-stop line names the files and the folder, and abandon is not called', async (t) => {
+    const { dir, r } = await launchedIn(t);
+    flag('spend.after-ready');
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    assert.match(line, new RegExp(`^hb: spend stop requested for run ${UUID}; Archon reports it running; process cleanup `));
+    assert.ok(line.endsWith(`. ${left(dir)}`), line);
+    assert.equal(calls('abandon').length, 0);
+  });
+
+  test('hb run --cancel prints the same text after what it already said', async (t) => {
+    const { dir } = await launchedIn(t);
+    await peer('run');
+    await assert.rejects(cancelDetached(p, UUID), (e) => {
+      assert.match(e.message, new RegExp(`^cannot confirm supervisor cancellation: Archon reports running; process cleanup .*; check run ${UUID}\\. ${left(dir).replace(/[.()\\]/g, '\\$&')}$`));
+      return true;
+    });
+    assert.equal(calls('abandon').length, 0);
+    assert.equal(fs.readFileSync(path.join(dir, 'leftover.txt'), 'utf8'), 'x\n');
   });
 });

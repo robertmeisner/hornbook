@@ -1,0 +1,558 @@
+// hb pump: the count of a project's running runs and each decision of a cycle, with fakes for the runs and the ledger.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { projectRuns, pump, pumpCycle, pumpLock, taskOf } from '../src/pump.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const NOW = Date.parse('2026-11-11T12:00:00Z');
+const at = (minutesAgo) => new Date(NOW - minutesAgo * 60000).toISOString();
+const ACTOR = 'claude:coordinator';
+
+// A run as projectRuns returns it.
+const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
+  id, workflow: `hornbook-${workflow}`, task, status, stale: false, live: ['running', 'pending', 'queued'].includes(status),
+  started: NOW - minutesAgo * 60000, ended: NOW - minutesAgo * 60000,
+});
+
+// The facts and actions of one project, as plain values; every action taken is kept in `calls`.
+// `running` is what hb's own run records list as running; null when they cannot be read.
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [] } = {}) {
+  const calls = [], lines = [];
+  let n = 0;
+  const io = {
+    runs: () => (runs instanceof Error ? (() => { throw runs; })() : runs.map((r) => ({ ...r }))),
+    recorded: () => new Map(Object.entries(recorded)),
+    check(id) {
+      calls.push(`check ${id}`);
+      const out = checks[id] ?? { verdict: 'passed' };
+      if (out instanceof Error) throw out;
+      if (out.verdict !== 'running') recorded[id] = out.verdict;
+      return out;
+    },
+    start(workflow, task) {
+      calls.push(`start ${workflow} ${task}`);
+      // An array answers the starts of that task in turn; the last answer stays.
+      const given = starts[`${workflow} ${task}`];
+      const out = (Array.isArray(given) ? given.length > 1 ? given.shift() : given[0] : given) ?? { run: `new-run-${++n}` };
+      if (out.run) runs.push(run(out.run, workflow.replace('hornbook-', ''), task));
+      return out;
+    },
+    // The READY tasks in the order next proposes them; the ledger has `free` places, as many as are asked for by default.
+    propose: (n) => ({ ids: ready.slice(0, Math.min(n, free ?? n)), free: free ?? n }),
+    claim(id) {
+      calls.push(`claim ${id}`);
+      ready.splice(ready.indexOf(id), 1);
+    },
+    refresh(id) {
+      calls.push(`refresh ${id}`);
+      const out = refreshes[id] ?? { outcome: 'no-op' };
+      if (out instanceof Error) throw out;
+      return out;
+    },
+    roles: (id) => roles[id] ?? { coordinator: ACTOR, po: 'human:po' },
+    refining: () => refining.map((t) => (typeof t === 'string' ? { id: t, condition: null } : t)),
+    brief: () => ({ claims: [], decisions: [], next: [], ...brief }),
+    running: () => running,
+    max: () => 3,
+  };
+  const memo = { said: new Set(), tried: new Set() };
+  const cycle = (builds, grooms) => pumpCycle({ actor: ACTOR, builds, grooms, io, memo, now: NOW, say: (line) => lines.push(line) });
+  return { io, calls, lines, cycle, needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
+}
+
+test('a run message names its task in both forms hb writes, and nothing else does', () => {
+  assert.equal(taskOf('Backlog task DH-12 (version abc): title\nmore DH-99'), 'DH-12');
+  assert.equal(taskOf('DH-7\nRun input: W10='), 'DH-7');
+  assert.equal(taskOf('DH-8 task'), 'DH-8');
+  assert.equal(taskOf('fix the DH-9 thing'), null);
+  assert.equal(taskOf(undefined), null);
+});
+
+test('a run belongs to the project from its main checkout or any linked worktree, and a run of another repository does not', () => {
+  // A repository with a linked worktree, as git lays them out, and a second repository.
+  const main = path.join(TEST_TMP, 'repo'), linked = path.join(TEST_TMP, 'repo-linked'), other = path.join(TEST_TMP, 'other-repo');
+  fs.mkdirSync(path.join(main, '.git/worktrees/linked'), { recursive: true });
+  fs.writeFileSync(path.join(main, '.git/worktrees/linked/commondir'), '../..\n');
+  fs.mkdirSync(path.join(main, 'src'));
+  fs.mkdirSync(linked);
+  fs.writeFileSync(path.join(linked, '.git'), `gitdir: ${path.join(main, '.git/worktrees/linked')}\n`);
+  fs.mkdirSync(path.join(other, '.git'), { recursive: true });
+  const from = (id, origin) => ({ id, workflow_name: 'hornbook-groom', status: 'running', user_message: 'DH-1', started_at: at(5), ...(origin && { metadata: { workflow_source: { origin } } }) });
+  // The last two record no checkout as their source: Archon listed them for this project, so they count.
+  const list = [from('main', main), from('linked', linked), from('other', other), from('subfolder', path.join(main, 'src')), from('unrecorded')];
+  for (const project of [main, linked]) assert.deepEqual(projectRuns(list, project).map((r) => r.id), ['main', 'linked', 'subfolder', 'unrecorded'], project);
+  assert.deepEqual(projectRuns(list, other).map((r) => r.id), ['other', 'subfolder', 'unrecorded']);
+});
+
+test("only this project's runs are counted, and a run whose process is gone is not live", () => {
+  const checkout = path.join(TEST_TMP, 'project');
+  for (const dir of [checkout, path.join(TEST_TMP, 'another-project')]) fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+  const list = [
+    { id: 'a', workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-1 (version 1): x', started_at: at(30), metadata: { workflow_source: { origin: checkout }, execution_owner: { host: 'here', pid: 10 } } },
+    { id: 'b', workflow_name: 'hornbook-groom', status: 'pending', user_message: 'DH-2\nRun input: W10=', started_at: at(5) },
+    { id: 'c', workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-3 (version 1): x', started_at: at(40), metadata: { workflow_source: { origin: path.join(TEST_TMP, 'another-project') } } },
+    { id: 'd', workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-4 (version 1): x', started_at: at(50), metadata: { workflow_source: { origin: checkout }, execution_owner: { host: 'here', pid: 11 } } },
+    { id: 'e', workflow_name: 'hornbook-groom', status: 'completed', user_message: 'DH-5', started_at: at(90), completed_at: at(60) },
+  ];
+  const runs = projectRuns(list, checkout, { host: 'here', isGone: (pid) => pid === 11 });
+  assert.deepEqual(runs.map((r) => r.id), ['a', 'b', 'd', 'e']);
+  assert.deepEqual(runs.filter((r) => r.live).map((r) => `${r.workflow} ${r.task}`), ['hornbook-task DH-1', 'hornbook-groom DH-2']);
+  assert.deepEqual(runs.filter((r) => r.stale).map((r) => r.id), ['d']);
+  assert.equal(runs.find((r) => r.id === 'e').ended, Date.parse(at(60)));
+  assert.throws(() => projectRuns([{ id: 'x', workflow_name: 'hornbook-task', status: 'mystery' }], checkout), /cannot read \(x, status mystery\)/);
+});
+
+test('an ended run is recorded once; a cancelled, an old, a recorded and an integration run are not', async () => {
+  const p = fake({
+    runs: [
+      run('task-done', 'task', 'DH-1', 'completed'), run('groom-failed', 'groom', 'DH-2', 'failed'),
+      run('cancelled', 'task', 'DH-3', 'cancelled'), run('old', 'task', 'DH-4', 'completed', 25 * 60),
+      run('known', 'task', 'DH-5', 'completed'), run('integrate', 'integrate', 'DH-6', 'completed'), run('going', 'task', 'DH-7'),
+    ],
+    recorded: { known: 'passed' },
+    checks: { 'groom-failed': { verdict: 'blocked', problems: ['gate draft is failed'] } },
+  });
+  await p.cycle(1, 0);
+  await p.cycle(1, 0);
+  assert.deepEqual(p.calls, ['check task-done', 'check groom-failed']);
+  assert.ok(p.lines.includes('recorded DH-1 hornbook-task task-don: passed'), p.lines.join('\n'));
+  assert.ok(p.lines.includes('recorded DH-2 hornbook-groom groom-fa: blocked (gate draft is failed)'), p.lines.join('\n'));
+  assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: integration run integrate of DH-6 ended; finish it with hb run --check integrate --as ${ACTOR}`]);
+});
+
+test('a run that cannot be recorded, a paused run and a stale run each need the coordinator, once', async () => {
+  const p = fake({
+    runs: [run('broken', 'task', 'DH-1', 'failed'), run('paused', 'groom', 'DH-2', 'paused'), { ...run('stale', 'task', 'DH-3'), live: false, stale: true }],
+    checks: { broken: new Error('run broken has no readable provenance') },
+  });
+  assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 });
+  await p.cycle(1, 0);
+  assert.deepEqual(p.calls, ['check broken']);
+  assert.equal(p.needs().length, 3);
+  assert.match(p.needs().join('\n'), /run broken of DH-1 ended but could not be recorded: run broken has no readable provenance/);
+  assert.match(p.needs().join('\n'), /run paused of DH-2 is paused/);
+  assert.match(p.needs().join('\n'), /run stale of DH-3 is shown as running but its process is gone/);
+});
+
+test('builds are topped up to the limit from the tasks next claims, counting the builds that run', async () => {
+  const p = fake({ runs: [run('b1', 'task', 'DH-1'), run('b2', 'task', null, 'pending')], ready: ['DH-10', 'DH-11', 'DH-12', 'DH-13'] });
+  assert.deepEqual(await p.cycle(4, 0), { builds: 4, grooms: 0 });
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
+  assert.deepEqual(p.lines, ['build of DH-10 started: run new-run-1', 'build of DH-11 started: run new-run-2']);
+  // The places are full now, so the next cycle claims nothing.
+  assert.deepEqual(await p.cycle(4, 0), { builds: 4, grooms: 0 });
+  assert.equal(p.calls.length, 4);
+});
+
+test('a build that does not start keeps its claim and stops further claims for this pump', async () => {
+  const p = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': { error: 'Archon exited before naming a run' } } });
+  await p.cycle(3, 0);
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10']);
+  assert.match(p.needs()[0], /the build of DH-10 did not start: Archon exited before naming a run/);
+  assert.match(p.needs()[1], /DH-10 stays claimed by claude:coordinator without a build, and this pump claims no further task/);
+  assert.equal(p.needs().length, 2);
+});
+
+const REFUSED = { error: 'the branch names an older harness release' };
+
+test('a build that does not start is started again once its branch is refreshed, and the next READY task is claimed', async () => {
+  const p = fake({
+    ready: ['DH-10', 'DH-11'],
+    starts: { 'hornbook-task DH-10': [REFUSED, { run: 'run-10' }] },
+    refreshes: { 'DH-10': { outcome: 'pushed', release: { from: '0.12.187', to: '0.12.188' } } },
+  });
+  assert.deepEqual(await p.cycle(3, 0), { builds: 2, grooms: 0 });
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10', 'start hornbook-task DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
+  assert.deepEqual(p.lines, [
+    'DH-10 refreshed from harness 0.12.187 to 0.12.188 and pushed; starting its build again',
+    'build of DH-10 started: run run-10', 'build of DH-11 started: run new-run-1',
+  ]);
+  assert.deepEqual(p.needs(), []);
+});
+
+test('a build that still does not start after its refresh keeps today\'s stop, and is not refreshed again', async () => {
+  const p = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': REFUSED }, refreshes: { 'DH-10': { outcome: 'pushed', release: { from: 'a', to: 'b' } } } });
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10', 'start hornbook-task DH-10']);
+  assert.match(p.needs()[0], /the build of DH-10 did not start: the branch names an older/);
+  assert.match(p.needs()[1], /DH-10 stays claimed by claude:coordinator without a build, and this pump claims no further task/);
+});
+
+test('a refresh that stops for any reason but a merge conflict keeps today\'s stop', async () => {
+  const p = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': REFUSED }, refreshes: { 'DH-10': new Error('task refresh: task: origin/main names harness none, so merging it would not bring the branch up to date') } });
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10']);
+  assert.match(p.needs()[1], /DH-10 stays claimed by claude:coordinator without a build, and this pump claims no further task/);
+});
+
+test('a refresh that stops on a merge conflict names that task once and the next READY task is claimed and started', async () => {
+  const p = fake({
+    ready: ['DH-10', 'DH-11'],
+    starts: { 'hornbook-task DH-10': REFUSED },
+    refreshes: { 'DH-10': new Error('task refresh: task: merging origin/main into hb/task/DH-10 conflicts in a.txt; nothing was pushed and hb/task/DH-10 is unchanged. Resolve it by hand:\ngit fetch origin') },
+  });
+  assert.deepEqual(await p.cycle(3, 0), { builds: 1, grooms: 0 });
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.match(p.needs()[0], /DH-10 stays claimed by claude:coordinator without a build.*merging origin\/main into hb\/task\/DH-10 conflicts in a\.txt; hb task refresh DH-10/);
+  assert.ok(p.lines.includes('build of DH-11 started: run new-run-1'), p.lines.join('\n'));
+  // The conflict is said once, and the claimed task is not tried again.
+  await p.cycle(3, 0);
+  assert.equal(p.needs().length, 1);
+  assert.equal(p.calls.filter((c) => c === 'refresh DH-10').length, 1);
+});
+
+test('a build that does not start while a run of its task is live is not refreshed', async () => {
+  const p = fake({ runs: [run('b1', 'task', 'DH-10')], ready: ['DH-10'], starts: { 'hornbook-task DH-10': REFUSED } });
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10']);
+  assert.match(p.needs()[0], /the build of DH-10 did not start: the branch names an older/);
+});
+
+test('grooms never pass their limit: the grooms that run are counted first', async () => {
+  const p = fake({ runs: [run('b1', 'task', 'DH-1'), run('b2', 'task', 'DH-2'), run('b3', 'task', 'DH-3'), run('g1', 'groom', 'DH-20'), run('g2', 'groom', 'DH-21', 'queued')], refining: ['DH-20', 'DH-21', 'DH-22', 'DH-23'] });
+  assert.deepEqual(await p.cycle(3, 2), { builds: 3, grooms: 2 });
+  assert.deepEqual(p.calls, []);
+  assert.deepEqual(await p.cycle(3, 3), { builds: 3, grooms: 3 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-22']);
+});
+
+test('grooms follow priority, then the ledger order, and stay below the builds while a READY task waits', async () => {
+  // One build runs and the build places are full, so a READY task may still wait: one groom, not two.
+  const waiting = fake({ runs: [run('b1', 'task', 'DH-1')], refining: ['DH-30', 'DH-31'] });
+  assert.deepEqual(await waiting.cycle(1, 2), { builds: 1, grooms: 1 });
+  assert.deepEqual(waiting.calls, ['start hornbook-groom DH-30']);
+  // Nothing is READY (next claimed nothing), so the grooms fill up although no build runs.
+  const idle = fake({ refining: ['DH-30', 'DH-31', 'DH-32'] });
+  assert.deepEqual(await idle.cycle(2, 2), { builds: 0, grooms: 2 });
+  assert.deepEqual(idle.calls, ['start hornbook-groom DH-30', 'start hornbook-groom DH-31']);
+  // No build place at all: the grooms are not held back.
+  const groomsOnly = fake({ refining: ['DH-30'] });
+  assert.deepEqual(await groomsOnly.cycle(0, 1), { builds: 0, grooms: 1 });
+  // High first, then medium with a missing or other value, then low, each in the ledger's order: a low task that comes
+  // first in the ledger waits while the high ones are groomed.
+  const rows = () => [{ id: 'DH-30', priority: 'low' }, { id: 'DH-31' }, { id: 'DH-32', priority: 'high' }, { id: 'DH-33', priority: 'weird' }, { id: 'DH-34', priority: 'high' }, { id: 'DH-35', priority: null }, { id: 'DH-36', priority: 'medium' }];
+  const limited = fake({ refining: rows() });
+  assert.deepEqual(await limited.cycle(0, 2), { builds: 0, grooms: 2 });
+  assert.deepEqual(limited.calls, ['start hornbook-groom DH-32', 'start hornbook-groom DH-34']);
+  const all = fake({ refining: rows() });
+  await all.cycle(0, 7);
+  assert.deepEqual(all.calls.map((c) => c.slice('start hornbook-groom '.length)), ['DH-32', 'DH-34', 'DH-31', 'DH-33', 'DH-35', 'DH-36', 'DH-30']);
+});
+
+test('a task is not groomed when it is paused, waits for a decision, runs already or was groomed before', async () => {
+  const p = fake({
+    runs: [run('old-groom', 'groom', 'DH-43', 'completed'), run('adj', 'adjudicate', 'DH-44'), run('cancelled-groom', 'groom', 'DH-45', 'cancelled')],
+    recorded: { 'old-groom': 'blocked' },
+    refining: [{ id: 'DH-40', condition: 'PAUSED' }, 'DH-41', 'DH-42', 'DH-43', 'DH-44', 'DH-45'],
+    brief: { decisions: [{ task: 'DH-41', kind: 'po-approval', text: 'no PO approval for the current version' }, { task: 'DH-42', kind: 'owner-question', text: 'material: owner: which?' }] },
+  });
+  await p.cycle(0, 5);
+  await p.cycle(0, 5);
+  // A cancelled groom produced nothing, so DH-45 is groomed; it is groomed once.
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-45']);
+  assert.deepEqual(p.needs(), [
+    'NEEDS COORDINATOR: approve READY for DH-41: hb task ready DH-41 --channel "<approval>" --as <po>',
+    'NEEDS COORDINATOR: DH-42 has an open question for the owner: material: owner: which?',
+    `NEEDS COORDINATOR: the groom of DH-43 did not pass (run old-groom); read it with hb run --check old-groom --as ${ACTOR}, fix the cause, then start it again with hb run hornbook-groom --task DH-43 --as ${ACTOR}`,
+  ]);
+});
+
+test('a groom that passed starts its adjudication once, in the cycle that records it', async () => {
+  const p = fake({ runs: [run('groom', 'groom', 'DH-50', 'completed')], refining: ['DH-50'] });
+  assert.deepEqual(await p.cycle(0, 0), { builds: 0, grooms: 0 });
+  assert.deepEqual(p.calls, ['check groom', 'start hornbook-adjudicate DH-50']);
+  assert.ok(p.lines.includes('adjudication of DH-50 started: run new-run-1'));
+  await p.cycle(0, 0);
+  assert.equal(p.calls.length, 2);
+  assert.deepEqual(p.needs(), []);
+});
+
+test('a passed groom with nothing to adjudicate starts nothing and says nothing', async () => {
+  const p = fake({ runs: [run('groom', 'groom', 'DH-51', 'completed')], recorded: { groom: 'passed' }, refining: ['DH-51'], starts: { 'hornbook-adjudicate DH-51': { noWork: 'DH-51 has no open material task findings; nothing to adjudicate' } } });
+  await p.cycle(0, 2);
+  await p.cycle(0, 2);
+  assert.deepEqual(p.calls, ['start hornbook-adjudicate DH-51']);
+  assert.deepEqual(p.lines, []);
+});
+
+test('an adjudication that ended is left to the coordinator unless the brief carries pumpConfirm on and the actor is the PO or a PO delegate', async () => {
+  const left = (why) => `NEEDS COORDINATOR: the adjudication of DH-52 ended (run adj); hb run --check adj --as ${ACTOR} prints the proposal and its digest, and --digest confirms it; then groom DH-52 again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`;
+  const cases = [
+    // No effective setting in the brief, an opt-out, and an invalid setting all fail closed without a reason line.
+    [{}, ''],
+    [{ settings: { pumpConfirm: { value: false, source: 'stored' } } }, ''],
+    [{ settings: { pumpConfirm: { value: false, source: 'invalid', problem: 'hb.json pumpConfirm must be true or false' } } }, ''],
+    // On by default, but this pump's actor is the coordinator, not the task's PO: the existing restriction holds.
+    [{ settings: { pumpConfirm: { value: true, source: 'default' } } }, `${ACTOR} is neither the PO of DH-52 (human:po) nor a PO delegate it recorded`],
+  ];
+  for (const [brief, why] of cases) {
+    const p = fake({ runs: [run('groom', 'groom', 'DH-52', 'completed', 60), run('adj', 'adjudicate', 'DH-52', 'completed', 5)], recorded: { groom: 'passed' }, refining: ['DH-52'], brief });
+    await p.cycle(0, 2);
+    await p.cycle(0, 2);
+    assert.deepEqual(p.calls, ['check adj'], JSON.stringify(brief));
+    assert.deepEqual(p.needs(), [left(why)], JSON.stringify(brief));
+  }
+});
+
+test('integration, review and acceptance are named from the brief and never started', async () => {
+  const p = fake({
+    runs: [run('build', 'task', 'DH-60', 'failed'), run('live', 'task', 'DH-61')],
+    recorded: { build: 'blocked' },
+    brief: {
+      claims: [{ task: 'DH-60', actor: { id: ACTOR } }, { task: 'DH-61', actor: { id: ACTOR } }, { task: 'DH-62', actor: { id: 'codex:w1' } }],
+      decisions: [{ task: 'DH-65', kind: 'acceptance', text: 'human:owner accepts or rejects' }],
+      next: [
+        { id: 'DH-60', stage: 'IMPLEMENTING', action: `run: hb run hornbook-task --task DH-60 --as ${ACTOR}` },
+        { id: 'DH-61', stage: 'IMPLEMENTING', action: `run: hb run hornbook-task --task DH-61 --as ${ACTOR}` },
+        { id: 'DH-62', stage: 'IMPLEMENTING', action: 'run: hb run hornbook-task --task DH-62 --as codex:w1' },
+        { id: 'DH-63', stage: 'REVIEW', action: 'adjudicate: hb run hornbook-adjudicate --task DH-63 --subject code --as <coordinator>' },
+        { id: 'DH-64', stage: 'VERIFY', action: 'verify: integrate into main and record verify' },
+        { id: 'DH-65', stage: 'ACCEPTANCE', action: 'accept: human:owner runs hb task accept DH-65 or reject' },
+        { id: 'DH-66', stage: 'READY', action: 'waits: dependency DH-1 is REVIEW' },
+      ],
+    },
+  });
+  await p.cycle(1, 0);
+  await p.cycle(1, 0);
+  assert.deepEqual(p.calls, []);
+  assert.deepEqual(p.needs(), [
+    'NEEDS COORDINATOR: DH-65 waits for acceptance: human:owner accepts or rejects',
+    `NEEDS COORDINATOR: DH-60 is IMPLEMENTING and its last build build ended blocked: run: hb run hornbook-task --task DH-60 --as ${ACTOR}`,
+    'NEEDS COORDINATOR: DH-63 is REVIEW: adjudicate: hb run hornbook-adjudicate --task DH-63 --subject code --as <coordinator>',
+    'NEEDS COORDINATOR: DH-64 is VERIFY: verify: integrate into main and record verify',
+  ]);
+});
+
+// A claim of the pump's actor with nothing run for an hour, and the brief's next entry that goes with it.
+const REVIEW_WANTED = 'review: no review covering the batch from 8dbb4cfc9cc9';
+const idleBrief = ({ id = 'DH-80', stage = 'IMPLEMENTING', action, claim = {} } = {}) => ({
+  claims: [{ task: id, actor: { id: ACTOR }, since: at(60), lastActivity: at(60), ...claim }],
+  next: [{ id, stage, action: action ?? (stage === 'IMPLEMENTING' ? `run: hb run hornbook-task --task ${id} --as ${ACTOR}` : REVIEW_WANTED) }],
+});
+const generic = (id, stage, action) => `NEEDS COORDINATOR: ${id} is ${stage}: ${action}`;
+
+test('a claim of the pump at IMPLEMENTING or at REVIEW for want of a review that sat idle gets its first build, with no NEEDS COORDINATOR line', async () => {
+  const one = idleBrief(), two = idleBrief({ id: 'DH-81', stage: 'REVIEW', claim: { since: at(120), lastActivity: at(16) } });
+  // DH-80 had a build before its claim, and DH-82's older runs of other workflows ended long ago: neither counts.
+  const p = fake({
+    runs: [run('old-build', 'task', 'DH-80', 'failed', 90), run('old-groom', 'groom', 'DH-80', 'completed', 300)],
+    recorded: { 'old-build': 'blocked', 'old-groom': 'passed' },
+    brief: { claims: [...one.claims, ...two.claims], next: [...one.next, ...two.next] },
+  });
+  assert.deepEqual(await p.cycle(3, 0), { builds: 2, grooms: 0 });
+  assert.deepEqual(p.calls, ['start hornbook-task DH-80', 'start hornbook-task DH-81']);
+  assert.deepEqual(p.lines, ['build of DH-80 started: run new-run-1', 'build of DH-81 started: run new-run-2']);
+  // The builds run now, so the next cycle starts nothing and says nothing.
+  await p.cycle(3, 0);
+  assert.equal(p.calls.length, 2);
+  assert.equal(p.lines.length, 2);
+});
+
+test('an idle claim is left to the coordinator, with today\'s line, unless every condition holds', async () => {
+  const IMPLEMENT = 'run: hb run hornbook-task --task DH-80 --as ' + ACTOR;
+  const cases = {
+    // The first of these has no live run to name; every other case keeps the generic line.
+    'a live run of the task': { runs: [run('live', 'groom', 'DH-80')], line: null },
+    'a claim less than 15 minutes old': { claim: { since: at(14), lastActivity: at(14) } },
+    'claim activity less than 15 minutes ago': { claim: { since: at(60), lastActivity: at(14) } },
+    'a claim time that cannot be read': { claim: { since: 'last tuesday', lastActivity: 'last tuesday' } },
+    'a claim with no time': { claim: { since: undefined, lastActivity: undefined } },
+    'a run of another workflow that started 14 minutes ago': { runs: [run('g', 'groom', 'DH-80', 'completed', 14)], recorded: { g: 'passed' } },
+    'a run that ended 14 minutes ago': { runs: [{ ...run('g', 'adjudicate', 'DH-80', 'completed', 100), ended: NOW - 14 * 60000 }], recorded: { g: 'passed' } },
+    'hb\'s run records listing the task': { running: ['DH-80'] },
+    'hb\'s run records not known': { running: null },
+    'a failed build since the claim': { runs: [run('b', 'task', 'DH-80', 'failed', 30)], recorded: { b: 'blocked' }, line: `NEEDS COORDINATOR: DH-80 is IMPLEMENTING and its last build b ended blocked: ${IMPLEMENT}` },
+    'a build that began with the claim': { runs: [run('b', 'task', 'DH-80', 'completed', 60)], recorded: { b: 'passed' }, line: `NEEDS COORDINATOR: DH-80 is IMPLEMENTING and its last build b ended passed: ${IMPLEMENT}` },
+    'a cancelled build since the claim': { runs: [run('b', 'task', 'DH-80', 'cancelled', 20)], line: `NEEDS COORDINATOR: DH-80 is IMPLEMENTING: ${IMPLEMENT}` },
+    'a paused task': { next: { action: 'paused: resume needs the PO, owner or a delegated human' } },
+    'a parent': { next: { action: 'parent: follow DH-81, DH-82' } },
+    'findings to adjudicate': { next: { stage: 'REVIEW', action: 'adjudicate: hb run hornbook-adjudicate --task DH-80 --subject code --as <coordinator>' } },
+    'a review by an implementer owed': { next: { stage: 'REVIEW', action: 'review: tasks/r.json: review by an implementer' } },
+    'a task at VERIFY': { next: { stage: 'VERIFY', action: 'verify: integrate into main and record verify' } },
+    'a REVIEW claim of another actor': { claim: { actor: { id: 'codex:w1' } }, next: { stage: 'REVIEW', action: REVIEW_WANTED } },
+    'a task whose coordinator and PO are others': { roles: { 'DH-80': { coordinator: 'codex:other', po: 'human:po' } } },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    const base = idleBrief();
+    const next = [{ ...base.next[0], ...c.next }];
+    const p = fake({ runs: c.runs, recorded: c.recorded, running: c.running, roles: c.roles, brief: { claims: [{ ...base.claims[0], ...c.claim }], next } });
+    await p.cycle(3, 0);
+    assert.deepEqual(p.calls.filter((x) => x.startsWith('start')), [], name);
+    const line = c.line === undefined ? generic('DH-80', next[0].stage, next[0].action) : c.line;
+    // Another actor's claim at IMPLEMENTING is not named either; the roles case adds the line that says why.
+    const named = p.needs().filter((l) => !l.includes('has coordinator'));
+    assert.deepEqual(named, c.claim?.actor && next[0].stage === 'IMPLEMENTING' || line === null ? [] : [line], name);
+  }
+  // The same fixture with nothing in the way starts the build, so each case above is what stopped it.
+  const p = fake({ brief: idleBrief() });
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['start hornbook-task DH-80']);
+  // A throw from the run records counts as not known.
+  const q = fake({ brief: idleBrief() });
+  q.io.running = () => { throw new Error('runs.jsonl is locked'); };
+  await q.cycle(3, 0);
+  assert.deepEqual(q.calls, []);
+  assert.deepEqual(q.needs(), [generic('DH-80', 'IMPLEMENTING', `run: hb run hornbook-task --task DH-80 --as ${ACTOR}`)]);
+});
+
+test('an idle claim is started once per pump, within the build limit, and a start that fails is named once', async () => {
+  // Once: the first build ended, and the claim looks idle again, but this pump has tried the task.
+  const runs = [];
+  const p = fake({ runs, brief: idleBrief() });
+  await p.cycle(3, 0);
+  runs.splice(0);
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['start hornbook-task DH-80']);
+  assert.deepEqual(p.lines, ['build of DH-80 started: run new-run-1', generic('DH-80', 'IMPLEMENTING', `run: hb run hornbook-task --task DH-80 --as ${ACTOR}`)]);
+
+  // The limit: full places start nothing and keep the line; the first start counts, so the second task waits, and so
+  // does a READY task step (c) would claim.
+  const a = idleBrief(), b = idleBrief({ id: 'DH-81' });
+  const full = fake({ runs: [run('b1', 'task', 'DH-1'), run('b2', 'task', 'DH-2')], brief: { claims: [...a.claims, ...b.claims], next: [...a.next, ...b.next] }, ready: ['DH-10'] });
+  await full.cycle(2, 0);
+  assert.deepEqual(full.calls, []);
+  assert.equal(full.needs().length, 2);
+  // The same pump, with one place free, starts one of them and nothing else.
+  const room = fake({ runs: [run('b1', 'task', 'DH-1')], brief: { claims: [...a.claims, ...b.claims], next: [...a.next, ...b.next] }, ready: ['DH-10'] });
+  assert.deepEqual(await room.cycle(2, 0), { builds: 2, grooms: 0 });
+  assert.deepEqual(room.calls, ['start hornbook-task DH-80']);
+  assert.deepEqual(room.needs(), [generic('DH-81', 'IMPLEMENTING', `run: hb run hornbook-task --task DH-81 --as ${ACTOR}`)]);
+  // Once the places had been full, the key was not spent: a later cycle with room starts the task.
+  full.io.runs = () => [];
+  await full.cycle(2, 0);
+  assert.deepEqual(full.calls, ['start hornbook-task DH-80', 'start hornbook-task DH-81']);
+
+  // A failed start is named once with its reason, and the task keeps its line.
+  const failed = fake({ brief: idleBrief(), starts: { 'hornbook-task DH-80': { error: 'Archon exited before naming a run' } } });
+  await failed.cycle(3, 0);
+  await failed.cycle(3, 0);
+  assert.deepEqual(failed.calls, ['start hornbook-task DH-80']);
+  assert.deepEqual(failed.needs(), ['NEEDS COORDINATOR: the build of DH-80 did not start: Archon exited before naming a run', generic('DH-80', 'IMPLEMENTING', `run: hb run hornbook-task --task DH-80 --as ${ACTOR}`)]);
+});
+
+test('when the runs cannot be counted, the cycle starts nothing and says so', async () => {
+  const p = fake({ runs: new Error("Archon's run list for this project is incomplete"), ready: ['DH-1'], refining: ['DH-2'] });
+  assert.deepEqual(await p.cycle(3, 2), { builds: null, grooms: null });
+  assert.deepEqual(p.calls, []);
+  assert.deepEqual(p.lines, ["cannot count this project's runs (Archon's run list for this project is incomplete); nothing recorded or started in this cycle"]);
+});
+
+test('the pump ends after its cycle limit and says so; the build limit comes from the ledger', async () => {
+  const p = fake({ ready: ['DH-1', 'DH-2', 'DH-3', 'DH-4'] });
+  const sleeps = [];
+  const options = { io: p.io, env: {}, lock: async () => async () => {}, say: (line) => p.lines.push(line), sleep: async (ms) => { sleeps.push(ms); } };
+  assert.deepEqual(await pump('unused', ACTOR, { ...options, cycles: 3 }), { builds: 3, grooms: 0 });
+  assert.deepEqual(sleeps, [60000, 60000]);
+  assert.equal(p.lines[0], 'pump started for 3 cycles (builds 3, grooms 2)');
+  assert.equal(p.lines.at(-1), 'pump ended after its limit of 3 cycles, with 3 builds and 0 grooms running; start it again or the places will empty');
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('claim')), ['claim DH-1', 'claim DH-2', 'claim DH-3']);
+  // --once is one cycle; the three builds started above still run, and no place is added.
+  p.lines.length = 0;
+  await pump('unused', ACTOR, { ...options, once: true, builds: 0, grooms: 0 });
+  assert.deepEqual(p.lines, ['pump started for 1 cycle (builds 0, grooms 0)', 'pump ended after its limit of 1 cycle, with 3 builds and 0 grooms running; start it again or the places will empty']);
+  assert.deepEqual(sleeps, [60000, 60000]);
+  await assert.rejects(pump('unused', 'nobody', options), /pump needs --as <host>:<name>/);
+  // Inside a workflow run it refuses before it takes the lock, reads the ledger or prints a line.
+  const before = [p.calls.length, p.lines.length];
+  await assert.rejects(pump('unused', ACTOR, { ...options, env: { HB_READONLY: '/origin.git' }, lock: () => assert.fail('the lock was taken') }), /^Error: hb pump cannot run inside a workflow run \(HB_READONLY is set\)$/);
+  assert.deepEqual([p.calls.length, p.lines.length], before);
+});
+
+test('the pump acts only on tasks whose coordinator or PO its actor is, and names the others once', async () => {
+  const theirs = { coordinator: 'claude:other', po: 'human:other' };
+  const p = fake({
+    runs: [run('their-run', 'task', 'DH-70', 'completed'), run('their-groom', 'groom', 'DH-71', 'completed'), run('my-run', 'task', 'DH-74', 'completed')],
+    recorded: { 'their-groom': 'passed' },
+    ready: ['DH-72', 'DH-75'], refining: ['DH-71', 'DH-73', 'DH-76'],
+    roles: { 'DH-70': theirs, 'DH-71': theirs, 'DH-72': theirs, 'DH-73': theirs, 'DH-76': { coordinator: 'claude:other', po: ACTOR } },
+  });
+  assert.deepEqual(await p.cycle(2, 2), { builds: 1, grooms: 1 });
+  await p.cycle(2, 2);
+  // Its own run is recorded, its own READY task built and the task it is PO of groomed; nothing of the others is touched.
+  assert.deepEqual(p.calls, ['check my-run', 'claim DH-75', 'start hornbook-task DH-75', 'start hornbook-groom DH-76']);
+  const left = (id, what) => `NEEDS COORDINATOR: ${id} has coordinator claude:other and PO human:other; ${ACTOR} is neither, so this pump leaves ${what} to them`;
+  assert.deepEqual(p.needs(), [left('DH-70', 'run their-run'), left('DH-71', 'its adjudication'), left('DH-72', 'its build'), left('DH-73', 'its groom')]);
+});
+
+test('a task left alone for its roles is looked at again in every cycle: its run is recorded, its groom adjudicated and its groom started once the roles name the actor', async () => {
+  const theirs = { coordinator: 'claude:other', po: 'human:other' };
+  const roles = { 'DH-80': theirs, 'DH-81': theirs, 'DH-82': theirs };
+  const p = fake({ runs: [run('ended-build', 'task', 'DH-80', 'completed'), run('ended-groom', 'groom', 'DH-81', 'completed')], refining: ['DH-81', 'DH-82'], roles });
+  await p.cycle(0, 2);
+  await p.cycle(0, 2);
+  assert.deepEqual(p.calls, []);
+  assert.equal(p.needs().length, 3);
+  // The ledger names the actor as coordinator; the next cycle reads the roles afresh and does all of it.
+  for (const id of Object.keys(roles)) roles[id] = { coordinator: ACTOR, po: 'human:other' };
+  assert.deepEqual(await p.cycle(0, 2), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['check ended-build', 'check ended-groom', 'start hornbook-adjudicate DH-81', 'start hornbook-groom DH-82']);
+  assert.equal(p.needs().length, 3);
+  // Each of them is done once.
+  await p.cycle(0, 2);
+  assert.equal(p.calls.length, 4);
+});
+
+test('the line for a task left alone for its roles is said once for the roles it shows, and again when its coordinator or PO changes', async () => {
+  const roles = { 'DH-85': { coordinator: 'claude:a', po: 'human:p' } };
+  const p = fake({ refining: ['DH-85'], roles });
+  const count = async () => { await p.cycle(0, 1); return p.needs().length; };
+  assert.equal(await count(), 1);
+  assert.equal(await count(), 1);
+  roles['DH-85'] = { coordinator: 'claude:b', po: 'human:p' };
+  assert.equal(await count(), 2);
+  assert.equal(await count(), 2);
+  roles['DH-85'] = { coordinator: 'claude:b', po: 'human:q' };
+  assert.equal(await count(), 3);
+  assert.match(p.needs()[2], /DH-85 has coordinator claude:b and PO human:q;/);
+  assert.deepEqual(p.calls, []);
+});
+
+test('a regrill is groomed like a new task after ten minutes, once, and a groom begun after it ends the request', async () => {
+  const old = () => [run('old-groom', 'groom', 'DH-90', 'completed', 60), run('old-adj', 'adjudicate', 'DH-90', 'completed', 50)];
+  // Younger than ten minutes: nothing starts, although the task has an earlier groom run and a task never groomed waits too; the earlier groom is not adjudicated or named.
+  const young = fake({ runs: old(), recorded: { 'old-groom': 'passed', 'old-adj': 'passed' }, refining: [{ id: 'DH-90', regrill: at(5) }, { id: 'DH-91', regrill: at(9) }] });
+  assert.deepEqual(await young.cycle(0, 2), { builds: 0, grooms: 0 });
+  assert.deepEqual([young.calls, young.needs()], [[], []]);
+  // Older: one groom although the task was groomed before, and no second one in the cycles after it.
+  const due = fake({ runs: old(), recorded: { 'old-groom': 'blocked', 'old-adj': 'passed' }, refining: [{ id: 'DH-90', regrill: at(11) }] });
+  assert.deepEqual(await due.cycle(0, 2), { builds: 0, grooms: 1 });
+  await due.cycle(0, 2);
+  assert.deepEqual(due.calls, ['start hornbook-groom DH-90']);
+  assert.deepEqual(due.needs(), []);
+  // A groom that began after the regrill, here one that ended blocked, is named and not repeated.
+  const after = fake({ runs: [...old(), run('new-groom', 'groom', 'DH-90', 'completed', 20)], recorded: { 'old-groom': 'passed', 'old-adj': 'passed', 'new-groom': 'blocked' }, refining: [{ id: 'DH-90', regrill: at(30) }] });
+  await after.cycle(0, 2);
+  await after.cycle(0, 2);
+  assert.deepEqual(after.calls, []);
+  assert.deepEqual(after.needs(), [`NEEDS COORDINATOR: the groom of DH-90 did not pass (run new-groom); read it with hb run --check new-groom --as ${ACTOR}, fix the cause, then start it again with hb run hornbook-groom --task DH-90 --as ${ACTOR}`]);
+  // A running groom of the earlier text is waited for, not doubled.
+  const running = fake({ runs: [run('live-groom', 'groom', 'DH-90', 'running', 60)], refining: [{ id: 'DH-90', regrill: at(30) }] });
+  await running.cycle(0, 2);
+  assert.deepEqual(running.calls, []);
+});
+
+test('a second pump for the same project is refused while the first runs, and admitted after it ends', async () => {
+  const project = path.join(TEST_TMP, 'locked');
+  const other = path.join(TEST_TMP, 'other');
+  for (const dir of [project, other]) fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+  const release = await pumpLock(project);
+  await assert.rejects(pumpLock(project), new RegExp(`a pump is already running for this project \\(process ${process.pid}\\); one pump per project`));
+  await (await pumpLock(other))();
+  await release();
+  await (await pumpLock(project))();
+});
+
+test('hb pump names its usage, and refuses a count that is not a whole number', () => {
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const hb = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
+  assert.match(hb('pump', '--help').stdout, /^usage: hb pump --as host:name \[--builds N\] \[--grooms M\] \[--once\] \[--cycles K\]/);
+  assert.match(hb('--help').stdout, /^\s+pump --as host:name/m);
+  const bad = hb('pump', '--as', ACTOR, '--builds', 'many');
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /^hb: --builds needs a whole number, not "many"\n$/);
+});

@@ -73,14 +73,21 @@ describe('graded overlap', () => {
       const holders = [{ id: 'A', paths: a, by: 'claimed by codex:a' }];
       assert.throws(() => claimChecks(m, m.tasks.get('B'), agent('codex:b'), holders, ['src/a.mjs']), /B paths overlap A, claimed by codex:a/, `${a} vs ${b}`);
     }
+    // AC 1: the refusal names each blocking pair, every pair against one holder joined by '; '.
+    const pair = (paths) => {
+      const m = model([{ id: 'A', paths: ['src/shared'], stage: 'IMPLEMENTING', by: 'codex:a' }, { id: 'B', paths }]);
+      return () => claimChecks(m, m.tasks.get('B'), agent('codex:b'), [{ id: 'A', paths: ['src/shared'], by: 'claimed by codex:a' }], PARALLEL_DEFAULTS.exclusive);
+    };
+    assert.throws(pair(['src/shared/a.mjs']), { message: 'B paths overlap A, claimed by codex:a: src/shared/a.mjs (B) and src/shared (A)' });
+    assert.throws(pair(['src/shared/a.mjs', 'src/shared/b.mjs']), { message: 'B paths overlap A, claimed by codex:a: src/shared/a.mjs (B) and src/shared (A); src/shared/b.mjs (B) and src/shared (A)' });
     const paths = ['README.md', 'docs/guide.md', 'src/a.mjs'];
     const m = model([{ id: 'A', paths, stage: 'IMPLEMENTING', by: 'codex:a' }, { id: 'B', paths }]);
     assert.deepEqual(claimChecks(m, m.tasks.get('B'), agent('codex:b'), [{ id: 'A', paths, by: 'claimed by codex:a' }], PARALLEL_DEFAULTS.exclusive),
       paths.map((p) => ({ path: p, with: 'A' })));
   });
 
-  test('settings default to max 3 and the four exclusive files, and an invalid value names its key', () => {
-    assert.deepEqual(parallelSettings({}), { max: 3, exclusive: ['package.json', 'package-lock.json', 'harness.json', 'harness.lock.json'] });
+  test('settings default to max 3 and the six exclusive files, and an invalid value names its key', () => {
+    assert.deepEqual(parallelSettings({}), { max: 3, exclusive: ['package.json', 'package-lock.json', 'hornbook.json', 'harness.json', 'hornbook.lock.json', 'harness.lock.json'] });
     assert.deepEqual(parallelSettings({ parallel: { exclusive: ['CHANGELOG.md'] } }), { max: 3, exclusive: ['CHANGELOG.md'] });
     for (const [bad, key] of [[{ max: 0 }, 'parallel\\.max'], [{ max: 1.5 }, 'parallel\\.max'], [{ max: '3' }, 'parallel\\.max'],
       [{ exclusive: 'x' }, 'parallel\\.exclusive'], [{ exclusive: ['a', 1] }, 'parallel\\.exclusive'], ['x', 'parallel '], [null, 'parallel ']]) {
@@ -114,6 +121,18 @@ describe('the parallel proposal', () => {
     const one = proposeSet(model(AC8), null, 1, settings(4));
     assert.deepEqual(ids(one.tasks), ['E']);
     assert.deepEqual(one.skipped.map((s) => [s.id, s.reason === 'no free slot']), [['C', false], ['D', false], ['F', false], ['B', true]]);
+  });
+
+  test('a claim whose lease expired keeps its paths but holds no slot', () => {
+    const m = model(AC8);
+    m.lease = (id) => (id === 'G' ? { expired: true } : null);
+    const p = proposeSet(m, null, 3, settings(2));
+    assert.deepEqual([p.inFlight, p.free], [['A'], 1]);
+    assert.deepEqual(ids(p.tasks), ['E']);
+    // G still holds src/g.mjs, so C (src/) is still refused for the overlap.
+    assert.match(p.skipped.find((s) => s.id === 'C').reason, /C paths overlap (A|G)/);
+    // With the lease alive the cap of 2 is full.
+    assert.equal(proposeSet(model(AC8), null, 3, settings(2)).free, 0);
   });
 
   test('the actor decides implementer eligibility, as for claim', () => {
@@ -159,7 +178,7 @@ describe('the task script', () => {
     assert.deepEqual(Object.keys(p).sort(), ['free', 'inFlight', 'ledger', 'max', 'reason', 'skipped', 'tasks']);
     assert.deepEqual([p.max, p.inFlight, p.free, p.reason, ids(p.tasks)], [3, [a], 2, null, [b]]);
     assert.deepEqual(p.tasks[0].shared, ['src/a.mjs', 'docs/guide.md', 'README.md'].map((f) => ({ path: f, with: a })));
-    assert.deepEqual(p.skipped, [{ id: pkg, reason: `${pkg} paths overlap ${a}, claimed by codex:w1` }]);
+    assert.deepEqual(p.skipped, [{ id: pkg, reason: `${pkg} paths overlap ${a}, claimed by codex:w1: package.json (${pkg}) and package.json (${a})` }]);
     // The line gives why the task is proposed: its unblocks count, its priority (none here) and its run-text size in k.
     const k = (p.tasks[0].chars / 1000).toFixed(1);
     assert.equal(task(project, ['next', '--parallel', '1']), `${b} B (unblocks 0, no priority, ${k}k) (shares src/a.mjs with ${a}, docs/guide.md with ${a}, README.md with ${a})\nclaim each task under its own --as name: hb task claim <id> --as <host>:<name>\n`);
@@ -174,7 +193,7 @@ describe('the task script', () => {
     // AC 4: refused settings leave the ledger tip unchanged.
     tip = ledgerTip(remote);
     for (const [args, as, env, message] of [
-      [['parallel.max', '3'], 'codex:w1', {}, /only a person may change backlog settings/],
+      [['parallel.max', '3'], 'codex:w1', {}, /codex:w1 may not change parallel\.max: it is changed by a person, the owner/],
       [['parallel.lease', '3'], PERSON, {}, /set changes parallel\.max or parallel\.exclusive/],
       [['parallel.max', '0'], PERSON, {}, /parallel\.max must be a positive integer/],
       [['parallel.exclusive', '["a", 1]'], PERSON, {}, /parallel\.exclusive must be an array of strings/],
@@ -191,7 +210,7 @@ describe('the task script', () => {
     assert.equal(task(project, ['set', 'parallel.max', '4', '--json'], { as: PERSON }).unchanged, true);
     assert.equal(ledgerTip(remote), tip);
     const hb = JSON.parse(git(remote, 'show', 'refs/heads/hb/backlog:hb.json'));
-    assert.deepEqual([hb.parallel, hb.leaseHours, hb.maxRunChars], [{ exclusive: ['README.md'], max: 4 }, 24, 20000]);
+    assert.deepEqual([hb.parallel, hb.leaseHours, hb.maxRunChars], [{ exclusive: ['README.md'], max: 4 }, 24, 40000]);
     // AC 4: package.json is now shared, so Pkg can be claimed beside A.
     const pkgClaim = run(project, ['claim', pkg], { as: 'codex:w3' });
     assert.equal(pkgClaim.status, 0, pkgClaim.stderr);

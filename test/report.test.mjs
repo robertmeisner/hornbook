@@ -64,11 +64,11 @@ function releaseFixture(project, id, models) {
 // Archon's run list for the fixture: two runs in flight for this checkout, one of them named by a task id; runs
 // for another checkout, paused and completed ones; and the completed runs the run log joins for spend.
 function archonRuns(project) {
-  const run = (id, extra) => ({ id, workflow_name: 'harness-task', status: 'completed', started_at: AT(2), metadata: {}, ...extra });
+  const run = (id, extra) => ({ id, workflow_name: 'hornbook-task', status: 'completed', started_at: AT(2), metadata: {}, ...extra });
   return {
     runs: [
       run('aaaaaaaa-1111-2222-3333-444444444444', { status: 'running', user_message: 'Backlog task DH-4 (version 8847127a7e77): build it', started_at: new Date(BASE_MS - 35 * 60000).toISOString(), current_step_name: 'implement', metadata: { workflow_source: { origin: project } } }),
-      run('bbbbbbbb-1111-2222-3333-444444444444', { workflow_name: 'harness-groom', status: 'pending', user_message: 'DH-7 Task 7', started_at: new Date(BASE_MS - 5 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
+      run('bbbbbbbb-1111-2222-3333-444444444444', { workflow_name: 'hornbook-groom', status: 'pending', user_message: 'DH-7 Task 7', started_at: new Date(BASE_MS - 5 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
       run('cccccccc-1111-2222-3333-444444444444', { status: 'running', user_message: 'DH-99: elsewhere', started_at: new Date(BASE_MS - 10 * 60000).toISOString(), metadata: { workflow_source: { origin: path.join(TEST_TMP, 'another-project') } } }),
       run('dddddddd-1111-2222-3333-444444444444', { status: 'paused', user_message: 'DH-98: paused', started_at: new Date(BASE_MS - 20 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
       run('eeeeeeee-1111-2222-3333-444444444444', { status: 'completed', user_message: 'DH-97: finished', started_at: new Date(BASE_MS - 30 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
@@ -102,7 +102,7 @@ function buildReportFixture() {
     checks: [{ name: 'test', exitCode: 0, source: '123 tests, 120 pass' }], harness: { release: 'rel-ds' },
   })], { as: 'claude:coord' });
   task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
-  task(project, ['release', 'DH-1', '--reason', 'accepted'], { as: 'codex:w1' });
+  // Keep the DONE claim to prove it is absent from Running without releasing its evidence.
 
   // DH-2, ACCEPTANCE, with a verify that names no test count.
   makeReady(project, 'DH-2');
@@ -131,12 +131,12 @@ function buildReportFixture() {
 
   // The release each run log line names, so its provider group can be read from release.json.
   // release.json holds archon.models as { workflow: { node: pick } }; one pick per release unless it is mixed.
-  releaseFixture(project, 'rel-an', { 'harness-task': { build: { provider: 'claude', model: 'claude-opus-5-5', effort: 'high' } } });
-  releaseFixture(project, 'rel-codex', { 'harness-task': { build: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } } });
-  releaseFixture(project, 'rel-ds', { 'harness-task': { build: { provider: 'claude', model: 'deepseek-flash', effort: 'high' } } });
-  releaseFixture(project, 'rel-unknown', { 'harness-task': { build: { provider: 'claude', model: 'claude-opus-5-5' } }, 'harness-review': { review: { provider: 'codex', model: 'gpt-6.1-sol' } } });
+  releaseFixture(project, 'rel-an', { 'hornbook-task': { build: { provider: 'claude', model: 'claude-opus-5-5', effort: 'high' } } });
+  releaseFixture(project, 'rel-codex', { 'hornbook-task': { build: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } } });
+  releaseFixture(project, 'rel-ds', { 'hornbook-task': { build: { provider: 'claude', model: 'deepseek-flash', effort: 'high' } } });
+  releaseFixture(project, 'rel-unknown', { 'hornbook-task': { build: { provider: 'claude', model: 'claude-opus-5-5' } }, 'harness-review': { review: { provider: 'codex', model: 'gpt-6.1-sol' } } });
 
-  const line = (run, verdict, release, at) => ({ run, workflow: 'harness-task', verdict, release, at, tokens: { total: 100 }, usd: 0.1 });
+  const line = (run, verdict, release, at) => ({ run, workflow: 'hornbook-task', verdict, release, at, tokens: { total: 100 }, usd: 0.1 });
   const lines = [
     line('r-an1', 'passed', 'rel-an', AT(1)), line('r-an2', 'passed', 'rel-an', AT(2)), line('r-an3', 'blocked', 'rel-an', AT(3)),
     line('r-codex', 'passed', 'rel-codex', AT(4)), line('r-codex2', 'paused', 'rel-codex', AT(5)),
@@ -194,7 +194,7 @@ test('panel: status line, blocks in order, empty blocks out, table and line form
   assert.match(text, /### Next\n- DH-7 — /);
   assert.doesNotMatch(text, /### Next\n\| ID/);
   // Done has one item and is a line.
-  assert.match(text, /### Done\n- DH-1 — accepted: 120\/123 tests, rel-ds\n/);
+  assert.match(text, /### Done\n- DH-1 — accepted: 120\/123 tests recorded in verify receipt, release used for verification: rel-ds\n/);
 });
 
 test('needs you: a material question and a PO approval, in ordinal order', async () => {
@@ -203,7 +203,7 @@ test('needs you: a material question and a PO approval, in ordinal order', async
   assert.deepEqual(needsYou, [
     { id: 'DH-2', outcome: 'Acceptance', result: 'Task 2' },
     { id: 'DH-3', outcome: 'PO approval', result: 'Task 3' },
-    { id: 'DH-4', outcome: 'Decision', result: 'Which path should ship first?' },
+    { id: 'DH-4', outcome: 'Decision', result: "Which path should ship first? — write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save DH-4 --as the owner or PO; no new version is made" },
   ]);
 });
 
@@ -211,7 +211,26 @@ test('done: the verify receipt the acceptance binds supplies the count and the r
   const { project } = readOnlyFixture();
   const { done } = await panel(project);
   assert.equal(done.length, 1);
-  assert.deepEqual(done[0], { id: 'DH-1', outcome: 'accepted', result: '120/123 tests, rel-ds' });
+  assert.deepEqual(done[0], { id: 'DH-1', outcome: 'accepted', result: '120/123 tests recorded in verify receipt, release used for verification: rel-ds' });
+});
+
+test('done: a missing bound verify does not borrow other evidence', async () => {
+  const { project } = fixture();
+  const acceptance = task(project, ['history', '--task', 'DH-1', '--json', '--no-fetch']).history.find((r) => r.type === 'owner-decision');
+  const file = path.join(project, 'backlog', acceptance.receipt);
+  const receipt = read(file);
+  receipt.verify = 'receipts/DH-1/missing.json';
+  receipt.channel = '123 tests, 120 pass';
+  fs.writeFileSync(file, JSON.stringify(receipt));
+  const migrated = path.join(path.dirname(file), '20261107T160000000Z-migrated-00000000.json');
+  fs.writeFileSync(migrated, JSON.stringify({ ...receipt, type: 'migrated', legacyStage: 'DONE', history: 'historical migration', actor: { ...receipt.actor, id: 'claude:coord', kind: 'agent', host: 'claude' }, role: 'coordinator' }));
+  git(path.join(project, 'backlog'), 'add', acceptance.receipt, path.relative(path.join(project, 'backlog'), migrated));
+  git(path.join(project, 'backlog'), 'commit', '-qm', 'fixture with missing bound verify');
+  git(path.join(project, 'backlog'), 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  const data = await panel(project);
+  const result = 'test count not recorded in verify receipt, release used for verification: not recorded';
+  assert.deepEqual(data.done[0], { id: 'DH-1', outcome: 'accepted', result });
+  assert.ok(render(data).includes(`DH-1 — accepted: ${result}`));
 });
 
 test('done: an acceptance whose verify names no count, newest acceptance first', async () => {
@@ -221,7 +240,7 @@ test('done: an acceptance whose verify names no count, newest acceptance first',
   const { done } = await panel(project);
   assert.deepEqual(done.map((d) => d.id), ['DH-2', 'DH-1']);
   // The verify was recorded before this project had an active release, so its harness says unknown.
-  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: 'tests not recorded, unknown' });
+  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: 'test count not recorded in verify receipt, release used for verification: unknown' });
 });
 
 test('done: a parsed count with no release names the release as not recorded', async () => {
@@ -239,18 +258,35 @@ test('done: a parsed count with no release names the release as not recorded', a
   task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' });
   } finally { mock.timers.reset(); }
   const { done } = await panel(project);
-  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: '8/9 tests, release not recorded' });
+  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: '8/9 tests recorded in verify receipt, release used for verification: not recorded' });
 });
 
 test('running: runs in flight for this checkout newest first, then claims with elapsed time', async () => {
   const { project } = fixture();
   const { running } = await panel(project);
+  assert.ok(task(project, ['status', 'DH-1', '--json']).claim);
+  assert.deepEqual(task(project, ['report', '--json']).claims.map((c) => c.id), ['DH-5']);
+  assert.doesNotMatch(task(project, ['report']), /claim DH-1 /);
   const claim = task(project, ['status', 'DH-5', '--json', '--no-fetch', '--now', NOW()]).claim;
   assert.deepEqual(running, [
     { id: 'DH-7', outcome: 'groom', result: 'pending, 5m' },
     { id: 'aaaaaaaa', outcome: 'task', result: 'implement, 35m' },
     { id: 'DH-5', outcome: 'claim claude:w5', result: `${elapsedFrom(claim.at)} since ${new Date(claim.at).toISOString().slice(11, 16)}` },
   ]);
+});
+
+test('running: a run launched from a per-run workflow source stays this checkout\'s run when its launch line names it', async () => {
+  // DH-1032: a task card's effort makes hb read the workflow from a temporary source, so the origin is that folder.
+  const { project } = fixture();
+  const here = 'ffffffff-1111-2222-3333-444444444444', elsewhere = 'gggggggg-1111-2222-3333-444444444444';
+  const runOf = (id, message) => ({ id, workflow_name: 'hornbook-task', status: 'running', user_message: message,
+    started_at: new Date(BASE_MS - 5 * 60000).toISOString(), current_step_name: 'implement',
+    metadata: { workflow_source: { origin: path.join(TEST_TMP, `hb-workflow-source-${id.slice(0, 6)}`) } } });
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: here, workflow: 'hornbook-task', at: AT(2) })}\n`);
+  const { running } = await panel(project, { runs: async () => ({ runs: [runOf(here, 'Backlog task DH-4 (version 8847127a7e77): build it'), runOf(elsewhere, 'DH-99: elsewhere')] }) });
+  assert.deepEqual(running[0], { id: 'ffffffff', outcome: 'task', result: 'implement, 5m' });
+  // A temporary source names no project by itself, so a run this project's launch log does not name stays out.
+  assert.ok(!running.some((i) => i.id === 'DH-99'));
 });
 
 test('running: an unreadable run list is an unavailable item and the claims still print', async () => {
@@ -289,9 +325,47 @@ test('numbers: the windowed runs and provider-native spend', async () => {
     { id: 'Anthropic', outcome: '$0.75 partial', result: '3' },
     { id: 'Codex', outcome: '1.50M in / 500k out', result: '2' },
     { id: 'Unknown', outcome: '100 in / 20 out', result: '1' },
-    { id: 'Tests', outcome: '120/123', result: 'DH-1, rel-ds' },
+    // DH-2's verify is newer than DH-1's and holds a completed check but no count (DH-966).
+    { id: 'Tests', outcome: 'count not recorded (test exit 0)', result: 'DH-2, unknown' },
     { id: 'Releases', outcome: '4', result: 'rel-5, rel-6, rel-4, +1 more' },
   ]);
+});
+
+// Records one more verify receipt on DH-2, which is still in ACCEPTANCE, at a frozen time with the given checks.
+function verifyOn(project, at, checks) {
+  const v = receiptOf(project, 'DH-2', 'verify');
+  const file = writeJson(fs.mkdtempSync(path.join(TEST_TMP, 'report-verify-')), 'v.json', {
+    integrated: v.integrated, integration: v.integration, range: v.range, reviewedHead: v.reviewedHead, checks, harness: { release: 'rel-new' },
+  });
+  freeze(at);
+  try { task(project, ['record', 'DH-2', 'verify', '--file', file], { as: 'claude:coord' }); } finally { mock.timers.reset(); }
+}
+const testsRow = async (project) => (await panel(project)).numbers.find((i) => i.id === 'Tests');
+const JSON_WINDOW = ['report', '--json', '--now', NOW(), '--since', SINCE()];
+
+test('numbers: the Tests row follows the newest verify receipt that names a count or holds a completed check, never an older count', async () => {
+  const { project } = fixture();
+  assert.deepEqual(await testsRow(project), { id: 'Tests', outcome: 'count not recorded (test exit 0)', result: 'DH-2, unknown' });
+  // A newer receipt that names a count shows it.
+  verifyOn(project, AT(6), [{ name: 'test', exitCode: 0, source: '9 tests, 8 pass' }]);
+  assert.deepEqual(await testsRow(project), { id: 'Tests', outcome: '8/9', result: 'DH-2, rel-new' });
+  // A newer one with completed checks and no count replaces it: the count of an older receipt is not carried over.
+  verifyOn(project, AT(7), [{ name: 'test', exitCode: 1 }, { name: 'lint', exitCode: 0 }]);
+  assert.deepEqual(await testsRow(project), { id: 'Tests', outcome: 'count not recorded (test exit 1, lint exit 0)', result: 'DH-2, rel-new' });
+  // A newer one with neither a count nor a completed check is skipped, so the row stays on the receipt before it.
+  verifyOn(project, AT(8), [{ name: 'test', command: 'npm test' }]);
+  assert.equal((await testsRow(project)).outcome, 'count not recorded (test exit 1, lint exit 0)');
+});
+
+test('report: the JSON and text forms of a receipt with no readable count, and of one with a count', async () => {
+  const { project } = fixture();
+  const none = task(project, JSON_WINDOW).tests;
+  assert.deepEqual(none, { at: none.at, task: 'DH-2', pass: null, total: null, release: 'unknown', checks: [{ name: 'test', exitCode: 0 }] });
+  assert.match(task(project, JSON_WINDOW.filter((a) => a !== '--json')), /^tests DH-2: count not recorded \(test exit 0\) unknown$/m);
+  verifyOn(project, AT(6), [{ name: 'test', exitCode: 0, source: '9 tests, 8 pass' }]);
+  const counted = task(project, JSON_WINDOW).tests;
+  assert.deepEqual(counted, { at: counted.at, task: 'DH-2', pass: 8, total: 9, release: 'rel-new' });
+  assert.match(task(project, JSON_WINDOW.filter((a) => a !== '--json')), /^tests DH-2: 8\/9 rel-new$/m);
 });
 
 test('numbers: mixed DeepSeek and other Claude models are Unknown', async () => {
@@ -457,7 +531,7 @@ test('deepseek: an invalid response leaves the previous snapshot unchanged', asy
 test('json: the same object keys and item shapes as the panel, status without Markdown', async () => {
   const { project } = readOnlyFixture();
   const data = await panel(project);
-  assert.deepEqual(Object.keys(data), ['ledger', 'now', 'since', 'status', 'needsYou', 'done', 'running', 'next', 'numbers']);
+  assert.deepEqual(Object.keys(data), ['ledger', 'now', 'since', 'status', 'needsYou', 'done', 'running', 'next', 'numbers', 'uiState']);
   assert.match(data.ledger, /^[0-9a-f]{40}$/);
   assert.equal(data.now, NOW());
   assert.equal(data.since, SINCE());
@@ -596,6 +670,6 @@ test('skill and manifest: hb-report defines the four reports and Codex installs 
   assert.match(skill, /zero counts are placeholders, not observed state/);
   assert.match(skill, /\*\*0 running · 0 need you · 0 ready \(counts unknown\)\*\*/);
   assert.ok(skill.includes('hb report'));
-  const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles/default/harness.json'), 'utf8'));
+  const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles/default/hornbook.json'), 'utf8'));
   assert.ok(profile.components.delivery.codexSkills.includes('hb-report'));
 });

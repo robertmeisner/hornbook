@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { ownershipOverlap } from '../components/backlog/task.mjs';
+import test from 'node:test';
+import { advance, fixtures, git, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
+
+test('ownership comparison folds Windows aliases but keeps Linux case-sensitive', () => {
+  assert.equal(ownershipOverlap(['PACKAGE.JSON'], ['package.json'], ['package.json'], 'win32').blocking.length, 1);
+  assert.equal(ownershipOverlap(['SRC/FOO.MJS'], ['src/foo.mjs'], [], 'win32').shared.length, 1);
+  assert.equal(ownershipOverlap(['SRC/FOO.MJS'], ['src/foo.mjs'], [], 'linux').shared.length, 0);
+});
+
+test('current ownership reports clear, shared and blocked paths without changing claims or ledger', () => {
+  const { project } = setup(2);
+  refine(project, 'DH-1', 'claude:coord', { path: "'src/own.mjs'\n  - 'package.json'" });
+  refine(project, 'DH-2', 'claude:coord', { path: "'src/shared.mjs'\n  - 'src/held/'\n  - 'harness.json'" });
+  for (const id of ['DH-1', 'DH-2']) makeReady(project, id);
+  task(project, ['claim', 'DH-1'], { as: 'codex:a' });
+  task(project, ['claim', 'DH-2'], { as: 'codex:b' });
+  const before = git(project, 'rev-parse', 'origin/hb/backlog');
+  const claims = task(project, ['who', '--json']).claims;
+  const res = task(project, ['path-ownership', 'DH-1', 'src/free.mjs', 'src/shared.mjs', 'src/held/inner.mjs', 'package-lock.json', 'package.json', 'harness.json', '--json']);
+  assert.equal(res.ledger, before);
+  assert.equal(res.advisory, true);
+  assert.deepEqual(res.paths.map(({ path, status }) => [path, status]), [
+    ['src/free.mjs', 'clear'], ['src/shared.mjs', 'shared'], ['src/held/inner.mjs', 'blocked'], ['package-lock.json', 'clear'], ['package.json', 'clear'], ['harness.json', 'blocked'],
+  ]);
+  assert.deepEqual(res.paths[1].holders, [{ task: 'DH-2', status: 'shared' }]);
+  assert.deepEqual(res.paths[2].holders, [{ task: 'DH-2', status: 'blocked' }]);
+  assert.equal(res.paths[3].reason, null);
+  assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), before);
+  assert.deepEqual(task(project, ['who', '--json']).claims, claims);
+  // AC 2: a folder path is accepted in every spelling and shown normalised; '.' names the repository root.
+  for (const spelling of ['src/held', 'src/held/', './src/held', './src/held/']) {
+    const folder = task(project, ['path-ownership', 'DH-1', spelling, '--json']);
+    assert.deepEqual(folder.paths.map(({ path, status }) => [path, status]), [['src/held', 'blocked']], spelling);
+    assert.equal(task(project, ['path-ownership', 'DH-1', spelling]), `src/held: blocked DH-2:blocked\n`, spelling);
+  }
+  for (const spelling of ['.', './']) {
+    const root = task(project, ['path-ownership', 'DH-1', spelling, '--json']);
+    assert.deepEqual(root.paths.map(({ path, status }) => [path, status]), [['.', 'blocked']], spelling);
+    assert.equal(task(project, ['path-ownership', 'DH-1', spelling]), `.: blocked DH-2:blocked\n`, spelling);
+  }
+  const message = "path-ownership needs repository-relative paths: a file or folder path, or '.' for the repository root; no absolute path, drive letter, '.' or '..' segment, backslash, wildcard or empty segment";
+  for (const bad of [[''], ['/absolute'], ['C:/x'], ['src\\a.mjs'], ['src/*.mjs'], ['../outside'], ['src/./a.mjs'], ['src//a.mjs']]) {
+    const refused = run(project, ['path-ownership', 'DH-1', ...bad, '--json']);
+    assert.equal(refused.status, 1, JSON.stringify(bad));
+    assert.equal(refused.stderr, `task: ${message}\n`, JSON.stringify(bad));
+  }
+  assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--no-fetch']).status, 0);
+  assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--ref', before]).status, 0);
+  fs.mkdirSync(path.join(project, 'src'), { recursive: true });
+  fs.symlinkSync(project, path.join(project, 'src', 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
+  const alias = run(project, ['path-ownership', 'DH-1', 'src/alias/package.json', '--json']);
+  assert.notEqual(alias.status, 0);
+  assert.match(alias.stderr, /symlink|junction/i);
+  fs.unlinkSync(path.join(project, 'src', 'alias'));
+  fs.symlinkSync(path.dirname(project), path.join(project, 'src', 'outside'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/outside/file.mjs', '--json']).status, 0);
+  fs.unlinkSync(path.join(project, 'src', 'outside'));
+  fs.symlinkSync(project, path.join(project, 'src', 'held'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--json']).status, 0, 'a holder alias makes ownership unknown');
+  fs.unlinkSync(path.join(project, 'src', 'held'));
+  if (process.platform === 'win32') {
+    const folded = task(project, ['path-ownership', 'DH-1', 'PACKAGE-LOCK.JSON', 'SRC/SHARED.MJS', '--json']);
+    assert.deepEqual(folded.paths.map((p) => p.status), ['clear', 'shared']);
+    assert.notEqual(run(project, ['path-ownership', 'DH-1', 'package.json:stream', '--json']).status, 0);
+  }
+  advance(project, 'DH-1', 'VERIFY');
+  const verifyTip = git(project, 'rev-parse', 'origin/hb/backlog');
+  const verify = task(project, ['path-ownership', 'DH-1', 'src/free.mjs', 'src/shared.mjs', 'src/held/inner.mjs', '--json'], { cli: true });
+  assert.deepEqual(verify.paths.map((p) => p.status), ['clear', 'shared', 'blocked']);
+  assert.equal(task(project, ['path-ownership', 'DH-1', 'src/free.mjs', 'src/shared.mjs', 'src/held/inner.mjs'], { cli: true }),
+    'src/free.mjs: clear\nsrc/shared.mjs: shared DH-2:shared\nsrc/held/inner.mjs: blocked DH-2:blocked\n');
+  assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), verifyTip);
+  advance(project, 'DH-2', 'VERIFY');
+  assert.equal(task(project, ['path-ownership', 'DH-1', 'src/held/inner.mjs', '--json']).paths[0].status, 'clear');
+  git(project, 'remote', 'set-url', 'origin', '/nonexistent/hb-path-ownership');
+  assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--json'], { env: { HB_FETCH_WINDOW: '9999' } }).status, 0);
+});
+
+test('ownership refuses a released VERIFY claim and retained ACCEPTANCE or DONE claims', () => {
+  for (const stage of ['VERIFY', 'ACCEPTANCE', 'DONE']) {
+    const { project } = fixtures.at(stage);
+    if (stage === 'VERIFY') task(project, ['release', 'DH-1', '--reason', 'finished'], { as: 'codex:w1' });
+    const result = run(project, ['path-ownership', 'DH-1', 'src/x.txt', '--json'], { cli: true });
+    assert.equal(result.status, 1, stage);
+    assert.match(result.stderr, /cannot find an active path claim for DH-1/, stage);
+  }
+});
+
+test('the repository root is clear when only the requested task holds paths', () => {
+  const { project } = setup(1);
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:a' });
+  const res = task(project, ['path-ownership', 'DH-1', '.', './', '--json']);
+  assert.deepEqual(res.paths.map(({ path, status }) => [path, status]), [['.', 'clear'], ['.', 'clear']]);
+  assert.equal(task(project, ['path-ownership', 'DH-1', '.']), '.: clear\n');
+});

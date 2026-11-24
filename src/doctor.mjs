@@ -4,20 +4,37 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
-import { personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
+import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
+import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
+import { partsOf, versionsOf } from './changes.mjs';
+
+// What is shared and what the project pins, said where the versions are shown.
+export const SPLIT = 'hb itself (bin/hb.mjs and src/: init, apply, doctor, run, brief, start, help) is one program, shared on the machine or kept per project; the parts below (skills, workflows, policy, hooks, the task script that runs every hb task command, the lock) were installed into this project by its active release and are pinned by it, so a newer hb can meet an older release. While they are older than this hb, hb refuses new runs, hb lane commands other than land, hb deliver, hb pump and every hb task command that writes except the ledger decisions accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save and new (the reads of hb task run too), which still run through the installed task script of the project; hb lane land can finish a checked lane through the verified active-release host, subject to orientation and landing checks; the way out (apply, upgrade, install, activate, rollback, build, validate, diff, sync, doctor, changes, help, start, --version, projects and the hb run forms that wait for, check, resume or cancel a run) runs too, and an update can run while runs finish on the release they started on:';
+import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
+import { POLICY_PARTS_FILE, builderIdentity, builderRoot } from './build.mjs';
+import { compareVersions } from './identity.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
 import { loadManifest } from './manifest.mjs';
-import { deepseekRelease, onDeepseek, readModelSet, readModels } from './models.mjs';
-import { JEV_MARKER, readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
-import { toolInstalled, toolPath } from './tools.mjs';
-import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
+import { probeReminder, probeStatus } from './probe.mjs';
+import { PROVIDER_CLI } from './provider-cli.mjs';
+import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
+import { RTK_SKIP, isConfigBlockSkip, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { sourceAgrees, sourceCheckout } from './source-release.mjs';
+import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
+import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
+import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
+import { gitVersion } from './git-version.mjs';
+import { manifestName, manifestPath, showState, statePath, stateRel, currentWorkflow, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
+
+// A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
+const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
 
 function backlogReport(project) {
-  const script = path.resolve(project, '.harness/bin/task.mjs');
+  const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) return { state: 'not installed' };
-  const calls = [['list', '--json'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
+  const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
   const results = [];
   for (const args of calls) {
     const result = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: path.resolve(project) }, windowsHide: true });
@@ -43,13 +60,49 @@ function backlogReport(project) {
   for (const task of leaves) counts.set(task.stage, (counts.get(task.stage) ?? 0) + 1);
   const stages = Object.fromEntries(counts);
   const claims = who.claims.map((c) => ({ task: c.task, actor: c.actor.id, expires: c.expires, expired: c.expired }));
-  return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, verify: verifyResult };
+  return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, settings: { integration: list.settings?.integration ?? null, legacyIntegration: list.settings?.legacyIntegration ?? null, legacyRetiredHead: list.settings?.legacyRetiredHead ?? null }, mismatches: list.mismatches ?? [], verify: verifyResult };
 }
 
-function agentAuth(env = process.env) {
-  const claude = run('claude', ['auth', 'status'], { allowFail: true, env });
+// The caller supplies a fresh origin read; this diagnostic never fetches or changes a ref.
+export function integrationWarnings({ integration, legacyIntegration, legacyRetiredHead } = {}, compared) {
+  if (!legacyIntegration) return [];
+  const warnings = [];
+  if (!integration || integration === legacyIntegration) warnings.push(`integration transition unfinished: integration ${integration ?? '(unset)'}; legacyIntegration ${legacyIntegration}; choose a different integration branch`);
+  if (!compared?.ok) return [...warnings, `integration comparison unavailable for ${integration ?? '(unset)'} and ${legacyIntegration}: cannot read origin`];
+  const heads = new Map(compared.stdout.trim().split(/\r?\n/).map((line) => line.split(/\s+/)).filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
+  const branches = [...new Set([integration, ...(!legacyRetiredHead ? [legacyIntegration] : [])].filter(Boolean))];
+  for (const branch of branches) if (!heads.has(`refs/heads/${branch}`)) warnings.push(`integration comparison: origin has no ${branch}`);
+  const target = heads.get(`refs/heads/${integration}`), legacy = heads.get(`refs/heads/${legacyIntegration}`);
+  if (legacyRetiredHead) {
+    if (legacy && legacy !== legacyRetiredHead) warnings.push(`legacy branch ${legacyIntegration} head ${legacy.slice(0, 12)} differs from recorded retired head ${legacyRetiredHead.slice(0, 12)}; the coordinator must investigate`);
+  } else if (target && legacy && target !== legacy) warnings.push(`integration branches differ: ${integration} ${target.slice(0, 12)}; ${legacyIntegration} ${legacy.slice(0, 12)}; the temporary legacy drain needs the coordinator's attention`);
+  return warnings;
+}
+
+const claimRefresh = 'git fetch --prune origin "+refs/heads/hb/*:refs/remotes/origin/hb/*"';
+const claimGuidance = `Comparison uses local origin-tracking refs. Before relying on it, run ${claimRefresh}; this updates and prunes cached hb refs, including deleted task branches, regardless of configured fetch refspecs. A failed fetch leaves the comparison unverified. Run preflight remains authoritative; follow its stale-branch recovery guidance or see the guide's "A task branch built on an older release".`;
+
+function claimReleases(project, backlog, active) {
+  if (backlog.state !== 'ok') return { state: 'unavailable', reason: 'backlog unavailable', guidance: claimGuidance, claims: [] };
+  if (!active) return { state: 'unavailable', reason: 'active release unavailable', guidance: claimGuidance, claims: [] };
+  const claims = backlog.claims.filter((c) => !c.expired).map(({ task, actor }) => {
+    const branch = `hb/task/${task}`;
+    const shown = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) && showState((spec) => git(project, 'show', spec), `refs/remotes/origin/${branch}`, 'ledger.json');
+    let release;
+    try { release = shown?.ok && JSON.parse(shown.stdout).release; } catch { /* unreadable ledger */ }
+    if (typeof release !== 'string' || !release) return { task, actor, branch, state: 'unavailable', reason: 'cached branch or release unreadable', activeRelease: active };
+    return { task, actor, branch, state: release === active ? 'matching' : 'stale', branchRelease: release, activeRelease: active };
+  });
+  return { state: 'ok', guidance: claimGuidance, claims };
+}
+
+// `claudeEnv` is the environment the Claude run uses; null when its Claude config folder is unusable, so Claude is not asked.
+export function agentAuth(env = process.env, claudeEnv = env) {
   let loggedIn = false;
-  try { loggedIn = JSON.parse(claude.stdout).loggedIn; } catch {}
+  if (claudeEnv) {
+    const claude = run('claude', ['auth', 'status'], { allowFail: true, env: claudeEnv });
+    try { loggedIn = JSON.parse(claude.stdout).loggedIn; } catch {}
+  }
   const codex = run('codex', ['login', 'status'], { allowFail: true, env });
   return { claude: loggedIn, codex: codex.ok && /logged in/i.test(codex.stdout + codex.stderr) };
 }
@@ -59,11 +112,13 @@ function claudePlugins(project, env = process.env) {
   try { return JSON.parse(res.stdout); } catch { return null; }
 }
 
+// true: the user's Codex config lists the project; false: no file, or the project is not listed; null: the file cannot be
+// read for any reason but its absence, so trust is unknown. Never throws. It reads first: existsSync is false on any stat
+// error (an unsearchable folder in the path), which would call an unreadable file "not trusted".
 function codexTrusted(project, env = process.env) {
-  const file = path.join(userHome(env), '.codex/config.toml');
-  if (!exists(file)) return false;
   const key = project.replaceAll('\\', '\\\\').toLowerCase();
-  const text = fs.readFileSync(file, 'utf8').toLowerCase();
+  let text;
+  try { text = fs.readFileSync(path.join(userHome(env), '.codex/config.toml'), 'utf8').toLowerCase(); } catch (e) { return ['ENOENT', 'ENOTDIR'].includes(e.code) ? false : null; }
   return text.includes(`[projects.'${project.toLowerCase()}']`) || text.includes(`[projects."${key}"]`);
 }
 
@@ -161,8 +216,8 @@ export function codexHookStatus(project, entries, env = process.env, home = user
 }
 
 // The RTK that the user's Claude hook runs: its executable (a bare rtk resolves on PATH) and its version.
-export function claudeRtk(home, versionOf) {
-  const file = path.join(home, '.claude/settings.json');
+export function claudeRtk(claudeDir, versionOf) {
+  const file = path.join(claudeDir, 'settings.json');
   if (!exists(file)) return null;
   let settings;
   try { settings = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { unreadable: true }; }
@@ -182,11 +237,12 @@ export function rtkVersion(exe) {
 }
 
 // The row's text and warnings for the RTK the Claude hook runs, against the pinned version.
-export function rtkHookReport(hook, pinned) {
+// `installable` is false on a platform with no download, where `hb tools` is not a way to the pinned RTK.
+export function rtkHookReport(hook, pinned, installable = true) {
   if (!hook) return { active: 'claude: no hook', warnings: [] };
   if (hook.unreadable) return { active: 'claude: user settings unreadable', warnings: ['the user Claude settings are not valid JSON; the RTK the Claude hook runs is unknown'] };
   const where = hook.bare ? 'PATH' : hook.exe;
-  if (!hook.version) return { active: `claude: user hook runs rtk of unknown version (${where})`, warnings: [`could not read the version of the RTK the Claude hook runs (${where})`] };
+  if (!hook.version) return { active: `claude: user hook runs rtk of unknown version (${where})`, warnings: [`could not read the version of the RTK the Claude hook runs (${where}); harmless for hb, which works without it (RTK only shortens command output)${installable ? "; to use the pinned RTK, run hb tools and then the hook command doctor names (the person's step, since it changes their Claude settings)" : ''}`] };
   const warnings = hook.version === pinned ? [] : [`the Claude hook runs rtk ${hook.version} (${where}); the pinned version is ${pinned}`];
   return { active: `claude: user hook runs rtk ${hook.version} (${where})`, warnings };
 }
@@ -203,16 +259,63 @@ export function stepLine(s) {
   return `${head}: shell ${c.shell}, rewritten ${c.rewritten}, piped ${c.piped} (rewritten part ${c.rewrittenPart}, of which partly ${c.partly}; raw ${c.raw}${align}), unmatched hook ${c.unmatchedHook}, skills ${c.skills.length ? c.skills.join(', ') : 'none'}${other}.`;
 }
 
-function pushState(project, id) {
-  const base = git(project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').stdout.trim()
-    || (git(project, 'rev-parse', '--verify', 'origin/main').ok ? 'origin/main' : '');
-  if (!base) return 'no git remote: worktree runs need one (or --no-worktree)';
-  const shown = git(project, 'show', `${base}:.harness/ledger.json`);
+// Share the current origin-base lookup between release status and workflow-plugin warnings.
+function originBase(project) {
+  const refs = git(project, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').stdout.split(/\r?\n/)
+    .filter((r) => r && r !== 'refs/remotes/origin/HEAD').map((r) => r.slice('refs/remotes/'.length));
+  const head = git(project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').stdout.trim();
+  const upstream = git(project, 'rev-parse', '--abbrev-ref', '@{upstream}').stdout.trim();
+  const base = [head, 'origin/main', upstream].find((r) => refs.includes(r)) ?? (refs.length === 1 ? refs[0] : '');
+  return { refs, base };
+}
+
+// Claude workflow steps name these plugins, and a worktree sees only what is on the base branch, so a folder that is
+// not committed and pushed makes the step fail instead of running unguarded. pushState reports a missing remote.
+// A release with no Claude step has no step that names a plugin, so it gets no warning.
+export function workflowPluginWarnings(project, release) {
+  const listed = release.archon?.workflowPlugins ?? [];
+  const base = listed.length && hasClaudeStep(release.archon) ? originBase(project).base : '';
+  if (!base) return [];
+  return listed.flatMap((id) => {
+    const { dir, name } = release.plugins.find((p) => p.id === id) ?? {};
+    if (!dir) return [];
+    const pluginId = name ? `${name}@skills-dir` : id;
+    const tree = git(project, 'ls-tree', '-r', '--name-only', base, '--', `.claude/skills/${dir}/`);
+    if (!tree.ok) return []; // a base ref that cannot be read is reported by pushState
+    return tree.stdout.trim() ? [] : [`workflow plugin ${pluginId} is not on ${base}: commit and push .claude/skills/${dir}; Claude workflow steps run in worktrees made from ${base}, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: ${pluginId}"`];
+  });
+}
+
+
+// The ref the release ledger is read on: origin's default branch, origin/main, the branch checked out here tracks, else
+// the only branch of origin that is fetched. `no git remote` means no origin at all.
+export function pushState(project, id) {
+  const { refs, base } = originBase(project);
+  if (!refs.length && !git(project, 'remote', 'get-url', 'origin').ok) return 'no git remote: worktree runs need one (or --no-worktree)';
+  if (!base) {
+    if (!refs.length) return 'not pushed: origin is configured but none of its branches is fetched; run git fetch origin';
+    const ledger = git(project, 'show', 'refs/remotes/origin/hb/backlog:hb.json');
+    let branch;
+    try { branch = ledger.ok ? JSON.parse(ledger.stdout).integration : null; } catch { /* unreadable ledger */ }
+    if (typeof branch !== 'string' || branch.startsWith('-') || !git(project, 'check-ref-format', `refs/heads/${branch}`).ok) {
+      return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is unavailable; inspect the ledger and determine the integration branch before setting the origin default`;
+    }
+    const bashQuote = (value) => /^[A-Za-z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+    const powershellQuote = (value) => /^[A-Za-z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "''")}'`;
+    const ref = `refs/heads/${branch}:refs/remotes/origin/${branch}`;
+    const command = (quote, separator) => (refs.includes(`origin/${branch}`) ? '' : `git fetch origin ${quote(ref)}${separator}`) + `git remote set-head origin ${quote(branch)}`;
+    const bash = command(bashQuote, ' and ');
+    const powershell = command(powershellQuote, ' and ');
+    const fix = bash === powershell ? `run ${bash}`
+      : `Bash: ${command(bashQuote, '; ')}; PowerShell: ${command(powershellQuote, '; ')}`;
+    return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is ${branch}; ${fix}`;
+  }
+  const shown = showState((spec) => git(project, 'show', spec), base, 'ledger.json');
   if (!shown.ok) return `not pushed: ${base} has no ledger`;
   return JSON.parse(shown.stdout).release === id ? `pushed to ${base}` : `not pushed: ${base} has ${JSON.parse(shown.stdout).release}`;
 }
 
-export function skillWarnings(project, ledger) {
+export function skillWarnings(project, ledger, claudeDir = path.join(userHome(), '.claude')) {
   const warnings = [];
   const root = path.join(project, '.claude/skills');
   const owned = new Set(Object.keys(ledger.files).map((file) => /^\.claude\/skills\/([^/]+)\//.exec(file)?.[1]).filter(Boolean));
@@ -229,8 +332,8 @@ export function skillWarnings(project, ledger) {
   for (const name of owned) {
     if (name.startsWith('hb-')) continue;
     const local = path.join(root, name);
-    const personal = path.join(userHome(), '.claude/skills', name);
-    if (exists(local) && exists(personal) && treeHash(local) !== treeHash(personal)) warnings.push(`personal skill ${name} takes precedence over the pinned project copy and has different content`);
+    const personal = claudeDir && path.join(claudeDir, 'skills', name);
+    if (personal && exists(local) && exists(personal) && treeHash(local) !== treeHash(personal)) warnings.push(`personal skill ${name} takes precedence over the pinned project copy and has different content`);
   }
   return warnings;
 }
@@ -274,40 +377,142 @@ export function gitConfigWarnings(counts) {
   return counts.filter((c) => c.count > 0).map(({ origin, count }) => `${count} stale Archon worktree entr${count === 1 ? 'y' : 'ies'} in ${origin}; hb never edits this file, remove those lines yourself`);
 }
 
-// The checks the next steps ask for, bound to one project and environment. `home` and `versionOf` are the user's home
-// and the RTK version reader, injected by tests.
-export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion } = {}) {
+// Only the releases below were observed repairing a copied backlog fixture worktree; this is evidence, not a minimum.
+export function gitSnapshotWarnings(version) {
+  if (!version) return ['the Git version could not be read (git --version); copied backlog fixture worktrees were observed to fail on Git 2.43 and pass on Git 2.56, and no other release was measured'];
+  const [, major, minor] = version.match(/^(\d+)\.(\d+)/) ?? [];
+  if (Number(major) !== 2 || Number(minor) !== 43) return [];
+  return ['Git 2.43 was observed to leave a copied backlog fixture worktree pointing at the original after git worktree repair, so backlog test files that use fixture snapshots fail there; Git 2.56 was observed to pass. No other release was measured, so hb states no minimum Git version for this'];
+}
+
+// The command `which`/`where` output names: the first executable line, and on Windows the first .cmd, .bat or .exe line,
+// because npm's hb.cmd shim works where its extensionless shell shim does not.
+export function cliTarget(lines, platform = process.platform) {
+  const found = lines.map((line) => line.trim()).filter(Boolean);
+  if (platform !== 'win32') return found[0] ?? null;
+  return found.find((line) => /\.(cmd|bat|exe)$/i.test(line)) ?? found[0] ?? null;
+}
+
+// How to run the resolved hb's `version` command. On Windows through cmd.exe, so npm's hb.cmd shim works; the quoted
+// absolute path keeps the current directory from shadowing it.
+export function cliInvocation(command, { platform = process.platform, env = process.env } = {}) {
+  if (platform !== 'win32') return { file: command, args: ['version'] };
+  return { file: env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', `""${command}" version"`], windowsVerbatimArguments: true };
+}
+
+const CLI_TIMEOUT_MS = 5000;
+
+// The hb on PATH, read from its `version` JSON: absent when it cannot be resolved or `which`/`where` cannot be spawned.
+function cliIdentity(env, timeout) {
+  const found = run(process.platform === 'win32' ? 'where' : 'which', ['hb'], { allowFail: true, env });
+  const command = found.ok ? cliTarget(found.stdout.split(/\r?\n/), process.platform) : null;
+  if (!command) return { state: 'absent' };
+  const invocation = cliInvocation(command, { env });
+  const result = run(invocation.file, invocation.args, { allowFail: true, timeout, windowsVerbatimArguments: invocation.windowsVerbatimArguments, env });
+  let builder;
+  try { builder = JSON.parse(result.stdout).builder; } catch { /* unreadable identity */ }
+  if (!result.ok || typeof builder?.version !== 'string' || typeof builder?.fingerprint !== 'string') return { state: 'unverified', command };
+  return { state: builder.fingerprint === builderIdentity().fingerprint ? 'same' : 'different', command, version: builder.version, revision: typeof builder.revision === 'string' ? builder.revision : null, fingerprint: builder.fingerprint };
+}
+
+// The release's Archon facts, or those of harness.json before a release: what claudeConfig reads to tell whether a Claude step runs.
+function archonFacts(project) {
+  try {
+    const id = readActive(project).release;
+    const file = id && path.join(releasePath(project, id), 'release.json');
+    if (file && exists(file)) return readJson(file).archon;
+    const manifest = loadManifest(project);
+    const entries = (readModels(project, providerTable(manifest)) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null))?.entries ?? [];
+    return { provider: manifest.archon?.provider, ...(entries.length && { models: { all: Object.fromEntries(entries.map((e, i) => [i, e])) } }) };
+  } catch { return null; }
+}
+
+// The installed workflow files as { name: text }, or null when none can be read: the steps' side of the rules by context.
+function installedWorkflows(project) {
+  const root = path.join(project, workflowLayout(project, 'installed').installed);
+  try {
+    const files = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => [d.name, path.join(root, d.name, `${d.name}.yaml`)]).filter(([, file]) => exists(file));
+    return files.length ? Object.fromEntries(files.map(([name, file]) => [name, fs.readFileSync(file, 'utf8')])) : null;
+  } catch { return null; }
+}
+
+// The checks the next steps ask for, bound to one project and environment. `home`, `versionOf` and `cliTimeout` are the
+// user's home, the RTK version reader and the bound on the hb on PATH, injected by tests.
+export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion, cliTimeout = CLI_TIMEOUT_MS, platform = hostPlatform() } = {}) {
   const once = (fn) => { let done = false; let value; return () => (done ? value : ((done = true), (value = fn()))); };
   const paths = new Map();
+  // The Claude config folder a run of this project uses (src/claude-config.mjs), with the env its claude calls get. Nothing
+  // reads the default folder when another applies. `dir` is the default folder's own path unless one is named.
+  const claude = once(() => {
+    try {
+      const config = claudeConfig(archonFacts(project), env);
+      const chosen = claudeEnv(config, env);
+      return { config, named: namedFolder(config), env: chosen.env, removed: chosen.removed, dir: namedFolder(config) ?? path.join(home, '.claude') };
+    } catch (e) { return { error: e.message }; }
+  });
   return {
+    platform,
     onPath: (cmd) => {
       if (!paths.has(cmd)) paths.set(cmd, run(process.platform === 'win32' ? 'where' : 'which', [cmd], { allowFail: true, env }).ok);
       return paths.get(cmd);
     },
-    auth: once(() => agentAuth(env)),
-    plugins: once(() => claudePlugins(project, env)),
+    cli: once(() => cliIdentity(env, cliTimeout)),
+    claude,
+    auth: once(() => agentAuth(env, claude().error ? null : claude().env)),
+    plugins: once(() => (claude().error ? null : claudePlugins(project, claude().env))),
     codexTrusted: once(() => codexTrusted(project, env)),
-    claudeHook: once(() => claudeRtk(home, versionOf)),
+    claudeHook: once(() => (claude().error ? null : claudeRtk(claude().dir, versionOf))),
     local: once(() => readLocal(project)),
     toolInstalled: (name, tool) => toolInstalled(name, tool, env),
-    jevLauncher: once(() => { const file = launcher(env); return exists(file) ? file : null; }),
+    jevLauncher: once(() => { const file = launcher(env); return file && exists(file) ? file : null; }),
+    codexHookTracked: once(() => trackedCodexHook(project)),
   };
 }
+
+// The entry a project adds to its own tracked .codex/hooks.json. It names rtk on PATH: a tracked file is shared, so it
+// must not hold this machine's tool path.
+const CODEX_HOOK_ENTRY = '{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook codex"}]}';
 
 const NOT_INSTALLED_NOTE = 'No provider CLI this release needs is installed. These still work: the backlog commands (hb task ...), hb build, hb install and hb activate, and the project\'s own checks. Every workflow run (hb run) fails. Do the provider and agent steps below to enable runs.';
 const nextStep = (id, what, why, actor, step, check) => ({ id, what, why, actor, step, check });
 
-// Rules 1-5: the provider CLIs, their sign-ins and the DeepSeek key. Every source, release or manifest, emits these.
-function providerSteps({ providers, deepseek, probe, env }) {
+const identityText = (version, revision) => `version ${version ?? 'unknown'} revision ${revision ?? 'unknown'}`;
+
+// One warning for an hb on PATH that is not the running builder, and the person's step to replace it. Never run by an agent.
+export function cliWarning(cli, running) {
+  return `the hb on PATH (${cli.command}) is ${identityText(cli.version, cli.revision)}; the running builder is ${identityText(running.version, running.revision)}`;
+}
+
+export function cliStep(running) {
+  return nextStep('hb-cli', 'the hb on PATH is not the running builder', 'commands that use the hb on PATH run an older build, even when it reports the same version', 'person', `npm install -g "${builderRoot}"`, `hb --version shows hb ${running.version} revision ${running.revision ?? 'unknown'}`);
+}
+
+// Rules 1-5: the provider CLIs, their sign-ins, the DeepSeek key and the key of each mapped vendor ({ vendor, key } in `keys`).
+// Every source, release or manifest, emits these.
+function providerSteps({ providers, deepseek, keys = [], probe, env }) {
   const items = [];
   const has = (p) => providers.includes(p);
-  if (has('claude') && !probe.onPath('claude')) items.push(nextStep('claude-cli', 'Claude Code CLI is not installed', 'the project runs AI steps on Claude Code', 'person', 'npm install -g @anthropic-ai/claude-code', 'claude --version'));
-  if (has('codex') && !probe.onPath('codex')) items.push(nextStep('codex-cli', 'Codex CLI is not installed', 'the project runs AI steps on Codex', 'person', 'npm install -g @openai/codex', 'codex --version'));
-  if (has('claude') && !deepseek && probe.onPath('claude') && !probe.auth().claude) items.push(nextStep('claude-login', 'Claude Code is not signed in', 'the project runs AI steps on Claude Code', 'person', 'claude auth login', 'claude auth status reports "loggedIn": true'));
-  if (has('codex') && probe.onPath('codex') && !probe.auth().codex) items.push(nextStep('codex-login', 'Codex is not signed in', 'the project runs AI steps on Codex', 'person', 'codex login', 'codex login status reports logged in'));
+  if (has('claude') && !probe.onPath('claude')) items.push(nextStep('claude-cli', PROVIDER_CLI.claude.title, 'the project runs AI steps on Claude Code', 'person', PROVIDER_CLI.claude.install, 'claude --version'));
+  // A Claude-only project needs no Codex: its agent sets the model set instead of asking the person to install it.
+  const codexWhy = 'the project runs AI steps on Codex (hb init picks the model set from the tools signed in: a project that runs on Claude Code only gets "modelSet": "sonnet-only" in the manifest; to change the set later, edit "modelSet" there, then hb build --bump patch and hb apply)';
+  if (has('codex') && !probe.onPath('codex')) items.push(nextStep('codex-cli', PROVIDER_CLI.codex.title, codexWhy, 'person', PROVIDER_CLI.codex.install, 'codex --version'));
+  const folder = probe.claude?.() ?? {};
+  if (has('claude') && !deepseek && probe.onPath('claude') && folder.error) items.push(nextStep('claude-login', 'the Claude config folder of a run is unusable', 'the project runs AI steps on Claude Code', 'person', folder.error, 'hb doctor no longer lists claude-login'));
+  else if (has('claude') && !deepseek && probe.onPath('claude') && !probe.auth().claude) items.push(folder.named
+    ? nextStep('claude-login', `Claude Code is not signed in in ${folder.named}`, 'the project runs AI steps on Claude Code', 'person', claudeLoginCommand(folder.named), `claude auth status, run with CLAUDE_CONFIG_DIR=${shellFolder(folder.named)}, reports "loggedIn": true`)
+    : nextStep('claude-login', 'Claude Code is not signed in', 'the project runs AI steps on Claude Code', 'person', 'claude auth login', 'claude auth status reports "loggedIn": true'));
+  if (has('codex') && probe.onPath('codex') && !probe.auth().codex) items.push(nextStep('codex-login', 'Codex is not signed in', codexWhy, 'person', 'codex login', 'codex login status reports logged in'));
+  // A key is judged in the environment a run gets, which the Claude config folder may have stripped of it.
+  const gets = folder.env ? folder : { env };
+  for (const { vendor, key } of keys) {
+    if (!(gets.env[key] ?? '').trim()) items.push(nextStep(`${vendor}-key`, `${key} is not set`, `the project maps AI steps to ${vendor}`, 'person', `set ${key} in the shell profile or the system environment, not in a file${removedNote(key, gets.removed)}`, `hb doctor reports no ${vendor}-key`));
+  }
   if (deepseek && !(env.DEEPSEEK_API_KEY ?? '').trim()) items.push(nextStep('deepseek-key', 'DEEPSEEK_API_KEY is not set', 'every AI step is mapped to DeepSeek', 'person', 'set DEEPSEEK_API_KEY in the shell profile or the system environment, not in a file', 'hb doctor reports no deepseek-key'));
   return items;
 }
+
+// The { vendor, key } of each mapped vendor that has a key variable, once per vendor; a model is <vendor>/<model>.
+const vendorKeys = (pairs) => [...new Map(pairs.filter(([, key]) => key).map(([model, key]) => [model.split('/')[0], { vendor: model.split('/')[0], key }])).values()];
 
 function noteFor(providers, probe) {
   const required = providers.filter((p) => p === 'claude' || p === 'codex');
@@ -316,14 +521,28 @@ function noteFor(providers, probe) {
 
 function jevStep(jev, probe) {
   return jev && !probe.jevLauncher()
-    ? nextStep('jev-launcher', 'the shared Jev launcher is not installed', 'Jev is on for this project', 'person', 'install the shared launcher at HB_JEV_LAUNCHER or %LOCALAPPDATA%\\Jev\\bin\\jev.mjs', 'the launcher file exists and hb doctor shows no jev-launcher')
+    ? nextStep('jev-launcher', 'the Jev launcher is not configured or its file is missing', 'Jev is on for this project; without a launcher every Jev decision falls back to the agent', 'person', 'set HB_JEV_LAUNCHER to the full path of the launcher file (jev.mjs), or install the shared launcher at %LOCALAPPDATA%\\Jev\\bin\\jev.mjs, the default where LOCALAPPDATA is set', 'the launcher file exists and hb doctor shows no jev-launcher')
     : null;
 }
 
+function platformStep(tools, probe) {
+  const current = probe.platform ?? hostPlatform();
+  const refusal = platformRefusal(tools, current);
+  return refusal && nextStep('platform', `this platform (${current}) is not supported`, refusal, 'person', 'use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for this platform to be pinned', 'hb doctor shows no platform warning');
+}
+
+// Doctor's two trust steps, used by its rows and printed by hb trust, so the texts cannot drift. The Claude step names the
+// folder only when one is in force; hb trust prints that folder beside it.
+export const claudeTrustStep = (named) => named ? `start claude in this folder with CLAUDE_CONFIG_DIR=${shellFolder(named)} and accept its workspace trust prompt` : "accept Claude Code's workspace trust prompt in this folder";
+export const codexTrustStep = 'accept the Codex trust prompt and approve the hooks with /hooks';
+
 // Rules 6-11: the pinned tools, Jev, and the Claude and Codex trust and RTK hooks. Only a release records these.
-function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
+function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex }) {
   const items = [];
-  for (const [id, tool] of tools) {
+  // Without a download for this platform `hb tools` cannot install anything: one step replaces the install steps.
+  const unsupported = platformStep(release.tools ?? {}, probe);
+  if (unsupported) items.push(unsupported);
+  for (const [id, tool] of unsupported ? [] : tools) {
     if (!probe.toolInstalled(id, tool)) items.push(nextStep(`tool-${id}`, `pinned tool ${id} is not installed`, `the release pins ${id} and its runs use it`, 'agent', 'hb tools', `${id} row says installed=true`));
   }
   const jevItem = jevStep(jev, probe);
@@ -331,57 +550,87 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
   if (plugins.length && probe.onPath('claude')) {
     const list = probe.plugins();
     if (list && !list.some((p) => p.id === 'hb-core@skills-dir')) {
-      items.push(nextStep('claude-trust', 'Claude Code has not been trusted in this folder', 'without the trust dialog the hb-* plugins do not load', 'person', "accept Claude Code's workspace trust prompt in this folder", 'the "hb-* plugins are not loading" warning is gone'));
+      const named = probe.claude?.().named;
+      items.push(nextStep('claude-trust', 'Claude Code has not been trusted in this folder', 'without the trust dialog the hb-* plugins do not load', 'person', claudeTrustStep(named), 'the "hb-* plugins are not loading" warning is gone'));
     }
   }
   const rtk = tools.find(([id]) => id === 'rtk')?.[1];
-  if (agents.includes('claude') && rtk && probe.toolInstalled('rtk', rtk) && !probe.claudeHook()) {
-    const step = probe.onPath('rtk') ? 'rtk hook claude' : `"${toolPath('rtk', rtk, env)}" hook claude`;
-    items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row no longer says "claude: no hook" and names the installed rtk'));
+  const claude = probe.claude?.() ?? {};
+  if (agents.includes('claude') && rtk && !claude.error && probe.toolInstalled('rtk', rtk)) {
+    const hook = probe.claudeHook();
+    const pinned = `"${toolPath('rtk', rtk, env)}"`;
+    if (!hook) {
+      // `rtk init` installs the hook; `rtk hook claude` is only the command the installed hook then runs.
+      const init = `${probe.onPath('rtk') ? 'rtk' : pinned} init -g --auto-patch`;
+      const step = claude.named ? `CLAUDE_CONFIG_DIR=${shellFolder(claude.named)} ${init}, then check that ${path.join(claude.named, 'settings.json')} holds the hook (if rtk wrote the default Claude settings instead, move the hook entry into that file)` : init;
+      items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row no longer says "claude: no hook" and names the installed rtk'));
+    } else if (rtk.version && hook.version !== rtk.version) {
+      // An unreadable version gets the same step, so the warning that names "the hook command doctor names" is true.
+      items.push(nextStep('claude-rtk-version', `the Claude Code user hook runs rtk ${hook.version ?? 'of unknown version'}, not the pinned ${rtk.version}`, 'the release pins RTK, and Claude commands should run through that version', 'person', `in the user Claude settings (${claude.named ? path.join(claude.named, 'settings.json') : '.claude/settings.json in your home folder'}) change the RTK hook command to: ${pinned} hook claude (written inside a JSON string, each quote is \\")`, 'hb doctor no longer warns that the Claude hook runs another rtk'));
+    }
   }
-  if (agents.includes('codex') && rtk && !probe.local().entries.some((e) => e.kind === 'codex-hook')) {
-    items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row says "codex: project hook"'));
+  if (!unsupported && codex && agents.includes('codex') && rtk && !probe.local().entries.some((e) => e.kind === 'codex-hook')) {
+    // hb sync never writes a file the project tracks, so there the step is the project's own edit, and the check
+    // passes once the tracked file holds the entry.
+    const tracked = probe.codexHookTracked?.() ?? null;
+    if (!tracked) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row says "codex: project hook"'));
+    else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor no longer lists codex-rtk-hook'));
   }
-  if (agents.includes('codex') && probe.onPath('codex') && !probe.codexTrusted()) {
-    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', 'accept the Codex trust prompt and approve the hooks with /hooks', 'the policy row says "codex: config block"'));
+  if (codex && agents.includes('codex') && probe.onPath('codex') && probe.codexTrusted() === false) {
+    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', codexTrustStep, 'hb doctor no longer lists codex-trust'));
   }
   return items;
 }
 
+// A release lists its default provider beside the mapped ones; a model mapping names the provider of every step, so
+// the default is not asked for when no mapped step uses it.
+function releaseProviders(archon = {}) {
+  const mapped = archon.models ? [...new Set(Object.values(archon.models).flatMap((w) => Object.values(w).map((m) => m.provider)).filter(Boolean))] : [];
+  const listed = [...new Set(archon.providers ?? (archon.provider ? [archon.provider] : []))];
+  return mapped.length ? [...new Set([...listed.filter((p) => p !== archon.provider || mapped.includes(p)), ...mapped])] : listed;
+}
+
 function releaseNextSteps(project, id, release, probe, env) {
   const archon = release.archon ?? {};
-  const providers = [...new Set(archon.providers ?? (archon.provider ? [archon.provider] : []))];
+  const providers = releaseProviders(archon);
   const tools = Object.entries(release.tools ?? {}).filter(([tid]) => release.components?.[tid]?.enabled !== false);
-  const extras = { tools, agents: release.agents ?? [], plugins: release.plugins ?? [], jev: exists(path.join(releasePath(project, id), JEV_MARKER)), probe, env };
+  const extras = { tools, codex: providers.includes('codex'), agents: release.agents ?? [], plugins: release.plugins ?? [], jev: exists(sharedWorkflowFile(releasePath(project, id), 'jev.json')), probe, env };
   return {
-    items: [...providerSteps({ providers, deepseek: deepseekRelease(archon.models), probe, env }), ...releaseSteps(release, extras)],
+    items: [...providerSteps({ providers, deepseek: deepseekRelease(archon.models), keys: vendorKeys(Object.values(archon.models ?? {}).flatMap((w) => Object.values(w)).map((p) => [p.model, p.key])), probe, env }), ...releaseSteps(release, extras)],
     note: noteFor(providers, probe),
   };
 }
 
 function manifestNextSteps(project, probe, env) {
+  // The platform does not depend on harness.json, so a project without one still gets the step.
+  const platform = platformStep(builderTools(), probe);
   try {
     const manifest = loadManifest(project);
-    const mapping = readModels(project) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null);
+    const mapping = readModels(project, providerTable(manifest)) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null);
     const entries = mapping?.entries ?? [];
-    const providers = [...new Set([...(manifest.archon?.provider ? [manifest.archon.provider] : []), ...entries.map((e) => e.provider)])];
+    // A model mapping names the provider of every step; the default provider counts only without one.
+    const providers = [...new Set(entries.length ? entries.map((e) => e.provider) : (manifest.archon?.provider ? [manifest.archon.provider] : []))];
     const deepseek = entries.length > 0 && entries.every(onDeepseek);
-    const items = providerSteps({ providers, deepseek, probe, env });
+    const items = [...(platform ? [platform] : []), ...providerSteps({ providers, deepseek, keys: vendorKeys(entries.map((e) => [e.model, e.variable])), probe, env })];
     const jevItem = jevStep(manifest.jev === true, probe);
     if (jevItem) items.push(jevItem);
     return { items, note: noteFor(providers, probe) };
   } catch {
-    return { items: [], note: null };
+    return { items: platform ? [platform] : [], note: null };
   }
 }
 
-// The next steps for a project: derived from its active release when one is installed, otherwise from harness.json.
+// The next steps for a project: derived from its active release when one is installed, otherwise from the manifest.
 // `manifestOnly` is for `hb init`, which lists only what exists before a release.
 export function nextSteps(project, { probe, env = process.env, manifestOnly = false } = {}) {
   probe ??= doctorProbe(project, env);
   const id = readActive(project).release;
   const file = id && !manifestOnly ? path.join(releasePath(project, id), 'release.json') : null;
-  return file && exists(file) ? releaseNextSteps(project, id, readJson(file), probe, env) : manifestNextSteps(project, probe, env);
+  const steps = file && exists(file) ? releaseNextSteps(project, id, readJson(file), probe, env) : manifestNextSteps(project, probe, env);
+  // `hb init` lists only what exists before a release, so the hb on PATH is not its concern.
+  const cli = manifestOnly ? null : probe.cli?.();
+  if (cli?.state === 'different' || cli?.state === 'unverified') steps.items.unshift(cliStep(builderIdentity()));
+  return steps;
 }
 
 export function printNextSteps(items, note = null, write = console.log) {
@@ -397,73 +646,153 @@ export function printNextSteps(items, note = null, write = console.log) {
 
 // `home`, `versionOf` and `external` are injected by tests: the user's home, the RTK version reader, and the Archon, Claude
 // and Codex queries that would start those programs.
-export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env } = {}) {
+export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date() } = {}) {
   const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth, plugins } = external;
   probe ??= doctorProbe(project, env, { home, versionOf });
   if (auth || plugins) probe = { ...probe, ...(auth && { auth }), ...(plugins && { plugins }) };
   const active = readActive(project);
   const ledger = readLedger(project);
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project) };
+  // The last attempt per service, from the local probe history only: doctor never calls a service or spends.
+  report.probes = probeStatus(project);
+  report.probeReminder = probeReminder(project, { now });
+  // A project whose mapped steps use no DeepSeek model has no DeepSeek probe to show or to remind of.
+  const mapped = Object.values(archonFacts(project)?.models ?? {}).flatMap((w) => Object.values(w));
+  if (mapped.length && !mapped.some(onDeepseek)) { delete report.probes.deepseek; report.probeReminder = null; }
+  // Files the project had before the harness (adopted, not owned): --force does not replace them, so drift says another way.
+  report.preexisting = Object.keys(readJson(statePath(project, 'ledger.json'), {}).preexisting ?? {});
+  // Where the running hb comes from, and whether it is the kind the project chose.
+  report.hb = hbOrigin(project);
+  if (report.hb.warning) report.warnings.push(report.hb.warning);
+  // This hb, the hb that built the active release, and the release, with what holds when they differ.
+  try { report.versions = versionsOf(project); } catch { report.versions = null; }
+  // Each part the release installed into the project, current or older than this hb, so "up to date" is not a guess.
+  try { report.parts = partsOf(project, { drift: report.drift ?? [] }); } catch { report.parts = []; }
+  report.claimReleases = claimReleases(project, report.backlog, active.release);
+  if (report.backlog.settings?.legacyIntegration) report.warnings.push(...integrationWarnings(report.backlog.settings, git(project, 'ls-remote', '--heads', 'origin')));
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
+  // The pinned tools of the active release, else of the builder's profile, say which platforms hb supports.
+  const pinned = manualRelease ? manualRelease.tools ?? {} : builderTools();
+  report.platform = { platform: probe.platform ?? hostPlatform(), supported: supportedPlatforms(pinned) };
+  const refusal = platformRefusal(pinned, report.platform.platform);
+  if (refusal) report.warnings.push(refusal);
   const agents = manualRelease?.agents ?? [];
-  const providers = manualRelease?.archon?.providers ?? (manualRelease?.archon?.provider ? [manualRelease.archon.provider] : []);
+  // Only what doctor cannot see from here, for a person to confirm once. What it can check (a sign-in, a trust, the
+  // instruction files) is a next step or a warning while it is unmet, so a healthy project lists nothing here.
   report.manual = [
-    ...(agents.includes('claude') ? ["Accept the Claude Code workspace trust prompt."] : []),
-    ...(agents.includes('codex') ? ['Trust the Codex project and approve hooks with /hooks.'] : []),
-    ...providers.map((p) => `Sign in to ${p}.`),
-    'Commit the project instruction files.',
+    ...(agents.includes('claude') && probe.onPath('claude') && probe.plugins() === null
+      ? ["cannot be checked from here: a person confirms once that Claude Code's workspace trust prompt was accepted in this folder"] : []),
   ];
   report.nextSteps = steps.items;
   report.nextStepsNote = steps.note;
+  // The same claude-trust detection, with the exact command hb apply prints (DH-1050): none when the plugin is listed
+  // or the list cannot be read.
+  if (steps.items.some((item) => item.id === 'claude-trust')) {
+    const named = probe.claude?.()?.named;
+    report.claudeTrust = `Claude Code has not been trusted in ${project}; accept its workspace trust prompt with: ${named ? `CLAUDE_CONFIG_DIR=${shellFolder(named)} claude` : 'claude'}`;
+  }
+  // A warning only: it never changes the drift exit code.
+  const cli = probe.cli?.();
+  if (cli?.state === 'different' || cli?.state === 'unverified') report.warnings.push(cliWarning(cli, builderIdentity()));
   try { report.spend = spend(); } catch (e) { report.spend = { unavailable: e.message.split('\n')[0].trim() }; }
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
-  report.warnings.push(...skillWarnings(project, ledger));
+  // The recorded callers of each actor, from the verify summary; a mismatch is a warning only and never moves the exit status.
+  if (report.backlog.state === 'ok') report.warnings.push(...(report.backlog.verify.identities?.mismatches ?? [])
+    .map((m) => `backlog identity: ${m.actor} is recorded with ${m.identities.map(callerText).join(', ')}`));
+  // The user-level skills of the folder a run uses; none are read while that folder is unusable.
+  const claude = probe.claude?.() ?? {};
+  const claudeDir = claude.error ? null : claude.named ?? path.join(userHome(), '.claude');
+  report.warnings.push(...skillWarnings(project, ledger, claudeDir));
   report.warnings.push(...instructionWarnings(project));
+  const unsaved = missingFromTree(project, 'HEAD');
+  if (unsaved.length) report.warnings.push(`the committed tree (HEAD) lacks ${unsaved.length} file(s) the active release needs, so a run cut from it fails: ${missingText(unsaved)}`);
+  // hb never writes the project's instruction files; it prints the lines that let an agent reading only them find hb.
+  const pointer = missingPointer(project);
+  if (pointer) report.warnings.push(`${pointerAdvice(pointer)}${needsBlock(pointer) ? `:\n${POINTER_LINES.map((l) => `      ${l}`).join('\n')}` : ''}`);
+  report.warnings.push(...gitSnapshotWarnings(gitVersion()));
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
-    const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp')];
+    const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp'), path.join(storeDir(), 'test-tmp'), path.join(storeDir({}), 'test-tmp')];
     report.warnings.push(...projectWarnings(projects(), { roots: roots.filter(Boolean), exists }));
   } catch (e) { report.archonProjects = { unavailable: e.message.split('\n')[0].trim() }; }
-  try { report.warnings.push(...gitConfigWarnings(staleSafeDirectories(personalFiles(process.env)))); }
+  try { report.warnings.push(...gitConfigWarnings(staleSafeDirectories(personalFiles(env)))); }
   catch (e) { report.warnings.push(`the Git settings could not be read for Archon worktree entries: ${e.message.split('\n')[0].trim()}`); }
+  try { report.harnessGitConfig = harnessEntries(env); }
+  catch (e) { report.harnessGitConfig = { unavailable: e.message.split('\n')[0].trim() }; }
   if (!active.release) return report;
   if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {
     report.warnings.push(`active release ${active.release} is missing; rebuild required`);
     return report;
   }
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
-  const checks = readJson(path.join(releasePath(project, active.release), 'archon/harness/.shared/checks.json'), {});
-  if (!Object.keys(checks).length) report.warnings.push('set checks in harness.json');
+  // A release built before DH-1011 has no plan; one whose plan leaves appended lines out says how many the session does not receive.
+  const parts = readJson(path.join(releasePath(project, active.release), 'claude/hb-core', POLICY_PARTS_FILE), null);
+  if (parts?.omitted > 0) report.warnings.push(`the session hook leaves out ${parts.omitted} appended policy line${parts.omitted === 1 ? '' : 's'}: shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads`);
+  report.warnings.push(...workflowPluginWarnings(project, release));
+  const shared = (rel) => sharedWorkflowFile(releasePath(project, active.release), rel);
+  const checks = readJson(shared('checks.json'), {});
+  // A declared `checks: none` gets one line naming the declaration, and never the `set checks` warning an undeclared empty
+  // map gets; a release whose record is missing still says it declares none rather than asking for checks.
+  const declaredNone = release.checks === 'none';
+  const declaration = declaredNone ? readJson(shared('checks-declaration.json'), null) : null;
+  report.checks = declaredNone
+    ? (declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string' ? { file: declaration.file, line: declaration.line } : { file: `${active.release}/release.json`, line: 'checks: none' })
+    : null;
+  if (!declaredNone && !Object.keys(checks).length) report.warnings.push(`set checks in ${manifestName(project)}`);
+  // Where the workflow models come from, what else could be chosen, and the file that overrides it.
+  const source = release.archon?.modelSource ?? 'default profile';
+  report.models = { source, sets: modelSets(), file: MODELS_FILE };
+  // An edit of checks or modelSet in the manifest reaches the workflows only in a new release.
+  try {
+    const manifest = loadManifest(project);
+    const sorted = (o) => JSON.stringify(Object.entries(o ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    const built = typeof release.archon?.modelSource === 'string' && release.archon.modelSource.startsWith('set:') ? release.archon.modelSource.slice(4) : null;
+    const checksEdited = (manifest.checks === 'none') !== declaredNone || (!declaredNone && sorted(manifest.checkTiers?.full ?? manifest.checks) !== sorted(checks));
+    const edited = [...(checksEdited ? ['checks'] : []), ...((source !== MODELS_FILE || !exists(path.join(project, MODELS_FILE))) && (manifest.modelSet ?? null) !== built ? ['modelSet'] : [])];
+    if (edited.length) report.warnings.push(`${manifestName(project)} changed since ${release.id} was built (${edited.join(', ')}); it takes effect in a new release: hb build --bump patch, then hb apply`);
+  } catch { /* an unreadable manifest is reported by the build that reads it */ }
   const local = probe.local();
   const authState = probe.auth();
   const pluginList = probe.plugins();
   const exercised = new Set();
-  const { lines, malformed } = readRuns(path.join(project, '.harness/runs.jsonl'));
+  const { lines, malformed } = readRuns(statePath(project, 'runs.jsonl'));
   const passed = lines.filter((r) => r.release === release.id && r.verdict === 'passed');
   if (passed.length) ['archon', 'workflows', 'policy'].forEach((c) => exercised.add(c));
-  if (passed.some((r) => r.workflow === 'harness-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
-  // The latest passed harness-task and harness-groom runs on this release: their Claude steps, read from transcripts.
-  report.evidence = ['harness-task', 'harness-groom'].map((workflow) => workflowEvidence({ workflow, release: release.id, lines, malformed, home }));
+  if (passed.some((r) => currentWorkflow(r.workflow) === 'hornbook-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
+  // The latest passed hornbook-task and hornbook-groom runs on this release: their Claude steps, read from transcripts.
+  report.evidence = ['hornbook-task', 'hornbook-groom'].map((workflow) => workflowEvidence({ workflow, release: release.id, lines, malformed, home }));
   for (const e of report.evidence) {
     if (e.steps) e.steps = e.steps.map((s) => ({ ...s, line: stepLine(s) }));
     report.warnings.push(...(e.steps ?? []).flatMap((s) => s.warnings.map((w) => `${e.workflow} ${s.node}: ${w}`)));
   }
   const rtk = rtkExercised(report.evidence);
+  // The same probes and values the rows below use; the rules by context add no claude or codex call.
+  const skips = liveSkips(project, release, local);
+  let hookState;
+  const codexHook = () => (hookState ??= codexHookStatus(project, local.entries, env, home));
+  const facts = {
+    release, workflows: installedWorkflows(project), plugins: pluginList, claudeError: claude.error,
+    claudeRtk: claude.error ? null : probe.claudeHook?.() ?? null, codexEntries: local.entries, codexTrusted: probe.codexTrusted ? probe.codexTrusted() : false,
+    codexHook: codexHook(), blockSkips: skips.filter(isConfigBlockSkip), rtkExercised: rtk,
+    rtkInstalled: Boolean(pinnedRtk(release)) && probe.toolInstalled('rtk', release.tools.rtk),
+  };
+  report.contexts = ruleContexts(facts);
 
   for (const [id, c] of Object.entries(release.components)) {
     const row = { id, kind: c.kind, version: c.version, enabled: c.enabled, installed: 'n/a', authenticated: 'n/a', active: 'n/a', exercised: exercised.has(id) && ['plugin', 'skills'].includes(c.kind) ? 'workflow (codex)' : exercised.has(id) };
     if (c.kind === 'tool') {
       row.installed = probe.toolInstalled(id, release.tools[id]);
       if (id === 'rtk') {
-        const hook = rtkHookReport(probe.claudeHook(), release.tools?.rtk?.version);
+        const hook = claude.error ? { active: 'claude: hook not read, the Claude config folder is unusable', warnings: [] } : rtkHookReport(probe.claudeHook(), release.tools?.rtk?.version, !refusal);
         row.active = hook.active;
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
-        row.active += `, codex: ${codexHookStatus(project, local.entries, env, home)}`;
+        if (claude.named) row.active += `, claude folder ${claude.named}`;
+        row.active += `, codex: ${codexHook()}`;
       }
-      if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${authState.claude}`;
+      if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${claude.error ? `unknown (${claude.error})` : authState.claude}${claude.named ? ` (${claude.named})` : ''}`;
     } else if (c.kind === 'plugin' && c.enabled) {
       const plugin = release.plugins.find((p) => p.id === id);
       if (!plugin) { report.components.push(row); continue; }
@@ -471,24 +800,26 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
       const seen = pluginList?.find((p) => p.id === `${plugin.name}@skills-dir`);
       row.active = pluginList === null ? 'unknown' : seen ? (seen.errors?.length ? `error: ${seen.errors[0]}` : `claude: ${seen.enabled ? 'loaded' : 'disabled'}`) : 'claude: not loaded';
       const other = pluginList?.find((p) => p.id.startsWith(`${plugin.name}@`) && !p.id.endsWith('@skills-dir'));
-      if (other) report.warnings.push(`${other.id} has the same name as hb-${id} and takes precedence over it`);
+      if (other) report.warnings.push(`${other.id} has the same name as ${plugin.name}@skills-dir and takes precedence over it`);
     } else if (c.kind === 'skills' && c.enabled) {
       const names = Object.keys(release.skills).filter((s) => release.skills[s].component === id);
       const reused = Object.keys(ledger.reused).length;
       row.installed = `${names.length} skills, ${reused} surface copies reused from user`;
       for (const [key, hash] of Object.entries(ledger.reused)) {
         const [surface, name] = key.split(':');
-        const dir = path.join(userHome(), surface === 'claude' ? '.claude/skills' : '.agents/skills', name);
+        const base = surface === 'claude' ? claudeDir && path.join(claudeDir, 'skills') : path.join(userHome(), '.agents/skills');
+        if (!base) continue;
+        const dir = path.join(base, name);
         if (!exists(dir) || treeHash(fs.realpathSync(dir)) !== hash) report.warnings.push(`user copy of ${name} (${surface}) no longer matches the lock`);
       }
     } else if (!c.enabled) {
       const missing = (c.blockedBy ?? []).filter((b) => !probe.onPath(b));
       row.active = missing.length ? `blocked: missing ${missing.join(', ')}` : 'disabled';
     } else if (c.kind === 'workflows') {
-      row.installed = exists(path.join(project, '.archon/workflows/harness/harness-task/harness-task.yaml'));
+      row.installed = exists(workflowFile(project, 'hornbook-task', 'installed'));
       row.active = pushState(project, release.id);
     } else if (c.kind === 'policy') {
-      row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}, codex: ${probe.codexTrusted() ? 'config block' : 'project not trusted'}`;
+      row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}${releaseProviders(release.archon).includes('codex') ? `, codex: ${codexPolicyText(facts)}` : ''}`;
     }
     if (c.kind === 'backlog' && report.backlog.state === 'ok') row.active = `ledger ${report.backlog.ledger.slice(0, 12)}`;
     report.components.push(row);
@@ -496,19 +827,38 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   if (pluginList && !pluginList.some((p) => p.id === 'hb-core@skills-dir')) {
     report.warnings.push('hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder');
   }
-  report.warnings.push(...(local.skipped ?? []));
+  // A recorded skip is shown only while its cause is still true: an old receipt must not outlive what it reported.
+  // On a platform with no download the recorded RTK skip names `hb tools`, which cannot help there.
+  report.warnings.push(...skips.filter((w) => !(refusal && w === RTK_SKIP)));
   return report;
 }
 
 export function printDoctor(r) {
   console.log(`project ${r.project}\nactive  ${r.active ?? 'none'}  previous ${r.previous ?? 'none'}`);
+  if (r.hb) console.log(originLine(r.hb));
+  if (r.platform) console.log(`platform ${r.platform.platform}; supported ${r.platform.supported.join(', ') || 'any'}`);
   console.log(r.spend.unavailable ? `spend unavailable: ${r.spend.unavailable}` : spendLine(r.spend, r.spend));
+  for (const [service, last] of Object.entries(r.probes ?? {})) {
+    console.log(last ? `probe ${service} ${last.time} ${last.version ?? 'unknown'} ${last.result}` : `probe ${service} never`);
+  }
+  if (r.probeReminder) console.log(r.probeReminder);
   if (r.archonProjects) console.log(`archon projects unavailable: ${r.archonProjects.unavailable}`);
+  // A hand-built report may predate this line; doctor's own report always has it.
+  if (r.harnessGitConfig) console.log(r.harnessGitConfig.unavailable
+    ? `harness git config unavailable: ${r.harnessGitConfig.unavailable}`
+    : `harness git config ${r.harnessGitConfig.file} entries ${r.harnessGitConfig.entries} stale ${r.harnessGitConfig.stale}`);
   console.log(r.backlog.state === 'ok' ? `backlog ledger ${r.backlog.ledger} stages ${JSON.stringify(r.backlog.stages)} parents ${r.backlog.parents} claims ${r.backlog.claims.length}` : `backlog ${r.backlog.state}${r.backlog.reason ? `: ${r.backlog.reason}` : ''}`);
+  if (r.backlog.state === 'ok') for (const m of r.backlog.mismatches) console.log(`branch mismatch ${m.task} ${m.field}: ${m.actual}; configured ${m.configured}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
+  if (r.models) console.log(`models: ${r.models.source}; sets ${r.models.sets.join(', ')}; override file ${r.models.file}`);
+  if (r.checks) console.log(`checks none declared in ${r.checks.file} (${r.checks.line}); no internal check runs, the project's checks are judged outside the harness`);
+  console.log(r.claimReleases.guidance);
+  if (r.claimReleases.state !== 'ok') console.log(`claim release comparison unavailable: ${r.claimReleases.reason}`);
+  for (const c of r.claimReleases.claims.filter((c) => c.state !== 'matching')) console.log(`claim release ${c.state}: ${c.task} ${c.actor} ${c.branch} branch=${c.branchRelease ?? 'unavailable'} active=${c.activeRelease}${c.reason ? ` (${c.reason})` : ''}`);
   for (const c of r.components) {
     console.log(`${c.id.padEnd(11)} ${String(c.version).padEnd(20)} enabled=${c.enabled} installed=${c.installed} auth=${c.authenticated} active=${c.active} exercised=${c.exercised}`);
   }
+  if (r.contexts) for (const line of contextLines(r.contexts)) console.log(line);
   for (const e of r.evidence ?? []) {
     if (e.problem) console.log(`${e.workflow}: ${e.problem}; no step lines`);
     else {
@@ -524,4 +874,86 @@ export function printDoctor(r) {
     console.log('Manual steps:');
     for (const step of r.manual) console.log(`  ${step}`);
   }
+  if (r.versions) {
+    console.log(`versions: this hb ${r.versions.hb}; the active release ${r.versions.release} was built by hb ${r.versions.built}${r.versions.activatedBy ? ` and activated by hb ${r.versions.activatedBy}` : ''}${r.versions.differs ? `; they differ: ${r.versions.note}` : '; the same'}`);
+    console.log(`  ${r.versions.limit}`);
+    console.log(`  ${SPLIT}`);
+    for (const p of r.parts ?? []) console.log(`  ${p.part}: ${p.state} (${p.files} file(s))`);
+  }
+  for (const line of doctorNext(r)) console.log(`next: ${line}`);
+}
+
+// Which hb runs and which kind the project chose: its own (a hornbook dependency in package.json, run from the
+// project's node_modules) or the shared one on the PATH. argv1 is the path the hb command was started as.
+// The person's choice between Claude Code alone and Codex too, as one question with its two answers: before hb apply
+// (hb init's next line) and after it (doctor, while a Codex step is open).
+export const CODEX_QUESTION = {
+  before: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in (see its models line); to change it, edit "modelSet" in the manifest now; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
+  after: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in; to run on Claude Code only, set "modelSet" in the manifest (hb init writes "sonnet-only" when only Claude Code is signed in), then hb build --bump patch and hb apply, and the Codex step above is gone; Codex too: the Codex step above is the person\'s (install and sign in)',
+};
+
+// Only what is known is said: hb run from inside its own repository is that checkout (no choice to report); a folder
+// with neither a harness nor a hornbook entry in package.json has recorded no choice yet.
+export function hbOrigin(project, argv1 = process.argv[1]) {
+  const self = path.resolve(argv1 ?? '');
+  const here = path.resolve(project);
+  const inside = (dir, root) => dir === root || dir.startsWith(root + path.sep);
+  const kind = inside(here, builderRoot) ? 'self' : self.startsWith(path.join(here, 'node_modules') + path.sep) ? 'project' : 'shared';
+  let pinned = null;
+  try { const pkg = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8')); pinned = pkg.devDependencies?.hornbook ?? pkg.dependencies?.hornbook ?? null; } catch { /* no package.json: the central route */ }
+  const chosen = kind === 'self' ? null : pinned ? 'project' : exists(manifestPath(project)) ? 'central' : null;
+  const warning = chosen === 'project' && kind === 'shared'
+    ? `this project keeps its own hb (package.json: hornbook ${pinned}), but the shared hb at ${builderRoot} ran; run the project's own: npx hb <command> (or ./node_modules/.bin/hb)` : null;
+  return { path: builderRoot, kind, chosen, pinned, warning };
+}
+export const originLine = (o) => `hb from ${o.path} (${{ self: "this repository's own checkout", project: "this project's own", shared: 'shared: the hb on the PATH' }[o.kind]})${o.chosen === 'project' ? `; this project chose its own hb (package.json: hornbook ${o.pinned})` : o.chosen === 'central' ? '; this project chose the central hb' : ''}`;
+
+// A source checkout's upgrade that failed before the switch put its version records back but left the pending record
+// of its half-built candidate: activating that candidate directly would not match the records, so the checkout's own
+// upgrade (which prepares them first) is the way through. A rollback, an older target or records that already agree
+// keep the plain activation; so does anything unreadable.
+function ownUpgradeFinishes(project, target) {
+  if (!project || !sourceCheckout(project)) return false;
+  try {
+    const pending = readPending(project);
+    if (pending?.target !== target || pending.action !== 'activate' || !pending.from) return false;
+    const [to, from] = [target, pending.from].map((id) => readJson(path.join(releasePath(project, id), 'release.json')).version);
+    return typeof to === 'string' && typeof from === 'string' && compareVersions(to, from) > 0 && !sourceAgrees(project, to);
+  } catch { return false; }
+}
+
+// What an agent runs next after doctor: each agent step, the command behind each warning that has one, and otherwise
+// the start screen. A person's step stays under "you:" above.
+export function doctorNext(r) {
+  const out = (r.nextSteps ?? []).filter((i) => i.actor !== 'person').map((i) => i.step);
+  if ((r.nextSteps ?? []).some((i) => ['codex-cli', 'codex-login'].includes(i.id))) out.push(CODEX_QUESTION.after);
+  for (const w of r.warnings ?? []) {
+    if (w.startsWith('no project instruction file') || /^(no AGENTS\.md is committed|AGENTS\.md does not name hb)/.test(w)) out.push('hb doctor --pointer >> AGENTS.md, then git add AGENTS.md and commit it');
+    else if (w.startsWith('CLAUDE.md neither names hb')) out.push('add the line @AGENTS.md to CLAUDE.md, then commit it');
+    // Only the files that exist: git add stages nothing when one named file is missing.
+    else if (w.startsWith('project instruction file not committed')) out.push(`git add ${/not committed: (.+?) exist only/.exec(w)[1].split(', ').join(' ')} and commit them`);
+    else if (w.startsWith('set checks in ')) out.push(`${w}, then hb build --bump patch and hb apply`);
+    else if (/^\S+ changed since \S+ was built/.test(w)) out.push('hb build --bump patch, then hb apply');
+    else if (w.startsWith('this project keeps its own hb')) out.push('npx hb doctor');
+  }
+  if (r.versions?.order === 'newer') out.push("hb upgrade --bump patch (the project's coordinator, in its main checkout), then hb changes and hb start --as <host>:<name>");
+  else if (r.versions?.order === 'older') out.push('update hb itself to the hb that built this release (any hb command here prints how), then hb doctor again');
+  else if (r.versions?.differs) out.push('hb changes, then hb start --as <host>:<name>');
+  // One command per kind of drift, each one that works for that kind (hb apply --force replaces edited or missing
+  // harness files; it never takes over a file the harness does not own).
+  const drifted = (kind) => (r.drift ?? []).filter((d) => d.startsWith(`${kind}: `)).map((d) => d.slice(kind.length + 2));
+  const theirs = new Set(r.preexisting ?? []);
+  const replace = [...drifted('modified').filter((p) => !theirs.has(p)), ...drifted('missing')];
+  const kept = drifted('modified').filter((p) => theirs.has(p));
+  if (replace.length) out.push(`hb apply --force puts the release's copies of ${replace.join(', ')} back, keeping your versions under ${stateRel(r.project, 'replaced')}/ (or git checkout -- <path> restores a committed copy); then hb doctor again`);
+  if (kept.length) out.push(`${kept.join(', ')} existed before the harness and changed since: hb apply --force does not replace ${kept.length > 1 ? 'them' : 'it'} (not the harness's file); keep your version by making its folder the component's source, the route hb apply --force names in its collision line (docs/guide.md, "your project already keeps"), or take the adopted version back with git checkout -- <path>; then hb doctor again`);
+  if (drifted('unowned').length) out.push(`move ${drifted('unowned').join(', ')} out of the harness folders (a skill or workflow of your own goes in with hb component add); then hb doctor again`);
+  if ((r.drift ?? []).some((d) => d.startsWith('reused skill '))) out.push('hb apply');
+  for (const target of drifted('interrupted activation')) {
+    out.push(ownUpgradeFinishes(r.project, target)
+      ? `node bin/hb.mjs upgrade --locked --bump patch (this checkout's own hb, from its root) prepares the version records again and builds and activates a new release in place of the interrupted ${target}`
+      : `hb activate ${target} finishes the interrupted activation`);
+  }
+  if (!out.length) out.push('hb start --as <host>:<name>');
+  return [...new Set(out)];
 }

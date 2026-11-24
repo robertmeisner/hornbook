@@ -7,6 +7,7 @@ import { buildRelease } from '../src/build.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { readModelSet, readModels, resolveModels } from '../src/models.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
 const GOLDEN = path.join(FIXTURE, 'golden');
@@ -30,9 +31,9 @@ const build = async (dir) => (await buildRelease(dir, { outDir: path.join(dir, '
 
 // The files the golden copies hold: rendered workflows, identity.json with the lock fingerprint masked, release.json archon.
 const outputs = (rel) => ({
-  'fixture-flow.yaml': read(path.join(rel, 'archon/harness/fixture-flow/fixture-flow.yaml')),
-  'fixture-bash.yaml': read(path.join(rel, 'archon/harness/fixture-bash/fixture-bash.yaml')),
-  'identity.json': `${JSON.stringify({ ...readJson(path.join(rel, 'archon/harness/.shared/identity.json')), lockFingerprint: '<masked>' }, null, 2)}\n`,
+  'fixture-flow.yaml': read(path.join(rel, 'archon/hornbook/fixture-flow/fixture-flow.yaml')),
+  'fixture-bash.yaml': read(path.join(rel, 'archon/hornbook/fixture-bash/fixture-bash.yaml')),
+  'identity.json': `${JSON.stringify({ ...readJson(path.join(rel, 'archon/hornbook/.shared/identity.json')), lockFingerprint: '<masked>' }, null, 2)}\n`,
   'archon.json': `${JSON.stringify(readJson(path.join(rel, 'release.json')).archon, null, 2)}\n`,
 });
 
@@ -52,7 +53,7 @@ test('without workflow-models.yaml the build equals the golden copies', async ()
 // --- mapping file ---
 
 const MIXED = 'default: claude/opus high\nreview: codex/gpt-6.1-sol medium\nbuild: "codex/gpt-6.1-sol"\n';
-const flow = (rel) => read(path.join(rel, 'archon/harness/fixture-flow/fixture-flow.yaml'));
+const flow = (rel) => read(path.join(rel, 'archon/hornbook/fixture-flow/fixture-flow.yaml'));
 // Each node's lines in a rendered workflow, by id.
 const nodesOf = (text) => Object.fromEntries(text.split(/\n(?=  - id: |  # )/).filter((b) => b.startsWith('  - id: ')).map((b) => [b.match(/^  - id: ([\w-]+)/)[1], b]));
 const picks = (block) => ({ provider: block.match(/^    provider: (.*)$/m)?.[1], model: block.match(/^    model: (.*)$/m)?.[1], effort: block.match(/^    effort: (.*)$/m)?.[1] });
@@ -87,7 +88,7 @@ test('default, exact, wildcard and workflow-qualified keys resolve by precedence
   for (const id of ['start', 'save-r1', 'save-r2', 'review-cycle-check-r1', 'review-cycle-check-r2', 'review-cycle', 'final-gate']) {
     assert.doesNotMatch(nodes[id], /^\s+(provider|model|effort):/m, id);
   }
-  assert.doesNotMatch(read(path.join(rel, 'archon/harness/fixture-bash/fixture-bash.yaml')), /^\s+(provider|model|effort):/m);
+  assert.doesNotMatch(read(path.join(rel, 'archon/hornbook/fixture-bash/fixture-bash.yaml')), /^\s+(provider|model|effort):/m);
 });
 
 test('two wildcards matching one node fail naming both; an exact key wins; a qualified wildcard beats an unqualified exact key', async () => {
@@ -122,12 +123,12 @@ test('each malformed or inconsistent mapping fails the build naming its key or l
     [`${d}plan: claude\n`, {}, /:2: plan: value must be <provider>\/<model>/],
     [`${d}plan: claude/a/b\n`, {}, /:2: plan: value must be <provider>\/<model>/],
     [`${d}plan: gemini/x\n`, {}, /:2: plan: unknown provider gemini/],
-    [`${d}plan: codex/x\n`, { agents: ['claude'] }, /:2: plan: provider codex is not in harness.json agents/],
+    [`${d}plan: codex/x\n`, { agents: ['claude'] }, /:2: plan: provider codex is not in the manifest's agents/],
     [`${d}plan: claude/opus huge\n`, {}, /:2: plan: unknown effort huge/],
     [`${d}plan: claude/opus high # note\n`, {}, /:2: plan: invalid model or trailing content/],
     [`${d}nope.review: codex/x\n`, {}, /:2: nope\.review: no workflow nope/],
     [`${d}nothing-here: codex/x\n`, {}, /:2: nothing-here: matches no AI node/],
-    [`${d}build: claude/opus low\n`, {}, /node build is a loop node .*:2: build asks for effort low but harness.json archon.effort is high/],
+    [`${d}build: claude/opus low\n`, {}, /node build is a loop node .*:2: build asks for effort low but the manifest's archon.effort is high/],
   ];
   for (const [models, opts, reason] of cases) await assert.rejects(build(project({ models, ...opts })), reason, models);
 });
@@ -175,8 +176,8 @@ test('release.json lists the mapping and providers; a changed value changes the 
   assert.deepEqual(first.archon.models['fixture-bash'], {});
   assert.deepEqual(Object.keys(first.archon.models['fixture-flow']).sort(), ['build', 'plan', 'review', 'review-security']);
   assert.deepEqual(first.archon.providers, ['claude', 'codex']);
-  const { modelSource, ...identity } = readJson(path.join(rel, 'archon/harness/.shared/identity.json'));
-  assert.deepEqual(identity, readJson(path.join(await build(project()), 'archon/harness/.shared/identity.json')));
+  const { modelSource, ...identity } = readJson(path.join(rel, 'archon/hornbook/.shared/identity.json'));
+  assert.deepEqual(identity, readJson(path.join(await build(project()), 'archon/hornbook/.shared/identity.json')));
   writeFile(path.join(dir, 'workflow-models.yaml'), MIXED.replace('medium', 'low'));
   await assert.rejects(build(dir), /already exists with different content/);
   const other = releaseOf((await buildRelease(dir, { outDir: path.join(dir, 'out2') })).dir);
@@ -191,19 +192,21 @@ test('the mix set maps half of the AI nodes to Codex', () => {
   const workflows = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
   const models = resolveModels(readModelSet('mix'), workflows, manifest.archon, manifest.agents);
   const sol = (effort) => ({ provider: 'codex', model: 'gpt-6.1-sol', effort });
-  const opus = { provider: 'claude', model: 'opus', effort: 'high' };
+  const opus = { provider: 'claude', model: 'opus', effort: manifest.archon.effort };
   assert.deepEqual(models, {
-    'harness-adjudicate': { propose: sol('high') },
-    'harness-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: opus },
-    'harness-selftest': {},
-    'harness-task': { plan: opus, 'design-review': sol('high'), implement: opus, review: sol('high'), fix: opus },
+    'hornbook-adjudicate': { propose: sol('high') },
+    'hornbook-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...opus, effort: 'medium' } },
+    'hornbook-integrate': {},
+    'hornbook-recheck': { review: sol('high') },
+    'hornbook-selftest': {},
+    'hornbook-task': { implement: opus, review: sol('high'), fix: opus },
   });
 });
 
 test('the README, the guide and docs/workflows.md describe the mapping file, bindings and the new problems', () => {
   const repo = path.resolve(import.meta.dirname, '..');
-  const text = (f) => read(path.join(repo, f)).replace(/\s+/g, ' ');
-  for (const f of ['README.md', 'docs/guide.md']) {
+  const text = (f) => (f === 'docs/guide.md' ? guideText() : read(path.join(repo, f))).replace(/\s+/g, ' ');
+  for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
     for (const phrase of [/workflow-models\.yaml/, /`default` is required/, /exact key wins over a wildcard/, /nearest/, /`hb tools` registers/, /bindings/, /the release maps it to/, /new (release )?content hash/, /full file access/]) assert.match(text(f), phrase, `${f}: ${phrase}`);
   }
   const guide = text('docs/guide.md');

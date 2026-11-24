@@ -1,12 +1,12 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { resolveLimits } from './limits.mjs';
-import { modelSets } from './models.mjs';
+import { PROVIDER_TABLE, modelSets } from './models.mjs';
 import { ALLOWED } from './retrospect.mjs';
-import { COMMIT, EXACT, pinRemote, snapshotGit } from './resolve.mjs';
-import { exists, readJson, writeJson } from './util.mjs';
+import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
+import { baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
+import { bareFileName, exists, readJson, writeJson } from './util.mjs';
 
-export const MANIFEST = 'harness.json';
-export const LOCK = 'harness.lock.json';
 const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules']);
 const GIT = 'git:';
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
@@ -21,13 +21,85 @@ function absolutize(components, baseDir) {
   return components;
 }
 
+// The exact string `none` is a project's declaration that no internal check runs; any other string is refused. Checked
+// per layer, before the merge, so an invalid inherited value cannot hide behind a valid override.
+const CHECK_FORMS = 'checks must be a map of check names to commands, or the single string "none" to declare that no internal check runs';
+function checkChecks(value, MANIFEST) {
+  if (typeof value === 'string' && value !== 'none') throw new Error(`${MANIFEST}: ${CHECK_FORMS}; it is "${value}"`);
+}
+
+// A project's own `none` overrides an inherited check map, and its own map (an empty one included) overrides an inherited `none`.
+function mergeChecks(base, own) {
+  if (own === 'none') return 'none';
+  if (own !== null && typeof own === 'object' && !Array.isArray(own)) return { ...(base !== null && typeof base === 'object' ? base : {}), ...own };
+  return base === 'none' ? 'none' : { ...base, ...own };
+}
+
+// The layer that carried `checks: none`, as the release names it: relative to the project when it is inside it, and the
+// shipped profile form `hb:<name>` when it comes from there.
+function declarationFile(file, projectDir) {
+  for (const [root, prefix] of [[projectDir, ''], [PROFILES, 'hb:']]) {
+    const rel = path.relative(root, file);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return `${prefix}${rel.split(path.sep).join('/')}`;
+  }
+  return file.split(path.sep).join('/');
+}
+
 // Checked per layer, before the merge, so an invalid inherited value cannot hide behind a valid override.
-function checkOptimisation(o) {
+function checkOptimisation(o, MANIFEST) {
   if (o === null || typeof o !== 'object' || Array.isArray(o)) throw new Error(`${MANIFEST}: optimisation must be an object`);
   for (const [k, v] of Object.entries(o)) {
     if (k !== 'halfLifeDays') throw new Error(`${MANIFEST}: optimisation.${k} is not a setting`);
     if (!(Number.isFinite(v) && v > 0)) throw new Error(`${MANIFEST}: optimisation.halfLifeDays must be a positive number`);
   }
+}
+
+// `release` is what hb release reads (DH-988): the commands it runs after the activating upgrade, in order, and the
+// repo-relative files or folders its commit may also hold; `after` (DH-989) lists the commands it runs after the push.
+// A path is a plain POSIX one: no `..`, no drive, no empty segment.
+const repoRelative = (p) => typeof p === 'string' && !!p.trim() && !p.startsWith('/') && !/^[A-Za-z]:/.test(p) && !p.includes('\\') && p.split('/').every((s) => s && s !== '.' && s !== '..');
+function checkRelease(r, fail) {
+  const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!object(r)) fail('release must be an object');
+  for (const [k, v] of Object.entries(r)) {
+    if (k === 'checks') {
+      if (!object(v) || !Object.keys(v).length || Object.entries(v).some(([name, c]) => !name.trim() || typeof c !== 'string' || !c.trim())) fail('release.checks must be a nonempty map of names to nonempty command strings');
+    } else if (k === 'include') {
+      if (!Array.isArray(v) || !v.every(repoRelative)) fail('release.include must be an array of repo-relative paths (no leading /, drive, backslash or .. segment)');
+    } else if (k === 'after') {
+      if (!Array.isArray(v) || !v.length || v.some((c) => typeof c !== 'string' || !c.trim())) fail('release.after must be a nonempty array of nonempty command strings');
+    } else fail(`release.${k} is not a setting; use release.checks, release.include or release.after`);
+  }
+}
+
+// A project adds vendors to a shipped provider that has `keys`, such as pi, and sets nothing else: a new provider id is a hb
+// table entry (the pinned Archon registers a fixed few), and `unsupported` and `nodeLines` stay hb's. Checked per layer, like the others.
+const VENDOR = /^[a-z][a-z0-9-]*$/;
+const VARIABLE = /^[A-Z][A-Z0-9_]*$/;
+function checkProviders(p, MANIFEST) {
+  const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const fail = (msg) => { throw new Error(`${MANIFEST}: ${msg}`); };
+  if (!object(p)) fail('providers must be an object');
+  const open = Object.keys(PROVIDER_TABLE).filter((id) => PROVIDER_TABLE[id].keys);
+  for (const [id, entry] of Object.entries(p)) {
+    if (!open.includes(id)) fail(`providers.${id} is not a provider that takes vendors; use ${open.join(' or ')}`);
+    if (!object(entry)) fail(`providers.${id} must be an object with keys`);
+    for (const field of Object.keys(entry)) if (field !== 'keys') fail(`providers.${id}.${field} is not a setting; a project sets only providers.${id}.keys`);
+    if (!object(entry.keys)) fail(`providers.${id}.keys must be an object of vendor: variable`);
+    for (const [vendor, variable] of Object.entries(entry.keys)) {
+      const at = `providers.${id}.keys.${vendor}`;
+      if (!VENDOR.test(vendor)) fail(`${at}: vendor name must match ${VENDOR}`);
+      const shipped = PROVIDER_TABLE[id].keys;
+      if (Object.hasOwn(shipped, vendor)) {
+        if (variable !== shipped[vendor]) fail(`${at}: ${vendor} is shipped with ${shipped[vendor]}; a project cannot give it another variable`);
+      } else if (variable !== null && !(typeof variable === 'string' && VARIABLE.test(variable))) fail(`${at}: the variable must be null or a name matching ${VARIABLE}`);
+    }
+  }
+}
+
+// By provider, then by vendor; both layers passed checkProviders.
+function mergeProviders(base = {}, own = {}) {
+  return Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(own)])].map((id) => [id, { keys: { ...base[id]?.keys, ...own[id]?.keys } }]));
 }
 
 // The shipped profiles pin every outside component, so an update is an edit of its pin. Checked per file, before
@@ -51,12 +123,12 @@ export function checkShippedPins(file, components) {
 
 function resolveExtends(ref, baseDir) {
   const file = ref.startsWith('hb:') ? path.join(builderRoot, 'profiles', ref.slice(3)) : path.resolve(baseDir, ref);
-  return exists(path.join(file, MANIFEST)) ? path.join(file, MANIFEST) : file;
+  return (exists(file) && fs.statSync(file).isDirectory() && baseManifestPath(file)) || file;
 }
 
 // Refusals say what is wrong and never repeat the text: a reference can carry a credential.
 // A `//` after the scheme needs a version part, so an unversioned subpath is refused rather than read as URL text.
-export function parseGitRef(text) {
+export function parseGitRef(text, MANIFEST = 'the manifest') {
   const refuse = (why) => {
     throw new Error(`${MANIFEST}: git reference ${why}`);
   };
@@ -95,11 +167,17 @@ export function parseGitRef(text) {
 
 // Merge order is base first, then the extending project; components merge by id.
 // A git base is used at the commit its lock entry pins. refresh re-resolves every git base; a reference with no pin is pinned.
-export function loadManifest(projectDir, { refresh = false } = {}) {
+// offline never fetches: a git base is read from its lock pin and a complete store snapshot only (the outdated check).
+export function loadManifest(projectDir, { refresh = false, locked = false, offline = false } = {}) {
+  const MANIFEST = manifestName(projectDir);
+  const LOCK = path.basename(lockPath(projectDir));
   // The lock is read only when a git base is loaded, so a build with no git base never parses it.
   let pinsRead;
-  const pinsOf = () => (pinsRead ??= readJson(path.join(projectDir, LOCK), {}).bases ?? {});
+  const pinsOf = () => (pinsRead ??= readJson(lockPath(projectDir), {}).bases ?? {});
   const bases = {};
+  // The most derived layer that carried `checks: none`, which is the one the merged declaration comes from when the
+  // merge keeps it. A git base is named by its reference, not by the cache path it was read from.
+  let checksNoneAt = null;
   // A repeated link is named with the links from its first appearance, so the message reads A -> B -> A.
   const link = (chain, id, label) => {
     const at = chain.findIndex((l) => l.id === id);
@@ -107,16 +185,19 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
     return [...chain, { id, label }];
   };
   const loadGit = (ref, chain) => {
-    const { url, constraint, path: sub } = parseGitRef(ref.slice(GIT.length));
+    const { url, constraint, path: sub } = parseGitRef(ref.slice(GIT.length), MANIFEST);
     const next = link(chain, JSON.stringify([url, constraint, sub]), ref);
     let file;
     try {
-      const pins = refresh ? {} : pinsOf();
+      const pins = refresh && !offline ? {} : pinsOf();
+      if (offline && !pins[ref]) throw new Error(`${ref} is not in the store; run hb build or hb update`);
+      if (locked && !pins[ref]) throw new Error('missing locked base; run hb update first');
       const pin = !pins[ref] ? pinRemote(ref, { url, constraint }) : pins[ref];
       if (!SHA.test(pin.commit ?? '') || typeof pin.version !== 'string') throw new Error('the pinned commit is not a 40-character SHA; run hb update');
       bases[ref] = { version: pin.version, tag: pin.tag ?? null, commit: pin.commit };
-      file = path.join(snapshotGit({ url }, pin.commit), sub ?? '', MANIFEST);
-      if (!exists(file)) throw new Error(`no ${MANIFEST} at ${sub ?? 'the repository root'}`);
+      if (offline && !snapshotComplete(pin.commit)) throw new Error(`${ref} is not in the store; run hb build or hb update`);
+      file = baseManifestPath(path.join(offline ? snapshotDir(pin.commit) : snapshotGit({ url }, pin.commit), sub ?? ''));
+      if (!file) throw new Error(`no ${MANIFEST} at ${sub ?? 'the repository root'}`);
     } catch (err) {
       throw new Error(`${MANIFEST}: ${ref}: ${err.message}`);
     }
@@ -129,7 +210,11 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
     if (rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)) checkShippedPins(file, raw.components ?? {});
     const tb = raw.testBudget;
     if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
-    if ('optimisation' in raw) checkOptimisation(raw.optimisation);
+    if ('checks' in raw) checkChecks(raw.checks, MANIFEST);
+    // Layers load from the most derived to the base, so the first one that says none is the one the project's own text wins from.
+    if (raw.checks === 'none' && !checksNoneAt) checksNoneAt = from ? { ref: from } : { file };
+    if ('optimisation' in raw) checkOptimisation(raw.optimisation, MANIFEST);
+    if ('providers' in raw) checkProviders(raw.providers, MANIFEST);
     const lim = raw.limits;
     if ('limits' in raw && (lim === null || typeof lim !== 'object' || Array.isArray(lim))) throw new Error(`${MANIFEST}: limits must be an object`);
     const imp = raw.improvement;
@@ -155,37 +240,77 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
       if (c === null) delete components[id];
       else components[id] = { ...components[id], ...c };
     }
+    const archon = { ...base.archon, ...own.archon };
+    // An inherited plugin list drops only the ids this layer removes (`"<id>": null`), so removing a plugin never breaks the build; any other id that is no plugin stays, and the build refuses it by name, as for a project's own list.
+    if (Array.isArray(base.archon?.workflowPlugins) && !('workflowPlugins' in (own.archon ?? {}))) archon.workflowPlugins = base.archon.workflowPlugins.filter((id) => own.components[id] !== null);
     return {
       ...base,
       ...own,
       components,
-      archon: { ...base.archon, ...own.archon },
-      checks: { ...base.checks, ...own.checks },
+      archon,
+      checks: mergeChecks(base.checks, own.checks),
       testBudget: { ...base.testBudget, ...own.testBudget },
       optimisation: { ...base.optimisation, ...own.optimisation },
       limits: { ...base.limits, ...own.limits },
       ...((base.improvement || own.improvement) && { improvement: { ...base.improvement, ...own.improvement } }),
+      ...((base.providers || own.providers) && { providers: mergeProviders(base.providers, own.providers) }),
       policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
     };
   };
   const root = path.resolve(projectDir, MANIFEST);
   const manifest = load(root, [{ id: root, label: root }], null);
-  validate(manifest);
-  return { ...manifest, bases };
+  validate(manifest, MANIFEST);
+  const checksNone = manifest.checks === 'none' && checksNoneAt
+    ? { file: checksNoneAt.ref ?? declarationFile(checksNoneAt.file, path.resolve(projectDir)), line: 'checks: none' } : null;
+  return { ...manifest, bases, ...(checksNone && { checksNone }) };
 }
 
-export function validate(m) {
+// A patch must never write one of these keys: an assignment to it reaches a prototype, directly or through a
+// constructor. mergePatch refuses them too, so an overlay that bypassed this check still cannot pollute.
+export const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+// An overlay file key is relative to the component's destination folder, so an absolute or drive path or a `..`
+// segment would write outside the release.
+const overlayPath = (key) => !key || /^[\\/]/.test(key) || /^[A-Za-z]:/.test(key) || key.split(/[/\\]/).includes('..');
+
+function checkPatchKeys(id, file, patch, fail, at = '') {
+  for (const [k, v] of Object.entries(patch)) {
+    if (PROTOTYPE_KEYS.has(k)) fail(`${id}: overlay.${file}${at}: patch key "${k}" must not name a prototype`);
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) checkPatchKeys(id, file, v, fail, `${at}.${k}`);
+  }
+}
+
+export function validate(m, MANIFEST = 'the manifest') {
   const fail = (msg) => {
     throw new Error(`${MANIFEST}: ${msg}`);
   };
   if (!m.name) fail('name is required');
+  // The release id `<name>-<version>` names folders under the state folder's build and releases folders; a separator or a
+  // `..` segment would resolve outside them.
+  if (/[\\/]/.test(m.name) || m.name === '..') fail('name must not contain a path separator or be ".."');
   if (!/^\d+\.\d+\.\d+$/.test(m.version ?? '')) fail('version must be x.y.z');
+  if (m.implementMaxTries !== undefined && (!Number.isInteger(m.implementMaxTries) || m.implementMaxTries < 1)) fail('implementMaxTries must be a positive integer');
   if (m.jev !== undefined && typeof m.jev !== 'boolean') fail('jev must be true or false');
   for (const [id, c] of Object.entries(m.components)) {
     if (!KINDS.has(c.kind)) fail(`${id}: unknown kind ${c.kind}`);
     if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);
     if (c.kind === 'tool' && c.source.type !== 'github-release') fail(`${id}: tools need a github-release source`);
-    if (c.source.type === 'github-release' && !c.assets) fail(`${id}: assets required`);
+    if (c.source.type === 'github-release') {
+      if (!c.assets) fail(`${id}: assets required`);
+      if (typeof c.assets !== 'object' || Array.isArray(c.assets)) fail(`${id}: assets must be an object of platform to file name`);
+      // The name is joined into the release URL and the tool folder, so it must be one file name and not a path.
+      for (const [platform, name] of Object.entries(c.assets)) {
+        if (!bareFileName(name)) fail(`${id}: assets.${platform} "${name}" must be a bare file name: not empty, no folder or drive, and not "." or ".."`);
+      }
+    }
+    // null is the natural way to extend a component that has an overlay with none; a patch object still deletes a key with null.
+    if (c.overlay !== undefined && c.overlay !== null && (typeof c.overlay !== 'object' || Array.isArray(c.overlay))) fail(`${id}: overlay must be null or an object of file patches`);
+    for (const [file, patch] of Object.entries(c.overlay ?? {})) {
+      if (overlayPath(file)) fail(`${id}: overlay file key "${file}" must be a relative path inside the component's folder`);
+      if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) fail(`${id}: overlay.${file} must be an object patch`);
+      checkPatchKeys(id, file, patch, fail);
+    }
+    if (c.licenseDecision !== undefined && !(typeof c.licenseDecision === 'string' && c.licenseDecision.trim())) fail(`${id}: licenseDecision must be a reason string`);
     if (c.source.commit !== undefined) {
       if (c.source.type !== 'git') fail(`${id}: commit is for a git source`);
       if (c.source.constraint !== undefined) fail(`${id}: constraint and commit both pin one source; keep one`);
@@ -196,22 +321,58 @@ export function validate(m) {
     if (typeof m.modelSet !== 'string') fail('modelSet must be a set name or null');
     if (!modelSets().includes(m.modelSet)) fail(`modelSet ${m.modelSet} is not a model set; use one of ${modelSets().join(', ')}`);
   }
-  resolveLimits(m.limits);
+  resolveLimits(m.limits, MANIFEST);
   for (const [k, v] of Object.entries(m.improvement ?? {})) {
     if (!Object.hasOwn(ALLOWED, k)) fail(`improvement.${k} is not a setting`);
     if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
   }
-  if (m.optimisation !== undefined) checkOptimisation(m.optimisation);
+  if (m.optimisation !== undefined) checkOptimisation(m.optimisation, MANIFEST);
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
   }
+  // `none` declares that no internal check runs, so a tier map has nothing to run: the two forms cannot be combined.
+  if (m.checks === 'none' && m.checkTiers !== undefined) fail(`${CHECK_FORMS}; "none" cannot be combined with checkTiers, so keep one form`);
+  if (m.checkSetup !== undefined && !(Array.isArray(m.checkSetup) && m.checkSetup.length && m.checkSetup.every((x) => typeof x === 'string' && x.trim()))) fail('checkSetup must be a nonempty argv array of nonempty strings');
+  if (m.checkTiers !== undefined) {
+    const tiers = m.checkTiers;
+    const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    const argv = (v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x.trim());
+    if (!object(tiers) || Object.keys(tiers).some((k) => !['quick', 'full', 'singleTest', 'baselineSetup', 'afterFix'].includes(k))) fail('checkTiers must contain quick, full, singleTest and optional baselineSetup and afterFix');
+    for (const tier of ['quick', 'full', 'afterFix']) {
+      const checks = tiers[tier];
+      if (tier === 'afterFix' && checks === undefined) continue;
+      if (!object(checks) || !Object.keys(checks).length || Object.entries(checks).some(([k, v]) => !k.trim() || typeof v !== 'string' || !v.trim())) fail(`checkTiers.${tier} must be a nonempty map of commands`);
+    }
+    if (!argv(tiers.singleTest) || tiers.singleTest.filter((x) => x === '{test}').length !== 1 || tiers.singleTest.some((x) => x !== '{test}' && x.includes('{test}'))) fail('checkTiers.singleTest must contain exactly one whole-argument {test}');
+    if (tiers.baselineSetup !== undefined && !argv(tiers.baselineSetup)) fail('checkTiers.baselineSetup must be a nonempty argv array');
+  }
   if (m.checkLimitSeconds !== undefined && !(typeof m.checkLimitSeconds === 'number' && m.checkLimitSeconds > 0)) fail('checkLimitSeconds must be a positive number of seconds');
+  if (m.release !== undefined) checkRelease(m.release, fail);
 }
 
 // The limit of each check, in seconds (DH-166): checkLimitSeconds when set, else 60 minutes or 15 times suiteSeconds when
 // that is larger. The gate applies the same rule when check-limit.json is absent.
 export const checkLimitSeconds = (m) => m.checkLimitSeconds ?? Math.max(3600, 15 * (m.testBudget?.suiteSeconds ?? 0));
 
-export const readProjectManifest = (dir) => readJson(path.join(dir, MANIFEST));
-export const writeProjectManifest = (dir, m) => writeJson(path.join(dir, MANIFEST), m);
+export const readProjectManifest = (dir) => readJson(manifestPath(dir));
+export const writeProjectManifest = (dir, m) => writeJson(manifestPath(dir), m);
+
+// A person is human:<name> and an agent <host>:<name>; the shape integration.allow accepts.
+const ACTOR = /^[a-z]+:\S+$/;
+
+// An upgraded or reapplied project that records no integration entry gets one for main, so its first integration does
+// not refuse. Only an absent entry is written: one that exists, even naming nobody, is the person's to change. The
+// caller prints the one line; a malformed actor is treated as no actor, so nothing invalid reaches integration.allow.
+export function ensureIntegrationAllow(dir, actor, { command = 'hb upgrade' } = {}) {
+  const name = manifestName(dir);
+  const m = readProjectManifest(dir);
+  if (Object.hasOwn(m, 'integration')) return { status: 'existing', line: `integration.allow: ${name} already has an integration entry; left unchanged.` };
+  if (!ACTOR.test(actor ?? '')) {
+    const given = actor ? ` (${JSON.stringify(actor)} is not <host>:<name>, so nothing was written)` : '';
+    return { status: 'no-actor', line: `integration.allow is missing from ${name}; run ${command} --as <host:name> so that actor may integrate into main${given}.` };
+  }
+  m.integration = { allow: [{ target: 'main', actors: [actor] }] };
+  writeProjectManifest(dir, m);
+  return { status: 'written', line: `integration.allow now names ${actor} for main; save ${name} with the setup files.` };
+}

@@ -1,0 +1,88 @@
+// DH-455: the CLI shows the builder revision it was built from, `hb version` keeps its JSON, and doctor's Windows
+// resolution helpers choose and quote the command it runs. The identity rule is exercised on a copy, never this checkout.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { TEST_TMP } from './temp-root.mjs';
+import { builderIdentity, versionLine } from '../src/build.mjs';
+import { cliInvocation, cliTarget } from '../src/doctor.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const CLI = path.join(ROOT, 'bin/hb.mjs');
+const NODE = process.execPath;
+
+const cliRun = (...args) => spawnSync(NODE, [CLI, ...args], { encoding: 'utf8', windowsHide: true });
+
+test('AC 1: hb --version prints exactly one line with the builder version and revision', () => {
+  const identity = builderIdentity();
+  const run = cliRun('--version');
+  assert.equal(run.error, undefined);
+  assert.equal(run.status, 0, run.stderr);
+  const expected = `hb ${identity.version} revision ${identity.revision ?? 'unknown'}`;
+  assert.equal(run.stdout.trim(), expected);
+  assert.equal(run.stdout.trim().split('\n').length, 1);
+  assert.match(run.stdout.trim(), /^hb \d+\.\d+\.\d+ revision ([0-9a-f]{40}|unknown)$/);
+});
+
+test('AC 1: versionLine renders a full revision and unknown for a missing one', () => {
+  assert.equal(versionLine({ version: '1.2.3', revision: 'a'.repeat(40) }), `hb 1.2.3 revision ${'a'.repeat(40)}`);
+  assert.equal(versionLine({ version: '1.2.3', revision: null }), 'hb 1.2.3 revision unknown');
+});
+
+test('AC 1: the identity has a revision only when its files are committed and HEAD is readable', async () => {
+  const copy = path.join(TEST_TMP, 'builder');
+  for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(copy, dir), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(copy, 'package.json'));
+  const build = await import(pathToFileURL(path.join(copy, 'src/build.mjs')).href);
+  // No repository: the HEAD read fails, so there is no revision.
+  assert.equal(build.builderIdentity().revision, null);
+  const git = (...args) => spawnSync('git', args, { cwd: copy, encoding: 'utf8', windowsHide: true });
+  assert.equal(git('init', '-q', '-b', 'main').status, 0);
+  assert.equal(git('add', '-A').status, 0);
+  assert.equal(git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'one').status, 0);
+  const clean = build.builderIdentity();
+  assert.match(clean.revision, /^[0-9a-f]{40}$/);
+  fs.appendFileSync(path.join(copy, 'bin/hb.mjs'), '\n// an identity file with an uncommitted change\n');
+  const dirty = build.builderIdentity();
+  assert.equal(dirty.revision, null);
+  assert.notEqual(dirty.fingerprint, clean.fingerprint);
+});
+
+test('AC 2: the usage text lists --version, and hb version keeps its JSON fields', () => {
+  const usage = cliRun();
+  assert.equal(usage.status, 0);
+  assert.match(usage.stdout, /^ {2}version, --version\b/m);
+  const commands = [...usage.stdout.matchAll(/^ {2}([a-z]+)\b/gm)].map((m) => m[1]);
+  assert.ok(commands.includes('version'));
+  assert.ok(commands.includes('doctor'));
+
+  const project = path.join(TEST_TMP, 'version-project');
+  fs.mkdirSync(project, { recursive: true });
+  const run = cliRun('version', '--project', project);
+  assert.equal(run.status, 0, run.stderr);
+  const json = JSON.parse(run.stdout);
+  const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(json.builder.version, version);
+  assert.match(json.builder.fingerprint, /^[0-9a-f]{64}$/);
+  assert.ok(Object.hasOwn(json.builder, 'revision'));
+});
+
+test('AC 5: the Windows resolution picks the .cmd shim and quotes an absolute path through cmd.exe', () => {
+  assert.equal(cliTarget(['C:\\Users\\me\\npm\\hb', 'C:\\Users\\me\\npm\\hb.cmd'], 'win32'), 'C:\\Users\\me\\npm\\hb.cmd');
+  assert.equal(cliTarget(['C:\\npm\\hb.EXE', 'C:\\npm\\hb.cmd'], 'win32'), 'C:\\npm\\hb.EXE');
+  assert.equal(cliTarget(['C:\\npm\\hb', 'C:\\npm\\hb.bat'], 'win32'), 'C:\\npm\\hb.bat');
+  assert.equal(cliTarget(['C:\\npm\\hb'], 'win32'), 'C:\\npm\\hb');
+  assert.equal(cliTarget(['/usr/local/bin/hb', '/bin/hb'], 'linux'), '/usr/local/bin/hb');
+  assert.equal(cliTarget(['', '  '], 'win32'), null);
+
+  const invocation = cliInvocation('C:\\Program Files\\nodejs\\hb.cmd', { platform: 'win32', env: { ComSpec: 'C:\\Windows\\system32\\cmd.exe' } });
+  assert.deepEqual(invocation, {
+    file: 'C:\\Windows\\system32\\cmd.exe',
+    args: ['/d', '/s', '/c', '""C:\\Program Files\\nodejs\\hb.cmd" version"'],
+    windowsVerbatimArguments: true,
+  });
+  assert.deepEqual(cliInvocation('/usr/local/bin/hb', { platform: 'linux' }), { file: '/usr/local/bin/hb', args: ['version'] });
+});

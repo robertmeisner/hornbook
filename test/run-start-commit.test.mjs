@@ -1,4 +1,4 @@
-// DH-138: a harness-task run's start commit, as its provenance.json names it, must be the checkout baseline Archon
+// DH-138: a hornbook-task run's start commit, as its provenance.json names it, must be the checkout baseline Archon
 // recorded for the run. A mismatch or a missing value blocks the run, paused or completed, and the run receipt carries
 // Archon's value. Offline: verifyRun reads a fake Archon, a copy of the node binary, as test/models-run.test.mjs does.
 import assert from 'node:assert/strict';
@@ -26,7 +26,10 @@ function setup() {
   process.env.HB_HOME = path.join(root, 'home');
   const p = path.join(root, 'p');
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
-  writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', gates: { 'harness-task': ['final-gate'] }, tools: { archon: archonTool }, archon: { provider: 'claude' } });
+  writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', gates: { 'hornbook-task': ['final-gate'] }, tools: { archon: archonTool }, archon: { provider: 'claude' } });
+  const workflow = path.join(p, '.harness/releases/test/archon/hornbook/hornbook-task/hornbook-task.yaml');
+  fs.mkdirSync(path.dirname(workflow), { recursive: true });
+  fs.copyFileSync(path.resolve('test/fixtures/legacy-review-workflow.yaml'), workflow);
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   const tool = toolPath('archon', archonTool);
   fs.mkdirSync(path.dirname(tool), { recursive: true });
@@ -36,7 +39,7 @@ function setup() {
 
 // verifyRun on one run: provenance is what its folder holds (undefined leaves provenance.json out), recorded is the
 // checkout_baseline field of Archon's detail (undefined leaves it out).
-function verify({ workflow = 'harness-task', status = 'completed', provenance, recorded }) {
+function verify({ workflow = 'hornbook-task', status = 'completed', provenance, recorded }) {
   const previous = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
   try {
     const { root, p } = setup();
@@ -108,15 +111,15 @@ test('a paused run is blocked by a start-commit problem, and stays paused when t
   assert.equal(ok.verdict, 'paused');
 });
 
-test('the start-commit rule applies to harness-task runs only', () => {
-  const r = verify({ workflow: 'harness-groom', provenance: { baseline: NAMED }, recorded: { commit: ARCHON } });
+test('the start-commit rule applies to hornbook-task runs only', () => {
+  const r = verify({ workflow: 'hornbook-groom', provenance: { baseline: NAMED }, recorded: { commit: ARCHON } });
   assert.deepEqual(startLines(r), []);
 });
 
 test('the run receipt carries Archon\'s checkout baseline, not the baseline provenance.json names', () => {
   const art = fs.mkdtempSync(path.join(TEST_TMP, 'run-start-receipt-'));
   const record = {
-    run: RUN, workflow: 'harness-task', status: 'completed', verdict: 'blocked', nodes: {},
+    run: RUN, workflow: 'hornbook-task', status: 'completed', verdict: 'blocked', nodes: {},
     provenance: { task: 'Backlog task DH-8', baseline: NAMED }, baseline: ARCHON,
   };
   const { batch } = buildBatch(record, { actor: 'claude:coord', artifacts: art, status: {} });

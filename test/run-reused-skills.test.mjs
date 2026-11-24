@@ -10,6 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { verifyRun } from '../src/archon.mjs';
 import { install, verify, verifyReused } from '../src/project.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const R = 'reuse-1.0.0';
 const SKILL = { 'my-skill': 'my-skill\n', shared: 'shared skill\n' };
@@ -25,7 +26,7 @@ function makeRelease() {
   const dir = path.join(TEST_TMP, 'src', R);
   const files = {
     'claude/hb-x/SKILL.md': 'hb-x\n',
-    'archon/harness/flow.yaml': 'flow\n',
+    'archon/hornbook/flow.yaml': 'flow\n',
     'bin/task.mjs': 'task\n',
     'rules/r/rule.md': 'rule\n',
     'skills/my-skill/SKILL.md': SKILL['my-skill'],
@@ -49,6 +50,9 @@ function userCopies() {
 }
 
 before(() => {
+  // The user's own copies live under HB_HOME here; a Claude config folder in the environment would be read instead.
+  delete process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.HB_CLAUDE_CONFIG_DIR;
   process.env.HB_HOME = path.join(TEST_TMP, 'home');
   const bin = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(bin), { recursive: true });
@@ -96,9 +100,9 @@ function world() {
 
 // Commits a copy of the baseline ledger, edited by `edit`, and returns the new commit.
 function ledgerAt(p, edit) {
-  const ledger = JSON.parse(sh(p, 'show', `${baseline}:.harness/ledger.json`));
+  const ledger = JSON.parse(sh(p, 'show', `${baseline}:.hornbook/ledger.json`));
   edit(ledger);
-  writeJson(path.join(p, '.harness/ledger.json'), ledger);
+  writeJson(path.join(p, '.hornbook/ledger.json'), ledger);
   sh(p, 'add', '-A');
   sh(p, 'commit', '-qm', 'baseline');
   return sh(p, 'rev-parse', 'HEAD');
@@ -108,7 +112,7 @@ const copyLine = (folder) => `reused skill ${folder}: your own copy changed or i
 
 test('reused copies that still match pass the run check, on codex alone and on claude and codex', () => {
   const w = world();
-  const ledger = JSON.parse(sh(w.p, 'show', `${baseline}:.harness/ledger.json`));
+  const ledger = JSON.parse(sh(w.p, 'show', `${baseline}:.hornbook/ledger.json`));
   assert.deepEqual(Object.keys(ledger.reused).sort(), ['claude:shared', 'codex:my-skill', 'codex:shared']);
   const r = w.run();
   assert.deepEqual(r.problems, []);
@@ -145,9 +149,9 @@ test('a reused key the release no longer allows blocks the run with the baseline
 
 test('a project file changed in the run is still reported as a surface change', () => {
   const w = world();
-  writeFile(path.join(w.wt, '.harness/rules/r/rule.md'), 'tampered\n');
+  writeFile(path.join(w.wt, '.hornbook/rules/r/rule.md'), 'tampered\n');
   const r = w.run();
-  assert.deepEqual(r.problems, ['surface changed in run: .harness/rules/r/rule.md']);
+  assert.deepEqual(r.problems, ['surface changed in run: .hornbook/rules/r/rule.md']);
   assert.equal(r.verdict, 'blocked');
 });
 
@@ -157,6 +161,6 @@ test('README, the guide and the workflows page name the reused copy and say to r
   assert.equal(line, copyLine('.agents/skills/doc-skill'));
   const text = (file) => fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8');
   const docLine = line.replace('.agents/skills/doc-skill', '<folder>');
-  for (const file of ['README.md', 'docs/guide.md', 'docs/workflows.md']) assert.ok(text(file).includes(docLine), file);
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md']) assert.ok((file === 'docs/guide.md' ? guideText() : text(file)).includes(docLine), file);
   assert.match(text('docs/workflows.md'), /^\| Blocked: reused copy \|.*Run hb apply, commit what it writes and run again\. \|$/m);
 });

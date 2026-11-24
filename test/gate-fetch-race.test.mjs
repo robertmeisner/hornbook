@@ -16,13 +16,13 @@ const COUNTER = ['--import', pathToFileURL(path.join(import.meta.dirname, 'count
 const REF = 'refs/remotes/origin/hb/backlog';
 const AS = 'claude:coord';
 
-// DH-1 at REFINING with an unadjudicated should finding, and a second clone `other` of the same remote.
+// DH-1 at REFINING with an unadjudicated blocker finding, and a second clone `other` of the same remote.
 // Built once and shared by the tests in order: the gate only reads, and each test restores what it changes.
 let fixture;
 const race = () => (fixture ??= (() => {
   const p = setup(1);
   const rev = 'claude:reviewer';
-  task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'Tighten the scope.' }] })], { as: rev, env: { HB_SESSION: 's-rev' } });
+  task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'Tighten the scope.' }] })], { as: rev, env: { HB_SESSION: 's-rev' } });
   const other = clone(p.root, p.remote, 'o');
   return { ...p, other };
 })());
@@ -50,23 +50,39 @@ const gateArgs = (cmd) => {
   const log = path.join(tmp(), 'git.log');
   return { art, log, full: [...COUNTER, GATE, cmd, art, ...MSG[cmd]], env: { ...process.env, NODE_OPTIONS: '', HB_ACTOR: '', HB_SESSION: '', HB_TEST_GIT_LOG: log } };
 };
-// Starts both gate commands at once in the project. With `act`, it runs once when both logs show a failed fetch
-// (or after 20 s). Without `act` neither gate can update a ref (origin unchanged, the ref locked or origin missing),
-// so they cannot race each other. Each log counts only its own gate's fetches.
-function startGates(project, act) {
+// Starts both gate commands at once in the project. With `act`, test/count-git.mjs holds each gate after its first
+// failed fetch until `act` has run and the release file exists, so no retry depends on the test being scheduled within
+// the production retry pause. HANDSHAKE_MS bounds the handshake: a timeout or an early exit kills both gates, removes
+// `lock` and fails with their output and git logs. Without `act` neither gate can update a ref (origin unchanged, the ref
+// locked or origin missing), so they cannot race each other. Each log counts only its own gate's fetches.
+const HANDSHAKE_MS = 45000;
+async function startGates(project, act, lock) {
   const runs = Object.keys(MSG).map((cmd) => ({ cmd, ...gateArgs(cmd) }));
-  let acted = !act;
-  const guard = Date.now() + 20000;
-  const timer = setInterval(() => {
-    if (!acted && (runs.every((r) => failed(lines(r.log))) || Date.now() > guard)) { acted = true; act(); }
-  }, 10);
-  return Promise.all(runs.map(({ cmd, art, log, full, env }) => new Promise((resolve) => {
-    const child = spawn(process.execPath, full, { cwd: project, env, windowsHide: true });
-    let stdout = '', stderr = '';
+  const release = act ? path.join(tmp(), 'release') : null;
+  const procs = runs.map(({ cmd, art, log, full, env }) => {
+    const child = spawn(process.execPath, full, { cwd: project, env: act ? { ...env, HB_TEST_GIT_HOLD: 'fetch', HB_TEST_GIT_RELEASE: release } : env, windowsHide: true });
+    let status = null, stdout = '', stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
-    child.on('close', (status) => resolve({ cmd, status, stdout, stderr, log, art }));
-  }))).finally(() => clearInterval(timer));
+    const exited = new Promise((resolve) => child.on('close', (s) => { status = s; resolve(); }));
+    return { cmd, art, log, child, exited, get status() { return status; }, get stdout() { return stdout; }, get stderr() { return stderr; } };
+  });
+  if (act) {
+    const end = performance.now() + HANDSHAKE_MS;
+    while (!procs.every((p) => failed(lines(p.log)))) {
+      if (procs.some((p) => p.status !== null) || performance.now() > end) {
+        for (const p of procs) p.child.kill('SIGKILL');
+        if (lock) fs.rmSync(lock, { force: true });
+        await Promise.all(procs.map((p) => p.exited));
+        const why = (p) => (p.status === null ? `no failed fetch within ${HANDSHAKE_MS} ms` : `exited ${p.status} before a failed fetch`);
+        throw new Error(procs.map((p) => [`gate ${p.cmd}: ${why(p)}`, `stderr:\n${p.stderr}`, `stdout:\n${p.stdout}`, `git:\n${fs.existsSync(p.log) ? fs.readFileSync(p.log, 'utf8') : '(no log)'}`].join('\n')).join('\n\n'));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    try { act(); } finally { fs.writeFileSync(release, ''); }
+  }
+  await Promise.all(procs.map((p) => p.exited));
+  return procs.map((p) => ({ cmd: p.cmd, status: p.status, stdout: p.stdout, stderr: p.stderr, log: p.log, art: p.art }));
 }
 const out = (res, cmd) => JSON.parse(fs.readFileSync(path.join(res.art, OUT[cmd]), 'utf8'));
 
@@ -109,7 +125,7 @@ describe('gate fetch race', () => {
     ahead(p);
     hold(lock);
     let both;
-    try { both = await startGates(p.project, () => fs.rmSync(lock, { force: true })); } finally { fs.rmSync(lock, { force: true }); }
+    try { both = await startGates(p.project, () => fs.rmSync(lock, { force: true }), lock); } finally { fs.rmSync(lock, { force: true }); }
     for (const res of both) {
       assert.equal(res.status, 0, res.stderr);
       assert.ok(failedThenOk(lines(res.log)), fs.readFileSync(res.log, 'utf8'));

@@ -1,0 +1,52 @@
+{
+  "baseline": "045c356cf6ea829cc0dc4876b44e52076eb3c90e",
+  "adjudication": {
+    "source": "run 88926e75 / test/fixtures/jev/dh-102",
+    "questions": [
+      "d0",
+      "c0",
+      "d1",
+      "c1"
+    ],
+    "sha256": "61b811f99b1ce599a5b40a6bce20a3480b3106b3c54e47d5f1b828c9b4f85165"
+  },
+  "acceptance": {
+    "source": "DH-98 fixture through components/backlog/lib/jev.mjs at the baseline",
+    "questions": [
+      "m0",
+      "c0",
+      "m1",
+      "c1",
+      "m2",
+      "c2",
+      "m3",
+      "c3",
+      "m4",
+      "c4",
+      "m5",
+      "c5",
+      "m6",
+      "c6",
+      "m7",
+      "c7",
+      "m8",
+      "c8",
+      "m9",
+      "c9",
+      "m10",
+      "c10",
+      "m11",
+      "c11",
+      "m12",
+      "c12",
+      "m13",
+      "c13",
+      "m14",
+      "c14",
+      "m15",
+      "c15"
+    ],
+    "sha256": "3b1b3fb88ac7602a6a697e45929ccdcd781e61f57071b201fc3534a56605144b",
+    "criteria": 16
+  }
+}

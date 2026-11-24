@@ -1,0 +1,96 @@
+{
+  "name": "hornbook",
+  "version": "0.12.237",
+  "extends": "hb:default",
+  "checks": {
+    "test": "npm test"
+  },
+  "checkTiers": {
+    "quick": {
+      "test": "npm run test:quick"
+    },
+    "full": {
+      "test": "npm test"
+    },
+    "afterFix": {
+      "test": "npm run test:changed"
+    },
+    "singleTest": [
+      "npm",
+      "test",
+      "--",
+      "{test}"
+    ]
+  },
+  "testBudget": {
+    "suiteSeconds": 600,
+    "fileSeconds": 180
+  },
+  "archon": {
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "high",
+    "workflowPlugins": [
+      "read-guard"
+    ]
+  },
+  "improvement": {
+    "retrospective": "always",
+    "file_to": "project",
+    "suggestions": "keep"
+  },
+  "components": {
+    "authoring": {
+      "enabled": true
+    }
+  },
+  "policy": {
+    "append": [
+      "- Project goal: projects that use the harness bring their work to market fast, with top quality and without blocks; the goals are G1 Speed, G2 Quality that holds, G3 No stops, G4 Cheap, G5 Visible, and docs/goals.md is the authoritative list to read when a tradeoff needs weighing.",
+      "- Weighing rule: when shaping, building or reviewing, name which goal a tradeoff serves, and a gate or check is added only where its measured value is worth its cost."
+    ]
+  },
+  "modelSet": "codex-sol",
+  "jev": true,
+  "limits": {
+    "dayTokens": 4000000000,
+    "stepUsd": 15,
+    "runUsd": 50
+  },
+  "implementMaxTries": 15,
+  "release": {
+    "checks": {
+      "release-sensitive": "npm test -- test/backlog.test.mjs test/legacy-names.test.mjs test/rule-contexts.test.mjs test/probe.test.mjs test/dh-787-cli-first-run.test.mjs test/dh-787-doctor-first-run.test.mjs test/dh-787-required-fields.test.mjs test/dh-787-setup-messages.test.mjs"
+    },
+    "include": [
+      "docs/costs.md"
+    ],
+    "after": [
+      "node scripts/sync-legacy-integration.mjs --apply --as \"$HB_RELEASE_ACTOR\" --unless-retired",
+      "if [ -d \"$HOME/tools/hornbook/.git\" ]; then git -C \"$HOME/tools/hornbook\" fetch -q origin \"$HB_RELEASE_BRANCH\" && git -C \"$HOME/tools/hornbook\" checkout -q --detach \"$HB_RELEASE_COMMIT\"; fi"
+    ]
+  },
+  "integration": {
+    "allow": [
+      {
+        "target": "hb/task/DH-2",
+        "actors": [
+          "claude:dh-coordinator",
+          "codex:dh-coordinator"
+        ]
+      },
+      {
+        "target": "main",
+        "actors": [
+          "claude:dh-coordinator",
+          "codex:dh-coordinator"
+        ]
+      }
+    ]
+  },
+  "agents": [
+    "claude",
+    "codex",
+    "pi"
+  ]
+}

@@ -1,0 +1,32 @@
+{
+ "mode": "live",
+ "transport": "recorded",
+ "model": "jev-1.14.0",
+ "jev_called": true,
+ "decisions": {
+  "d0": {
+   "status": "selected",
+   "value": "accepted",
+   "probability": 0.93,
+   "margin": 0.2
+  },
+  "c0": {
+   "status": "needs_review",
+   "value": false,
+   "probability": 0.63,
+   "margin": 0.1
+  },
+  "d1": {
+   "status": "selected",
+   "value": "accepted",
+   "probability": 0.86,
+   "margin": 0.2
+  },
+  "c1": {
+   "status": "needs_review",
+   "value": false,
+   "probability": 0.67,
+   "margin": 0.1
+  }
+ }
+}

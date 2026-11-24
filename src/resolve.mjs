@@ -1,10 +1,83 @@
+import { currentWorkflow, workflowMigration } from './names.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { builderRoot } from './identity.mjs';
 import { exists, git, run, sha256, storeDir, treeHash, walk } from './util.mjs';
 
-const repoUrl = (s) => s.url ?? `https://github.com/${s.repo}`;
+export const repoUrl = (s) => s.url ?? `https://github.com/${s.repo}`;
 export const EXACT = /^\d+\.\d+\.\d+$/;
 export const COMMIT = /^[0-9a-f]{40}$/;
+
+const ALLOWED_URL = /^(?:https:\/\/|ssh:\/\/|file:\/\/)/;
+const SCP_URL = /^[^@/:\s]+@[^/:\s]+:\S+$/;
+const ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/])/;
+const within = (child, parent) => {
+  const rel = path.relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+};
+
+// A manifest component's download address is semi-trusted, so only the forms the guide documents pass: an https,
+// ssh or file URL, the user@host:path shape, or a scheme-less absolute local path. Git transports that start a
+// command (ext:: and friends) and a leading dash (read as a git option) are refused before any git command runs.
+export function checkSourceUrl(id, source) {
+  const url = source.url;
+  if (url === undefined) return;
+  const fail = (why) => {
+    throw new Error(`${id}: source.url ${why}; use https://, ssh://, user@host:path, file:// or an absolute local path`);
+  };
+  if (typeof url !== 'string') fail('is not text');
+  if (url.includes('::')) fail('uses a "::" git transport, which can run an arbitrary command');
+  if (url.startsWith('-')) fail('starts with a dash, which git reads as an option');
+  if (!ALLOWED_URL.test(url) && !SCP_URL.test(url) && !ABSOLUTE_PATH.test(url)) fail('is not an allowed download address');
+}
+
+// A remote component is read from inside its fetched snapshot, where nothing legitimate escapes. An absolute path
+// or a dot-dot segment could point at another folder, so both are refused, like the git reference's own subpath.
+function remotePath(id, source) {
+  const sub = source.path ?? '';
+  if (typeof sub !== 'string' || ABSOLUTE_PATH.test(sub) || sub.split(/[\\/]/).includes('..')) {
+    throw new Error(`${id ? `${id}: ` : ''}source.path must stay inside the fetched snapshot: it is absolute or holds a ".." segment`);
+  }
+  return sub;
+}
+
+// The layer that declares a local component: its manifest's project or extended folder, this builder's checkout for a
+// profile under it, or a git base's snapshot root. baseDir is the manifest's folder, so the first two are known from it
+// and the snapshot root is the cache entry the fetched manifest was read from.
+function layerRoot(baseDir) {
+  if (within(baseDir, builderRoot)) return builderRoot;
+  // A profile sits in the tree that holds its profiles folder, which is the builder root this profile's
+  // ../../components/<name> lands in; a copied checkout keeps the same shape.
+  if (path.basename(path.dirname(baseDir)) === 'profiles') return path.dirname(path.dirname(baseDir));
+  const cache = path.join(storeDir(), 'cache', 'git');
+  const fromCache = path.relative(cache, baseDir);
+  if (fromCache && !fromCache.startsWith('..') && !path.isAbsolute(fromCache)) return path.join(cache, fromCache.split(path.sep)[0]);
+  return baseDir;
+}
+
+// A root is read only when it resolves, through any symbolic links, inside the tree that sanctions it: the layer's tree
+// or this builder's checkout for a local source, the fetched snapshot for a remote one. A missing root is left to the
+// caller's not-found refusal.
+function checkedRoot(root, parents, id) {
+  if (!exists(root)) return root;
+  const real = fs.realpathSync(root);
+  if (!parents.some((p) => within(real, fs.realpathSync(p)))) {
+    throw new Error(`${id ? `${id}: ` : ''}component root ${root} resolves through a symbolic link to ${real}, outside ${[...new Set(parents)].join(' or ')}; refusing to read it`);
+  }
+  return real;
+}
+
+// A local component is read from the tree of the layer that declares it, or from this builder's checkout, which the
+// shipped profile's ../../components/<name> and the documented git-base profile form both land in. Dot-dot segments
+// that stay inside are legitimate; a path resolving outside both is refused before it is read.
+function localPath(source, id) {
+  const base = path.resolve(source.baseDir);
+  const root = path.resolve(base, source.path);
+  const layer = layerRoot(base);
+  if (within(root, layer) || within(root, builderRoot)) return checkedRoot(root, [layer, builderRoot], id);
+  throw new Error(`${id ? `${id}: ` : ''}source.path resolves outside the manifest layer's root and this builder's checkout`);
+}
+
 // An exact pin names one release (x.y.z) or one full commit; anything else is a range or no pin.
 function exactPin(source) {
   if (source.commit !== undefined) return { commit: source.commit };
@@ -12,7 +85,7 @@ function exactPin(source) {
 }
 const sameRepo = (a, b) => ['repo', 'url', 'path'].every((k) => a[k] === b[k]);
 
-const compareVersions = (a, b) => {
+export const compareVersions = (a, b) => {
   const [x, y] = [a, b].map((v) => v.split('.').map(Number));
   return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
 };
@@ -43,10 +116,17 @@ export function pinRemote(id, source) {
   return { tag: null, version: commit.slice(0, 12), commit };
 }
 
+export const snapshotDir = (commit) => path.join(storeDir(), 'cache', 'git', commit);
+// The marker snapshotGit writes last: a folder without it is a partial snapshot an offline load must refuse.
+export const snapshotComplete = (commit) => exists(path.join(snapshotDir(commit), '.hb-complete'));
+
 // Line endings stay as committed so shell hooks keep working.
 export function snapshotGit(source, commit) {
-  const dir = path.join(storeDir(), 'cache', 'git', commit);
-  if (exists(path.join(dir, '.hb-complete'))) return dir;
+  // The commit names the snapshot folder and the recursive remove below, so a value that is not 40 lowercase hex
+  // characters never reaches either, whichever caller supplied it.
+  if (!COMMIT.test(commit ?? '')) throw new Error('the snapshot commit is not 40 lowercase hex characters; refusing to write or remove a snapshot folder from it');
+  const dir = snapshotDir(commit);
+  if (snapshotComplete(commit)) return dir;
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const url = repoUrl(source);
@@ -61,10 +141,30 @@ export function snapshotGit(source, commit) {
 
 const SKIP = new Set(['.git', 'node_modules', '.hb-complete']);
 
-// `include` entries are path prefixes relative to the component root.
-function selectFiles(root, include) {
+// `include` entries are path prefixes relative to the component root. A symbolic link is refused rather than followed,
+// so a component copies only the regular files it holds and never a link target; any other non-regular entry is
+// refused the same way, like the host workflow source.
+function selectFiles(root, include, id, kind) {
   const files = walk(root, SKIP);
+  for (const f of files) {
+    const file = path.join(root, f);
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink()) throw new Error(`${id ? `${id}: ` : ''}${file} is a symbolic link to ${fs.readlinkSync(file)}; refusing to copy through it`);
+    if (!stat.isFile()) throw new Error(`${id ? `${id}: ` : ''}${file} is not a regular file; refusing to copy it`);
+  }
   if (!include) return files;
+  if (kind === 'workflows') {
+    for (const entry of include) {
+      const [name, ...rest] = entry.split('/');
+      const current = currentWorkflow(name);
+      if (current === name || (rest.length && rest.join('/') !== `${name}.yaml`) || exists(path.join(root, entry))) continue;
+      const replacement = rest.length ? `${current}/${current}.yaml` : current;
+      if (files.includes(`${current}/${current}.yaml`)) throw new Error([
+        `components.${id}.include: replace ${entry} with ${replacement} in the project manifest.`,
+        ...workflowMigration(),
+      ].join('\n'));
+    }
+  }
   return files.filter((f) => include.some((p) => f === p || f.startsWith(`${p}/`)));
 }
 
@@ -77,10 +177,10 @@ function detectLicense(snapshot) {
   return 'UNKNOWN';
 }
 
-function resolveLocal(c) {
-  const root = path.resolve(c.source.baseDir, c.source.path);
+function resolveLocal(id, c) {
+  const root = localPath(c.source, id);
   if (!exists(root)) throw new Error(`local component not found: ${root}`);
-  const files = selectFiles(root, c.include);
+  const files = selectFiles(root, c.include, id, c.kind);
   return {
     source: { type: 'local', path: c.source.path },
     version: `local-${treeHash(root, files).slice(0, 12)}`,
@@ -90,10 +190,56 @@ function resolveLocal(c) {
   };
 }
 
-async function fetchText(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-  return res.text();
+// A checksum service can answer with a transient failure; these statuses are worth another attempt.
+const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const ATTEMPT_TIMEOUT_MS = 5000;
+const RETRY_DELAYS_MS = [200, 400];
+
+class HttpStatusError extends Error {
+  constructor(status) {
+    super(`HTTP ${status}`);
+    this.status = status;
+  }
+}
+
+// The one HTTP request an attempt makes, as a seam a test replaces to answer offline; the default defers to the
+// runtime's fetch, which the existing tests replace.
+export const http = { fetch: (url, init) => globalThis.fetch(url, init) };
+
+// One attempt; its 5-second timeout also covers the body read, and an expiry aborts the request.
+async function fetchOnce(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
+  try {
+    const res = await http.fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new HttpStatusError(res.status);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Delays are fixed, so a Retry-After header cannot stretch them; every other failure is a network, body-read
+// or timeout failure and is retried.
+async function fetchText(id, url, what = 'checksum download') {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchOnce(url);
+    } catch (err) {
+      if (err instanceof HttpStatusError && !RETRY_STATUS.has(err.status)) throw new Error(`${id}: ${url}: ${err.message}`);
+      if (attempt === RETRY_DELAYS_MS.length) throw new Error(`${id}: ${url}: ${what} failed after ${attempt + 1} attempts: ${err.message}`);
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
+// The sha256 GitHub computed for each uploaded asset of the resolved tag, by asset name. undefined when the source
+// names no github.com repo, else a Map whose value is the sha256 hex digest or null when that asset reports none.
+async function releaseDigests(id, source, tag) {
+  if (typeof source.repo !== 'string') return undefined;
+  const body = JSON.parse(await fetchText(id, `https://api.github.com/repos/${source.repo}/releases/tags/${tag}`, 'release metadata read'));
+  const assets = Array.isArray(body?.assets) ? body.assets : [];
+  return new Map(assets.map((a) => [a?.name, typeof a?.digest === 'string' ? a.digest : null]));
 }
 
 const moved = (id, locked, now) => `${id} ${locked.version}: tag ${locked.tag} moved from ${locked.commit} to ${now.commit}; refusing the moved release; to take another release, change source.constraint`;
@@ -105,13 +251,24 @@ async function resolveTool(id, c, pinned, locked) {
   const stable = latestStable(run('git', ['ls-remote', '--tags', url]).stdout, c.source.constraint);
   if (!stable) throw new Error(`${id}: ${url}: no stable release`);
   if (locked && stable.commit !== locked.commit) throw new Error(moved(id, locked, stable));
-  const sums = await fetchText(`${url}/releases/download/${stable.tag}/${c.checksums ?? 'checksums.txt'}`);
+  const sums = await fetchText(id, `${url}/releases/download/${stable.tag}/${c.checksums ?? 'checksums.txt'}`);
+  // The digest GitHub computed for the upload is a second channel beside the checksums file published in the same
+  // release; a failed read keeps the checksum-file result instead of blocking a refresh that works today.
+  const digests = await releaseDigests(id, c.source, stable.tag).catch((err) => err);
   const assets = {};
   for (const [platform, name] of Object.entries(c.assets)) {
     const sum = sums.split('\n').map((l) => l.trim().split(/\s+\*?/)).find((p) => p[1] === name)?.[0];
     if (!sum) throw new Error(`${c.source.repo} ${stable.tag}: no checksum for ${name}`);
     const lockedSum = locked?.assets?.[platform]?.sha256;
     if (lockedSum !== undefined && lockedSum !== sum) throw new Error(`${id} ${stable.version}: ${name} sha256 is ${sum} in the release and ${lockedSum} in the lock; refusing the changed asset`);
+    const digest = (digests instanceof Map ? digests.get(name) : null)?.match(/^sha256:([0-9a-f]{64})$/)?.[1];
+    if (digest !== undefined) {
+      if (digest !== sum) throw new Error(`${id} ${stable.version}: ${name} sha256 is ${sum} in the checksum file and ${digest} in the GitHub asset digest; refusing the changed asset`);
+    } else {
+      const why = digests instanceof Error ? `the release metadata could not be read (${digests.message})`
+        : digests === undefined ? 'the source is not a github.com repository' : 'the release metadata reports no digest';
+      console.error(`hb: ${id} ${stable.version}: ${name}: ${why}; using the checksum file, with the committed lock as the trust anchor`);
+    }
     assets[platform] = { name, sha256: sum };
   }
   return {
@@ -125,20 +282,29 @@ async function resolveTool(id, c, pinned, locked) {
 }
 
 // Returns the lock entry; a pinned remote entry is reused unless `refresh` is set.
-const sourceKey = (s) => Object.fromEntries(['type', 'repo', 'url', 'path', 'constraint', 'commit'].filter((k) => s[k] !== undefined).map((k) => [k, s[k]]));
+export const sourceKey = (s) => Object.fromEntries(['type', 'repo', 'url', 'path', 'constraint', 'commit'].filter((k) => s[k] !== undefined).map((k) => [k, s[k]]));
 
 export async function resolveComponent(id, c, pinned, refresh = false) {
+  checkSourceUrl(id, c.source);
   const source = sourceKey(c.source);
   const keep = !refresh && pinned && JSON.stringify(pinned.source) === JSON.stringify(source) ? pinned : undefined;
   const exact = exactPin(c.source);
   const locked = pinned && exact && sameRepo(pinned.source, source) && (exact.version ? pinned.version === exact.version : pinned.commit === exact.commit) ? pinned : undefined;
   if (c.kind === 'tool') return { kind: c.kind, ...(await resolveTool(id, c, keep, locked)) };
-  if (c.source.type === 'local') return { kind: c.kind, ...resolveLocal(c) };
+  if (c.source.type === 'local') return { kind: c.kind, ...resolveLocal(id, c) };
+  // The remote path is checked before the first git command, like the download address.
+  const sub = remotePath(id, c.source);
   const pin = keep ?? pinRemote(id, c.source);
   if (locked && pin.commit !== locked.commit) throw new Error(moved(id, locked, pin));
+  // Both the on-disk lock's commit and a manifest-pinned commit are checked here, on every build path, so neither
+  // reaches the snapshot folder or its recursive remove.
+  if (!COMMIT.test(pin.commit ?? '')) {
+    const field = keep ? 'the lock commit' : c.source.commit !== undefined ? 'source.commit' : 'the resolved commit';
+    throw new Error(`${id}: ${field} is not 40 lowercase hex characters; refusing to write a snapshot from it${keep ? ' (run hb update to rewrite the lock)' : ''}`);
+  }
   const snapshot = snapshotGit(c.source, pin.commit);
-  const root = c.source.path ? path.join(snapshot, c.source.path) : snapshot;
-  const files = selectFiles(root, c.include);
+  const root = checkedRoot(path.join(snapshot, sub), [snapshot], id);
+  const files = selectFiles(root, c.include, id, c.kind);
   if (!files.length) throw new Error(`${id}: nothing selected from ${pin.commit}`);
   const hash = treeHash(root, files);
   // A constraint change can land on the same tree; a repo or path change selects a different one.
@@ -158,11 +324,15 @@ export async function resolveComponent(id, c, pinned, refresh = false) {
 }
 
 // Absolute directory and file list of a resolved component's content.
-export function componentContent(c, entry) {
-  const root = c.source.type === 'local'
-    ? path.resolve(c.source.baseDir, c.source.path)
-    : path.join(snapshotGit(c.source, entry.commit), c.source.path ?? '');
-  return { root, files: selectFiles(root, c.include) };
+export function componentContent(id, c, entry) {
+  if (c.source.type === 'local') {
+    const root = localPath(c.source, id);
+    return { root, files: selectFiles(root, c.include, id, c.kind) };
+  }
+  const sub = remotePath(undefined, c.source);
+  const snapshot = snapshotGit(c.source, entry.commit);
+  const root = checkedRoot(path.join(snapshot, sub), [snapshot], id);
+  return { root, files: selectFiles(root, c.include, id, c.kind) };
 }
 
 // Bases join the fingerprint only when there are some, so a harness without them keeps its value.

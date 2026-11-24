@@ -9,7 +9,7 @@ import { fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.
 import { callsLogged, gateRepoWith, gateRun, standIn } from './jev-helpers.mjs';
 import { MAX_REQUEST_CHARS, requestSize } from '../components/backlog/lib/jev.mjs';
 
-const MARKER = '.archon/workflows/harness/.shared/jev.json';
+const MARKER = '.archon/workflows/hornbook/.shared/jev.json';
 const LIMIT = `over the limit of ${MAX_REQUEST_CHARS}`;
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 // Three findings of 40,000 characters each: two fit in one request, the third starts the next.
@@ -23,7 +23,7 @@ test('a run whose findings fit in one request sends one request and records requ
   assert.deepEqual(res.route, { route: 'jev', model: 'jev-stub-1.0.0', requests: 1 });
   assert.deepEqual(callsLogged(env).map((c) => c.request), ['request.json']);
   assert.ok(!fs.existsSync(path.join(dir, 'jev/request-2.json')));
-  assert.deepEqual(Object.keys(read(path.join(dir, 'jev/request.json')).questions), ['d0', 'c0', 'd1', 'c1', 'd2', 'c2']);
+  assert.deepEqual(Object.keys(read(path.join(dir, 'jev/request.json')).questions), ['d0', 'c0_0', 'c0_1', 'd1', 'c1_0', 'c1_1', 'd2', 'c2_0', 'c2_1']);
   const proposal = read(path.join(dir, 'jev/output.json'));
   assert.deepEqual(proposal.findings.map((f) => [f.finding, f.disposition, f.evidence]), [
     ['F1', 'accepted', ['evidence/receipts/DH-1/g-1.json']],
@@ -41,8 +41,8 @@ test('a run over the limit sends consecutive requests and merges each finding it
   assert.deepEqual(callsLogged(env).map((c) => c.request), ['request.json', 'request-2.json']);
   const first = read(path.join(dir, 'jev/request.json'));
   const second = read(path.join(dir, 'jev/request-2.json'));
-  assert.deepEqual(Object.keys(first.questions), ['d0', 'c0', 'd1', 'c1']);
-  assert.deepEqual(Object.keys(second.questions), ['d2', 'c2']);
+  assert.deepEqual(Object.keys(first.questions), ['d0', 'c0_0', 'c0_1', 'd1', 'c1_0', 'c1_1']);
+  assert.deepEqual(Object.keys(second.questions), ['d2', 'c2_0', 'c2_1']);
   for (const request of [first, second]) assert.ok(requestSize(request) <= MAX_REQUEST_CHARS);
   assert.ok(fs.existsSync(path.join(dir, 'jev/response-2.json')));
   const proposal = read(path.join(dir, 'jev/output.json'));
@@ -114,10 +114,10 @@ const check = (p, args, env = {}) => run(p.project, ['jev-check', ...args], { en
 // Each finding gets its own grill receipt; pad adds characters to that receipt only.
 function jevCheckRepo(findings) {
   const p = fixtures.tasks(1);
-  fs.mkdirSync(path.join(p.project, '.archon/workflows/harness/.shared'), { recursive: true });
+  fs.mkdirSync(path.join(p.project, '.archon/workflows/hornbook/.shared'), { recursive: true });
   fs.writeFileSync(path.join(p.project, MARKER), JSON.stringify({ enabled: true }));
   findings.forEach((f, k) => {
-    const body = { findings: [{ id: 'F1', severity: 'should', text: `tighten ${k}` }], ...(f.pad && { note: 'x'.repeat(f.pad) }) };
+    const body = { findings: [{ id: 'F1', severity: 'blocker', text: `tighten ${k}` }], ...(f.pad && { note: 'x'.repeat(f.pad) }) };
     task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), `g-${k}.json`, body)], { as: 'claude:reviewer', env: { HB_SESSION: `s-rev-${k}` } });
   });
   return p;

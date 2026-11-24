@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { run } from '../components/read-guard/skills/hb-delegate/delegate.mjs';
+import { run } from '../components/hb-read-guard/skills/hb-delegate/delegate.mjs';
 
 test('delegation sends only named inputs and writes code only on success', async () => {
   const cwd = await fs.mkdtemp(path.join(TEST_TMP, 'delegate-'));

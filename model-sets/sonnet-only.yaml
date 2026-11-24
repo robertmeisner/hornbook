@@ -1,0 +1,2 @@
+# sonnet-only: every AI step on Claude Sonnet at high effort through Claude Code; set harness.json archon.effort to high as well, because the loop step takes its effort from there.
+default: claude/sonnet high

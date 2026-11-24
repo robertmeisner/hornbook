@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runSync } from '../components/backlog/task.mjs';
 import { setField } from '../components/backlog/lib/format.mjs';
+import { gitVersion } from '../src/git-version.mjs';
+import { statePath } from '../src/names.mjs';
 
 const COMPONENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../components/backlog');
 
@@ -54,7 +56,7 @@ export function run(project, args, { as, env = {}, nodeArgs = [], cli = false } 
   const full = [...args, ...(as ? ['--as', as] : [])];
   const e = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...env };
   if (!nodeArgs.length && args[0] !== 'groom' && !cli && !program) return runSync(full, { project, cwd: project, env: e });
-  return spawnSync(process.execPath, [...nodeArgs, path.join(project, '.harness/bin/task.mjs'), ...full], { cwd: project, encoding: 'utf8', env: e, windowsHide: true });
+  return spawnSync(process.execPath, [...nodeArgs, statePath(project, 'bin/task.mjs'), ...full], { cwd: project, encoding: 'utf8', env: e, windowsHide: true });
 }
 
 // Runs the task script; returns parsed JSON for --json calls.
@@ -138,10 +140,26 @@ export function commitOnTaskBranch(project, id, file = 'src/x.txt') {
   return git(project, 'rev-parse', 'HEAD');
 }
 
+// A lane candidate (DH-883): a merge of the lane base and the task's reviewed head, made in a scratch worktree and never
+// pushed; `hb lane drop` removes the worktree and leaves the commit in the object store only.
+export function scratch(project) {
+  const wt = path.join(tmp(), 'lane');
+  git(project, 'fetch', '-q', 'origin');
+  const base = git(project, 'rev-parse', 'origin/main');
+  git(project, 'worktree', 'add', '-q', '--detach', wt, base);
+  return { wt, base };
+}
+export function laneCandidate(project, message) {
+  const lane = scratch(project);
+  git(lane.wt, 'merge', '-q', '--no-ff', '-m', message, 'origin/hb/task/DH-1');
+  return { ...lane, head: git(lane.wt, 'rev-parse', 'HEAD') };
+}
+export const dropLane = (project, lane) => git(project, 'worktree', 'remove', '--force', lane.wt);
+
 // Takes a refined task through Grill, adjudication and PO approval.
 export function makeReady(project, id) {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-r-'));
-  task(project, ['record', id, 'grill', '--file', writeJsonFile(tmp, 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  task(project, ['record', id, 'grill', '--file', writeJsonFile(tmp, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
   const g = task(project, ['history', '--task', id, '--json']).history.find((r) => r.type === 'grill').receipt;
   task(project, ['record', id, 'adjudication', '--file', writeJsonFile(tmp, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: 'claude:coord' });
   task(project, ['ready', id, '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
@@ -209,24 +227,38 @@ const clones = (dir) => fs.readdirSync(dir, { withFileTypes: true }).filter((e) 
   .flatMap((e) => clones(path.join(dir, e.name)))
   .concat(fs.statSync(path.join(dir, '.git'), { throwIfNoEntry: false })?.isDirectory() ? [dir] : []);
 
+// A copy Git cannot make self-contained is refused, never returned. The Git release is named because
+// `git worktree repair` on a copied worktree was observed to leave it on the original with Git 2.43.
+export function snapshotCopyError({ name, from, to, cause, version }) {
+  return new Error([
+    `snapshot "${name}" is not a self-contained copy: ${cause instanceof Error ? cause.message : String(cause)}`,
+    `source ${from}, copy ${to}`,
+    `Git ${version ?? 'version unreadable'}: Git 2.43 was observed to leave a copied backlog worktree pointing at the original after "git worktree repair", and Git 2.56 was observed to pass. No other release was measured, so this is not a minimum version.`,
+  ].join('\n'));
+}
+
 export function snapshot(name, build) {
   if (!snapshots.has(name)) snapshots.set(name, build());
   const from = snapshots.get(name);
   const to = fs.mkdtempSync(path.join(TEST_TMP, 'copy-'));
   // Timestamps are kept because the backlog cache picks its newest snapshot and prunes by mtime.
   fs.cpSync(from.root, to, { recursive: true, preserveTimestamps: true });
-  for (const c of clones(to)) {
-    git(c, 'remote', 'set-url', 'origin', move(git(c, 'remote', 'get-url', 'origin'), from.root, to));
-    const admin = path.join(c, '.git/worktrees');
-    for (const w of fs.existsSync(admin) ? fs.readdirSync(admin) : []) {
-      const wt = move(path.dirname(fs.readFileSync(path.join(admin, w, 'gitdir'), 'utf8').trim()), from.root, to);
-      // Piped: git prints "repair: gitdir incorrect" on stderr for every moved worktree.
-      execFileSync('git', ['worktree', 'repair', wt], { cwd: c, stdio: 'pipe', windowsHide: true });
-      const dir = git(wt, 'rev-parse', '--absolute-git-dir');
-      if (!under(dir, to)) throw new Error(`worktree ${wt} still uses ${dir}, outside the copy ${to}`);
+  try {
+    for (const c of clones(to)) {
+      git(c, 'remote', 'set-url', 'origin', move(git(c, 'remote', 'get-url', 'origin'), from.root, to));
+      const admin = path.join(c, '.git/worktrees');
+      for (const w of fs.existsSync(admin) ? fs.readdirSync(admin) : []) {
+        const wt = move(path.dirname(fs.readFileSync(path.join(admin, w, 'gitdir'), 'utf8').trim()), from.root, to);
+        // Piped: git prints "repair: gitdir incorrect" on stderr for every moved worktree.
+        execFileSync('git', ['worktree', 'repair', wt], { cwd: c, stdio: 'pipe', windowsHide: true });
+        const dir = git(wt, 'rev-parse', '--absolute-git-dir');
+        if (!under(dir, to)) throw new Error(`worktree ${wt} still uses ${dir}, outside the copy ${to}`);
+      }
     }
+    return Object.fromEntries(Object.entries(from).map(([k, v]) => [k, typeof v === 'string' && path.isAbsolute(v) && under(v, from.root) ? move(v, from.root, to) : v]));
+  } catch (e) {
+    throw snapshotCopyError({ name, from: from.root, to, cause: e, version: gitVersion() });
   }
-  return Object.fromEntries(Object.entries(from).map(([k, v]) => [k, typeof v === 'string' && path.isAbsolute(v) && under(v, from.root) ? move(v, from.root, to) : v]));
 }
 
 // Named states, each built by the same commands as the tests' own setup; each level starts from a copy of the one before.
@@ -248,3 +280,67 @@ export const fixtures = {
     return p;
   }),
 };
+
+// Appends commits to `ref` with one git fast-import, the way a large ledger is built without a process per commit.
+// Each commit is { files: { path: text | null }, message? } (null deletes); a commit with no files keeps its parent's tree.
+// A ref that does not exist yet starts a history. Returns the commit ids in order.
+export function importCommits(repo, ref, commits) {
+  const parts = [];
+  const text = (t) => parts.push(Buffer.from(t, 'utf8'));
+  const data = (s) => { const b = Buffer.from(s, 'utf8'); text(`data ${b.length}\n`); parts.push(b); text('\n'); };
+  let start = '';
+  try { start = execFileSync('git', ['rev-parse', '--verify', '-q', ref], { cwd: repo, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* the ref does not exist yet */ }
+  commits.forEach((c, n) => {
+    text(`commit ${ref}\nmark :${n + 1}\ncommitter t <t@example.com> ${1760000000 + n} +0000\n`);
+    data(c.message ?? `commit ${n + 1}`);
+    if (n) text(`from :${n}\n`); else if (start) text(`from ${start}\n`);
+    for (const [p, content] of Object.entries(c.files ?? {})) {
+      if (content === null) text(`D ${p}\n`);
+      else { text(`M 100644 inline ${p}\n`); data(content); }
+    }
+    text('\n');
+  });
+  commits.forEach((_, n) => text(`get-mark :${n + 1}\n`));
+  text('done\n');
+  const out = execFileSync('git', ['fast-import', '--quiet', '--done'], { cwd: repo, input: Buffer.concat(parts), encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
+  return out.split('\n').filter(Boolean);
+}
+
+// A receipt file as [path, text]: the fields every receipt carries, then `fields`. `n` makes the file name unique.
+export function receiptFile(taskId, type, actor, n, fields = {}, role = 'coordinator') {
+  const at = new Date(Date.UTC(2026, 10, 1) + n * 1000).toISOString();
+  const data = { at, harness: { release: 'test', scriptHash: 'test' }, ...fields, task: taskId, type, actor: { kind: actor.startsWith('human:') ? 'human' : 'agent', id: actor, host: 'test', model: 'm', session: 's' }, role };
+  const stamp = at.replace(/[-:]/g, '').replace('.', '');
+  return [`receipts/${taskId === '*' ? '_global' : taskId}/${stamp}-${type}-${String(n).padStart(8, '0')}.json`, `${JSON.stringify(data, null, 2)}\n`];
+}
+
+// A task file as `hb task new` and refine() write it, for the equivalence fixtures.
+export const taskFile = (id, { title = `Task ${id}`, owner = 'human:robert', description = `Do ${id}.` } = {}) => [
+  `tasks/${id.toLowerCase()} - ${title.replace(/ /g, '-')}.md`,
+  `---\nid: ${id}\ntitle: ${title}\nstatus: REFINING\ncreated_date: '2026-11-14 13:40'\nlabels: []\ndependencies: []\nordinal: 1\npo: human:robert\nowner: ${owner}\ncoordinator: claude:coord\nimplementer: pool:agents\nbaseline: main\nintegration: main\nenvironment: local\npaths:\n  - src/${id.toLowerCase()}\npermissions: none\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n${description}\n<!-- SECTION:DESCRIPTION:END -->\n\n## Scope\n\n<!-- SECTION:HB_SCOPE:BEGIN -->\nThe change.\n<!-- SECTION:HB_SCOPE:END -->\n\n## Excluded\n\n<!-- SECTION:HB_EXCLUDED:BEGIN -->\nEverything else.\n<!-- SECTION:HB_EXCLUDED:END -->\n\n## Acceptance Criteria\n\n<!-- AC:BEGIN -->\n- [ ] #1 It works\n<!-- AC:END -->\n\n## Definition of Done\n\n<!-- DOD:BEGIN -->\n- [ ] #1 Tests pass\n<!-- DOD:END -->\n\n## Implementation Plan\n\n<!-- SECTION:PLAN:BEGIN -->\n1. Build it\n<!-- SECTION:PLAN:END -->\n`,
+];
+
+// Puts a large synthetic history on top of the ledger of `project` (a setup() project whose DH-1 is READY and which holds
+// an owner-backed wildcard appointment of `appointee`) and publishes it: `tasks` task files, `receipts` receipts of about
+// 2 KB on as many commits, `appointed` of them coordinator adjudications by the appointee (the rest are grills by a
+// reviewer), and empty commits up to `commits` in all, spread through the history. Returns the tip.
+export function bulkLedger(project, { tasks, receipts, appointed, commits, appointee = 'claude:appointee' }) {
+  const ref = 'refs/remotes/origin/hb/backlog';
+  const template = git(project, 'show', `${ref}:${git(project, 'ls-tree', '-r', '--name-only', ref).split('\n').find((f) => /^tasks\/dh-1 - /.test(f))}`);
+  const filler = 'x'.repeat(1700);
+  const list = [{ files: Object.fromEntries(Array.from({ length: tasks - 1 }, (_, i) => { const id = `DH-${i + 2}`; return [`tasks/dh-${i + 2} - Task-${i + 2}.md`, template.replaceAll('DH-1', id).replaceAll('dh-1', id.toLowerCase()).replace('Task 1', `Task ${i + 2}`)]; })), message: 'tasks' }];
+  const gap = Math.floor((commits - 1 - receipts) / receipts);
+  for (let i = 0; i < receipts; i++) {
+    const id = `DH-${2 + (i % (tasks - 1))}`;
+    const coordinator = appointed > 0 && i % Math.floor(receipts / appointed) === 0 && i / Math.floor(receipts / appointed) < appointed;
+    const [file, content] = coordinator
+      ? receiptFile(id, 'adjudication', appointee, i, { subject: 'task', dispositions: [], note: filler })
+      : receiptFile(id, 'grill', 'claude:reviewer', i, { taskVersion: 'a'.repeat(64), findings: [{ id: 'F1', severity: 'nit', text: filler }] }, 'reviewer');
+    list.push({ files: { [file]: content }, message: `receipt ${i}` });
+    for (let k = 0; k < gap; k++) list.push({ message: 'padding' });
+  }
+  while (list.length < commits) list.push({ message: 'padding' });
+  importCommits(project, ref, list);
+  git(project, 'push', '-q', '-f', 'origin', `${ref}:refs/heads/hb/backlog`);
+  return git(project, 'rev-parse', ref);
+}

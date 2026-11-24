@@ -8,13 +8,15 @@ import test from 'node:test';
 import { buildRelease, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
-import { task } from './backlog-helpers.mjs';
+import { advance, makeReady, refine, task } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { statePath } from '../src/names.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 
+// A local component must sit inside the project that declares it, so a function extra may make one there.
 function builder(extra = {}, version = '1.0.0') {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bb-'));
   writeJson(path.join(dir, 'harness.json'), {
@@ -25,7 +27,7 @@ function builder(extra = {}, version = '1.0.0') {
       core: { kind: 'plugin', source: { type: 'local', path: components('core') } },
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: components('backlog') } },
-      ...extra,
+      ...(typeof extra === 'function' ? extra(dir) : extra),
     },
   });
   return dir;
@@ -47,86 +49,116 @@ function gitProject() {
 
 const snapshot = (dir) => Object.fromEntries(walk(dir, new Set(['.git'])).map((f) => [f, hashFile(path.join(dir, f))]));
 
-test('the backlog component installs as owned .harness/bin and rules, and records its script hash', async () => {
-  const rulesDir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-rules-'));
-  writeFile(path.join(rulesDir, 'label.mjs'), "export default { id: 'needs-label', check: () => [] };\n");
-  const b = builder({ 'my-rules': { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } });
+test('the backlog component installs as owned .hornbook/bin and rules, and records its script hash', async () => {
+  const b = builder((dir) => {
+    const rulesDir = path.join(dir, 'rules');
+    writeFile(path.join(rulesDir, 'label.mjs'), "export default { id: 'needs-label', check: () => [] };\n");
+    return { 'my-rules': { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } };
+  });
   const built = await buildRelease(b, { outDir: path.join(b, 'out') });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(built.dir, 'model-guidance.json'), 'utf8')).entries.length);
   assert.match(release.backlog.scriptHash, /^[0-9a-f]{64}$/);
   assert.deepEqual(release.backlog.rules, ['my-rules']);
   const p = gitProject();
   install(p, built.dir);
-  assert.ok(fs.existsSync(path.join(p, '.harness/bin/task.mjs')));
-  assert.ok(fs.existsSync(path.join(p, '.harness/rules/my-rules/label.mjs')));
-  const active = JSON.parse(fs.readFileSync(path.join(p, '.harness/active.json'), 'utf8'));
+  assert.ok(fs.existsSync(statePath(p, 'bin/task.mjs')));
+  assert.ok(fs.existsSync(statePath(p, 'rules/my-rules/label.mjs')));
+  const active = JSON.parse(fs.readFileSync(statePath(p, 'active.json'), 'utf8'));
   assert.equal(active.history.at(-1).scriptHash, release.backlog.scriptHash);
-  fs.appendFileSync(path.join(p, '.harness/bin/task.mjs'), '\n// edited\n');
-  assert.ok(verify(p).some((x) => x === 'modified: .harness/bin/task.mjs'));
+  fs.appendFileSync(statePath(p, 'bin/task.mjs'), '\n// edited\n');
+  assert.ok(verify(p).some((x) => x === 'modified: .hornbook/bin/task.mjs'));
   const res = uninstall(p);
-  assert.ok(res.kept.includes('.harness/bin/task.mjs'));
-  assert.ok(fs.existsSync(path.join(p, '.harness/bin/task.mjs')), 'an edited owned file is kept');
-  assert.ok(!fs.existsSync(path.join(p, '.harness/ledger.json')));
+  assert.ok(res.kept.includes('.hornbook/bin/task.mjs'));
+  assert.ok(fs.existsSync(statePath(p, 'bin/task.mjs')), 'an edited owned file is kept');
+  assert.ok(!fs.existsSync(statePath(p, 'ledger.json')));
 });
 
 test('builds refuse duplicate grooming rule ids and a second component writing the same workflow', async () => {
-  const rulesDir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-rules-'));
-  writeFile(path.join(rulesDir, 'stale.mjs'), "export default { id: 'stale', check: () => [] };\n");
-  await assert.rejects(buildRelease(builder({ r: { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /grooming rule stale/);
-  const wf = { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] };
+  await assert.rejects(buildRelease(builder((dir) => {
+    const rulesDir = path.join(dir, 'rules');
+    writeFile(path.join(rulesDir, 'stale.mjs'), "export default { id: 'stale', check: () => [] };\n");
+    return { r: { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } };
+  }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /grooming rule stale/);
+  const wf = { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'hornbook-selftest'] };
   await assert.rejects(buildRelease(builder({ workflows: wf, again: wf }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /already provided by another workflows component/);
   await assert.rejects(buildRelease(builder({ workflows: wf, again: wf }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /again: \.shared[\\/][^:]+ is already provided by another workflows component; choose another path for the new component/);
 });
 
-test('a built release ships harness-adjudicate with its gates', async () => {
-  const wf = { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-adjudicate'] };
+test('a built release ships hornbook-adjudicate with its gates', async () => {
+  const wf = { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'hornbook-adjudicate'] };
   const built = await buildRelease(builder({ workflows: wf }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
-  assert.deepEqual(release.gates['harness-adjudicate'], ['provenance', 'final-gate']);
-  const yaml = fs.readFileSync(path.join(built.dir, 'archon/harness/harness-adjudicate/harness-adjudicate.yaml'), 'utf8');
+  assert.deepEqual(release.gates['hornbook-adjudicate'], ['provenance', 'final-gate']);
+  const yaml = fs.readFileSync(path.join(built.dir, 'archon/hornbook/hornbook-adjudicate/hornbook-adjudicate.yaml'), 'utf8');
   assert.match(yaml, /gate.mjs save-adjudication/);
   assert.doesNotMatch(yaml, /\{\{\w+\}\}/, 'every token is rendered');
   assert.ok(fs.existsSync(path.join(built.dir, 'bin/lib/adjudicate.mjs')), 'the task script ships its adjudication check');
 });
 
-test('built harness-groom and harness-task pass each gate call its round number, and the drafter is told not to run the scripts', async () => {
-  const b = builder({ skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'skills-'))), workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-groom', 'harness-task'] } });
+test('built hornbook-groom and hornbook-task pass each gate call its round number, and the drafter is told not to run the scripts', async () => {
+  const b = builder((dir) => ({ skills: skillsComponent(path.join(dir, 'skills')), workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'hornbook-groom', 'hornbook-task'] } }));
   const m = JSON.parse(fs.readFileSync(path.join(b, 'harness.json'), 'utf8'));
-  m.archon.workflowSkills = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
+  m.archon.workflowSkills = ['hb-engineering', 'ponytail', 'hb-testing'];
   m.testBudget = { fileSeconds: 60 };
   writeJson(path.join(b, 'harness.json'), m);
   const built = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
-  assert.ok(release.gates['harness-groom'].length && release.gates['harness-task'].length, 'both pass the build\'s gate validation');
-  const shared = (f) => path.join(built.dir, 'archon/harness/.shared', f);
+  assert.ok(release.gates['hornbook-groom'].length && release.gates['hornbook-task'].length, 'both pass the build\'s gate validation');
+  const shared = (f) => path.join(built.dir, 'archon/hornbook/.shared', f);
   assert.deepEqual(JSON.parse(fs.readFileSync(shared('test-budget.json'), 'utf8')), { fileSeconds: 60 });
   assert.deepEqual(JSON.parse(fs.readFileSync(shared('checks.json'), 'utf8')), m.checks);
   assert.ok(fs.existsSync(shared('file-times.mjs')), 'the verify step ships its per-file reporter');
-  const read = (w) => fs.readFileSync(path.join(built.dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
-  const groom = read('harness-groom');
-  const task = read('harness-task');
-  const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
+  const read = (w) => fs.readFileSync(path.join(built.dir, `archon/hornbook/${w}/${w}.yaml`), 'utf8');
+  const groom = read('hornbook-groom');
+  const task = read('hornbook-task');
+  const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
   for (const r of [1, 2, 3]) {
-    assert.match(node(groom, `check-proposal-r${r}`), new RegExp(`gate\\.mjs proposal "\\$ARTIFACTS_DIR" ${r}\\n`));
+    assert.match(node(groom, `check-proposal-r${r}`), new RegExp(`gate\\.mjs proposal "\\$ARTIFACTS_DIR" ${r} 2>"\\$ARTIFACTS_DIR/proposal-refusal.txt"`));
     assert.match(node(groom, `save-grills-r${r}`), new RegExp(`save-grill "\\$ARTIFACTS_DIR" grill-structure ${r}\\n[^]*save-grill "\\$ARTIFACTS_DIR" grill-risk ${r}\\n`));
     assert.match(node(groom, `save-synthesis-r${r}`), new RegExp(`save-synthesis "\\$ARTIFACTS_DIR" ${r}\\n`));
-    assert.match(node(task, `save-review-r${r}`), new RegExp(`gate\\.mjs save-review "\\$ARTIFACTS_DIR" ${r}\\n`));
+    assert.match(node(task, `fix-check-r${r}`), new RegExp(`gate\\.mjs fixed "\\$ARTIFACTS_DIR" ${r}\\n[^]*gate\\.mjs post-fix "\\$ARTIFACTS_DIR" ${r} 3\\n`));
+    assert.match(node(task, `save-review-r${r}`), new RegExp(`gate\\.mjs save-review "\\$ARTIFACTS_DIR" ${r} defects-only-v1 >&2\\n[^]*gate\\.mjs fix-route "\\$ARTIFACTS_DIR" ${r}\\n`));
   }
-  assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
-  // Sessions: drafts and re-reviews continue their previous round, fixes continue the implementer, judges stay fresh.
+  assert.match(node(groom, 'split-state'), /gate\.mjs split-state "\$ARTIFACTS_DIR"\n/);
+  assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/hornbook\/\.shared\//);
+  // DH-971: every rendered draft round writes the task as if its recommended answer were accepted, keeps the question, the alternative and
+  // the decision for the PO, and never treats the recommendation as an answer, an approval or authority.
+  for (const r of [1, 2, 3]) {
+    const draft = node(groom, `draft-r${r}`).replace(/\s+/g, ' ');
+    const has = (re, what) => assert.match(draft, re, `draft-r${r}: ${what}`);
+    has(/write the affected normative sections and fields .* as if that recommended answer were accepted/, 'writes the normative text as if the recommendation were accepted');
+    has(/The recommendation is proposed text, never a decision, an approval or a permission/, 'a recommendation is not a decision');
+    has(/Stay within every binding restriction .* and within existing authority, and assume no missing fact, authority or approval: where the recommended answer would need new authority, draft the safe authorized baseline/, 'binding restrictions and authority stay');
+    has(/Open Questions line, as task-fields\.md describes, to state the recommendation, an alternative and what choosing that alternative changes/, 'each question line states the recommendation, an alternative and its consequence');
+    has(/An unanswered material question stays open and blocks READY until the PO or owner decides it explicitly, with the authority the task already records: never tick it, write an answer on it or treat your recommendation as that decision/, 'an unanswered material question stays open');
+    has(/already on the task in task\.json stays exactly as it is, open or answered: do not reword it or add a second line for it/, 'an existing question is neither reworded nor repeated');
+    assert.doesNotMatch(draft, /do not guess an answer/, `draft-r${r}: the old no-guess wording is replaced`);
+  }
+  // Sessions: the groom drafter, both reviewers and the synthesis continue their own previous round, and so do the
+  // build's re-reviews; fixes continue the implementer, fresh again when the model mapping differs. Round 1 of each
+  // groom loop node starts fresh.
   const context = (yaml, id) => node(yaml, id).match(/^    context: (.*)$/m)?.[1];
   const contexts = (yaml, ids) => Object.fromEntries(ids.map((id) => [id, context(yaml, id)]));
-  assert.deepEqual(contexts(groom, ['draft-r1', 'draft-r2', 'draft-r3']), { 'draft-r1': 'fresh', 'draft-r2': '{ resume: draft-r1 }', 'draft-r3': '{ resume: draft-r2 }' });
-  for (const r of [1, 2, 3]) for (const id of ['grill-structure', 'grill-risk', 'synthesize']) assert.equal(context(groom, `${id}-r${r}`), 'fresh', `${id}-r${r}`);
-  assert.deepEqual(contexts(task, ['plan', 'design-review', 'implement', 'review-r1', 'review-r2', 'review-r3', 'fix-r1', 'fix-r2', 'fix-r3']), {
-    plan: 'fresh', 'design-review': 'fresh', implement: undefined, 'review-r1': 'fresh', 'review-r2': '{ resume: review-r1 }', 'review-r3': '{ resume: review-r2 }',
+  const ownPrevious = (id) => ({ [`${id}-r1`]: 'fresh', [`${id}-r2`]: `{ resume: ${id}-r1 }`, [`${id}-r3`]: `{ resume: ${id}-r2 }` });
+  const groomContexts = Object.assign(ownPrevious('draft'), ...['grill-structure', 'grill-risk', 'synthesize'].map(ownPrevious));
+  // From round 2 each reviewer and the synthesis also has a fresh twin, which the route picks after a refused or fresh round (DH-744).
+  const twins = Object.fromEntries(['grill-structure', 'grill-risk', 'synthesize'].flatMap((id) => [2, 3].map((r) => [`${id}-fresh-r${r}`, 'fresh'])));
+  assert.deepEqual(contexts(groom, [...Object.keys(groomContexts), ...Object.keys(twins)]), { ...groomContexts, ...twins });
+  assert.equal([...groom.matchAll(/^    context:/gm)].length, Object.keys(groomContexts).length + Object.keys(twins).length, 'no other groom node declares a context');
+  // The built reviewer and synthesis prompts carry the continuation and recheck wording.
+  assert.match(node(groom, 'grill-structure-r2'), /a later round continues its own previous round/);
+  assert.match(node(groom, 'grill-risk-r2'), /In every round, read \$ARTIFACTS_DIR\/round\/open\.json\./);
+  assert.match(node(groom, 'synthesize-r2'), /Merge only this round's two files/);
+  assert.deepEqual(contexts(task, ['implement', 'review-r1', 'review-r2', 'review-r3', 'fix-r1', 'fix-r2', 'fix-r3']), {
+    implement: undefined, 'review-r1': 'fresh', 'review-r2': '{ resume: review-r1 }', 'review-r3': '{ resume: review-r2 }',
     'fix-r1': '{ resume: implement }', 'fix-r2': '{ resume: implement }', 'fix-r3': '{ resume: implement }',
   });
   for (const r of [1, 2, 3]) assert.doesNotMatch(node(task, `fix-r${r}`), /systemPrompt/, `fix-r${r} shares the implementer's cache prefix`);
-  for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /hb_resume/);
+  for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /hb_(resume|fresh_twin|from_round)/);
   assert.doesNotMatch(node(task, 'review-r1'), /You have no earlier context/);
   // release.json records every declared context, and the record matches the built YAML.
-  for (const [w, yaml] of [['harness-groom', groom], ['harness-task', task]]) {
+  for (const [w, yaml] of [['hornbook-groom', groom], ['hornbook-task', task]]) {
     const declared = Object.fromEntries([...yaml.matchAll(/^  - id: ([\w-]+)/gm)].map((m) => [m[1], context(yaml, m[1])]).filter(([, c]) => c)
       .map(([id, c]) => [id, c === 'fresh' ? 'fresh' : { resume: c.match(/resume: ([\w-]+)/)[1] }]));
     assert.ok(Object.keys(declared).length > 5, w);
@@ -143,7 +175,7 @@ test('built harness-groom and harness-task pass each gate call its round number,
   m.archon.provider = 'claude';
   writeJson(path.join(b, 'harness.json'), m);
   const claude = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
-  const claudeTask = fs.readFileSync(path.join(claude.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
+  const claudeTask = fs.readFileSync(path.join(claude.dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
   const block = (yaml, id) => yaml.slice(yaml.indexOf(`- id: ${id}\n`)).split(/\n *- id: /)[0];
   for (const [yaml, skill] of [[task, '$hb-testing'], [claudeTask, 'the hb-testing skill']]) {
     for (const id of ['implement', 'fix-r1', 'review-r1']) {
@@ -154,9 +186,11 @@ test('built harness-groom and harness-task pass each gate call its round number,
 });
 
 test('a build fails on {{round}} outside an hb_rounds block', async () => {
-  const bad = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bad-'));
-  writeFile(path.join(bad, 'bad/bad.yaml'), 'name: bad\nnodes:\n  - id: only # hb:gate\n    bash: echo {{round}}\n');
-  const b = builder({ workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } });
+  const b = builder((dir) => {
+    const bad = path.join(dir, 'bad');
+    writeFile(path.join(bad, 'bad/bad.yaml'), 'name: bad\nnodes:\n  - id: only # hb:gate\n    bash: echo {{round}}\n');
+    return { workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'hornbook-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } };
+  });
   await assert.rejects(buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /unknown token \{\{round\}\}/);
 });
 
@@ -247,7 +281,7 @@ ${deps}    hb_rounds:
     trigger_rule: all_done
     bash: echo done
 `;
-  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
   const several = expandRounds(loop('    depends_on: [a, b]\n'), 'w.yaml');
   for (const root of ['left', 'right']) {
     assert.equal(deps(several, `${root}-r1`), 'a, b');
@@ -303,8 +337,8 @@ nodes:
 
 test('hb_rounds: the real task and groom workflows chain later rounds to the loop dependency', () => {
   const expand = (w) => expandRounds(fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n'), `${w}.yaml`);
-  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
-  const task = expand('harness-task');
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const task = expand('hornbook-task');
   assert.equal(deps(task, 'review-head-r1'), 'verify');
   assert.equal(deps(task, 'review-head-r2'), 'review-cycle-check-r1, fix-check-r1, verify');
   assert.equal(deps(task, 'review-head-r3'), 'review-cycle-check-r2, fix-check-r2, verify');
@@ -317,22 +351,25 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
     return lines.slice(i, j).join('\n');
   };
   for (const r of [1, 2, 3]) {
-    assert.match(block(`review-cycle-check-r${r}`), /rounds-ok "\$ARTIFACTS_DIR"; then echo failed; exit 1; fi\n      if node .archon\/workflows\/harness\/\.shared\/gate\.mjs approved "\$ARTIFACTS_DIR"; then echo settled; else echo open; fi/);
+    assert.match(block(`review-cycle-check-r${r}`), /rounds-ok "\$ARTIFACTS_DIR"; then echo failed; exit 1; fi\n      if node .archon\/workflows\/hornbook\/\.shared\/gate\.mjs approved "\$ARTIFACTS_DIR"; then echo settled; else echo open; fi/);
   }
-  assert.match(block('review-cycle'), /rounds-ok "\$ARTIFACTS_DIR"; then echo "review-cycle stopped: a round failed"; exit 1; fi\n      if node .archon\/workflows\/harness\/\.shared\/gate\.mjs approved "\$ARTIFACTS_DIR"; then echo "review-cycle settled"; else echo "review-cycle reached its limit of 3 rounds without settling"; exit 1; fi/);
+  assert.match(block('review-cycle'), /rounds-ok "\$ARTIFACTS_DIR"; then echo "review-cycle stopped: a round failed"; exit 1; fi\n      if node .archon\/workflows\/hornbook\/\.shared\/gate\.mjs approved "\$ARTIFACTS_DIR"; then echo "review-cycle settled"; else echo "review-cycle reached its limit of 3 rounds without settling"; exit 1; fi/);
   assert.match(block('final-gate'), /commits "\$ARTIFACTS_DIR"\n[^]*rounds-ok "\$ARTIFACTS_DIR"\n[^]*checks "\$ARTIFACTS_DIR" final-gate/);
-  assert.deepEqual(checkGateRules('harness-task.yaml', task), ['provenance', 'design-gate', 'verify', 'final-gate']);
-  const groom = expand('harness-groom');
-  assert.equal(deps(groom, 'draft-r1'), 'load');
-  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, load');
-  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, load');
-  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'final-gate']);
+  assert.deepEqual(checkGateRules('hornbook-task.yaml', task), ['provenance', 'verify', 'final-gate']);
+  const groom = expand('hornbook-groom');
+  assert.equal(deps(groom, 'split-state'), 'baseline-check');
+  assert.equal(deps(groom, 'context-pack'), 'split-state');
+  assert.equal(deps(groom, 'draft-r1'), 'context-pack');
+  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, context-pack');
+  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, context-pack');
+  assert.deepEqual(checkGateRules('hornbook-groom.yaml', groom), ['provenance', 'baseline-check', 'split-state', 'integrity', 'final-gate']);
   // Session keys change no depends_on or when line.
   const graph = (text) => text.split('\n').filter((l) => /^(  - id: |    depends_on: |    when: )/.test(l));
-  for (const w of ['harness-groom', 'harness-task']) {
+  for (const w of ['hornbook-groom', 'hornbook-task']) {
     const src = fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n');
     assert.match(src, /hb_resume: previous|resume: implement/, w);
-    assert.deepEqual(graph(expand(w)), graph(expandRounds(src.replace(/^ +(hb_resume|context):.*\n/gm, ''), w)), w);
+    // A node with a fresh twin (DH-744) is the one case where the session key shapes the graph; test/groom-settle.test.mjs covers it.
+    if (!/hb_fresh_twin/.test(src)) assert.deepEqual(graph(expand(w)), graph(expandRounds(src.replace(/^ +(hb_resume|context):.*\n/gm, ''), w)), w);
   }
 });
 
@@ -374,9 +411,11 @@ test('session rules: each broken case fails the build, naming the workflow and t
   assert.throws(() => rules('          context: { resume: author }\n', '  - id: author\n    depends_on: [start]\n    context: fresh\n    prompt: a\n'), /^Error: w\.yaml: review-r1: a read-only node must be fresh or resume its own previous round$/);
   assert.throws(() => rules('          context: maybe\n'), /^Error: w\.yaml: review-r1: context must be fresh or \{ resume: <node> \}$/);
   // The build applies the rules to every workflow it renders.
-  const bad = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bad-'));
-  writeFile(path.join(bad, 'w/w.yaml'), sessionLoop(''));
-  const b = builder({ workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } });
+  const b = builder((dir) => {
+    const bad = path.join(dir, 'bad');
+    writeFile(path.join(bad, 'w/w.yaml'), sessionLoop(''));
+    return { workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'hornbook-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } };
+  });
   await assert.rejects(buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /w[\\/]w\.yaml: review-r1: a prompt node must declare context/);
 });
 
@@ -384,30 +423,42 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   const { buildBatch, reviewProblems } = await import('../src/archon.mjs');
   const art = fs.mkdtempSync(path.join(TEST_TMP, 'hb-art-'));
   const task = '---\nid: DH-9\ntitle: x\nstatus: REFINING\npo: human:robert\nowner: human:robert\n---\n';
-  writeJson(path.join(art, 'task.json'), { id: 'DH-9', version: 'v0', meta: { po: 'human:robert' } });
   const v = (n) => String(n).repeat(64);
+  writeJson(path.join(art, 'task.json'), { id: 'DH-9', version: v(0), meta: { po: 'human:robert' } });
+  writeFile(path.join(art, 'provenance.json'), JSON.stringify({ run: 'run1', task: 'DH-9' }));
   const hash32 = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 32);
   const nodes = {};
   const outputs = {};
   for (const n of [1, 2]) {
     writeJson(path.join(art, `rounds/${n}/round.json`), { n, version: v(n) });
     writeFile(path.join(art, `rounds/${n}/proposal.md`), task.replace('title: x', `title: round ${n}`));
-    for (const g of ['grill-structure', 'grill-risk']) writeJson(path.join(art, `rounds/${n}/${g}.json`), { node: g, round: n, version: v(n), findings: n === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : [] });
+    for (const g of ['grill-structure', 'grill-risk']) writeJson(path.join(art, `rounds/${n}/${g}.json`), { node: g, round: n, version: v(n), findings: n === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : [], observations: [{ criterion: `#${n} it works`, intent: 'change', result: 'fail', evidence: `${g} ran the check` }], rechecked: n === 2 ? ['run:run1:grill-structure-r1#S1'] : [] });
     for (const id of ['draft', 'check-proposal', 'grill-structure', 'grill-risk', 'save-grills']) nodes[`${id}-r${n}`] = 'completed';
     outputs[`check-proposal-r${n}`] = `round ${n}: proposal version ${v(n)} sha256 ${hash32(path.join(art, `rounds/${n}/proposal.md`))}`;
     outputs[`save-grills-r${n}`] = ['grill-structure', 'grill-risk'].map((g) => `${g} round ${n} sha256 ${hash32(path.join(art, `rounds/${n}/${g}.json`))}`).join('\n');
+    writeJson(path.join(art, `rounds/${n}/synthesis.json`), { round: n, version: v(n), findings: [] });
+    writeJson(path.join(art, `rounds/${n}/questions.json`), { round: n, questions: [] });
+    outputs[`save-synthesis-r${n}`] = `save-synthesis round ${n} sha256 ${hash32(path.join(art, `rounds/${n}/synthesis.json`))}`;
   }
   writeFile(path.join(art, 'proposal.md'), task.replace('title: x', 'title: round 2'));
-  const record = { run: 'run1', workflow: 'harness-groom', status: 'completed', nodes, outputs, provenance: { task: 'DH-9', provider: 'codex', requestedModel: 'm' } };
+  outputs.load = `DH-9 version ${v(0).slice(0, 12)} at ledger ${v(1).slice(0, 12)}`;
+  const record = { run: 'run1', workflow: 'hornbook-groom', status: 'completed', nodes, outputs, provenance: { task: 'DH-9', provider: 'codex', requestedModel: 'm' } };
   const { id, batch } = buildBatch(record, { actor: 'claude:coord', artifacts: art, status: {} });
   assert.equal(id, 'DH-9');
   assert.deepEqual(batch.receipts.map((r) => `${r.type}:${r.node}:${r.taskVersion}`), [
     `draft:draft-r1:${v(1)}`, `grill:grill-structure-r1:${v(1)}`, `grill:grill-risk-r1:${v(1)}`,
     `draft:draft-r2:${v(2)}`, `recheck:grill-structure-r2:${v(2)}`, `recheck:grill-risk-r2:${v(2)}`]);
   assert.ok(batch.receipts.every((r) => r.actor.id === `archon:run1:${r.node}`));
+  // Each Grill and recheck receipt carries its round's observations beside an unchanged findings list.
+  for (const r of batch.receipts.filter((x) => x.type !== 'draft')) {
+    assert.deepEqual(r.observations, [{ criterion: `#${r.round} it works`, intent: 'change', result: 'fail', evidence: `${r.node.replace(/-r\d$/, '')} ran the check` }]);
+    assert.deepEqual(r.findings, r.round === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : []);
+    assert.deepEqual(r.rechecked, r.round === 2 ? ['run:run1:grill-structure-r1#S1'] : [], 'the references a reviewer named as resolved');
+  }
+  assert.ok(batch.receipts.filter((r) => r.type === 'draft').every((r) => r.observations === undefined));
   assert.ok(!batch.receipts.some((r) => r.type === 'po-decision'), 'a run never records a PO decision');
   assert.equal(batch.snapshots.length, 2);
-  assert.equal(batch.proposal.expectVersion, 'v0');
+  assert.equal(batch.proposal.expectVersion, v(0));
   assert.equal(buildBatch({ ...record, status: 'failed' }, { actor: 'claude:coord', artifacts: art, status: {} }).batch.proposal, undefined, 'a run that did not settle keeps the evidence but changes no task');
   const reviewNodes = [{ nodeId: 'review-r1', state: 'completed', execution: { attempt: { id: 'review-r1' } } }, { nodeId: 'review-r2', state: 'completed', execution: { attempt: { id: 'review-r2' } } }];
   const events = reviewNodes.map((n, i) => ({ workflow_run_id: 'run1', event_type: 'node_completed', step_name: n.nodeId, data: { attempt: { id: n.nodeId }, node_output: JSON.stringify({ findings: 'x'.repeat(300), verdict: i ? 'approve' : 'changes' }) } }));
@@ -437,7 +488,7 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   assert.match(check(reviewNodes, [...reviews, { n: 3, verdict: 'approve' }], events, 'run1').join(), /3 review file\(s\) for 2/);
   assert.match(check(reviewNodes, [null, reviews[1]], events, 'run1').join(), /review mismatch/);
   writeJson(path.join(art, 'reviews/1.json'), null);
-  const blocked = { run: 'run1', workflow: 'harness-task', provenance: { task: 'DH-9' }, problems: ['review mismatch: invalid review file'] };
+  const blocked = { run: 'run1', workflow: 'hornbook-task', provenance: { task: 'DH-9' }, problems: ['review mismatch: invalid review file'] };
   assert.deepEqual(buildBatch(blocked, { actor: 'claude:coord', artifacts: art, status: {} }).batch.receipts.map((r) => r.type), ['run']);
   assert.match(check(reviewNodes, [{ n: 1, verdict: 'approve' }, reviews[1]], events, 'run1').join(), /did not output/);
   for (const invalid of [undefined, [], [...events, events[0]], [{ ...events[0], data: { ...events[0].data, node_output: '{' } }, events[1]], [{ ...events[0], data: { ...events[0].data, node_output_truncated: true } }, events[1]]]) {
@@ -457,7 +508,7 @@ test('hb upgrade: up to date, a failed validation activates nothing, a passing o
   assert.equal(readActive(p).release, first.release);
   assert.equal((await upgrade(p, { validate: () => { throw new Error('must not validate'); } })).upToDate, true);
   // A changed local component makes a candidate; failing validation leaves the active release alone.
-  const extra = fs.mkdtempSync(path.join(TEST_TMP, 'hb-up-'));
+  const extra = path.join(p, 'extra-src');
   writeFile(path.join(extra, 'x/SKILL.md'), '---\nname: x\ndescription: x\n---\nx\n');
   const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
   m.components.extra = { kind: 'skills', source: { type: 'local', path: extra } };
@@ -492,4 +543,94 @@ test('hb upgrade sees harness.json edits and restores the files after a failed v
   const passed = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
   assert.equal(passed.activated, true);
   assert.equal((await upgrade(p, { validate: () => { throw new Error('must not validate'); } })).upToDate, true);
+});
+
+test('upgrade checks an existing ledger with both release readers and restores files on refusal', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const { readActive } = await import('../src/project.mjs');
+  const p = gitProject();
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  refine(p, 'DH-1', 'claude:coord');
+  makeReady(p, 'DH-1');
+  task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(p, 'DH-1', 'REVIEW');
+  assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'REVIEW');
+  const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  m.policy = { append: ['A changed policy.'] };
+  writeJson(path.join(p, 'harness.json'), m);
+  const second = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  assert.equal(second.activated, true);
+  assert.equal(second.previous, first.release);
+  const changed = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  changed.policy.append.push('Another change.');
+  writeJson(path.join(p, 'harness.json'), changed);
+  const before = fs.readFileSync(path.join(p, 'harness.json'));
+  const lock = fs.readFileSync(path.join(p, 'harness.lock.json'));
+  const activeFile = statePath(p, 'active.json');
+  const active = readActive(p);
+  writeJson(activeFile, { ...active, release: null });
+  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /existing backlog has no active reader/);
+  assert.equal(readActive(p).release, null);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock);
+  writeJson(activeFile, active);
+  fs.rmSync(statePath(p, 'releases', second.release, 'bin/lib/state.mjs'));
+  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /active backlog reader unavailable.*missing/);
+  assert.equal(readActive(p).release, second.release);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock);
+});
+
+test('upgrade refuses candidate readers that lose tasks, cannot parse, change stages, or are unavailable', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const { readActive } = await import('../src/project.mjs');
+  const variants = {
+    dropped: (s) => s.replace('return { tasks, receipts, ', 'tasks.clear(); return { tasks, receipts, '),
+    unparseable: (s) => s.replace('const task = parseTask(text);', "throw new Error('cannot parse task'); const task = parseTask(text);"),
+    stage: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n",
+    unavailable: (s) => s.replace('export function buildModel(', 'function buildModel('),
+  };
+  for (const [variant, modify] of Object.entries(variants)) {
+    const p = gitProject();
+    fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+    const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+    task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+    task(p, ['new', 'A task'], { as: 'claude:coord' });
+    const dir = path.join(p, `reader-${variant}`);
+    fs.cpSync(components('backlog'), dir, { recursive: true });
+    const state = path.join(dir, 'lib/state.mjs');
+    fs.writeFileSync(state, modify(fs.readFileSync(state, 'utf8')));
+    const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+    manifest.components.backlog.source.path = dir;
+    writeJson(path.join(p, 'harness.json'), manifest);
+    const before = fs.readFileSync(path.join(p, 'harness.json'));
+    const lock = fs.readFileSync(path.join(p, 'harness.lock.json'));
+    await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /candidate backlog reader|backlog task DH-1/, variant);
+    assert.equal(readActive(p).release, first.release, variant);
+    assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before, variant);
+    assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock, variant);
+  }
+});
+
+test('upgrade supplies both readers the complete snapshot even if the active ledger reader drops files', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const p = gitProject();
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  const ledger = statePath(p, 'releases', first.release, 'bin/lib/ledger.mjs');
+  const text = fs.readFileSync(ledger, 'utf8');
+  fs.writeFileSync(ledger, text.replace('export function readLedger(', 'function originalReadLedger(') + `\nexport function readLedger(...args) { const result = originalReadLedger(...args); return { ...result, files: result.files.filter(([name]) => !name.startsWith('tasks/')) }; }\n`);
+  const state = statePath(p, 'releases', first.release, 'bin/lib/state.mjs');
+  const stateText = fs.readFileSync(state, 'utf8');
+  fs.writeFileSync(state, stateText.replace('export function buildModel(', 'function originalBuildModel(') + `\nexport function buildModel(files, order) { if (![...files.keys()].some((name) => name.startsWith('tasks/'))) throw new Error('missing task input'); return originalBuildModel(files, order); }\n`);
+  const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  manifest.policy = { append: ['Changed policy.'] };
+  writeJson(path.join(p, 'harness.json'), manifest);
+  const upgraded = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  assert.equal(upgraded.activated, true);
 });

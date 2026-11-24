@@ -5,16 +5,18 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { taskIdOf } from './suggestions.mjs';
 import { oneLine } from '../components/backlog/lib/jev.mjs';
 import { readActive, readRelease, releaseJev } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
+import { statePath, currentWorkflow } from './names.mjs';
 
-export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'project' };
+export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' };
 export const MODES = ['off', 'blocked-only', 'always'];
-export const TARGETS = ['project', 'upstream', 'both'];
-export const ALLOWED = { retrospective: MODES, file_to: TARGETS };
+export const TARGETS = ['project', 'upstream', 'both', 'split'];
+export const ALLOWED = { retrospective: MODES, file_to: TARGETS, suggestions: ['file', 'keep'] };
 
-// The harness-task review cycle runs this many rounds: hb_rounds max in components/workflows/harness-task/harness-task.yaml.
+// The hornbook-task review cycle runs this many rounds: hb_rounds max in components/workflows/hornbook-task/hornbook-task.yaml.
 // A test reads that file and fails when the two differ.
 export const REVIEW_ROUNDS = 3;
 const FINISHED = ['completed', 'failed', 'cancelled'];
@@ -24,11 +26,12 @@ const FACTOR = 3;
 const SLOW_MS = 15 * 60_000;
 const HEAVY_TOKENS = 1_000_000;
 
-const FRICTION = (p) => path.join(p, '.harness/friction.jsonl');
-const STEPS = (p) => path.join(p, '.harness/steps.jsonl');
+const FRICTION = (p) => statePath(p, 'friction.jsonl');
+const STEPS = (p) => statePath(p, 'steps.jsonl');
 
 export function improvementConfig(release) {
   const own = release?.improvement ?? {};
+  // A missing or unknown value takes its default, so step suggestions are kept unless the release names "file".
   return Object.fromEntries(Object.entries(DEFAULT_IMPROVEMENT).map(([k, d]) => [k, ALLOWED[k].includes(own[k]) ? own[k] : d]));
 }
 
@@ -52,16 +55,20 @@ const median = (xs) => {
 
 // The reproduction a draft gives for each finding: the steps that make it appear again and what the record then shows.
 const REPRO = {
-  'final-gate-failed': 'Run harness-task on a task whose final-gate command fails, for example a task whose tests fail at the final gate. The run record then has nodes["final-gate"] set to "failed", and hb reports the verdict "blocked".',
-  'review-cycle-limit': 'Run harness-task on a task whose review-r1, review-r2 and review-r3 nodes all complete with findings. The run record then has review-cycle set to "failed".',
-  'slow-step': 'Add three earlier rows for the workflow and node named in the cause to .harness/steps.jsonl, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes; retrospective.json then lists the cause.',
+  'final-gate-failed': 'Run hornbook-task on a task whose final-gate command fails, for example a task whose tests fail at the final gate. The run record then has nodes["final-gate"] set to "failed", and hb reports the verdict "blocked".',
+  'review-cycle-limit': 'Run hornbook-task on a task whose review-r1, review-r2 and review-r3 nodes all complete with findings. The run record then has review-cycle set to "failed".',
+  'slow-step': 'Add three earlier rows for the workflow and node named in the cause to steps.jsonl in the state folder of the project, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes; retrospective.json then lists the cause.',
 };
 const REFUSAL_REPRO = {
   'stale-task-branch': 'Claim a task whose hb/task/<id> branch on origin holds an older harness release than the active one, then start a run of that task with --task. hb refuses the run before any paid work.',
-  'actor-missing': 'Start a --task run without --as and without HB_ACTOR. hb refuses the run before any paid work.',
-  'claim-missing': 'Start a --task run of a task that has no claim, or whose claim another actor holds. hb refuses the run before any paid work.',
-  'message-too-long': 'Start a run whose message is longer than 24000 characters, for example with a 24001-character message argument. hb refuses the run before any paid work.',
+  'message-too-long': 'Start a run whose message is longer than its installed workflow accepts: over 24000 characters on the command-line route, or over 200000 through a message file. hb refuses the run before any paid work.',
+  'stop-unanswered': 'Let a managed hornbook-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
 };
+
+function workflowPluginsRepro(name) {
+  const plugin = name ? `${oneLine(name)}@skills-dir` : 'a configured workflow plugin';
+  return `With a release configured to load plugins in a Claude AI step, disable or omit ${plugin} in the run Claude folder, or leave its folder off origin/<base>. hb run and --preflight refuse before Archon starts, naming the plugin, folder and fixes.`;
+}
 
 // [{ detector, cause, title, summary, detail, repro }] for one finished run. Every free-text value passes oneLine first,
 // so no finding, event, file or model request carries a secret, an absolute path or an e-mail address.
@@ -76,7 +83,7 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
   }
   // The limit is reached only when every configured round completed and the cycle then failed.
   const roundsDone = Array.from({ length: REVIEW_ROUNDS }, (_, i) => nodes[`review-r${i + 1}`] === 'completed').every(Boolean);
-  if (record.workflow === 'harness-task' && nodes['review-cycle'] === 'failed' && roundsDone) {
+  if (currentWorkflow(record.workflow) === 'hornbook-task' && nodes['review-cycle'] === 'failed' && roundsDone) {
     add('review-cycle-limit', 'review-cycle-limit', 'A review cycle hit its round limit', 'A task run used every review round and the review still had findings.',
       `${REVIEW_ROUNDS} review rounds completed without approval`);
   }
@@ -86,7 +93,7 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
     if (route?.route === 'agent') {
       const raw = oneLine(route.cause ?? 'unknown') || 'unknown';
       const why = normalizeCause(raw) || 'unknown';
-      const repro = `Set "jev": true in harness.json and rebuild. Run an adjudication whose Jev call fails with the message "${raw}", for example with HB_JEV_LAUNCHER set to a launcher that exits 1 with that message. jev/route.json then records route "agent" and the same cause.`;
+      const repro = `Set "jev": true in the manifest and rebuild. Run an adjudication whose Jev call fails with the message "${raw}", for example with HB_JEV_LAUNCHER set to a launcher that exits 1 with that message. jev/route.json then records route "agent" and the same cause.`;
       add('jev-fallback', `jev-fallback:${why}`, `Jev fell back to the agent: ${why}`, 'A Jev decision could not be made, so the agent decided instead.', raw, repro);
     }
   }
@@ -162,7 +169,8 @@ export const failedRetrospective = (err) => ({ line: `retrospective: failed: ${o
 // The last 20 steps of workflow and node that started before excludeRun's own step, by time, never excludeRun itself.
 // Without that step's start time nothing can be called earlier, so there is no history.
 export function history(project, workflow, node, excludeRun) {
-  const all = lines(STEPS(project)).filter((e) => e.workflow === workflow && e.node === node);
+  const name = currentWorkflow(workflow);
+  const all = lines(STEPS(project)).filter((e) => currentWorkflow(e.workflow) === name && e.node === node);
   const cutoff = all.find((e) => e.run === excludeRun)?.at;
   if (typeof cutoff !== 'string') return [];
   return all.filter((e) => e.run !== excludeRun && typeof e.at === 'string' && e.at < cutoff)
@@ -203,15 +211,23 @@ const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch
 const holderOf = (text) => { try { const h = JSON.parse(text ?? ''); return Number.isInteger(h?.pid) ? h : null; } catch { return null; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
-// The start time of a process, or null where the platform does not say. A pid that a later process reuses starts at another
-// time, so the start time tells the first holder of a pid from a later process that has its number.
+// A process identity, or null when it cannot be read. Linux uses boot ID and kernel start ticks; other platforms retain
+// the previous start-time representation. A changed identity lets a reused PID be distinguished from its former holder.
 export function processStart(pid) {
+  if (process.platform === 'linux') {
+    const boot = readText('/proc/sys/kernel/random/boot_id')?.trim();
+    const stat = readText(`/proc/${pid}/stat`);
+    const end = stat?.lastIndexOf(')') ?? -1;
+    const ticks = end < 0 ? null : stat.slice(end + 1).trim().split(/\s+/)[19];
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(boot ?? '') && /^\d+$/.test(ticks ?? '')
+      ? `linux:${boot.toLowerCase()}:${ticks}` : null;
+  }
   const r = process.platform === 'win32'
     ? spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`], { encoding: 'utf8', timeout: 30_000, windowsHide: true })
     : spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
   return (r.status === 0 && r.stdout.trim()) || null;
 }
-let own; // this process's start time, read once: the claims it writes carry it
+let own; // this process's identity, read once: the claims it writes carry it
 const selfStart = () => (own === undefined ? (own = processStart(process.pid)) : own);
 
 // A claim is live while its holder is alive and still the process that wrote it. A claim whose holder is this process was
@@ -220,6 +236,12 @@ const selfStart = () => (own === undefined ? (own = processStart(process.pid)) :
 const liveHolder = (text) => {
   const h = holderOf(text);
   if (!h || h.pid === process.pid || !alive(h.pid)) return null;
+  if (process.platform === 'linux') {
+    // Legacy and unreadable identities cannot prove PID reuse. Older readers see start:null and also keep live claims.
+    if (typeof h.identity !== 'string' || !/^linux:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:\d+$/.test(h.identity)) return h;
+    const now = processStart(h.pid);
+    return now == null || now === h.identity ? h : null;
+  }
   const now = h.start == null ? null : processStart(h.pid);
   return h.start == null || now == null || now === h.start ? h : null;
 };
@@ -230,7 +252,7 @@ const liveHolder = (text) => {
 // processes that want one cause, one takes the claim and the other reports it busy. A claim whose holder has exited, or
 // whose pid now belongs to another process, was interrupted, and the next filing takes the following number. No age limit
 // applies: a holder still in a long Jev call keeps its claim however long the call takes.
-const claimFile = (project, cause, n) => path.join(project, '.harness/retrospective', `${safeCause(cause)}.${n}.claim`);
+const claimFile = (project, cause, n) => statePath(project, 'retrospective', `${safeCause(cause)}.${n}.claim`);
 
 // The number of the newest claim of a cause; 0 when there is none.
 function newestClaim(project, cause) {
@@ -244,7 +266,9 @@ function takeClaim(project, cause, n) {
   const file = claimFile(project, cause, n);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify({ pid: process.pid, start: selfStart(), at: new Date().toISOString() })}\n`, { flag: 'wx' });
+  const identity = selfStart();
+  const owner = process.platform === 'linux' ? { start: null, identity } : { start: identity };
+  fs.writeFileSync(tmp, `${JSON.stringify({ pid: process.pid, ...owner, at: new Date().toISOString() })}\n`, { flag: 'wx' });
   try {
     fs.linkSync(tmp, file);
     return true;
@@ -271,7 +295,7 @@ function draft(f, g) {
 // another live process is filing goes to busy. Every attempt passes --judge when Jev is on; the task script decides whether Jev is asked,
 // and saves each attempt before the call, so an attempt interrupted during the call is never judged again.
 // beforeClaim exists so a test can interleave.
-export function fileImprovements(project, { findings, config, jev = false, runTask, beforeClaim = () => {} }) {
+export function fileImprovements(project, { findings, config, jev = false, runTask, sourceTask, beforeClaim = () => {} }) {
   const res = { filed: [], alreadyOpen: [], upstream: [], busy: [], errors: [] };
   const seen = new Set();
   for (const f of findings) {
@@ -281,8 +305,8 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
       const g = groups(readFriction(project)).get(f.cause);
       if ((g?.evidence.length ?? 0) < 2) continue;
       // The draft is written once, with an exclusive create, and changes no ledger, so it needs no claim.
-      if (config.file_to !== 'project') {
-        const file = path.join(project, '.harness/upstream', `${safeCause(f.cause)}.md`);
+      if (config.file_to === 'upstream' || config.file_to === 'both') {
+        const file = statePath(project, 'upstream', `${safeCause(f.cause)}.md`);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         try { fs.writeFileSync(file, draft(f, g), { flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
         res.upstream.push(file);
@@ -298,10 +322,10 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
       const now = groups(readFriction(project)).get(f.cause);
       if (now.filed) { res.alreadyOpen.push({ cause: f.cause, task: now.filed.evidence }); continue; }
       if (now.judged) continue;
-      const file = path.join(project, '.harness/retrospective', `${safeCause(f.cause)}.md`);
+      const file = statePath(project, 'retrospective', `${safeCause(f.cause)}.md`);
       writeFile(file, body(f, now));
       const out = runTask(['improvement', '--title', f.title, '--body', file, '--cause', f.cause, '--run', now.evidence.map((e) => e.evidence).join(','),
-        '--as', 'hb:retrospective', '--json', ...(jev ? ['--judge'] : [])]);
+        ...(sourceTask ? ['--source-task', sourceTask] : []), '--as', 'hb:retrospective', '--json', ...(jev ? ['--judge'] : [])]);
       const at = new Date().toISOString();
       if (out?.filed || out?.reason === 'duplicate') {
         appendFriction(project, [{ kind: 'filed', cause: f.cause, evidence: out.task, at, detail: out.filed ? 'filed' : 'duplicate' }]);
@@ -349,7 +373,7 @@ export function afterRun(project, { record, runTask }) {
     const findings = detect(record, { history: (wf, node) => history(project, wf, node, record.run) });
     const at = record.completedAt ?? new Date().toISOString();
     appendFriction(project, findings.map((f) => ({ kind: 'run', cause: f.cause, evidence: record.run, at, detail: f.detail })));
-    const res = fileImprovements(project, { findings, config, jev: record.settings.jev === true, runTask });
+    const res = fileImprovements(project, { findings, config, jev: record.settings.jev === true, runTask, sourceTask: taskIdOf(record) });
     const out = { line: summaryLine(findings, res), findings, filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
     if (record.artifacts && exists(record.artifacts)) writeJson(path.join(record.artifacts, 'retrospective.json'), out);
     return out;
@@ -363,6 +387,7 @@ export function recordRefusal(project, err, { workflow, task, runTask, now = () 
   try {
     const code = err?.refusal;
     if (!code) return { skipped: 'no-cause' };
+    if (code === 'claim-missing' || code === 'actor-missing') return { skipped: 'caller-step' };
     const id = readActive(project).release;
     const found = id ? readRelease(project, id) : { missing: true };
     if (!found.release) return { skipped: 'no-release' };
@@ -373,7 +398,7 @@ export function recordRefusal(project, err, { workflow, task, runTask, now = () 
     const detail = oneLine(err.message);
     appendFriction(project, [{ kind: 'refusal', cause, evidence: `${oneLine(task ?? workflow)}@${at}`, at, detail }]);
     const finding = { detector: 'refusal', cause, title: `A run was refused before it started: ${code}`, summary: `hb run refused to start a run with ${code}.`, detail,
-      repro: REFUSAL_REPRO[code] };
+      repro: code === 'workflow-plugins' ? workflowPluginsRepro(err.workflowPluginName) : REFUSAL_REPRO[code] };
     const res = fileImprovements(project, { findings: [finding], config, jev: releaseJev(found.dir, found.release), runTask });
     return { line: summaryLine([finding], res), findings: [finding], filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
   } catch (e) {

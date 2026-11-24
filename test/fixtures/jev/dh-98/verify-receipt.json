@@ -1,0 +1,36 @@
+{
+  "task": "DH-98",
+  "type": "verify",
+  "at": "2026-11-05T13:31:20.153Z",
+  "actor": {
+    "kind": "agent",
+    "id": "claude:dh-coordinator",
+    "host": "claude",
+    "model": "unknown",
+    "session": "unknown"
+  },
+  "role": "reviewer",
+  "harness": {
+    "release": "dev-harness-0.12.16",
+    "scriptHash": "9e9d2a83a68aae4bf245954df53bbd0d23962c864fb1dfedb2106e93dea0b22c"
+  },
+  "integrated": "042a0bd18a8338fe758c361f804e183668c33258",
+  "integration": "hb/task/DH-2",
+  "range": {
+    "base": "3316b2391363caf9ee8abf96013265727ee1a96e",
+    "head": "042a0bd18a8338fe758c361f804e183668c33258"
+  },
+  "reviewedHead": "042a0bd18a8338fe758c361f804e183668c33258",
+  "checks": [
+    {
+      "name": "integration difference",
+      "result": "passed",
+      "source": "fast-forward: hb/task/DH-2 was at the claim baseline 3316b23 and moved to 042a0bd, the head approved by review r1 of run 31470611-3e3c-4928-b495-781aa6c5a6c3 (four nits, recorded in DH-57), so the integrated tree is the reviewed tree. Built and reviewed on DeepSeek (release 0.12.16)."
+    },
+    {
+      "name": "npm test on the integrated head",
+      "result": "passed",
+      "source": "coordinator, main checkout at 042a0bd, 2026-11-05: 342 tests, 342 pass, 0 fail, duration_ms 385765"
+    }
+  ]
+}

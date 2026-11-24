@@ -13,15 +13,18 @@ import { TEST_TMP } from './temp-root.mjs';
 const WINDOWS = process.platform === 'win32';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
-const SHARED = '.archon/workflows/harness/.shared';
+const SHARED = '.archon/workflows/hornbook/.shared';
 const LIMIT = 2;
 const LIMIT_TEXT = `timed out after ${LIMIT} s`;
+// This progress bound covers check startup, the 1 s supervisor grace and the 500 ms output drain. LIMIT governs check
+// execution, not that full lifecycle; an excessive drain must still fail even while the detached grandchild is alive.
+// The grandchild holds the output for 120 s, so 30 s leaves a slow start on a busy machine its room and still fails a wait for it.
+const LEAK_PROGRESS_MS = 30000;
 // A gate run fails in time when it returns before any process the checks leave holds for 120 s. The bound has room for
 // eight checks that start slowly under the suite's own load, since each limit starts only once its check is ready.
 const GATE_MS = 90000;
-// Windows starts a grandchild for the tree case. Linux runs the check's own process alone: a child of a timed-out check
-// keeps running there until it ends or the run stops (DH-166 Open Questions).
-const TREE = WINDOWS ? 'tree' : 'sleep';
+// Both platforms exercise a real shell -> check -> grandchild tree.
+const TREE = 'tree';
 // The check writes its records under <prefix>.<kind>: own (its pid), grandchild (a process it started), runs (one line a run).
 const CHECK = `const fs = require('fs');
 const { spawn } = require('child_process');
@@ -137,7 +140,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
   const script = path.join(dir, 'check.cjs').replace(/\\/g, '/');
   const prefix = (name) => path.join(dir, name).replace(/\\/g, '/');
   // A probe is given the prefix of the check it watches as its fourth argument.
-  const command = (mode, name, watched = '') => `${WINDOWS ? '' : 'exec '}"${process.execPath}" "${script}" ${mode} "${prefix(name)}" ${token}${watched ? ` "${prefix(watched)}"` : ''}`;
+  const command = (mode, name, watched = '') => `"${process.execPath}" "${script}" ${mode} "${prefix(name)}" ${token}${watched ? ` "${prefix(watched)}"` : ''}`;
   const git = (...a) => {
     const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
@@ -152,7 +155,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const began = performance.now();
     let r;
     try {
-      r = spawnSync(process.execPath, [GATE, 'checks', out, ...step], { cwd: repo, env: { ...process.env, HB_TEST_CHECK_READY: dir }, stdio: ['ignore', ...fds], windowsHide: true, timeout: GATE_MS });
+      r = spawnSync(process.execPath, [GATE, 'checks', out, ...step], { cwd: repo, env: { ...process.env, HB_TEST_CHECK_READY: dir, HB_HEAVY_CHECKS: '0' }, stdio: ['ignore', ...fds], windowsHide: true, timeout: GATE_MS });
     } finally {
       for (const fd of fds) fs.closeSync(fd);
     }
@@ -163,7 +166,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
   const pidsOf = (name) => ({ own: lines(`${prefix(name)}.own`), grandchild: lines(`${prefix(name)}.grandchild`) });
   const NAMES = ['tree', 'loop', 'leak', 'stubborn'];
   let first;
-  // What each timed-out check's own process (and, on Windows, its grandchild) was doing when the next check started.
+  // What each watched check and grandchild were doing when the next check started.
   const seen = {};
   // Each process's identity, read the moment the gate returns (DH-166 F1): a process that ends later was not the gate's doing.
   const at = {};
@@ -174,7 +177,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     fs.writeFileSync(script, CHECK);
     git('init', '-q');
     fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
-    fs.writeFileSync(path.join(repo, SHARED, 'checks.json'), JSON.stringify({ tree: command(TREE, 'tree'), probe: command('probe', 'probe', 'tree'), loop: command('loop', 'loop'), 'probe-loop': command('probe', 'probe-loop', 'loop'), leak: command('leak', 'leak'), stubborn: command('stubborn', 'stubborn'), 'probe-stubborn': command('probe', 'probe-stubborn', 'stubborn'), marker: command('pass', 'marker') }));
+    fs.writeFileSync(path.join(repo, SHARED, 'checks.json'), JSON.stringify({ tree: command(TREE, 'tree'), probe: command('probe', 'probe', 'tree'), loop: command('loop', 'loop'), 'probe-loop': command('probe', 'probe-loop', 'loop'), leak: command('leak', 'leak'), 'probe-leak': command('probe', 'probe-leak', 'leak'), stubborn: command('stubborn', 'stubborn'), 'probe-stubborn': command('probe', 'probe-stubborn', 'stubborn'), marker: command('pass', 'marker') }));
     fs.writeFileSync(path.join(repo, SHARED, 'identity.json'), JSON.stringify({ release: 'r1' }));
     fs.writeFileSync(path.join(repo, SHARED, 'check-limit.json'), JSON.stringify({ seconds: LIMIT }));
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
@@ -184,9 +187,10 @@ describe('a check past its limit is ended and recorded as failed', () => {
     at.loop = identity(last('loop', 'own'), token);
     at.stubborn = identity(last('stubborn', 'own'), token);
     at.grandchild = identity(last('tree', 'grandchild'), token);
-    // Each timed-out check is followed by a probe that records its own process when the next check starts (DH-166 F2).
+    at.leakGrandchild = identity(last('leak', 'grandchild'), token);
+    // Each watched check is followed by a probe that records its processes when the next check starts (DH-166 F2).
     // Without a probe's record the gate never reached that check: the gate's output says why.
-    for (const [name, probe] of [['tree', 'probe'], ['loop', 'probe-loop'], ['stubborn', 'probe-stubborn']]) {
+    for (const [name, probe] of [['tree', 'probe'], ['loop', 'probe-loop'], ['leak', 'probe-leak'], ['stubborn', 'probe-stubborn']]) {
       if (!fs.existsSync(`${prefix(probe)}.seen`)) throw new Error(`the check after ${name} did not start (gate status ${first.status}, ${first.ms} ms):\n${first.stdout.slice(-1500)}\n${first.stderr.slice(-1500)}\n${probe} log: ${fs.existsSync(path.join(out, `check-${probe}.log`)) ? fs.readFileSync(path.join(out, `check-${probe}.log`), 'utf8') : 'none'}`);
       seen[name] = fs.readFileSync(`${prefix(probe)}.seen`, 'utf8');
     }
@@ -225,7 +229,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     assert.equal(lines(`${prefix('marker')}.runs`).length, 1);
   });
 
-  test('a2: on Windows, a grandchild of a timed-out check is gone too, when the gate returns and when the next check starts', { skip: !WINDOWS && 'Linux: a child of a timed-out check keeps running until it ends or the run stops (DH-166 Open Questions; DH-160)' }, () => {
+  test('a2: a grandchild of a timed-out shell check is gone before the next check starts and when the gate returns', () => {
     assert.match(seen.tree, /^grandchild gone$/m, `the grandchild ran when the next check started:\n${seen.tree}`);
     assertEnded(at.grandchild, 'the grandchild');
   });
@@ -258,7 +262,10 @@ describe('a check past its limit is ended and recorded as failed', () => {
     assert.equal(leak.exitCode, 0);
     assert.equal('timedOut' in leak, false);
     assert.equal(leak.reason, undefined);
-    assert.ok(leak.durationMs < LIMIT * 1000, `the gate waited ${leak.durationMs} ms for a check that had exited`);
+    assert.ok(leak.durationMs < LEAK_PROGRESS_MS, `the leak check delayed progress for ${leak.durationMs} ms (limit ${LEAK_PROGRESS_MS} ms)`);
+    assert.match(seen.leak, /^own gone$/m, `the leak check still ran when the next check started:\n${seen.leak}`);
+    assert.match(seen.leak, /^grandchild alive$/m, `the detached grandchild did not hold the output when the next check started:\n${seen.leak}`);
+    assert.equal(at.leakGrandchild.state, 'running', `the recorded grandchild's identity was not still live when the gate returned: ${JSON.stringify(at.leakGrandchild)}`);
   });
 
   test('c: checks --reuse does not reuse a timed-out result', () => {

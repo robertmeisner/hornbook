@@ -1,0 +1,91 @@
+name: hornbook-adjudicate
+description: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
+provider: {{provider}}
+model: {{model}}
+effort: {{effort}}
+nodes:
+  - id: provenance # hb:gate
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-adjudicate "$ARGUMENTS"
+
+  - id: load
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs load-findings "$ARTIFACTS_DIR" "$ARGUMENTS"
+
+  #hb-jev - id: propose-jev
+    #hb-jev depends_on: [load]
+    #hb-jev bash: |
+      #hb-jev set -euo pipefail
+      #hb-jev node .archon/workflows/hornbook/.shared/gate.mjs jev-adjudicate "$ARTIFACTS_DIR"
+
+  - id: propose
+    #hb-nojev depends_on: [load]
+    #hb-jev depends_on: [propose-jev]
+    #hb-jev when: "$propose-jev.output == 'agent'"
+    context: fresh
+    mutates_checkout: false
+    systemPrompt: {{policy}}
+    #hb-claude plugins: {{workflowPlugins}}
+    output_format:
+      type: object
+      properties:
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              receipt: { type: string }
+              finding: { type: string }
+              disposition: { type: string, enum: [accepted, rejected, deferred] }
+              reason: { type: string }
+              evidence: { type: array, items: { type: string } }
+            required: [receipt, finding, disposition, reason, evidence]
+            additionalProperties: false
+      required: [findings]
+      additionalProperties: false
+    prompt: |
+      You have no earlier context and you decide nothing: you propose, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It lists every finding selected for adjudication for this task and subject, each with its source receipt, finding id, severity, text and, for code, the head it was found at. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/ and the task is in $ARTIFACTS_DIR/evidence/task.json. The task file itself is also copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md. When a groom split the task and that run's files are still on this machine, the child drafts of each source receipt's round are copied to $ARTIFACTS_DIR/evidence/split/<groom run>/<round>/<k>.md. For a task finding they belong to the current task text: judge a finding about a child draft against that draft and cite it as evidence/split/<groom run>/<round>/<k>.md. When a finding cites a child draft that is not there, say so in the reason.
+
+      For each finding, read the evidence and the code it describes. Judge a code finding at its own head, with git show <head>:<path>, not at the current checkout. Propose exactly one disposition:
+      - accepted: the finding is right and needs a repair, which an independent recheck will confirm later. A code finding is judged at its own head, so a code finding that was right stays accepted even when a later commit repairs it: only an independent recheck confirms that repair. A task finding that the current task text already addresses is not accepted: it is rejected as already addressed, with a reference to the text that addresses it.
+      - rejected: the finding is wrong or does not apply, or, for a task finding only, the current task text already addresses it; say why. For a task finding, also rejected as out of proportion: it only asks for more detail, more cases or more evidence than the task's outcome needs, or its repair would add a check to a task that already holds about 10 separate checks in its acceptance criteria; say that it is out of proportion. A rejected finding adds no text to the task.
+      - deferred: it cannot be settled now. A deferred finding keeps blocking the next gate.
+
+      A finding that names no defect in the code is rejected, not accepted: for example a request to run or record checks (lint, typecheck, tests) that the gates already run. An entry with "accepted": true was accepted earlier and has no repair evidence yet: judge it afresh at its head, as if it were new. Reject it, with evidence, when no code repair is needed (the repair is evidence, not code, or the finding was wrong); accept it again only for a real defect in the code.
+
+      Return every finding exactly once, with its receipt and finding id unchanged, a non-empty reason, and evidence as a list of references that exist. Each reference has one of these forms and nothing else:
+      - "evidence/<file>" for a file under $ARTIFACTS_DIR/evidence/, with no line number.
+      - "<commit>:<path>" or "<commit>:<path>:<line>", where <commit> is a commit id in hexadecimal.
+      Cite code at the finding's head or another commit id. Cite a ledger file (a task file, receipt or version, including another task's) as "<ledger>:<path>" or "<ledger>:<path>:<line>", with <ledger> the full "ledger" value in selection.json, or by its copy under evidence/. Never use a branch name, remote ref, tag or HEAD, and write each path in full, exactly as git ls-tree --name-only <commit> <folder> lists it, never shortened. Do not edit anything.
+
+  - id: save-proposal
+    depends_on: [propose]
+    bash: |
+      set -euo pipefail
+      p=$propose.output
+      printf '%s' "$p" | node .archon/workflows/hornbook/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
+
+  #hb-jev - id: save-proposal-jev
+    #hb-jev depends_on: [propose-jev]
+    #hb-jev when: "$propose-jev.output == 'jev'"
+    #hb-jev bash: |
+      #hb-jev set -euo pipefail
+      #hb-jev p=$(cat "$ARTIFACTS_DIR/jev/output.json")
+      #hb-jev printf '%s' "$p" | node .archon/workflows/hornbook/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
+
+  # No confirmation node: Archon cannot record who confirmed. hb run --check shows the proposal and its sha256;
+  # hb run --check <run> --digest <sha256> records the coordinator's adjudication.
+  - id: final-gate # hb:gate
+    #hb-nojev depends_on: [save-proposal]
+    #hb-jev depends_on: [save-proposal, save-proposal-jev]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
+      test -z "$(git status --porcelain)"

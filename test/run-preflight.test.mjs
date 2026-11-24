@@ -1,18 +1,19 @@
 // The run preflight: actor, claim and task-branch release are checked before any Archon process starts.
 import assert from 'node:assert/strict';
-import { execFileSync, execSync } from 'node:child_process';
+import { execFileSync, execSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test, { after } from 'node:test';
-import { checkTaskBranch, preflightRun, runChildEnv, runWorkflow } from '../src/archon.mjs';
-import { snapshot } from './backlog-helpers.mjs';
+import { fileURLToPath } from 'node:url';
+import { checkTaskBranch, taskRunLimitCheck, preflightRun, prepareRun, readRunInput, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
+import { fixtures, snapshot } from './backlog-helpers.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
 // keep two runs of this file apart, so their folders never meet even if the redirect below were removed.
-const ID = `T-90417-${process.pid}-${randomBytes(4).toString('hex')}`;
+const ID = `T-${process.pid}${randomBytes(4).readUInt32BE()}`;
 const BRANCH = `hb/task/${ID}`;
 const ACTOR = 'claude:tester';
 // Two suites on one machine would otherwise share os.tmpdir()/hb-fix-<ID>, and one run's cleanup can delete
@@ -60,9 +61,11 @@ function commit(dir, msg) {
 }
 
 // Origin main names rel-A, the task branch is cut there, then main moves to rel-B, the project's active release.
+// `cut: 'b'` moves the task branch to the rel-B commit: its ledger names the active release while its tree can still
+// hold older release source. `.harness/.gitignore` names releases/ as hb writes it, so only `git add -f` entries count.
 // Each set of options is built once per file; every test gets its own copy.
 const setup = (opts = {}) => snapshot(`preflight ${JSON.stringify(opts)}`, () => build(opts));
-function build({ ownCommit = false, claim = ACTOR, integration = '' } = {}) {
+function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true, releaseSource = [], cut = 'a' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -70,17 +73,25 @@ function build({ ownCommit = false, claim = ACTOR, integration = '' } = {}) {
   fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
   fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/bin/\n.harness/stub.json\n.harness/active.json\n');
   fs.writeFileSync(path.join(project, 'README.md'), 'readme\n');
+  fs.writeFileSync(path.join(project, '.harness/.gitignore'), 'releases/\n');
   ledger(project, 'rel-A');
   const a = commit(project, 'release A');
   git(project, 'push', '-q', 'origin', 'main', `main:refs/heads/${BRANCH}`);
   ledger(project, 'rel-B');
+  for (const id of releaseSource) {
+    const marker = path.join(project, `.harness/releases/${id}/marker.txt`);
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, 'x\n');
+    git(project, 'add', '-f', `.harness/releases/${id}/marker.txt`);
+  }
   const b = commit(project, 'release B');
   git(project, 'push', '-q', 'origin', 'main');
+  if (cut === 'b') git(project, 'push', '-q', 'origin', `${b}:refs/heads/${BRANCH}`);
   fs.writeFileSync(path.join(project, '.harness/active.json'), `${JSON.stringify({ release: 'rel-B', history: [] })}\n`);
   // The active release names the stand-in Archon, so runWorkflow can spawn: its shim records the child environment.
   fs.mkdirSync(path.join(project, '.harness/releases/rel-B'), { recursive: true });
   fs.writeFileSync(path.join(project, '.harness/releases/rel-B/release.json'), JSON.stringify({
-    id: 'rel-B', tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
+    id: 'rel-B', archon: { effort: 'max' }, tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
   }));
   const other = clone(root, remote, 'other');
   git(other, 'checkout', '-q', BRANCH);
@@ -96,13 +107,21 @@ process.stdout.write(JSON.stringify(stub[process.argv[2]]));
 `);
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({
     status: { id: ID, claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a },
-    show: { id: ID, version: 'f'.repeat(64), meta: { title: 'Stub task', integration }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
+    show: { id: ID, version: 'f'.repeat(64), derived: { version: 'f'.repeat(64), claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a, gates: [{ into: 'IMPLEMENTING', ok: true }] }, meta: { title: 'Stub task', integration, ...(roles && { po: 'human:po', owner: 'human:po' }) }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
   }));
   return { root, remote, project, other, a, b };
 }
 
-const stale = (project) => preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR });
-const refusal = (fn) => { try { fn(); } catch (e) { return e.message; } assert.fail('expected a refusal'); };
+const stale = (project) => preflightRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR });
+const POINTER = 'Run hb brief to see the current claims, runs and next steps.';
+// Every refusal a preflight throws ends with the pointer, wherever its own words stop.
+const refusal = (fn) => {
+  try { fn(); } catch (e) {
+    assert.ok(e.message.endsWith(`\n${POINTER}`), e.message);
+    return e.message;
+  }
+  assert.fail('expected a refusal');
+};
 const commands = (msg) => msg.split('\n').filter((l) => /^(git|hb) /.test(l));
 const tmp = `"${TMP.replace(/\\/g, '/')}"`;
 const MERGE = ['git fetch origin', `git worktree add --detach ${tmp} origin/${BRANCH}`, `git -C ${tmp} merge --no-edit origin/main`,
@@ -163,12 +182,25 @@ test('when origin/<integration> does not hold the active release, neither route 
 });
 
 test('a task whose integration branch origin lacks is refused before start, in both run modes', () => {
-  const fix = "origin has no release; push that branch or correct the task's integration field, then run again";
+  const fix = 'origin has no release.';
   for (const noWorktree of [false, true]) {
     const { project } = setup({ integration: 'release' });
     const opts = { task: ID, actor: ACTOR, ...(noWorktree && { noWorktree: true }) };
-    assert.equal(refusal(() => preflightRun(project, 'harness-task', '', opts)), fix, String(noWorktree));
+    const advice = refusal(() => preflightRun(project, 'hornbook-task', '', opts));
+    assert.ok(advice.startsWith(fix), advice);
+    assert.ok(advice.includes('Branch (literal JSON data): "release"'), advice);
+    assert.ok(advice.includes('Fetch refspec (literal JSON data): "refs/heads/release:refs/remotes/origin/release"'), advice);
+    assert.ok(advice.endsWith(`\n${POINTER}`), advice);
+    for (const part of [`hb task save ${ID}`, `hb run hornbook-groom --task ${ID}`, '--claimed', 'Scope-change clears the counted claim', `hb task ready ${ID}`, `hb task claim ${ID} --as <original-claimant>`, 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(advice.includes(part), `${part} missing: ${advice}`);
   }
+});
+
+test('preflight preserves a shell-sensitive missing integration as literal data rather than a push command', () => {
+  const branch = 'topic$HOME', { project } = setup({ integration: branch });
+  const advice = refusal(() => preflightRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR, noWorktree: true }));
+  assert.ok(advice.includes(`Branch (literal JSON data): ${JSON.stringify(branch)}`), advice);
+  assert.ok(advice.includes(`Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${branch}:refs/remotes/origin/${branch}`)}`), advice);
+  assert.doesNotMatch(advice, /git (?:fetch|push) origin/);
 });
 
 test('matching releases pass with the task message, the task branch as base and the integration branch', () => {
@@ -177,6 +209,7 @@ test('matching releases pass with the task message, the task branch as base and 
   const { message, base, integration } = stale(fx.project);
   assert.equal(base, BRANCH);
   assert.equal(integration, 'main');
+  assert.match(message, /\nClaim baseline: [0-9a-f]{40}$/);
   assert.match(message, new RegExp(`^Backlog task ${ID} \\(version f{12}\\): Stub task`));
   // The review range line follows the batch baseline line and names the integration branch.
   assert.match(message, /\nBatch baseline: [0-9a-f]{40}\nReview range: origin\/main\.\.\.HEAD\n/);
@@ -188,6 +221,73 @@ test('matching releases pass with the task message, the task branch as base and 
   assert.match(named.message, /\nReview range: origin\/release\.\.\.HEAD\n/);
 });
 
+test('an unanswered coordinator stop refuses the managed rerun before Archon starts; an answer records the coordinator-stop recovery', () => {
+  const fx = setup();
+  git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  // The active release binds implement to claude/opus, as the prior run's record says it ran.
+  fs.writeFileSync(path.join(fx.project, '.harness/releases/rel-B/release.json'), JSON.stringify({
+    id: 'rel-B', archon: { provider: 'claude', model: 'opus' },
+    tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
+  }));
+  const artifacts = path.join(fx.root, 'artifacts', 'prior');
+  const version = 'f'.repeat(64);
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({
+    run: 'prior-run', workflow: 'hornbook-task', status: 'failed', verdict: 'blocked', artifacts,
+    workingPath: path.join(fx.root, 'wt'),
+    provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) }, task: `Backlog task ${ID} (version ${version}): x`, requestedModel: 'opus' },
+    bindings: { implement: { provider: 'claude', requestedModel: 'opus' } },
+    steps: { implement: { provider: 'claude', state: 'failed', sessionIds: ['prior-s'], origin: 'fresh', resumeFrom: null } },
+    stopped: null,
+  }));
+  fs.writeFileSync(path.join(artifacts, 'implement-diagnostic.json'), JSON.stringify({ ok: false, blocked: true, message: 'coordinator-owned work stops retries; choose the storage shape', count: 1, checks: [] }));
+  // The prior run's receipt advanced the ledger and its commit moved the derived gates after it pinned its context, so
+  // the pinned whole `hb task show` differs from the current one; the task's own content is unchanged and nothing has
+  // answered the stop, which must still refuse.
+  const stubFile = path.join(fx.project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubFile, 'utf8'));
+  stub.show.ledger = 'c'.repeat(40);
+  stub.show.raw = `# ${ID} Stub task\n`;
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const show = stub.show;
+  fs.writeFileSync(path.join(artifacts, 'task-context.json'), JSON.stringify({
+    ...show, ledger: 'b'.repeat(40), derived: { ...show.derived, gates: [{ into: 'IMPLEMENTING', ok: true, reasons: ['pinned before the stop'] }] },
+  }));
+  // The delivery launch line hb writes at launch comes before the verdict line it appends when the run is recorded.
+  fs.writeFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: 'prior-run', workflow: 'hornbook-task', deliveryLaunch: { task: ID, branch: 'hb/hornbook-task-9', taskBranch: BRANCH } },
+    { run: 'prior-run', workflow: 'hornbook-task', at: '2026-11-06T10:05:00Z', artifacts, verdict: 'blocked' },
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const refused = refusal(() => preflightRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR }));
+  assert.match(refused, /coordinator-owned work stops retries; choose the storage shape/);
+  assert.match(refused, new RegExp(`hb task save ${ID}`));
+  // A decision recorded in the task's own content answers the stop with no rerun message. Implementation Notes are
+  // outside the task version, so only comparing the content itself sees it.
+  stub.show.sections = { ...stub.show.sections, notes: 'Use the flat storage shape for the new store.' };
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const answered = preflightRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR });
+  assert.equal(answered.recovery.action, 'fresh');
+  assert.equal(answered.recovery.code, 'unsupported');
+  assert.equal(answered.recovery.source.kind, 'coordinator-stop');
+  // An answer in the run message lets the rerun start, and its launch records the source and the reason it starts fresh
+  // on the pinned Archon (no cross-run resume mechanism).
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  let prep;
+  try { prep = prepareRun(fx.project, 'hornbook-task', 'use the flat storage shape', { task: ID, actor: ACTOR }); } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  assert.equal(prep.deliveryLaunch.taskBranch, BRANCH);
+  assert.equal(prep.deliveryLaunch.recovery.action, 'fresh');
+  assert.equal(prep.deliveryLaunch.recovery.code, 'unsupported');
+  assert.equal(prep.deliveryLaunch.recovery.source.run, 'prior-run');
+  assert.equal(prep.deliveryLaunch.recovery.source.kind, 'coordinator-stop');
+  assert.equal(prep.deliveryLaunch.recovery.source.sessionId, 'prior-s');
+  const intent = fs.readFileSync(path.join(fx.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => !l.run && l.deliveryLaunch?.task === ID);
+  assert.deepEqual(intent.deliveryLaunch.recovery, prep.deliveryLaunch.recovery);
+  assert.equal(intent.deliveryLaunch.taskBranch, BRANCH);
+});
+
 test('a --no-worktree run refreshes origin/<integration> before Archon starts', () => {
   const fx = setup();
   const before = git(fx.project, 'rev-parse', 'refs/remotes/origin/main');
@@ -196,16 +296,19 @@ test('a --no-worktree run refreshes origin/<integration> before Archon starts', 
   fs.writeFileSync(path.join(fx.other, 'ahead.txt'), 'ahead\n');
   const ahead = commit(fx.other, 'advance main');
   git(fx.other, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
-  const { integration } = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true });
+  const { integration } = preflightRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR, noWorktree: true });
   assert.equal(integration, 'main');
   assert.notEqual(before, ahead);
   assert.equal(git(fx.project, 'rev-parse', 'refs/remotes/origin/main'), ahead);
 });
 
-test('runChildEnv adds the integration branch only when one is known, and keeps an inherited one', () => {
-  assert.deepEqual(runChildEnv({ A: '1' }, 'url', 'main'), { A: '1', HB_READONLY: 'url', HB_INTEGRATION_BRANCH: 'main' });
-  assert.deepEqual(runChildEnv({ A: '1' }, 'url'), { A: '1', HB_READONLY: 'url' });
-  assert.deepEqual(runChildEnv({ HB_INTEGRATION_BRANCH: 'kept' }, 'url'), { HB_INTEGRATION_BRANCH: 'kept', HB_READONLY: 'url' });
+test('runChildEnv adds the absolute CLI entry and the integration branch only when one is known, and never keeps an inherited CLI', () => {
+  const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+  assert.ok(path.isAbsolute(cli) && fs.existsSync(cli));
+  assert.deepEqual(runChildEnv({ A: '1' }, 'url', 'main'), { A: '1', HB_READONLY: 'url', HB_CLI: cli, HB_INTEGRATION_BRANCH: 'main' });
+  assert.deepEqual(runChildEnv({ A: '1' }, 'url'), { A: '1', HB_READONLY: 'url', HB_CLI: cli });
+  assert.deepEqual(runChildEnv({ HB_INTEGRATION_BRANCH: 'kept' }, 'url'), { HB_INTEGRATION_BRANCH: 'kept', HB_READONLY: 'url', HB_CLI: cli });
+  assert.equal(runChildEnv({ HB_CLI: '/elsewhere/hb.mjs' }, 'url').HB_CLI, cli);
 });
 
 test('runWorkflow gives the task integration branch to the Archon child', async () => {
@@ -217,7 +320,7 @@ test('runWorkflow gives the task integration branch to the Archon child', async 
   process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
   try {
     // No run is listed, so runWorkflow ends by refusing to name it; the child has already recorded its environment.
-    await assert.rejects(runWorkflow(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }), /cannot tell which run this was/);
+    await assert.rejects(runWorkflow(project, 'hornbook-task', '', { task: ID, actor: ACTOR, noWorktree: true }), /cannot tell which run this was/);
   } finally {
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
@@ -228,7 +331,7 @@ test('runWorkflow gives the task integration branch to the Archon child', async 
 test('no active release, a missing branch, an unreadable origin or a missing ledger each refuse with their cause', () => {
   let fx = setup();
   fs.rmSync(path.join(fx.project, '.harness/active.json'));
-  assert.match(refusal(() => stale(fx.project)), /^no active harness in this project$/);
+  assert.match(refusal(() => stale(fx.project)), /^no active harness in this project$/m);
   fx = setup();
   git(fx.project, 'push', '-q', 'origin', '--delete', BRANCH);
   assert.match(refusal(() => stale(fx.project)), new RegExp(`origin has no ${BRANCH}`));
@@ -253,34 +356,307 @@ test('origin decides: a stale local branch does not matter and a fix pushed else
   assert.equal(stale(project).base, BRANCH);
 });
 
-test('the branch check runs only for harness-task worktree runs with --task; the claim check still runs', () => {
+test('the branch check runs only for hornbook-task worktree runs with --task; the claim check still runs', () => {
   const { project } = setup();
-  assert.equal(preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }).base, BRANCH);
-  assert.equal(preflightRun(project, 'harness-task', 'go', { actor: ACTOR }).message, 'go');
-  assert.equal(preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR }).message, ID);
+  assert.equal(preflightRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR, noWorktree: true }).base, BRANCH);
+  assert.equal(preflightRun(project, 'hornbook-task', 'go', { actor: ACTOR }).message, 'go');
+  // The stub task is claimed, so its groom is the PO's explicit one, and the message says who admitted it.
+  assert.equal(preflightRun(project, 'hornbook-groom', '', { task: ID, actor: 'human:po', claimed: true }).message, `${ID}\nClaimed groom: human:po\nRun input: none`);
   const unclaimed = setup({ claim: null }).project;
-  assert.match(refusal(() => preflightRun(unclaimed, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true })), new RegExp(`${ID} must be claimed by ${ACTOR} before a run \\(claim: none\\)`));
+  assert.match(refusal(() => preflightRun(unclaimed, 'hornbook-task', '', { task: ID, actor: ACTOR, noWorktree: true })), new RegExp(`${ID} must be claimed by ${ACTOR} before a run \\(claim: none\\)`));
 });
 
-test('a --task run needs a well-formed actor, except harness-adjudicate', () => {
+test('a groom of a task with no PO is refused before any model step with per-task recovery', () => {
+  const { project } = setup({ claim: null, roles: false });
+  const advice = refusal(() => preflightRun(project, 'hornbook-groom', '', { task: ID, actor: ACTOR }));
+  assert.match(advice, new RegExp('^' + ID + ' has no product owner yet.*Nothing launched.*hb task save ' + ID + ' --as <the product owner>'));
+  assert.doesNotMatch(advice, /hb task role-default|has no owner/);
+});
+
+test('a --task run needs a well-formed actor, except hornbook-adjudicate', () => {
   const { project } = setup({ claim: null });
   const named = /^name who runs this with --as <host>:<name> \(or set HB_ACTOR\)/;
   for (const actor of [undefined, '', 'robert']) {
-    assert.match(refusal(() => preflightRun(project, 'harness-task', '', { task: ID, actor })), named);
-    assert.match(refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor })), named);
+    assert.match(refusal(() => preflightRun(project, 'hornbook-task', '', { task: ID, actor })), named);
+    assert.match(refusal(() => preflightRun(project, 'hornbook-groom', '', { task: ID, actor })), named);
   }
-  assert.equal(preflightRun(project, 'harness-adjudicate', `${ID} code`, { task: ID }).message, `${ID} code`);
-  assert.equal(preflightRun(project, 'harness-groom', 'x', {}).message, 'x');
+  assert.equal(preflightRun(project, 'hornbook-adjudicate', `${ID} code`, { task: ID }).message, `${ID} code`);
+  assert.equal(preflightRun(project, 'hornbook-groom', 'x', {}).message, 'x');
 });
 
 // The temp project has no release folder or Archon, so reaching archonBin would fail with another error.
 test('runWorkflow refuses before any Archon call', async () => {
   const { project } = setup();
-  await assert.rejects(runWorkflow(project, 'harness-task', '', { task: ID, actor: ACTOR }), /holds harness rel-A, but this project's active harness is rel-B/);
-  await assert.rejects(runWorkflow(project, 'harness-groom', '', { task: ID }), /^Error: name who runs this with --as <host>:<name>/);
+  await assert.rejects(runWorkflow(project, 'hornbook-task', '', { task: ID, actor: ACTOR }), /holds harness rel-A, but this project's active harness is rel-B/);
+  await assert.rejects(runWorkflow(project, 'hornbook-groom', '', { task: ID }), /^Error: name who runs this with --as <host>:<name>/);
 });
 
 test('the task id is unique to this process, so its temporary folder cannot collide', () => {
-  assert.match(ID, new RegExp(`^T-90417-${process.pid}-[0-9a-f]{8}$`));
+  assert.match(ID, new RegExp(`^T-${process.pid}[0-9]{1,10}$`));
   assert.equal(TMP, path.join(os.tmpdir(), `hb-fix-${ID}`));
+});
+
+test('prepared task message retains notes and findings through the real provenance gate', () => {
+  const { project } = setup();
+  git(project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const stubFile = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubFile, 'utf8'));
+  stub.show.derived.repairs = [{ receipt: 'review.json', finding: 'F1', severity: 'blocker', head: 'a'.repeat(40), text: 'Repair this finding' }];
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const shared = path.join(project, '.archon/workflows/hornbook/.shared');
+  const workflowDir = path.join(project, '.archon/workflows/hornbook/hornbook-task');
+  const out = path.join(project, 'artifacts');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(workflowDir, { recursive: true }); fs.mkdirSync(out);
+  fs.writeFileSync(path.join(shared, 'identity.json'), JSON.stringify({ release: 'rel-B' }));
+  fs.writeFileSync(path.join(workflowDir, 'hornbook-task.yaml'), 'workflow');
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  let prep;
+  try { prep = prepareRun(project, 'hornbook-task', 'caller note', { task: ID, actor: ACTOR }); }
+  finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  const gate = fileURLToPath(new URL('../components/workflows/.shared/gate.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [gate, 'provenance', out, 'run-1', 'hornbook-task', prep.message], { cwd: project, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  const notes = JSON.parse(fs.readFileSync(path.join(out, 'run-input.json')));
+  assert.equal(notes[0], 'caller note');
+  assert.match(notes[1], /Repair this finding/);
+  assert.ok(prep.message.length <= 24000);
+});
+
+// The run input the prepared message encodes, as the provenance gate writes it for every node of the run.
+const runInput = readRunInput;
+const REJECTION = { receipt: 'receipts/T-1/2026-reject.json', returnTo: 'IMPLEMENTING', reason: 'The export still truncates names' };
+function stubRejection(project, rejection = REJECTION) {
+  const file = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stub.show.derived.rejection = rejection;
+  fs.writeFileSync(file, JSON.stringify(stub));
+}
+
+test('a rejection is a run-input item on its own and keeps its place beside the caller and repair notes', () => {
+  const { project } = setup();
+  const opts = { task: ID, actor: ACTOR, noWorktree: true };
+  assert.deepEqual(runInput(preflightRun(project, 'hornbook-task', '', opts).message), []);
+  stubRejection(project);
+  const only = runInput(preflightRun(project, 'hornbook-task', '', opts).message);
+  assert.equal(only.length, 1);
+  assert.ok(only[0].includes(REJECTION.receipt), only[0]);
+  assert.match(only[0], /return stage IMPLEMENTING/);
+  assert.match(only[0], /The export still truncates names/);
+  const file = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stub.show.derived.repairs = [{ receipt: 'review.json', finding: 'F1', severity: 'blocker', head: 'a'.repeat(40), text: 'Repair this finding' }];
+  fs.writeFileSync(file, JSON.stringify(stub));
+  const notes = runInput(preflightRun(project, 'hornbook-task', 'caller note', opts).message);
+  assert.equal(notes[0], 'caller note');
+  assert.match(notes[1], /Repair this finding/);
+  assert.equal(notes[2], only[0]);
+});
+
+test('a reason over 500 characters is truncated in the run input and the note names the receipt with the full text', () => {
+  const { project } = setup();
+  stubRejection(project, { ...REJECTION, reason: `${'x'.repeat(500)}TAIL` });
+  const [note] = runInput(preflightRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR, noWorktree: true }).message);
+  assert.ok(note.includes('x'.repeat(500)), note.length);
+  assert.equal(note.includes('TAIL'), false);
+  assert.match(note, /truncated at 500 characters/);
+  assert.ok(note.includes(REJECTION.receipt));
+});
+
+test('a rejection whose receipt recorded no reason says so in the run input', () => {
+  const { project } = setup();
+  stubRejection(project, { ...REJECTION, reason: null });
+  const [note] = runInput(preflightRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR, noWorktree: true }).message);
+  assert.match(note, /no reason was recorded/);
+  assert.ok(note.includes(REJECTION.receipt));
+});
+
+// Runs fn with the stand-in Archon in place and every console.error line captured, as a launcher reads prepareRun's
+// warnings off stderr. The caller restores in a finally, so a refusal still lets its lines be read.
+function captureErrors() {
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS, error: console.error };
+  const errs = [];
+  process.env.HB_HOME = home;
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  console.error = (...args) => errs.push(args.join(' '));
+  return {
+    errs,
+    restore: () => {
+      console.error = saved.error;
+      for (const k of ['HB_HOME', 'NODE_OPTIONS']) { const v = saved[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    },
+  };
+}
+
+const RELEASE_WARNING = 'hb: warning: the task branch tracks release source for rel-A under .harness/releases but not the active release rel-B; its fresh worktree will lack the active harness files. Track it with: git add -f .harness/releases/rel-B';
+// These projects hold no earlier run, so a launch also prints the estimate (DH-815); the fixture release has none.
+const ESTIMATE_LINE = 'estimate: no estimate is available for this release; original evidence is unavailable';
+// Every hornbook-task task run prints the effort it applies and its source (DH-1032); a card without the field takes the manifest's.
+const EFFORT_LINE = 'effort: max (manifest)';
+const DELIVERY_WARNING = `hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run hornbook-task --task ${ID} --as ${ACTOR}) to deliver.`;
+
+test('a managed run whose task branch tracks an older release warns before it starts and keeps its launch plan', () => {
+  // The branch's ledger names rel-B, the active release, so checkTaskBranch passes; only its tree holds older source.
+  const { project } = setup({ releaseSource: ['rel-A'], cut: 'b' });
+  assert.equal(checkTaskBranch(project, ID, { integration: 'main', actor: ACTOR }).release, 'rel-B');
+  const cap = captureErrors();
+  let prep;
+  try { prep = prepareRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }); } finally { cap.restore(); }
+  assert.deepEqual(cap.errs, [RELEASE_WARNING, ESTIMATE_LINE, EFFORT_LINE]);
+  assert.deepEqual(prep.warnings, [RELEASE_WARNING, ESTIMATE_LINE]);
+  // The warning changes neither the launch plan nor the delivery decision.
+  assert.equal(prep.where[0], '--branch');
+  assert.equal(prep.where[2], '--base');
+  assert.equal(prep.where[3], BRANCH);
+  assert.equal(prep.deliveryLaunch.task, ID);
+  assert.equal(prep.deliveryLaunch.branch, prep.where[1]);
+});
+
+test('a managed run whose task branch tracks the active release or no release source gets no warning', () => {
+  for (const fx of [setup({ releaseSource: ['rel-B'], cut: 'b' }), setup({ cut: 'b' })]) {
+    const cap = captureErrors();
+    let prep;
+    try { prep = prepareRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR }); } finally { cap.restore(); }
+    assert.deepEqual(cap.errs, [ESTIMATE_LINE, EFFORT_LINE]);
+    assert.deepEqual(prep.warnings, [ESTIMATE_LINE]);
+  }
+});
+
+test('releaseSourceWarnings reports nothing for a ref whose tree cannot be listed', () => {
+  const { project } = setup();
+  assert.deepEqual(releaseSourceWarnings(project, '0'.repeat(40), 'rel-B'), []);
+});
+
+test('a --no-worktree task run warns that delivery needs a managed run and still starts Archon', async () => {
+  // The fixture tracks older release source: a release-source warning here would show the managed-only guard failed.
+  const { project } = setup({ releaseSource: ['rel-A'], cut: 'b' });
+  fs.rmSync(STATE, { recursive: true, force: true });
+  fs.mkdirSync(STATE);
+  const cap = captureErrors();
+  try { await assert.rejects(runWorkflow(project, 'hornbook-task', '', { task: ID, actor: ACTOR, noWorktree: true }), /cannot tell which run this was/); }
+  finally { cap.restore(); }
+  assert.deepEqual(cap.errs, [DELIVERY_WARNING, ESTIMATE_LINE, EFFORT_LINE]);
+  // The child recorded its environment, so Archon was started after the warning.
+  const recorded = fs.readFileSync(path.join(STATE, 'env.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(recorded, [{ HB_INTEGRATION_BRANCH: 'main' }]);
+});
+
+test('correlation is included in the command line length guard', () => {
+  const { project } = setup();
+  git(project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const baseline = preflightRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR });
+  // 60 characters below the limit: 40 for the words the run-input line puts before a note, 20 for the encoding's slack.
+  const note = 'n'.repeat(Math.floor((23940 - baseline.message.length) / 4) * 3);
+  assert.ok(preflightRun(project, 'hornbook-task', note, { task: ID, actor: ACTOR }).message.length <= 24000);
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  try { assert.throws(() => prepareRun(project, 'hornbook-task', note, { task: ID, actor: ACTOR }), /24,000-character/); }
+  finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+});
+
+test('task context reports prior review-walk merges, none, and unreadable comparisons', () => {
+  const { project, a } = setup({ cut: 'b' });
+  const options = { task: ID, actor: ACTOR, noWorktree: true };
+  assert.match(preflightRun(project, 'hornbook-task', '', options).message, /Prior task-branch merges \(review walk\): none/);
+  git(project, 'checkout', '-q', '-b', 'task-fixture', a);
+  fs.writeFileSync(path.join(project, 'own.txt'), 'own\n');
+  commit(project, 'task work');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'integrate', 'origin/main');
+  const merge = git(project, 'rev-parse', 'HEAD');
+  assert.ok(preflightRun(project, 'hornbook-task', '', options).message.includes(`Prior task-branch merges (review walk): ${merge}`));
+  const stubPath = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubPath));
+  stub.show.derived.batchBaseline = '0'.repeat(40);
+  fs.writeFileSync(stubPath, JSON.stringify(stub));
+  assert.match(preflightRun(project, 'hornbook-task', '', options).message, /Prior task-branch merges \(review walk\): unavailable/);
+});
+
+test('matching PO interpretations admit a message-free rerun and are pinned to its context', () => {
+  const fx = setup();
+  git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const artifacts = path.join(fx.root, 'artifacts', 'decision-stop');
+  fs.mkdirSync(artifacts, { recursive: true });
+  const version = 'f'.repeat(64), question = 'coordinator: Which shape?';
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: 'stopped', workflow: 'hornbook-task', status: 'failed', completedAt: '2026-11-06T10:00:00Z', artifacts, provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) } } }));
+  fs.writeFileSync(path.join(artifacts, 'implement-diagnostic.json'), JSON.stringify({ blocked: true, message: `coordinator-owned work stops retries; ${question}` }));
+  fs.writeFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: 'stopped', workflow: 'hornbook-task', deliveryLaunch: { task: ID, taskBranch: BRANCH } },
+    { run: 'stopped', workflow: 'hornbook-task', at: '2026-11-06T10:01:00Z', artifacts },
+  ].map(JSON.stringify).join('\n') + '\n');
+  const stubFile = path.join(fx.project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubFile, 'utf8'));
+  const decision = { run: 'stopped', question, criterion: 1, answer: 'The existing shape.', taskVersion: version, at: '2026-11-06T10:02:00Z' };
+  stub.show.interpretations = [decision];
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const prepared = preflightRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR });
+  assert.deepEqual(runInput(prepared.message), []);
+  const match = prepared.message.match(/Task context: source (".*?") \(SHA-256/);
+  const context = JSON.parse(fs.readFileSync(JSON.parse(match[1]), 'utf8'));
+  assert.deepEqual(context.interpretations, [decision]);
+
+  // The next attempt may fail for another reason, after it has already read the decision.
+  const retryArtifacts = path.join(fx.root, 'artifacts', 'retry');
+  fs.mkdirSync(retryArtifacts, { recursive: true });
+  fs.writeFileSync(path.join(retryArtifacts, 'task-context.json'), JSON.stringify(context));
+  fs.writeFileSync(path.join(retryArtifacts, 'run-record.json'), JSON.stringify({ run: 'retry', workflow: 'hornbook-task', status: 'failed', artifacts: retryArtifacts, provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) } } }));
+  fs.appendFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: 'retry', workflow: 'hornbook-task', deliveryLaunch: { task: ID, taskBranch: BRANCH } },
+    { run: 'retry', workflow: 'hornbook-task', at: '2026-11-06T10:03:00Z', artifacts: retryArtifacts },
+  ].map(JSON.stringify).join('\n') + '\n');
+  const next = preflightRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR });
+  const nextContext = JSON.parse(fs.readFileSync(JSON.parse(next.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
+  assert.deepEqual(nextContext.interpretations, [decision]);
+
+  // A decision no longer counted on the current ledger must not be revived from old evidence.
+  delete stub.show.interpretations;
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const invalidated = preflightRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR });
+  const invalidatedContext = JSON.parse(fs.readFileSync(JSON.parse(invalidated.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
+  assert.equal(invalidatedContext.interpretations, undefined);
+});
+
+test('task run limit counts a complete project inventory and handles unknown counts', () => {
+  const runs = ['pending', 'queued', 'running', 'completed'].map((status) => ({ workflow_name: 'hornbook-task', status }));
+  runs.push({ workflow_name: 'other', status: 'running' });
+  const list = () => ({ runs, total: runs.length });
+  assert.match(taskRunLimitCheck({ limit: 3, mode: 'warn' }, list), /limit 3.*count 3/);
+  assert.throws(() => taskRunLimitCheck({ limit: 3, mode: 'refuse' }, list), /limit 3.*count 3/);
+  assert.equal(taskRunLimitCheck({ limit: 4, mode: 'refuse' }, list), null);
+  for (const bad of [() => ({ runs: [], total: 1 }), () => ({ runs: [], total: 0, scopeFallback: true }), () => { throw Error('offline'); }]) {
+    assert.match(taskRunLimitCheck({ limit: 1, mode: 'warn' }, bad), /count unknown/);
+    assert.throws(() => taskRunLimitCheck({ limit: 1, mode: 'refuse' }, bad), /count unknown/);
+  }
+  assert.throws(() => taskRunLimitCheck({ limit: 0, mode: 'warn' }, list), /positive integer/);
+  assert.equal(taskRunLimitCheck(undefined, () => assert.fail()), null);
+});
+
+
+test('both launch routes refuse an invalid task run limit before starting Archon', async () => {
+  const { project } = setup({ cut: 'b' });
+  fs.writeFileSync(path.join(project, '.harness/releases/rel-B/task-run-limit.json'), JSON.stringify({ limit: 0, mode: 'warn' }));
+  const capture = captureErrors();
+  try {
+    assert.throws(() => prepareRun(project, 'hornbook-task', '', { noWorktree: true }), /positive integer/);
+    await assert.rejects(runWorkflow(project, 'hornbook-task', '', { noWorktree: true }), /positive integer/);
+  } finally { capture.restore(); }
+});
+
+
+test('launch rejects the same invalid recheck target options before starting a provider', () => {
+  const { project } = fixtures.claimed();
+  const cases = [
+    [{ subject: 'task' }, /needs --task/],
+    [{ task: 'DH-1' }, /needs --subject task or code/],
+    [{ task: 'DH-1', subject: 'wrong' }, /needs --subject task or code/],
+    [{ task: 'DH-1', subject: 'task', head: '0'.repeat(40) }, /--head is only for --subject code/],
+    [{ task: 'DH-1', subject: 'code', head: 'bad' }, /--head must be a full commit id/],
+    [{ task: 'DH-1', subject: 'code', head: '0'.repeat(40) }, /is not a commit/],
+  ];
+  for (const [opts, expected] of cases) {
+    assert.throws(() => prepareRun(project, 'hornbook-recheck', '', opts), expected);
+  }
+  assert.throws(() => prepareRun(project, 'demo', '', { subject: 'code' }), /--subject is only for/);
+  assert.throws(() => prepareRun(project, 'demo', '', { head: '0'.repeat(40) }), /--head is only for/);
+  assert.throws(() => prepareRun(project, 'hornbook-adjudicate', '', { task: 'DH-1', head: '0'.repeat(40) }), /--head is only for/);
+  assert.equal(fs.existsSync(path.join(project, '.harness/runs.jsonl')), false);
 });

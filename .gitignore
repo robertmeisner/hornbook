@@ -1,1 +1,18 @@
 node_modules/
+
+# DH-1048: key material and local environment files, at any depth, so `git add -A` cannot stage them (owner audit 2026-11-21).
+.env
+.env.*
+!.env.example
+*.env
+.dev.vars
+**/.claude/settings.local.json
+**/.zcode/settings.local.json
+**/.codex/auth.json
+*.pem
+*.key
+*.keystore
+*.p12
+id_rsa
+id_ed25519
+.cori-secrets/

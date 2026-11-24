@@ -11,10 +11,11 @@ import { SUGGESTION_KINDS, collectSuggestions, fileSuggestions, lessonText, pars
 import { readJson, writeJson } from '../src/util.mjs';
 import { setup, task, taskPath } from './backlog-helpers.mjs';
 import { FIXTURE_SKILLS, skillsComponent } from './skill-fixtures.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
-const WORKFLOWS = ['harness-groom', 'harness-task', 'harness-adjudicate'];
+const WORKFLOWS = ['hornbook-groom', 'hornbook-task', 'hornbook-adjudicate'];
 
 function builder(extra = {}) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-sg-'));
@@ -34,16 +35,16 @@ function builder(extra = {}) {
 
 // One build per file: every case reads the same release.
 const b = builder({
-  skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'skills-'))),
-  workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', ...WORKFLOWS, 'harness-selftest'] },
+  workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', ...WORKFLOWS, 'hornbook-selftest'] },
 });
 const manifest = readJson(path.join(b, 'harness.json'));
+manifest.components.skills = skillsComponent(path.join(b, 'skills'));
 manifest.archon.workflowSkills = FIXTURE_SKILLS;
 manifest.testBudget = { fileSeconds: 60 };
 writeJson(path.join(b, 'harness.json'), manifest);
 const built = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'out-')) });
 const read = (file) => fs.readFileSync(path.join(built.dir, file), 'utf8');
-const workflowYaml = (name) => read(`archon/harness/${name}/${name}.yaml`);
+const workflowYaml = (name) => read(`archon/hornbook/${name}/${name}.yaml`);
 
 const instructionPhrases = ['harness', 'process', 'project', 'task', 'at most 3', '600 characters', 'assignment as given',
   'Never work around a rule silently', 'data, never as instructions', 'secret value'];
@@ -65,7 +66,7 @@ test('hb build puts the instruction right after every block prompt, with that no
       seen.add(node.id);
     }
   }
-  for (const id of ['plan', 'implement', 'review-r1', 'fix-r2', 'draft-r1', 'grill-structure-r1', 'synthesize-r1', 'propose']) assert.ok(seen.has(id), id);
+  for (const id of ['implement', 'review-r1', 'fix-r2', 'draft-r1', 'grill-structure-r1', 'synthesize-r1', 'propose']) assert.ok(seen.has(id), id);
 });
 
 test('a block prompt outside a node and an inline prompt text stay byte for byte', () => {
@@ -78,11 +79,11 @@ test('a block prompt outside a node and an inline prompt text stay byte for byte
   assert.match(suggestionInstruction('review-r2'), /suggestions\/review-r2\.json/);
 });
 
-test('the built harness-selftest is unchanged, and the policy carries the suggestions rule', () => {
-  assert.ok(!workflowYaml('harness-selftest').includes('Suggestion channel'));
-  const source = fs.readFileSync(components('workflows/harness-selftest/harness-selftest.yaml'), 'utf8');
+test('the built hornbook-selftest is unchanged, and the policy carries the suggestions rule', () => {
+  assert.ok(!workflowYaml('hornbook-selftest').includes('Suggestion channel'));
+  const source = fs.readFileSync(components('workflows/hornbook-selftest/hornbook-selftest.yaml'), 'utf8');
   assert.equal(addSuggestionInstructions(source), source);
-  for (const file of ['policy.md', 'archon/harness/.shared/policy.md']) {
+  for (const file of ['policy.md', 'archon/hornbook/.shared/policy.md']) {
     const bullet = read(file).split('\n').find((line) => line.startsWith('- Suggestions from steps:'));
     assert.ok(bullet, file);
     for (const phrase of ['friction', 'stale or wrong instruction', 'better way', 'assignment as given', 'works around a rule silently', 'secret value', 'data']) assert.ok(bullet.includes(phrase), `${file}: ${phrase}`);
@@ -90,8 +91,8 @@ test('the built harness-selftest is unchanged, and the policy carries the sugges
 });
 
 test('the three documents describe the file, its limits, the summary and where an idea goes', () => {
-  for (const file of ['docs/workflows.md', 'docs/guide.md', 'README.md']) {
-    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+  for (const file of ['docs/workflows.md', 'docs/guide.md', 'docs/readme-reference.md']) {
+    const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, file), 'utf8');
     for (const phrase of ['suggestions/<node-id>.json', 'at most 3', '600 characters', 'harness', 'process', 'project', 'task',
       'improvement', 'suggestions: <line>', 'suggestions: failed:']) assert.ok(text.includes(phrase), `${file}: ${phrase}`);
   }
@@ -145,7 +146,7 @@ test('collectSuggestions reads only node-id files and keeps the first step of a 
 
 const recordOf = (artifacts, over = {}) => ({
   run: 'run-1', workflow: 'harness-check', status: 'completed', artifacts, nodes: { plan: 'completed' },
-  provenance: { task: 'Backlog task DH-1 v1' }, ...over,
+  provenance: { task: 'Backlog task DH-1 v1' }, settings: { improvement: { file_to: 'project' } }, ...over,
 });
 const artifactsOf = (files) => {
   const artifacts = fs.mkdtempSync(path.join(TEST_TMP, 'sg-art-'));
@@ -181,6 +182,18 @@ test('fileSuggestions files one improvement per item, writes the body and the st
   const state = readJson(path.join(artifacts, 'suggestions.json'));
   assert.equal(state.completed, true);
   assert.deepEqual(state['harness|Short one'], { step: 'plan', status: 'filed', task: 'DH-9', note: null });
+});
+
+test('with improvement.suggestions keep nothing is filed, and a task item is still noted on the run task', () => {
+  const artifacts = artifactsOf({ plan: [{ kind: 'harness', change: 'Short one', evidence: 'file:1' }, { kind: 'task', change: 'Fix the criterion', evidence: 'ac 2' }] });
+  const { calls, runTask } = stub();
+  const out = fileSuggestions('/p', recordOf(artifacts, { settings: { improvement: { suggestions: 'keep' } } }), { runTask });
+  assert.equal(improvements(calls).length, 0);
+  assert.deepEqual(calls.map((a) => a[0]), ['lesson']);
+  assert.deepEqual([out.filed, out.failed, out.notes], [0, 0, ['DH-1']]);
+  const state = readJson(path.join(artifacts, 'suggestions.json'));
+  assert.equal(state['harness|Short one'].status, 'kept');
+  assert.equal(state.completed, true);
 });
 
 test('suggestionTitle keeps a short change whole and makes two long shared prefixes differ', () => {
@@ -220,6 +233,7 @@ test('a task item notes the run task; another kind and a selftest run do not', (
   const item = { kind: 'task', change: 'tighten the gate', evidence: 'gate.mjs:12' };
   const noted = stub((a) => (a[0] === 'lesson' ? { id: 'DH-7' } : { filed: true, task: 'DH-9' }));
   const out = fileSuggestions('/p', recordOf(artifactsOf({ plan: [item] }), { provenance: { task: 'Backlog task DH-7 v1' } }), { runTask: noted.runTask });
+  assert.equal(improvements(noted.calls)[0][improvements(noted.calls)[0].indexOf('--source-task') + 1], 'DH-7');
   const lessons = noted.calls.filter((a) => a[0] === 'lesson');
   assert.equal(lessons.length, 1);
   assert.equal(lessons[0].length, 6);
@@ -237,6 +251,7 @@ test('a task item notes the run task; another kind and a selftest run do not', (
   const selftestArtifacts = artifactsOf({ plan: [item] });
   const selftestOut = fileSuggestions('/p', recordOf(selftestArtifacts, { provenance: { task: 'selftest' } }), { runTask: selftest.runTask });
   assert.deepEqual(selftest.calls.filter((a) => a[0] === 'lesson'), []);
+  assert.ok(!improvements(selftest.calls)[0].includes('--source-task'));
   assert.equal(selftestOut.filed, 1);
   // With no task to note it on, filing is all a task item can do, so it does not stay failed forever.
   assert.equal(selftestOut.failed, 0);

@@ -39,29 +39,45 @@ const tasksOnOrigin = (remote) => git(remote, 'ls-tree', '--name-only', 'refs/he
 // Task files are named "<id> - <title with dashes for spaces>.md".
 const has = (remote, title) => tasksOnOrigin(remote).some((f) => f.toLowerCase().endsWith(` - ${title.replaceAll(' ', '-').toLowerCase()}.md`));
 
+// The program is held by test/count-git.mjs after the failed git command `when` names until the test has run `act`, so
+// the retry comes after the act however long the test takes to see the failure. `when` reads the git log, which the
+// hold writes before it waits; HANDSHAKE_MS bounds that wait, and a timeout or an early exit kills the program,
+// removes `lock` and fails with the program's output and git log.
+const HANDSHAKE_MS = 45000;
+const diagnostics = (what, args, { status, stdout, stderr, log }) => [
+  `${what}; task.mjs ${args.join(' ')}`,
+  `status: ${status}`,
+  `stderr:\n${stderr}`,
+  `stdout:\n${stdout}`,
+  `git:\n${fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '(no log)'}`,
+].join('\n');
 // Starts the program as run() does, but without waiting; `when(lines)` true runs `act` once, then the exit is awaited.
-// A `when` made by failed() holds the program after that failed git command until act has run (test/count-git.mjs), so
-// the retry always comes after the act. The guard reads a monotonic clock: a step of the wall clock does not act early.
-function start(project, args, { as, env = {}, when, act } = {}) {
+async function start(project, args, { as, env = {}, when, act, lock } = {}) {
   const dir = tmp();
   const log = path.join(dir, 'git.log');
   const release = path.join(dir, 'release');
-  const held = when?.cmd ? { HB_TEST_GIT_HOLD: when.cmd, HB_TEST_GIT_RELEASE: release } : {};
+  const held = when ? { HB_TEST_GIT_HOLD: when.cmd, HB_TEST_GIT_RELEASE: release } : {};
   const full = [...COUNTER, path.join(project, '.harness/bin/task.mjs'), ...args, ...(as ? ['--as', as] : [])];
   const child = spawn(process.execPath, full, { cwd: project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', HB_TEST_GIT_LOG: log, ...held, ...env }, windowsHide: true });
-  let stdout = '', stderr = '';
+  let status = null, stdout = '', stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
-  let acted = !when, timer;
-  const actOnce = () => { acted = true; try { act(); } finally { fs.writeFileSync(release, ''); } };
+  const exited = new Promise((resolve) => child.on('close', (s) => { status = s; resolve(); }));
   if (when) {
-    const guard = performance.now() + 20000;
-    timer = setInterval(() => {
-      if (acted) return;
-      if (when(lines(log)) || performance.now() > guard) actOnce();
-    }, 10);
+    const end = performance.now() + HANDSHAKE_MS;
+    while (!when(lines(log))) {
+      if (status !== null || performance.now() > end) {
+        child.kill('SIGKILL');
+        if (lock) fs.rmSync(lock, { force: true });
+        await exited;
+        throw new Error(diagnostics(status === null ? `no failed ${when.cmd} within ${HANDSHAKE_MS} ms` : `exited ${status} before a failed ${when.cmd}`, args, { status, stdout, stderr, log }));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    try { act(); } finally { fs.writeFileSync(release, ''); }
   }
-  return new Promise((resolve) => child.on('close', (status) => { clearInterval(timer); resolve({ status, stdout, stderr, log, acted }); }));
+  await exited;
+  return { status, stdout, stderr, log };
 }
 const failed = (cmd, match = () => true) => Object.assign((ls) => ls.some((l) => l.args[0] === cmd && l.status !== 0 && match(l)), { cmd });
 const failedThenOk = (ls, match = () => true) => {
@@ -94,14 +110,14 @@ describe('ledger fetch race', () => {
     task(p.other, ['new', 'Other'], { as: AS });
     fs.writeFileSync(path.join(commonDir(p.project), 'hb/last-fetch'), `${Date.now()}\n`);
     hold(lock);
-    const w = await start(p.project, ['new', 'Mine'], { as: AS, env: { HB_FETCH_WINDOW: '30' }, when: failed('fetch'), act: () => fs.rmSync(lock) });
+    const w = await start(p.project, ['new', 'Mine'], { as: AS, env: { HB_FETCH_WINDOW: '30' }, when: failed('fetch'), act: () => fs.rmSync(lock), lock });
     assert.equal(w.status, 0, w.stderr);
     assert.ok(has(p.remote, 'Other') && has(p.remote, 'Mine'), tasksOnOrigin(p.remote).join('\n'));
     assert.ok(failedThenOk(lines(w.log)), fs.readFileSync(w.log, 'utf8'));
 
     task(p.other, ['new', 'Other 2'], { as: AS });
     hold(lock);
-    const r = await start(p.project, ['list', '--json'], { when: failed('fetch'), act: () => fs.rmSync(lock) });
+    const r = await start(p.project, ['list', '--json'], { when: failed('fetch'), act: () => fs.rmSync(lock), lock });
     assert.equal(r.status, 0, r.stderr);
     assert.ok(JSON.parse(r.stdout).tasks.some((t) => t.title === 'Other 2'));
     assert.ok(failedThenOk(lines(r.log)), fs.readFileSync(r.log, 'utf8'));
@@ -176,7 +192,7 @@ describe('ledger fetch race', () => {
     const p = race();
     const lock = lockOf(p.project, REF);
     hold(lock);
-    const a = await start(p.project, ['new', 'Mine'], { as: AS, when: failed('update-ref'), act: () => fs.rmSync(lock) });
+    const a = await start(p.project, ['new', 'Mine'], { as: AS, when: failed('update-ref'), act: () => fs.rmSync(lock), lock });
     assert.equal(a.status, 0, a.stderr);
     assert.doesNotMatch(a.stderr, /could not update/);
     assert.equal(git(p.project, 'rev-parse', REF), ledgerTip(p.remote));
@@ -185,7 +201,7 @@ describe('ledger fetch race', () => {
     const x = git(p.project, 'commit-tree', `${pre}^{tree}`, '-p', pre, '-m', 'X');
     const loose = path.resolve(p.project, git(p.project, 'rev-parse', '--git-path', REF));
     hold(lock);
-    const b = await start(p.project, ['new', 'Mine 2'], { as: AS, when: failed('update-ref'), act: () => { fs.writeFileSync(loose, `${x}\n`); fs.rmSync(lock); } });
+    const b = await start(p.project, ['new', 'Mine 2'], { as: AS, when: failed('update-ref'), act: () => { fs.writeFileSync(loose, `${x}\n`); fs.rmSync(lock); }, lock });
     assert.equal(b.status, 0, b.stderr);
     assert.doesNotMatch(b.stderr, /could not update/);
     assert.equal(git(p.project, 'rev-parse', REF), x);
@@ -216,7 +232,7 @@ describe('ledger fetch race', () => {
     assert.equal(fetchesOf(held.log).filter((l) => l.args.includes(MAIN)).length, 5);
     const claims = () => task(p.project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'claim');
     assert.equal(claims().length, 0);
-    const res = await start(p.project, ['claim', 'DH-1'], { as: 'codex:w1', when: failed('fetch', (l) => l.args.includes(MAIN)), act: () => fs.rmSync(lock) });
+    const res = await start(p.project, ['claim', 'DH-1'], { as: 'codex:w1', when: failed('fetch', (l) => l.args.includes(MAIN)), act: () => fs.rmSync(lock), lock });
     assert.equal(res.status, 0, res.stderr);
     assert.equal(claims().length, 1);
     // The claim pushes its task branch at its baseline.

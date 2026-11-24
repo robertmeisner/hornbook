@@ -11,18 +11,18 @@ test('reports latest verdicts, missing values, rounds and bindings without writi
   try {
     fs.mkdirSync(path.join(dir, '.harness'));
     const index = [];
-    for (const [id, workflow, nodes, verdict, model] of [['a', 'harness-task', { 'review-r1': 'completed' }, 'passed', 'one'], ['b', 'harness-task', { 'review-r1': 'completed', 'review-r2': 'completed' }, 'passed', 'two'], ['c', 'harness-groom', { 'draft-r3': 'completed' }, 'blocked', null]]) {
+    for (const [id, workflow, nodes, verdict, model] of [['a', 'harness-task', { 'review-r1': 'completed' }, 'passed', 'one'], ['b', 'hornbook-task', { 'review-r1': 'completed', 'review-r2': 'completed' }, 'passed', 'two'], ['c', 'hornbook-groom', { 'draft-r3': 'completed' }, 'blocked', null]]) {
       const artifacts = path.join(dir, id); fs.mkdirSync(artifacts);
       fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ workflow, nodes, startedAt: '2026-11-07T00:00:00Z', completedAt: '2026-11-07T00:01:00Z', ...(model && { bindings: { 'write-r1': { provider: 'p', requestedModel: model, effort: 'high' } }, tokens: { run: { input: 10, cacheRead: 4, output: 2 } }, costUsd: 1 }) }));
       index.push(JSON.stringify({ run: id, artifacts, workflow, verdict }));
     }
-    index.push(JSON.stringify({ run: 'a', artifacts: path.join(dir, 'a'), workflow: 'harness-task', verdict: 'passed' }), JSON.stringify({ run: 'missing', verdict: 'paused' }), '{broken');
+    index.push(JSON.stringify({ run: 'a', artifacts: path.join(dir, 'a'), workflow: 'hornbook-task', verdict: 'passed' }), JSON.stringify({ run: 'missing', verdict: 'paused' }), '{broken');
     fs.writeFileSync(path.join(dir, '.harness/runs.jsonl'), index.join('\n'));
     const before = fs.readFileSync(path.join(dir, '.harness/runs.jsonl'), 'utf8');
     const run = (...args) => spawnSync(process.execPath, [cli, '--project', dir, 'runs', 'report', '--end', '2026-11-07', ...args], { encoding: 'utf8', env: { ...process.env, PATH: '' }, windowsHide: true });
     const result = run('--json'); assert.equal(result.status, 0, result.stderr);
     const data = JSON.parse(result.stdout); assert.equal(data.notReported, 1); assert.equal(data.unreadableLines, 1);
-    const task = data.rows.find(r => r.workflow === 'harness-task'); assert.equal(task.runs, 2); assert.equal(task.passedFirstTime, 1); assert.equal(task.rounds.value, 1.5); assert.equal(task.input.value, 20);
+    const task = data.rows.find(r => r.workflow === 'hornbook-task'); assert.equal(task.runs, 2); assert.equal(task.passedFirstTime, 1); assert.equal(task.rounds.value, 1.5); assert.equal(task.input.value, 20);
     assert.equal(data.steps.filter(s => s.step === 'write').length, 2); assert.ok(data.steps.some(s => s.step === 'no binding recorded'));
     assert.match(run().stdout, /no binding recorded/); assert.equal(fs.readFileSync(path.join(dir, '.harness/runs.jsonl'), 'utf8'), before);
     const badDays = run('--days', '0'); assert.equal(badDays.status, 1); assert.match(badDays.stderr, /0/);
@@ -37,27 +37,27 @@ test('UTC windows, coverage, first-time rules and malformed records', async () =
     lines.push(JSON.stringify({ run: id, workflow, verdict }));
     records.set(id, { workflow, startedAt: `${day}T23:59:00Z`, ...extra });
   };
-  add('a', 'harness-task', '2026-11-05', 'blocked', { nodes: { 'review-r1': 'completed' } });
-  lines.push(JSON.stringify({ run: 'a', workflow: 'harness-task', verdict: 'passed' }), JSON.stringify({ run: 'a', stopped: 'later non-verdict line' }));
-  add('b', 'harness-task', '2026-11-05', 'passed', { completedAt: '2026-11-06T00:01:00Z', nodes: { 'review-r1': 'completed', 'review-r2': 'completed', 'review-r3': 'skipped' }, tokens: { run: { input: 100, cacheRead: 25, output: 10 } }, costUsd: 1.25, bindings: { 'write-r1': { provider: 'p', requestedModel: 'm', effort: 'high' }, 'write-r2': { provider: 'p', requestedModel: 'm', effort: 'high' } } });
-  add('c', 'harness-task', '2026-11-05', 'paused');
-  add('d', 'harness-task', '2026-11-05', 'passed');
-  add('e', 'harness-groom', '2026-11-06', 'passed', { nodes: { 'draft-r1': 'completed', 'draft-r3': 'completed', 'draft-r4': 'failed' } });
-  add('f', 'harness-groom', '2026-11-06', 'passed', { nodes: { 'draft-r1': 'completed' } });
+  add('a', 'hornbook-task', '2026-11-05', 'blocked', { nodes: { 'review-r1': 'completed' } });
+  lines.push(JSON.stringify({ run: 'a', workflow: 'hornbook-task', verdict: 'passed' }), JSON.stringify({ run: 'a', stopped: 'later non-verdict line' }));
+  add('b', 'hornbook-task', '2026-11-05', 'passed', { completedAt: '2026-11-06T00:01:00Z', nodes: { 'review-r1': 'completed', 'review-r2': 'completed', 'review-r3': 'skipped' }, tokens: { run: { input: 100, cacheRead: 25, output: 10 } }, costUsd: 1.25, bindings: { 'write-r1': { provider: 'p', requestedModel: 'm', effort: 'high' }, 'write-r2': { provider: 'p', requestedModel: 'm', effort: 'high' } } });
+  add('c', 'hornbook-task', '2026-11-05', 'paused');
+  add('d', 'hornbook-task', '2026-11-05', 'passed');
+  add('e', 'hornbook-groom', '2026-11-06', 'passed', { nodes: { 'draft-r1': 'completed', 'draft-r3': 'completed', 'draft-r4': 'failed' } });
+  add('f', 'hornbook-groom', '2026-11-06', 'passed', { nodes: { 'draft-r1': 'completed' } });
   add('g', 'other', '2026-11-07', 'passed');
   add('outside', 'other', '2026-11-04', 'passed');
   lines.push(JSON.stringify({ run: 'missing', workflow: 'other', verdict: 'blocked' }), '{bad');
   const out = calculateReport(lines.join('\n'), records, { days: '3', now: new Date('2026-11-07T12:00:00Z') });
   assert.equal(out.first, '2026-11-05'); assert.equal(out.last, '2026-11-07');
   assert.equal(out.notReported, 1); assert.equal(out.unreadableLines, 1);
-  const task = out.rows.find(r => r.workflow === 'harness-task');
+  const task = out.rows.find(r => r.workflow === 'hornbook-task');
   assert.equal(task.runs, 4); assert.equal(task.passed, 3); assert.equal(task.passedFirstTime, 1);
   assert.deepEqual(task.wallMs, { value: 120000, count: 1 }); assert.deepEqual(task.rounds, { value: 1.5, count: 2 });
   assert.deepEqual(task.usd, { value: 1.25, count: 1 }); assert.deepEqual(task.input, { value: 100, count: 1 });
   assert.deepEqual(task.cached, { value: 25, count: 1 }); assert.deepEqual(task.nonCached, { value: 75, count: 1 }); assert.deepEqual(task.output, { value: 10, count: 1 });
-  const groom = out.rows.find(r => r.workflow === 'harness-groom'); assert.equal(groom.passedFirstTime, 1); assert.equal(groom.rounds.value, 2);
+  const groom = out.rows.find(r => r.workflow === 'hornbook-groom'); assert.equal(groom.passedFirstTime, 1); assert.equal(groom.rounds.value, 2);
   const other = out.rows.find(r => r.workflow === 'other'); assert.equal(other.passedFirstTime, 1); assert.equal(other.rounds.value, null); assert.equal(other.usd.value, null);
-  assert.equal(out.steps.find(s => s.step === 'write').runs, 1); assert.equal(out.steps.find(s => s.workflow === 'harness-task' && s.step === 'no binding recorded').runs, 3);
+  assert.equal(out.steps.find(s => s.step === 'write').runs, 1); assert.equal(out.steps.find(s => s.workflow === 'hornbook-task' && s.step === 'no binding recorded').runs, 3);
   const text = formatReport(out); assert.match(text, /120000 \(1 of 4 runs\)/); assert.match(text, /1\.25 \(1 of 4 runs\)/); assert.match(text, /–/);
   for (const days of ['0', '-1', '1.5', 'abc', '9007199254740992']) assert.throws(() => calculateReport('', new Map(), { days }), new RegExp(days.replace('.', '\\.')));
   for (const end of ['2026-02-30', 'bad']) assert.throws(() => calculateReport('', new Map(), { end }), new RegExp(end));
@@ -78,4 +78,136 @@ test('missing and corrupt records do not change project files or require Archon'
   const expected = report(dir, { end: '2026-11-07' }); assert.equal(expected.notReported, 1);
   const cliResult = spawnSync(process.execPath, [cli, '--project', dir, 'runs', 'report', '--end', '2026-11-07', '--json'], { encoding: 'utf8', env: { ...process.env, PATH: '' }, windowsHide: true });
   assert.equal(cliResult.status, 0, cliResult.stderr); assert.deepEqual(JSON.parse(cliResult.stdout), expected); assert.deepEqual(snapshot(), before);
+});
+
+// DH-1004: builds per release, blocked builds by cause, selftest probes counted apart.
+const journal = () => {
+  const records = new Map(); const lines = [];
+  const add = (id, workflow, verdict, extra = {}, line = {}, day = '2026-11-07') => {
+    lines.push(JSON.stringify({ run: id, workflow, verdict, ...line }));
+    records.set(id, { workflow, startedAt: `${day}T08:00:00Z`, ...extra });
+  };
+  return { records, lines, add, report: (days = '3') => calculateReportOf(lines.join('\n'), records, days) };
+};
+const calculateReportOf = async (content, records, days) => (await import('../src/runs.mjs')).calculateReport(content, records, { days, end: '2026-11-07' });
+const FIRST = { nodes: { 'review-r1': 'completed' } };
+const BUILDS = 'Release | Builds | Passed | Passed first time | Paused | Blocked | Not applicable | Harness | Provider | Task | Unclassified';
+
+test('release rows count builds, first-time passes, pauses and blocks by the release of the last verdict line', async () => {
+  const j = journal();
+  // The last journal line with a verdict decides the release; a later line without a verdict is ignored.
+  j.add('t1', 'hornbook-task', 'blocked', FIRST, { release: 'old' });
+  j.lines.push(JSON.stringify({ run: 't1', workflow: 'hornbook-task', verdict: 'passed', release: 'hornbook-0.12.9' }), JSON.stringify({ run: 't1', release: 'ignored' }));
+  j.add('t2', 'hornbook-task', 'passed', { nodes: { 'review-r1': 'completed', 'review-r2': 'completed' } }, { release: 'hornbook-0.12.196' });
+  j.add('t3', 'hornbook-task', 'paused', {}, { release: 'hornbook-0.12.196' });
+  j.add('t4', 'hornbook-task', 'blocked', { problems: ['gate provenance is failed'] }, { release: 'hornbook-0.12.196' });
+  // No release on the line, or one that is not text: the record's provenance names it, else the run is (unrecorded).
+  j.add('t5', 'hornbook-task', 'blocked', { provenance: { release: 'hornbook-0.12.9' }, failedChecks: ['verify failed'] }, {});
+  j.add('t6', 'hornbook-task', 'passed', FIRST, { release: null });
+  j.add('t7', 'hornbook-task', 'blocked', {}, { release: '' });
+  j.add('t8', 'hornbook-task', 'passed', FIRST, { release: 'hornbook-0.12.196' }, '2026-11-04');
+  j.add('g1', 'hornbook-groom', 'passed', FIRST, { release: 'hornbook-0.12.196' });
+  j.add('s1', 'hornbook-selftest', 'passed', {}, { release: 'hornbook-0.12.9' });
+  j.add('s2', 'hornbook-selftest', 'paused', {}, { release: 'hornbook-0.12.200' });
+  const { releases, rows } = await j.report();
+  // Numeric-aware order, with (unrecorded) last; a release with only selftest runs has a row too.
+  assert.deepEqual(releases.map(r => r.release), ['hornbook-0.12.9', 'hornbook-0.12.196', 'hornbook-0.12.200', '(unrecorded)']);
+  const row = (name) => releases.find(r => r.release === name);
+  assert.deepEqual(row('hornbook-0.12.9'), { release: 'hornbook-0.12.9', builds: 2, passed: 1, passedFirstTime: 1, paused: 0, blocked: 1, notApplicable: 0, causes: { harness: 0, provider: 0, task: 1, unclassified: 0 }, selftest: { passed: 1, probeBlocks: 0, other: 0 } });
+  assert.deepEqual(row('hornbook-0.12.196'), { release: 'hornbook-0.12.196', builds: 3, passed: 1, passedFirstTime: 0, paused: 1, blocked: 1, notApplicable: 0, causes: { harness: 1, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } });
+  assert.deepEqual(row('hornbook-0.12.200'), { release: 'hornbook-0.12.200', builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 1 } });
+  assert.deepEqual(row('(unrecorded)'), { release: '(unrecorded)', builds: 2, passed: 1, passedFirstTime: 1, paused: 0, blocked: 1, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 1 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } });
+  for (const r of releases) {
+    // A build on a release that declares checks: none counts apart, and still adds up to Builds.
+    assert.equal(r.builds, r.passed + r.paused + r.blocked + r.notApplicable, r.release);
+    assert.equal(r.blocked, Object.values(r.causes).reduce((a, b) => a + b, 0), r.release);
+  }
+  // The per-day rows are the ones the report always had: the same first-time rule, shared.
+  assert.equal(rows.find(r => r.workflow === 'hornbook-task').passedFirstTime, 2);
+  assert.equal(releases.reduce((n, r) => n + r.passedFirstTime, 0), 2);
+  assert.deepEqual((await journal().report()).releases, []);
+});
+
+test('a blocked build takes the first matching cause: provider, harness, task, else unclassified', async () => {
+  const { blockCause } = await import('../src/runs.mjs');
+  const provider = ["Agent node 'implement' failed: provider reported unknown: API Error: Insufficient Balance", "Agent node 'x' failed: the provider's configuration must be fixed: Claude Code not found", "Agent node 'x' failed: the provider's usage or credit limit was reached"];
+  for (const text of provider) {
+    // The provider rule goes first: it wins over harness and task evidence in the same record.
+    assert.equal(blockCause({ nodeErrors: { implement: text }, problems: ['gate provenance is failed'], failedChecks: ['x'], stopped: 'spend' }), 'provider', text);
+  }
+  assert.equal(blockCause({ nodeErrors: { implement: 'provider reported unknown: no failed prefix' }, problems: ['gate final-gate is absent'] }), 'unclassified');
+  for (const problem of ['gate provenance is failed', 'gate provenance is absent', 'checks mismatch: key changed', 'surface changed in run: .harness/x', 'worktree /tmp/w is gone; surfaces not verified']) {
+    assert.equal(blockCause({ problems: [problem], failedChecks: ['x'], nodes: { implement: 'failed' } }), 'harness', problem);
+  }
+  for (const record of [{ failedChecks: ['verify failed'] }, { stopped: 'spend limit' }, { problems: ['implement did not finish in 3 tries; nothing blocks it'] }, ...['implement', 'implement-result', 'review-cycle', 'review-r1', 'review-r12'].map(n => ({ nodes: { [n]: 'failed' } }))]) {
+    assert.equal(blockCause({ problems: ['gate final-gate is failed'], ...record }), 'task', JSON.stringify(record));
+  }
+  // Evidence the record does not hold, or a rule it only nearly meets, leaves the block unclassified.
+  for (const record of [{}, { problems: ['gate final-gate is absent'] }, { problems: ['worktree /tmp/w has changed'] }, { problems: ['the implement did not finish'] }, { failedChecks: [], stopped: null },
+    { nodes: { implement: 'completed', 'review-head-r1': 'failed', 'implement-r2': 'failed', 'review-r': 'failed' } }, { nodeErrors: 'x', problems: 'y', nodes: [], failedChecks: 'z' }]) {
+    assert.equal(blockCause(record), 'unclassified', JSON.stringify(record));
+  }
+});
+
+test('selftest runs are counted apart as passed, probe blocks or other and never as builds', async () => {
+  const j = journal();
+  const gates = (required, extra = {}) => ({ provenance: 'completed', 'required-check': required, 'verdict-gate': 'skipped', 'final-gate': 'skipped', ...extra });
+  const only = ['gate required-check is failed', 'gate final-gate is skipped'];
+  j.add('pass', 'hornbook-selftest', 'passed', { gates: gates('completed') }, { release: 'r1' });
+  j.add('probe1', 'hornbook-selftest', 'blocked', { gates: gates('failed'), problems: only }, { release: 'r1' });
+  j.add('probe2', 'hornbook-selftest', 'blocked', { gates: gates('completed', { 'verdict-gate': 'failed' }), problems: ['gate verdict-gate is failed', 'gate final-gate is skipped'] }, { release: 'r1' });
+  j.add('no-provenance', 'hornbook-selftest', 'blocked', { gates: gates('failed', { provenance: 'failed' }), problems: ['gate provenance is failed', ...only] }, { release: 'r1' });
+  j.add('running', 'hornbook-selftest', 'blocked', { gates: gates('running'), problems: ['gate required-check is running'] }, { release: 'r1' });
+  j.add('gone', 'hornbook-selftest', 'blocked', { gates: gates('failed'), problems: [...only, 'worktree /tmp/w is gone; surfaces not verified'] }, { release: 'r1' });
+  j.add('paused', 'hornbook-selftest', 'paused', { gates: gates('failed'), problems: only }, { release: 'r1' });
+  j.add('no-gates', 'hornbook-selftest', 'blocked', {}, { release: 'r1' });
+  const { releases } = await j.report();
+  assert.equal(releases.length, 1);
+  assert.deepEqual(releases[0].selftest, { passed: 1, probeBlocks: 2, other: 5 });
+  assert.equal(releases[0].builds, 0); assert.equal(releases[0].blocked, 0);
+});
+
+test('the printed report ends with the Builds and Selftest tables, after the earlier tables unchanged', async () => {
+  const { formatReport } = await import('../src/runs.mjs');
+  const j = journal();
+  j.add('a', 'hornbook-task', 'passed', FIRST, { release: 'rel-9' });
+  j.add('b', 'hornbook-task', 'blocked', { nodeErrors: { implement: 'x failed: provider reported unknown: down' } }, { release: 'rel-10' });
+  j.add('c', 'hornbook-task', 'blocked', { stopped: 'limit' }, { release: 'rel-10' });
+  j.add('d', 'hornbook-task', 'paused', {}, { release: 'rel-10' });
+  // A passing build on a release that declares checks: none is counted apart, never as a pass.
+  j.add('n', 'hornbook-task', 'passed', { ...FIRST, checksNotApplicable: { state: 'not-applicable', file: 'hornbook.json', line: 'checks: none' } }, { release: 'rel-11' });
+  j.add('s', 'hornbook-selftest', 'blocked', { gates: { provenance: 'completed', 'verdict-gate': 'failed' }, problems: ['gate verdict-gate is failed'] }, { release: 'rel-10' });
+  j.add('s2', 'hornbook-selftest', 'passed', {}, { release: 'rel-9' });
+  const data = await j.report('1');
+  const text = formatReport(data).split('\n');
+  const at = text.indexOf(BUILDS);
+  assert.ok(at > text.indexOf('Workflow | Step | Runs | Input (all) | Cache read | Cache write | Cached share | Median tool calls | Steps without counts'));
+  assert.deepEqual(text.slice(at), [
+    BUILDS,
+    'rel-9 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0',
+    'rel-10 | 3 | 0 | 0 | 1 | 2 | 0 | 0 | 1 | 1 | 0',
+    'rel-11 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0',
+    '',
+    'Release | Passed | Probe blocks | Other',
+    'rel-9 | 1 | 0 | 0',
+    'rel-10 | 0 | 1 | 0',
+  ]);
+  assert.equal(text[0], 'Runs 2026-11-07 to 2026-11-07 UTC; 0 not reported; 0 unreadable lines');
+  assert.equal(text[at - 1], '');
+  // With no runs both tables still print their headers.
+  assert.deepEqual(formatReport(await journal().report()).split('\n').slice(-4), ['', BUILDS, '', 'Release | Passed | Probe blocks | Other']);
+});
+
+test('hb runs report --json carries the release rows read from local records', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'runs-releases-'));
+  try {
+    fs.mkdirSync(path.join(dir, '.harness')); fs.mkdirSync(path.join(dir, 'a'));
+    fs.writeFileSync(path.join(dir, 'a', 'run-record.json'), JSON.stringify({ workflow: 'hornbook-task', startedAt: '2026-11-07T00:00:00Z', problems: ['gate provenance is failed'], nodeErrors: {} }));
+    fs.writeFileSync(path.join(dir, '.harness/runs.jsonl'), JSON.stringify({ run: 'a', workflow: 'hornbook-task', verdict: 'blocked', release: 'hornbook-1.2.3', artifacts: path.join(dir, 'a') }));
+    const run = (...args) => spawnSync(process.execPath, [cli, '--project', dir, 'runs', 'report', '--end', '2026-11-07', ...args], { encoding: 'utf8', env: { ...process.env, PATH: '' }, windowsHide: true });
+    const json = run('--json'); assert.equal(json.status, 0, json.stderr);
+    const [row] = JSON.parse(json.stdout).releases;
+    assert.deepEqual([row.release, row.builds, row.blocked, row.causes.harness], ['hornbook-1.2.3', 1, 1, 1]);
+    assert.match(run().stdout, /\nhornbook-1\.2\.3 \| 1 \| 0 \| 0 \| 0 \| 1 \| 0 \| 1 \| 0 \| 0 \| 0(\n|$)/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -5,6 +5,8 @@ import path from 'node:path';
 
 const KEEP_VERSIONS = 4;
 const KEEP_SNAPSHOTS = 4;
+// Snapshots one command keeps in memory: each holds the whole ledger text (about 50 MB on a large ledger).
+const MEMORY_SNAPSHOTS = 3;
 const MAX_ANSWERS = 50000;
 const ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const isId = (s) => typeof s === 'string' && ID.test(s);
@@ -42,7 +44,9 @@ const validSnapshot = (s, commit) => !!s && s.commit === commit && Array.isArray
   && s.files.every((f) => Array.isArray(f) && f.length === 3 && typeof f[0] === 'string' && isId(f[1]) && typeof f[2] === 'string')
   && s.order.every((o) => Array.isArray(o) && o.length === 3 && typeof o[0] === 'string' && Number.isInteger(o[1]) && isId(o[2]));
 
-const ANSWER = { a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v) };
+const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v),
+  // The owner and the version of a task at a ledger commit (state.mjs, pointKey).
+  o: (v) => typeof v === 'string', v: (v) => v === null || isId(v) };
 const validAnswer = (k, v) => ANSWER[k.split(':')[0]]?.(v) ?? false;
 
 // Without a common dir the cache keeps everything in memory for this command only.
@@ -59,6 +63,7 @@ export function openCache(common, scriptHash) {
   } else if (dir) touch(path.join(dir, 'used'));
 
   const snapshots = new Map();
+  const hold = (s) => { snapshots.delete(s.commit); snapshots.set(s.commit, s); if (snapshots.size > MEMORY_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value); };
   const snapFile = (commit) => path.join(dir, `snapshot-${commit}.json`);
   const snapFiles = () => (dir ? attempt(() => fs.readdirSync(dir), []).filter((f) => /^snapshot-[0-9a-f]+\.json$/.test(f)) : []);
   let answers = null;
@@ -70,27 +75,44 @@ export function openCache(common, scriptHash) {
     return answers;
   };
 
+  const snapshot = (commit) => {
+    if (snapshots.has(commit)) return snapshots.get(commit);
+    if (!dir) return null;
+    const s = readJson(snapFile(commit));
+    if (!validSnapshot(s, commit)) return null;
+    touch(snapFile(commit));
+    hold(s);
+    return s;
+  };
+
   return {
-    snapshot(commit) {
-      if (snapshots.has(commit)) return snapshots.get(commit);
-      if (!dir) return null;
-      const s = readJson(snapFile(commit));
-      if (!validSnapshot(s, commit)) return null;
-      touch(snapFile(commit));
-      snapshots.set(commit, s);
-      return s;
+    snapshot,
+    // The newest stored snapshot (held in memory first, then the files by age) whose commit `accept` takes, other than
+    // `except` (DH-994). `accept` judges a commit by its id alone, so only the chosen file is parsed; a stored file that is not
+    // a valid snapshot is skipped. null when there is none.
+    nearest(except, accept) {
+      const ids = new Set([...snapshots.keys()].reverse());
+      for (const { id } of snapFiles().map((f) => ({ id: f.slice(9, -5), t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t)) ids.add(id);
+      ids.delete(except);
+      for (const id of ids) {
+        const s = isId(id) && accept(id) ? snapshot(id) : null;
+        if (s) return s;
+      }
+      return null;
     },
     putSnapshot(s) {
-      snapshots.set(s.commit, s);
+      hold(s);
       if (!dir) return;
       writeFile(snapFile(s.commit), JSON.stringify(s));
       const old = snapFiles().map((f) => ({ f, t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t).slice(KEEP_SNAPSHOTS);
       for (const { f } of old) attempt(() => fs.rmSync(path.join(dir, f), { force: true }));
     },
-    // Blob contents of the most recent other snapshot, so a miss reads only the blobs that changed.
+    // Blob contents of the snapshots held in memory, so a miss reads only the blobs that changed; with none held, of the
+    // newest other snapshot file, read once and not kept. Contents are shared, never copied from a second parse.
     blobs(except) {
       const known = new Map();
-      for (const s of snapshots.values()) for (const [, blob, content] of s.files) known.set(blob, content);
+      for (const s of snapshots.values()) if (s.commit !== except) for (const [, blob, content] of s.files) known.set(blob, content);
+      if (known.size || !dir) return known;
       const newest = snapFiles().filter((f) => f !== `snapshot-${except}.json`).map((f) => ({ f, t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t)[0];
       const s = newest && readJson(path.join(dir, newest.f));
       if (newest && validSnapshot(s, newest.f.slice(9, -5))) for (const [, blob, content] of s.files) known.set(blob, content);

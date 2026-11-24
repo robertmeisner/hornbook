@@ -12,7 +12,6 @@ export const DETACHED = !WINDOWS;
 export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', ...(WINDOWS ? ['SIGBREAK'] : [])];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
 const running = (child) => child.exitCode === null && child.signalCode === null;
 const groupAlive = (pid) => { try { process.kill(-pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 // Polls every 100 ms for at most ms; a wait is bounded, so a process that never ends cannot hold the caller.
@@ -20,27 +19,28 @@ async function waitFor(done, ms) {
   for (let t = 0; t < ms && !done(); t += 100) await sleep(100);
 }
 
-// Ends the process (a ChildProcess or a pid) and its tree. Windows: taskkill /T /F, with no wait beyond 3 s for the root to
-// go. Linux: SIGTERM to the process group and to the process, then SIGKILL after graceMs while anything is left. graceMs 0
-// sends SIGKILL before the returned promise exists. Never throws; a process that has already ended is left alone.
+// Ends the process a caller started (a ChildProcess) and its tree. Windows: taskkill /T /F, with no wait beyond 3 s for the
+// root to go. Linux: SIGTERM to the process group and to the running process, then SIGKILL after graceMs while anything is
+// left. graceMs 0 sends SIGKILL before the returned promise exists. Never throws; a process that has already ended is left
+// alone, and one that has ended no longer names its pid, so only its group is signalled while that group exists. A number
+// returns false and signals nothing: a freed pid can name an unrelated program, so a number cannot prove that hb started it.
 export async function endTree(target, { graceMs = 3000 } = {}) {
   const child = typeof target === 'object' && target !== null ? target : null;
-  const pid = child ? child.pid : target;
+  if (!child) return false;
+  const pid = child.pid;
   if (!Number.isInteger(pid) || pid <= 0) return;
   try {
     if (WINDOWS) {
-      if (child && !running(child)) return;
-      // A bare pid also gets /T: the tree walk follows the parent links of processes still alive.
+      if (!running(child)) return;
       spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 10000 });
-      await waitFor(() => (child ? !running(child) : !alive(pid)), 3000);
+      await waitFor(() => !running(child), 3000);
       return;
     }
-    // A child that has ended no longer names its pid, so only its group is signalled; a bare pid is always signalled.
     const send = (sig) => {
-      try { process.kill(-pid, sig); } catch { /* no group */ }
-      if (!child || running(child)) { try { process.kill(pid, sig); } catch { /* gone */ } }
+      if (groupAlive(pid)) { try { process.kill(-pid, sig); } catch { /* the group ended */ } }
+      if (running(child)) { try { process.kill(pid, sig); } catch { /* gone */ } }
     };
-    const left = () => groupAlive(pid) || (child ? running(child) : alive(pid));
+    const left = () => groupAlive(pid) || running(child);
     if (graceMs <= 0) return send('SIGKILL');
     send('SIGTERM');
     await waitFor(() => !left(), graceMs);
@@ -87,9 +87,14 @@ export function runTimed(cmd, args, options = {}) {
   const [file, argv, timeout] = ready ? [process.execPath, ['-e', SUPERVISE, ready, String(options.timeout), cmd, ...args], undefined] : [cmd, args, options.timeout];
   let res;
   try {
-    res = spawnSync(file, argv, { ...options, timeout, stdio: [options.input === undefined ? 'ignore' : 'pipe', ...fds], killSignal: 'SIGKILL', detached, windowsHide: true });
-  } finally {
-    for (const fd of fds) fs.closeSync(fd);
+    try {
+      res = spawnSync(file, argv, { ...options, timeout, stdio: [options.input === undefined ? 'ignore' : 'pipe', ...fds], killSignal: 'SIGKILL', detached, windowsHide: true });
+    } finally {
+      for (const fd of fds) fs.closeSync(fd);
+    }
+  } catch (error) {
+    for (const f of files) { try { fs.rmSync(f, { force: true }); } catch { /* preserve the original error */ } }
+    throw error;
   }
   if (detached && res.pid && (res.error?.code === 'ETIMEDOUT' || res.signal)) { try { process.kill(-res.pid, 'SIGKILL'); } catch { /* no group left */ } }
   let error = res.error;

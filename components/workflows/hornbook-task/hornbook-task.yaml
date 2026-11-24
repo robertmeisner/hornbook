@@ -1,0 +1,280 @@
+name: hornbook-task
+description: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
+provider: {{provider}}
+model: {{model}}
+effort: {{effort}}
+nodes:
+  - id: provenance # hb:gate
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
+
+  - id: implement
+    depends_on: [provenance]
+    loop:
+      fresh_context: false
+      max_iterations: {{implementMaxTries}}
+      until_bash: ( node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" ) 2>"$ARTIFACTS_DIR/implement-gate.txt" || { cat "$ARTIFACTS_DIR/implement-gate.txt" >&2; false; }
+      prompt: |
+        Work in this turn until every source implementation requirement is met by the commits on this branch, or you are truly blocked. Commit as you go, in small commits, as checkpoints. Run a test in the foreground and wait for its result; never end a turn while a test or command is still running. End your turn only when implement-status.json says complete, or when a coordinator: item blocks you; say which. A run: item is work for you in this turn, never a reason to end it: while one remains, implement it now. If a command fails, fix it and continue.
+
+        On your first try, read and follow the skills named below and the policy rules in this prompt. On a later try this session continues: do not reread the skills, continue the work from where you stopped (see the previous iteration below and `$ARTIFACTS_DIR/implement-status.previous.json`, your last try's report: the stop check moves each report there when it reads it, and the file is missing when the last try wrote none). If $ARTIFACTS_DIR/implement-gate.txt exists, read it first: it says why the last try was not accepted, and fixing that is the first job of this try. Start with the first remaining run: item and continue from your progress notes. If it is missing, no try has been refused yet; that is normal and never a reason to stop.
+
+        Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
+
+        Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Before affected work, report a genuine conflict with binding requirements or authority as a coordinator: item in implement-status.json. For example, a run note asking to publish when Permissions forbids publication requires a coordinator: item. A run note disagreeing only with an old Implementation Note does not require one. A coordinator decision recorded in the run input or in the task's Implementation Notes answers the question it names: act on it and do not raise that question again, unless acting on it would break a numbered acceptance criterion, the Scope or Excluded text, a permission or any other restriction this step names (secrets, generated files, access outside the repository, external actions, publication, spending, read-only roles); then say which. A recorded decision never grants new authority.
+
+        If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
+
+        The approved task authorizes ordinary local implementation: choose project files, helpers, method and proportionate related refactoring needed for the outcome. Paths and Implementation Plan are advisory, not exhaustive file or method limits. Permissions describes additional authority beyond ordinary local implementation. Explicit user instructions, Scope, Excluded, read-only roles and restrictions on secrets, generated files, outside-repository access, external actions, publication or spending remain binding; context notes cannot grant new authority. Never stop solely because a file or method was unlisted.
+
+        When additional touched paths become known, query current ownership in one batched read before those edits with `node <state folder>/bin/task.mjs path-ownership <ID> <paths...> --json`, where the state folder is .hornbook, or .harness in a project that still has that. Only files you edit or create count: reading a file, or running a test or spec another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
+
+        Apply the pinned interpretations in task-context.json to their named criteria; they do not change scope, permissions or destinations.
+
+        On a later try, read `$ARTIFACTS_DIR/task-notes.md` when it exists: after every refused try the stop check writes there the task's Implementation Notes and Open Questions as the ledger holds them now, with the answers and decisions recorded since this run started. It is a newer copy of the pinned notes and, like them, cannot change criteria, scope or permissions. When it says the notes could not be read, use the pinned ones.
+
+        Read the approved task and its acceptance criteria. Implement the source requirements and run the closest checks. Report a genuine coordinator block even without a commit.
+
+        A commit on this branch whose subject starts with `hb checkpoint:` holds edits an earlier run left uncommitted when it stopped; the host committed them so they were not lost. They are unfinished and unreviewed: read that commit, finish or correct its work, and commit your changes. The commits gate does not count that commit as work of this run.
+
+        If .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once before your closest checks.
+
+        Maintain $ARTIFACTS_DIR/progress.md across tries with completed work, next action and blockers. External, historical and operator-only verification belongs to delivery; report it as pending verification, not unfinished source. Do not assume an unknown source requirement is complete.
+
+        If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision.
+
+        Previous iteration: $LOOP_PREV_OUTPUT
+
+        Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`. If an earlier try's checks failed, `$ARTIFACTS_DIR/checks.json` lists each check's result. An entry failed when its exitCode is other than 0, null included. Its log is the entry's `log` path (`$ARTIFACTS_DIR/check-<name>.log`; a post-fix result's log is under `$ARTIFACTS_DIR/post-fix/<round>/`), and that output is not passed to you, so read each failing log in full. An entry is evidence about the current code only when its key is not null and its head is the current HEAD. Otherwise it describes uncommitted content or an earlier commit, so rerun that failing test file or focused check on its own.
+
+        `$ARTIFACTS_DIR/implement-diagnostic.json` records what the stop check did: `checks` is `passed`, `failed`, `not-run` or `not-applicable`. When it is `not-run`, no configured check ran, because the report was incomplete or malformed, the commits gate refused the branch, or the worktree was not clean. Finish and commit the work, leave the worktree clean, then report complete; the stop check runs the configured checks for a complete report on a clean committed candidate (the whole suite, or, with an `afterFix` tier, that tier in its place, marked `wholeSuiteOwed`: the whole suite is then owed to the lane check), and verify reuses a passing result from this run. When it is `not-applicable`, the release declares `checks: none`: no check ran, `$ARTIFACTS_DIR/checks-not-applicable.json` names the declaring manifest line, and that is not a missing result.
+
+        When present, read `$ARTIFACTS_DIR/baseline/results.json` for unavailable baseline evidence, and `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs. Follow each item’s guidance: baseline failures, shared state for suite-only failures, changed behavior for regressions, missing or ambiguous evidence for unknown results. A classification never makes a failing gate pass.
+
+        Use {{skill:ponytail}} and {{skill:hb-engineering}}. When you write or change tests, follow {{skill:hb-testing}}, and run only the checks closest to your change, one at a time: the test files covering the files you changed, and any focused check for only those files, such as a lint or type check. Do not run the full project checks (npm test, a lint or build of the whole project, or node --test with no file argument) unless the project's own instructions explicitly require it; the checks gate runs the configured checks after a complete report and records the result. Implement the task with tests. Do not edit generated harness paths or the backlog/ folder.
+
+        Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead.
+
+        The policy rules that bind this step follow; they are part of this prompt on every try, so no file read is needed.
+
+        {{policy-core}}
+
+        {{skill-rules:ponytail}}
+
+        {{skill-rules:hb-engineering}}
+
+        {{skill-rules:hb-testing}}
+
+        Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
+
+        Keep working; only when you are about to end your turn, write a fresh $ARTIFACTS_DIR/implement-status.json containing {"complete": boolean, "remaining": ["..."]}. Set complete true only when the committed branch meets the source implementation requirements; otherwise describe the remaining work in the array. Prefix every remaining item with "run:", "coordinator:", or "verify:". "verify:" marks external, historical or operator-only delivery evidence (several full-suite passes, another platform, live provider runs, a release), and when every remaining item has it, set complete true. "run:" is work this run can perform. "coordinator:" is a decision or resource needed before the source can be completed (actual blocking reservations or unavailable or unknown ownership; a criterion that contradicts behaviour this task is not meant to change. An existing test that asserts the old behaviour of something the criteria change is not a contradiction: update that test to the criteria exactly, keep its other assertions, and name it in the commit message. Code and tests that this task's own earlier commits wrote are your work: change them to meet the criteria and the recorded coordinator decisions; an approval, a child task or another resource you do not have). A doubt that the task text, its notes or a recorded coordinator decision already settles is not such an item: write it in progress.md and carry on. When such an item exists, first finish every part of the work that does not depend on it; then write the status with every open coordinator: item, each with the decision you recommend, and end the turn instead of spending more tries. Write it even if commits or checks fail.
+
+        Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
+
+  - id: implement-result
+    depends_on: [implement]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final {{implementMaxTries}}
+
+  # verify runs the project's afterFix tier when its check tiers name one, and the whole suite otherwise; the final gate and landing keep the whole suite (DH-969).
+  - id: verify # hb:gate
+    depends_on: [implement, implement-result]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
+
+  # Review, fix and re-review until the reviewer approves; hb build unrolls the rounds and the limit fails the run.
+  # The first review starts fresh and each re-review continues the previous one; each fix continues the implementer.
+  - id: review-cycle
+    depends_on: [verify]
+    hb_rounds:
+      max: 3
+      until_bash: node .archon/workflows/hornbook/.shared/gate.mjs approved "$ARTIFACTS_DIR"
+      guard_bash: node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
+      continue_after: fix-check
+      nodes:
+        - id: review-head
+          bash: |
+            set -euo pipefail
+            node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
+            node .archon/workflows/hornbook/.shared/gate.mjs head "$ARTIFACTS_DIR" {{round}}
+            node .archon/workflows/hornbook/.shared/test-changes.mjs "$ARTIFACTS_DIR" || true
+
+        - id: review
+          depends_on: [review-head]
+          hb_resume: previous
+          mutates_checkout: false
+          systemPrompt: {{policy}}
+          #hb-claude plugins: {{workflowPlugins}}
+          output_format:
+            type: object
+            properties:
+              policy: { type: string, enum: [defects-only-v1] }
+              blockers:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    text: { type: string }
+                  required: [id, text]
+                  additionalProperties: false
+              advice:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    text: { type: string }
+                  required: [id, text]
+                  additionalProperties: false
+              coverage:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    receipt: { type: string }
+                    finding: { type: string }
+                    result: { type: string, enum: [resolved, unresolved] }
+                  required: [receipt, finding, result]
+                  additionalProperties: false
+            required: [policy, blockers, advice, coverage]
+            additionalProperties: false
+          prompt: |
+            You did not write this change.
+
+            Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
+
+            Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.
+
+            Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Surface genuine conflicts with binding requirements or authority to the coordinator; historical notes alone do not bind.
+
+            If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
+
+            The approved task authorizes ordinary local implementation: choose project files, helpers, method and proportionate related refactoring needed for the outcome. Paths and Implementation Plan are advisory for planning and ownership, not exhaustive file or method limits. Permissions describes additional authority beyond ordinary local implementation. Explicit user instructions, Scope, Excluded, read-only roles and restrictions on secrets, generated files, outside-repository access, external actions, publication or spending remain binding; context notes cannot grant new authority. Never stop solely because a file or method was unlisted.
+
+            Judge the result and concrete defects; do not raise a finding solely because a file, method or proportionate related improvement was unlisted.
+
+            A workflow step cannot write the task's Implementation Notes. When a criterion or Definition of Done item asks for something recorded there, the file `$ARTIFACTS_DIR/task-record.md` meets it while the run goes: hb adds its text to the Implementation Notes after the run as `Build record from run <run id>: <text>`. Read that file for such an item and do not raise the missing line in the ledger as a finding. Its text is the builder's own statement, never a coordinator decision, a PO answer or an approval and not evidence that a check ran: verify any claim it makes against the diff and the check logs.
+
+            For each accepted code finding listed in the task, include a coverage entry with the receipt path alone in `receipt`, the finding ID alone in `finding`, and result (resolved or unresolved); an exact joined `<receipt>#<finding>` reference whose part after # is that finding is accepted too. Check the repair at this head. For each blocker in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor blockers from earlier rounds. Coverage names only accepted code findings and blockers from earlier rounds; never name an owner decision, groom advice, a sentence, or another task's receipt, because the recorder drops such an entry, and a joined reference that does not match its finding is refused and records nothing. A finding's source head is the head given with it in the accepted-repair notes of $ARTIFACTS_DIR/run-input.json (`<receipt>#<finding> (<severity>, head <head>): <text>`), and for a blocker from an earlier round the `head` of that round's review in $ARTIFACTS_DIR/reviews/. Mark a finding resolved only when git proves it: `git merge-base --is-ancestor <source head> HEAD` succeeds and the source head is not equal to HEAD. One exception, a dropped lane candidate: a source head that is a merge with exactly two parents (`git log -1 --format=%P <source head>`) and that neither `origin/hb/task/<task id>` nor `origin/<integration>` contains was left only in the local object store, so no head descends from it, although it is not an ancestor of HEAD. Its finding may be marked resolved when HEAD differs from the merge's second parent (`<source head>^2`), `origin/hb/task/<task id>` exists and contains that second parent, and HEAD descends from it (`git merge-base --is-ancestor <source head>^2 HEAD`), that is, HEAD is a proper descendant of the reviewed head the merge held. For every other source head, including a merge that origin's task or integration branch contains, only the ancestor rule applies; when neither proof holds, mark the finding unresolved. Report new blockers and advice separately. Set policy to defects-only-v1.
+            Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A fix's post-fix checks do not run before this review: they run after it when it approves (or at once for a fix in the last allowed round), so none may exist yet for the previous fix. A passing post-fix result is full checks for its committed fix, and the final gate reuses it when that clean commit, the check contract, release and runtime still match. When the project's check tiers name an `afterFix` tier, the first verify and the post-fix check run that tier in place of the whole suite (the quick tier and the test files changed since the run's last whole-suite pass or, when none is proven, since the claim baseline, so the work of every earlier round counts), the final gate accepts a passing result of it for the final commit, and the whole suite is then owed to the lane check, which runs it on the integrated head before anything lands (checks.json marks such entries `wholeSuiteOwed`): a change is then covered by those tests and its closest checks, so judge how far an untested change reaches by that.
+
+            If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings (and any reasons in $ARTIFACTS_DIR/declined/ for findings the fix declined) and review only the new commits for blocker defects they introduce. Do not raise new findings on code the earlier round already reviewed. Return unresolved earlier blockers in blockers; when they are resolved or validly declined and no new blockers exist, return an empty blockers array.
+
+            If `$ARTIFACTS_DIR/findings-ledger.json` exists, this run has earlier review rounds: read it. It lists every finding of those rounds with its state now (`open`, `resolved` or `declined`) and the rounds that raised it. Return a finding that is still open under the id the ledger gives it, and give a new finding an id the ledger does not hold. A finding the ledger shows resolved or declined stays closed: raise it again only when a commit made after the round that closed it broke it again, and name that commit in the finding's text. A change of mind about code an earlier round accepted is advice at most.
+
+            A first review lists every blocker in one pass: go through each acceptance criterion and each changed file before you answer, and hold nothing back for a later round. Every blocker found later costs a whole fix and review round.
+
+            This is review round {{round}} of {{rounds}}.
+
+            Round-3 rule, which applies only from round 3: when the round number above is 3 or more, and never in rounds 1 and 2, a new blocker (one that `$ARTIFACTS_DIR/findings-ledger.json` does not hold) is limited to two kinds, whether this session continues the earlier review or reviews the whole change. (a) A defect that this run's fix commits introduced and no earlier round has reviewed: the commits after the `head` recorded in the latest file of $ARTIFACTS_DIR/reviews/, the base the re-review sentence above uses, including a defect on a line those commits did not edit but affect, such as a caller, a test or a document that one of them broke. (b) Irreversible data loss or security loss that an input can reach, in any code of the change, even code an earlier round reviewed; for (b) only, this overrides the sentence "Do not raise new findings on code the earlier round already reviewed". Every other new finding, however real, goes in advice, the nonblocking list that has no severity and is the complete record, and never in blockers: it stays visible and nothing is dropped. You may also write the most important of those as suggestions of kind `task` in the suggestions file the suggestion channel line names, within its limit of three. Blockers still open from earlier rounds are returned as blockers, judged exactly as before.
+
+            On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use {{skill:hb-engineering}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
+            {{skill-rules:hb-engineering}}
+
+            Put leanness findings in advice only, never in blockers. Leanness means code that need not exist, a helper the project already has, or a smaller way to the same result. It never adds or removes a blocker: a leanness point that is also a defect under the blocker rule above (wrong or unrequested behaviour, a change the task excludes, a broken acceptance criterion, a weakened test, a risk to data or safety) stays a blocker for that defect. The rules below are the standard the change was written to; their reply-format and session lines do not apply, because your reply is the structured output.
+
+            {{skill-rules:ponytail}}
+
+            When the change adds or changes tests, check them against {{skill:hb-testing}} by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows belongs in advice, or blockers when a test cannot fail or was weakened. Running time is at most advice, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it belongs in advice only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most advice.
+
+            {{skill-rules:hb-testing}}
+
+            Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened.
+
+            `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
+
+        - id: save-review
+          depends_on: [review]
+          bash: |
+            set -euo pipefail
+            out=$review.output
+            printf '%s' "$out" | node .archon/workflows/hornbook/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}} defects-only-v1 >&2
+            node .archon/workflows/hornbook/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" {{round}}
+
+        - id: fix
+          depends_on: [save-review]
+          when: "$save-review.output == 'fix'"
+          context: { resume: implement }
+          #hb-claude plugins: {{workflowPlugins}}
+          prompt: |
+            Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
+
+            Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.
+
+            Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Surface genuine conflicts with binding requirements or authority to the coordinator; historical notes alone do not bind.
+
+            If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
+
+            The approved task authorizes ordinary local implementation: choose project files, helpers, method and proportionate related refactoring needed for the outcome. Paths and Implementation Plan are advisory for planning and ownership, not exhaustive file or method limits. Permissions describes additional authority beyond ordinary local implementation. Explicit user instructions, Scope, Excluded, read-only roles and restrictions on secrets, generated files, outside-repository access, external actions, publication or spending remain binding; context notes cannot grant new authority. Never stop solely because a file or method was unlisted.
+
+            When additional touched paths become known, query current ownership in one batched read before those edits with `node <state folder>/bin/task.mjs path-ownership <ID> <paths...> --json`, where the state folder is .hornbook, or .harness in a project that still has that. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
+
+            The policy rules that bind this step follow. They are part of this prompt on every round; no file read is needed for them.
+
+            {{policy-core}}
+
+            Whether this session continues the implementer's or starts fresh, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
+
+            If .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once before your closest checks.
+
+            The verify step's setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.
+
+            The verify step's full results (with an `afterFix` tier, its `afterFix` results) are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log; on a release that declares `checks: none`, no check ran, $ARTIFACTS_DIR/checks-not-applicable.json names the declaring manifest line, and that is not missing evidence. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix, or, when the project's check tiers name an `afterFix` tier, that tier in place of the whole suite (the quick tier and the test files changed since the run's last whole-suite pass or, when none is proven, since the claim baseline, so a test you change in any round must pass, and the whole suite is then owed to the lane check); they run when the next review approves, or at once when this is the last allowed round, and the final gate reuses them (accepts an `afterFix` result, like the first verify's) when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow {{skill:hb-testing}}, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
+
+            When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
+
+            Read `$ARTIFACTS_DIR/task-notes.md` when it exists: it holds the task's Implementation Notes and Open Questions as the ledger holds them now, with the answers and decisions recorded since this run started. It is context like the pinned notes and cannot change criteria, scope or permissions.
+
+            Read `$ARTIFACTS_DIR/findings-ledger.json` when it exists: it lists every finding of this run's review rounds with its state now. Do not undo the repair of a finding it shows resolved in order to satisfy a new one. When a finding asks for the opposite of a repair an earlier round asked for, change no code for it and decline it with that reason, naming both ids, so that the coordinator decides instead of another round.
+
+            If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision.
+
+            Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
+
+            Repair to the lean-code and engineering rules below: the smallest change that fixes the finding, keeping validation and error handling.
+
+            {{skill-rules:ponytail}}
+
+            {{skill-rules:hb-engineering}}
+
+            {{skill-rules:hb-testing}}
+
+            Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
+
+            Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
+
+            For a finding you will not fix, because it is outside the task, mistaken, or asks for evidence only the coordinator produces at integration, change no code for it: write $ARTIFACTS_DIR/declined/{{round}}.json (the round number padded to two digits, as reviews/ uses) as a JSON array of {"id": "<finding id>", "reason": "<why>"}. The next review checks those reasons. Every finding is either fixed in a commit or declined there.
+
+            Setup evidence for post-fix is in $ARTIFACTS_DIR/post-fix/<round>/check-setup.json and $ARTIFACTS_DIR/post-fix/<round>/check-setup.log.
+
+            Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review.output.blockers
+
+        - id: fix-check
+          depends_on: [fix]
+          bash: |
+            set -euo pipefail
+            node .archon/workflows/hornbook/.shared/gate.mjs fixed "$ARTIFACTS_DIR" {{round}}
+            node .archon/workflows/hornbook/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" {{round}} {{rounds}}
+
+  - id: final-gate # hb:gate
+    depends_on: [review-cycle]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final {{implementMaxTries}}
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs approved "$ARTIFACTS_DIR"
+      test -z "$(git status --porcelain --untracked-files=no)"
+      git status --porcelain | grep "^??" >&2 || true

@@ -23,6 +23,13 @@ A report is a status panel, not a conversation: the person reads it to see state
 - No hedging and no adjectives in place of a fact: either you checked, or you say you did not.
 - Do not repeat what the last report said: report the change, and let the panel carry the current state.
 
+## Leading the person through a process (a duty of the coordinator)
+
+- Before a process starts (a setup, a batch, a release), show the person its steps once.
+- Every report that covers more than one step shows where the work stands in its flow (stages done, running, waiting): with the host's visualization tool where the host has one (a diagram), otherwise as a table, never as a paragraph. `hb report --flow` (with `--json` for exact values) gives each stage, its count and the tasks that moved since `--since`; `hb report` gives what waits on the person, what finished and what runs.
+- Keep the host's task list current where the host has one.
+- Items go in tables; what waits on the person comes first, with its context; a one-line fact stays one line.
+
 ## Building it
 
 Run `hb report` for the panel, with `--since <ISO time>` to widen or narrow the window and `--now <ISO time>` to report a past moment. Run `hb report --json` when you need exact values or will carry the data into another tool; it holds the same items in the same order, without Markdown. Write the report from that output: keep the block order and the block shape (one or two items as lines, three or more as a table), include the blocks that have items, and never restate an `unavailable` item as a fact.

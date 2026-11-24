@@ -1,0 +1,86 @@
+name: hornbook-recheck
+description: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
+provider: {{provider}}
+model: {{model}}
+effort: {{effort}}
+nodes:
+  - id: provenance # hb:gate
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
+
+  - id: load
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs load-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
+
+  # One fresh reviewer, no earlier conversation and no Jev path. It proposes; the coordinator decides.
+  - id: review
+    depends_on: [load]
+    context: fresh
+    mutates_checkout: false
+    systemPrompt: {{policy}}
+    output_format:
+      type: object
+      properties:
+        selected:
+          type: array
+          items:
+            type: object
+            properties:
+              receipt: { type: string }
+              finding: { type: string }
+              unresolved: { type: boolean }
+              note: { type: string }
+            required: [receipt, finding, unresolved, note]
+            additionalProperties: false
+        newFindings:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              severity: { type: string, enum: [blocker, should] }
+              text: { type: string }
+            required: [id, severity, text]
+            additionalProperties: false
+        wholeChangeRead: { type: boolean }
+      required: [selected, newFindings, wholeChangeRead]
+      additionalProperties: false
+    prompt: |
+      You have no earlier context and you decide nothing: you recheck, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It names the recheck target, the selected findings and why the target needs a recheck. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/, the task is in $ARTIFACTS_DIR/evidence/task.json, and the task file itself is copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
+
+      Read the whole target, not only the findings:
+      - For "subject": "task", read the task file at the captured version: its outcome, scope, exclusions, acceptance criteria, definition of done and plan, and the source receipts' findings. Judge whether the task is clear, complete and consistent enough to build.
+      - For "subject": "code", read the task and the complete change with git diff <batchBaseline> <head>, using the captured values in selection.json. Read affected code and tests at <head> with git show <head>:<path>. List merges with git rev-list --merges <batchBaseline>..<head> and inspect each with git show --remerge-diff <merge>, including conflict resolutions. Judge against the task, not the current checkout. If the baseline or any required evidence is unavailable, return a blocker explaining what could not be read.
+
+      For "subject": "code", selection.json also holds "merges" (the merges of that range, as git rev-list --merges lists them) and "covered": null, or { receipt, hash, head, base, merges }, the latest recheck whose reviewer proved it read the whole change at covered.head. It decides what is a blocker, not what you read:
+      - When "covered" is null, review the whole change for blockers, as above.
+      - When "covered" is set, that code was already read in full, so a new blocker is only a defect caused by the change from covered.head to <head> (git diff <covered.head> <head>), or by a merge in "merges" that is not in covered.merges, including a conflict resolution and including one that shows on an unchanged line, or irreversible data loss or security loss reachable from an input. Any other new defect in covered code is a should finding: report it, never drop it and never call it a blocker.
+      - Either way, a defect a merge merely inherited from an integration parent, not caused by the task or by the merge, is outside the review: do not report it.
+      - You still read the whole change and every merge, and return every selected finding exactly once.
+
+      "wholeChangeRead": answer true only for "subject": "code", only when you read the whole change from <batchBaseline> to <head>, inspected every merge in "merges" and found nothing unreadable; otherwise, and for "subject": "task", answer false.
+
+      For each entry in "findings" (the selected findings), decide unresolved: true when it is still a real problem for this target, false when it is fixed or does not apply. Give a short note with each answer: what still fails when true, or why it is fixed or does not apply when false. Keep its receipt and finding id unchanged.
+      For "newFindings", add a blocker or should finding the target itself has, with a new id and the text that a reader needs. Do not repeat an unresolved selected finding's id, and do not report nits. Return every selected finding exactly once and every new finding with id, severity and text. Do not edit anything.
+  - id: save-proposal
+    depends_on: [review]
+    bash: |
+      set -euo pipefail
+      p=$review.output
+      printf '%s' "$p" | node .archon/workflows/hornbook/.shared/gate.mjs save-recheck "$ARTIFACTS_DIR"
+
+  # No confirmation node: Archon cannot record who confirmed. hb run --check shows the proposal and its sha256;
+  # hb run --check <run> --digest <sha256> records the coordinator's recheck.
+  - id: final-gate # hb:gate
+    depends_on: [save-proposal]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR"
+      test -z "$(git status --porcelain)"

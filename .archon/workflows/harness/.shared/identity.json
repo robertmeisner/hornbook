@@ -1,8 +1,0 @@
-{
-  "release": "hornbook-0.12.57",
-  "lockFingerprint": "f8497214a02d7f5fd8c0b4e42cd304cb87454bd89b11d3be06ef18267c154b6a",
-  "provider": "claude",
-  "model": "opus",
-  "effort": "high",
-  "modelSource": "workflow-models.yaml"
-}

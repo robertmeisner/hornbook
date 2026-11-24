@@ -1,4 +1,4 @@
-// harness-adjudicate: selection, the in-run proposal gate, the coordinator's digest confirmation, and deferred findings.
+// hornbook-adjudicate: selection, the in-run proposal gate, the coordinator's digest confirmation, and deferred findings.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -7,6 +7,9 @@ import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { commitOnTaskBranch, fixtures, gate, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -64,7 +67,7 @@ function toReview(p, findings) {
   return head;
 }
 
-describe('harness-adjudicate selection', () => {
+describe('hornbook-adjudicate selection', () => {
   test('subjects default by stage, carry receipt hashes and heads, and an invalid subject is refused', () => {
     const { project: p } = fixtures.tasks(1);
     const g = grill(p, [{ id: 'F1', severity: 'should', text: 'tighten' }, { id: 'F2', severity: 'blocker', text: 'wrong' }, { id: 'F3', severity: 'nit', text: 'typo' }]);
@@ -72,7 +75,8 @@ describe('harness-adjudicate selection', () => {
     assert.equal(sel.stage, 'REFINING');
     assert.equal(sel.subject, 'task');
     assert.equal(sel.taskVersion, status(p).version);
-    assert.deepEqual(sel.findings.map((f) => f.finding), ['F1', 'F2'], 'only material findings');
+    assert.deepEqual(sel.findings.map((f) => f.finding), ['F2'], 'only blockers of a task');
+    assert.deepEqual(sel.advice.map((f) => f.id), ['F1'], 'a should finding of a task is advice');
     assert.ok(sel.findings.every((f) => f.receipt === g && f.hash === sha(blob(p, `${sel.ledger}:${g}`))), 'the hash is of the raw receipt blob');
     assert.deepEqual(task(p, ['findings', 'DH-1', '--subject', 'code', '--json']).findings, []);
     assert.match(task(p, ['findings', 'DH-1', '--subject', 'x'], { fail: true }), /must be task or code/);
@@ -91,10 +95,20 @@ describe('harness-adjudicate selection', () => {
   });
 });
 
-describe('harness-adjudicate proposal gate', () => {
+describe('legacy code should findings (DH-726)', () => {
+  test('a should finding of a code review still blocks the review gate until it is adjudicated', () => {
+    const { project: p } = fixtures.tasks(1);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'task blocker, adjudicated by toReview' }]);
+    toReview(p, [{ id: 'R1', severity: 'should', text: 'legacy advice on code' }]);
+    assert.deepEqual(task(p, ['findings', 'DH-1', '--subject', 'code', '--json']).findings.map((f) => [f.finding, f.severity]), [['R1', 'should']]);
+    assert.match(gate(p, 'DH-1', 'VERIFY').reasons.join('\n'), /unadjudicated material findings: .*R1/);
+  });
+});
+
+describe('hornbook-adjudicate proposal gate', () => {
   test('missing, duplicate, extra, malformed and unresolvable entries fail closed without a proposal', () => {
     const { project: p } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
     const good = propose(p, 'task', 'run-1');
     assert.equal(good.res.status, 0, good.res.stderr);
     assert.match(good.res.stdout, new RegExp(`proposal sha256 ${good.digest}`));
@@ -162,14 +176,29 @@ function fakeArchon(p, root, run, prop, subject) {
   const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(archon), { recursive: true });
   fs.copyFileSync(process.execPath, archon);
-  fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
-  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-  fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-adjudicate': ['provenance', 'final-gate'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+  const relDir = path.join(p, '.harness/releases/test');
+  fs.mkdirSync(relDir, { recursive: true });
+  const gates = { 'hornbook-adjudicate': ['provenance', 'final-gate'] };
+  writeWorkflows(relDir, gates);
+  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+  const lockFingerprint = writeLock(relDir, tools);
+  const content = releaseContent(relDir);
+  const builder = builderIdentity();
+  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), preexisting: {}, reused: {} }));
+  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates, tools }));
+  // The project holds the workflow files its ledger names, committed: a run is refused when its tree lacks one (DH-829).
+  installWorkflows(p, relDir);
+  git(p, 'add', '-f', '.harness/active.json', '.harness/ledger.json', ...Object.keys(ledgerFiles(relDir)));
+  git(p, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release fixture');
+  const baseline = git(p, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(prop.art, 'provenance.json'), JSON.stringify({ run, release: 'test', lockFingerprint, builder, baseline }));
+  importHost(ROOT, builder, { HB_HOME: home });
   const wt = path.join(root, 'wt');
   fs.mkdirSync(wt);
+  installWorkflows(wt, relDir);
   const fixture = path.join(root, 'detail.json');
-  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-adjudicate', status: 'completed', user_message: `DH-1 ${subject}`, working_path: wt,
+  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'hornbook-adjudicate', status: 'completed', user_message: `DH-1 ${subject}`, working_path: wt, checkout_baseline: { commit: baseline },
     transcript_path: `${prop.root}/logs/${run}.jsonl`, runs: [], nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'completed' }], ...over }));
   // Only the copied binary acts as Archon; every other node process is unaffected.
   const shim = path.join(root, 'archon-shim.cjs');
@@ -183,10 +212,10 @@ function fakeArchon(p, root, run, prop, subject) {
 }
 const err = (r) => r.stderr.toString();
 
-describe('hb run with harness-adjudicate', () => {
+describe('hb run with hornbook-adjudicate', () => {
   test('inspection prints the exact bytes and records nothing; only a matching digest from the coordinator confirms', () => {
     const { project: p, root } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const run = '11111111-2222-3333-4444-555555555555';
     const prop = propose(p, 'task', run);
     const { hb, detail } = fakeArchon(p, root, run, prop, 'task');
@@ -196,12 +225,24 @@ describe('hb run with harness-adjudicate', () => {
     assert.ok(inspect.stdout.equals(prop.bytes), 'stdout is exactly the proposal bytes');
     assert.match(err(inspect), new RegExp(`sha256 ${prop.digest}\\nnothing recorded`));
     assert.equal(tip(p), before, 'inspection records nothing');
-    // The end of hb run --task only inspects, too.
-    const started = hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
+    const jsonInspect = hb('--check', run, '--as', 'claude:coord', '--json');
+    const object = JSON.parse(jsonInspect.stdout);
+    assert.equal(object.proposal.text, prop.bytes.toString());
+    assert.equal(object.proposal.digest, prop.digest);
+    assert.match(object.actionable.next_action, new RegExp(`--digest ${prop.digest}`));
+    assert.equal(tip(p), before);
+    // Launch confirms the run; a later check inspects it.
+    const started = hb('hornbook-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
     assert.equal(started.status, 0, err(started));
-    assert.ok(started.stdout.equals(prop.bytes));
+    assert.equal(JSON.parse(started.stdout.toString()).run, run);
+    const later = hb('--check', run, '--as', 'claude:coord');
+    assert.ok(later.stdout.equals(prop.bytes));
     assert.equal(tip(p), before, 'the end of a run records nothing');
     assert.match(err(hb('--check', run, '--as', 'claude:coord', '--digest', 'xyz')), /64-character/);
+    const badJson = hb('--check', run, '--as', 'claude:coord', '--digest', 'xyz', '--json');
+    assert.equal(badJson.status, 1);
+    assert.deepEqual(JSON.parse(badJson.stdout).actionable.references, []);
+
     assert.match(err(hb('--check', run, '--as', 'claude:coord', '--digest', sha('x'))), /no longer has sha256/);
     // Both the proposal and a digest stored next to it are replaced after inspection.
     const forged = Buffer.from(prop.bytes.toString().replace('the finding is right', 'forged'));
@@ -209,7 +250,7 @@ describe('hb run with harness-adjudicate', () => {
     fs.writeFileSync(path.join(prop.art, 'proposal.sha256'), sha(forged));
     assert.match(err(hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest)), /no longer has sha256/);
     fs.writeFileSync(prop.file, prop.bytes);
-    for (const [over, why] of [[{ status: 'failed' }, /failed/], [{ status: 'paused' }, /paused/], [{ nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'failed' }] }, /gate final-gate is failed/], [{ workflow_name: 'harness-groom' }, /confirms only harness-adjudicate/], [{ user_message: 'DH-1' }, /no "<task> <subject>" message/]]) {
+    for (const [over, why] of [[{ status: 'failed' }, /failed/], [{ status: 'paused' }, /paused/], [{ nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'failed' }] }, /gate final-gate is failed/], [{ workflow_name: 'hornbook-groom' }, /confirms only hornbook-adjudicate/], [{ user_message: 'DH-1' }, /no "<task> <subject>" message/]]) {
       detail(over);
       const r = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest);
       assert.equal(r.status, 1);
@@ -219,18 +260,20 @@ describe('hb run with harness-adjudicate', () => {
     assert.match(err(hb('--check', run, '--as', 'codex:w1', '--digest', prop.digest)), /codex:w1 is not the coordinator/);
     assert.equal(tip(p), before, 'no refusal wrote anything');
     const ok = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest);
+    const confirmed = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest, '--json');
+    assert.equal(JSON.parse(confirmed.stdout).actionable.next_action, null);
     assert.equal(ok.status, 0, err(ok));
     assert.match(JSON.parse(ok.stdout).recorded.receipt, /-adjudication-/);
     assert.equal(history(p).filter((r) => r.type === 'adjudication' && r.actor.id === 'claude:coord').length, 1);
     // Starting a run: invalid subjects, other workflows and an empty selection never reach Archon.
-    assert.match(err(hb('harness-adjudicate', '--task', 'DH-1', '--subject', 'x', '--as', 'claude:coord')), /must be task or code/);
-    assert.match(err(hb('harness-groom', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord')), /only for harness-adjudicate/);
+    assert.match(err(hb('hornbook-adjudicate', '--task', 'DH-1', '--subject', 'x', '--as', 'claude:coord')), /must be task or code/);
+    assert.match(err(hb('hornbook-groom', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord')), /only for hornbook-adjudicate/);
     assert.match(err(hb('--digest', prop.digest, '--as', 'claude:coord')), /--digest goes with --check/);
     assert.match(err(hb('--check', run, '--subject', 'code', '--as', 'claude:coord')), /--subject goes with a new run/);
-    const none = hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
+    const none = hb('hornbook-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
     assert.equal(none.status, 0, err(none));
     assert.match(none.stdout.toString(), /no open material task findings; nothing to adjudicate/);
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
-    assert.match(err(hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord')), /paused/);
+    assert.match(err(hb('hornbook-adjudicate', '--task', 'DH-1', '--as', 'claude:coord')), /paused/);
   });
 });

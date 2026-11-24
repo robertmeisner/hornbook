@@ -1,5 +1,5 @@
 // DH-133: a review covers the task's own change, origin/<integration>...HEAD, and reads each merge the task branch
-// made since the batch baseline with git show --remerge-diff. The prompt text is checked on harness-task.yaml; the
+// made since the batch baseline with git show --remerge-diff. The prompt text is checked on hornbook-task.yaml; the
 // ranges and the merge walk are checked on a repository with integration merges. Offline: the remote-tracking ref is
 // made with update-ref, never a remote.
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const YAML = path.join(root, 'components/workflows/harness-task/harness-task.yaml');
+const YAML = path.join(root, 'components/workflows/hornbook-task/hornbook-task.yaml');
 const INTEGRATION = 'hb/task/DH-2';
 const CONFIG = ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@t'];
 
@@ -21,7 +21,7 @@ const CONFIG = ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.em
 function block(src, id) {
   const lines = src.split('\n');
   const start = lines.findIndex((l) => l === `        - id: ${id}` || l.startsWith(`        - id: ${id} `));
-  assert.ok(start >= 0, `node ${id} is in harness-task.yaml`);
+  assert.ok(start >= 0, `node ${id} is in hornbook-task.yaml`);
   let end = start + 1;
   while (end < lines.length && !/^ {2,8}- id: /.test(lines[end])) end++;
   return lines.slice(start, end).join('\n');
@@ -64,17 +64,17 @@ test('the first review walks the merges since the batch baseline with --remerge-
 
 test('a review with no range, or one that cannot read its range or walk, is never an approval', () => {
   assert.match(first, /If the message names no review range, review the diff against the merge base with \$BASE_BRANCH and read no merges\./);
-  assert.match(first, /If a range or the merge walk cannot be read \(the message names no batch baseline, or git rejects a command\), the verdict cannot be approve: give verdict changes with a blocker finding that says what could not be read, because the change was not seen\./);
+  assert.match(first, /If a range or the merge walk cannot be read \(the message names no batch baseline, or git rejects a command\), return a blocker that says what could not be read, because the change was not seen\./);
 });
 
 test('the fix reads the range and limits repairs to missing task behaviour or merge defects', () => {
   const text = paragraph(fix, 'read `git log`');
   assert.match(text, /read `git log` and `git diff origin\/<integration>\.\.\.HEAD` before you edit \(`git diff origin\/\$BASE_BRANCH` when the message names no review range\)/);
-  assert.match(text, /Implement required behaviour that review reports missing within the task scope and paths, even when it is outside the review diff/);
+  assert.match(text, /Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff/);
   assert.match(text, /Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke/);
   assert.match(text, /leave the integrated code around it as it is/);
   assert.doesNotMatch(text, /git diff origin\/\$BASE_BRANCH before you edit/);
-  assert.equal(fix.split('\n').map((l) => l.trim()).filter(Boolean).at(-1), 'Fix these review findings and nothing else, run the checks closest to the change, then commit: $review.output.findings');
+  assert.equal(fix.split('\n').map((l) => l.trim()).filter(Boolean).at(-1), 'Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review.output.blockers');
 });
 
 // --- ranges and merge walk on git ---

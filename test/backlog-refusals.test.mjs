@@ -42,7 +42,7 @@ function build() {
   refine(project, 'DH-8', 'claude:coord');
   grillBy(project, 'DH-8'); approve(project, 'DH-8');
   refine(project, 'DH-7', 'claude:coord');
-  grillBy(project, 'DH-7', [{ id: 'F1', severity: 'should', text: 'tighten' }]);
+  grillBy(project, 'DH-7', [{ id: 'F1', severity: 'blocker', text: 'tighten' }]);
   refine(project, 'DH-7', 'claude:coord', { description: 'Changed after the Grill.' });
   refine(project, 'DH-9', 'claude:coord', { path: 'src/shared' });
   grillBy(project, 'DH-9'); approve(project, 'DH-9');
@@ -63,6 +63,19 @@ describe('backlog refusals', () => {
     const tip = ledgerTip(remote);
     for (const extra of [[], ['--decline']]) {
       assert.equal(refused(project, ['ready', 'DH-1', ...CH, ...extra], { as: 'claude:someone' }), 'task: claude:someone may not decide DH-1; only the PO (human:robert) or a delegate it recorded may\n');
+    }
+    assert.equal(ledgerTip(remote), tip);
+  });
+
+  test('a ready refusal on a task with an empty PO field says how to set it, with or without --decline', () => {
+    const { project, remote } = ro;
+    const tip = ledgerTip(remote);
+    for (const extra of [[], ['--decline']]) {
+      const text = refused(project, ['ready', 'DH-11', ...CH, ...extra], { as: 'claude:someone' });
+      // The person sets it, as themselves; the agent shows the line and writes no person's name. The other empty fields follow (DH-821).
+      assert.ok(text.startsWith("task: claude:someone may not decide DH-11; the PO field is empty: its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save DH-11 --as <the product owner>; an agent never writes a person's name into a role; the task also still needs:\n"), text);
+      assert.match(text, /\n {2}- field po is empty; write e\.g\. po: 'claude:me'\n/);
+      assert.match(text, /\n {2}- field paths is empty; write e\.g\. paths: /);
     }
     assert.equal(ledgerTip(remote), tip);
   });
@@ -97,14 +110,17 @@ describe('backlog refusals', () => {
     const tip = ledgerTip(remote);
     const res = run(project, ['next'], { as: 'human:robert' });
     assert.equal(res.status, 1);
-    const [head, ...lines] = res.stderr.split('\n').filter(Boolean);
+    const [head, ...details] = res.stderr.split('\n').filter(Boolean);
     assert.equal(head, 'no task is available for this actor');
+    // The last line points at the state a session reads first; the reasons above it are the per-task lines.
+    assert.equal(details.pop(), 'task: hb brief shows the current claims, runs and next steps');
+    const lines = details;
     const byId = new Map(lines.map((l) => [l.split(/[ :]/)[0], l]));
     for (const l of lines) assert.match(l, /^DH-\d+[ :]/);
     const expected = {
       'DH-1': 'DH-1 is REFINING, not READY: no grill receipt',
       'DH-2': 'DH-2 is paused',
-      'DH-3': 'DH-3 paths overlap DH-9, claimed by codex:w2',
+      'DH-3': 'DH-3 paths overlap DH-9, claimed by codex:w2: src/shared/a.mjs (DH-3) and src/shared (DH-9)',
       'DH-4': 'DH-4 is a parent task; claim one of its children: DH-1',
       'DH-5': 'DH-5 is a parent task; claim one of its children: DH-6',
       'DH-6': 'DH-6: human:robert does not match implementer codex:w9',
@@ -128,7 +144,7 @@ describe('backlog refusals', () => {
     fs.writeFileSync(md, '# B\n\n## DH-1: Old\n\n- **Outcome:** x.\n');
     task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
     const res = run(project, ['next'], { as: 'human:robert' });
-    assert.equal(res.stderr, 'no task is available for this actor\nno unfinished task\n');
+    assert.equal(res.stderr, 'no task is available for this actor\nno unfinished task\ntask: hb brief shows the current claims, runs and next steps\n');
     const par = run(project, ['next', '--parallel', '1']);
     assert.deepEqual([par.status, par.stdout], [0, 'no task qualifies\n']);
   });
@@ -232,7 +248,7 @@ test('next names why each unfinished task was passed over, for a claim, a depend
   assert.equal(lines.get('DH-1'), 'DH-1 is REFINING, not READY: no grill receipt');
   assert.match(lines.get('DH-2'), /^DH-2 is claimed by codex:w2 since /);
   assert.equal(lines.get('DH-4'), 'DH-4: dependency DH-1 is REFINING');
-  assert.equal(lines.get('DH-5'), 'DH-5 paths overlap DH-2, claimed by codex:w2');
+  assert.equal(lines.get('DH-5'), 'DH-5 paths overlap DH-2, claimed by codex:w2: src/shared/a.mjs (DH-5) and src/shared (DH-2)');
   assert.equal(lines.get('DH-10'), 'DH-10 is IDEA, not READY: no grill receipt');
   assert.equal(lines.size, 5);
 });

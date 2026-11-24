@@ -7,18 +7,45 @@ import { fixtures, gate, git, makeReady, refine, task, tmp, viaProgram, writeJso
 const status = (p, id) => task(p, ['status', id, '--json']);
 
 describe('backlog authority and pauses', () => {
-  test('only the role holder may reject, change scope, resume or delegate; pause ignores what follows', () => {
+  test('a release recorded while the task is paused ends the claim, and the pause stays', () => {
+    const { project } = fixtures.claimed();
+    assert.ok(status(project, 'DH-1').claim);
+    task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
+    task(project, ['release', 'DH-1', '--reason', 'the claimant stopped'], { as: 'claude:coord' });
+    const s = status(project, 'DH-1');
+    assert.equal(s.claim, null);
+    assert.equal(s.condition, 'PAUSED');
+    assert.ok(!s.ignored.some((x) => /release/.test(x.receipt)));
+  });
+
+  test('only the role holder may reject, change scope, resume or delegate; a decision from anyone else is refused', () => {
     const { project } = fixtures.ready();
-    task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x'], { as: 'codex:w1' });
-    task(project, ['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'x'], { as: 'codex:w1' });
+    // DH-1006: an actor without the role is refused at once, writes nothing, and leaves no receipt to be ignored.
+    const tip = git(project, 'rev-parse', 'origin/hb/backlog');
+    const receipts = () => task(project, ['history', '--task', 'DH-1', '--json']).history.length;
+    const before = receipts();
+    const refused = (args) => task(project, args, { as: 'codex:w1', fail: true });
+    assert.match(refused(['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x']), /codex:w1 may not reject DH-1; only the owner \(human:robert\) or a delegate it recorded may/);
+    assert.match(refused(['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'x']), /codex:w1 may not change the scope of DH-1; only the PO \(human:robert\) or a delegate it recorded may/);
+    assert.match(refused(['override', 'DH-1', '--dependency', 'DH-2', '--reason', 'r', '--channel', 'x']), /codex:w1 may not override DH-1; only the coordinator \(claude:coord\) or the PO \(human:robert\) or a delegate either recorded may/);
+    // record is no way round the matching command's check.
+    assert.match(refused(['record', 'DH-1', 'scope-change', '--file', writeJsonFile(tmp(), 'sc.json', { reason: 'wider' })]), /codex:w1 may not change the scope of DH-1/);
+    assert.match(refused(['record', 'DH-1', 'dependency-override', '--file', writeJsonFile(tmp(), 'do.json', { dependency: 'DH-2', reason: 'r' })]), /codex:w1 may not override DH-1/);
+    // A dry run goes through the same check.
+    assert.match(refused(['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x', '--dry-run']), /codex:w1 may not reject DH-1/);
     let s = status(project, 'DH-1');
     assert.equal(s.stage, 'READY');
-    assert.equal(s.ignored.length, 2);
+    assert.equal(s.ignored.length, 0);
+    assert.equal(receipts(), before);
+    assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), tip, 'a refusal writes nothing');
     task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w1', fail: true }), /paused/);
-    task(project, ['resume', 'DH-1', '--channel', 'x'], { as: 'codex:w1' });
-    task(project, ['resume', 'DH-1', '--channel', 'x'], { as: 'claude:coord' });
-    task(project, ['resume', 'DH-1', '--channel', 'x'], { as: 'human:mallory' });
+    // DH-433: a resume that does not count is refused with its reason and exit 1, and writes nothing.
+    const afterPause = receipts();
+    for (const who of ['codex:w1', 'claude:coord', 'human:mallory']) {
+      assert.match(task(project, ['resume', 'DH-1', '--channel', 'x'], { as: who, fail: true }), new RegExp(`${who} may not resume DH-1: .*nothing recorded`));
+    }
+    assert.equal(receipts(), afterPause);
     assert.equal(status(project, 'DH-1').condition, 'PAUSED', 'an agent, the coordinator agent and an unrelated person cannot resume');
     task(project, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
     s = status(project, 'DH-1');
@@ -32,6 +59,22 @@ describe('backlog authority and pauses', () => {
     task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(t, 'g.json', { findings: [] })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
     task(project, ['ready', 'DH-2', '--channel', 'deputy approval'], { as: 'claude:deputy' });
     assert.equal(status(project, 'DH-2').stage, 'READY', 'a ledger-wide delegation from the PO counts');
+    // DH-1006: a PO delegate changes scope as the PO does.
+    task(project, ['scope-change', 'DH-2', '--reason', 'the delegate widens it', '--channel', 'chat: yes'], { as: 'claude:deputy' });
+    s = status(project, 'DH-2');
+    assert.equal(s.stage, 'REFINING', 'a PO delegate changes scope');
+    assert.equal(s.ignored.length, 0);
+  });
+
+  test('a reject on a task with no owner says what accept says, whoever asks, and writes nothing', () => {
+    // The set-up test/next-step.test.mjs builds: an agent coordinates and is PO, and no owner is named yet.
+    const { project } = fixtures.tasks(0);
+    task(project, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], { as: 'claude:coord' });
+    task(project, ['new', 'Solo'], { as: 'claude:coord' });
+    refine(project, 'DH-1', 'claude:coord', { po: 'claude:coord', owner: '', coordinator: 'claude:coord', implementer: 'pool:agents' });
+    const tip = git(project, 'rev-parse', 'origin/hb/backlog');
+    assert.match(task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x'], { as: 'claude:coord', fail: true }), /DH-1 has no owner yet: no owner is named yet/);
+    assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), tip);
   });
 
   test('a paused task does not advance on receipts recorded while paused', () => {
@@ -58,10 +101,19 @@ describe('backlog authority and pauses', () => {
     assert.equal(s.stage, 'READY');
   });
 
-  test('a regrill scope change drops the Grill too', () => {
+  test('a regrill scope change drops the Grill too, and its time is on the list row until a later scope change without --regrill', () => {
     const { project } = fixtures.ready();
+    const regrill = () => task(project, ['list', '--json']).tasks.find((t) => t.id === 'DH-1').regrill;
+    const scopeChange = () => git(project, 'ls-tree', '--name-only', 'origin/hb/backlog', 'receipts/DH-1/').split('\n').filter((f) => f.includes('-scope-change-')).at(-1);
+    assert.equal(regrill(), null);
+    // A scope change from an actor who is not the PO is refused and writes nothing, so it asks for no regrill.
+    assert.match(task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'codex:w1', fail: true }), /codex:w1 may not change the scope of DH-1; only the PO \(human:robert\)/);
+    assert.equal(regrill(), null);
     task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'human:robert' });
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no grill receipt/);
+    assert.equal(regrill(), JSON.parse(git(project, 'show', `origin/hb/backlog:${scopeChange()}`)).at);
+    task(project, ['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'x'], { as: 'human:robert' });
+    assert.equal(regrill(), null);
   });
 
   // A process: the read-only guard and the script-differs check are the program's own, on its .harness/bin copy.
@@ -85,5 +137,85 @@ describe('backlog authority and pauses', () => {
     const files = git(project, 'ls-tree', '--name-only', 'origin/hb/backlog', 'tasks/').split('\n');
     assert.ok(files.includes('tasks/dh-1 - Renamed.md'));
     assert.ok(!files.includes(`tasks/${old}`));
+  });
+
+  describe('delegation feedback and coordinators', () => {
+    const delegate = (project, scope, who, as) => task(project, ['delegate', scope, '--role', 'coordinator', '--delegate', who, '--channel', 'chat: delegate', '--json'], { as });
+    const coordinators = (project, id) => task(project, ['show', id, '--json']).coordinators;
+    const twoTasks = () => {
+      const { project } = fixtures.tasks(2);
+      refine(project, 'DH-1', 'claude:coord', { coordinator: 'human:lead' });
+      return project;
+    };
+
+    test('an agent delegation is recorded, reported as granting no authority, and lists no coordinator', () => {
+      const project = twoTasks();
+      const r = delegate(project, 'DH-1', 'codex:deputy', 'claude:coord');
+      assert.equal(r.effective, false);
+      assert.deepEqual(r.tasks, []);
+      assert.match(r.route, /as human:<holder>.*appoint-coordinator/);
+      const text = task(project, ['delegate', 'DH-1', '--role', 'coordinator', '--delegate', 'codex:deputy', '--channel', 'chat: again'], { as: 'claude:coord' });
+      assert.match(text, /recorded delegation for DH-1, but it grants no authority.*hb task delegate DH-1.*appoint-coordinator/);
+      assert.deepEqual(coordinators(project, 'DH-1'), []);
+    });
+
+    test('the coordinator person delegating for a task or for * lists the delegate for that task only', () => {
+      const project = twoTasks();
+      const r = delegate(project, 'DH-1', 'codex:deputy', 'human:lead');
+      assert.deepEqual([r.effective, r.tasks], [true, ['DH-1']]);
+      assert.deepEqual(coordinators(project, 'DH-1'), ['codex:deputy']);
+      assert.deepEqual(coordinators(project, 'DH-2'), [], 'a delegation for another task adds nothing');
+      const wide = delegate(project, '*', 'codex:wide', 'human:lead');
+      assert.deepEqual([wide.effective, wide.tasks], [true, ['DH-1']], 'only the task whose coordinator is the delegating person');
+      assert.match(task(project, ['delegate', '*', '--role', 'coordinator', '--delegate', 'codex:wide', '--channel', 'x'], { as: 'human:lead' }), /effective.*DH-1.*applies only to the tasks where the delegating person holds the role/);
+      assert.deepEqual(coordinators(project, 'DH-1').sort(), ['codex:deputy', 'codex:wide']);
+      assert.deepEqual(coordinators(project, 'DH-2'), []);
+    });
+
+    test('a delegation by a person who does not hold the role is reported ineffective and lists nothing', () => {
+      const project = twoTasks();
+      const r = delegate(project, 'DH-1', 'codex:deputy', 'human:mallory');
+      assert.deepEqual([r.effective, r.tasks], [false, []]);
+      const wide = delegate(project, '*', 'codex:deputy', 'human:mallory');
+      assert.deepEqual([wide.effective, wide.tasks], [false, []]);
+      assert.deepEqual(coordinators(project, 'DH-1'), []);
+    });
+
+    test('an owner-backed appointment still appears in coordinators', () => {
+      const project = twoTasks();
+      task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: delegated'], { as: 'human:robert' });
+      task(project, ['appoint-coordinator', 'DH-1', '--delegate', 'codex:deputy', '--channel', 'chat: appointed'], { as: 'codex:deputy' });
+      assert.deepEqual(coordinators(project, 'DH-1'), ['codex:deputy']);
+      assert.deepEqual(coordinators(project, 'DH-2'), []);
+    });
+
+    test('an omitted --role is judged as the coordinator role it is recorded with', () => {
+      const project = twoTasks();
+      const run = (as, who) => task(project, ['delegate', 'DH-1', '--delegate', who, '--channel', 'chat: delegate', '--json'], { as });
+      const ok = run('human:lead', 'codex:deputy');
+      assert.deepEqual([ok.effective, ok.tasks], [true, ['DH-1']]);
+      assert.deepEqual(coordinators(project, 'DH-1'), ['codex:deputy']);
+      const bad = run('claude:coord', 'codex:other');
+      assert.equal(bad.effective, false);
+      assert.match(bad.route, /--role coordinator /);
+      assert.doesNotMatch(JSON.stringify(bad), /undefined/);
+    });
+
+    test('an agent that holds the role itself cannot delegate it; an appointee who is also the coordinator field stays listed', () => {
+      const project = twoTasks();
+      assert.equal(delegate(project, 'DH-2', 'codex:x', 'claude:coord').effective, false, 'the agent holds the coordinator role of DH-2, but only a person delegates');
+      refine(project, 'DH-2', 'claude:coord', { coordinator: 'codex:deputy' });
+      task(project, ['delegate', 'DH-2', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: delegated'], { as: 'human:robert' });
+      task(project, ['appoint-coordinator', 'DH-2', '--delegate', 'codex:deputy', '--channel', 'chat: appointed'], { as: 'codex:deputy' });
+      assert.deepEqual(coordinators(project, 'DH-2'), ['codex:deputy']);
+    });
+
+    test('the effect of a po or owner delegation is reported too', () => {
+      const { project } = fixtures.tasks(1);
+      const r = task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:x', '--channel', 'c', '--json'], { as: 'human:robert' });
+      assert.deepEqual([r.effective, r.tasks], [true, ['DH-1']]);
+      const bad = task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'codex:x', '--channel', 'c', '--json'], { as: 'claude:coord' });
+      assert.equal(bad.effective, false);
+    });
   });
 });

@@ -1,4 +1,4 @@
-// harness-adjudicate: selection, the in-run proposal gate, the coordinator's digest confirmation, and deferred findings.
+// hornbook-adjudicate: selection, the in-run proposal gate, the coordinator's digest confirmation, and deferred findings.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -6,6 +6,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { clone, commitOnTaskBranch, fixtures, gate, git, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -57,10 +60,10 @@ function toReview(p, findings) {
   return head;
 }
 
-describe('harness-adjudicate confirmation', () => {
+describe('hornbook-adjudicate confirmation', () => {
   test('the digest, the coordinator, pauses and ledger changes are checked; retries are idempotent', () => {
     const { project: p } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
     const a = propose(p, 'task', 'run-a');
     const before = tip(p);
     assert.match(confirm(p, a, 'claude:coord', { digest: 'abc', fail: true }), /64-character/);
@@ -120,7 +123,7 @@ describe('harness-adjudicate confirmation', () => {
 
   test('two clones confirming over the same selection: exactly one adjudication is written', async () => {
     const p = fixtures.tasks(1);
-    grill(p.project, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p.project, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const reject = () => ({ disposition: 'rejected', reason: 'not a defect', evidence: ['evidence/task.json'] });
     const a = propose(p.project, 'task', 'race-a', accept);
     const b = propose(p.project, 'task', 'race-b', reject);
@@ -146,14 +149,29 @@ function fakeArchon(p, root, run, prop, subject) {
   const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(archon), { recursive: true });
   fs.copyFileSync(process.execPath, archon);
-  fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
-  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-  fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-adjudicate': ['provenance', 'final-gate'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+  const relDir = path.join(p, '.harness/releases/test');
+  fs.mkdirSync(relDir, { recursive: true });
+  const gates = { 'hornbook-adjudicate': ['provenance', 'final-gate'] };
+  writeWorkflows(relDir, gates);
+  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+  const lockFingerprint = writeLock(relDir, tools);
+  const content = releaseContent(relDir);
+  const builder = builderIdentity();
+  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), preexisting: {}, reused: {} }));
+  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates, tools }));
+  // The project holds the workflow files its ledger names, committed: a run is refused when its tree lacks one (DH-829).
+  installWorkflows(p, relDir);
+  git(p, 'add', '-f', '.harness/active.json', '.harness/ledger.json', ...Object.keys(ledgerFiles(relDir)));
+  git(p, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release fixture');
+  const baseline = git(p, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(prop.art, 'provenance.json'), JSON.stringify({ run, release: 'test', lockFingerprint, builder, baseline }));
+  importHost(ROOT, builder, { HB_HOME: home });
   const wt = path.join(root, 'wt');
   fs.mkdirSync(wt);
+  installWorkflows(wt, relDir);
   const fixture = path.join(root, 'detail.json');
-  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-adjudicate', status: 'completed', user_message: `DH-1 ${subject}`, working_path: wt,
+  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'hornbook-adjudicate', status: 'completed', user_message: `DH-1 ${subject}`, working_path: wt, checkout_baseline: { commit: baseline },
     transcript_path: `${prop.root}/logs/${run}.jsonl`, runs: [], nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'completed' }], ...over }));
   // Only the copied binary acts as Archon; every other node process is unaffected.
   const shim = path.join(root, 'archon-shim.cjs');
@@ -167,18 +185,21 @@ function fakeArchon(p, root, run, prop, subject) {
 }
 const err = (r) => r.stderr.toString();
 
-describe('hb run with harness-adjudicate', () => {
+describe('hb run with hornbook-adjudicate', () => {
   test('a code run starts from the current branch, not the task branch, and is confirmed like a task run', () => {
     const { project: p, root } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const head = toReview(p, [{ id: 'R1', severity: 'blocker', text: 'breaks' }]);
     const run = '66666666-7777-8888-9999-000000000000';
     const prop = propose(p, 'code', run, () => ({ disposition: 'rejected', reason: 'x.txt is fine', evidence: [`${head}:src/x.txt:1`] }));
     assert.equal(prop.res.status, 0, prop.res.stderr);
     const { hb, started } = fakeArchon(p, root, run, prop, 'code');
-    const r = hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
+    const r = hb('hornbook-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
     assert.equal(r.status, 0, err(r));
-    assert.ok(r.stdout.equals(prop.bytes));
+    assert.equal(JSON.parse(r.stdout.toString()).run, run);
+    const proposal = hb('--check', run, '--as', 'claude:coord');
+    assert.equal(proposal.status, 0, err(proposal));
+    assert.ok(proposal.stdout.equals(prop.bytes));
     const [args] = started();
     assert.equal(args.at(-1), 'DH-1 code');
     assert.equal(args[args.indexOf('--base') + 1], git(p, 'branch', '--show-current').trim(), 'the base is the current branch');
@@ -186,4 +207,19 @@ describe('hb run with harness-adjudicate', () => {
     assert.equal(ok.status, 0, err(ok));
     assert.deepEqual(task(p, ['findings', 'DH-1', '--subject', 'code', '--json']).findings, []);
   });
+});
+
+
+test('an owner-appointed coordinator confirms a code adjudication for another claimant', () => {
+  const { project: p } = fixtures.tasks(1);
+  grill(p, [{ id: 'F0', severity: 'blocker', text: 'scope' }]);
+  toReview(p, [{ id: 'F1', severity: 'blocker', text: 'code defect' }]);
+  const proposal = propose(p, 'code', 'appointed-code');
+  const actor = 'codex:appointed';
+  assert.match(confirm(p, proposal, actor, { subject: 'code', fail: true }), /not the coordinator/);
+  task(p, ['delegate', 'DH-1', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  task(p, ['appoint-coordinator', 'DH-1', '--delegate', actor, '--channel', 'chat: appointed'], { as: actor });
+  confirm(p, proposal, actor, { subject: 'code' });
+  assert.equal(status(p).open.code.length, 0);
+  assert.equal(status(p).claim.actor.id, 'codex:w1');
 });

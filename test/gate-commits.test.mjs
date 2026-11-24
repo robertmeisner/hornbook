@@ -105,6 +105,20 @@ test('an implementer push to origin\'s task branch does not fail the check: the 
   assert.equal(res.stdout.trim(), `1 commit(s) since the run started at ${short(r.base)}`);
 });
 
+test('an empty verification commit passes even when the integration branch also holds an empty commit', () => {
+  // DH-181, 2026-11-08: git cherry matches any two empty patches, so a rerun's empty "work already done" commit was
+  // refused as a copy of another task's empty commit on the integration branch.
+  const r = mkRepo();
+  r.git('checkout', '-q', r.integration);
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'Verify DH-9: complete');
+  r.git('update-ref', `refs/remotes/${INTEGRATION_REF}`, r.git('rev-parse', 'HEAD'));
+  r.git('checkout', '-q', 'task');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'Verify DH-1: complete');
+  const res = r.commits();
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout.trim(), `2 commit(s) since the run started at ${short(r.base)}`);
+});
+
 test('a branch with no commit beyond the start commit fails, naming the start commit', () => {
   const r = mkRepo();
   r.git('checkout', '-q', 'empty');
@@ -199,15 +213,57 @@ test('a cherry-pick fails, naming the copied task-branch commit', () => {
 test('without HB_INTEGRATION_BRANCH the gate refuses with its own advice, not the merge rule', () => {
   const res = mkRepo().commits(null);
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /HB_INTEGRATION_BRANCH is not set: start the run through hb run harness-task --task <ID> --as <actor>, or set it to the task's integration branch/);
+  assert.match(res.stderr, /HB_INTEGRATION_BRANCH is not set: start the run through hb run hornbook-task --task <ID> --as <actor>, or set it to the task's integration branch/);
   assert.doesNotMatch(res.stderr, new RegExp(PHRASE));
 });
 
 test('an integration branch origin does not have is refused with the push advice, not the merge rule', () => {
   const res = mkRepo().commits('hb/task/DH-9');
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /cannot resolve origin\/hb\/task\/DH-9: push that branch or correct the task's integration field, then run again/);
+  assert.match(res.stderr, /cannot resolve origin\/hb\/task\/DH-9/);
+  for (const part of ['local ref', 'Branch (literal JSON data): "hb/task/DH-9"', 'Fetch refspec (literal JSON data): "refs/heads/hb/task/DH-9:refs/remotes/origin/hb/task/DH-9"', 'existing authority', 'hb task scope-change <ID>', 'edit the integration field', 'hb task save <ID>', 'hb run hornbook-groom --task <ID>', '--claimed', 'Scope-change clears the counted claim', 'hb task ready <ID>', 'hb task claim <ID> --as <original-claimant>', 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(res.stderr.includes(part), `${part} missing: ${res.stderr}`);
   assert.doesNotMatch(res.stderr, new RegExp(PHRASE));
+});
+
+const adviceData = (text, label) => {
+  const encoded = text.match(new RegExp(`${label} \\(literal JSON data\\): ("(?:\\\\.|[^"\\\\])*")`));
+  assert.ok(encoded, `missing exact ${label} data: ${text}`);
+  return JSON.parse(encoded[1]);
+};
+
+test('shell-sensitive valid refs remain exact data for neutral argument passing, without push commands', () => {
+  const branch = 'topic$HOME', r = mkRepo();
+  assert.equal(r.git('check-ref-format', '--branch', branch), branch);
+  const advice = r.commits(branch).stderr;
+  const refspec = `refs/heads/${branch}:refs/remotes/origin/${branch}`;
+  const data = [adviceData(advice, 'Branch'), adviceData(advice, 'Fetch refspec')];
+  const neutral = spawnSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))', ...data], { encoding: 'utf8', windowsHide: true });
+  assert.equal(neutral.status, 0, neutral.stderr);
+  assert.deepEqual(JSON.parse(neutral.stdout), [branch, refspec]);
+  assert.doesNotMatch(advice, /git (?:fetch|push) origin/, 'dynamic ref values are not emitted as executable shell snippets');
+});
+
+test('following the explicit advised fetch refspec repairs the missing ref in a single-branch clone', () => {
+  const r = mkRepo(), parent = path.dirname(r.repo);
+  r.git('branch', 'main', r.base); r.git('branch', 'release', r.base);
+  const origin = path.join(parent, 'origin.git'), single = path.join(parent, 'single');
+  gitIn(parent, 'clone', '-q', '--bare', r.repo, origin);
+  gitIn(parent, 'clone', '-q', '--single-branch', '--branch', 'main', origin, single);
+  assert.equal(gitIn(single, 'config', '--get-all', 'remote.origin.fetch'), '+refs/heads/main:refs/remotes/origin/main');
+  fs.writeFileSync(path.join(single, 'own.txt'), 'task work\n');
+  gitIn(single, 'add', 'own.txt'); gitIn(single, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'own work');
+  const folder = runFolder(provenance(r.base));
+  const gate = () => spawnSync(process.execPath, [GATE, 'commits', folder], { cwd: single, encoding: 'utf8', env: env('release'), windowsHide: true });
+  const before = gate();
+  assert.equal(before.status, 1);
+  assert.match(before.stderr, /cannot resolve origin\/release/);
+  const refspec = adviceData(before.stderr, 'Fetch refspec');
+  assert.equal(refspec, 'refs/heads/release:refs/remotes/origin/release');
+  gitIn(single, 'fetch', 'origin', refspec);
+  assert.equal(gitIn(single, 'rev-parse', 'origin/release'), r.base);
+  const after = gate();
+  assert.equal(after.status, 0, after.stderr);
+  assert.match(after.stdout, /1 commit\(s\) since the run started/);
 });
 
 test('a copy of an integration commit made before the run does not fail the check when the run starts after it', () => {
@@ -298,4 +354,22 @@ test('the empty branch keeps its own message even with an integration branch set
   const res = r.commits();
   assert.equal(res.status, 1);
   assert.match(res.stderr, new RegExp(`no commits on this branch since the run started at ${short(r.base)}`));
+});
+
+test('a prior integration merge and task work pass a complete rerun; a new merge fails', () => {
+  const r = mkRepo();
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-ff', '-m', 'integrate', INTEGRATION_REF);
+  const start = r.git('rev-parse', 'HEAD');
+  const folder = rerunFolder(start, r.base, COMPLETE);
+  const prior = r.gate(folder);
+  assert.equal(prior.status, 0, prior.stderr);
+  assert.match(prior.stdout, /1 commit\(s\) of its own/);
+  r.git('checkout', '-q', '-b', 'new-side');
+  r.write('side-new.txt', 'side\n');
+  r.commit('side');
+  r.git('checkout', '-q', 'task');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-ff', '-m', 'during run', 'new-side');
+  const during = r.gate(folder);
+  assert.equal(during.status, 1);
+  assert.match(during.stderr, /merge commit/);
 });

@@ -1,7 +1,7 @@
-# mix: Codex gpt-6.1-sol reviews and grills in the default workflows, Claude opus builds; default effort from harness.json archon.effort.
+# mix: Codex gpt-6.1-sol reviews, grills, adjudicates and rechecks in the default workflows, Claude opus builds; default effort from harness.json archon.effort.
 default: claude/opus
-harness-task.design-review: codex/gpt-6.1-sol high
-harness-task.review: codex/gpt-6.1-sol high
-harness-groom.grill-risk: codex/gpt-6.1-sol high
-harness-groom.grill-structure: codex/gpt-6.1-sol medium
-harness-adjudicate.propose: codex/gpt-6.1-sol high
+hornbook-task.review: codex/gpt-6.1-sol high
+hornbook-groom.grill-risk: codex/gpt-6.1-sol high
+hornbook-groom.grill-structure: codex/gpt-6.1-sol medium
+hornbook-adjudicate.propose: codex/gpt-6.1-sol high
+hornbook-recheck.review: codex/gpt-6.1-sol high

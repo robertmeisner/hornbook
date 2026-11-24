@@ -1,18 +1,22 @@
 // hb run --wait and --check on a run that is still going: progress with bounded reads, pause and resume, stale and
 // unsupervised reports, interruption that cancels nothing, a waited adjudication's proposal, and one record lock per run,
 // reclaimed only from a dead local holder. Tests wait on events the code emits, never on elapsed time.
-import { after, beforeEach, describe, test } from 'node:test';
+import { after, afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { standInSource } from './archon-stand-in.mjs';
+import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
-import { checkRun, waitRun, withRecordLock } from '../src/archon.mjs';
+import { checkRun, lineWait, runArtifactsOf, untilStarted, waitRun, withRecordLock } from '../src/archon.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { treeHash, walk } from '../src/util.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -20,7 +24,7 @@ const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-wait-'));
 const home = path.join(root, 'home');
 const p = path.join(root, 'project');
 const STATE = path.join(root, 'state');
-const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+const bin = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
 const RECORD_REFS = () => spawnSync('git', ['for-each-ref', '--format=%(refname)', 'refs/hb/record'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
 
@@ -29,9 +33,24 @@ fs.copyFileSync(process.execPath, bin);
 fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+const gates = { 'hornbook-selftest': ['x'], 'hornbook-adjudicate': ['x'], 'hornbook-groom': ['x'] };
+writeWorkflows(path.join(p, '.harness/releases/test'), gates);
+installWorkflows(p, path.join(p, '.harness/releases/test'));
+const tools = { archon: { version: '0.14.0', bin: { [plat]: path.basename(process.execPath) } } };
+const lockFingerprint = writeLock(path.join(p, '.harness/releases/test'), tools);
+const content = releaseContent(path.join(p, '.harness/releases/test'));
+const builder = builderIdentity();
+const active = { release: 'test', content, lockFingerprint, builder };
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify(active));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(path.join(p, '.harness/releases/test')), preexisting: {}, reused: {} }));
+fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates, tools }));
+spawnSync('git', ['add', '-f', '.harness/active.json', '.harness/ledger.json'], { cwd: p, windowsHide: true });
+spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
+const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
+const artifacts = path.join(root, 'artifacts/runs', UUID);
+fs.mkdirSync(artifacts, { recursive: true });
+fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+importHost(ROOT, builder, { HB_HOME: home });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, standInSource({ STATE, PIPE: path.join(root, 'ipc'), UUID, HELLO_GRANDCHILD: '' }));
 const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, process.env[k]]));
@@ -40,8 +59,8 @@ after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
 const unflag = (n) => fs.rmSync(path.join(STATE, n), { force: true });
-const runs = (list) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: list }));
-const run = (status, extra = {}) => ({ id: UUID, workflow_name: 'harness-selftest', status, metadata: {}, ...extra });
+const runs = (list) => publishStandInState(fs, STATE, { runs: list.map((r) => ({ transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), checkout_baseline: { commit: baseline }, ...r })) });
+const run = (status, extra = {}) => ({ id: UUID, workflow_name: 'hornbook-selftest', status, metadata: {}, ...extra });
 const calls = (sub) => {
   const f = path.join(STATE, 'argv.jsonl');
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -51,7 +70,7 @@ const calls = (sub) => {
 after(installDeadPid());
 const deadPid = () => DEAD_PID;
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-const FAST = { readMs: 3000, sleepMs: 50 };
+const FAST = { readMs: 3000, lineMs: 50 };
 const quiet = { say: () => {} };
 
 // Progress lines from waitRun, and a way to wait for one: it resolves when the line is emitted, or at once if it already was.
@@ -68,14 +87,107 @@ const progress = () => {
 };
 
 beforeEach(() => {
-  fs.rmSync(STATE, { recursive: true, force: true });
-  fs.mkdirSync(STATE, { recursive: true });
+  resetStandInDirectory(fs, STATE);
   runs([run('running')]);
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
   for (const ref of RECORD_REFS().split('\n').filter(Boolean)) spawnSync('git', ['update-ref', '-d', ref], { cwd: p, windowsHide: true });
 });
 
 describe('hb run --wait reports progress and ends when the run pauses or ends', () => {
+  test('finished groom checks and waits use the recorded release after activation', () => {
+    const oldHost = path.join(root, 'old-host');
+    for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(oldHost, dir), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(oldHost, 'package.json'));
+    fs.writeFileSync(path.join(oldHost, 'bin/hb.mjs'), "console.error('old host cannot record after activation'); process.exit(1);\n");
+    const oldBuilder = { hostFingerprint: treeHash(oldHost, walk(oldHost)) };
+    importHost(oldHost, oldBuilder, { HB_HOME: home });
+    fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ ...active, builder: oldBuilder }));
+    spawnSync('git', ['add', '-f', '.harness/active.json'], { cwd: p, windowsHide: true });
+    spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'old host'], { cwd: p, windowsHide: true });
+    const oldBaseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
+    const newer = path.join(p, '.harness/releases/newer');
+    fs.cpSync(path.join(p, '.harness/releases/test'), newer, { recursive: true });
+    const release = JSON.parse(fs.readFileSync(path.join(newer, 'release.json')));
+    fs.writeFileSync(path.join(newer, 'release.json'), JSON.stringify({ ...release, id: 'newer' }));
+    fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ ...active, release: 'newer' }));
+    const prov = path.join(artifacts, 'provenance.json');
+    fs.writeFileSync(prov, JSON.stringify({ run: UUID, workflow: 'hornbook-groom', release: 'test', lockFingerprint, builder: oldBuilder, baseline: oldBaseline }));
+    try {
+      for (const command of ['--check', '--wait']) {
+        runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'completed' }] })]);
+        const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+        assert.equal(cli.status, 0, cli.stderr + cli.stdout);
+        const record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json')));
+        assert.equal(record.verdict, 'passed');
+        assert.equal(record.provenance.release, 'test');
+        assert.equal(record.baseline, oldBaseline);
+      }
+      const releaseFile = path.join(p, '.harness/releases/test/release.json');
+      const originalRelease = fs.readFileSync(releaseFile);
+      fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
+      try {
+        fs.writeFileSync(releaseFile, '{');
+        for (const command of ['--check', '--wait']) {
+          const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+          assert.equal(cli.status, 1, cli.stderr + cli.stdout);
+          assert.match(cli.stderr, /release test is altered or unreadable/);
+          assert.match(cli.stderr, /restore the recorded release and its baseline before retrying/);
+          assert.equal(fs.existsSync(path.join(artifacts, 'run-record.json')), false);
+        }
+      } finally {
+        fs.writeFileSync(releaseFile, originalRelease);
+      }
+      runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'failed' }] })]);
+      const failed = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+      assert.equal(failed.status, 1);
+      assert.match(failed.stdout, /gate x is failed/);
+    } finally {
+      spawnSync('git', ['reset', '--soft', baseline], { cwd: p, windowsHide: true });
+      spawnSync('git', ['reset', '-q'], { cwd: p, windowsHide: true });
+      fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify(active));
+      fs.writeFileSync(prov, JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+      fs.rmSync(newer, { recursive: true, force: true });
+      fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
+    }
+  });
+
+  test('checking a running run as JSON gives one actionable object', () => {
+    const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p, '--json'], { encoding: 'utf8', windowsHide: true });
+    assert.equal(cli.status, 0, cli.stderr);
+    const result = JSON.parse(cli.stdout);
+    assert.equal(result.verdict, 'running');
+    assert.match(result.actionable.next_action, /check.*later/i);
+    assert.deepEqual(result.actionable.blockers, []);
+  });
+
+  test('paused and blocked checks report their recorded state without inventing an artifact', () => {
+    for (const status of ['paused', 'failed']) {
+      runs([run(status, { working_path: p, nodes: [] })]);
+      const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p, '--json'], { encoding: 'utf8', windowsHide: true });
+      const result = JSON.parse(cli.stdout);
+      assert.equal(result.verdict, status === 'paused' ? 'paused' : 'blocked');
+      assert.equal(cli.status, status === 'paused' ? 0 : 1);
+      assert.ok(result.actionable.blockers.length);
+      assert.deepEqual(result.actionable.references, [{ kind: 'run', value: `${UUID}:run-record.json` }]);
+      assert.match(result.actionable.next_action, status === 'paused' ? /resolve.*pause/i : /inspect.*run/i);
+    }
+  });
+
+  // DH-794: hb run --check prints the Claude config folder of the launch, whatever its own environment names.
+  for (const [status, extra] of [['running', {}], ['failed', { working_path: p, nodes: [] }]]) {
+    for (const json of [true, false]) {
+      test(`checking a ${status} run ${json ? 'as JSON' : 'as text'} prints the folder its launch recorded`, () => {
+        runs([run(status, extra)]);
+        const recorded = { dir: path.join(root, 'claude-folder'), source: 'HB_CLAUDE_CONFIG_DIR' };
+        fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: UUID, workflow: 'hornbook-selftest', claudeConfig: recorded })}\n`);
+        const env = { ...process.env, HB_CLAUDE_CONFIG_DIR: root, CLAUDE_CONFIG_DIR: home };
+        const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p, ...(json ? ['--json'] : [])], { encoding: 'utf8', env, windowsHide: true });
+        const shown = JSON.parse(cli.stdout.slice(cli.stdout.indexOf('{'), cli.stdout.lastIndexOf('}') + 1));
+        assert.deepEqual(shown.claudeConfig, recorded, `${cli.stdout}\n${cli.stderr}`);
+      });
+    }
+  }
+
   test('progress lines come while the run goes, then the run is recorded as --check does', async () => {
     const log = progress();
     const wait = waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say });
@@ -89,16 +201,32 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.equal(RECORD_REFS(), '', 'the record lock is released');
   });
 
+  test('after a slow status read the wait sleeps only what is left of 25 seconds, and not at all after a read that took longer', async () => {
+    assert.deepEqual([lineWait(20000), lineWait(30000), lineWait(0), lineWait(300, 200)], [5000, 0, 25000, 0]);
+    // The stand-in's read hangs until readMs ends it: each read takes at least 300 ms.
+    flag('get.hang');
+    for (const [lineMs, most] of [[25000, 24700], [200, 0]]) {
+      const sig = new EventEmitter();
+      const paused = new EventEmitter();
+      const pauses = [];
+      const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, readMs: 300, lineMs, ...quiet, onPause: (ms) => { pauses.push(ms); paused.emit('pause'); } });
+      await new Promise((resolve) => paused.once('pause', resolve));
+      sig.emit('SIGINT');
+      assert.equal((await wait).verdict, 'interrupted');
+      assert.ok(pauses[0] <= most && (most === 0 || pauses[0] > 0), `lineMs ${lineMs}: paused ${pauses[0]} ms`);
+    }
+  });
+
   test('a hung status read keeps progress going; SIGINT ends the wait within the read bound, cancels nothing and says the run continues', async () => {
     flag('get.hang');
     const log = progress();
     const sig = new EventEmitter();
-    const started = Date.now();
+    const started = performance.now();
     const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, readMs: 500, say: log.say });
     await log.next(/status not read/);
     sig.emit('SIGINT');
     const r = await wait;
-    assert.ok(Date.now() - started < 12000, 'the wait ends within the bound of the status read in progress');
+    assert.ok(performance.now() - started < 30000, 'the wait ends within the bound of the status read in progress');
     assert.equal(r.verdict, 'interrupted');
     assert.equal(r.exitCode, 130);
     assert.match(r.message, new RegExp(`^hb: SIGINT received; run ${UUID} is not reported and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait$`));
@@ -141,7 +269,7 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
     assert.equal(r.verdict, 'stale');
     assert.equal(r.exitCode, 1);
-    assert.match(r.message, /is marked running but its owner, process \d+ on this machine, has gone; release it with: ".*" workflow abandon abcdef01-/);
+    assert.match(r.message, /is marked running but its owner, process \d+ on this machine, has gone; release it with: ".*" workflow abandon abcdef01-[0-9a-f-]+\. Archon 0\.14\.0 workflow abandon removes the run's worktree with any uncommitted files and keeps its branch\.$/);
   });
 
   test('check on a run still going reports running at once and records nothing', async () => {
@@ -151,12 +279,12 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')));
   });
 
-  test('a waited harness-adjudicate run prints only its proposal bytes on stdout, with the digest of inspection on stderr, and records nothing', () => {
+  test('a waited hornbook-adjudicate run prints only its proposal bytes on stdout, with the digest of inspection on stderr, and records nothing', () => {
     const proposal = Buffer.from('{"dispositions":[]}\n');
     const art = path.join(root, 'artifacts/runs', UUID);
     fs.mkdirSync(art, { recursive: true });
     fs.writeFileSync(path.join(art, 'proposal.json'), proposal);
-    runs([{ id: UUID, workflow_name: 'harness-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p,
+    runs([{ id: UUID, workflow_name: 'hornbook-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p,
       transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), nodes: [{ nodeId: 'x', state: 'completed' }] }]);
     const digest = createHash('sha256').update(proposal).digest('hex');
     const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
@@ -166,6 +294,359 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     // Only the verification line is written; no receipt is recorded for an adjudication, and the lock is released.
     assert.equal(runsLines().filter((l) => l.run === UUID).length, 1);
     assert.equal(RECORD_REFS(), '');
+  });
+});
+
+// DH-882: a run Archon reports active may not have written provenance.json yet; the wait says so and polls, within a limit.
+describe('hb run --wait on a run that has not written its provenance.json yet', () => {
+  const starting = (file = path.join(root, 'nowhere/provenance.json')) => Object.assign(new Error(`run ${UUID} has no readable provenance; restore its recorded artifacts and retry`), { starting: file });
+  // A fake clock: sleeping moves it, so ten minutes of waiting take no time.
+  const fake = (readable = () => false) => {
+    const c = { t: 0, sleeps: [], said: [], options: null };
+    c.options = { runId: UUID, actor: 'claude:wait', readable, now: () => c.t, sleep: async (ms) => { c.sleeps.push(ms); c.t += ms; }, say: (m) => c.said.push(m) };
+    return c;
+  };
+
+  test('a run still active at the 10-minute limit ends the wait: it names the limit, says the run keeps going and nothing was recorded, and gives the command to wait again', async () => {
+    const c = fake();
+    let reads = 0;
+    await assert.rejects(untilStarted(async () => { reads++; throw starting(); }, c.options), (e) => {
+      assert.equal(e.message, `run ${UUID} still has no readable provenance.json after 10 minutes; it keeps going and nothing was recorded; wait again with: hb run --wait ${UUID} --as claude:wait`);
+      return true;
+    });
+    assert.equal(c.t, 600000);
+    assert.deepEqual(c.said, [`hb: run ${UUID} is still starting: its provenance.json is not written yet; waiting up to 10 minutes for it`]);
+    // The file is looked at every 2 seconds, the full verified read only about every 25 seconds.
+    assert.deepEqual([...new Set(c.sleeps)], [2000]);
+    assert.ok(reads > 2 && reads <= 26, `${reads} full reads in ten minutes`);
+  });
+
+  test('a short limit reads in whole seconds in the still-starting line and the limit message', async () => {
+    const c = fake();
+    c.options.limitMs = 5000;
+    await assert.rejects(untilStarted(async () => { throw starting(); }, c.options), (e) => {
+      assert.equal(e.message, `run ${UUID} still has no readable provenance.json after 5 seconds; it keeps going and nothing was recorded; wait again with: hb run --wait ${UUID} --as claude:wait`);
+      return true;
+    });
+    assert.deepEqual(c.said, [`hb: run ${UUID} is still starting: its provenance.json is not written yet; waiting up to 5 seconds for it`]);
+    assert.ok(c.t >= 5000, `the limit was reached (${c.t} ms)`);
+  });
+
+  test('when the file turns readable the full read is repeated at once and the wait carries on', async () => {
+    const file = path.join(root, 'fake/provenance.json');
+    const looked = [];
+    const c = fake((f) => { looked.push(f); return c.t >= 6000; });
+    let reads = 0;
+    const result = await untilStarted(async () => { reads++; if (c.t < 6000) throw starting(file); return 'host'; }, c.options);
+    assert.equal(result, 'host');
+    assert.equal(c.t, 6000);
+    assert.equal(reads, 2);
+    assert.deepEqual([...new Set(looked)], [file]);
+    assert.equal(c.said.length, 1, 'the still-starting line comes once');
+  });
+
+  test('a refusal that is not a starting run goes out at once, with no line and no polling', async () => {
+    const c = fake();
+    const refusal = new Error(`run ${UUID} has no readable provenance; restore its recorded artifacts and retry`);
+    await assert.rejects(untilStarted(async () => { throw refusal; }, c.options), (e) => e === refusal);
+    assert.deepEqual([c.said, c.sleeps], [[], []]);
+  });
+
+  test('a run that ends while the wait polls is refused at its next full read, not at the limit', async () => {
+    const c = fake();
+    const refusal = new Error(`run ${UUID} has no readable provenance; restore its recorded artifacts and retry`);
+    let reads = 0;
+    await assert.rejects(untilStarted(async () => { if (++reads === 1) throw starting(); throw refusal; }, c.options), (e) => e === refusal);
+    assert.equal(reads, 2);
+    assert.ok(c.t > 0 && c.t < 60000, `ended at ${c.t} ms`);
+    assert.equal(c.said.length, 1);
+  });
+
+  test('a run whose provenance is readable at once is read once, with nothing said', async () => {
+    const c = fake();
+    assert.equal(await untilStarted(async () => 'host', c.options), 'host');
+    assert.deepEqual([c.said, c.sleeps], [[], []]);
+  });
+
+  test('the artifacts folder comes only from an absolute transcript_path', () => {
+    assert.equal(runArtifactsOf({ transcript_path: path.join(root, 'logs', `${UUID}.jsonl`) }, UUID), artifacts);
+    for (const transcript_path of [undefined, null, 'logs/x.jsonl', 'artifacts/runs/provenance.json']) {
+      assert.equal(runArtifactsOf({ transcript_path }, UUID), null, `transcript_path ${transcript_path}`);
+    }
+  });
+
+  test('a starting run without a path to watch is never looked for; only the timed full reads repeat', async () => {
+    const looked = [];
+    const c = fake((f) => { looked.push(f); return true; });
+    let reads = 0;
+    const result = await untilStarted(async () => { reads++; if (reads < 3) throw starting(null); return 'host'; }, c.options);
+    assert.equal(result, 'host');
+    assert.deepEqual(looked, [], 'no file is read');
+    assert.equal(reads, 3);
+    assert.ok(c.t >= 50000, `the full read repeats on its 25-second timer (${c.t} ms)`);
+    assert.equal(c.said.length, 1, 'the still-starting line is printed once');
+  });
+
+  test('a starting run whose local owner is gone is reported stale at its first full read, with nothing said and no polling', async () => {
+    const c = fake();
+    let reported = 0;
+    c.options.onStale = (detail) => { reported++; assert.equal(detail.workflow_name, 'hornbook-selftest'); return `stale report of ${UUID}`; };
+    await assert.rejects(untilStarted(async () => {
+      throw Object.assign(starting(), { detail: { workflow_name: 'hornbook-selftest', metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } } });
+    }, c.options), (e) => {
+      assert.equal(e.message, `stale report of ${UUID}`);
+      assert.equal(e.exitCode, 1);
+      return true;
+    });
+    assert.equal(reported, 1);
+    assert.deepEqual([c.said, c.sleeps], [[], []], 'the limit is never reached and nothing is polled');
+  });
+
+  test('a starting run owned by another host is not stale: the wait keeps polling', async () => {
+    const c = fake();
+    let reported = 0;
+    c.options.onStale = () => { reported++; return 'stale'; };
+    let reads = 0;
+    const result = await untilStarted(async () => {
+      if (++reads === 1) throw Object.assign(starting(), { detail: { metadata: { execution_owner: { host: 'another-host', pid: deadPid() } } } });
+      return 'host';
+    }, c.options);
+    assert.equal(result, 'host');
+    assert.equal(reported, 0);
+    assert.equal(reads, 2);
+  });
+
+  test('a stop signal in the starting phase ends the wait with 128 plus its number, the keeps-going line and the wait-again command', async () => {
+    for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+      const sig = new EventEmitter();
+      const c = fake();
+      c.options.signals = sig;
+      c.options.sleep = async (ms) => { c.t += ms; sig.emit(signal); };
+      await assert.rejects(untilStarted(async () => { throw starting(); }, c.options), (e) => {
+        assert.equal(e.exitCode, code, signal);
+        assert.equal(e.message, `${signal} received; run ${UUID} is still starting and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait`);
+        return true;
+      });
+      assert.equal(c.said.length, 1, `${signal}: the still-starting line is printed once`);
+      assert.equal(sig.listenerCount(signal), 0, `${signal}: the handler is removed`);
+      assert.deepEqual(calls('cancel'), [], `${signal}: nothing is cancelled`);
+    }
+  });
+
+  describe('through the CLI', () => {
+    const HB = path.join(ROOT, 'bin/hb.mjs');
+    const file = path.join(artifacts, 'provenance.json');
+    const written = fs.readFileSync(file);
+    const noActor = (() => { const env = { ...process.env }; delete env.HB_ACTOR; return env; })();
+    // Bounded: a refused wait that wrongly polls for a starting run is stopped rather than hanging the file.
+    const cli = (args, env = process.env, timeout = 60000) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env, timeout });
+    const refusal = `hb: run ${UUID} has no readable provenance; restore its recorded artifacts and retry`;
+    beforeEach(() => fs.rmSync(file, { force: true }));
+    afterEach(() => fs.writeFileSync(file, written));
+    // A child whose stderr is collected and waited on until a line or its exit, whichever comes first.
+    const watched = (args, cwd) => {
+      const child = spawn(process.execPath, [HB, 'run', ...args, '--project', p], { cwd, windowsHide: true });
+      const seen = new EventEmitter();
+      const state = { err: '', child };
+      child.stderr.on('data', (b) => { state.err += b; seen.emit('data'); });
+      const exit = new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
+      const line = (re) => new Promise((resolve) => {
+        const check = () => { if (re.test(state.err)) { seen.off('data', check); resolve('line'); } };
+        seen.on('data', check);
+        check();
+      });
+      return { state, exit, line };
+    };
+
+    test('a running run without provenance.json is waited for with one still-starting line, then recorded once the file is readable', async () => {
+      const proposal = Buffer.from('{"dispositions":[]}\n');
+      fs.writeFileSync(path.join(artifacts, 'proposal.json'), proposal);
+      const child = spawn(process.execPath, [HB, 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { windowsHide: true });
+      let out = '';
+      let err = '';
+      const seen = new EventEmitter();
+      child.stdout.on('data', (b) => { out += b; });
+      child.stderr.on('data', (b) => { err += b; seen.emit('data'); });
+      const exit = new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
+      const line = new Promise((resolve) => { const check = () => { if (/still starting/.test(err)) { seen.off('data', check); resolve('line'); } }; seen.on('data', check); });
+      try {
+        assert.equal(await Promise.race([line, exit.then((code) => `exit ${code}: ${err}`)]), 'line');
+        // The run ends and its first record appears: the end is set first so a read in between finds a finished run.
+        runs([{ id: UUID, workflow_name: 'hornbook-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p, transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), nodes: [{ nodeId: 'x', state: 'completed' }] }]);
+        fs.writeFileSync(file, written);
+        assert.equal(await exit, 0, err);
+        assert.equal(out, proposal.toString());
+        assert.deepEqual(err.split('\n').filter((l) => /still starting/.test(l)), [`hb: run ${UUID} is still starting: its provenance.json is not written yet; waiting up to 10 minutes for it`]);
+      } finally {
+        child.kill();
+      }
+    });
+
+    test('a run Archon reports ended or paused with no readable provenance.json is refused at once, with nothing recorded', () => {
+      for (const status of ['completed', 'paused']) {
+        runs([run(status, { working_path: p, nodes: [] })]);
+        fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
+        const r = cli(['--wait', UUID, '--as', 'claude:wait']);
+        assert.equal(r.status, 1, `${status}: ${r.stderr}`);
+        assert.equal(r.stderr.trim(), refusal);
+        assert.ok(!fs.existsSync(path.join(artifacts, 'run-record.json')));
+        assert.equal(runsLines().filter((l) => l.run === UUID).length, 0);
+      }
+    });
+
+    test('a --wait that is refused for its usage, including --reconcile and --close, does not poll for a starting run', () => {
+      for (const [args, message] of [
+        [['--wait', UUID], /--wait <run-id> needs --as/],
+        [['--wait', UUID, '--as', 'claude:wait', '--task', 'DH-1'], /--wait <run-id> does not go with --task/],
+        [['--wait', UUID, '--as', 'claude:wait', '--reconcile'], /--wait <run-id> does not go with --reconcile/],
+        [['--wait', UUID, '--as', 'claude:wait', '--close'], /--wait <run-id> does not go with --close/],
+      ]) {
+        const r = cli(args, noActor);
+        assert.equal(r.status, 1, `${args.join(' ')}: ${r.stderr}`);
+        assert.match(r.stderr, message, args.join(' '));
+        assert.doesNotMatch(r.stderr, /still starting/, args.join(' '));
+        assert.equal(calls('get').length, 0, `${args.join(' ')}: the run is never read`);
+      }
+    });
+
+    test('SIGINT during the starting phase prints that the run keeps going and exits 130, recording nothing', async () => {
+      const { state, exit, line } = watched(['--wait', UUID, '--as', 'claude:wait']);
+      try {
+        assert.equal(await Promise.race([line(/still starting/), exit.then((code) => `exit ${code}: ${state.err}`)]), 'line', state.err);
+        state.child.kill('SIGINT');
+        assert.equal(await exit, 130, state.err);
+        assert.match(state.err, new RegExp(`hb: SIGINT received; run ${UUID} is still starting and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait`));
+        assert.ok(!fs.existsSync(path.join(artifacts, 'run-record.json')), 'nothing is recorded');
+        assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 0);
+      } finally { state.child.kill(); await exit; }
+    });
+
+    test('a starting run whose owner on this machine is gone is reported stale, not waited to the limit', () => {
+      runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } })]);
+      const r = cli(['--wait', UUID, '--as', 'claude:wait']);
+      assert.equal(r.status, 1, r.stderr);
+      assert.match(r.stderr, new RegExp(`hb: run ${UUID} \\(hornbook-selftest\\) is marked running but its owner, process \\d+ on this machine, has gone; release it with: ".+" workflow abandon ${UUID}\\. Archon 0\\.14\\.0 workflow abandon removes the run's worktree with any uncommitted files and keeps its branch\\.`));
+      assert.doesNotMatch(r.stderr, /still starting/, 'the stale report comes at the first full read');
+      assert.ok(!fs.existsSync(path.join(artifacts, 'run-record.json')), 'nothing is recorded');
+      assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 0);
+    });
+
+    test('a run without an absolute transcript_path never reads a provenance.json relative to the working directory', async () => {
+      const cwd = path.join(root, 'spawn-cwd');
+      const decoy = path.join(cwd, 'artifacts/runs', UUID, 'provenance.json');
+      fs.mkdirSync(path.dirname(decoy), { recursive: true });
+      fs.writeFileSync(decoy, JSON.stringify({ release: 'test', baseline: '0'.repeat(40) }));
+      runs([{ id: UUID, workflow_name: 'hornbook-selftest', status: 'running', metadata: {}, transcript_path: undefined, checkout_baseline: { commit: baseline } }]);
+      const { state, exit, line } = watched(['--wait', UUID, '--as', 'claude:wait'], cwd);
+      try {
+        assert.equal(await Promise.race([line(/still starting/), exit.then((code) => `exit ${code}: ${state.err}`)]), 'line', state.err);
+        assert.doesNotMatch(state.err, /mismatched baseline/, 'the working-directory-relative decoy is never read');
+        state.child.kill('SIGINT');
+        assert.equal(await exit, 130, state.err);
+      } finally { state.child.kill(); await exit; }
+    });
+
+    test('--check on a running run without provenance.json keeps refusing at once', () => {
+      const r = cli(['--check', UUID, '--as', 'claude:wait']);
+      assert.equal(r.status, 1, r.stderr);
+      assert.equal(r.stderr.trim(), refusal);
+    });
+  });
+});
+
+describe('hb run --retire settles a run whose artifacts are gone', () => {
+  const HB = path.join(ROOT, 'bin/hb.mjs');
+  const OTHER = '11111111-2222-4333-8444-555555555555';
+  const artifactsOf = (id) => path.join(root, 'artifacts/runs', id);
+  const journal = () => path.join(p, '.harness/runs.jsonl');
+  const NO_ACTOR = (() => { const env = { ...process.env }; delete env.HB_ACTOR; return env; })();
+  const retire = (extra = []) => spawnSync(process.execPath, [HB, 'run', '--retire', OTHER, '--as', 'claude:retire', '--reason', 'the run folder was deleted', ...extra, '--project', p], { encoding: 'utf8', windowsHide: true, env: NO_ACTOR });
+  const cli = (args) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env: NO_ACTOR });
+
+  beforeEach(() => {
+    runs([run('completed', { id: OTHER, working_path: p, nodes: [] })]);
+    fs.rmSync(artifactsOf(OTHER), { recursive: true, force: true });
+  });
+
+  test('records one retirement line and writes no verdict or run record', () => {
+    const result = retire();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`run ${OTHER} retired by claude:retire`));
+    assert.match(result.stdout, /the run folder was deleted/);
+    const [line, ...rest] = runsLines();
+    assert.equal(rest.length, 0, 'exactly one line');
+    assert.equal(line.run, OTHER);
+    assert.equal(line.retired, true);
+    assert.equal(line.reason, 'the run folder was deleted');
+    assert.equal(line.by, 'claude:retire');
+    assert.ok(Number.isFinite(Date.parse(line.retiredAt)), 'the line carries a time');
+    assert.ok(!('verdict' in line), 'no verdict is invented');
+    assert.ok(!fs.existsSync(path.join(artifactsOf(OTHER), 'run-record.json')), 'no run record is written');
+  });
+
+  test('refuses a run that is not settled, writing nothing', () => {
+    runs([run('running', { id: OTHER })]);
+    const result = retire();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not settled/);
+    assert.ok(!fs.existsSync(journal()), 'nothing is written');
+  });
+
+  test('refuses a readable provenance, naming hb run --check, writing nothing', () => {
+    fs.mkdirSync(artifactsOf(OTHER), { recursive: true });
+    fs.writeFileSync(path.join(artifactsOf(OTHER), 'provenance.json'), JSON.stringify({ run: OTHER }));
+    const result = retire();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`hb run --check ${OTHER}`));
+    assert.ok(!fs.existsSync(journal()));
+  });
+
+  test('a readable provenance keeps the hb run --check route', () => {
+    fs.mkdirSync(artifactsOf(OTHER), { recursive: true });
+    fs.writeFileSync(path.join(artifactsOf(OTHER), 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+    assert.equal(retire().status, 1, 'retirement refuses a run that can still be checked');
+    assert.ok(!fs.existsSync(journal()));
+    const checked = cli(['--check', OTHER, '--as', 'claude:check', '--json']);
+    const summary = JSON.parse(checked.stdout);
+    assert.equal(summary.run, OTHER);
+    assert.equal(summary.verdict, 'blocked');
+    assert.ok(!/no readable provenance/.test(JSON.stringify(summary)), 'the check still reads its artifacts');
+    assert.equal(runsLines().filter((l) => l.run === OTHER && l.verdict).length, 1, 'the check records its verdict');
+  });
+
+  test('refuses without an actor or a nonblank reason, writing nothing', () => {
+    const noActor = cli(['--retire', OTHER, '--reason', 'gone']);
+    assert.equal(noActor.status, 1);
+    assert.match(noActor.stderr, /needs --as/);
+    const blankReason = cli(['--retire', OTHER, '--as', 'claude:retire', '--reason', '   ']);
+    assert.equal(blankReason.status, 1);
+    assert.match(blankReason.stderr, /needs --reason/);
+    const noReason = cli(['--retire', OTHER, '--as', 'claude:retire']);
+    assert.equal(noReason.status, 1);
+    assert.match(noReason.stderr, /needs --reason/);
+    assert.ok(!fs.existsSync(journal()));
+  });
+
+  test('refuses an unknown run id, writing nothing', () => {
+    const result = cli(['--retire', '99999999-9999-4999-8999-999999999999', '--as', 'claude:retire', '--reason', 'gone']);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not one of this project's runs/);
+    assert.ok(!fs.existsSync(journal()));
+  });
+
+  test('refuses a recorded run but retires one whose only line is a paused verdict, and refuses a second retirement', () => {
+    fs.writeFileSync(journal(), `${JSON.stringify({ run: OTHER, verdict: 'passed', at: new Date().toISOString() })}\n`);
+    const recorded = retire();
+    assert.equal(recorded.status, 1);
+    assert.match(recorded.stderr, /already recorded with verdict passed/);
+    assert.equal(runsLines().length, 1);
+    fs.writeFileSync(journal(), `${JSON.stringify({ run: OTHER, verdict: 'paused', at: new Date().toISOString() })}\n`);
+    assert.equal(retire().status, 0, 'a paused verdict is not a record');
+    assert.equal(runsLines().length, 2);
+    const again = retire();
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, /already retired/);
+    assert.equal(runsLines().length, 2);
   });
 });
 

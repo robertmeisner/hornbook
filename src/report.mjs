@@ -5,11 +5,39 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { archonBin, archonEnv } from './archon.mjs';
+import { settleLine } from '../components/backlog/lib/format.mjs';
+import { archonBin, archonEnv, taskScript } from './archon.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, writeJsonAtomic } from './util.mjs';
+import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
+import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
+
+// hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
+// its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
+const FLOW = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'];
+export function flowOf(project, { since, read = (args) => taskScript(project, args) } = {}) {
+  const rows = read(['list', '--all', '--json', '--no-fetch']).tasks ?? [];
+  const moved = new Set((read(['history', '--json', '--no-fetch']).history ?? []).filter((h) => h.at >= since).map((h) => h.task));
+  const brief = read(['brief', '--json', '--no-fetch']);
+  const stages = FLOW.map((stage) => {
+    const tasks = rows.filter((t) => t.stage === stage).map((t) => t.id);
+    return { stage, count: tasks.length, tasks, moved: tasks.filter((id) => moved.has(id)) };
+  });
+  return { since, stages, waitingOnPerson: brief.decisions ?? [] };
+}
+export const flowText = (f) => [
+  `flow since ${f.since}: stage, count, moved`,
+  ...f.stages.map((s) => `  ${s.stage.padEnd(12)} ${String(s.count).padStart(3)}${s.moved.length ? `  moved: ${s.moved.join(', ')}` : ''}`),
+  f.waitingOnPerson.length ? `waiting on a person: ${f.waitingOnPerson.map((d) => `${d.task} ${d.kind}`).join(', ')}` : 'waiting on a person: none',
+  ...f.waitingOnPerson.filter((d) => d.kind === 'owner-question').map((d) => `  ${d.task} owner-question: ${d.settle ?? settleLine(d.task)}`),
+].join('\n');
 
 const IN_FLIGHT = new Set(['running', 'pending', 'queued']);
+const builtInWorkflows = new Set(Object.values(WORKFLOW_RENAMES));
+const workflowOutcome = (name) => {
+  const workflow = currentWorkflow(name);
+  return builtInWorkflows.has(workflow) ? workflow.slice('hornbook-'.length) : String(workflow ?? '');
+};
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -64,7 +92,7 @@ const time = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : -Infini
 function providerOf(project, release) {
   if (!/^[\w.+-]+$/.test(String(release ?? ''))) return 'Unknown';
   let models;
-  try { models = JSON.parse(fs.readFileSync(path.join(project, '.harness/releases', String(release), 'release.json'), 'utf8'))?.archon?.models; } catch { return 'Unknown'; }
+  try { models = JSON.parse(fs.readFileSync(statePath(project, 'releases', String(release), 'release.json'), 'utf8'))?.archon?.models; } catch { return 'Unknown'; }
   const picks = Object.values(models ?? {}).flatMap((w) => Object.values(w ?? {}));
   if (!picks.length || picks.some((p) => !p || typeof p.provider !== 'string' || typeof p.model !== 'string' || !p.model.trim())) return 'Unknown';
   if (picks.every((p) => p && onDeepseek(p))) return 'DeepSeek';
@@ -80,18 +108,19 @@ const live = (items) => (items ?? []).filter((i) => i.id !== 'unavailable').leng
 // AC #2: the counts of Running, Needs you and Next; unavailable items are never counted, but any of them
 // (in any block) keeps the line from claiming the project is quiet.
 export function statusOf({ needsYou = [], done = [], running = [], next = [], numbers = [] } = {}) {
-  const [runningCount, needsCount, readyCount] = [live(running), live(needsYou), live(next)];
+  // A claim row is ownership, not a run: only the runs Archon has in flight count as running (DH-383).
+  const [runningCount, needsCount, readyCount] = [live(running.filter((i) => !String(i.outcome ?? '').startsWith('claim '))), live(needsYou), live(next)];
   if (runningCount || needsCount || readyCount) return `${runningCount} running · ${needsCount} need you · ${readyCount} ready`;
   return [needsYou, done, running, next, numbers].flat().some((i) => i.id === 'unavailable') ? '0 running · 0 need you · 0 ready' : 'All quiet — nothing needs you';
 }
 
-export async function report(project, { since, now, runs = defaultRuns, balance = defaultBalance, env = process.env } = {}) {
+export async function report(project, { since, now, runs = defaultRuns, balance = defaultBalance, env = process.env, ui = uiStateOf } = {}) {
   now ??= new Date().toISOString();
   since ??= new Date(Date.parse(now) - WINDOW_MS).toISOString();
   const nowMs = Date.parse(now), sinceMs = Date.parse(since);
 
   // The ledger command runs read-only; a failure makes only the ledger part unavailable.
-  const script = path.join(project, '.harness/bin/task.mjs');
+  const script = statePath(project, 'bin/task.mjs');
   let data = null, ledgerError = null;
   if (!fs.existsSync(script)) ledgerError = 'no backlog in this project';
   else {
@@ -109,6 +138,15 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const done = fromLedger(data?.done);
   const next = fromLedger(data?.next);
 
+  // The run log: launch lines name each run hb started, and verdict lines carry the window's numbers below.
+  let lines = [], logError = null;
+  try {
+    lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').filter((l) => l.trim())
+      .map((l) => JSON.parse(l));
+    if (lines.some((l) => !l || typeof l !== 'object' || Array.isArray(l))) { lines = []; logError = 'run log is unreadable'; }
+  } catch (e) { logError = e.code === 'ENOENT' ? 'no run log in this project' : e instanceof SyntaxError ? 'run log is unreadable' : e.message; }
+  const launched = new Set(lines.flatMap((l) => (typeof l?.run === 'string' ? [l.run] : [])));
+
   // Running: Archon's in-flight runs for this checkout first, newest start first, then the active claims.
   const running = [];
   let listed = await runs(project, env);
@@ -116,14 +154,20 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   if (listed?.error) running.push(unavailable('Runs', listed.error));
   else {
     const checkout = normPath(path.dirname(commonDir(project) ?? path.join(project, '.git')));
-    const inFlight = (listed.runs ?? [])
-      .filter((x) => IN_FLIGHT.has(x?.status) && x?.metadata?.workflow_source?.origin && normPath(x.metadata.workflow_source.origin) === checkout)
+    // A hornbook-task run with a task card's effort reads its workflow from a temporary source (DH-1032), so the origin of
+    // its workflow source is that folder; the launch line in this project's log is what still makes it this checkout's run.
+    const own = (x) => {
+      const origin = x?.metadata?.workflow_source?.origin;
+      if (typeof origin !== 'string' || !origin) return false;
+      return normPath(origin) === checkout || (launched.has(x.id) && path.basename(origin).startsWith('hb-workflow-source-'));
+    };
+    const inFlight = (listed.runs ?? []).filter((x) => IN_FLIGHT.has(x?.status) && own(x))
       .sort((a, b) => time(b.started_at) - time(a.started_at));
     for (const x of inFlight) {
       const first = String(x.user_message ?? '').trim().split(/\s+/)[0];
       running.push({
         id: TASK_ID.test(first) ? first : String(x.id ?? '').slice(0, 8),
-        outcome: String(x.workflow_name ?? '').replace(/^harness-/, ''),
+        outcome: workflowOutcome(x.workflow_name),
         result: `${x.current_step_name ?? x.status}, ${elapsed(x.started_at, nowMs)}`,
       });
     }
@@ -136,12 +180,6 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
 
   // Numbers: the windowed run log, then provider spend, the newest test count and the release activations.
   const numbers = [];
-  let lines = [], logError = null;
-  try {
-    lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').split('\n').filter((l) => l.trim())
-      .map((l) => JSON.parse(l));
-    if (lines.some((l) => !l || typeof l !== 'object' || Array.isArray(l))) { lines = []; logError = 'run log is unreadable'; }
-  } catch (e) { logError = e.code === 'ENOENT' ? 'no run log in this project' : e instanceof SyntaxError ? 'run log is unreadable' : e.message; }
   const windowRuns = lines.filter((l) => Date.parse(l.at) >= sinceMs);
   const verdict = (v) => windowRuns.filter((l) => l.verdict === v).length;
   numbers.push(logError ? unavailable('Runs', logError)
@@ -205,10 +243,12 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   }
   numbers.push(...spend);
 
-  if (!ledgerError && data?.tests) numbers.push({ id: 'Tests', outcome: `${data.tests.pass}/${data.tests.total}`, result: `${data.tests.task}, ${data.tests.release || 'release not recorded'}` });
+  // The newest verify receipt names no count when pass and total are null; its completed checks are shown instead (DH-966).
+  const testsOutcome = (t) => (t.pass === null ? `count not recorded (${(t.checks ?? []).map((c) => `${c.name} exit ${c.exitCode}`).join(', ')})` : `${t.pass}/${t.total}`);
+  if (!ledgerError && data?.tests) numbers.push({ id: 'Tests', outcome: testsOutcome(data.tests), result: `${data.tests.task}, ${data.tests.release || 'release not recorded'}` });
 
   let active = null, releasesError = null;
-  try { active = JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8')); } catch (e) { releasesError = e.code === 'ENOENT' ? 'no active release record' : e.message; }
+  try { active = JSON.parse(fs.readFileSync(statePath(project, 'active.json'), 'utf8')); } catch (e) { releasesError = e.code === 'ENOENT' ? 'no active release record' : e.message; }
   if (!releasesError && !active?.release) releasesError = 'no active release record';
   if (!releasesError && active.history != null && (!Array.isArray(active.history) || active.history.some((h) => !h || typeof h !== 'object' || Array.isArray(h)))) releasesError = 'active release history is unreadable';
   if (releasesError) numbers.push(unavailable('Releases', releasesError));
@@ -221,7 +261,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   }
 
   const status = statusOf({ needsYou, done, running, next, numbers });
-  return { ledger, now, since, status, needsYou, done, running, next, numbers };
+  return { ledger, now, since, status, needsYou, done, running, next, numbers, uiState: await ui(project) };
 }
 
 const cell = (v) => String(v ?? '').replaceAll('|', '\\|').replace(/\r?\n/g, ' ');
@@ -235,5 +275,6 @@ export function render(data) {
     if (items.length < 3) for (const i of items) lines.push(`- ${cell(i.id)} — ${cell(i.outcome)}: ${cell(i.result)}`);
     else lines.push('| ID | Outcome | Result |', '|---|---|---|', ...items.map((i) => `| ${cell(i.id)} | ${cell(i.outcome)} | ${cell(i.result)} |`));
   }
+  if (data.uiState) lines.push(uiStateText(data.uiState));
   return `${lines.join('\n')}\n`;
 }

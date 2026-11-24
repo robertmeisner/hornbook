@@ -1,3 +1,4 @@
+import { sharedWorkflowFile, currentWorkflow } from './names.mjs';
 // Spend limits: what a run and a day may cost, and the spend Archon reports. Pure functions of Archon's JSON,
 // except releaseLimits, which reads one file.
 import path from 'node:path';
@@ -5,12 +6,28 @@ import { readJson } from './util.mjs';
 
 // From Archon's record for dev-harness on 2026-11-04: the largest run $16.59 and 29.3M tokens, the largest capped step
 // $3.17, the heaviest day at least $272.68 and 348.6M tokens. Run limits about 2x, stepUsd about 3x, day limits 3-4x.
-export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 60000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 };
-export const LIMITS_FILE = 'archon/harness/.shared/limits.json';
+// 2026-11-11 (owner decision): the token limits were raised, a run from 60M to 400M and a day from 1.5B to 4B. Tokens here are input plus output and
+// input holds the cache reads in full; an implement step that works through a whole task in one run re-reads its
+// context from the cache on every call (a consumer run: 137M tokens, 99.6% of them cache reads, stopped after its work
+// was done). The money limits are unchanged and stay the bound on spend. Since DH-655 the run's token limit counts a
+// cache read at CACHE_READ_WEIGHT, so that run would have counted about 14M; the day's token limit counts raw tokens.
+export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 };
+// What one token read from the cache counts toward a run's token limit. The providers in use bill a cache read at
+// about a tenth of fresh input, so a tenth keeps that limit in step with what a run costs.
+export const CACHE_READ_WEIGHT = 0.1;
+
+// The tokens the run limit counts: input plus output, with the cache reads inside the input at their weight. A cache count
+// that is absent or impossible (negative, or above the input) is not trusted, and the whole input counts.
+export function weighedTokens(input, cacheRead, output) {
+  const all = Number(input) || 0;
+  const cached = Number.isFinite(cacheRead) && cacheRead > 0 && cacheRead <= all ? cacheRead : 0;
+  return Math.round(all - cached + cached * CACHE_READ_WEIGHT + (Number(output) || 0));
+}
+export const LIMITS_FILE = 'archon/hornbook/.shared/limits.json';
 
 // The defaults with a project's own limits on top; every message names the key.
-export function resolveLimits(own = {}) {
-  const fail = (msg) => { throw new Error(`harness.json: ${msg}`); };
+export function resolveLimits(own = {}, manifest = 'the manifest') {
+  const fail = (msg) => { throw new Error(`${manifest}: ${msg}`); };
   if (own === null || typeof own !== 'object' || Array.isArray(own)) fail('limits must be an object');
   for (const [k, v] of Object.entries(own)) {
     if (!(k in DEFAULT_LIMITS)) fail(`limits.${k} is not a limit; use ${Object.keys(DEFAULT_LIMITS).join(', ')}`);
@@ -22,7 +39,7 @@ export function resolveLimits(own = {}) {
 }
 
 // A release built before spend limits has no limits file and runs on the defaults.
-export const releaseLimits = (releaseDir) => readJson(path.join(releaseDir, LIMITS_FILE), DEFAULT_LIMITS);
+export const releaseLimits = (releaseDir) => readJson(sharedWorkflowFile(releaseDir, 'limits.json'), DEFAULT_LIMITS);
 
 const AI = new Set(['agent', 'loop']);
 const FINISHED = new Set(['completed', 'failed']);
@@ -53,8 +70,20 @@ export function runSpend(detail) {
   return spend;
 }
 
+// The tokens of one run as its token limit counts them: the AI nodes runSpend counts, each weighed by its cache reads.
+// runSpend's own tokens stay raw, and so do the records that carry them.
+export function weighedRunTokens(detail) {
+  let sum = 0;
+  for (const n of detail?.nodes ?? []) {
+    const t = AI.has(n.execution?.node?.kind) ? n.execution.spend?.tokens : null;
+    if (t?.source === 'provider') sum += weighedTokens(t.value?.input, t.value?.cacheRead, t.value?.output);
+  }
+  return sum;
+}
+
 // This project's runs that started on the local calendar day of now. A run with recorded totals uses them; any other
 // run (running, cancelled, failed early) is summed from its nodes. A scope fallback lists other projects' runs: none count.
+// The day counts raw tokens: its limit is not weighed.
 export function daySpend(listing, getDetail, now = new Date()) {
   const day = { usd: 0, tokens: 0, runs: 0 };
   if (listing?.scopeFallback) return day;
@@ -79,10 +108,13 @@ const usd = (x) => `$${x.toFixed(2)}`;
 const tokens = (x) => String(Math.round(x));
 
 // The reason a run must stop, or null. A limit is reached at >=; the day limits count today's earlier runs too.
-export function overLimit({ run, dayBefore = { usd: 0, tokens: 0 } }, limits, { day = true } = {}) {
+// `weighed` is the run's weighedRunTokens: the run's token limit counts it when the caller gives it, and says so when
+// it differs from the raw count. The day's limits always count raw tokens.
+export function overLimit({ run, dayBefore = { usd: 0, tokens: 0 }, weighed }, limits, { day = true } = {}) {
   const after = run.last ? ` after step ${run.last}` : '';
   if (run.usd >= limits.runUsd) return `run limit ${usd(run.usd)} of ${usd(limits.runUsd)} reached${after}`;
-  if (run.tokens >= limits.runTokens) return `run limit ${tokens(run.tokens)} of ${tokens(limits.runTokens)} tokens reached${after}`;
+  const counted = weighed ?? run.tokens;
+  if (counted >= limits.runTokens) return `run limit ${tokens(counted)} of ${tokens(limits.runTokens)} tokens reached${after}${counted === run.tokens ? '' : ` (cache reads count ${CACHE_READ_WEIGHT}; ${tokens(run.tokens)} tokens in all)`}`;
   if (!day) return null;
   const u = dayBefore.usd + run.usd;
   const t = dayBefore.tokens + run.tokens;
@@ -91,11 +123,45 @@ export function overLimit({ run, dayBefore = { usd: 0, tokens: 0 } }, limits, { 
   return null;
 }
 
+// An AI step Archon does not cap: a loop (Archon 0.13.2 ignores maxBudgetUsd there) or a step on a provider known not to be
+// Claude. A provider Archon does not report counts as capped.
+const provider = (n) => n.execution?.binding?.provider;
+const uncapped = (n) => AI.has(n.execution?.node?.kind) && (n.execution.node.kind === 'loop' || (!!provider(n) && provider(n) !== 'claude'));
+// The one step a run over its limit may still finish: a Claude agent step whose id, without its -r<n> suffix, is review.
+const allowedReview = (n) => n.execution?.node?.kind === 'agent' && provider(n) === 'claude' && n.nodeId.replace(/-r\d+$/, '') === 'review';
+
+// DH-740: the reason a run must stop (or, final, is blocked), or null; the one decision the foreground wait, the detached
+// supervisor and the final check share. It is overLimit's answer, except a hornbook-task run that the uncapped steps carried over
+// its run limit (its capped steps alone are under it, no day limit is reached) lets a running review finish and is stopped
+// when any other AI step runs, or when the allowed reviews' own spend reaches stepUsd while an AI step runs. Bash steps are never stopped.
+export function spendStop({ workflow, detail, dayBefore, limits, final = false }) {
+  const spend = runSpend(detail);
+  const weighed = weighedRunTokens(detail);
+  const full = overLimit({ run: spend, dayBefore, weighed }, limits, { day: !final });
+  if (!full || currentWorkflow(workflow) !== 'hornbook-task') return full;
+  const runOnly = overLimit({ run: spend, weighed }, limits, { day: false });
+  const dayOver = !final && overLimit({ run: spend, dayBefore, weighed }, { ...limits, runUsd: Infinity, runTokens: Infinity });
+  if (!runOnly || dayOver) return full;
+  const nodes = detail.nodes ?? [];
+  const capped = { nodes: nodes.filter((n) => !uncapped(n)) };
+  if (overLimit({ run: runSpend(capped), weighed: weighedRunTokens(capped) }, limits, { day: false })) return full;
+  const carrier = runSpend({ nodes: nodes.filter(uncapped) }).last ?? spend.last;
+  const reason = overLimit({ run: { ...spend, last: carrier }, weighed }, limits, { day: false });
+  const reviews = nodes.filter(allowedReview);
+  if (final) return reviews.length ? `${reason}; the review was allowed to finish` : full;
+  const running = nodes.filter((n) => AI.has(n.execution?.node?.kind) && n.state === 'running');
+  const refused = running.find((n) => !allowedReview(n));
+  if (refused) return `${reason}; step ${refused.nodeId} is not allowed to start while over the limit, only a review may finish`;
+  const reviewUsd = reviews.reduce((sum, n) => sum + (spend.nodes[n.nodeId]?.usd ?? 0), 0);
+  if (running.length && reviewUsd >= limits.stepUsd) return `${reason}; the allowed review steps spent ${usd(reviewUsd)}, reaching the ${usd(limits.stepUsd)} step limit`;
+  return null;
+}
+
 // Why no new run may start today, or null.
 export function dayRefusal(day, limits) {
   if (day.usd < limits.dayUsd && day.tokens < limits.dayTokens) return null;
   return `daily limit reached: today's spend for this project is ${usd(day.usd)} of ${usd(limits.dayUsd)} and ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, across ${day.runs} runs. `
-    + 'New runs start again after local midnight. To allow more today, raise limits.dayUsd or limits.dayTokens in harness.json, then run hb build --bump patch and hb apply';
+    + 'New runs start again after local midnight. To allow more today, raise limits.dayUsd or limits.dayTokens in the manifest, then run hb build --bump patch and hb apply';
 }
 
 const CAP = /exceeded cost cap of \$(\d+(?:\.\d+)?)/;
@@ -110,3 +176,101 @@ export function capStop(nodes) {
 }
 
 export const spendLine = (day, limits) => `spend today ${usd(day.usd)} of ${usd(limits.dayUsd)}, ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, ${day.runs} runs`;
+
+// The `spend:` line of `hb run --preflight` (DH-786): the AI steps (from renderedSteps) with no dollar cap inside the step,
+// each named once without its -r<n> round suffix and its -fresh twin mark (as workflowSteps maps a node to its source step),
+// or null when every step is capped. The wording is fixed. There is no dollar figure for the worst case: only
+// max_iterations bounds a loop's tries, not their cost.
+export function spendGapLine(steps, limits) {
+  const names = new Set(steps.filter((s) => !s.capped).map((s) => `${s.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')} (${s.loop ? 'loop on ' : ''}${s.provider})`));
+  if (!names.size) return null;
+  return `spend: no dollar cap inside step ${[...names].join(', ')}; hb reads a step's spend only when it ends, so one such step can take a run past its limits of ${usd(limits.runUsd)} and ${tokens(limits.runTokens)} tokens by its whole cost (USD limits count provider-reported cost; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling`;
+}
+
+// DH-1051: the cap each Claude step gets follows what that step has cost in this project's newest passed runs, and stays
+// at the configured stepUsd until at least STEP_CAP_SAMPLES runs measured it. A sample is one node's provider-reported
+// USD in a readable run record whose binding for that node names the same provider, model and effort; at most
+// STEP_CAP_RUNS passed runs are read, the newest first, and a run counts once (its newest journal line). A run a cap
+// stopped gives its stopped node's sample too (DH-1054), kept beside the newest STEP_CAP_RUNS passed ones.
+export const STEP_CAP_SAMPLES = 5;
+export const STEP_CAP_RUNS = 20;
+
+// The measured sample one run record gives for each of its AI nodes: the provider-reported USD with the binding the
+// record names for it. Only a positive USD of a node whose binding the record names counts.
+export function recordSamples(record) {
+  const samples = {};
+  for (const [node, spend] of Object.entries(record?.spend?.nodes ?? {})) {
+    const usd = Number(spend?.usd);
+    if (!(usd > 0)) continue;
+    const binding = record.bindings?.[node];
+    const step = record.steps?.[node];
+    const provider = binding?.provider ?? step?.provider ?? null;
+    const model = binding?.requestedModel ?? step?.model ?? null;
+    if (!provider || !model) continue;
+    samples[node] = { provider, model, effort: binding?.effort ?? null, usd };
+  }
+  return samples;
+}
+
+// DH-1054: the node a run's stop reason reports as having reached its cap, or null. The recorded reason carries no
+// `spend limit: ` prefix, so a cap stop is the whole reason: `step <node> reached its $<cap> cap`.
+const CAP_STOP = /^step (\S+) reached its \$\d+(?:\.\d+)? cap$/;
+export const capStoppedNode = (stopped) => CAP_STOP.exec(typeof stopped === 'string' ? stopped : '')?.[1] ?? null;
+
+// The one sample a cap-stopped run gives: its stopped node's, under recordSamples' checks, marked so stepCaps keeps it
+// beside the newest STEP_CAP_RUNS passed samples. Its other nodes give no sample.
+export function capStopSample(record, node) {
+  const sample = recordSamples(record)[node];
+  return sample ? { ...sample, capStopped: true } : null;
+}
+
+// The same provider, model and effort: an effort the record does not name is not compared, because a record without a
+// model mapping names only the run's own.
+const sameBinding = (sample, step) => sample.provider === step.provider && sample.model === step.model
+  && (!sample.effort || !step.effort || sample.effort === step.effort);
+
+// Rounded up to the cent without the float noise of a product such as 2.1 x 100.
+const ceilCent = (x) => Math.ceil(Number((x * 100).toFixed(6))) / 100;
+
+// The cap the measured samples give a step: min(stepUsd, max(2 x p90, the largest sample)) rounded up to the cent, with
+// p90 the nearest-rank 90th percentile (the ascending sample at 1-based position ceil(0.9 x n)); so a step whose largest
+// measured cost is above twice p90 keeps that largest cost as its cap and is never cut below a cost it has paid.
+// `samples` are the step's measured samples.
+export function measuredCap(samples, stepUsd) {
+  const sorted = samples.map((s) => s.usd).sort((a, b) => a - b);
+  return Math.min(stepUsd, ceilCent(Math.max(2 * sorted[Math.ceil(0.9 * sorted.length) - 1], sorted.at(-1))));
+}
+
+// Each capped Claude step's cap and the sample count it used, as a release records them: { node: { usd, samples } }.
+// `steps` are the rendered workflow's capped Claude steps ({ node, provider, model, effort, capUsd }) and
+// `samples[node]` the measured samples of that node; the configured cap (stepUsd, or a lower cap the workflow sets) is
+// the ceiling, and a lower cap the workflow itself sets is never raised.
+export function stepCaps(steps, samples = {}, stepUsd) {
+  const caps = {};
+  for (const step of steps) {
+    const configured = Math.min(step.capUsd ?? stepUsd, stepUsd);
+    const measured = (samples[step.node] ?? []).filter((s) => s.usd > 0 && sameBinding(s, step));
+    // A cap-stopped sample sits beside the newest STEP_CAP_RUNS passed ones: the window never cuts away a run a cap killed.
+    const kept = [...measured.filter((s) => s.capStopped), ...measured.filter((s) => !s.capStopped).slice(0, STEP_CAP_RUNS)];
+    caps[step.node] = kept.length < STEP_CAP_SAMPLES ? { usd: configured, samples: 0 } : { usd: Math.min(configured, measuredCap(kept, stepUsd)), samples: kept.length };
+  }
+  return caps;
+}
+
+// The one `caps:` line before and after a run (DH-1051): each capped Claude step with its cap and where the cap came
+// from, or null when the release's limits record has none, as a release built before derived caps has none.
+export function capsLine(workflow, stepCaps) {
+  const caps = stepCaps?.[workflow];
+  if (!caps || !Object.keys(caps).length) return null;
+  return `caps: ${Object.entries(caps).map(([node, c]) => `${node} ${usd(c.usd)} (${c.samples ? `from ${c.samples} measured runs` : 'configured'})`).join(', ')}`;
+}
+
+// DH-741: what the next build run does with a task branch that already holds commits, as the implement step and the
+// workflow order really run: implement first (it continues from the commits and adds only what the criteria still lack),
+// then the checks and the independent review on those commits.
+export const ON_BRANCH = 'the new run keeps the commits already on the task branch: its implement step continues from them and adds only what the criteria still lack, then the checks and the independent review run on them; it does not build the task again from scratch';
+
+// The one line for a run stopped at a spend limit, and the next step after it; null for any other run.
+export const stopNotice = (r) => (r.stopped ? `hb: run ${r.run} stopped at a spend limit; this is a spend stop, not an error in the code: ${r.stopped}` : null);
+export const stopNext = (r, actor) => (r.stopped && currentWorkflow(r.workflow) === 'hornbook-task'
+  ? `next: after the limit is raised, hb run hornbook-task --task ${r.recorded?.task ?? '<id>'} --as ${actor ?? '<you>'}; ${ON_BRANCH}` : null);

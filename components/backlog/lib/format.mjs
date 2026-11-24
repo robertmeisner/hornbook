@@ -5,6 +5,9 @@ export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 export const STATUSES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 
+// The thinking efforts a task card may name, the same levels model mappings and the build accept (DH-1032).
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
 // Section key -> heading and Backlog.md sentinel id. Checklists use AC/DOD markers. `hint` is the line under the heading
 // of a new task's form; the parser never reads it.
 export const SECTIONS = {
@@ -51,27 +54,45 @@ export function parseYaml(text) {
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (!line.trim() || line.trimStart().startsWith('#')) continue;
-    const m = line.match(/^([A-Za-z_][\w-]*):(?:\s+(.*))?$/);
-    if (!m) throw new Error(`unreadable front matter line: ${line}`);
-    const [, key, raw = ''] = m;
-    const value = raw.trim();
-    if (value === '' || value === '>-' || value === '|-' || value === '>' || value === '|') {
-      const items = [];
-      const block = [];
-      // Blank lines belong to the block while indented lines follow them.
-      const continues = (j) => j < lines.length && (/^\s+\S/.test(lines[j]) || (!lines[j].trim() && continues(j + 1)));
-      while (continues(i + 1)) {
-        const next = lines[++i];
-        if (!next.trim()) { block.push(''); continue; }
-        const item = next.match(/^\s+-\s+(.*)$/) ?? next.match(/^\s+-$/);
-        if (item && !block.length) items.push(unquote((item[1] ?? '').trim()));
-        else block.push(next.trim());
-      }
-      if (block.length) data[key] = block.join(value.startsWith('|') ? '\n' : ' ');
-      else data[key] = items.length || LIST_FIELDS.has(key) ? items : '';
-    } else if (value.startsWith('[') && value.endsWith(']')) data[key] = splitFlow(value.slice(1, -1));
-    else data[key] = unquote(value);
+    try {
+      if (!line.trim() || line.trimStart().startsWith('#')) continue;
+      const m = line.match(/^([A-Za-z_][\w-]*):(?:\s+(.*))?$/);
+      if (!m) throw new Error(`unreadable front matter line: ${line}`);
+      const [, key, raw = ''] = m;
+      const value = raw.trim();
+      if (/^>(?:[+-]\d*|\d+[+-]?)$/.test(value) && value !== '>-') throw new Error(`unsupported folded indicator: ${value}`);
+      const folded = value === '>' || value === '>-';
+      const plainContinuation = value && !/^[\[\"'|>]/.test(value) && /^\s+\S/.test(lines[i + 1] ?? '');
+      if (folded || plainContinuation) {
+        if (plainContinuation && (/^#/.test(value) || /:(?:\s|$)|\s#/.test(raw))) throw new Error(`unreadable multiline scalar: ${line}`);
+        const parts = plainContinuation ? [value] : [];
+        let indent;
+        while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) {
+          const next = lines[++i];
+          const match = next.match(/^( +)(\S.*)$/);
+          if (!match || (indent !== undefined && match[1].length !== indent) || (plainContinuation ? /:(?:\s|$)|\s#/.test(match[2]) : /:$/.test(match[2])) || match[2].startsWith('#')) throw new Error(`unreadable multiline scalar: ${next}`);
+          indent ??= match[1].length;
+          parts.push(match[2].trimEnd());
+        }
+        if (!parts.length) throw new Error(`unreadable multiline scalar: ${line}`);
+        data[key] = parts.join(' ') + (value === '>' ? '\n' : '');
+      } else if (value === '' || value === '|-' || value === '|') {
+        const items = [];
+        const block = [];
+        // Blank lines belong to the block while indented lines follow them.
+        const continues = (j) => j < lines.length && (/^\s+\S/.test(lines[j]) || (!lines[j].trim() && continues(j + 1)));
+        while (continues(i + 1)) {
+          const next = lines[++i];
+          if (!next.trim()) { block.push(''); continue; }
+          const item = next.match(/^\s+-\s+(.*)$/) ?? next.match(/^\s+-$/);
+          if (value === '' && item && !block.length) items.push(unquote((item[1] ?? '').trim()));
+          else block.push(next.trim());
+        }
+        if (block.length) data[key] = block.join(value.startsWith('|') ? '\n' : ' ');
+        else data[key] = items.length || LIST_FIELDS.has(key) ? items : '';
+      } else if (value.startsWith('[') && value.endsWith(']')) data[key] = splitFlow(value.slice(1, -1));
+      else data[key] = unquote(value);
+    } catch (e) { e.line = i + 1; e.lineText = lines[i]; throw e; }
   }
   if (data.ordinal !== undefined && data.ordinal !== '') data.ordinal = Number(data.ordinal);
   return data;
@@ -80,6 +101,7 @@ export function parseYaml(text) {
 const PLAIN = /^[A-Za-z0-9_./@][\w ./@()+-]*$/;
 function scalar(v) {
   const s = String(v);
+  if (s.includes('\n') || s.includes('\r')) return JSON.stringify(s);
   if (s !== '' && PLAIN.test(s) && !/^(true|false|null|yes|no|~|\d[\d.:\- ]*)$/i.test(s) && !s.endsWith(' ')) return s;
   return `'${s.replace(/'/g, "''")}'`;
 }
@@ -114,7 +136,11 @@ export function parseTask(raw) {
   const text = raw.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!m) throw new Error('task file has no front matter');
-  const meta = parseYaml(m[1]);
+  let meta;
+  try { meta = parseYaml(m[1]); } catch (e) {
+    if (e.line) e.message += ` (line ${e.line + 1}: ${e.lineText})`;
+    throw e;
+  }
   const body = m[2];
   const sections = {};
   for (const [key, s] of Object.entries(SECTIONS)) {
@@ -184,10 +210,16 @@ export const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === '
 
 export const taskVersion = (task) => sha256(canonical(normativeValues(task)));
 
+// One hash per normative section of a task, so a reviewer's earlier answer can be tied to the section it cited (DH-727).
+export const sectionHashes = (task) => { const v = normativeValues(task); return Object.fromEntries(NORMATIVE_SECTIONS.map((k) => [k, sha256(canonical(v[k]))])); };
+
 export function openQuestions(task) {
   return task.sections.questions.split('\n').map((l) => l.match(CHECKLIST)).filter(Boolean)
     .filter(([, mark]) => mark === ' ').map(([, , text]) => ({ text, material: /^material:/i.test(text) }));
 }
+
+// How to settle an open owner question: Open Questions is not normative, so the ticked decision saves without a new version.
+export const settleLine = (id) => `write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save ${id} --as the owner or PO; no new version is made`;
 
 // Any comment shaped like a section marker, defined or not, and a line that is one such comment and nothing else.
 const MARKER = /<!--\s*([^>]*?)\s*:\s*(BEGIN|END)\s*-->/gi;
@@ -275,16 +307,16 @@ export function stamp(at) {
 
 const numbered = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
 // Section key -> label in the run message, in message order.
-const RUN_BLOCKS = [['description', 'Outcome'], ['scope', 'Scope'], ['excluded', 'Excluded'], ['acceptance', 'Acceptance criteria'], ['dod', 'Definition of done'], ['plan', 'Plan']];
+const RUN_BLOCKS = [['description', 'Outcome'], ['scope', 'Scope'], ['excluded', 'Excluded'], ['acceptance', 'Acceptance criteria'], ['dod', 'Definition of done'], ['plan', 'Plan (advisory)']];
 const runBlocks = (sections, meta = {}) => {
   const blocks = RUN_BLOCKS.map(([key, label]) => ({ name: SECTIONS[key].title, text: `${label}:\n${SECTIONS[key].list ? numbered(sections[key]) : sections[key]}` }));
   const paths = Array.isArray(meta.paths) && meta.paths.length ? `\n${meta.paths.map((p) => `- ${p}`).join('\n')}` : ' none';
   const dependencies = Array.isArray(meta.dependencies) && meta.dependencies.length ? meta.dependencies.join(', ') : 'none';
   blocks.splice(3, 0,
-    { name: 'Paths', text: `Paths (the only files and folders this task may change):${paths}` },
-    { name: 'Permissions', text: `Permissions (what this task may do beyond editing its paths and running the project's checks): ${typeof meta.permissions === 'string' && meta.permissions || 'none'}` },
+    { name: 'Paths', text: `Paths (planning and ownership guidance):${paths}` },
+    { name: 'Permissions', text: `Permissions (additional authority beyond ordinary local implementation): ${typeof meta.permissions === 'string' && meta.permissions || 'none'}` },
     { name: 'Environment', text: `Environment (where the acceptance checks run): ${typeof meta.environment === 'string' && meta.environment || 'none'}` },
-    { name: 'Dependencies', text: `Dependencies (tasks this one builds on): ${dependencies}` });
+    { name: 'Dependencies', text: `Dependencies: ${dependencies}` });
   return blocks;
 };
 
@@ -296,9 +328,12 @@ export function runMessage({ id, version, title, sections, meta }, { batchBaseli
     ...runBlocks(sections, meta).map((b) => b.text), notes ? `Coordinator notes: ${notes}` : ''].filter(Boolean).join('\n\n');
 }
 
-// The run-text budget from the ledger's hb.json, 20000 when it names none.
+// Above this many characters grooming advises tightening the task; only the configured budget refuses a run.
+export const RUN_TEXT_WARN = 20000;
+
+// The run-text budget from the ledger's hb.json, 40000 when it names none.
 export function runBudget(hb = {}) {
-  const budget = hb?.maxRunChars === undefined ? 20000 : hb.maxRunChars;
+  const budget = hb?.maxRunChars === undefined ? 40000 : hb.maxRunChars;
   if (!Number.isInteger(budget) || budget <= 0) throw new Error('hb.json maxRunChars must be a positive integer');
   return budget;
 }
@@ -327,4 +362,38 @@ export function taskSize(task, hb = {}) {
   const paths = Array.isArray(listed) ? listed.length : 0;
   const fits = (c) => chars <= c.chars && criteria <= c.criteria && steps <= c.steps && paths <= c.paths;
   return { chars, budget, over: chars > budget, largest, criteria, steps, paths, class: SIZE_CLASSES.find(fits)?.name ?? 'XL' };
+}
+
+// Quoted interface text and code spans count as one piece of a check, whatever punctuation they hold. A span opens
+// after a space or bracket and closes before one, stays on its line and holds at most 120 characters; anything else is
+// counted as unquoted text, so an inch mark (5" wide. It is 6" tall.) never pairs with one in a later sentence.
+// shortcut: single quotes are not read as quotes because an apostrophe looks the same; add them if tasks quote that way.
+const QUOTED = /(?<![\p{L}\p{N}])"[^"\n]{0,120}"(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])`[^`\n]{0,120}`(?![\p{L}\p{N}])|“[^”\n]{0,120}”/gu;
+
+// Mechanical checklist limits apply independently of the size class and run budget. A check is one piece of an
+// acceptance criterion, cut at line ends, semicolons and sentence ends outside quoted text. Scope lines are not checks:
+// they restate what the criteria already check.
+export function taskCheckFinding(task, hb = {}) {
+  const limit = (key, fallback) => {
+    const value = hb[key] === undefined ? fallback : hb[key];
+    if (value !== null && (!Number.isInteger(value) || value <= 0)) throw new Error(`hb.json ${key} must be a positive integer or null`);
+    return value;
+  };
+  const criteriaLimit = limit('maxTaskCriteria', 5), checksLimit = limit('maxTaskChecks', 10);
+  const enforcement = hb.taskSizeEnforcement === undefined ? 'warn' : hb.taskSizeEnforcement;
+  if (!['warn', 'refuse'].includes(enforcement)) throw new Error('hb.json taskSizeEnforcement must be warn or refuse');
+  const criteria = task.sections.acceptance.length;
+  const block = task.body?.match(/<!-- AC:BEGIN -->([\s\S]*?)<!-- AC:END -->/)?.[1];
+  const entries = block === undefined ? task.sections.acceptance.map((item) => item.text) : [];
+  if (block !== undefined) for (const line of block.split('\n')) {
+    const match = line.match(CHECKLIST);
+    if (match) entries.push(match[2]);
+    else if (entries.length) entries[entries.length - 1] += `\n${line}`;
+  }
+  const checks = entries.flatMap((entry) => entry.replace(QUOTED, 'quoted').split(/\r?\n/))
+    .flatMap((line) => line.replace(/^\s*(?:(?:[-+*]|\d+[.)])\s+)(?:\[[ xX]\]\s*)?/, '').split(/;|[.!?]+(?=\s|$)/))
+    .filter((fragment) => fragment.trim()).length;
+  const message = (criteriaLimit !== null && criteria > criteriaLimit) || (checksLimit !== null && checks > checksLimit)
+    ? `${criteria} criteria, ${checks} checks; consider splitting into child tasks` : null;
+  return { criteria, checks, message, enforcement };
 }

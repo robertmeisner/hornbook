@@ -21,7 +21,7 @@
   {
     "id": "SHOP-2",
     "title": "Document the price endpoint",
-    "description": "Refine the task to document the price endpoint and its inputs. Run harness-groom, resolve its grill findings and obtain authorised READY.",
+    "description": "Refine the task to document the price endpoint and its inputs. Run hornbook-groom, resolve its grill findings and obtain authorised READY.",
     "startingState": {
       "stage": "unready",
       "setupReceipts": [

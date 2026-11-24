@@ -1,0 +1,3 @@
+# terra-haiku: every AI step on OpenAI Codex gpt-6.1-terra, except the groom draft, which runs on Claude Haiku at medium with its skills; default effort from harness.json archon.effort.
+default: codex/gpt-6.1-terra
+hornbook-groom.draft: claude/haiku medium

@@ -1,0 +1,9 @@
+# codex-sol runs every AI step on Codex gpt-6.2-sol at high by default, with max for the steps below.
+default: codex/gpt-6.2-sol high
+hornbook-groom.draft: codex/gpt-6.2-sol max
+hornbook-groom.grill-structure: codex/gpt-6.2-sol max
+hornbook-groom.grill-risk: codex/gpt-6.2-sol max
+hornbook-groom.synthesize: codex/gpt-6.2-sol max
+hornbook-task.review: codex/gpt-6.2-sol max
+hornbook-recheck.review: codex/gpt-6.2-sol max
+hornbook-adjudicate.propose: codex/gpt-6.2-sol max

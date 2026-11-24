@@ -9,6 +9,7 @@ import { loadManifest } from '../src/manifest.mjs';
 import { readModelSet, resolveModels } from '../src/models.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { git, readJson, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
@@ -40,17 +41,18 @@ function project({ modelSet, agents, models } = {}) {
 
 const build = (dir) => buildRelease(dir, { outDir: path.join(dir, 'out') });
 const releaseOf = (rel) => readJson(path.join(rel, 'release.json'));
-const flowOf = (rel) => read(path.join(rel, 'archon/harness/fixture-flow/fixture-flow.yaml'));
+const flowOf = (rel) => read(path.join(rel, 'archon/hornbook/fixture-flow/fixture-flow.yaml'));
 
 test("deepseek-only puts every AI step of this repository's workflows on claude/deepseek-flash", async () => {
   const manifest = loadManifest(REPO);
   const dir = path.join(REPO, 'components/workflows');
   const workflows = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
   const models = resolveModels(readModelSet('deepseek-only'), workflows, manifest.archon, manifest.agents);
-  // The set gives no effort, so every pick takes this repository's archon effort.
-  const expected = { ...DS, effort: manifest.archon.effort };
-  assert.ok(Object.keys(models['harness-groom']).includes('draft'));
-  for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, expected, `${w}.${n}`);
+  // The set gives no effort, so every pick takes this repository's archon effort, except the groom synthesis, whose
+  // workflow source hints medium (hb_effort).
+  const expected = (step) => ({ ...DS, effort: step === 'hornbook-groom.synthesize' ? 'medium' : manifest.archon.effort });
+  assert.ok(Object.keys(models['hornbook-groom']).includes('draft'));
+  for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, expected(`${w}.${n}`), `${w}.${n}`);
   await build(project({ modelSet: 'deepseek-only', agents: ['claude'] }));
 });
 
@@ -76,8 +78,8 @@ test('a release that mixes DeepSeek with other steps is refused naming both grou
   await build(project({ models: 'default: claude/deepseek-v4-pro\nreview: claude/deepseek-flash\n' }));
 });
 
-const dsRelease = { archon: { provider: 'claude', models: { 'harness-groom': { draft: DS, synthesize: DS } } } };
-const opusRelease = { archon: { provider: 'claude', models: { 'harness-groom': { draft: OPUS, synthesize: OPUS } } } };
+const dsRelease = { archon: { provider: 'claude', models: { 'hornbook-groom': { draft: DS, synthesize: DS } } } };
+const opusRelease = { archon: { provider: 'claude', models: { 'hornbook-groom': { draft: OPUS, synthesize: OPUS } } } };
 
 test('runEnv points a DeepSeek release at DeepSeek with the trimmed key and no Anthropic credential', () => {
   const env = {
@@ -157,7 +159,7 @@ test('hb run gives the fake Archon the DeepSeek environment, stops without the k
     const calls = path.join(s.root, 'calls.jsonl');
     const envFile = path.join(s.root, 'env.json');
     let error = null;
-    await runWorkflow(s.p, 'harness-groom', 'x', {}).catch((e) => { error = e; });
+    await runWorkflow(s.p, 'hornbook-groom', 'x', {}).catch((e) => { error = e; });
     return { ...s, error, calls: fs.existsSync(calls) ? read(calls).trim().split('\n').map((l) => JSON.parse(l)) : null, env: fs.existsSync(envFile) ? readJson(envFile) : null };
   };
   try {
@@ -201,8 +203,8 @@ test('hb run gives the fake Archon the DeepSeek environment, stops without the k
 
 test('the guide and README document deepseek-only', () => {
   const text = (f) => read(path.join(REPO, f)).replace(/\s+/g, ' ');
-  const guide = text('docs/guide.md');
-  for (const [f, t] of [['docs/guide.md', guide], ['README.md', text('README.md')]]) {
+  const guide = guideText().replace(/\s+/g, ' ');
+  for (const [f, t] of [['docs/guide.md', guide], ['docs/readme-reference.md', text('docs/readme-reference.md')]]) {
     for (const phrase of [/`deepseek-only`/, /`claude\/deepseek-flash`/, /`DEEPSEEK_API_KEY`/, /in your environment, not in a file/, /`hb run` stops/,
       /`hb run` points the whole Archon process at `https:\/\/api\.deepseek\.com\/anthropic`/, /cannot mix DeepSeek with other steps/,
       /[Rr]uns started from `hb serve` are not covered/, /Claude plugins, hooks and skills still load/]) {

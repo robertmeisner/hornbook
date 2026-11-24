@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseTask, taskVersion } from '../components/backlog/lib/format.mjs';
 import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
+import { guideText } from './guide-text.mjs';
 
 const CO = 'claude:coord';
 const KEYS = ['id', 'title', 'status', 'created_date', 'labels', 'dependencies', 'ordinal', 'po', 'owner', 'coordinator', 'implementer',
@@ -33,8 +34,9 @@ const hintsOf = (s, m) => s.lines.slice(0, s.lines.indexOf(begin(m))).filter(Boo
 const reasonsOf = (p, id) => task(p.project, ['status', id, '--json']).gates.find((g) => g.into === 'READY').reasons;
 const EMPTY = [
   'section Description is empty', 'section Scope is empty', 'section Excluded is empty', 'section Acceptance Criteria is empty',
-  'section Definition of Done is empty', 'section Implementation Plan is empty', 'field po is empty', 'field owner is empty',
-  'field coordinator is empty', 'field implementer is empty', 'field baseline is empty', 'field integration is empty',
+  // The owner is not asked at READY: it is a person often named later, and acceptance waits for it (DONE's gate).
+  'section Definition of Done is empty', 'section Implementation Plan is empty', 'field po is empty',
+  'field coordinator is empty', 'field implementer is empty',
   'field environment is empty', 'field permissions is empty', 'field paths is empty', 'no grill receipt',
 ];
 
@@ -51,11 +53,49 @@ describe('hb task new writes the full form', () => {
     };
   });
 
+  test('human role defaults apply to new tasks and explicit flags override them', () => {
+    const p = fixtures.tasks(0);
+    // Another person's name goes into a role only with that person's words; a person records themself without a quote.
+    assert.match(task(p.project, ['role-default', 'po', 'human:ann'], { as: 'human:bob', fail: true }), /names a person: add --channel/);
+    task(p.project, ['role-default', 'po', 'human:ada'], { as: 'human:ada' });
+    assert.match(task(p.project, ['who']), /human:ada/);
+    for (const [role, value] of Object.entries({ po: 'human:ann', owner: 'human:bob', coordinator: 'claude:c', implementer: 'pool:agents' })) {
+      task(p.project, ['role-default', role, value, ...(value.startsWith('human:') ? ['--channel', 'chat: "make it so"'] : [])], { as: 'human:ann' });
+    }
+    // A person overrides the owner default; an agent may not pass over it (DH-711).
+    assert.match(task(p.project, ['new', 'Passed over', '--owner', 'human:override'], { as: CO, fail: true }), /may not change the owner of <the new task> \(human:bob\)/);
+    const meta = parseTask(file(p, task(p.project, ['new', 'Defaults', '--owner', 'human:override', '--json'], { as: 'human:ann' }).id)).meta;
+    assert.deepEqual([meta.po, meta.owner, meta.coordinator, meta.implementer], ['human:ann', 'human:override', 'claude:c', 'pool:agents']);
+    for (const args of [['po', ''], ['invalid', 'x'], ['po', 'a\nb'], ['po', 'x', '--clear']]) {
+      assert.equal(run(p.project, ['role-default', ...args], { as: 'human:ann' }).status, 1);
+    }
+    assert.equal(run(p.project, ['role-default', 'po', 'x'], { as: CO }).status, 1);
+    task(p.project, ['role-default', 'po', '--clear'], { as: 'human:ann' });
+    assert.equal(parseTask(file(p, newTask(p, 'Cleared'))).meta.po, '');
+  });
+
   test('the front matter keeps its keys in order, with status IDEA', () => {
     const { p, id } = form;
     const front = file(p, id).match(/^---\n([\s\S]*?)\n---\n/)[1];
     assert.deepEqual(front.split('\n').filter((l) => /^\w+:/.test(l)).map((l) => l.split(':')[0]), KEYS);
     assert.match(front, /^status: IDEA$/m);
+  });
+
+  test('the role flags write their fields, and an empty or multiline value is refused and writes nothing', () => {
+    const p = fixtures.tasks(0);
+    const id = newTask(p, 'Roles', ['--po', 'human:ann', '--owner', 'human:ann', '--coordinator', 'claude:c', '--implementer', 'pool:agents']);
+    const meta = parseTask(file(p, id)).meta;
+    assert.deepEqual([meta.po, meta.owner, meta.coordinator, meta.implementer], ['human:ann', 'human:ann', 'claude:c', 'pool:agents']);
+    // AC 4: a role given without a value on one line is refused before anything is written.
+    const tip = ledgerTip(p.remote);
+    const count = fs.readdirSync(path.join(p.project, 'backlog/tasks')).length;
+    for (const [flag, value] of [['--po', ''], ['--owner', ''], ['--coordinator', 'a\nb'], ['--implementer', 'a\rb']]) {
+      const res = run(p.project, ['new', 'Refused', flag, value], { as: CO });
+      assert.equal(res.status, 1, flag);
+      assert.equal(res.stderr, `task: ${flag} needs a non-empty value on one line\n`, flag);
+    }
+    assert.equal(ledgerTip(p.remote), tip);
+    assert.equal(fs.readdirSync(path.join(p.project, 'backlog/tasks')).length, count);
   });
 
   test('each section has its heading, one hint line and its marker lines, in form order, with no Final Summary', () => {
@@ -302,8 +342,8 @@ test('save names a missing Scope BEGIN even when Description contains that marke
 describe('the docs define the fields and say where text goes', () => {
   const root = path.join(import.meta.dirname, '..');
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  const guide = read('docs/guide.md');
-  const readme = read('README.md');
+  const guide = guideText();
+  const readme = read('docs/readme-reference.md');
   const skill = read('components/delivery/skills/hb-delivery/SKILL.md');
   const FIELDS = ['title', 'labels', 'dependencies', 'po', 'owner', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'paths', 'permissions'];
   // One bullet per field, with its definition and one example in code.
@@ -319,7 +359,10 @@ describe('the docs define the fields and say where text goes', () => {
 
   test('the guide and the hb-delivery backlog section define each field with one example, and say which fields READY requires', () => {
     const fieldsPart = guide.slice(guide.search(/^### The fields of a task$/m), guide.search(/^### A task from idea to done$/m));
-    const backlog = skill.slice(skill.indexOf('## The backlog'), skill.indexOf('## Stages and what moves a task'));
+    assert.ok(skill.includes('(coordinator-playbook.md#backlog-records)'), 'entry directly routes task fields before editing');
+    const reference = read('components/delivery/skills/hb-delivery/coordinator-playbook.md');
+    const backlog = reference.split('## Backlog records\n')[1]?.split('\n## ')[0];
+    assert.ok(backlog, 'routed backlog section is present');
     for (const f of FIELDS) {
       assert.ok(defined(fieldsPart, f), `guide defines ${f} with an example`);
       assert.ok(defined(backlog, f), `hb-delivery defines ${f} with an example`);

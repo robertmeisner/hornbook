@@ -1,13 +1,45 @@
+import { currentWorkflow, workflowMigration } from './names.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { EFFORTS } from '../components/backlog/lib/format.mjs';
 import { exists } from './util.mjs';
 
+// The levels a mapping value or a task card may name; one list, shared with the task script (DH-1032).
+export { EFFORTS };
 export const MODELS_FILE = 'workflow-models.yaml';
-export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const PROVIDERS = ['claude', 'codex'];
-// Node keys Archon's Codex provider cannot load; `skills` fails at launch.
-const CLAUDE_ONLY_KEYS = ['skills', 'hooks', 'agents', 'allowed_tools', 'denied_tools', 'sandbox', 'settingSources'];
+// The providers the pinned Archon can register with `archon provider add`, and what hb knows of each. `unsupported` lists the
+// node keys the provider cannot load (Codex fails at launch on `skills`); `nodeLines` are lines every step on it is written with.
+// `keys` maps each vendor of a provider that reaches several (Pi) to the variable Pi reads for its key, null for none, so a model
+// is `<vendor>/<model>`. Only `keys` is project data: a manifest's `providers` adds vendors (providerTable), nothing else.
+export const PROVIDER_TABLE = {
+  claude: { unsupported: [] },
+  codex: { unsupported: ['skills', 'hooks', 'agents', 'allowed_tools', 'denied_tools', 'sandbox', 'settingSources'] },
+  // allowed_tools and denied_tools: Pi drops an unknown tool name with a warning, so a denied tool could be lifted unseen.
+  // enableExtensions false: Pi loads a repository's .pi/ extensions by default, and they run with the server's permissions.
+  pi: {
+    keys: { openai: 'OPENAI_API_KEY' },
+    unsupported: ['hooks', 'agents', 'sandbox', 'settingSources', 'plugins', 'mcp', 'allowed_tools', 'denied_tools', 'fallbackModel', 'maxBudgetUsd'],
+    nodeLines: ['pi: { enableExtensions: false }'],
+  },
+};
+const display = { codex: 'Codex', pi: 'Pi' };
+
+// The shipped table with the vendors a manifest's `providers` adds to entries that have `keys`; a shipped vendor keeps its variable.
+export function providerTable(manifest) {
+  const table = {};
+  for (const [id, entry] of Object.entries(PROVIDER_TABLE)) {
+    // The shipped vendors come first and again last, so they stay first in a message and keep their own variable.
+    table[id] = entry.keys ? { ...entry, keys: { ...entry.keys, ...manifest?.providers?.[id]?.keys, ...entry.keys } } : entry;
+  }
+  return table;
+}
 const KEY = /^(?:([A-Za-z0-9_-]+)\.)?([A-Za-z0-9_*-]+)$/;
+
+// Sets whose route authenticates with one ambient variable for every step instead of a config folder's login: work-claude
+// runs the claude CLI on the work Claude account through the ambient ANTHROPIC_API_KEY. hb run stops before Archon starts
+// when it is unset, as it does for a vendor's key.
+const SET_ROUTE_KEYS = { 'work-claude': 'ANTHROPIC_API_KEY' };
+const routeKey = (modelSource) => SET_ROUTE_KEYS[String(modelSource ?? '').replace(/^set:/, '')] ?? null;
 
 // DeepSeek's Anthropic-compatible API; Claude steps reach it when hb run points the Archon process at it.
 export const DEEPSEEK = { url: 'https://api.deepseek.com/anthropic', key: 'DEEPSEEK_API_KEY', background: 'deepseek-flash' };
@@ -18,19 +50,31 @@ export function deepseekRelease(models) {
   return picks.length > 0 && picks.every(onDeepseek);
 }
 
+// The key variables a release's picks need (a pick carries one as `key`), as Map { variable => first 'workflow.node' that needs it }.
+// A set's route key belongs to the whole release, so its set names it.
+export function keyNeeds(models, modelSource) {
+  const needs = new Map();
+  for (const [workflow, nodes] of Object.entries(models ?? {})) {
+    for (const [node, pick] of Object.entries(nodes)) if (pick.key && !needs.has(pick.key)) needs.set(pick.key, `${workflow}.${node}`);
+  }
+  const route = routeKey(modelSource);
+  if (route && !needs.has(route)) needs.set(route, `set:${String(modelSource).replace(/^set:/, '')}`);
+  return needs;
+}
+
 export const SETS_DIR = path.resolve(import.meta.dirname, '../model-sets');
 export const modelSets = () => fs.readdirSync(SETS_DIR).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5)).sort();
 
-export function readModels(dir) {
+export function readModels(dir, table) {
   const file = path.join(dir, MODELS_FILE);
-  return exists(file) ? parseModels(fs.readFileSync(file, 'utf8'), MODELS_FILE) : null;
+  return exists(file) ? parseModels(fs.readFileSync(file, 'utf8'), MODELS_FILE, table) : null;
 }
 
 export const readModelSet = (name) => parseModels(fs.readFileSync(path.join(SETS_DIR, `${name}.yaml`), 'utf8'), `model set ${name}`);
 
 // A strict one-key-per-line subset of YAML; anything else is malformed rather than guessed at.
 // label names the source in every message: workflow-models.yaml or model set <name>.
-export function parseModels(text, label) {
+export function parseModels(text, label, table = providerTable()) {
   const entries = [];
   text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n').forEach((raw, i) => {
     const line = i + 1;
@@ -45,17 +89,30 @@ export function parseModels(text, label) {
     const prev = entries.find((e) => e.key === key);
     if (prev) fail(`duplicate key ${key} (first on line ${prev.line})`);
     const value = quoted.match(/^(['"])(.*)\1$/)?.[2] ?? quoted;
-    const parts = value.split('/');
-    if (parts.length !== 2) fail(`${key}: value must be <provider>/<model> [effort], got: ${value}`);
-    const [provider, rest] = parts;
-    if (!PROVIDERS.includes(provider)) fail(`${key}: unknown provider ${provider}; use ${PROVIDERS.join(' or ')}`);
-    const v = rest.match(/^([A-Za-z0-9._-]+)(?: (\S+))?$/);
+    const slash = value.indexOf('/');
+    if (slash < 0) fail(`${key}: value must be <provider>/<model> [effort], got: ${value}`);
+    const provider = value.slice(0, slash);
+    if (!Object.hasOwn(table, provider)) fail(`${key}: unknown provider ${provider}; use ${Object.keys(table).join(', ')}`);
+    let rest = value.slice(slash + 1);
+    // A provider with `keys` takes <vendor>/<model>; the vendor is the key's owner, and the model may hold / and :.
+    let vendor = null;
+    const { keys } = table[provider];
+    if (keys) {
+      const cut = rest.indexOf('/');
+      if (cut < 0) fail(`${key}: value must be <provider>/<vendor>/<model> [effort], got: ${value}`);
+      vendor = rest.slice(0, cut);
+      if (!Object.hasOwn(keys, vendor)) fail(`${key}: unknown vendor ${vendor} for provider ${provider}; it has ${Object.keys(keys).join(', ')}`);
+      rest = rest.slice(cut + 1);
+    } else if (rest.includes('/')) fail(`${key}: value must be <provider>/<model> [effort], got: ${value}`);
+    const v = rest.match(keys ? /^([A-Za-z0-9._:-]+(?:\/[A-Za-z0-9._:-]+)*)(?: (\S+))?$/ : /^([A-Za-z0-9._-]+)(?: (\S+))?$/);
     if (!v) fail(`${key}: invalid model or trailing content: ${rest}`);
     if (v[2] && !EFFORTS.includes(v[2])) fail(`${key}: unknown effort ${v[2]}; use one of ${EFFORTS.join(', ')}`);
     const step = k[2];
     const wildcard = step.includes('*');
     entries.push({
-      key, line, workflow: k[1] ?? null, wildcard, provider, model: v[1], effort: v[2] ?? null,
+      key, line, workflow: k[1] ?? null, wildcard, provider, model: vendor ? `${vendor}/${v[1]}` : v[1], effort: v[2] ?? null,
+      // The variable the vendor's key is read from, when it has one.
+      ...(vendor && keys[vendor] && { variable: keys[vendor] }),
       matches: wildcard ? ((id) => new RegExp(`^${step.replaceAll('*', '[A-Za-z0-9_-]*')}$`).test(id)) : (id) => id === step,
     });
   });
@@ -111,13 +168,41 @@ function select({ entries, label }, workflow, step, used) {
   return entries.find((e) => e.key === 'default');
 }
 
+// `hb_effort: <level>` on an AI node is the workflow's own default effort for a step whose work is light, such as
+// merging two small files. It stands in for archon.effort only: an effort the mapping gives still wins.
+function effortHint(lines, node, name) {
+  const key = node.keys.find((k) => k.name === 'hb_effort');
+  if (!key) return null;
+  const value = lines[key.line].slice(lines[key.line].indexOf(':') + 1).trim();
+  if (!EFFORTS.includes(value)) throw new Error(`${name} has hb_effort ${value}; use one of ${EFFORTS.join(', ')}`);
+  return value;
+}
+
+// Without a mapping a step's hint is its own effort: each checked hint line becomes the node's effort: line.
+export function writeEffortHints(text, workflow) {
+  const { lines, nodes } = parseNodes(text);
+  for (const node of nodes) {
+    if (effortHint(lines, node, `${workflow}: node ${node.id}`) === null) continue;
+    const at = node.keys.find((k) => k.name === 'hb_effort').line;
+    lines[at] = lines[at].replace('hb_effort:', 'effort:');
+  }
+  return lines.join('\n');
+}
+
 // workflows: { name: source text }. Returns { workflow: { logical node id: { provider, model, effort } } }.
 export function resolveModels(mapping, workflows, archon, agents) {
   const { entries, label } = mapping;
   const at = (e) => `${label}:${e.line}: ${e.key}`;
   for (const e of entries) {
-    if (!agents.includes(e.provider)) throw new Error(`${at(e)}: provider ${e.provider} is not in harness.json agents`);
-    if (e.workflow && !(e.workflow in workflows)) throw new Error(`${at(e)}: no workflow ${e.workflow} in this release`);
+    if (!agents.includes(e.provider)) throw new Error(`${at(e)}: provider ${e.provider} is not in the manifest's agents`);
+    if (e.workflow && !(e.workflow in workflows)) {
+      const replacement = currentWorkflow(e.workflow);
+      if (replacement !== e.workflow && Object.hasOwn(workflows, replacement)) throw new Error([
+        `${at(e)}: replace this model key with ${replacement}${e.key.slice(e.workflow.length)} and keep its value.`,
+        ...workflowMigration(),
+      ].join('\n'));
+      throw new Error(`${at(e)}: no workflow ${e.workflow} in this release`);
+    }
   }
   const used = new Set();
   const models = {};
@@ -125,15 +210,16 @@ export function resolveModels(mapping, workflows, archon, agents) {
   const off = [];
   for (const [workflow, text] of Object.entries(workflows)) {
     models[workflow] = {};
-    for (const node of parseNodes(text).nodes.filter((n) => n.ai)) {
+    const { lines, nodes } = parseNodes(text);
+    for (const node of nodes.filter((n) => n.ai)) {
       const name = `${workflow}: node ${node.id}`;
       const own = node.keys.find((k) => ['provider', 'model', 'effort'].includes(k.name));
       if (own) throw new Error(`${name} declares ${own.name}: on line ${own.line + 1}; set it in ${MODELS_FILE} instead`);
       const e = select(mapping, workflow, node.id, used);
-      const pick = { provider: e.provider, model: e.model, effort: e.effort ?? archon.effort };
-      const kept = node.keys.find((k) => !k.claudeOnly && CLAUDE_ONLY_KEYS.includes(k.name));
-      if (pick.provider === 'codex' && kept) throw new Error(`${name} keeps ${kept.name}: on line ${kept.line + 1}, which Codex cannot load; ${at(e)} maps it to codex. Mark the line #hb-claude or map the node to claude`);
-      if (node.loop && pick.effort !== archon.effort) throw new Error(`${name} is a loop node and Archon ignores node effort there; ${at(e)} asks for effort ${pick.effort} but harness.json archon.effort is ${archon.effort}`);
+      const pick = { provider: e.provider, model: e.model, effort: e.effort ?? effortHint(lines, node, name) ?? archon.effort, ...(e.variable && { key: e.variable }) };
+      const kept = node.keys.find((k) => !k.claudeOnly && PROVIDER_TABLE[pick.provider].unsupported.includes(k.name));
+      if (kept) throw new Error(`${name} keeps ${kept.name}: on line ${kept.line + 1}, which ${display[pick.provider] ?? pick.provider} cannot load; ${at(e)} maps it to ${pick.provider}. Mark the line #hb-claude or map the node to claude`);
+      if (node.loop && pick.effort !== archon.effort) throw new Error(`${name} is a loop node and Archon ignores node effort there; ${at(e)} asks for effort ${pick.effort} but the manifest's archon.effort is ${archon.effort}`);
       models[workflow][node.id] = pick;
       (onDeepseek(pick) ? on : off).push(`${workflow}.${node.id}`);
     }
@@ -144,20 +230,22 @@ export function resolveModels(mapping, workflows, archon, agents) {
   return models;
 }
 
-// Adds node-level provider, model and (except on loop nodes) effort after each AI node's id line, and renders
+// Adds node-level provider, model, (except on loop nodes) effort and the provider's fixed lines after each AI node's id line, and renders
 // {{skill:x}} and #hb-claude lines for the provider of the node they sit in; lines outside AI nodes use the workflow provider.
 export function applyModels(text, models, provider) {
   const { lines, owner } = parseNodes(text);
   const out = [];
   lines.forEach((l, i) => {
     const node = owner[i];
+    // The hint is already in the node's pick, which is written below as its effort line.
+    if (node?.keys.some((k) => k.name === 'hb_effort' && k.line === i)) return;
     const pick = node?.ai ? models[node.id] : null;
     const p = pick?.provider ?? provider;
     const claude = l.match(/^(\s*)#hb-claude (.*)$/);
     if (!claude) out.push(l.replace(/\{\{skill:([\w-]+)\}\}/g, (_, s) => (p === 'codex' ? `$${s}` : `the ${s} skill`)));
     else if (p === 'claude') out.push(claude[1] + claude[2]);
     if (pick && node.line === i) {
-      const add = [`provider: ${pick.provider}`, `model: ${JSON.stringify(pick.model)}`, ...(node.loop ? [] : [`effort: ${pick.effort}`])];
+      const add = [`provider: ${pick.provider}`, `model: ${JSON.stringify(pick.model)}`, ...(node.loop ? [] : [`effort: ${pick.effort}`]), ...(PROVIDER_TABLE[pick.provider].nodeLines ?? [])];
       out.push(...add.map((a) => `${' '.repeat(node.keyIndent)}${a}`));
     }
   });

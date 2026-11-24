@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { TEST_TMP } from './temp-root.mjs';
+import { collectLeaks } from './process-leaks.mjs';
+import { endRecordedPid } from './started-pid.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const wrapper = path.join(here, 'run-suite.mjs');
+const HELPER = pathToFileURL(path.join(here, 'started-pid.mjs')).href;
+// The record a fixture process wrote about itself, or null until that file exists and parses.
+const recordOf = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+
+function fixture(mode) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'leak-'));
+  fs.mkdirSync(path.join(dir, 'test'));
+  // Each started process writes { pid, startTime } about itself before it starts work, so a cleanup after a wrapper
+  // failure ends it with endRecordedPid instead of a bare number (DH-174).
+  fs.writeFileSync(path.join(dir, 'child.mjs'), [
+    "import fs from 'node:fs';",
+    `import { startTimeOf } from ${JSON.stringify(HELPER)};`,
+    "fs.writeFileSync(process.argv[2], JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) }));",
+    ['busy', 'shellbusy'].includes(mode)
+      ? 'const end = performance.now() + 60000; while (performance.now() < end) {}'
+      : 'setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 60000)',
+  ].join('\n'));
+  fs.writeFileSync(path.join(dir, 'launcher.cjs'),
+    "const path = require('path'); const cp = require('child_process'); cp.spawn(process.execPath, [path.join(process.cwd(), 'child.mjs'), path.join(process.cwd(), 'ready')], { detached: true, stdio: 'ignore', windowsHide: true }).unref();");
+  // The non-Node fixture records itself too: Linux reads its own /proc entry and elsewhere ps reports it, and PowerShell
+  // reports its own start time the same way startTimeOf does.
+  fs.writeFileSync(path.join(dir, 'owned.sh'), [
+    '#!/bin/sh',
+    'if [ -r /proc/$$/stat ]; then',
+    `  t=$(awk '{ sub(/.*\\) /, ""); print $20 }' /proc/$$/stat)`,
+    'else',
+    "  t=$(ps -o lstart= -p $$ | sed 's/^ *//;s/ *$//')",
+    'fi',
+    `  printf '{"pid":%s,"startTime":"%s"}' "$$" "$t" > "$1"`,
+    'sleep 60',
+    'exit 0',
+    '',
+  ].join('\n'));
+  fs.writeFileSync(path.join(dir, 'owned.ps1'), [
+    '$t = (Get-Process -Id $PID -ErrorAction Stop).StartTime.ToFileTimeUtc()',
+    `[IO.File]::WriteAllText($args[0], '{"pid":' + $PID + ',"startTime":"' + $t + '"}')`,
+    'Start-Sleep -Seconds 60',
+    '',
+  ].join('\n'));
+  const body = mode === 'clean' ? '' : `
+  const ready = path.join(process.cwd(), 'ready');
+  if (${mode === 'nonnode'}) {
+    const win = process.platform === 'win32';
+    const script = path.join(process.cwd(), win ? 'owned.ps1' : 'owned.sh');
+    const args = win ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ready] : [script, ready];
+    const c = spawn(win ? 'powershell.exe' : 'sh', args, { detached: true, stdio: 'ignore', windowsHide: true });
+    c.unref();
+  } else if (${['shell', 'shellbusy'].includes(mode)}) {
+    const launcher = path.join(process.cwd(), 'launcher.cjs');
+    const result = spawnSync([process.execPath, launcher].map(x => JSON.stringify(x)).join(' '), { shell: true, stdio: 'ignore', windowsHide: true });
+    if (result.status !== 0) throw Error('launcher failed');
+  } else {
+    const c = spawn(process.execPath, [path.join(process.cwd(), 'child.mjs'), ready], { detached: true, stdio: 'ignore', windowsHide: true });
+    c.unref();
+  }
+  await new Promise((resolve, reject) => {
+    const end = performance.now() + 60000;
+    const poll = () => {
+      let record = null;
+      try { record = JSON.parse(fs.readFileSync(ready, 'utf8')); } catch { /* not created yet, or created and not yet written */ }
+      record?.pid ? resolve() : performance.now() > end ? reject(Error('child not ready')) : setTimeout(poll, 10);
+    };
+    poll();
+  });`;
+  // A fixture process creates its record file and only then writes the record, and the guard ends the process right after
+  // this case, so the wait below takes the file only once it holds a whole record (DH-905): a process ended in between
+  // would leave an empty file, and the outer test would find no record to check.
+  fs.writeFileSync(path.join(dir, 'test', 'owned.test.mjs'), `import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+test('fixture', async () => { ${body} });
+`);
+  return dir;
+}
+for (const mode of ['clean', 'direct', 'shell', 'busy', 'shellbusy', 'nonnode']) {
+  test('suite reports ' + mode + ' descendants', async () => {
+    const dir = fixture(mode);
+    const env = { ...process.env, HB_TEST_TMP: path.join(dir, 'tmp') };
+    delete env.NODE_OPTIONS;
+    delete env.NODE_TEST_CONTEXT;
+    delete env.HB_TEST_PROCESS_REGISTRY;
+    delete env.HB_TEST_PROCESS_OWNER;
+    let run;
+    let written = null;
+    let endedAtReturn = false;
+    try {
+      run = spawnSync(process.execPath, [wrapper], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 120000 });
+      written = mode !== 'clean' ? recordOf(path.join(dir, 'ready')) : null;
+      if (written) {
+        try { process.kill(written.pid, 0); } catch (error) { endedAtReturn = error.code === 'ESRCH'; }
+      }
+    } finally {
+      // On a wrapper failure, authenticate and stop any responsive processes from this fixture only.
+      const tmp = path.join(dir, 'tmp');
+      if (fs.existsSync(tmp)) {
+        for (const name of fs.readdirSync(tmp).filter((n) => n.startsWith('run-'))) {
+          const registry = path.join(tmp, name, 'processes');
+          if (fs.existsSync(registry)) await collectLeaks(registry);
+        }
+      }
+      const record = recordOf(path.join(dir, 'ready'));
+      // The record is the fixture's own, so a reused number cannot name the target after a wrapper failure.
+      if (record) await endRecordedPid(record.pid, record.startTime, { graceMs: 0 });
+    }
+    assert.ifError(run.error);
+    assert.equal(run.status, mode === 'clean' ? 0 : 1, run.stdout + run.stderr);
+    if (mode !== 'clean') assert.match(run.stdout + run.stderr, /leaked (?:Node |child )process from .*owned\.test\.mjs/);
+    if (mode !== 'clean') assert.ok(written, 'the fixture child left no record of itself, so its end cannot be checked');
+    if (mode !== 'clean') assert.equal(endedAtReturn, true, 'guard must end the child before returning, before fixture cleanup');
+  });
+}

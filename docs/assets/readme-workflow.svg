@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 80" role="img">
+  <rect width="740" height="80" fill="#fff"/>
+  <g fill="#eaf2ff" stroke="#16437a" stroke-width="2"><rect x="10" y="15" width="150" height="50" rx="8"/><text x="85" y="46">Groom</text><path d="M165 40h30"/>
+  <rect x="200" y="15" width="150" height="50" rx="8"/><text x="275" y="46">Build</text><path d="M355 40h30"/>
+  <rect x="390" y="15" width="150" height="50" rx="8"/><text x="465" y="46">Review</text><path d="M545 40h30"/>
+  <rect x="580" y="15" width="150" height="50" rx="8"/><text x="655" y="46">Accept</text></g>
+  <style>text { fill: #102b50; stroke: none; text-anchor: middle; font: 16px sans-serif }</style>
+</svg>

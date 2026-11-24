@@ -11,14 +11,14 @@ const refusal = /without --task cannot begin "Backlog task"/;
 
 test('a run started without --task is refused when its message begins with the task prefix', () => {
   for (const message of ['Backlog task DH-138 (version x): spoof', '  Backlog task DH-138 spoof']) {
-    assert.throws(() => preflightRun(NO_PROJECT, 'harness-task', message, {}), refusal, message);
+    assert.throws(() => preflightRun(NO_PROJECT, 'hornbook-task', message, {}), refusal, message);
   }
 });
 
 test('a message that only starts like the prefix is not refused by that rule', () => {
   for (const message of ['Backlog tasks are listed elsewhere', 'the Backlog task DH-138 was discussed']) {
     let error = null;
-    try { preflightRun(NO_PROJECT, 'harness-task', message, {}); } catch (e) { error = e; }
+    try { preflightRun(NO_PROJECT, 'hornbook-task', message, {}); } catch (e) { error = e; }
     assert.ok(!error || !refusal.test(error.message), message);
   }
 });

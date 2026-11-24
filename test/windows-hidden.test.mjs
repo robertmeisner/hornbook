@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from '../src/util.mjs';
+import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -476,8 +477,7 @@ function scanTokens(toks, file) {
       if (!((isP(prev, '{') || isP(prev, ',')) && isP(next, ':'))) checkMember(k + 1, t.line);
     }
   }
-  // Each use of an alias restores the member (`ns.start = alias`) or forwards the three parameters of the function assigned to
-  // that member, in order (`alias.call(this, command, args, options)`). No other use of an alias is accepted.
+  // An alias may restore its member or forward the patch's parameters in order. execFile also takes a callback.
   const patchParams = (u, infos) => patchFns.find((p) => infos.some((x) => x.member === p.member) && p.from <= u && u <= p.to)?.params ?? null;
   toks.forEach((t, u) => {
     if (!isId(t) || !aliases.has(t.text) || aliasDecls.has(u) || isP(toks[u - 1], '.') || isP(toks[u - 1], '?.')) return;
@@ -486,9 +486,10 @@ function scanTokens(toks, file) {
     let forward = false;
     const close = isP(toks[u + 1], '.') && isId(toks[u + 2], 'call') && isP(toks[u + 3], '(') ? closeOf(toks, u + 3) : -1;
     const params = patchParams(u, infos);
-    if (close >= 0 && params?.length === 3) {
+    const arity = params?.length;
+    if (close >= 0 && (arity === 3 || (arity === 4 && infos.some((x) => x.member === 'execFile')))) {
       const args = splitTop(toks, u + 4, close);
-      forward = args.length === 4 && args.every(([a, b]) => b - a === 1 && isId(toks[a])) && args.slice(1).every(([a], j) => toks[a].text === params[j]);
+      forward = args.length === arity + 1 && args.every(([a, b]) => b - a === 1 && isId(toks[a])) && isId(toks[args[0][0]], 'this') && args.slice(1).every(([a], j) => toks[a].text === params[j]);
     }
     if (!restore && !forward) found.push({ line: t.line, what: t.text, reason: `${t.text} is an alias of a child_process start, used other than to restore the member or to forward its options`, start: false });
   });
@@ -560,6 +561,8 @@ const FAILS = [
   ['a read of a member the file does not patch', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawn = () => {};', 'const start = cp.spawnSync;', "start('git', []);")],
   ['an outer call of a name a parameter shadows', planted("import { exec } from 'node:CHILD_PROCESS';", "function run(exec) { return exec('x'); }", "exec('git', []);")],
   ['an alias of a patched start called directly', planted("import cp from 'node:CHILD_PROCESS';", 'const start = cp.spawnSync;', 'cp.spawnSync = () => {};', "start('git', []);")],
+  ['a four-argument execFile patch reorders options', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.execFile;', 'cp.execFile = function execFile(f, a, o, cb) { return original.call(this, f, o, a, cb); };')],
+  ['a four-argument execFile patch drops its callback', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.execFile;', 'cp.execFile = function execFile(f, a, o, cb) { return original.call(this, f, a, o); };')],
   ['an alias forwarding fewer parameters', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.spawnSync;', 'cp.spawnSync = function spawnSync(c, a) { return original.call(this, c, a); };')],
   ['a start read into a call argument', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => {};', '[1].map(cp.spawnSync);')],
   ['a bare reference to the module in a patching file', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => {};', 'const m = cp;')],
@@ -581,6 +584,7 @@ const PASSES = [
   ['a generated script with the option last', planted("const code = `const { spawnSync } = require('CHILD_PROCESS');", "spawnSync('git', [], { windowsHide: true });`;")],
   ['a start inside a substitution with the option', planted(IMPORT_SPAWN, "const t = `${spawnSync('git', [], { windowsHide: true }).status}`;")],
   ['a patch of the namespace', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => ({});')],
+  ['a four-argument execFile patch forwards all arguments', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.execFile;', 'cp.execFile = function execFile(f, a, o, cb) { return original.call(this, f, a, o, cb); };')],
   ['a patch that forwards the original', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.spawnSync;', 'cp.spawnSync = function spawnSync(c, a, o) { return original.call(this, c, a, o); };')],
   ['a regular expression after a block', planted(IMPORT_SPAWN, "if (true) {} /spawnSync('git', [])/.test('');")],
   ['a parameter default that starts a call with the option', planted(IMPORT_SPAWN, "function f(x = true ? spawnSync('git', [], { windowsHide: true }) : null) {}")],
@@ -663,13 +667,13 @@ const ADD_TYPE = [
   "'@",
 ].join('\n');
 
-// One PowerShell call: the top-level windows, then the process table, one tab-separated record per line. With `until`
-// (epoch ms), the call waits inside PowerShell before it lists anything.
-function snapshot(until) {
+// One PowerShell call: the top-level windows, then the process table, one tab-separated record per line.
+// A delayed snapshot measures the full interval in the observer after PowerShell has started.
+function snapshot(delayMs = 0) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     ADD_TYPE,
-    until ? `while ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -lt ${until}) { Start-Sleep -Milliseconds 100 }` : '',
+    delayMs ? `$watch = [Diagnostics.Stopwatch]::StartNew(); $samples = 0; while ($watch.ElapsedMilliseconds -lt ${delayMs}) { $samples++; Start-Sleep -Milliseconds 100 }; Write-Output ('O' + [char]9 + $watch.ElapsedMilliseconds + [char]9 + $samples)` : '',
     'foreach ($w in [WinList]::Windows()) { "W`t$($w.Hwnd)`t$($w.Pid)`t$([int]$w.Visible)`t$($w.Cls)" }',
     'foreach ($p in Get-CimInstance Win32_Process) { "P`t$($p.ProcessId)`t$($p.ParentProcessId)`t$($p.Name)`t$($p.CommandLine)" }',
   ].join('\n');
@@ -680,10 +684,11 @@ function snapshot(until) {
     timeout: 120000,
   });
   if (res.error || res.status !== 0) throw new Error(`PowerShell snapshot failed: ${res.error?.message ?? res.stderr}`);
-  const snap = { windows: [], processes: [] };
+  const snap = { windows: [], processes: [], observation: null };
   for (const line of res.stdout.split(/\r?\n/)) {
     const f = line.split('\t');
-    if (f[0] === 'W' && f.length === 5) snap.windows.push({ hwnd: f[1], pid: Number(f[2]), visible: f[3] === '1', cls: f[4] });
+    if (f[0] === 'O' && f.length === 3) snap.observation = { elapsedMs: Number(f[1]), samples: Number(f[2]) };
+    else if (f[0] === 'W' && f.length === 5) snap.windows.push({ hwnd: f[1], pid: Number(f[2]), visible: f[3] === '1', cls: f[4] });
     else if (f[0] === 'P' && f.length >= 5) snap.processes.push({ pid: Number(f[1]), ppid: Number(f[2]), name: f[3], cmd: f.slice(4).join('\t') });
   }
   if (!snap.windows.length || !snap.processes.length) throw new Error('PowerShell snapshot listed no windows or no processes');
@@ -705,9 +710,9 @@ const descendants = (processes, root) => {
 };
 
 async function waitFor(ok, ms) {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   while (!ok()) {
-    if (Date.now() > end) return false;
+    if (performance.now() > end) return false;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   return true;
@@ -721,15 +726,15 @@ function describeWindow(w, byPid, tree) {
   return `window ${w.hwnd} class ${w.cls}: owner ${who(owner, w.pid)}; owner's parent ${owner ? who(parent, owner.ppid) : 'unidentified'}; in the child's tree: ${inTree ? 'yes' : 'no'}`;
 }
 
-test('a console child started through run() opens no visible window on Windows', { skip: process.platform === 'win32' ? false : 'the window probe runs on Windows only', timeout: 120000 }, async () => {
+test('a console child started through run() opens no visible window on Windows', { skip: process.platform === 'win32' ? false : 'the window probe runs on Windows only', timeout: 120000 }, async (t) => {
   const dir = path.join(TEST_TMP, 'window-probe');
   fs.mkdirSync(dir, { recursive: true });
   const pidFile = path.join(dir, 'child.pid');
   const before = snapshot();
   const utilUrl = pathToFileURL(path.join(repoRoot, 'src', 'util.mjs')).href;
-  const child = "require('fs').writeFileSync(process.env.HB_PROBE_PID_FILE, String(process.pid)); setTimeout(() => {}, 8000);";
+  const child = "require('fs').writeFileSync(process.env.HB_PROBE_PID_FILE, String(process.pid)); setInterval(() => {}, 1000);";
   const parentScript = `const { run } = await import(${JSON.stringify(utilUrl)});\nrun(${JSON.stringify(process.execPath)}, ['-e', ${JSON.stringify(child)}]);`;
-  // The parent is detached and has no console; it ends on its own after the child does.
+  // The parent is detached and has no console; cleanup ends its owned process tree.
   const parent = spawn(process.execPath, ['--input-type=module', '-e', parentScript], {
     detached: true,
     stdio: 'ignore',
@@ -737,12 +742,14 @@ test('a console child started through run() opens no visible window on Windows',
     env: { ...process.env, HB_PROBE_PID_FILE: pidFile },
   });
   parent.unref();
+  t.after(() => endTree(parent, { graceMs: 0 }));
 
-  const started = await waitFor(() => /^\d+$/.test(fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8') : ''), 30000);
-  assert.ok(started, 'the probe child did not start: no pid file after 30 s');
-  const seenAt = Date.now();
+  const started = await waitFor(() => /^\d+$/.test(fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8') : ''), 60000);
+  assert.ok(started, 'the probe child did not start: no pid file after 60 s');
   const childPid = Number(fs.readFileSync(pidFile, 'utf8'));
-  const after = snapshot(seenAt + 3000);
+  const after = snapshot(3000);
+  assert.ok(after.observation?.samples > 0 && after.observation.elapsedMs >= 3000, 'the observer measured the full three-second interval');
+  console.log(`window observation: ${after.observation.elapsedMs} ms, ${after.observation.samples} samples`);
   const byPid = new Map(after.processes.map((p) => [p.pid, p]));
   assert.ok(byPid.get(childPid)?.ppid === parent.pid, `the child ${childPid} is not in the process table under the probe parent ${parent.pid}`);
 

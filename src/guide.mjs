@@ -10,6 +10,7 @@ export const GUIDE_DIR = 'skills/hb-guide/';
 
 const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCES = { agent: 'docs/agent-guide.md', guide: 'docs/guide.md' };
+const TOPICS = 'docs/guide';
 
 // Whether two release folders hold the same guide documents. A stored release is never rewritten, because runs verify against it.
 export function sameGuide(a, b) {
@@ -17,7 +18,8 @@ export function sameGuide(a, b) {
   return exists(x) && exists(y) && treeHash(x) === treeHash(y);
 }
 
-// The two builder documents the skill is generated from. Throws naming the file that is missing.
+// The two builder documents the skill is generated from, and the topic files beside guide.md (`topics`: the `.md` files
+// directly inside docs/guide/, name to text, sorted by name; empty when the folder is absent). Throws naming the file that is missing.
 export function readGuideSources(root = builderRoot) {
   const out = {};
   for (const [key, rel] of Object.entries(SOURCES)) {
@@ -25,10 +27,14 @@ export function readGuideSources(root = builderRoot) {
     if (!fs.existsSync(file)) throw new Error(`missing guide source ${rel}; the builder cannot build the hb-guide skill without it`);
     out[key] = fs.readFileSync(file, 'utf8');
   }
+  const dir = path.join(root, TOPICS);
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith('.md')).map((e) => e.name).sort() : [];
+  out.topics = Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]));
   return out;
 }
 
-// The text between `const USAGE = \`` and the closing backtick in bin/hb.mjs, so the map lists the commands exactly as hb prints them.
+// The text between `const USAGE = \`` and the closing backtick in bin/hb.mjs: the commands exactly as hb prints them.
+// The guide no longer copies it; the test that checks every command the guide names exists reads it.
 export function usageBlock(binSource) {
   const m = binSource.match(/const USAGE = `([\s\S]*?)`;/);
   if (!m) throw new Error('bin/hb.mjs has no USAGE text to list the commands from');
@@ -47,7 +53,7 @@ const code = (s) => `\`${s}\``;
 
 // The generated part of the skill: built only from the facts passed in, so a changed release changes the map.
 function renderMap(facts) {
-  const { id, lockFingerprint, builder, components, gates, descriptions, checks, usage } = facts;
+  const { id, lockFingerprint, builder, components, gates, descriptions, checks, checksNone } = facts;
   const out = [
     `- Release: ${code(id)}.`,
     `- Lock fingerprint: ${code(lockFingerprint)}.`,
@@ -72,7 +78,8 @@ function renderMap(facts) {
   }
   out.push('', '### Project checks', '');
   const checkNames = Object.keys(checks);
-  if (!checkNames.length) out.push(`None. Set ${code('checks')} in ${code('harness.json')}, or the gates that run them will not pass.`);
+  if (checksNone) out.push(`None. ${code(checksNone.file)} declares ${code(checksNone.line)}, so no internal check runs; the project's checks are judged outside the harness.`);
+  else if (!checkNames.length) out.push(`None. Set ${code('checks')} in the project's manifest, or the gates that run them will not pass.`);
   for (const k of checkNames) out.push(`- ${code(k)}: ${code(checks[k])}`);
   out.push(
     '',
@@ -84,11 +91,8 @@ function renderMap(facts) {
     '',
     '### Commands',
     '',
-    'Every top-level `hb` command, as this release prints its usage:',
-    '',
-    '```text',
-    usage,
-    '```',
+    // The usage text is not copied: the guide would grow with every command, and `hb help` prints the release's own.
+    '`hb` with no arguments lists every command. `hb help <command>` prints one command\'s usage and an example, `hb help task <command>` one backlog command\'s, and `hb task help` every backlog command.',
   );
   return out.join('\n');
 }
@@ -96,13 +100,13 @@ function renderMap(facts) {
 // Replaces {{map}} once; any other token is an error, so a typo in the source cannot ship as text.
 export function renderGuide(facts, sources = {}) {
   const have = (k) => typeof sources[k] === 'string';
-  const { agent, guide } = have('agent') && have('guide') ? sources : { ...readGuideSources(), ...sources };
+  const { agent, guide, topics = {} } = have('agent') && have('guide') ? sources : { ...readGuideSources(), ...sources };
   if (!agent.includes('{{map}}')) throw new Error(`${SOURCES.agent} must hold {{map}}`);
   const skill = agent.replace(/\{\{([^}]*)\}\}/g, (all, key) => {
     if (key !== 'map') throw new Error(`${SOURCES.agent}: unknown token ${all}`);
     return renderMap(facts);
   });
-  return { skill, guide };
+  return { skill, guide, topics };
 }
 
 // The body of SKILL.md: everything after the front matter's closing ---.
@@ -115,6 +119,12 @@ export function guideBody(skill) {
 // Prints from an installed release. Throws naming the step when the release has no guide.
 export function readGuide(releaseDir) {
   const file = path.join(releaseDir, GUIDE_DIR, 'SKILL.md');
-  if (!fs.existsSync(file)) throw new Error(`release ${path.basename(releaseDir)} has no hb-guide skill; build and activate a new release with this builder (hb upgrade --bump patch)`);
-  return guideBody(fs.readFileSync(file, 'utf8'));
+  try {
+    const body = guideBody(fs.readFileSync(file, 'utf8'));
+    if (!body.trim()) throw new Error('empty guide body');
+    return body;
+  } catch (error) {
+    const why = error.code === 'ENOENT' ? 'has no hb-guide skill' : `has unreadable hb-guide (${error.code ?? error.message})`;
+    throw new Error(`release ${path.basename(releaseDir)} ${why}; build and activate a new release with this builder (hb upgrade --bump patch)`);
+  }
 }

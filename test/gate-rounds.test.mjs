@@ -1,11 +1,13 @@
 // The round-aware gate commands, run for real in a temporary git repository, with stdout and stderr read apart.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
+import { parseTask, proposalProblems, setField, taskVersion } from '../components/backlog/lib/format.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
@@ -13,7 +15,7 @@ const page = (n) => String(n).padStart(2, '0');
 const tmp = (p) => fs.mkdtempSync(path.join(TEST_TMP, p));
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 
-// The checks node of a harness-task run has the caller variables set, so every case starts without them.
+// The checks node of a hornbook-task run has the caller variables set, so every case starts without them.
 function gate(cwd, args, caller = {}, input = '') {
   const env = { ...process.env };
   delete env.WORKFLOW_ID;
@@ -31,6 +33,9 @@ const TEMPLATE = (() => {
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.name', 't');
   git(dir, 'config', 'user.email', 't@t');
+  fs.appendFileSync(path.join(dir, '.git/info/exclude'), '\nart/\n.archon/\n');
+  writeJson(path.join(dir, '.archon/workflows/hornbook/.shared/checks.json'), { test: 'node -e ""' });
+  writeJson(path.join(dir, '.archon/workflows/hornbook/.shared/identity.json'), { release: 'r1' });
   fs.writeFileSync(path.join(dir, 'f'), '0\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-qm', 'c0');
@@ -42,6 +47,25 @@ const repo = () => {
   return dir;
 };
 
+test('review and fix transitions reject a changed or missing pinned task context', () => {
+  const cwd = repo();
+  const context = JSON.stringify({ notes: 'Baseline measured.' });
+  const digest = createHash('sha256').update(context).digest('hex');
+  writeJson(path.join(art(cwd), 'provenance.json'), { task: `Backlog task DH-1\n\nTask context: source "/tmp/source.json" (SHA-256 ${digest}).` });
+  const file = path.join(art(cwd), 'task-context.json');
+  fs.writeFileSync(file, context);
+  ok(gate(cwd, ['head', 'art', '1'], as('review-head-r1')));
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { verdict: 'changes' });
+  assert.equal(ok(gate(cwd, ['fix-route', 'art', '1'])).stdout, 'fix\n');
+  fs.writeFileSync(file, 'changed');
+  assert.match(gate(cwd, ['head', 'art', '2'], as('review-head-r2')).stderr, /task context artifact: digest mismatch/);
+  assert.match(gate(cwd, ['fix-route', 'art', '1']).stderr, /task context artifact: digest mismatch/);
+  fs.unlinkSync(file);
+  assert.match(gate(cwd, ['fix-route', 'art', '1']).stderr, /cannot check task context artifact/);
+  writeJson(path.join(art(cwd), 'provenance.json'), { task: 'legacy task' });
+  assert.equal(ok(gate(cwd, ['fix-route', 'art', '1'])).stdout, 'fix\n');
+});
+
 const commit = (cwd, msg) => {
   fs.appendFileSync(path.join(cwd, 'f'), `${msg}\n`);
   git(cwd, 'add', '-A');
@@ -51,7 +75,11 @@ const commit = (cwd, msg) => {
 const head = (cwd) => git(cwd, 'rev-parse', 'HEAD');
 const capture = (cwd, n) => ok(gate(cwd, ['head', 'art', String(n)], as(`review-head-r${n}`)));
 const save = (cwd, n, verdict, findings = []) => gate(cwd, ['save-review', 'art', String(n)], as(`save-review-r${n}`), JSON.stringify({ verdict, findings }));
-const fixCheck = (cwd, n) => gate(cwd, ['fixed', 'art', String(n)], as(`fix-check-r${n}`));
+const fixCheck = (cwd, n) => {
+  const result = gate(cwd, ['fixed', 'art', String(n)], as(`fix-check-r${n}`));
+  if (result.status === 0) ok(gate(cwd, ['post-fix', 'art', String(n), String(n)], as(`fix-check-r${n}`)));
+  return result;
+};
 const roundsOk = (cwd) => gate(cwd, ['rounds-ok', 'art']);
 const approved = (cwd) => gate(cwd, ['approved', 'art']);
 const finding = (id, severity, text) => ({ id, severity, text });
@@ -134,7 +162,8 @@ test('rounds-ok accepts a receipt only when it was made from the review and reac
   reason(/round 1 failed: fixes\/01\.json did not move HEAD from [0-9a-f]{40}$/);
   write({ n: 1, reviewed: moved, head: moved, tree: 't' });
   reason(/round 1 failed: fixes\/01\.json was made from [0-9a-f]{40}, not review head [0-9a-f]{40}$/);
-  write({ n: 1, reviewed: review.head, head: moved, tree: 't' });
+  write({ n: 1, reviewed: review.head, head: moved, tree: git(cwd, 'rev-parse', 'HEAD^{tree}') });
+  ok(gate(cwd, ['post-fix', 'art', '1', '1'], as('fix-check-r1')));
   ok(roundsOk(cwd));
 
   const later = commit(cwd, 'fix2');
@@ -215,13 +244,13 @@ test('save-review refuses bad evidence and a bad output, writing no review', () 
   assert.deepEqual(r, { n: 1, head: head(good), tree: git(good, 'rev-parse', 'HEAD^{tree}'), verdict: 'changes', findings: [finding('F1', 'should', 't')] });
 });
 
-test('fixed refuses a missing or bad review and clears a stale receipt first', () => {
+test('fixed refuses a missing or bad review and retains stale evidence', () => {
   const cwd = repo();
   writeJson(path.join(art(cwd), 'fixes/01.json'), { n: 1, reviewed: 'a', head: 'b', tree: 't' });
   const missing = fixCheck(cwd, 1);
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /GATE FAILED: round: review 1 is not saved/);
-  assert.ok(!fs.existsSync(path.join(art(cwd), 'fixes/01.json')), 'the old receipt is deleted first');
+  assert.deepEqual(readJson(path.join(art(cwd), 'fixes/01.json')), { n: 1, reviewed: 'a', head: 'b', tree: 't' }, 'invalid old evidence is retained on refusal');
 
   const writeReview = (dir, data) => { writeJson(path.join(art(dir), 'reviews/01.json'), data); };
   const refused = (dir, re) => { const res = fixCheck(dir, 1); assert.equal(res.status, 1); assert.equal(res.stdout, ''); assert.match(res.stderr, re); };
@@ -237,7 +266,7 @@ test('fixed refuses a missing or bad review and clears a stale receipt first', (
 
   const approve = repo();
   writeReview(approve, { n: 1, head: head(approve), tree: 't', verdict: 'approve', findings: [] });
-  refused(approve, /reviews\/01\.json says approve, not changes/);
+  refused(approve, /fix-r1 committed nothing/);
 
   const malformed = repo();
   writeReview(malformed, { n: 1, head: head(malformed), tree: 't', verdict: 'changes', findings: [{ id: 'F', severity: 'big', text: 't' }] });
@@ -338,4 +367,126 @@ test('empty coverage survives saving a review', () => {
   capture(cwd, 1);
   ok(gate(cwd, ['save-review', 'art', '1'], as('save-review-r1'), JSON.stringify({ verdict: 'approve', findings: [], coverage: [] })));
   assert.deepEqual(readJson(path.join(art(cwd), 'reviews/01.json')).coverage, []);
+});
+
+const deferredFix = (cwd, n) => ok(gate(cwd, ['fixed', 'art', String(n)], as(`fix-check-r${n}`))) && ok(gate(cwd, ['post-fix', 'art', String(n), '3'], as(`fix-check-r${n}`)));
+const route = (cwd, n) => gate(cwd, ['fix-route', 'art', String(n)], as(`save-review-r${n}`));
+
+test('approval independently rejects failed, missing and malformed post-fix evidence', () => {
+  const cwd = repo();
+  reviewed(cwd, 1);
+  commit(cwd, 'fix');
+  deferredFix(cwd, 1);
+  assert.equal(fs.existsSync(path.join(art(cwd), 'post-fix')), false, 'a fix before the last round writes no post-fix result');
+  reviewed(cwd, 2, 'approve');
+  ok(roundsOk(cwd)); // a fix whose checks have not run yet is accepted
+  assert.notEqual(approved(cwd).status, 0, 'approval needs the fix\'s passing post-fix result');
+  const res = ok(route(cwd, 2));
+  assert.equal(res.stdout, 'skip\n', 'the checks print to stderr; stdout is the route word');
+  assert.match(res.stderr, /checks key/);
+  ok(approved(cwd));
+  const file = path.join(art(cwd), 'post-fix/1/checks.json');
+  const entries = readJson(file);
+  writeJson(file, entries.map((entry) => ({ ...entry, exitCode: 1 })));
+  assert.notEqual(approved(cwd).status, 0);
+  assert.deepEqual(readJson(path.join(art(cwd), 'failure-source.json')), { step: 'post-fix', file: 'post-fix/1/checks.json' });
+  assert.equal(gate(cwd, ['fix-route', 'art', '2']).stdout, 'fix\n');
+  writeJson(file, entries.map((entry) => ({ ...entry, exitCode: null })));
+  assert.match(approved(cwd).stderr, /invalid check evidence/);
+  assert.match(roundsOk(cwd).stderr, /invalid check evidence/);
+  fs.rmSync(file);
+  assert.match(approved(cwd).stderr, /missing or malformed evidence/);
+  assert.match(roundsOk(cwd).stderr, /missing or malformed evidence/);
+});
+
+test('a failing deferred check routes fix, and a review that says changes runs no checks', () => {
+  const cwd = repo();
+  reviewed(cwd, 1);
+  commit(cwd, 'fix');
+  deferredFix(cwd, 1);
+  reviewed(cwd, 2, 'changes');
+  assert.equal(ok(route(cwd, 2)).stdout, 'fix\n');
+  assert.equal(fs.existsSync(path.join(art(cwd), 'post-fix')), false, 'changes runs no full checks');
+  assert.match(gate(cwd, ['post-fix', 'art', '1', '3'], as('fix-check-r2')).stderr, /caller/);
+});
+
+test('fast lane stops on a blocker and keeps advice on the review path', () => {
+  const cwd = repo();
+  const context = JSON.stringify({ id: 'DH-1', derived: { fastLane: { selected: true } } });
+  const digest = createHash('sha256').update(context).digest('hex');
+  writeJson(path.join(art(cwd), 'provenance.json'), { task: `Backlog task DH-1\n\nTask context: source "/tmp/source.json" (SHA-256 ${digest}).` });
+  fs.writeFileSync(path.join(art(cwd), 'task-context.json'), context);
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { verdict: 'changes' });
+  const stopped = gate(cwd, ['fix-route', 'art', '1']);
+  assert.notEqual(stopped.status, 0);
+  assert.match(stopped.stderr, /full route/);
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { verdict: 'approve', head: head(cwd), advice: [{ id: 'A1', text: 'Consider it' }] });
+  assert.equal(ok(gate(cwd, ['fix-route', 'art', '1'])).stdout, 'skip\n');
+  commit(cwd, 'changed after review');
+  assert.match(gate(cwd, ['fix-route', 'art', '1']).stderr, /full route/);
+});
+
+// check-proposal fills the four fields a drafter left empty and keeps what it wrote (DH-729).
+const FIXTURE = path.join(repoRoot, 'test/fixtures/groom-6ae7aef1');
+const FORMAT = path.join(repoRoot, 'components/backlog/lib/format.mjs');
+const DRAFT = { baseline: 'hb/task/DH-2', integration: 'hb/task/DH-2', environment: 'drafter env', permissions: 'drafter permissions' };
+const DEFAULTS = {
+  environment: "local checkout of this repository; checks run with the project's check command",
+  permissions: "ordinary local implementation and the project's checks only; no network, push, publication or spend",
+};
+function groomProposal(fields, taskMeta = {}) {
+  const cwd = tmp('hb-fill-');
+  fs.mkdirSync(path.join(cwd, '.harness/bin/lib'), { recursive: true });
+  fs.copyFileSync(FORMAT, path.join(cwd, '.harness/bin/lib/format.mjs'));
+  fs.mkdirSync(art(cwd));
+  const task = readJson(path.join(FIXTURE, 'task.json'));
+  task.meta = { ...task.meta, baseline: 'hb/task/own', integration: 'hb/task/own-integration', ...taskMeta };
+  writeJson(path.join(art(cwd), 'task.json'), { ...task, size: { budget: 40000 } });
+  let text = fs.readFileSync(path.join(FIXTURE, 'proposal.md'), 'utf8');
+  for (const [k, v] of Object.entries({ ...DRAFT, ...fields })) text = setField(text, k, v);
+  fs.writeFileSync(path.join(art(cwd), 'proposal.md'), text);
+  const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  ok(res);
+  const saved = fs.readFileSync(path.join(art(cwd), 'rounds/1/proposal.md'), 'utf8');
+  return { res, cwd, meta: parseTask(saved).meta, saved, version: readJson(path.join(art(cwd), 'rounds/1/round.json')).version };
+}
+
+test('check-proposal fills an empty permissions or environment with the fixed default', () => {
+  const { meta, res } = groomProposal({ permissions: '', environment: '' });
+  assert.equal(meta.permissions, DEFAULTS.permissions);
+  assert.equal(meta.environment, DEFAULTS.environment);
+  assert.match(res.stdout, /^round 1: filled empty environment, permissions /m);
+});
+
+test('check-proposal fills an empty baseline and integration from the task itself', () => {
+  const { meta } = groomProposal({ baseline: '', integration: '' });
+  assert.equal(meta.baseline, 'hb/task/own');
+  assert.equal(meta.integration, 'hb/task/own-integration');
+});
+
+test('check-proposal keeps every value the drafter wrote, and the filled proposal reads back and has the saved version', () => {
+  const kept = groomProposal({});
+  assert.deepEqual({ ...DRAFT }, Object.fromEntries(Object.keys(DRAFT).map((k) => [k, kept.meta[k]])));
+  assert.doesNotMatch(kept.res.stdout, /filled empty/);
+  const filled = groomProposal({ permissions: '  ', environment: '' });
+  assert.deepEqual(proposalProblems(filled.saved), []);
+  assert.equal(filled.version, taskVersion(parseTask(filled.saved)));
+  const unfilled = groomProposal({});
+  assert.notEqual(filled.version, unfilled.version);
+});
+
+test('a failing check setup leaves the deferred fix round retryable', () => {
+  const cwd = repo();
+  const setup = path.join(cwd, '.archon/workflows/hornbook/.shared/check-setup.json');
+  reviewed(cwd, 1);
+  commit(cwd, 'fix');
+  deferredFix(cwd, 1);
+  reviewed(cwd, 2, 'approve');
+  writeJson(setup, ['node', '-e', 'process.exit(3)']);
+  assert.equal(route(cwd, 2).status, 1);
+  assert.ok(fs.existsSync(path.join(art(cwd), 'post-fix/1/check-setup.log')));
+  writeJson(setup, ['node', '-e', '']);
+  assert.equal(ok(route(cwd, 2)).stdout, 'skip\n');
+  assert.equal(readJson(path.join(art(cwd), 'post-fix/1/checks.json'))[0].exitCode, 0);
+  ok(approved(cwd));
 });

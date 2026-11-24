@@ -4,11 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { storePath } from './names.mjs';
 
 export const userHome = (env = process.env) => env.HB_HOME ?? os.homedir();
-export const storeDir = (env = process.env) => path.join(userHome(env), '.dev-harness');
+export const storeDir = (env = process.env) => storePath(userHome(env));
 
-export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\n';
+export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nui-page.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\ntask-context/\nreplaced/\nprobe-history.jsonl\n';
 
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -18,6 +19,9 @@ export function hashFile(file) {
 }
 
 export const exists = (p) => fs.existsSync(p);
+
+// One path segment, such as a release asset's file name: no separator, no drive or UNC form, and not `.` or `..`.
+export const bareFileName = (n) => typeof n === 'string' && !['', '.', '..'].includes(n) && !/[/\\]/.test(n) && !/^[A-Za-z]:/.test(n);
 
 export function readJson(file, fallback) {
   if (fallback !== undefined && !exists(file)) return fallback;
@@ -86,7 +90,7 @@ export function run(cmd, args, opts = {}) {
   if (res.status !== 0 && !allowFail) {
     throw new Error(`${cmd} ${args.join(' ')} exited ${res.status}: ${(res.stderr ?? '').trim().slice(-800)}`);
   }
-  return { ok: res.status === 0, status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+  return { ok: res.status === 0, status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', error: res.error };
 }
 
 export const git = (cwd, ...args) => run('git', args, { cwd, allowFail: true });

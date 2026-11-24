@@ -1,8 +1,37 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { exists, run, sha256, storeDir } from './util.mjs';
+import { baseManifestPath } from './names.mjs';
+import { bareFileName, exists, readJson, run, sha256, storeDir } from './util.mjs';
 
 const platform = () => `${process.platform}-${process.arch}`;
+export const hostPlatform = platform;
+
+// The platforms every given tool has a pinned asset for, in the order of the first tool's assets. Tools are pinned
+// entries (`assets` keyed by platform); no tools constrain nothing, so the list is empty and nothing is refused.
+export const supportedPlatforms = (tools) => {
+  const keys = Object.values(tools).map((t) => Object.keys(t.assets ?? {}));
+  return keys.length ? keys[0].filter((p) => keys.every((k) => k.includes(p))) : [];
+};
+
+// The tools a project with no release yet will pin: the builder's own default profile.
+export const builderTools = () => {
+  const profile = readJson(baseManifestPath(path.join(import.meta.dirname, '..', 'profiles/default')));
+  return Object.fromEntries(Object.entries(profile.components).filter(([, c]) => c.kind === 'tool'));
+};
+
+export const platformLine = (supported) => `Supported platforms: ${supported.join(', ')}`;
+
+// Throws one refusal, the same text for init, apply and doctor, when the pinned tools lack this machine's platform.
+export const platformRefusal = (tools, current = platform()) => {
+  const supported = supportedPlatforms(tools);
+  return !supported.length || supported.includes(current) ? null
+    : `hb does not support this platform: ${current}. Supported platforms: ${supported.join(', ')} (the platforms the pinned tools, ${Object.keys(tools).join(' and ')}, have a download for). Options: use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for ${current} to be pinned.`;
+};
+
+export function assertPlatform(tools, current = platform()) {
+  const text = platformRefusal(tools, current);
+  if (text) throw new Error(text);
+}
 
 export function toolPath(name, tool, env = process.env) {
   return path.join(storeDir(env), 'tools', name, tool.version, tool.bin[platform()] ?? '');
@@ -10,14 +39,35 @@ export function toolPath(name, tool, env = process.env) {
 
 export const toolInstalled = (name, tool, env = process.env) => Boolean(tool.bin[platform()]) && exists(toolPath(name, tool, env));
 
-// Downloads go to a shared versioned store; PATH and global tools are left alone.
-export async function installTool(name, tool) {
+// The RTK a release pins, or undefined. The build records a disabled tool in release.tools too, so a disabled rtk
+// component counts as pinning none.
+export const pinnedRtk = (release) => (release?.components?.rtk?.enabled === false ? undefined : release?.tools?.rtk);
+
+// What a download needs on this machine: the pinned asset, its release URL and the store folder it unpacks into.
+// The folder is the one installTool writes to, so an announcement names the real destination.
+export function toolDownload(name, tool) {
   const asset = tool.assets[platform()];
   if (!asset) throw new Error(`${name} has no pinned asset for ${platform()}`);
+  // The name comes from the lock and is joined into the release URL and the tool folder, so a hand-made lock must not
+  // escape either: check it before a URL or store path is built.
+  if (!bareFileName(asset.name)) throw new Error(`${name} ${platform()}: the lock's asset name "${asset.name}" is not a bare file name; run hb update to rewrite the lock`);
+  return { asset, url: `https://github.com/${tool.repo}/releases/download/${tool.tag}/${asset.name}`, dir: path.join(storeDir(), 'tools', name, tool.version) };
+}
+
+// The expected size is asked of the source with HEAD. A failed or size-less answer is unknown, never a guess.
+export async function toolSize(url) {
+  try {
+    const res = await fetch(url, { method: 'HEAD' });
+    const length = res.ok ? Number(res.headers?.get?.('content-length')) : NaN;
+    return Number.isInteger(length) && length > 0 ? length : null;
+  } catch { return null; }
+}
+
+// Downloads go to a shared versioned store; PATH and global tools are left alone.
+export async function installTool(name, tool) {
+  const { asset, url, dir } = toolDownload(name, tool);
   if (toolInstalled(name, tool)) return toolPath(name, tool);
-  const dir = path.join(storeDir(), 'tools', name, tool.version);
   fs.mkdirSync(dir, { recursive: true });
-  const url = `https://github.com/${tool.repo}/releases/download/${tool.tag}/${asset.name}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   const bytes = Buffer.from(await res.arrayBuffer());

@@ -1,7 +1,161 @@
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const additionalContext = readFileSync(join(root, 'policy.md'), 'utf8');
+// Claude Code passes on at most 10,000 characters of additionalContext; a longer one is saved to a file and the session sees only
+// a 2,000-character preview. So the hook prints the policy part the build's plan holds (policy-core-parts.json): the core whole, less
+// the policy.append lines that do not fit, with one line naming the file that holds them. A release built before DH-1011 has no plan, so
+// the hook prints policy-core.md as before and never falls back to the whole policy; the rules are never cut, and the backlog summary
+// below is trimmed to what is left.
+const LIMIT = 10000;
+let additionalContext = '';
+try {
+  const parts = JSON.parse(readFileSync(join(root, 'policy-core-parts.json'), 'utf8'));
+  if (typeof parts?.text === 'string') additionalContext = parts.text;
+} catch { /* a release built before the plan, or an unreadable plan */ }
+if (!additionalContext) try { additionalContext = readFileSync(join(root, 'policy-core.md'), 'utf8'); } catch { /* a hook never blocks a session */ }
+
+// A summarised or cleared context forgets what hb start put into it. Claude Code runs this hook with --forget for those
+// two sources only (hooks.json, matcher "compact|clear"), so nothing is read from stdin and a session start never waits.
+// The session's orientation mark is removed, so the next hb command asks for hb start again. The agent session is the
+// first ancestor past shells whose program (argv[0], or the script node runs) is Claude Code or Codex, as in
+// src/session.mjs; the test seams count only under the test runner.
+const has = (file) => { try { lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
+function storePath(home) {
+  const current = join(home, '.hornbook'), old = join(home, '.dev-harness');
+  return has(current) || !has(old) ? current : old;
+}
+
+// Links are resolved before their '..' components, also when the target does not exist yet.
+function real(file) {
+  try { return realpathSync.native(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const absolute = resolve(file), root = parse(absolute).root;
+  const parts = (value) => value.split(process.platform === 'win32' ? /[\\/]+/ : /\/+/).filter(Boolean);
+  let dir = root, pending = parts(absolute.slice(root.length)), links = 0;
+  while (pending.length) {
+    const part = pending.shift();
+    if (part === '.') continue;
+    if (part === '..') { dir = dirname(dir); continue; }
+    const next = join(dir, part);
+    let stat;
+    try { stat = lstatSync(next); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (!stat?.isSymbolicLink()) { dir = next; continue; }
+    if (++links > 40) throw new Error(`too many links resolving ${file}`);
+    const target = readlinkSync(next);
+    if (isAbsolute(target)) dir = parse(target).root;
+    pending = [...parts(isAbsolute(target) ? target.slice(parse(target).root.length) : target), ...pending];
+  }
+  return dir;
+}
+
+// Project state, as guardProject in bin/hb.mjs counts it. Removing a mark creates nothing, so a settings file alone puts nothing at risk.
+const holdsProject = (project) => ['.harness', ...['active.json', 'ledger.json', 'releases', 'build'].map((name) => join('.hornbook', name))].some((name) => has(join(project, name)));
+
+function assertSeparate(project, home) {
+  const inside = (a, b) => { const rel = relative(b, a); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)); };
+  const state = join(project, stateFolder(project)), store = storePath(home), legacy = join(project, '.harness');
+  const pairs = [[store, state], [store, join(project, '.hornbook')], [join(home, '.hornbook'), state]];
+  try { lstatSync(legacy); pairs.push([store, legacy], [join(home, '.hornbook'), legacy]); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  for (const [storeFile, stateFile] of pairs) {
+    const resolved = real(storeFile), projectState = real(stateFile);
+    if (inside(projectState, resolved) || inside(resolved, projectState)) throw new Error(`user store ${storeFile} and project state overlap`);
+  }
+}
+
+function forgetOrientation() {
+  const test = !!process.env.NODE_TEST_CONTEXT;
+  const proc = (test && process.env.HB_PROC_ROOT) || '/proc';
+  let pid = (test && Number(process.env.HB_PROC_START)) || process.ppid;
+  const base = (p) => String(p ?? '').split(/[\\/]/).pop();
+  for (let i = 0; i < 32 && pid > 1; i++) {
+    let argv, fields;
+    try {
+      argv = readFileSync(join(proc, String(pid), 'cmdline'), 'utf8').split('\0').filter(Boolean);
+      const stat = readFileSync(join(proc, String(pid), 'stat'), 'utf8');
+      fields = stat.slice(stat.lastIndexOf(') ') + 2).split(' ');
+    } catch { return; }
+    const program = /^node(?:\.exe)?$/.test(base(argv[0])) ? argv[1] ?? '' : argv[0] ?? '';
+    if (/^(?:claude|codex)(?:\.exe)?$/.test(base(program)) || /[\\/]@anthropic-ai[\\/]claude-code[\\/]|[\\/]@openai[\\/]codex[\\/]/.test(program)) {
+      const home = process.env.HB_HOME ?? homedir(), project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+      // Removing the session's own mark writes no project state: the home folder itself, holding no hb project, has none to protect.
+      if (real(project) !== real(home) || holdsProject(project)) assertSeparate(project, home);
+      rmSync(join(storePath(home), 'sessions', `${pid}-${fields[19]}.json`), { force: true });
+      return;
+    }
+    if (!/^(?:bash|sh|dash|zsh|fish|env|timeout|rtk|sudo|nohup|xargs|script|pwsh|powershell)(?:\.exe)?$/.test(base(argv[0]))) return;
+    pid = Number(fields[1]);
+  }
+}
+if (process.argv.includes('--forget')) {
+  try { forgetOrientation(); } catch (e) { console.error(`hb: session mark not cleared: ${e.message}`); }
+  process.exit(0);
+}
+
+class NameCollision extends Error {}
+
+// The project's state folder, as the lookup in names.mjs answers it (a hook cannot import it): .hornbook, or .harness when
+// only that exists; both is refused, and the line below shows the refusal.
+function stateFolder(project) {
+  const state = ['.hornbook', '.harness'];
+  for (const [current, old] of [state, ['hornbook.json', 'harness.json'], ['hornbook.lock.json', 'harness.lock.json']]) {
+    if (has(join(project, current)) && has(join(project, old))) {
+      const park = (source) => {
+        const base = `${source}.backup`;
+        let dest = base;
+        for (let n = 1; has(join(project, dest)); n++) dest = `${base}.${n}`;
+        return `git ls-files -- ${source}\nTracked: vacant ${dest} && git mv -- ${source} ${dest}\nElse: vacant ${dest} && mv -- ${source} ${dest}`;
+      };
+      throw new NameCollision([
+        `both ${current} and ${old} exist. Park only the non-authoritative entry.`,
+        'Project root (Git Bash on Windows):',
+        ...(current === state[0] ? ['Confirm it belongs to this project and source and destination are separate from the user store, including through links. If you cannot confirm separation, resolve it before moving anything. Pause admissions and settle runs and launches.'] : []),
+        'vacant() { test ! -e "$1" && test ! -L "$1"; }',
+        park(old),
+        park(current),
+        'Run hb upgrade --bump patch then hb doctor.',
+      ].join('\n'));
+    }
+  }
+  return has(join(project, state[1])) ? state[1] : state[0];
+}
+
+// The compact backlog summary: one line per part, offline and time-bounded. A workflow node skips it, as the policy says.
+// It is { lines, tail }: the closing line always stays, whole lines are dropped from the end to fit the limit (bytes are never fewer than characters).
+function summary() {
+  if (process.env.HB_READONLY !== undefined) return null; // before stateFolder: a node needs no summary, so no refusal either
+  const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const script = join(project, stateFolder(project), 'bin/task.mjs');
+  if (!existsSync(script)) return null;
+  const res = spawnSync(process.execPath, [script, 'brief', '--no-fetch', '--short'], { cwd: project, encoding: 'utf8', timeout: 8000, windowsHide: true });
+  if (res.status === 0) {
+    const lines = String(res.stdout ?? '').replace(/\r?\n$/, '').split('\n').slice(0, 25);
+    return { lines, tail: 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.' };
+  }
+  const reason = String(res.stderr ?? '').split('\n').find((line) => line.trim())?.trim() ?? res.error?.message ?? 'the script failed';
+  return { lines: [], tail: `hb brief: summary unavailable (${reason}); run hb brief` };
+}
+
+function withSummary(rules, { lines, tail }) {
+  const compose = (kept) => `${rules}${rules && !rules.endsWith('\n') ? '\n' : ''}${[...kept, tail].join('\n')}`;
+  for (let n = lines.length; n >= 0; n--) if (Buffer.byteLength(compose(lines.slice(0, n))) <= LIMIT) return compose(lines.slice(0, n));
+  return rules;
+}
+
+try {
+  const text = summary();
+  if (text) additionalContext = withSummary(additionalContext, text);
+} catch (e) {
+  if (e instanceof NameCollision) {
+    const combined = withSummary(additionalContext, { lines: [], tail: e.message });
+    // Keep the whole refusal if the policy and advice cannot fit together. The full policy stays available on disk.
+    additionalContext = combined === additionalContext
+      ? `Read the full policy in .claude/skills/hb-core/policy.md before moving either entry or making any other changes to files, Git state or the backlog.\n${e.message}`
+      : combined;
+  } else {
+    additionalContext = withSummary(additionalContext, { lines: [], tail: `hb brief: summary unavailable (${e.message}); run hb brief` });
+  }
+}
 process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));

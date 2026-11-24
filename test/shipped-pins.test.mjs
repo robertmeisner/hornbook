@@ -7,13 +7,16 @@ import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { lockProject } from '../src/build.mjs';
 import { checkShippedPins, loadManifest, validate } from '../src/manifest.mjs';
+import { lockPath } from '../src/names.mjs';
 import { resolveComponent } from '../src/resolve.mjs';
-import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { upgrade } from '../src/upgrade.mjs';
+import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const SHIPPED = path.join(repoRoot, 'profiles/default/harness.json');
-const SHIPPED_LOCK = path.join(repoRoot, 'harness.lock.json');
-const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm', 'ds'];
+const SHIPPED = path.join(repoRoot, 'profiles/default/hornbook.json');
+const SHIPPED_LOCK = lockPath(repoRoot);
+const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm', 'shunt'];
 const originalFetch = globalThis.fetch;
 let tmp;
 let base;
@@ -51,13 +54,73 @@ function releaseSums(digest) {
   globalThis.fetch = async () => ({ ok: true, text: async () => `${digest}  tool.tar.gz\n` });
 }
 
+// Checksum retries wait on timers; this clock replaces setTimeout and clearTimeout with a queue the test fires in
+// order, so a retry, a backoff and a 5-second attempt timeout never make the test wait. The durations fired are
+// exactly the ones the code asked for.
+function fakeClock() {
+  const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+  const timers = [];
+  globalThis.setTimeout = (callback, ms) => {
+    const timer = { callback, ms, fired: false, cleared: false };
+    timers.push(timer);
+    return timer;
+  };
+  globalThis.clearTimeout = (timer) => { if (timer) timer.cleared = true; };
+  return {
+    timers,
+    fired: () => timers.filter((t) => t.fired).map((t) => t.ms),
+    restore() { globalThis.setTimeout = real.setTimeout; globalThis.clearTimeout = real.clearTimeout; },
+    // Runs work to its end, firing each pending timer while the code awaits it.
+    async run(work) {
+      const state = { done: false };
+      Promise.resolve().then(work).then((result) => { state.result = result; state.done = true; }, (error) => { state.error = error; state.done = true; });
+      while (!state.done) {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (state.done) break;
+        const next = timers.find((t) => !t.fired && !t.cleared);
+        if (next) { next.fired = true; next.callback(); }
+      }
+      if (state.error) throw state.error;
+      return state.result;
+    },
+  };
+}
+
+// A stand-in for the release download service. A step is an HTTP status, an error thrown as a network failure,
+// 'body-error' for a response whose body fails to read, 'stall' for a request that never answers, or 'stall-body'
+// for a response whose body never arrives. Every status response carries Retry-After: 5.
+function checksumService(steps) {
+  const calls = [];
+  const aborted = () => new DOMException('This operation was aborted', 'AbortError');
+  globalThis.fetch = (url, { signal } = {}) => {
+    const step = steps[Math.min(calls.length, steps.length - 1)];
+    calls.push(url);
+    if (step instanceof Error) return Promise.reject(step);
+    if (step === 'stall') return new Promise((_, reject) => signal.addEventListener('abort', () => reject(aborted())));
+    if (step === 'stall-body' || step === 'body-error') return Promise.resolve({
+      ok: true,
+      status: 200,
+      text: () => (step === 'stall-body'
+        ? new Promise((_, reject) => signal.addEventListener('abort', () => reject(aborted())))
+        : Promise.reject(new TypeError('terminated'))),
+    });
+    return Promise.resolve({
+      ok: step >= 200 && step < 300,
+      status: step,
+      headers: { get: (name) => (name.toLowerCase() === 'retry-after' ? '5' : null) },
+      text: async () => `${'a'.repeat(64)}  tool.tar.gz\n`,
+    });
+  };
+  return calls;
+}
+
 const gitUp = (url, source) => ({ kind: 'skills', source: { type: 'git', url, path: 'skills', ...source } });
 const tool = (url, constraint) => ({ kind: 'tool', source: { type: 'github-release', url, constraint }, assets: { 'linux-x64': 'tool.tar.gz' } });
 
 function project(name, components, extra = {}) {
   const dir = path.join(tmp, 'projects', name);
   fs.mkdirSync(dir, { recursive: true });
-  writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', components, ...extra });
+  writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', components: typeof components === 'function' ? components(dir) : components, ...extra });
   return dir;
 }
 
@@ -75,10 +138,10 @@ const bytes = (dir) => ['harness.json', 'harness.lock.json'].map((f) => (fs.exis
 function builderCopy(name, edit = () => {}) {
   const dir = path.join(tmp, 'builders', name);
   // The built-in hb-guide skill reads these two documents from the builder root, so a build of the copy needs them.
-  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md']) {
+  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md', 'docs/guide', 'docs/model-guidance.json', 'LICENSE']) {
     fs.cpSync(path.join(repoRoot, f), path.join(dir, f), { recursive: true });
   }
-  const file = path.join(dir, 'profiles/default/harness.json');
+  const file = path.join(dir, 'profiles/default/hornbook.json');
   const profile = readJson(file);
   edit(profile);
   writeJson(file, profile);
@@ -116,21 +179,31 @@ test('checkShippedPins passes the shipped profile and refuses each unpinned shap
   const shipped = readJson(SHIPPED);
   assert.doesNotThrow(() => checkShippedPins(SHIPPED, shipped.components));
   const cases = [
-    ['a range on a release', (c) => { c.archon.source.constraint = '0.13'; }, /profiles\/default\/harness\.json: archon: constraint "0\.13" is not one exact version; set source\.constraint to one exact version x\.y\.z$/],
+    ['a range on a release', (c) => { c.archon.source.constraint = '0.13'; }, /profiles\/default\/hornbook\.json: archon: constraint "0\.13" is not one exact version; set source\.constraint to one exact version x\.y\.z$/],
     ['a range on a git source', (c) => { c.egm.source.constraint = '0'; }, /egm: constraint "0" is not one exact version/],
-    ['no pin on a git source', (c) => { delete c.ds.source.commit; }, /ds: has no pin; set source\.constraint to one exact version x\.y\.z, or source\.commit to a full commit id/],
+    ['no pin on a git source', (c) => { delete c.shunt.source.commit; }, /shunt: has no pin; set source\.constraint to one exact version x\.y\.z, or source\.commit to a full commit id/],
     ['no pin on a release', (c) => { delete c.rtk.source.constraint; }, /rtk: has no pin; set source\.constraint to one exact version x\.y\.z$/],
-    ['an upper-case commit', (c) => { c.ds.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /ds: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
-    ['a short commit', (c) => { c.ds.source.commit = 'd4f1ebe72e83'; }, /ds: commit "d4f1ebe72e83" is not 40 lowercase hex characters/],
-    ['a version and a commit on one source', (c) => { c.ds.source.constraint = '1.0.0'; }, /ds: constraint "1\.0\.0" and commit "d4f1ebe72e8314c3a0c6135bb82f623c650f7218" both pin this source/],
+    ['an upper-case commit', (c) => { c.shunt.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /shunt: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
+    ['a short commit', (c) => { c.shunt.source.commit = 'd4f1ebe72e83'; }, /shunt: commit "d4f1ebe72e83" is not 40 lowercase hex characters/],
+    ['a version and a commit on one source', (c) => { c.shunt.source.constraint = '1.0.0'; }, /shunt: constraint "1\.0\.0" and commit "aa252eb21df5bbf32b0beb45f84a2c03341ccad8" both pin this source/],
     ['a commit on a release source', (c) => { c.archon.source.commit = 'b8d01782fac602231a95685dabf42cc0edb0f1c1'; }, /archon: commit "b8d01782fac602231a95685dabf42cc0edb0f1c1" is for a git source/],
-    ['a range on a disabled component', (c) => { c.shunt = { kind: 'plugin', enabled: false, source: { type: 'git', repo: 'fixture/shunt', constraint: '1' } }; }, /shunt: constraint "1" is not one exact version/],
+    ['a range on a disabled component', (c) => { c.shunt.source.constraint = '1'; delete c.shunt.source.commit; }, /shunt: constraint "1" is not one exact version/],
   ];
   for (const [label, edit, pattern] of cases) {
     const components = structuredClone(shipped.components);
     edit(components);
     assert.throws(() => checkShippedPins(SHIPPED, components), pattern, label);
   }
+});
+
+test('hb:default resolves through only the shipped hornbook.json profile', () => {
+  const dir = project('default-profile', {}, { extends: 'hb:default' });
+  const manifest = loadManifest(dir);
+  const folder = path.dirname(SHIPPED);
+  assert.ok(fs.existsSync(path.join(folder, 'hornbook.json')), 'shipped hornbook.json is missing');
+  assert.equal(fs.existsSync(path.join(folder, 'harness.json')), false, 'legacy profile still ships');
+  const profile = readJson(path.join(folder, 'hornbook.json'));
+  for (const id of OUTSIDE) assert.deepEqual(manifest.components[id], profile.components[id], id);
 });
 
 test('a project keeps a range in its own harness.json, while validate refuses a malformed commit in any manifest', () => {
@@ -145,12 +218,12 @@ test('a project keeps a range in its own harness.json, while validate refuses a 
   assert.throws(() => validate(manifest({ type: 'github-release', repo: 'a/b', constraint: '1.0.0', commit: 'b'.repeat(40) }, 'tool', { assets: {} })), /up: commit is for a git source/);
 });
 
-test('each shipped pin equals the release or commit locked in harness.lock.json', () => {
+test('each shipped pin equals the release or commit locked in the project lock', () => {
   const profile = readJson(SHIPPED).components;
   const lock = readJson(SHIPPED_LOCK).components;
   for (const id of OUTSIDE) assert.deepEqual(lock[id].source, profile[id].source, id);
   for (const id of ['archon', 'rtk', 'ponytail', 'egm']) assert.equal(lock[id].version, profile[id].source.constraint, id);
-  for (const id of ['ds']) {
+  for (const id of ['shunt']) {
     assert.equal(lock[id].commit, profile[id].source.commit, id);
     assert.equal(lock[id].version, profile[id].source.commit.slice(0, 12), id);
   }
@@ -196,6 +269,92 @@ test('a moved tag is refused on refresh and leaves the lock bytes alone; a chang
   } finally { globalThis.fetch = originalFetch; }
 });
 
+const transient = [408, 429, 500, 502, 503, 504];
+
+test('checksum downloads retry transient statuses, network and body-read failures and timeouts, then use the retried checksums', async () => {
+  const upstream = fork('retry-transient');
+  releaseSums('a'.repeat(64));
+  try {
+    const locked = await resolveComponent('tool', tool(upstream, '1.0.0'));
+    const cases = [
+      ...transient.map((status) => [`HTTP ${status}`, [status, 200], [200]]),
+      ['a network failure', [new TypeError('fetch failed'), 200], [200]],
+      ['a body-read failure', ['body-error', 200], [200]],
+      ['a stalled request', ['stall', 200], [5000, 200]],
+      ['a stalled body', ['stall-body', 200], [5000, 200]],
+    ];
+    for (const [label, steps, delays] of cases) {
+      const calls = checksumService(steps);
+      const clock = fakeClock();
+      try {
+        const refreshed = await clock.run(() => resolveComponent('tool', tool(upstream, '1.0.0'), locked, true));
+        assert.deepEqual(refreshed, locked, label);
+        // The success after the retry is used, so a 504 followed by a release resolves that release.
+        assert.equal(refreshed.assets['linux-x64'].sha256, 'a'.repeat(64), label);
+        assert.equal(calls.length, 2, label);
+        assert.deepEqual(clock.fired(), delays, label);
+      } finally { clock.restore(); }
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('checksum retries stop after three attempts, wait 200 ms and then 400 ms, ignore Retry-After and name the component', async () => {
+  const upstream = fork('retry-exhausted');
+  const calls = checksumService([503]);
+  const clock = fakeClock();
+  try {
+    await assert.rejects(
+      clock.run(() => resolveComponent('tool', tool(upstream, '1.0.0'))),
+      (err) => err.message.includes(`tool: ${upstream}/releases/download/v1.0.0/checksums.txt: checksum download failed after 3 attempts: HTTP 503`),
+    );
+    assert.equal(calls.length, 3);
+    assert.deepEqual(clock.fired(), [200, 400]);
+    // One 5-second abort per attempt, each cleared when its attempt ends.
+    assert.equal(clock.timers.filter((t) => t.ms === 5000).length, 3);
+    assert.ok(clock.timers.filter((t) => t.ms === 5000).every((t) => t.cleared));
+  } finally { clock.restore(); globalThis.fetch = originalFetch; }
+});
+
+test('a non-transient checksum HTTP error fails at once and names the component', async () => {
+  const upstream = fork('retry-permanent');
+  try {
+    for (const status of [400, 403, 404]) {
+      const calls = checksumService([status, 200]);
+      const clock = fakeClock();
+      try {
+        await assert.rejects(
+          clock.run(() => resolveComponent('tool', tool(upstream, '1.0.0'))),
+          (err) => err.message.includes(`tool: ${upstream}/releases/download/v1.0.0/checksums.txt: HTTP ${status}`),
+        );
+        assert.equal(calls.length, 1, `HTTP ${status}`);
+        assert.deepEqual(clock.fired(), [], `HTTP ${status}`);
+      } finally { clock.restore(); }
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('an exhausted checksum retry fails the upgrade and leaves the manifest, lock and active release unchanged', async () => {
+  const upstream = fork('retry-upgrade');
+  const dir = project('retry-upgrade', { tool: tool(upstream, '1.0.0') });
+  releaseSums('a'.repeat(64));
+  await lockProject(dir);
+  fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
+  const activeFile = path.join(dir, '.harness/active.json');
+  writeJson(activeFile, { release: 'fixture-0.9.0', content: 'f'.repeat(64) });
+  const before = [...bytes(dir), fs.readFileSync(activeFile, 'utf8')];
+  const calls = checksumService([504]);
+  const clock = fakeClock();
+  try {
+    await assert.rejects(
+      clock.run(() => upgrade(dir, { bump: 'patch', validate: () => ({ ok: true, results: [] }) })),
+      (err) => err.message.includes('tool:') && err.message.includes('checksum download failed after 3 attempts: HTTP 504'),
+    );
+    assert.equal(calls.length, 3);
+    assert.deepEqual(clock.fired(), [200, 400]);
+  } finally { clock.restore(); globalThis.fetch = originalFetch; }
+  assert.deepEqual([...bytes(dir), fs.readFileSync(activeFile, 'utf8')], before);
+});
+
 test('an intentional pin change resolves the new release and writes the lock; a range made exact checks the locked release', async () => {
   const dir = project('change', { up: gitUp(fork('change'), { constraint: '1.0.0' }) });
   await lockProject(dir);
@@ -235,9 +394,9 @@ test('a commit pin resolves to its commit, records 12 characters, and stays put 
 
 const refusals = [
   ['a range', (p) => { p.components.archon.source.constraint = '0.13'; }, /archon: constraint "0\.13" is not one exact version/],
-  ['a missing pin', (p) => { delete p.components.ds.source.commit; }, /ds: has no pin/],
-  ['a malformed commit', (p) => { p.components.ds.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /ds: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
-  ['a version and a commit', (p) => { p.components.ds.source.constraint = '1.0.0'; }, /ds: constraint "1\.0\.0" and commit .* both pin this source/],
+  ['a missing pin', (p) => { delete p.components.shunt.source.commit; }, /shunt: has no pin/],
+  ['a malformed commit', (p) => { p.components.shunt.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /shunt: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
+  ['a version and a commit', (p) => { p.components.shunt.source.constraint = '1.0.0'; }, /shunt: constraint "1\.0\.0" and commit .* both pin this source/],
   ['a commit on a release', (p) => { p.components.archon.source.commit = 'b8d01782fac602231a95685dabf42cc0edb0f1c1'; }, /archon: commit "b8d01782fac602231a95685dabf42cc0edb0f1c1" is for a git source/],
 ];
 
@@ -323,13 +482,16 @@ test('a commit pin keeps its commit under update, and an edit to another commit 
 
 test('the guide, the README and AGENTS.md describe exact pins, the upgrade order, and the task rule', () => {
   const doc = (f) => fs.readFileSync(path.join(repoRoot, f), 'utf8');
-  const guide = doc('docs/guide.md');
+  const guide = guideText();
   assert.match(guide, /^### Keeping the harness up to date$/m);
   assert.match(guide, /a full `commit`/);
   assert.match(guide, /40 lowercase hex characters/);
   assert.match(guide, /refuses a moved release/);
   assert.match(guide, /still moves within that range/);
   assert.match(guide, /first 12 characters/);
+  assert.match(guide, /checksum file even when its pin has not changed/);
+  assert.match(guide, /at most three attempts in total, after 200 ms and then 400 ms/);
+  assert.match(guide, /A sustained outage still blocks a full refresh/);
   const order = ['^1\\. \\*\\*Change the pin\\.\\*\\*', '^2\\. \\*\\*Read the new release\'s notes\\*\\*', '^3\\. \\*\\*Check and activate\\.\\*\\*', '^4\\. \\*\\*Run the project\'s checks\\*\\*'];
   let at = 0;
   for (const line of order) {
@@ -337,22 +499,85 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
     assert.ok(found >= 0, `guide upgrade order is missing ${line}`);
     at += found + 1;
   }
-  const commands = ['hb build --bump patch', 'hb install .harness/build/<release> --no-activate', 'hb activate <release>', 'hb sync', 'hb doctor', 'hb validate .harness/build/<release>'];
+  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install "<candidate-path>" --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate "<candidate-path>"'];
   let pos = guide.indexOf('Upgrading one outside component on purpose');
+  assert.ok(pos >= 0, 'guide tool upgrade section is missing');
+  const end = guide.indexOf('\n4. **Run the project', pos);
+  assert.ok(end > pos, 'guide tool upgrade section has no end');
+  assert.match(guide.slice(pos, end), /Use the build’s printed `dir` for `<candidate-path>` and `release` for `<release>`/);
   for (const c of commands) {
     const found = guide.indexOf(c, pos);
-    assert.ok(found > pos, `guide tool order is missing ${c} after the previous step`);
+    assert.ok(found > pos && found < end, `guide tool order is missing ${c} after the previous step`);
     pos = found + 1;
   }
   assert.match(guide, /Why `hb sync` and not `hb tools`/);
   assert.match(guide, /DH-147/);
-  const readme = doc('README.md');
+  const readme = doc('docs/readme-reference.md');
   assert.match(readme, /"constraint":"5\.3\.3"/);
-  assert.match(readme, /hb install \.harness\/build\/my-project-0\.2\.1 --no-activate/);
-  assert.match(readme, /docs\/guide\.md#keeping-the-harness-up-to-date/);
+  assert.match(readme, /hb install \.hornbook\/build\/my-project-0\.2\.1 --no-activate/);
+  assert.match(readme, /guide\/updating\.md#keeping-the-harness-up-to-date/);
   assert.match(readme, /a moved release is refused/);
-  assert.match(readme, /a range in your own `harness\.json` still moves within that range/);
+  assert.match(readme, /a range in your own `hornbook\.json` still moves within that range/);
+  assert.match(readme, /checksum file on every refresh, even when its pin is unchanged/);
+  assert.match(readme, /at most three attempts in total, after 200 ms and then 400 ms/);
+  assert.match(readme, /A sustained outage still blocks a full refresh/);
   const agents = doc('AGENTS.md');
   assert.match(agents, /goes through a task, tracked by DH-151/);
   assert.match(agents, /an exact pin whose release has moved is refused rather than taken/);
+});
+
+test('locked upgrade reuses a cached pin and refuses missing or changed pins and component arguments', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const upstream = fork('locked');
+  const dir = project('locked', (dir) => {
+    const policy = path.join(dir, 'policy');
+    fs.cpSync(path.join(repoRoot, 'components/policy'), policy, { recursive: true });
+    return { up: gitUp(upstream, { constraint: '1.0.0' }), archon: { ...tool(upstream, '1.0.0'), bin: { 'linux-x64': 'archon' } }, policy: { kind: 'policy', source: { type: 'local', path: policy } } };
+  });
+  const policy = path.join(dir, 'policy');
+  releaseSums('a'.repeat(64));
+  await lockProject(dir);
+  // The cached Archon answers an empty run list, as an activation beside an installed Archon asks it (DH-663).
+  const cached = path.join(storeDir(), 'tools/archon/1.0.0/archon');
+  writeFile(cached, '#!/bin/sh\necho \'{"runs":[],"total":0}\'\n');
+  fs.chmodSync(cached, 0o755);
+  const original = bytes(dir);
+  await assert.rejects(upgrade(dir, { locked: true, only: ['up'] }), /cannot be combined/);
+  const cli = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'upgrade', 'up', '--locked', '--project', dir], { encoding: 'utf8', windowsHide: true });
+  assert.notEqual(cli.status, 0);
+  assert.match(cli.stderr, /cannot be combined/);
+  editHarness(dir, (m) => { m.components.up.source.constraint = '1.1.0'; });
+  const changed = bytes(dir);
+  await assert.rejects(upgrade(dir, { locked: true }), /stale external lock/);
+  assert.deepEqual(bytes(dir), changed);
+  fs.writeFileSync(path.join(dir, 'harness.json'), original[0]);
+  fs.rmSync(path.join(dir, 'harness.lock.json'));
+  await assert.rejects(upgrade(dir, { locked: true }), /missing or stale external lock/);
+  assert.equal(fs.existsSync(path.join(dir, 'harness.lock.json')), false);
+  fs.writeFileSync(path.join(dir, 'harness.lock.json'), original[1]);
+  sh(upstream, 'tag', '-f', 'v1.0.0', 'v1.1.0');
+  const result = await upgrade(dir, { locked: true, bump: 'patch' });
+  assert.equal(result.activated, true);
+  assert.equal(lockOf(dir).up.version, '1.0.0');
+  fs.rmSync(upstream, { recursive: true, force: true });
+  fs.appendFileSync(path.join(policy, 'policy.md'), '\nA local change.\n');
+  const beforeFailure = bytes(dir);
+  const failed = await upgrade(dir, { locked: true, bump: 'patch', validate: () => ({ ok: false, results: [{ ok: false }] }) });
+  assert.equal(failed.activated, false);
+  assert.deepEqual(bytes(dir), beforeFailure);
+  const released = await upgrade(dir, { locked: true, bump: 'patch' });
+  assert.equal(released.activated, true);
+  assert.notEqual(released.release, result.release);
+});
+
+test('locked resolution reuses tool checksums and refuses changed asset names', async () => {
+  const upstream = fork('locked-tool');
+  const dir = project('locked-tool', { tool: tool(upstream, '1.0.0') });
+  releaseSums('a'.repeat(64));
+  await lockProject(dir, { refresh: true });
+  globalThis.fetch = () => { throw new Error('unexpected checksum fetch'); };
+  sh(upstream, 'tag', '-f', 'v1.0.0', 'v1.1.0');
+  await lockProject(dir, { locked: true });
+  editHarness(dir, (m) => { m.components.tool.assets['linux-x64'] = 'changed.tar.gz'; });
+  await assert.rejects(lockProject(dir, { locked: true }), /stale external lock/);
 });

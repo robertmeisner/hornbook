@@ -24,6 +24,7 @@ function baseRepo() {
   git(root, 'config', 'user.name', 't');
   fs.mkdirSync(path.join(root, 'src'));
   fs.writeFileSync(path.join(root, 'src/a.txt'), 'a\n');
+  fs.writeFileSync(path.join(root, 'src/blob.bin'), Buffer.from([0, 1, 2, 3]));
   git(root, 'add', '-A');
   git(root, 'commit', '-qm', 'repo');
   base = { root, head: git(root, 'rev-parse', 'HEAD') };

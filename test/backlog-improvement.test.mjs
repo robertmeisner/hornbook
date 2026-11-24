@@ -37,14 +37,14 @@ const base = (superseded = false) => snapshot(superseded ? 'improvement 41 tasks
   fs.writeFileSync(path.join(dir, 'hb.json'), `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxCriteria: 15, maxPlanSteps: 20, maxRunChars: 20000 }, null, 2)}\n`);
   for (let n = 1; n <= 41; n++) {
     const meta = { id: `DH-${n}`, title: `Task ${n}`, status: 'IDEA', created_date: '2026-11-05 00:00', labels: [], dependencies: [], ordinal: n,
-      po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+      po: '', owner: '', coordinator: '', implementer: '', baseline: 'main', integration: 'main', environment: '', paths: [], permissions: '' };
     const sections = { description: `Do ${meta.id}.`, acceptance: [], dod: [], ...(n === 1 && { notes: '- 2026-11-04: An earlier note' }) };
     fs.writeFileSync(path.join(dir, 'tasks', taskFileName(meta.id, meta.title)), renderTask(meta, sections));
   }
   // A superseded task sits first in ordinal order, so only the open-list filter keeps it out of Jev's choices.
   if (superseded) {
     const meta = { id: 'DH-0', title: 'Superseded task', status: 'IDEA', created_date: '2026-11-05 00:00', labels: [], dependencies: [], ordinal: 0, condition: 'SUPERSEDED',
-      po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+      po: '', owner: '', coordinator: '', implementer: '', baseline: 'main', integration: 'main', environment: '', paths: [], permissions: '' };
     fs.writeFileSync(path.join(dir, 'tasks', taskFileName(meta.id, meta.title)), renderTask(meta, { description: 'Replaced by DH-1.', acceptance: [], dod: [] }));
   }
   git(dir, 'init', '-q');
@@ -98,6 +98,15 @@ test('lesson --task appends one dated line to the notes and keeps version and st
   assert.deepEqual(idea.meta.labels, ['improvement']);
   assert.equal(idea.meta.title, 'Claims go stale after a release');
   assert.equal(idea.sections.description, 'Claims go stale after a release');
+});
+
+test('lesson and improvement without a task give the new idea the ledger\'s role defaults, as new does', () => {
+  const { project } = base();
+  const defaults = ['human:ann', 'human:ann', 'claude:c', 'pool:agents'];
+  task(project, ['role-default', 'po=human:ann', 'owner=human:ann', 'coordinator=claude:c', 'implementer=pool:agents'], { as: 'human:ann' });
+  const roles = (id) => { const { meta } = read(project, ['show', id]); return [meta.po, meta.owner, meta.coordinator, meta.implementer]; };
+  assert.deepEqual(roles(task(project, ['lesson', 'Claims go stale after a release', '--json'], { as: 'claude:coord' }).id), defaults);
+  assert.deepEqual(roles(improvement(project, { cause: 'c-roles', judge: false }).task), defaults);
 });
 
 test('the open list leaves out a superseded task, so Jev is never offered it as the task an idea belongs to', () => {

@@ -11,7 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SHARED_SRC = path.join(root, 'components/workflows/.shared');
 const GATE = path.join(SHARED_SRC, 'gate.mjs');
-const SHARED = '.archon/workflows/harness/.shared';
+const SHARED = '.archon/workflows/hornbook/.shared';
 const FLAGS = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${pathToFileURL(path.join(SHARED_SRC, 'file-times.mjs')).href} --test-reporter-destination=stdout`;
 
 test('file-times: one line per file, slowest first, from the top-level durations only', async () => {
@@ -59,6 +59,7 @@ function repo(budget, check = 'node --test fixture-ok.mjs') {
     const wait = 'await new Promise((r) => setTimeout(r, 50));';
     fs.writeFileSync(path.join(template, 'fixture-ok.mjs'), `import fs from 'node:fs';\nimport test from 'node:test';\ntest('hb fixture records its process', async () => {\n  ${wait}\n  fs.writeFileSync('.archon/seen.json', JSON.stringify({ options: process.env.NODE_OPTIONS ?? null, required: globalThis.hbRequired === true }));\n});\n`);
     fs.writeFileSync(path.join(template, 'fixture-fail.mjs'), `import test from 'node:test';\ntest('hb fixture fails on purpose', async () => {\n  ${wait}\n  throw new Error('on purpose');\n});\n`);
+    fs.writeFileSync(path.join(template, 'fixture-names.mjs'), "test('late known failure', () => {});\n");
     fs.writeFileSync(path.join(template, 'require-flag.cjs'), 'globalThis.hbRequired = true;\n');
     git('add', '.');
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'fixtures');
@@ -121,7 +122,22 @@ test('checks: a failing check over budget still fails, and its tail keeps the fa
   const res = r.gate(null);
   assert.equal(res.status, 1, res.stdout + res.stderr);
   assert.match(res.stdout, /hb fixture fails on purpose/);
+  assert.equal(res.entry.failureDetail, 'failing test: hb fixture fails on purpose');
   assert.match(res.stdout, /^slow test file fixture-fail\.mjs: /m);
   assert.doesNotMatch(res.stdout, /# hb-test-file/);
   assert.match(fs.readFileSync(res.entry.log, 'utf8'), /^# hb-test-file \d+ fixture-fail\.mjs$/m);
+});
+
+
+test('checks retain a late tracked test name and omit unknown credentials from summary evidence', () => {
+  const output = "console.log('x'.repeat(8000)); console.log('failing tests:'); console.log('✖ late known failure (5ms)'); process.exit(1)";
+  const late = repo(null, `node -e "${output}"`).gate(null);
+  assert.equal(late.status, 1);
+  assert.equal(late.entry.failureDetail, 'failing test: late known failure');
+  const credential = Buffer.from('not-in-environment-unknown-credential').toString('base64');
+  const unknown = `console.log('failing tests:'); console.log('✖ ' + Buffer.from('${credential}','base64').toString()); process.exit(1)`;
+  const unsafe = repo(null, `node -e "${unknown}"`).gate(null);
+  assert.equal(unsafe.status, 1);
+  assert.equal(unsafe.entry.failureDetail, undefined);
+  assert.ok(!JSON.stringify(unsafe.entry).includes('not-in-environment-unknown-credential'));
 });

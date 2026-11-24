@@ -1,31 +1,188 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildRelease, lockProject } from './build.mjs';
-import { LOCK, MANIFEST } from './manifest.mjs';
-import { install, readActive } from './project.mjs';
-import { exists } from './util.mjs';
+import { pathToFileURL } from 'node:url';
+import { applySetup, setupLines } from './apply.mjs';
+import { observeUi, uiLine } from './archon.mjs';
+import { buildRelease, builderIdentity, lockProject } from './build.mjs';
+import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
+import { releaseOrder } from './changes.mjs';
+import { localRemotePath } from './edit.mjs';
+import { readyIntegrations } from './integrate.mjs';
+import { ensureIntegrationAllow } from './manifest.mjs';
+import { manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration, statePath } from './names.mjs';
+import { activate, install, needsStateReconciliation, readActive, releasePath } from './project.mjs';
+import { exists, git, readJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
+import { BRANCH, readLedger } from '../components/backlog/lib/ledger.mjs';
+
+async function checkLedger(project, active, candidate) {
+  const listed = git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin');
+  if (!listed.ok && /not a git repository/.test(listed.stderr)) return;
+  if (!listed.ok) throw new Error(`cannot read backlog refs: ${listed.stderr.trim()}`);
+  const refs = new Map(listed.stdout.trim().split('\n').filter(Boolean).map((line) => { const [sha, ref] = line.split(' '); return [ref, sha]; }));
+  const commit = refs.get(`refs/remotes/origin/${BRANCH}`) ?? refs.get(`refs/heads/${BRANCH}`);
+  if (!commit) return;
+  if (!active.release) throw new Error('existing backlog has no active reader; restore the previous release before upgrading');
+  const load = async (dir, label) => {
+    try {
+      for (const file of ['bin/lib/state.mjs', 'bin/lib/ledger.mjs']) if (!exists(path.join(dir, file))) throw new Error(`missing ${file}`);
+      const state = await import(pathToFileURL(path.join(dir, 'bin/lib/state.mjs')).href);
+      const ledger = await import(pathToFileURL(path.join(dir, 'bin/lib/ledger.mjs')).href);
+      if (typeof state.buildModel !== 'function' || typeof state.deriveTask !== 'function' || typeof ledger.readLedger !== 'function') throw new Error('incompatible reader API');
+      return { state, ledger, label };
+    } catch (e) { throw new Error(`${label} backlog reader unavailable or incompatible: ${e.message}`); }
+  };
+  const old = await load(releasePath(project, active.release), 'active');
+  const next = await load(candidate, 'candidate');
+  const snap = readLedger(project, commit, null);
+  const files = new Map(snap.files.map(([p, , content]) => [p, content]));
+  const order = new Map(snap.order.map(([p, index, sha]) => [p, { index, commit: sha }]));
+  const expected = [...files.keys()].filter((p) => /^tasks\/[^/]+\.md$/.test(p));
+  const stages = (reader) => {
+    try {
+      const model = reader.state.buildModel(new Map(files), new Map(order));
+      if (!(model.tasks instanceof Map) || !Array.isArray(model.errors)) throw new Error('incompatible model');
+      if (model.errors.length) throw new Error(model.errors.join('; '));
+      const parsed = [...model.tasks.values()].map((t) => t.file);
+      if (parsed.length !== expected.length || expected.some((f) => !parsed.includes(f))) throw new Error('missing or duplicate task files');
+      model.refs = new Map(refs);
+      model.commit = commit;
+      model.ask = reader.state.asker(project);
+      // A reader that exports a point reader reads old commits through its own; an older one gets whole snapshots.
+      if (typeof reader.ledger.pointReader === 'function') model.point = reader.ledger.pointReader(project);
+      else model.history = (at) => reader.ledger.readLedger(project, at, null);
+      const memo = new Map();
+      return new Map([...model.tasks.keys()].map((id) => {
+        const stage = reader.state.deriveTask(model, id, { repo: project, memo }).stage;
+        if (typeof stage !== 'string') throw new Error(`${id}: missing stage`);
+        return [id, stage];
+      }));
+    } catch (e) { throw new Error(`${reader.label} backlog reader: ${e.message}`); }
+  };
+  const a = stages(old), b = stages(next);
+  for (const id of new Set([...a.keys(), ...b.keys()])) if (!a.has(id) || !b.has(id) || a.get(id) !== b.get(id)) throw new Error(`backlog task ${id}: active stage ${a.get(id) ?? 'missing'}, candidate stage ${b.get(id) ?? 'missing'}`);
+}
+
+const workTree = (project) => git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() === 'true';
+
+// Where a push of origin really goes: `get-url --push` names a configured pushurl, but not the url.*.insteadOf and
+// pushInsteadOf rules git also applies to a push (and to a URL given on the command line), so a matching rule refuses
+// it too. URLs and rules are compared against the project, since a relative remote URL is resolved there.
+function pushTarget(project) {
+  const local = path.resolve(localRemotePath(project));
+  const listed = git(project, 'remote', 'get-url', '--push', '--all', 'origin');
+  const urls = listed.ok ? listed.stdout.split('\n').map((url) => url.trim()).filter(Boolean) : [];
+  if (!urls.length) return { ok: false, why: 'origin has no push URL' };
+  const off = urls.find((url) => path.resolve(project, url) !== local);
+  if (off) return { ok: false, why: `${off} is not the local bare repository hb init --local-remote makes` };
+  const rules = git(project, 'config', '--get-regexp', '^url\\..*\\.(pushInsteadOf|insteadOf)$');
+  for (const line of rules.ok ? rules.stdout.split('\n').filter(Boolean) : []) {
+    const rule = /^(\S+)\s+(.*)$/.exec(line);
+    if (rule && urls.some((url) => url.startsWith(rule[2]))) return { ok: false, why: `${rule[1]} rewrites a push away from the local bare repository` };
+  }
+  return { ok: true };
+}
+
+// The project's origin is pushed only when it is exactly the local bare repository hb init --local-remote makes; any
+// other origin, a branch's configured upstream included, is never pushed by an upgrade. Uncommitted setup comes first.
+function pushReadiness(project, setup) {
+  const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
+  if (!branch.ok) return 'origin push: HEAD is detached; check out a branch, commit, then run: git push origin <branch>';
+  const name = branch.stdout.trim();
+  const origin = git(project, 'remote', 'get-url', 'origin');
+  const url = origin.ok ? origin.stdout.trim() : '';
+  if (!url) return `origin push: no origin remote; add one, then run: git push origin ${name}`;
+  if (path.resolve(project, url) !== path.resolve(localRemotePath(project))) return `origin push: ${url} is not the local bare repository hb init --local-remote makes; nothing was pushed; run: git push origin ${name}`;
+  const target = pushTarget(project);
+  if (!target.ok) return `origin push: ${target.why}; nothing was pushed; run: git push origin ${name}`;
+  if (setup?.paths?.length || setup?.release || setup?.olderReleases?.length) return `origin push: the setup files are not committed; commit them first, then run: git push origin ${name}`;
+  const pushed = git(project, 'push', 'origin', name);
+  if (!pushed.ok) {
+    const why = (pushed.stderr || pushed.stdout).trim().split('\n').map((line) => line.trim()).filter(Boolean).join('; ');
+    return `origin push refused: ${why || `git exited ${pushed.status}`}; run: git push origin ${name}`;
+  }
+  const head = git(project, 'rev-parse', 'HEAD').stdout.trim();
+  return `origin push: pushed ${name} to the local bare origin; origin/${name} is ${head}`;
+}
+
+// What an upgrade leaves ready besides the new release, in one line each: an integration.allow entry for the actor, the
+// activation commit on the project's own bare origin, and the integration journals that would block a launch. The allow
+// write comes before the setup list is computed, so the manifest is listed as a path to save.
+function readiness(project, actor) {
+  const allow = ensureIntegrationAllow(project, actor);
+  const setup = applySetup(project);
+  return { setup, lines: [allow.line, pushReadiness(project, setup), ...readyIntegrations(project)] };
+}
+
+function guardPluginMigrations(project, previousId, candidate, activateNow) {
+  if (!previousId) return [];
+  let previous;
+  try { previous = readJson(path.join(releasePath(project, previousId), 'release.json'), null); }
+  catch { return []; } // A missing migration notice must not block recovery by upgrade.
+  if (!Array.isArray(previous?.plugins)) return [];
+  const notices = [];
+  for (const id of ['read-guard', 'shell-guard']) {
+    const old = previous.plugins.find((plugin) => plugin?.id === id);
+    const next = candidate?.plugins?.find((plugin) => plugin.id === id);
+    if (old?.name !== id || next?.name !== `hb-${id}`) continue;
+    const when = activateNow ? 'With the new release active, replace' : 'Wait until the new release is active, then replace';
+    notices.push(`Claude plugin migration: ${when} ${old.name}@skills-dir with ${next.name}@skills-dir in your workflow plugins: entries. Commit and push the activation files, including .claude/skills/${next.dir}/.claude-plugin/plugin.json, to the run's actual origin/<base>. Before a worktree run, confirm the new ID is enabled with claude plugin list --json under that run's Claude configuration.`);
+  }
+  return notices;
+}
 
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
-// unless validation passes, a failed upgrade leaves harness.json and the lock as they were, and the
+// unless validation passes, a failed upgrade leaves the manifest and the lock as they were, and the
 // previous release stays one `hb rollback` away.
-export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease } = {}) {
+export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns, actor = null } = {}) {
+  if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
+  refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : []), ...(actor ? ['--as', actor] : [])]);
   const active = readActive(project);
-  const saved = Object.fromEntries([MANIFEST, LOCK].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
-  const restore = () => { for (const [f, data] of Object.entries(saved)) if (data) fs.writeFileSync(path.join(project, f), data); else fs.rmSync(path.join(project, f), { force: true }); };
+  const own = ownCheckout(project);
+  const saved = saveReleaseFiles(project, own);
+  let switched = false, switchedId = null, restorationAttempted = false;
+  const restore = (err) => { restorationAttempted = true; restoreReleaseFiles(project, saved, err); };
   try {
-    const { diff } = await lockProject(project, { refresh: true, only });
+    const { diff } = await lockProject(project, { refresh: !locked, only, locked });
     // Up to date means a release built now, under the active version number, would hold exactly the active content.
-    // This also catches edits to checks, policy and settings in harness.json, which change no pin.
+    // This also catches edits to checks, policy and settings in the manifest, which change no pin. It also needs this hb to
+    // be the one that built or activated the active release: else the release gate refuses, and only a new release clears it.
+    let why = null;
     if (active.release) {
       const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-upgrade-'));
       try {
         const probe = await buildRelease(project, { outDir: probeDir, recovery: true });
-        const content = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8')).content;
+        const { content, version } = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8'));
         if (probe.id === active.release && content === active.content) {
+          if (releaseOrder(builderIdentity(), active) === 'newer' || (own && active.builder?.sourceContent && builderIdentity().sourceContent !== active.builder.sourceContent)) why = 'the release content is unchanged; a new release records this hb as its builder. ';
+        }
+        if (probe.id === active.release && content === active.content && own) {
+          checkSourcePayload(releasePath(project, active.release), active.release, version);
+          if (!exists(releasePath(project, active.release))) throw new Error(`active release ${active.release} is missing; restore it or build a new release`);
+          checkSourcePayload(statePath(project, 'build', active.release), active.release, version);
+          if (!sourceAgrees(project, version)) why = 'checkout version records differ; preparing a new release. ';
+        }
+        if (probe.id === active.release && content === active.content && !why) {
           restore();
-          return { upToDate: true, active: active.release, message: 'nothing newer: a release built now would match the active one' };
+          if (activateNow && needsStateReconciliation(project)) {
+            restorationAttempted = false;
+            const result = activate(project, active.release, { expectedActive: active, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
+            const ui = await observeUi(project, { health });
+            const ready = workTree(project) ? readiness(project, actor) : null;
+            return {
+              release: active.release, lockDiff: diff, activated: true, previous: active.previous ?? null, written: result.written,
+              active: ui.active ?? active.release, pin: ui.pin, ui,
+              message: `${active.release} is active. Reconciled ownership for the moved project state folder.`,
+              ...(ready && { setup: ready.setup, readiness: ready.lines }),
+            };
+          }
+          const ui = await observeUi(project, { health });
+          return {
+            upToDate: true, active: ui.active ?? active.release, pin: ui.pin, ui,
+            message: 'nothing newer: a release built now would match the active one',
+            ...(activateNow && workTree(project) && { readiness: readiness(project, actor).lines }),
+          };
         }
       } finally { fs.rmSync(probeDir, { recursive: true, force: true }); }
     }
@@ -33,19 +190,76 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     const validation = validate(built.dir);
     const failed = validation.results?.filter((r) => !r.ok) ?? [];
     if (!validation.ok) {
-      restore();
-      return { release: built.id, lockDiff: diff, activated: false, failed,
-        message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and harness.json and the lock are unchanged` };
+      const diagnostics = failed.map((f) => `${f.name}: ${[f.detail, f.cause].filter((s, i, all) => s && all.indexOf(s) === i).join('; ') || 'failed'}`).join('; ');
+      restore(new Error(`${built.id} failed validation${diagnostics ? `: ${diagnostics}` : ''}`));
+      const ui = await observeUi(project, { health });
+      return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
+        message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
     }
-    const result = install(project, built.dir, { activateNow });
-    return {
+    await checkLedger(project, active, built.dir);
+    const candidate = readJson(path.join(built.dir, 'release.json'), null);
+    const pluginMigrations = guardPluginMigrations(project, active.release, candidate, activateNow);
+    const workflowMigrations = active.release && (workflowLayout(releasePath(project, active.release)) === OLD_WORKFLOW_LAYOUT ||
+      workflowLayout(project, 'installed') === OLD_WORKFLOW_LAYOUT) &&
+      workflowLayout(built.dir) === WORKFLOW_LAYOUT && exists(path.join(built.dir, WORKFLOW_LAYOUT.release))
+      ? workflowMigration(manifestName(project)) : [];
+    const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
+    const ui = await observeUi(project, { health });
+    const out = {
       release: built.id, lockDiff: diff, activated: activateNow, previous: active.release ?? null, written: result.written ?? 0,
+      active: ui.active ?? (activateNow ? built.id : active.release), pin: ui.pin, ui,
       message: activateNow
-        ? `${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
-        : `${built.id} is installed but not active; hb activate ${built.id} switches to it.`,
+        ? `${why ?? ''}${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
+        : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
+      ...(pluginMigrations.length && { pluginMigrations }),
+      ...(workflowMigrations.length && { workflowMigrations }),
     };
+    // The files the person still has to save, as hb apply lists them, and what an upgrade leaves ready beside the
+    // release; a folder that is not a Git work tree, and --no-activate, add neither.
+    if (activateNow && workTree(project)) {
+      const ready = readiness(project, actor);
+      out.setup = ready.setup;
+      out.readiness = ready.lines;
+    }
+    // The installed release is not the active one: its pin is a plan, never the pinned CLI this project runs.
+    if (!activateNow) out.planned = { status: 'planned', release: built.id, pin: candidate?.tools?.archon?.version ?? null, activated: false };
+    return out;
   } catch (err) {
-    restore();
-    throw err;
+    if (restorationAttempted) throw err;
+    releaseFailure(project, saved, switched, switchedId, err);
   }
+}
+
+export function formatUpgrade(result) {
+  const lines = [];
+  for (const line of result.lockDiff ?? []) lines.push(`  ${line}`);
+  const failed = result.failed ?? [];
+  const shared = new Set(failed.map((f) => f.cause).filter((c, i, all) => c && all.indexOf(c) !== i));
+  for (const f of failed) if (!shared.has(f.cause)) lines.push(`  FAIL ${f.name}: ${f.detail}`);
+  for (const cause of shared) lines.push(`  FAIL ${cause}`, `    steps: ${failed.filter((f) => f.cause === cause).map((f) => f.name).join(', ')}`);
+  lines.push(`active release: ${result.active ?? 'none'}`);
+  lines.push(`pinned Archon CLI: ${result.pin ?? 'none'}`);
+  if (result.planned) lines.push(`planned release: ${result.planned.release} with Archon ${result.planned.pin ?? 'none'} (installed, not active)`);
+  lines.push(uiLine(result.ui));
+  lines.push(result.message);
+  lines.push(...(result.pluginMigrations ?? []), ...(result.workflowMigrations ?? []));
+  if (result.setup) lines.push(...setupLines(result.setup));
+  for (const line of result.readiness ?? []) lines.push(line);
+  return lines.join('\n');
+}
+
+// `hb update` refreshes the lock only. Its Archon pin is a candidate: even when it differs from the pinned CLI the
+// active release runs, it is reported as planned and never as activated or running.
+export async function updateReport(project, { only = [], lock = lockProject, health } = {}) {
+  const { diff, lock: resolved } = await lock(project, { refresh: true, only });
+  const ui = await observeUi(project, { health });
+  const candidate = resolved.components?.archon?.version ?? null;
+  return {
+    lockFingerprint: resolved.fingerprint,
+    changes: diff,
+    active: ui.active,
+    pin: ui.pin,
+    planned: candidate !== null && candidate !== ui.pin ? { status: 'planned', pin: candidate, activated: false } : null,
+    ui,
+  };
 }

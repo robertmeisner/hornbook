@@ -3,11 +3,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { currentWorkflow } from './names.mjs';
 import { exists, readJson } from './util.mjs';
 
 // Claude Code names a working path's transcript folder with every character that is not a letter or digit as a hyphen.
-// Claude Code keeps its folders under the OS home, not under HB_HOME, which only moves the harness store.
-export const transcriptFolder = (workingPath, home = os.homedir()) => path.join(home, '.claude', 'projects', workingPath.replace(/[^A-Za-z0-9]/g, '-'));
+// Claude Code keeps its folders under its config folder (a run's claudeConfig, else the OS home's .claude), not under HB_HOME,
+// which only moves the harness store.
+export const transcriptFolder = (workingPath, claudeDir = path.join(os.homedir(), '.claude')) => path.join(claudeDir, 'projects', workingPath.replace(/[^A-Za-z0-9]/g, '-'));
 
 // Rows of one session's transcript. A line that does not parse is skipped and counted, never echoed.
 export function readTranscript(folder, sessionId) {
@@ -90,7 +92,7 @@ const SAFE_SKILL = /^[A-Za-z0-9._-]{1,64}(:[A-Za-z0-9._-]{1,64})?$/;
 
 // Counts over one node's own records. Each tool call counts once by its id, however many later records repeat it.
 export function countStep(rows) {
-  const counts = { shell: 0, rewritten: 0, piped: 0, rewrittenPart: 0, partly: 0, fully: 0, raw: 0, alignmentUnknown: 0, unmatchedHook: 0, unreadableHook: 0, skills: [], otherSkillCalls: 0 };
+  const counts = { toolCalls: 0, shell: 0, rewritten: 0, piped: 0, rewrittenPart: 0, partly: 0, fully: 0, raw: 0, alignmentUnknown: 0, unmatchedHook: 0, unreadableHook: 0, skills: [], otherSkillCalls: 0 };
   const bash = new Map();
   const owned = new Set();
   const skillCalls = new Map();
@@ -137,6 +139,7 @@ export function countStep(rows) {
     else if (!counts.skills.includes(name)) counts.skills.push(name);
   }
   counts.skills.sort();
+  counts.toolCalls = owned.size;
   return counts;
 }
 
@@ -155,9 +158,10 @@ function readSessions(ids, folder, warnings, label) {
   return problem ? { problem } : { rows, skipped };
 }
 
-// One Claude step. Its boundary is known only when its own records can be told apart: a fresh session's are all its own, and
-// a resumed session's are those left after its source node's records are removed.
-export function stepRead(nodeId, steps, folder) {
+// One Claude step. Its boundary is known only when its own records can be told apart: a fresh session's are all its own, a
+// resumed session's are those left after its source node's records are removed. A cross-run source (a rerun that continued
+// an earlier run's session) is read from that run's own transcript folder, and its copied records are removed the same way.
+export function stepRead(nodeId, steps, folder, sources = {}) {
   const step = steps[nodeId];
   const warnings = [];
   const base = { node: nodeId, provider: step.provider, warnings };
@@ -169,7 +173,18 @@ export function stepRead(nodeId, steps, folder) {
     return unknown('transcript-missing', `no session recorded for a ${step.state} node`);
   }
   let source = null;
-  if (step.origin === 'resumed') {
+  const cross = sources[nodeId] ?? null;
+  if (cross) {
+    // The run record is the authority for a cross-run resume; only its source transcript has to be read.
+    const ids = (cross.sessionIds ?? []).filter((id) => typeof id === 'string' && id);
+    const from = `run ${cross.run ?? 'unknown'}`;
+    if (!ids.length) return unknown('source-unrecorded', `the source session of ${from} is not recorded`);
+    if (!cross.folder) return unknown('source-missing', `the transcript folder of ${from} is unknown`);
+    const src = readSessions(ids, cross.folder, warnings, `source transcript of ${from}`);
+    if (src.problem) return unknown('source-missing', `source transcript of ${from} is ${src.problem}`);
+    if (src.skipped) return unknown('source-incomplete', `source transcript of ${from} has unreadable lines`);
+    source = { uuids: new Set(src.rows.map((r) => r.uuid).filter(Boolean)), toolIds: new Set(src.rows.flatMap(toolIdsOf)) };
+  } else if (step.origin === 'resumed') {
     const from = step.resumeFrom ? steps[step.resumeFrom] : null;
     if (!from?.sessionIds?.length) return unknown('source-unrecorded', 'source node not recorded');
     const src = readSessions(from.sessionIds, folder, warnings, `source transcript of ${step.resumeFrom}`);
@@ -192,9 +207,10 @@ export function currentVerdicts(lines) {
 
 // The latest passed run of a workflow on a release: the greatest `at` among runs whose current verdict is passed; a tie goes to the later line.
 export function latestPassed(lines, releaseId, workflow) {
+  const name = currentWorkflow(workflow);
   let best = null;
   for (const { line, index } of currentVerdicts(lines).values()) {
-    if (line.verdict !== 'passed' || line.workflow !== workflow || line.release !== releaseId) continue;
+    if (line.verdict !== 'passed' || currentWorkflow(line.workflow) !== name || line.release !== releaseId) continue;
     const at = Date.parse(line.at) || -Infinity;
     if (!best || at > best.at || (at === best.at && index > best.index)) best = { line, index, at };
   }
@@ -230,8 +246,19 @@ export function workflowEvidence({ workflow, release, lines, malformed, home }) 
   if (!record) return { workflow, run: line.run, problem: 'run record missing' };
   if (record.run !== line.run || record.verdict !== 'passed') return { workflow, run: line.run, problem: 'run record disagrees' };
   if (!record.steps) return { workflow, run: line.run, problem: 'no step records (verified before this change)' };
-  const folder = record.workingPath ? transcriptFolder(record.workingPath, home) : null;
-  return { workflow, run: line.run, at: line.at, steps: Object.keys(record.steps).map((n) => stepRead(n, record.steps, folder)) };
+  // The folder the record names, else the default folder under `home` as before.
+  const claudeDir = typeof record.claudeConfig?.dir === 'string' ? record.claudeConfig.dir : path.join(home ?? os.homedir(), '.claude');
+  const folder = record.workingPath ? transcriptFolder(record.workingPath, claudeDir) : null;
+  // A rerun that continued an earlier run's implement session counts only the records this run added, read from the
+  // source run's own transcript folder; a fresh start has no source and keeps the new run's transcript whole.
+  const sources = {};
+  const recovery = record.recovery;
+  if (recovery?.action === 'resume' && recovery.source?.run) {
+    const source = recovery.source;
+    const ids = (source.sessionIds?.length ? source.sessionIds : [source.sessionId]).filter((id) => typeof id === 'string' && id);
+    sources.implement = { run: source.run, sessionIds: ids, folder: source.workingPath ? transcriptFolder(source.workingPath, claudeDir) : null };
+  }
+  return { workflow, run: line.run, at: line.at, steps: Object.keys(record.steps).map((n) => stepRead(n, record.steps, folder, sources)) };
 }
 
 // RTK counts as exercised only when a counted step has a rewrite; otherwise the first reason that holds, in this order.

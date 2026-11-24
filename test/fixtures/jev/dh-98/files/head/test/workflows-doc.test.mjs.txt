@@ -1,0 +1,14 @@
+import test, { describe, it } from 'node:test';
+
+test('the workflows document names every node', () => {});
+
+test('every model node has a row in the Jev mode inventory', () => {});
+
+describe('the Jev mode inventory', () => {
+  it('says Jev only for harness-adjudicate.propose and the two checks', () => {});
+  it('gives each row its output and reason', () => {});
+});
+
+test('hb validate passes on a release with jev set', async (t) => {
+  await t.test('rendered workflows hold no #hb-jev line', () => {});
+});

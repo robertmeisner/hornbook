@@ -256,9 +256,9 @@ function applyLines(result) {
 const stage = (dir, commands) => { for (const command of commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true }); };
 
 test('the repository marks release payloads generated and still ignores them', () => {
-  assert.match(fs.readFileSync(path.join(root, '.gitattributes'), 'utf8'), /^\.harness\/releases\/\*\* linguist-generated=true -diff$/m);
-  assert.match(fs.readFileSync(path.join(root, '.harness/.gitignore'), 'utf8'), /^releases\/$/m);
-  const probe = '.harness/releases/hb-attribute-probe/release.json';
+  assert.match(fs.readFileSync(path.join(root, '.gitattributes'), 'utf8'), /^\.hornbook\/releases\/\*\* linguist-generated=true -diff$/m);
+  assert.match(fs.readFileSync(path.join(root, '.hornbook/.gitignore'), 'utf8'), /^releases\/$/m);
+  const probe = '.hornbook/releases/hb-attribute-probe/release.json';
   assert.equal(git(root, 'check-ignore', probe).trim(), probe);
 });
 

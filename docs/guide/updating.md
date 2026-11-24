@@ -78,6 +78,14 @@ Notes:
 
 A `git:` base (see [Making it yours](customising.md#making-it-yours)) follows the same steps: `hb update` re-resolves it and prints `~ <reference> <old> -> <new>` when it moves, `hb update <component>` leaves it at its pin, and `hb upgrade` moves it into a new release, even when no installed file changes, because the pin is written into the release as `bases.json`.
 
+## Upgrading the Claude guards
+
+`hb upgrade` prints one migration line for each installed guard whose Claude name changes. With `--json` the lines are in `pluginMigrations`. If you stage the upgrade with `--no-activate`, wait for the new release to be active before editing workflow IDs.
+
+In your own workflows' `plugins:` entries, replace `read-guard@skills-dir` with `hb-read-guard@skills-dir` and, if you use the optional shell guard, replace `shell-guard@skills-dir` with `hb-shell-guard@skills-dir`. The component keys in `hb component` commands and `archon.workflowPlugins` stay `read-guard` and `shell-guard`.
+
+Activation refreshes the managed plugin manifests in their existing folders. Commit and push your workflow edits and the activation files, including the refreshed `.claude-plugin/plugin.json` in each renamed guard's managed folder, to the run's actual `origin/<base>`. Before a worktree run, use `claude plugin list --json` under that run's Claude configuration to confirm the new IDs are enabled.
+
 A move to another version of an outside component, even within the same minor line, is an edit to its pin, as above. No outside component moves on its own.
 
 A verified retained execution host is compared using the selected release’s recorded builder identity, so its intentionally sparse files do not produce an uncommitted-source notice. Unverified or changed hosts are not treated as current.

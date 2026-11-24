@@ -77,5 +77,5 @@ test('a second mermaid block or the old sketch fails', () => {
 });
 
 test('a box without a sentence fails', () => {
-  assert.deepEqual(problems(guide.replace('- **shell-guard:**', '- shell-guard'), ...real), ['no sentence for shell-guard']);
+  assert.deepEqual(problems(guide.replace('- **hb-shell-guard:**', '- hb-shell-guard'), ...real), ['no sentence for hb-shell-guard']);
 });

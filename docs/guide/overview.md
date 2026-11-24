@@ -43,8 +43,8 @@ flowchart TD
   project["your project<br/>the active release, beside your files"]
   subgraph comps ["components/"]
     core["core<br/>session-start hook"]
-    readguard["read-guard<br/>hook and reading agent"]
-    shellguard["shell-guard<br/>hook"]
+    readguard["hb-read-guard<br/>hook and reading agent"]
+    shellguard["hb-shell-guard<br/>hook"]
     policy["policy<br/>policy.md"]
     backlog["backlog<br/>task.mjs"]
     delivery["delivery<br/>skills"]
@@ -94,8 +94,8 @@ flowchart TD
 - **your project:** is where the active release sits beside your own files, so the harness never has to be copied by hand.
 - **components/:** are the ingredients the builder assembles, kept as plain directories so each can be changed and checked alone.
 - **core:** exists so every Claude Code session starts with the harness's policy already loaded. Claude Code passes on at most 10,000 characters of what a session-start hook prints and saves a longer message to a file, showing the session only a 2,000-character preview, so the hook delivers the policy's core: the rules above the policy's `## Further rules` line (about 4,000 characters), your `policy.append` lines and a closing line that names the rest, which stays in `.claude/skills/hb-core/policy.md`. The backlog summary the hook adds is trimmed, whole lines from the end, to what is left of the 10,000; the rules never are. A core and set of `policy.append` lines over 8,500 bytes never stop the build: the hook delivers the rules above the policy's `## Further rules` line and the closing line whole, then as many whole appended lines as fit in policy order, and one line names `.claude/skills/hb-core/policy.md` with the number of appended lines left out, which stay in that file; `hb doctor` warns with the same count and two remedies: shorten `policy.append`, or move rules into the project's `AGENTS.md`, which `CLAUDE.md` loads. A policy without that line only warns, because its whole text is the core; the warning asks for a base pin whose policy has the line.
-- **read-guard:** exists so an agent does not pull a huge file into its context, and can hand the reading to a cheap subagent.
-- **shell-guard:** exists so the clearest unsafe shell commands stop before they run and the agent is told the safer call.
+- **hb-read-guard:** the `read-guard` component installs this Claude plugin to stop unbounded reads of large files. The plugin offers a lower-cost reading subagent.
+- **hb-shell-guard:** the optional `shell-guard` component installs this Claude plugin to stop the clearest unsafe shell commands and name the safer call.
 - **policy:** exists so every agent works under the same written rules.
 - **backlog:** exists so tasks and their receipts are read and written by one script, `hb task`, that enforces the gates.
 - **delivery:** exists so agents have the skills that say how to take, build, review and accept a task.

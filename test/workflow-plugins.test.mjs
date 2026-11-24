@@ -169,7 +169,9 @@ test('the shipped default profile lists read-guard, and a project can opt out', 
   const rel = await build(make({ archon: { provider: 'claude', model: 'opus' } }));
   assert.deepEqual(released(rel).archon.workflowPlugins, ['read-guard']);
   assert.ok(released(rel).plugins.some((p) => p.id === 'read-guard'), 'read-guard is built and listed by default');
-  assert.match(rendered(rel, 'harness-adjudicate'), /^ {4}plugins: \["hb-read-guard@skills-dir"\]$/m);
+  const propose = nodesOf(rel, 'harness-adjudicate').find((node) => node.id === 'propose');
+  assert.equal(propose.provider, 'claude');
+  assert.deepEqual(propose.plugins, ['    plugins: ["hb-read-guard@skills-dir"]']);
   assert.deepEqual(released(await build(make({ archon: { workflowPlugins: [] } }))).archon.workflowPlugins, []);
 });
 

@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.237",
+  "id": "hornbook-0.12.238",
   "name": "hornbook",
-  "version": "0.12.237",
-  "content": "8046ee6d8084f326e0caeb59e6ebd26d33f381d5a85eec807c12d5b250b340d1",
+  "version": "0.12.238",
+  "content": "6e0b28ae70d4f566a91e9cbc2b5d4cb4de4f8bf6a4dd449b921172f3c1fdf6c8",
   "lockFingerprint": "070d11ff380328aaa653317af8b35a6c4f5f106d040b0a2913b166532efae5a9",
   "builder": {
-    "version": "0.12.237",
-    "fingerprint": "9a6585fb1863dbb1943f7437f40d3be4424c73036d93c8290e1e8b591c028cd8",
-    "hostFingerprint": "3bc8d472d5b6dbaf1169e48d8a883915d50763c67435336e93fd749fe868189d",
+    "version": "0.12.238",
+    "fingerprint": "a21befe4e002e3e16f66df0c540d4461fd8618d03b51fad87e83d6e9acfc51c8",
+    "hostFingerprint": "05ad273cfab16bfac2db2c3972f5e11e483c9f7501b0ca41c39ec76691b09c2d",
     "revision": null,
-    "sourceContent": "a5dfc7ad25e5f09a5e5ba9c4800dc221ab8df0c92978bff7e46724f764d5d5ba",
-    "source": "files:a5dfc7ad25e5f09a5e5ba9c4800dc221ab8df0c92978bff7e46724f764d5d5ba"
+    "sourceContent": "b04d279f571e80a60f8840d7cae5b309c82ce620b4b436cc1ba4081aa6547bfe",
+    "source": "files:b04d279f571e80a60f8840d7cae5b309c82ce620b4b436cc1ba4081aa6547bfe"
   },
   "components": {
     "archon": {
@@ -392,13 +392,13 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 547,
-        "seconds": 1958,
+        "runs": 549,
+        "seconds": 1953,
         "usd": null
       },
       "hornbook-groom": {
-        "runs": 545,
-        "seconds": 662,
+        "runs": 546,
+        "seconds": 663,
         "usd": null
       },
       "hornbook-selftest": {
@@ -407,7 +407,7 @@
         "usd": null
       },
       "hornbook-integrate": {
-        "runs": 152,
+        "runs": 154,
         "seconds": 2,
         "usd": null
       },
@@ -434,9 +434,9 @@
         "usd": 7.25
       },
       "M": {
-        "tasks": 221,
+        "tasks": 222,
         "seconds": 3420,
-        "usd": 12.53
+        "usd": 12.48
       },
       "L": {
         "tasks": 142,
@@ -444,9 +444,9 @@
         "usd": 20.31
       },
       "XL": {
-        "tasks": 43,
-        "seconds": 5340,
-        "usd": 27.87
+        "tasks": 44,
+        "seconds": 5460,
+        "usd": 26.68
       }
     }
   },

@@ -846,18 +846,20 @@ const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferre
 const taskFindingDecisions = (valid) => [...valid.filter((r) => r.type === 'adjudication' && r.subject === 'task'),
   ...valid.filter((r) => r.type === 'answer').map((a) => ({ order: a.order, dispositions: [{ receipt: a.receipt, finding: a.finding, disposition: 'answered' }] }))].sort((a, b) => a.order - b.order);
 
-// What a direct delivery (hb task direct) of a task still lacks, from the receipts that count: a Description, a
-// decision on every material finding of every groom, review and recheck, and independent repair evidence for every
-// accepted code finding, as the VERIFY gate asks. Empty when nothing is missing.
-export function directGaps(task, valid, implementers = new Set()) {
+// Direct delivery also recognizes exact-range coverage of unadjudicated legacy code findings.
+export function directGaps(task, valid, implementers = new Set(), range) {
   const gaps = [];
   if (!task.sections.description) gaps.push('its Description is empty');
   const sources = valid.filter((r) => ['grill', 'review', 'recheck'].includes(r.type)).map(blockersOf);
   const taskDecisions = taskFindingDecisions(valid);
   const adjudications = valid.filter((r) => r.type === 'adjudication');
-  const open = sources.flatMap((r) => materialUnresolved([r], taskSource(r) ? taskDecisions : adjudications));
-  if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run hornbook-adjudicate --task ${task.id} --as <coordinator>) or repair them first`);
   const code = valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')).sort((a, b) => a.order - b.order);
+  const evidence = range ? code.filter((r) => r.head === range.head
+    && (r.base ?? (r.type === 'recheck' ? r.reviewedRange?.base : undefined)) === range.base) : [];
+  const open = sources.flatMap((r) => taskSource(r)
+    ? materialUnresolved([r], taskDecisions)
+    : materialUnresolved([r], adjudications).filter((e) => e.deferred || coverageResult(r, e.finding, evidence, implementers)?.result !== 'resolved'));
+  if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run hornbook-adjudicate --task ${task.id} --as <coordinator>) or resolve code findings with no disposition through independent exact-range coverage`);
   const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers, { held: valid }).filter((r) => !r.repair);
   if (owed.length) gaps.push(`accepted findings need independent repair evidence: ${openText(owed)}${REPAIR_ROUTE(task.id)}`);
   return gaps;
@@ -1355,13 +1357,13 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     for (const s of STATUSES.slice(2)) gates.push({ into: s, ok: true, reasons: [], legacy: true });
   }
   // A task delivered outside the workflows (hb task direct) skips the groom, the separate READY approval, the claim and
-  // the run on its direct record, marked direct, while it still has a Description, a decision on every material finding,
+  // the run on its direct record, marked direct, while it still has a Description, settled material findings,
   // repair evidence for every accepted one, its counted approving review, its dependencies DONE and its head on the
   // integration branch; otherwise its READY gate names what is missing. A later verify takes its place.
   const direct = last(of('direct', (r) => reaches(r.taskVersion)));
   const directOn = !!direct && !(verify && verify.order > direct.order);
   const directTarget = directOn && repo ? integrationSha(model, ask, direct.integration) : null;
-  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers])), ...dependencyReasons(),
+  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers]), direct.range), ...dependencyReasons(),
     ...(valid.some((r) => r.file === direct.review.receipt && approves(r)) ? [] : [`the review ${direct.review.receipt} no longer counts`]),
     ...(repo ? reachReasons({ ask }, directTarget, direct) : [])];
   const directed = directOn && !directMissing.length;

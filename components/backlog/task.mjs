@@ -2849,7 +2849,7 @@ const commands = {
 
   // Tasks delivered outside the workflows, on the owner's explicit instruction or in an emergency repair; never a way
   // past a failing gate. It skips the groom, the separate READY approval, the claim and the run, and nothing else: each
-  // task needs a Description, a decision on every material finding, its own range ending on its integration branch, an
+  // task needs a Description, settled material findings, its own range ending on its integration branch, an
   // approving review of that head on the ledger by someone other than the actor and its implementers, and passed checks
   // on that head or on an integration commit that contains it. One ledger write records them all, marked direct, and
   // each task goes to ACCEPTANCE for its owner. The tasks of unfinished runs come only from hb, in-process (call.live).
@@ -2907,7 +2907,6 @@ const commands = {
         if (call.live.includes(id)) no('it is in a run that has not ended; let the run end or cancel it first');
         const named = [...new Set(built.split(','))];
         const implementers = new Set([...named, ...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id), ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
-        for (const gap of directGaps(t, valid, implementers)) no(gap);
         const integration = t.meta.integration || defaultBranch(model);
         if (!fetched.has(integration)) {
           const f = lockRetry(() => git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${integration}:refs/remotes/origin/${integration}`], { allowFail: true }));
@@ -2916,6 +2915,7 @@ const commands = {
         }
         const tip = `refs/remotes/origin/${integration}`;
         const [base, head, checked] = [sha(baseRev), sha(headRev), sha(ran.commit)];
+        for (const gap of directGaps(t, valid, implementers, base && head ? { base, head } : undefined)) no(gap);
         if (!base || !head) { no(`${!base ? baseRev : headRev} is not a commit in this repository`); continue; }
         if (!ancestor(head, tip)) no(`its head ${head.slice(0, 12)} is not on origin/${integration}, its integration branch`);
         if (base === head || !ancestor(base, head)) no(`its range ${base.slice(0, 12)}..${head.slice(0, 12)} is empty, or its base is not an ancestor of its head`);

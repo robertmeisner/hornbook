@@ -161,10 +161,10 @@ test('baseline release remains installed, activates, rolls back and verifies run
   git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, candidate);
   // The historical same-ID payload may have a stale guide; the source route refuses to rewrite it.
   execFileSync(process.execPath, ['bin/hb.mjs', 'build', '--bump', 'patch'], { cwd: candidate, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
-  const newManifest = readJson(path.join(candidate, 'harness.json'));
+  const newManifest = readJson(path.join(candidate, 'hornbook.json'));
   const current = `hornbook-${newManifest.version}`;
   const { install: installNew, activate: activateNew } = await import(pathToFileURL(path.join(candidate, 'src/project.mjs')).href);
-  const newDir = path.join(candidate, '.harness/build', current);
+  const newDir = path.join(candidate, '.hornbook/build', current);
   assert.equal(readJson(path.join(newDir, 'release.json')).name, 'hornbook');
   const project = path.join(TEST_TMP, 'release-project');
   fs.mkdirSync(project);

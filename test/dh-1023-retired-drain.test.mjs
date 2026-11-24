@@ -13,7 +13,7 @@ const SCRIPT = path.join(root, 'scripts/sync-legacy-integration.mjs');
 const RETIRED = 'a'.repeat(40);
 
 test('the release after-step runs the drain helper with --unless-retired', () => {
-  const { release } = JSON.parse(fs.readFileSync(path.join(root, 'harness.json'), 'utf8'));
+  const { release } = JSON.parse(fs.readFileSync(path.join(root, 'hornbook.json'), 'utf8'));
   const helper = release.after.filter((line) => line.includes('scripts/sync-legacy-integration.mjs'));
   assert.deepEqual(helper, ['node scripts/sync-legacy-integration.mjs --apply --as "$HB_RELEASE_ACTOR" --unless-retired']);
   assert.ok(release.after.some((line) => line.startsWith('if [ -d "$HOME/tools/hornbook/.git" ]; then')), 'the central-clone sync line is untouched');

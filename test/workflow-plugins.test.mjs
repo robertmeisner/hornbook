@@ -267,16 +267,16 @@ test('doctor warns about a plugin folder only for a release with a Claude step',
 
 // --- Archon ---
 
-// The CLI pinned in harness.lock.json, from the shared tool store; a missing one fails the test below, it never skips.
+// The CLI pinned in hornbook.lock.json, from the shared tool store; a missing one fails the test below, it never skips.
 function archonBin() {
-  const { version, assets } = readJson(path.join(repoRoot, 'harness.lock.json')).components.archon;
+  const { version, assets } = readJson(path.join(repoRoot, 'hornbook.lock.json')).components.archon;
   return path.join(HOME, '.dev-harness/tools/archon', version, assets[`${process.platform}-${process.arch}`].name);
 }
 
 // A validation of the claude and mixed releases runs in the probe's own Archon home, with the installed provider plugins linked in, so nothing is registered in the person's home.
 test('the pinned Archon validates every generated workflow of the claude and mixed releases without errors or warnings', async () => {
   const bin = archonBin();
-  assert.ok(fs.existsSync(bin), `the Archon CLI pinned in harness.lock.json is not installed: ${bin} (run: hb tools)`);
+  assert.ok(fs.existsSync(bin), `the Archon CLI pinned in hornbook.lock.json is not installed: ${bin} (run: hb tools)`);
   const plugins = path.join(HOME, '.archon/plugins');
   assert.ok(fs.existsSync(plugins), 'no Archon provider plugins are installed in ~/.archon/plugins (run: hb tools)');
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'archon-home-'));

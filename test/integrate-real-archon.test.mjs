@@ -9,7 +9,7 @@ import test from 'node:test';
 import { storeDir } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
-const pin = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../harness.lock.json'), 'utf8')).components.archon;
+const pin = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../hornbook.lock.json'), 'utf8')).components.archon;
 const archon = process.env.HB_TEST_REAL_ARCHON ?? path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', pin.version, pin.assets[`${process.platform}-${process.arch}`].name);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 

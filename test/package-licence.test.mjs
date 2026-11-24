@@ -43,7 +43,7 @@ test('LICENSE is the unmodified MIT text and package.json says MIT', () => {
 test('THIRD-PARTY-NOTICES.md is what src/licences.mjs renders from the manifest and the lock', () => {
   const text = read(NOTICES);
   assert.equal(text, renderCommittedNotices());
-  const lock = readJson(path.join(builderRoot, 'harness.lock.json')).components;
+  const lock = readJson(path.join(builderRoot, 'hornbook.lock.json')).components;
   const [, tools, copied, off] = text.split(/^## .*$/m);
   const lines = (section) => section.split('\n').filter((l) => l.startsWith('- '));
   const expected = { archon: tools, rtk: tools, ponytail: copied, egm: copied, shunt: off };

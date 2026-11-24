@@ -4,6 +4,8 @@ The rules for writing tests are in the [hb-testing skill](../components/delivery
 
 ## Which files run
 
+Older-project fixtures keep their legacy names, and tests that read the checkout use `hornbook.json`, `hornbook.lock.json` and `.hornbook/`.
+
 In this repository only files named `*.test.mjs` under `test/` are tests: `npm test` runs `node test/run-suite.mjs`, which starts `node --test` on `test/**/*.test.mjs` and nothing else, with the cap in [Several builds at once](#several-builds-at-once) when several test runs are going at once. Helpers and fixtures may live under `test/`, including `test/fixtures/`; they do not run as test files, so a fixture that needs arguments does not fail the suite. A test file must therefore be named `*.test.mjs` and sit under `test/`, or `npm test` skips it.
 
 To run some test files only, name them: `npm test -- test/snapshot.test.mjs test/diff.test.mjs`. The run gets the same isolated environment and the same cap as the whole suite and runs only the files it names. Every argument must be an existing file whose name ends in `.test.mjs`: a pattern, a folder, another file, a missing file (`node --test` would skip it without a word when another named file exists) or an option stops the run with exit status 2 and the reason, and no option is passed on to `node --test`. A model step of a workflow run may use this form for up to 12 files in one run; its own run of the whole suite, or of more files than that, is refused in any checkout it works in (its run worktree or a checkout of its own elsewhere), and the refusal names this form. A gate, a host check, a person and CI are not limited.

@@ -109,25 +109,45 @@ To **return to the starting layout**, keep admissions paused and runs and launch
 
 Only the active payload is tracked in Git. If an older payload is missing locally, find a commit containing it and note the state folder name in that commit. For an ordinary rollback, restore the payload under the state folder the project uses **now**. Keep the current project layout.
 
-From the project root (Git Bash on Windows), set the four values below. This example reads a payload from a pre-move commit and places it in the current state folder. Check that the selected state folder belongs to this project and is separate from the user store. Use a new scratch directory under the selected `releases` directory and stop if any command fails.
+From the project root (Git Bash on Windows), set the four values below. This example reads the tracked file bytes directly from a pre-move commit, bypassing export rules and checkout filters. Check that the selected state folder belongs to this project and is separate from the user store. Use a trusted commit containing the built release.
 
 ```bash
-commit='<commit holding the release>'
-id='<saved-release>'
-recorded='.harness'
-selected='.hornbook'
-target="$selected/releases/$id"
-test ! -e "$target" && test ! -L "$target" &&
-  mkdir -p -- "$selected/releases" &&
-  scratch=$(mktemp -d "$selected/releases/hb-restore.XXXXXX") &&
-  git archive --format=tar --output="$scratch/payload.tar" "$commit:$recorded/releases/$id" &&
-  mkdir -- "$scratch/$id" &&
-  tar -xf "$scratch/payload.tar" -C "$scratch/$id" &&
-  test ! -e "$target" && test ! -L "$target" &&
-  mv -- "$scratch/$id" "$target"
+(
+  set -e
+  commit='<commit holding the release>'
+  id='<saved-release>'
+  recorded='.harness'
+  selected='.hornbook'
+  target="$selected/releases/$id"
+  test ! -e "$target"
+  test ! -L "$target"
+  mkdir -p -- "$selected/releases"
+  scratch=$(mktemp -d "$selected/releases/hb-restore.XXXXXX")
+  git ls-tree -rz "$commit:$recorded/releases/$id" > "$scratch/files"
+  mkdir -- "$scratch/payload"
+  while IFS= read -r -d '' entry; do
+    name=${entry#*$'\t'}
+    read -r mode type oid <<< "${entry%%$'\t'*}"
+    case "$mode:$type" in
+      100644:blob|100755:blob) ;;
+      *) printf 'Unexpected release entry: %s\n' "$name" >&2; exit 1 ;;
+    esac
+    file="$scratch/payload/$name"
+    mkdir -p -- "$(dirname -- "$file")"
+    test ! -e "$file"
+    git cat-file blob "$oid" > "$file"
+    if [ "$mode" = 100755 ]; then chmod +x -- "$file"; fi
+  done < "$scratch/files"
+  test -f "$scratch/payload/release.json"
+  test ! -e "$target"
+  test ! -L "$target"
+  mv -- "$scratch/payload" "$target"
+  rm -- "$scratch/files"
+  rmdir -- "$scratch"
+)
 ```
 
-After a successful extraction and move, run `hb rollback --to "$id"` and `hb doctor`. The rollback verifies the installed payload. The Git index is untouched. Remove the scratch archive and its empty scratch directory when finished.
+After the commands succeed, run `hb rollback --to <saved-release>` with the same release ID, then run `hb doctor`. Rollback verifies the installed payload. The Git index is untouched. If recovery fails before the move, inspect the scratch directory before retrying.
 
 ### Behaviour probes
 

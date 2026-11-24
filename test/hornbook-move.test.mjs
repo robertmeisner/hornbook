@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
-import { install, readActive, readLedger, verify } from '../src/project.mjs';
+import { install, readActive, readLedger, readRelease, releasePath, verify } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { hashFile, readJson, writeJson } from '../src/util.mjs';
 
@@ -121,6 +121,27 @@ test('AC3: matching-content upgrade reactivates the same release and translates 
 
 const movedPaths = (map) => Object.fromEntries(Object.entries(map).map(([rel, hash]) =>
   [rel.startsWith(`${from}/`) ? `${to}${rel.slice(from.length)}` : rel, hash]));
+
+test('same-ID reconciliation refuses a valid retained payload with a different digest', async () => {
+  const dir = await fixture('mismatched');
+  const { release: id, content } = readActive(dir);
+  const other = await fixture('other-payload');
+  fs.appendFileSync(path.join(other, 'policy/policy.md'), '\nA different policy for the same release ID.\n');
+  const built = await buildRelease(other, { outDir: path.join(TEST_TMP, 'other-build'), recovery: true });
+  assert.equal(built.id, id);
+  fs.cpSync(built.dir, releasePath(dir, id), { recursive: true });
+  const retained = readRelease(dir, id).release;
+  assert.ok(retained);
+  assert.notEqual(retained.content, content);
+  seedPending(dir);
+  forward(dir);
+  const paths = [...records, managed].map((file) => `${to}/${file}`);
+  const before = snapshot(dir, paths);
+  const result = hb(dir, ...upgradeArgs);
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr, /retained payload.*active content digest/);
+  assert.deepEqual(snapshot(dir, paths), before);
+});
 
 test('AC4: after reversing only this attempt’s moves, rollback restores ownership under the mixed starting layout', async () => {
   const dir = await fixture('reverse');

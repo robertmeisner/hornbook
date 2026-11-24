@@ -150,7 +150,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
           restore();
           if (activateNow && needsStateReconciliation(project)) {
             restorationAttempted = false;
-            const result = activate(project, active.release, { ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
+            const result = activate(project, active.release, { expectedContent: active.content, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
             const ui = await observeUi(project, { health });
             const ready = workTree(project) ? readiness(project, actor) : null;
             return {

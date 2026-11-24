@@ -449,10 +449,13 @@ function reconcilePaths(map, state, record) {
 
 // Every activating command (apply, upgrade, install, activate, rollback) ends here, so the run guard is made here and
 // no option skips it; ignoreUnreadableRuns passes only a run list that could not be read, and is recorded.
-export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false, onSwitch = () => {} } = {}) {
+export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false, onSwitch = () => {}, expectedContent } = {}) {
   const found = readRelease(project, id);
   if (found.missing) throw new Error(`release ${id} is not installed in ${project}`);
   if (found.mismatch) throw new Error('release content hash mismatch');
+  if (expectedContent !== undefined && found.release.content !== expectedContent) {
+    throw new Error(`activation refused, nothing written: retained payload for ${id} does not match the active content digest`);
+  }
   // An hb older than the one that built the release would record itself as its activator and so pass the release check
   // with skills, workflows and a task script it does not know: refused, with the way to the newer hb.
   const by = activatingHb();

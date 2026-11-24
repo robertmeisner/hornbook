@@ -1,0 +1,350 @@
+# Hornbook guide: getting started
+
+## Getting started
+
+You need:
+
+- Node 22 or later, Git, and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows.
+- A git repository with at least one commit.
+
+Using Claude Code or Codex as your editor is optional: the harness installs the same skills and policy into both. Running workflows needs the provider the active mapping names. The shipped default runs its AI steps on Codex, so it needs Codex installed and signed in; a DeepSeek mapping, such as `deepseek-only`, needs `DEEPSEEK_API_KEY` in your environment instead of a Codex login. `hb validate` needs Claude Code, whose `claude` command checks a candidate release. When `claude` cannot be started, `hb upgrade` and `hb validate` name the missing program and the fix (install it, or run `hb` from a shell that has it on the PATH); `hb upgrade` prints that cause once with the failed steps listed under it, while `hb validate` prints JSON with a `cause` field per step. On a handled failure before activation, `hb upgrade` restores its saved manifest, lock and `.harness/.gitignore`; incomplete restoration is reported with the original error. An error after the active switch can leave changes. Archon and RTK are pinned downloads handled by `hb apply`, `hb sync` or `hb tools`.
+
+1. Install the builder once per machine:
+
+   ```bash
+   npm install -g <path-to>/hornbook
+   hb --version
+   ```
+
+   `hb --version` prints one line on stdout, `hb <builder version> revision <full revision>`, so you can tell two installs apart. On stderr it prints the same version with where that hb comes from: shared, this project's own, or this repository's own checkout when hb runs inside its own repository; it names the project's choice only where one is recorded (a `hornbook` entry in `package.json`, or a harness), so a shell or wrapper that keeps only one stream still shows the version. the revision reads `unknown` while the builder's own files have uncommitted changes or its repository cannot be read. `hb version` keeps its JSON and shows the builder's `version`, `revision` and `fingerprint` beside the project's active release. When the `hb` first on PATH is not the running builder, `hb doctor` warns with the resolved command, both versions and revisions, and one person step: `npm install -g "<path to the running builder>"`, checked with `hb --version`. Doctor never changes PATH or the global install.
+
+2. In your project, add and activate the harness:
+
+   ```bash
+   git init   # only if the folder is not a git repository yet; make a first commit
+   hb init --local-remote --as <host>:<name>
+   hb apply --as <host>:<name>
+   ```
+
+   - `hb init --local-remote` is only needed if the repository has no git remote; it creates a local bare one whose default branch is `main`, publishes the current commit as `main` on it, renames the checkout's only branch to `main` when it is otherwise named, and tracks `origin/main`, so a plain `git push` keeps publishing there. It refuses a detached HEAD before it creates anything, naming `git switch -c main` (or `git switch -c <branch>`) to run first. It refuses outside a git work tree (`not a git work tree; run git init, then hb init --local-remote`) before it writes anything, so run `git init` first; a rerun after `git init` works. In a folder inside another git work tree that is not that tree's root it refuses naming `git init` in the folder, and adds no remote to the outer repository. An origin that already exists is neither re-created nor pushed to.
+   - `--as <host>:<name>` records the setup actor in `integration.allow` for `main` in the `hornbook.json` that `hb init` creates, with or without `--local-remote`, so the first integration does not refuse; an existing manifest is left unchanged, and an `--as` that is not `<host>:<name>` is refused before anything is written. An `hb apply --as`, after activation, records the same entry when the manifest has no `integration` entry yet, and prints one line saying so before the setup list.
+   - `hb init` creates `hornbook.json` for a new project and derives `checks` from the package manager the project uses (`packageManager` in `package.json`, else the first lockfile, else npm) and from `pyproject.toml`, `Cargo.toml` or `go.mod`; it prints one line on stderr asking you to review the derived checks before `hb apply`. An existing `hornbook.json` or legacy `harness.json` is left unchanged. `hb apply` proves before activation that each check it can judge can run here, without running any project test: a `python`/`python3 -m <module>` check proves the module importable (the module is the first word after `-m`; later words are arguments, so `python -m pytest -q` is judged), `npm test` and `npm run test` prove `package.json` declares a `test` script, and `npx <tool>` proves a plain tool name is in `node_modules/.bin` or on PATH. A missing runner refuses with the check name, the command, the missing part and the fix; a shell pipeline, a script path and a tool name with `@` or `/` are left alone. `hb apply` also prints one line with the exact command that accepts the Claude workspace trust for the project folder (`CLAUDE_CONFIG_DIR=<folder> claude`, or `claude` for the default folder) when Claude Code's plugin list for the config folder in force can be read and lacks `hb-core@skills-dir`, and prints none when the plugin is listed or the list cannot be read. `hb apply` activates the release, installs tools and providers, and creates the backlog. If the project keeps its own Markdown task list in a non-empty `backlog/` folder, move that folder aside before `hb apply`: it is not imported. After activation, the person imports the task list once, as themselves, since it writes their names into roles (an agent shows them the line): `hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>`.
+   - A project with no harness at all—no `harness.json`, no `.harness/active.json` and no `.harness/bin/task.mjs`—says so: `hb brief` prints one `no harness yet` block naming `hb init` (add `--local-remote` if there is no origin), then `hb apply`, the moved-aside `backlog/` folder and the one-time import, and every `hb task` command exits 1 with the same route on one `hb:` line. `hb brief --json` gives `{ "noHarness": true, "text": "<the block>" }`.
+   - A failed `hb apply` prints one `hb: <message>` line on stderr and exits 1, so a script or an agent can stop instead of carrying on as if the harness were active. In a downstream project a refusal before activation writes nothing outside `.harness/` except the generated `harness.lock.json`; a failure after activation, such as a tool download, can leave the project files it already wrote. The source-checkout version-record rules are in [Keeping the harness up to date](updating.md#keeping-the-harness-up-to-date). A component `overlay` must be `null` (no overlay) or an object of JSON patches; any other value is refused with a message naming `harness.json`, the component and `overlay`. An overlay file key must be a relative path inside the component's folder: an absolute, drive or UNC path, or any `..` segment, is refused naming the file key, and a patch key named `__proto__`, `constructor` or `prototype` is refused at any depth. Every other patch key is written as an own data property, and a `null` value inside a patch deletes that key.
+   - In downstream projects, running `hb apply` again after a failure rebuilds a release that was never activated at the same version, prints `Replaced never-activated <id>.` and needs no version bump. A release any recorded state names—the active release, its history, `pending.json`, the ledger or a `runs.jsonl` record—is never removed this way. The Hornbook source checkout preserves same-ID candidates instead; see [Keeping the harness up to date](updating.md#keeping-the-harness-up-to-date).
+   - `hb apply` finishes by naming the setup files a fresh worktree or another machine needs saved: the release-owned project files, the project manifest (`hornbook.json` for a fresh project), `harness.lock.json`, `.harness/.gitignore`, `.harness/active.json` and `.harness/ledger.json` that Git reports as changed, the paths an earlier activation removed, the activation-owned files a project's own ignore rules hide (such as an ignored `.claude/` or `.agents/`), and the active release folder `.harness/releases/<id>`, which `.harness/.gitignore` hides and which is the only release folder Git keeps. Ignored paths need `git add -f`. It names the current branch or `detached HEAD`, counts the paths, and prints short ready-to-run commands that any shell or wrapper passes: `git add -A --pathspec-from-file=<git dir>/hb-setup-paths --pathspec-file-nul`, whose file in the git folder (machine-local, never staged) lists every path as a literal pathspec, `git add -f -- '.harness/releases/<id>'` (or, when the project's ignore rules hide some of its files, a second file, `hb-setup-paths-forced`), and, while older release folders are still tracked, one `git rm -r --cached --pathspec-from-file=<git dir>/hb-setup-removals --pathspec-file-nul`, whose file lists them as literal pathspecs, so the commit that saves the setup takes them out of Git and leaves their files on disk for a rollback ([restoring one](updating.md#keeping-the-harness-up-to-date)); `--pathspec-from-file` needs Git 2.26 or later, so with an older or unreadable Git hb apply prints the long commands with every path quoted instead; the set they stage is exactly the listed one: changes the harness does not own, a person's own files in `.claude/` or `.agents/` and machine-local files are left out, and nothing is staged, committed or pushed by hb apply itself. The printed setup commands omit `package.json`, any `package-lock.json` and `docs/guide.md`: separately review and stage those files if changed. The paths themselves are listed by `hb apply --json`. With nothing outstanding the section says `none` and prints no command. `hb apply --json` carries the same data as `setup`: `branch` (`null` on a detached HEAD), `detached`, `paths`, `removals`, `ignored`, `release`, `olderReleases` and `commands`. `hb upgrade [--as <host:name>]` ends the same way after it activates a release: the same "Setup files to save" section, and `--json` carries it as `setup`; an up-to-date or `--no-activate` upgrade, and one in a folder that is not a Git work tree, prints and adds none. It also prints what it left ready for the first run, one line each after the setup lines, and `--json` carries the same lines under `readiness`: `integration.allow` for `main` when the manifest had no `integration` entry (with no actor, the line prints `hb upgrade --as <host:name>` and changes nothing); the current branch pushed to an origin that is exactly the local bare repository `hb init --local-remote` makes, with the branch and pushed head, else the exact `git push origin <branch>` command and no push (a refused push prints git's reason without failing the upgrade, and uncommitted setup files are named as coming first); and each integration journal, a refusal before `intent` closed with its code and a later or unreadable one named with its finishing command. The upgrade never commits: saving the setup and the activation commit stay with you. See [Keeping the harness up to date](updating.md#keeping-the-harness-up-to-date). Both commands also name the release-owned files Git does not track yet (the project's ignored ones too, at most ten names and then the count), because `git add -u` leaves a new file out of a commit; `setup.untracked` lists all of them. `hb doctor` warns, naming the files and a `git add -f -- ...` line, when the active ledger names a file that the committed tree (HEAD) lacks, because a worktree cut from that commit would fail at its provenance step; the check covers every file the active release owns, under `.harness/`, `.archon/`, `.claude/skills/` and `.agents/skills/` alike. A worktree run launch, and `hb run <workflow> --preflight`, refuses with the same list for the tree the run is cut from (the task branch on origin for `harness-task`, HEAD for the other workflows); integration launches and `--no-worktree` runs are excluded.
+
+3. Open the project manifest (`hornbook.json`, or the existing `harness.json`) and check `checks`, the commands that test your project, such as `pnpm test`. `hb init` derives them from the package manager your project uses and the ecosystems it finds, then prints `checks were derived ...; review them in hornbook.json before hb apply` on stderr; correct them if the derivation is wrong. Every workflow gate runs these checks, and with no checks every gate fails. A project whose checks are judged outside the harness declares `"checks": "none"`, and each gate records that it does not apply instead ([Checks judged outside the harness](checks.md#checks-judged-outside-the-harness)).
+
+4. Commit and push what was added (`git add -A`, `git commit`, `git push`). Workflows only see what has been pushed.
+
+5. Check everything:
+
+   ```bash
+   hb doctor
+   ```
+
+   Doctor lists each component, the backlog and anything that has drifted from the release. A skill the release reuses from your own folder (`~/.agents/skills` or `~/.claude/skills`) drifts when your copy changes or goes missing: doctor then prints `reused skill <folder>: your own copy changed or is missing; run hb apply`, one line for each copy, and a workflow run is blocked with the same line. Run `hb apply`, commit what it writes and run again. It also warns when the project has no committed `AGENTS.md` or `CLAUDE.md`, because workflow worktrees and other machines only see committed files.
+
+   Ledger verification and `hb doctor` recognise existing integration fences with the exact `Integration fence <16 lowercase hex digits>` subject, Hornbook author and committer, one parent and an unchanged tree. This checks commit shape, not provenance; Git identities and subjects can be forged.
+
+
+   A skip recorded at activation is reported only while its cause still holds: `RTK tool not installed; Codex hook not added (run hb tools)` clears once RTK is installed and its Codex RTK hook is recorded, and the tracked-file and invalid-hook skips are recomputed from `.codex/config.toml` and `.codex/hooks.json`. RTK stays optional, so a missing RTK warns without blocking anything. `hb tools` followed by `hb apply` records the hook without building a release; `hb sync` does both in one step.
+
+   For each Claude step of the latest passed `harness-task` and `harness-groom` run on the active release, doctor prints one line with counts from that step's own transcript records (in `~/.claude/projects` under the OS home, also when `HB_HOME` is set):
+
+   - `shell`: Bash calls. `rewritten`: calls whose command RTK's Claude hook changed.
+   - `piped`: calls with a `|` outside quotes. `rewritten part`: piped calls where RTK changed at least one pipeline command; `of which partly`: those where some pipeline commands stayed as written; RTK does not wrap every command (`ps`, `head`), so partly alone does not show a missed rewrite. `raw`: piped calls with no change. `alignment unknown`: RTK changed the shape of the pipeline, so its parts cannot be paired.
+   - `unmatched hook`: RTK hook output records whose call is not among the step's own tool calls. Hook output for the step's own calls, Monitor and other tools included, is matched and not counted. `skills`: the skills the step called, by the name it used: a plain name or one namespace (`plugin:name`) is shown; any other Skill input is counted as `other skill calls` and not shown.
+
+   A resumed step counts only the records it wrote itself: rows copied from its source are removed, and a call copied into one of its own rows is removed too, so a call of the source is never counted as the step's. Under the plain row rule (drop only rows whose uuid the source has) fix-r1 of run 51e898c4 would read 45 shell and 39 piped calls against the 43 and 37 counted here; the decision record has the figures. A missing or unreadable source transcript, or a missing or unreadable own transcript, gives `boundary unknown`; the reason is a warning, not an error. A Codex step reads `not measured`, because Codex steps run no Claude hook. A skipped step reads `not run`.
+
+   The `rtk` row names the version the user's Claude hook runs (a bare `rtk` is resolved on PATH) and warns when it differs from the pinned version. Its `exercised` value is `yes` only when a counted step had a rewrite; otherwise it gives the first reason that holds: `no run record` (a selected run whose record is missing or disagrees), `no transcript`, `boundary unknown` or `no rewrite` (a run with no Claude step counts no step, so it reads this too). RTK is optional: when the hook's RTK cannot be run, the row says its version is unknown and warns, and nothing else stops. A run verified before this change has no step records, and doctor says so. A malformed line in `runs.jsonl` stops the lookup for every workflow until it is repaired, because it could be a later verdict.
+
+   Doctor prints counts, step names, tool names and skill names only. Session ids stay in the run record in the artifacts folder. No prompt, command or transcript text is shown. `hb doctor --json` carries the same lines in `evidence`.
+
+   Doctor ends with a `Next steps` list when the project is missing something it needs. Each item says what is missing and why this project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command or setting, and how to check that it worked. The list follows the active release: its providers and their sign-ins, the DeepSeek key when every AI step runs on DeepSeek, the shared Jev launcher when Jev is on, each pinned tool, and the Claude and Codex trust and RTK hook steps. When the `hb` resolved on PATH is not the running builder — a different fingerprint, or a read that failed, timed out or gave unreadable output — the first item, `hb-cli`, names the resolved command and its version and revision beside the running builder's, and gives the person `npm install -g "<running builder root>"`, checked with `hb --version`; it appears whether or not a release is active. `hb init` prints only the part that exists before a release: the provider CLI, its sign-in, the DeepSeek key and the Jev launcher, and never `hb-cli`. `hb apply` prints the manual steps; `hb apply --json` carries the list as `nextSteps` with `nextStepsNote`, and the manual steps as `manual`. When no provider CLI is installed, a note says what still works (the backlog commands, `hb build`, `hb install`, `hb activate` and the project's own checks) and that `hb run` fails until one is. `hb doctor --json` carries the list as `nextSteps`, an array of `{id, what, why, actor, step, check}` with `actor` `person` or `agent` in the fixed order above, and the note as `nextStepsNote`, a string or `null`; `hb init` adds the same two fields to its JSON, and `checksNote`, a string or `null`: `checks were derived with <manager>; review them in hornbook.json before hb apply` when `package.json` scripts contributed checks, `checks were derived; review them in hornbook.json before hb apply` when only another ecosystem's check was derived, and `null` when nothing was derived or `harness.json` already existed. `hb init` prints it as one line on stderr before the next-steps output.
+
+   Doctor also prints a `platform` line naming this platform and the supported list. On an unsupported platform it warns, and one `platform` step (what to do: use a machine, VM or container of a supported platform, or ask for the platform to be pinned) replaces the `hb tools` install steps; this holds without a `harness.json` too.
+
+   Some steps depend on what the project and the machine already have. `jev-launcher` appears when Jev is on and no launcher is configured or its file is missing; it asks for `HB_JEV_LAUNCHER`. `claude-rtk-hook` gives the installer of the hook, `rtk init -g --auto-patch` (with the pinned binary's full path when `rtk` is not on `PATH`); `rtk hook claude` is only the command the installed hook then runs. `claude-rtk-version` appears when the Claude hook runs another RTK version than the pinned one, and gives the hook command that names the pinned binary. `codex-rtk-hook` is `hb sync`, unless the project tracks its own `.codex/hooks.json`: `hb sync` never changes a tracked file, so the step is then to add the entry `{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook codex"}]}` to the file's `hooks.PreToolUse` list and commit it. Once the tracked file holds that entry the step is gone, and so is the warning `.codex/hooks.json is tracked; machine-local RTK hook not added`. Doctor counts Codex as a provider of the release when a mapped step uses it, or when the release's `providers` list names it and it is not the default `provider`; with no model mapping, when `providers` names it or, with no `providers` list, when it is the default `provider`. When Codex does not count, doctor shows no Codex step (`codex-cli`, `codex-login`, `codex-rtk-hook`, `codex-trust`) and no `codex:` part in the `policy` row. Before a release exists, `hb init` counts the mapping's providers, or the default provider with no mapping. A project with a nonempty mapping whose steps use no DeepSeek model gets no `probe deepseek` line and no `probe due:` reminder. With no mapping, the DeepSeek line and reminder remain; Archon and Jev probe lines remain in either case.
+
+Every command explains itself: `hb --help` lists every command, and `hb <command> --help` prints that command's usage without starting anything. An unknown command exits 2 with the one line `hb: unknown command 'nope'; run: hb --help` on stderr (a near match adds `; did you mean task?`) and no usage text. An unknown option or malformed command line exits 2 with one `hb: ...; run: hb --help` line on stderr; any other usage error exits 1 with one `hb: ...` line, except a command missing its required folder argument: `hb validate` and `hb install` without a release folder print `hb: usage: <their usage line>` and exit 2, as `hb lane` and `hb promote` do with a missing argument. Neither prints a Node stack trace, and output piped to a program that closes early (`hb task list | head`) ends quietly with the command’s existing status. Other stdout write errors report one line and exit nonzero.
+
+Two one-time steps happen in the tools themselves:
+
+- Accept Claude Code's "trust this folder" prompt, so its plugins load.
+- Trust the project in Codex, and approve its hooks with `/hooks`.
+
+`hb trust <folder>...` prints those two steps, and the Claude config folder they apply to, for each named project folder. It prints them and performs none of them.
+
+A teammate who clones the project runs `hb sync`, which sets up their machine to match.
+
+## Adding it to a project that already has code
+
+This is the path for a repository that already has code, tests and its own AI settings. It was checked on 2026-11-11 with builder 0.8.0, revision `6ffe7d5f21470b5405265e8caa98c686177c2465`, in disposable copies of small projects; the release names, lock fingerprint, platform and Node version are under [Checked on](#checked-on). In paths, `<project>` is your repository and `<home>` is your home folder.
+
+### Prerequisites
+
+You need:
+
+- Node 22 or later, and Git. On Windows, Git Bash.
+- A repository with at least one commit and a remote. With no remote, `hb init --local-remote --as <host>:<name>` creates a local bare one whose default branch is `main` and publishes the current commit there as `main`.
+- Claude Code or Codex, installed and signed in (or, for steps on Pi, an API key such as `OPENAI_API_KEY` set in your environment; see [Choosing the model for each step](models.md#choosing-the-model-for-each-step)). Codex is the default workflow provider: the workflows run their AI steps on Codex. `hb init` picks the model set from the tools signed in and prints a `models:` line saying what it chose: only Claude Code gives `"modelSet": "sonnet-only"` in `hornbook.json`; Codex signed in (alone or with Claude Code), or neither tool, keeps the default Codex profile. To change it later, edit `modelSet` in the project manifest, then run `hb build --bump patch` and `hb apply`; a build from the `sonnet-only` file reports `"modelSource": "set:sonnet-only"`. See [Choosing the model for each step](models.md#choosing-the-model-for-each-step).
+- The dev-harness builder, installed once per machine. It is not published to npm, so get a checkout of its repository from the team that maintains it, then run `npm install -g <path-to>/dev-harness`.
+
+You do not install Archon or RTK. `hb apply` and `hb sync` download the pinned versions of both before they write the machine-local files, and `hb tools` downloads them and prints their paths. RTK is optional; the RTK effects are under [Install and initialise](#install-and-initialise).
+
+### Before you start
+
+- Commit or stash your own work first. Read `git status`: hb adds files and never commits them.
+- Commit your `AGENTS.md` or `CLAUDE.md` if you have them. Workflow worktrees and other machines see only committed files.
+- If the project has a `backlog/` folder or a Backlog.md board, read [Projects with files of their own](#projects-with-files-of-their-own) before you run `hb apply`.
+
+### Install and initialise
+
+Run these in `<project>`, in this order:
+
+```bash
+hb init --as <host>:<name>
+hb apply --as <host>:<name>
+hb tools
+hb sync
+```
+
+Use `hb init --local-remote --as <host>:<name>` instead of `hb init` when the repository has no remote. Run `git init` and make a first commit before it: outside a git work tree it refuses with `not a git work tree; run git init, then hb init --local-remote` and writes nothing, and a detached HEAD is refused before anything is made with `detached HEAD; run git switch -c main ... then hb init --local-remote`. It creates a local bare origin whose default branch is `main`, publishes the current commit as `main` there, tracks `origin/main`, and renames a lone branch that is not `main` to `main` first, so a plain `git push` keeps publishing there; an origin that already exists is neither re-created nor pushed to. A store folder for the local remote that holds no valid bare repository is initialised as if absent, and a folder the call made is removed if the bare init fails. A folder that is inside another git work tree but is not that tree's root is refused too, with a sentence that names `git init` in the folder, and the outer repository gets no remote; a store `remotes` folder that existed before keeps its content when the bare init fails.
+
+- `hb init` writes `hornbook.json` for a new project. It names the project after its folder, fills in [checks](#checks), and with `--as <host>:<name>` records that actor in `integration.allow` for `main`, so the first integration does not refuse. An existing manifest (`hornbook.json` or legacy `harness.json`) is left as it is, and an `--as` that is not `<host>:<name>` is refused before anything is written.
+- `hb apply` builds the first release, writes the files listed under [What hb adds and never touches](#what-hb-adds-and-never-touches) and activates it. Before activation it proves each manifest check it can judge can run here, without running any project test: a `python`/`python3 -m <module>` check proves the module importable, `npm test` and `npm run test` prove `package.json` declares a `test` script, and `npx <tool>` proves a plain tool name is in `node_modules/.bin` or on PATH; a missing runner refuses with the check name, the command, the missing part and the fix, while a pipeline, a script path and a tool name with `@` or `/` are left alone. It prints one line with the exact command that accepts the Claude workspace trust for the project (`CLAUDE_CONFIG_DIR=<folder> claude`, or `claude` for the default folder) when the plugin list for the config folder in force can be read and lacks `hb-core@skills-dir`. It installs the pinned tools, writes the machine-local `.codex` files and creates the backlog ledger. It prints `Activated <release>.`, the tools and providers it used, the backlog ledger, the manual steps, any machine-local entries it skipped (each with the action to take) and the setup files to save; `hb apply --json` carries the same as fields, including `local.skipped` and `claudeTrust`.
+- `hb tools` prints the paths of the pinned Archon and RTK. In the test copy `hb apply` had already downloaded them, so the store was 112 MB after `hb apply` and still 112 MB after `hb tools` and `hb sync`.
+- `hb sync` sets up a teammate's machine: it installs any missing pinned tools, re-applies the machine-local entries and prints any `skipped` entries. The Codex RTK hook is written by the first `hb apply`, which installs RTK before it writes the hook.
+
+RTK is a pinned tool: `hb apply` and `hb sync` install it before they write the Codex hook, so a normal run never prints the code's skip line `RTK tool not installed; Codex hook not added (run hb tools)`; that line covers a release without the RTK tool. In the test copy `.codex/hooks.json` held the RTK hook after `hb apply`, and git did not list that file. `hb doctor` showed `installed=true` and warned that the user's Claude hook on PATH runs `rtk 0.48.0` while the pinned version is `1.1.0`. Deleting the pinned RTK from the store and running `hb sync` downloaded it again and wrote no skip line.
+
+### What hb adds and never touches
+
+In a test copy with its own tests, `AGENTS.md`, `CLAUDE.md` and `.claude/settings.json`, `hb apply` added 181 owned files; its setup list named 186 paths, the extra five being `harness.json`, `harness.lock.json`, `.harness/.gitignore`, `.harness/active.json` and `.harness/ledger.json`, plus the ignored release folder. Committed to git:
+
+- `harness.json` (yours to edit) and `harness.lock.json` (the exact pin of each component).
+- `.harness/`: `active.json`, `ledger.json`, `bin/`, and `.gitignore`, which keeps `build/`, `releases/`, `local.json` and the run log out of git.
+- `.archon/workflows/harness/`: the workflows and `.shared/checks.json`.
+- `.claude/skills/hb-core/`, `hb-delivery/`, `hb-egm/`, `hb-ponytail/` and `hb-read-guard/`. Claude loads the read guard as `hb-read-guard@skills-dir` and the optional shell guard as `hb-shell-guard@skills-dir`.
+- `.agents/skills/hb-delivery/`, `hb-testing/` and `ponytail/`.
+- With the optional `authoring` component on (`hb component enable authoring`, then `hb upgrade`), `hb-archon/` for people who create or change harness workflows, in both `.claude/skills/` and `.agents/skills/`.
+
+Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the policy block at its top) and `.codex/hooks.json` (the RTK hook).
+
+Reused, not copied: a component whose `reuse` is `user-if-identical` writes no project copy of a skill when your home folder already holds an identical one. The default profile sets `ds` to `"reuse": "none"`, so hb wrote all 12 `ds` skills on both surfaces in the test copy and reused none; the doctor row read `installed=12 skills, 0 surface copies reused from user`. When `HB_HOME` is set, hb reads that folder instead of your home folder.
+
+Never touched: `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`, your code and your tests. In the test copy, `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`, `sum.mjs` and `test/sum.test.mjs` were byte-identical to the commit before hb was installed. hb writes nothing in your home folder except its selected user store (see [User store](overview.md#user-store)). A personal skill with another name is not touched.
+
+The ownership record in `.harness/ledger.json` distinguishes harness-owned `files`, skills `reused` from the user’s home and `preexisting` project files adopted in place. `hb apply --force` can replace modified owned files but does not replace pre-existing files; [Reading hb doctor](#reading-hb-doctor) explains drift and its remedies. The ledger records those categories, not an inventory of all project files. `hb build` creates a release; `hb install` installs it and `hb activate` makes it active in the project. See [Building a domain harness](customising.md#building-a-domain-harness) for the boundary.
+
+### Checks
+
+`checks` in the project manifest (`hornbook.json` for a fresh project) is the list of commands that every workflow gate runs, each with a name. They can run any command, including smoke or end-to-end tests that start the app; no separate run-the-app feature is needed.
+
+`hb init` detects them from the root of the project only:
+
+- `package.json` scripts `lint`, `typecheck` and `test`: each one present becomes `npm run <name>`.
+- `pyproject.toml` gives `test` as `python -m pytest -q`; `Cargo.toml` gives `test` as `cargo test --quiet`; `go.mod` gives `test` as `go test ./...`. Each of these sets `test` only when no test was found in `package.json`.
+
+Detection runs once, at `hb init`. An existing `hornbook.json` or legacy `harness.json` keeps its checks.
+
+To change them, edit `checks` in the project manifest, then run:
+
+```bash
+hb build --bump patch
+hb apply
+```
+
+The checks are part of the release, so a change needs a new version; `hb apply` alone refuses changed content under the same version. `hb build --bump patch` also writes the new version into the project manifest. Afterwards `.archon/workflows/harness/.shared/checks.json` equals the `checks` in that manifest.
+
+Monorepo example: a root `package.json` with `"workspaces": ["packages/*"]` and no test script, and two packages, `packages/api` and `packages/web`, each with a `test` script. Detection finds nothing at the root, so set the checks by hand:
+
+```json
+"checks": {
+  "test:api": "npm test --prefix packages/api",
+  "test:web": "npm test --prefix packages/web"
+}
+```
+
+In the test copy, both commands exited 0. After `hb build --bump patch` and `hb apply`, the installed `checks.json` equalled these entries.
+
+**When a check cannot start.** A check can fail before any real check begins, for a cause that has nothing to do with the change: a full disk, a missing tool, a project rule such as a limit on worktrees. A `harness-task` run stops at the first gate where that happens and names the cause, instead of handing the failure to the implementer or a reviewer. hb recognises it when starting the check's process fails (the cause names the error, such as `ENOENT` or `ENOSPC`), and when the shell cannot find or run a command of the check (exit code 126 or 127, or 9009 on Windows) that has not yet exited 0 in this run. A command that passed earlier in the run and is missing now was broken by the change, so that is an ordinary failure and goes to the next review. hb reads no other text of a check's output: a failing suite that prints `no space left on device` is an ordinary failure. For any other cause, a full disk included, let your own check say so: print a line `hb-cannot-start: <reason>` and exit with a failing code, for example from a script that runs before your tests:
+
+```bash
+[ "$(git worktree list | wc -l)" -le 8 ] || { echo "hb-cannot-start: more than 8 worktrees exist"; exit 1; }
+```
+
+The gate then fails with `GATE FAILED: checks cannot start (<check>): <cause>`, runs no later check, and writes `checks-blocked.json` to the run's artifacts; `hb run` reports the problem `checks cannot start at <step> (check <name>): <cause>`. At `verify`, after a fix and at the final gate the run stops at once: no further review round starts, and the final gate runs no check again for that commit. In the implement step a cause your check declares ends the tries at once; a missing command goes back to the implementer once, because its own change may have caused it (a renamed script, for example), and ends the tries when the same cause comes back. A declared reason is repeated only when it is short plain text (letters, digits, spaces and `_ . , : ( ) ' " / -`, at most 160 characters) that names no secret; otherwise the message points to the check's log. Fix the cause, then start the run again; a run stopped at `verify` or after a fix can also be continued with `hb run --resume <run-id> --as <claimant>`, which runs that step's checks again. This is not a coordinator stop, so the next run needs no recorded decision.
+
+### Python and Go fixture checks
+
+The Hornbook repository includes [Python](../../fixtures/python-checks/harness.json) and [Go](../../fixtures/go-checks/harness.json) examples of native test commands in a project manifest. The canaries build and install a local release for each fixture, then run pytest or `go test` through its required check gate. The Python canary also changes its assertion in a disposable copy to check that a native failure fails the gate.
+
+Run `npm test -- test/fixtures-build.test.mjs` from the Hornbook checkout. The canaries run offline and report missing tools as skips. See [fixture prerequisites and skip output](../testing.md#python-and-go-fixture-checks).
+
+### Commit and push
+
+```bash
+git add -A
+git commit -m "Add dev harness"
+git push
+```
+
+Commit the project manifest (`hornbook.json` for a fresh project) and `harness.lock.json` with the generated paths. The `.codex` files and `.harness/local.json` stay out of git. Workflows see only pushed commits.
+
+### Reading hb doctor
+
+Run `hb doctor` after the push. The header lines in the test copy:
+
+```
+active  copy-a-0.1.0  previous none
+spend today $0.00 of $1000.00, 0 of 4000000000 tokens, 0 runs
+backlog ledger dd08ad41975735a6840de8a9885692c40fe36a16 stages {} parents 0 claims 0
+```
+
+`active` names the release in use and the one before it. `spend today` shows the spend against the limits in `harness.json` and the token count. `backlog` names the ledger `hb apply` created, with a prefix derived from the project name; `hb task init` then prints `ledger <id>; checkout current`, and `hb task init --prefix <P>` first sets the prefix to P while the ledger holds no task. After the spend line come one `probe <service> <time> <version> <result>` line per service, or `probe <service> never`, from the local `.harness/probe-history.jsonl`, and a `probe due:` line when no successful DeepSeek observation is recorded or the last one is over 7 days old. A nonempty model mapping that excludes DeepSeek suppresses its line and reminder; with no mapping they remain, and Archon and Jev remain visible in either case. Doctor never calls a service and spends nothing. [Behaviour probes](updating.md#behaviour-probes) describes the command.
+
+Each component has one row, with the columns `id version enabled installed auth active exercised`:
+
+```
+archon      0.14.0               enabled=true installed=true auth=codex true, claude true active=n/a exercised=false
+```
+
+- `id`: the component name.
+- `version`: its pinned version.
+- `enabled`: whether the release turns it on. `shunt` reads `enabled=false` in the test copy.
+- `installed`: whether the pinned copy is present; `n/a` where nothing is installed.
+- `auth`: the sign-in state that doctor reads from Codex and Claude; `n/a` where no sign-in applies.
+- `active`: what the active release does with it, such as `claude: not loaded` until the trust dialog is accepted. The `workflows` row says where the release is pushed: `pushed to <ref>` or `not pushed: <ref> has <release>` for the ref doctor reads (origin's default branch, `origin/main`, the branch this checkout tracks, else the only fetched branch of origin, so a project whose origin holds only its integration branch is read correctly), a recovery command naming the ledger integration branch when several branches are fetched and no valid default can be selected (fetching that branch first if needed), or an explicit uncertainty when the ledger integration branch is unavailable, `not pushed: origin is configured but none of its branches is fetched; run git fetch origin`, and `no git remote` only when there is no origin at all.
+- `exercised`: whether a passed run of this release used it. The test copies print `exercised=false`, or `exercised=no (no run record)` for `rtk`.
+
+The `active` column of the `policy` row also says what the Codex project holds: `codex: config block` when hb applied its block to `.codex/config.toml` and Codex trusts the project, `codex: block skipped (<skip text>)` when hb left the block out (a tracked `.codex/config.toml`, or one that already sets `developer_instructions`; trusted or not), `codex: no config block recorded`, `codex: project not trusted` and `codex: project trust unknown (the Codex config file cannot be read)`, which says that `~/.codex/config.toml` exists but doctor cannot read it, so whether Codex trusts the project is not known; doctor then raises no `codex-trust` step. The `codex:` part appears only when doctor counts Codex as a provider of the release: a mapped step uses it, or the release's `providers` list names it and it is not the default `provider`; with no model mapping, `providers` names it or, with no `providers` list, it is the default `provider`. When Codex does not count, doctor also shows none of the Codex steps `codex-cli`, `codex-login`, `codex-rtk-hook` and `codex-trust`.
+
+Below the component rows, `rules by context` says for each rule and each kind of session whether the rule acts there. The five rules are the policy text, the read guard, Ponytail guidance, the shell guard and RTK rewriting; the four contexts are an interactive Claude session, an interactive Codex session, a Claude workflow step and a Codex workflow step. Each cell has one of five states and a one-line reason:
+
+- `enforced`: a hook or refusal acts, such as the read guard's hook or an RTK rewrite.
+- `advisory`: text a model may ignore, such as the policy or Ponytail's guidance.
+- `absent`: nothing carries the rule there, and the reason says why: a plugin that is not loaded, disabled or errored (`disabled`, `error: ...`), a skipped config block, a guard that is a Claude Code plugin where the session or step is Codex's, or no AI node of that provider in the installed workflows.
+- `partial` (step cells only): some AI nodes of that provider carry the rule; the printed line ends with `without` and the others as `<workflow>.<node>`.
+- `unmeasured`: doctor could not read what the cell needs, such as an unreadable plugin list or Claude settings, an unusable Claude config folder, a Codex hook whose trust state cannot be read, a Codex config file that exists but cannot be read (the Codex-session policy cell, when the project records a config block), no installed workflow file (every Claude-step cell, and the Codex-step policy and RTK cells; the Codex-step read-guard and shell-guard cells are `absent` then, because their reasons do not depend on the files), or, for the Codex-step policy cell, no Archon pin or a pinned version whose Codex provider nobody read (0.13.2 and 0.14.0 were, docs/evidence.md), when a Codex step exists (`absent` when none does; see the sentence on `systemPrompt` below).
+
+Session cells come from the plugin list of the Claude config folder in use (a plugin counts as loaded when it is listed, enabled and free of errors) and from the project's Codex settings. Step cells come from the installed `.archon/workflows/harness/<workflow>/<workflow>.yaml` files, read per AI node: its provider, its `plugins:`, `systemPrompt:` and `context: { resume: <node> }` lines and its text. A node has the policy when it has a `systemPrompt:` line or its prompt (outside any `systemPrompt:`) names `.shared/policy.md` or holds the node core, which the implement and fix steps of `harness-task` carry as text (found by the core's closing line, which names the file `policy.md` in the `.shared` folder; a base policy without the `## Further rules` line has no closing line, so doctor does not count its steps and its build warns); a loop node's own `systemPrompt:` does not count, because Archon ignores it there. A YAML comment line of a node (`#` first on the line, outside a block scalar's content) is not read for the policy, so a comment that names the file does not give the node the policy; a `#` line inside the content of a `key: |` or `key: >` block scalar is prompt text and counts. A node has Ponytail's rules only when its own prompt (outside `systemPrompt:`) holds the rules heading `# Ponytail` that the build inlines, so a prompt that merely mentions Ponytail does not; a node that resumes a node with the policy or the rules, through the chain, has them too. A node has a plugin guard only when an entry of its own `plugins:` list (inline or block form, comments ignored) is exactly the Claude ID recorded by the active release, such as `hb-read-guard@skills-dir`, and Archon ignores `plugins:` on a loop node. Doctor reads no new `claude` or `codex` output for the block and checks no hook records in step transcripts, so Ponytail's hooks are not checked in steps. The RTK step cells (Claude and Codex) follow the policy cell: `absent` when the release pins no enabled RTK or the pinned file is not installed (`hb tools`), otherwise the state of the policy row's cell for the same provider, except `enforced` on a Claude step when a passed run shows a command the hook rewrote. Their reason names `hb-rtk` on the step PATH: hb puts the pinned RTK there under that name, and the policy asks the step to use it. A bare `rtk` in a step is the one the step's shell finds first, not necessarily the pinned one. `hb doctor --json` carries the block as `contexts`.
+
+Drift lines: `drift none` when nothing differs from the release. Each drift line below makes `hb doctor` exit 1:
+
+- `drift modified: <path>`: an owned file was edited. Restore it, or run `hb apply --force`, which replaces it with the release's copy (without `--force`, `hb apply` refuses and names the files). `hb apply` also refuses, before it writes anything, when its actor is empty (`HB_ACTOR` set to nothing), and when it would create the backlog ledger and no actor is given (no `--as`, no `HB_ACTOR`): give `--as <host>:<name>`, an agent its own name and a person at a terminal `human:<their name>`. So the ledger's first commit never falls back to the machine's user. A project whose ledger exists needs no actor. With `--force` it prints each edited file it replaced or removed and keeps your versions under `.harness/replaced/<time>/` (machine-local, ignored); a file the project had before the harness is never replaced, and doctor names the other route for it.
+- `drift unowned: <path>`: a file hb did not write sits in a folder it owns. Remove it or move it aside.
+- `drift missing: <path>`: an owned file was deleted. Restore it.
+- `drift reused skill changed: <key>` and `drift interrupted activation: <target>` come from the code and did not occur in the test copies. The first means a reused home copy changed since the release was built; the second means an activation did not finish: in a source checkout, `hb doctor` names the checkout's own `node bin/hb.mjs upgrade --locked --bump patch` when the interrupted activation was of a newer release whose version records were put back, and `hb activate <target>` for every other interrupted activation or rollback.
+
+The three drift lines that did occur were each shown by an edit, an extra file or a deletion, and `drift none` returned after the restore.
+
+Warn lines a new project can meet:
+
+- `warn  set checks in harness.json`: `checks` is empty. The code's line covers a release with an undeclared empty map; a new project does not reach it because `hb apply` refuses an empty map first, and a release that declares `"checks": "none"` ships an empty map but prints no such warning ([Checks judged outside the harness](checks.md#checks-judged-outside-the-harness)). See [No tests](#no-tests).
+- `warn  no project instruction file: commit an AGENTS.md (and a CLAUDE.md that imports it) so every agent, machine and workflow worktree sees the project's rules`: commit those files.
+- `warn  hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder`: open the project in Claude Code and accept its trust dialog.
+- `warn  .codex/config.toml is tracked; policy not added` and `warn  .codex/hooks.json is invalid JSON or has invalid shape; hook not added`: the entries `hb sync` prints in its `skipped` array (and `hb apply --json` under `local.skipped`), repeated by doctor. The code's `RTK tool not installed; Codex hook not added (run hb tools)` line covers a release without the RTK tool; a normal apply installs RTK before it writes the hook. See [Projects with files of their own](#projects-with-files-of-their-own).
+- `warn  Archon project <folder> is in a temporary folder: remove it in the Archon Web UI; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME`: the code's line covers a project registered in a temporary folder; it appears only after a run has registered the project, so no doctor run taken before the first task printed it. Copy A2's doctor, run after its walkthrough, printed it for its scratch project; every scratch run set its own `ARCHON_HOME`, which kept the registration in the scratch home.
+
+### Your first task
+
+Follow [A task from idea to done](tasks.md#a-task-from-idea-to-done). Its commands, in the order the test copy ran them:
+
+```bash
+hb task init --prefix APP --as claude:me
+hb task new "Add a shout function" --as claude:me
+hb task save APP-1 --as claude:me
+hb run harness-groom --task APP-1 --as claude:me
+```
+
+`hb apply` already created the ledger with a prefix derived from the project name (`CA` for copy A). While the ledger holds no task, `hb task init --prefix APP` sets the prefix to `APP` and prints `ledger <id>; checkout current` and a line `integration branch recorded: <branch>` (`hb apply` prints `Integration branch recorded: <branch>` when it creates the ledger; both carry `integration` in `--json`), so `hb task new` prints `created APP-1`; `hb apply` passes its derived prefix as `init --initial-prefix`, which applies only when the ledger is created, so a later apply keeps `APP`. Once the ledger holds a task the prefix stays: `hb task init --prefix <other>` changes nothing, exits 0 and says on stderr which prefix it kept. Use the ID `hb task new` prints.
+
+After the grooming run:
+
+1. **Adjudicate.** If `hb task findings APP-1` lists open material findings, the coordinator decides each one and records it, as [Weighing findings](findings.md#weighing-findings) describes.
+2. **Ready.** The PO approves: `hb task ready APP-1 --channel "<your words>" --as human:you`. Then run `hb task status APP-1`: a ready command that exits 0 does not by itself prove the task is READY.
+3. **Claim and implement.** `hb task claim APP-1 --as codex:worker-1`, then `hb run harness-task --task APP-1 --as codex:worker-1`. A passed run delivers the branch `hb/task/APP-1`.
+4. **Verify.** The coordinator integrates `hb/task/APP-1` into the task's `integration` branch, runs every command in `checks` on the integrated revision, and records the verify receipt with `hb task record APP-1 verify --file <file> --as claude:me`. The file holds `integrated`, `integration`, `range`, `reviewedHead` and `checks`; hb-delivery stage 9 has the rules.
+5. **Accept.** The owner decides: `hb task accept APP-1 --channel "<your words>" --as human:you`, then `hb task status APP-1`.
+
+At the time of this check, the grooming run and the single `harness-task` run passed in both copies: copy A's fixture project and the real-project copy each went from `hb task init` to `hb task accept`, and `hb task status CA-1` showed every gate `ok` through `DONE`. The groom opened material findings in both copies; the coordinator adjudicated each before the PO approved, as step 1 says. The coordinator then merged `hb/task/CA-1` into `main`, ran `npm test` on the merge commit (3 tests in copy A, 5 in the real-project copy), recorded the verify receipt, and the owner accepted. [Checked on](#checked-on) names the runs, tokens and costs.
+
+### Projects with files of their own
+
+**Its own `AGENTS.md` or `CLAUDE.md`.** hb never writes or edits them. Commit them, so that worktrees and other machines see them; without a committed instruction file, doctor prints the warn line above. If you keep both, have `CLAUDE.md` import `AGENTS.md`, as the test copy does with `@AGENTS.md`.
+
+When the committed `AGENTS.md` is missing or does not name hb (`hb brief`, `hb start`, `hb guide`, `hb task` or the `hb-guide` skill), `hb doctor` warns and prints four lines to append at the end of `AGENTS.md`, and `hb brief` says the same in its `rules` part (`--json`: `rules.pointerMissing`, each file that lacks it as `{ file, committed }`); an agent on a host without session hooks or skills reads only that file. `AGENTS.md` must name hb itself, since some hosts read nothing else, and a committed `CLAUDE.md` names hb or imports `@AGENTS.md`. Every agent reads the block, so its first line tells an agent started for one assignment (a workflow step, a subagent, a reviewer) that nothing in the next three lines is for it, which is why it goes at the end, below the project's own rules; the next sends a session a person works with to `hb brief --as <host>:<name>`; the third names the `hb-guide` skill; the last, `Coordinator: <actor name>`, the project fills in. The block holds no duty or rule: those stay in the skills, and the role comes from a person or the ledger. hb writes nothing there.
+
+`hb brief --as <host>:<name>` (or `HB_ACTOR`) adds a `you` part first: the roles the ledger gives that actor (coordinator, product owner, owner, or implementer, from the role fields of open tasks, its claims and ledger-wide delegations), worded "you are the coordinator of this project" or "you hold no role here", its next step and the skill to load. The ledger has no reviewer role, so a reviewer learns it from the person who asks. Without a name it lists the names the backlog gives each role and says a bounded step needs no brief.
+
+`hb doctor` and `hb apply` list as manual steps only what doctor cannot check from the machine, each marked `cannot be checked from here: a person confirms once`; a sign-in, a trust prompt or the instruction files appear as next steps or warnings only while they are unmet, so a healthy project lists none.
+
+**A `backlog/` folder or a Backlog.md board.** When the release has the backlog component and `backlog/` is a non-empty folder that is not the ledger checkout, `hb apply` refuses before it writes anything: it exits 1 with one line,
+
+```
+hb: <project>/backlog exists and is not the ledger checkout; move it aside (mv backlog <scratch>/backlog-aside), run hb apply again, then hb task migrate to bring its tasks over
+```
+
+so there is no release, no `.harness/` state and no `hb/backlog` ledger on origin, and the folder is as it was. An empty `backlog/`, an existing ledger checkout, and a project without the backlog component (or with it disabled) apply as before. `hb task init` refuses the same folder with `task: <project>/backlog exists and is not the ledger checkout` and exit 1, and writes nothing either: it checks the folder before it fetches, writes the ledger or creates the checkout.
+
+A failed run under a release before this fix activated the release first and had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it. Such a release can leave that ledger behind when it refuses; this release writes nothing. Move the folder out of the project, then apply (or initialise) again:
+
+```bash
+mv backlog <scratch>/backlog-aside
+hb task init --prefix APP --as claude:me
+```
+
+The second run printed `ledger bd7f29aa191e; checkout current`. Git then shows the old tracked board file as deleted; the new `backlog/` checkout is excluded from git. Commit or discard the deletion yourself.
+
+`hb task migrate` moves a board you have written as Markdown into the ledger. It reads one file whose tasks have `## APP-<n>: <title>` headings, takes `--stage APP-<n>=<STATUS>` for each task, and needs an empty ledger, so run it after `hb task init`. Each old body becomes a note marked `Legacy history, unverified by receipts`. It does not read the Backlog.md config or the board's folder, does not turn old statuses into receipts, and verifies and claims nothing: in the test copy the migrated READY task showed `ok READY (legacy, unverified)` and `todo IMPLEMENTING: no active claim`. hb has no import for a Backlog.md board, so convert the board to that heading format first.
+
+**Its own Claude or Codex hook files.** Plain `hb apply` prints each skipped entry under `Skipped machine-local entries:`, with the same text `hb sync` prints, and one line below it naming the action to take; a skip is a warning, so `hb apply` still succeeds. With a tracked `.codex/config.toml` it prints:
+
+```
+Skipped machine-local entries:
+  .codex/config.toml is tracked; policy not added
+    Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself.
+```
+
+`hb apply --json` carries the entries under `local.skipped`, and `hb sync` prints them in its `skipped` array; `hb doctor` repeats them as warn lines. In the test copy, with a tracked `.codex/config.toml` and an invalid `.codex/hooks.json`, `hb sync` printed:
+
+```json
+"skipped": [
+  ".codex/hooks.json is invalid JSON or has invalid shape; hook not added",
+  ".codex/config.toml is tracked; policy not added"
+]
+```
+
+- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes.
+- An invalid `.codex/hooks.json` is left as it is, and the skipped entry says so; no RTK hook is added. Repair the file, then run `hb sync`: the RTK hook is added. In the test copy, the repaired `{"hooks": {}}` gained a Bash hook that runs RTK, and the next `hb sync` printed only the tracked-config entry.
+- A tracked `.codex/hooks.json` gives the skipped entry `.codex/hooks.json is tracked; machine-local RTK hook not added` (from the code).
+
+Your `.claude/settings.json` is yours; hb does not touch it.
+
+**Several test commands in a monorepo.** Detection reads only the root `package.json`, so the checks for each package are set by hand, as in [Checks](#checks).
+
+**No tests.** In the test copy, `hb init` detected no checks and `hb apply` exited 1 with `hb: no checks were found at the project root; add the command that runs your tests to harness.json, for example "checks": { "test": "<command>" }, then run hb apply again` (when `package.json` has a `workspaces` field the message says that hb does not detect the checks of workspace packages, so you write the root command yourself). No release was activated, so `hb doctor` printed `active  none  previous none` and `spend unavailable: no active harness in this project`; the `warn  set checks in harness.json` line and the `GATE FAILED: set checks in harness.json` failure of each `checks` gate of `harness-task` (the implement loop, `verify` and `final-gate`) remain in the code for a release with an undeclared empty `checks`, which a new project cannot activate; only the exact string `"checks": "none"` declares that the checks are judged outside the harness ([Checks judged outside the harness](checks.md#checks-judged-outside-the-harness)). `harness-groom` runs no project checks and is not stopped by empty `checks`. Add a `test` entry: the command that runs your tests, for example `"test": "npm test"`, then run `hb apply`; in the test copy that activated `copy-d-0.1.0`.
+
+**A file of yours with a harness name.** If a path hb would write already holds other content, activation is refused. In the test copy, with a committed `.agents/skills/hb-testing/SKILL.md` of the user's own, `hb apply` exited 1 and printed:
+
+```
+hb: activation refused, nothing written:
+  collision: .agents/skills/hb-testing/SKILL.md exists and is not owned by the harness; component delivery supplies the workflow skill hb-testing. To use the files your project already has, make their folder its source: hb component set delivery kind '"skills"'; hb component set delivery source '{"type":"local","path":".agents/skills"}'; hb component set delivery include '["hb-testing"]'; then hb build --bump patch and hb apply (or hb upgrade). Component delivery is a plugin, so this replaces its Claude plugin hb-delivery; if its hooks or agents are used, add the original plugin as a separate component with codexSkills '[]'.
+```
+
+`hb apply --force` printed the same refusal: `--force` does not override a collision. The message covers activation only. Before it, `hb apply` may already have written `harness.json` (only if this run created it), `harness.lock.json`, `.harness/.gitignore`, the `.harness/build/` and `.harness/releases/` entries, and the then-used `.dev-harness` store under `HB_HOME` (or the OS home). Apart from those, the test copy's project did not change.
+
+The fix is to rename your own folder aside, then run `hb apply` again. Rename the whole folder, because hb checks the whole folder it owns: `mv .agents/skills/hb-testing .agents/skills/hb-testing-local`, then `hb apply`. In the test copy the apply printed `Replaced never-activated copy-f-0.1.0.` and `Activated copy-f-0.1.0.`
+
+### Checked on
+
+- Builder: dev-harness 0.8.0, revision `6ffe7d5f21470b5405265e8caa98c686177c2465`, from `hb version`.
+- Releases: `copy-a-0.1.0` in copy A; `copy-a2-0.1.0` in the real-project copy; and `copy-b-0.1.0`, `copy-c-0.1.1`, `copy-d-0.1.1`, `copy-e-0.1.0`, `copy-f-0.1.0` and `repo-g-0.1.0` in the other copies and repository G. Copy C and copy D built `0.1.0` before their recorded `0.1.1`.
+- Lock fingerprint (`lockFingerprint` in `.harness/active.json`): `0e45aaaf9875560e2d957bc430b879ae0f22932d7d4d3c644c2574dde38d7327`, the same in every copy and repository G.
+- Date: 2026-11-11. Node v24.22.2, Linux x64 (WSL2), on the checking machine.
+- Run live: every command in the sections above, in copies A, A2 and B to F and repository G; and the first task from `hb task init` to `hb task accept` in copy A and the real-project copy, with one `harness-groom` and one `harness-task` run in each. Copy A: 7,163,299 tokens and $8.57 for the groom, 729,554 tokens and $1.06 for the task. Copy A2: 4,251,990 tokens and $6.48 for the groom, 684,880 tokens and $1.01 for the task. `hb task status CA-1` showed every gate `ok` through `DONE` in both copies, and copy A then ran `hb uninstall`.
+- The real-project copy was a small Node project with its own tests, a committed `AGENTS.md` and `CLAUDE.md` and a `.claude/settings.json`; it ran the same sections and the same first-task walkthrough, with `hb doctor` after the walkthrough rather than before it. Its lock fingerprint is the same as above.

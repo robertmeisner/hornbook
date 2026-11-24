@@ -129,7 +129,7 @@ export function parseNodes(text) {
   const owner = [];
   let open = [];
   lines.forEach((l, i) => {
-    if (l.trim()) {
+    if (l.trim() && (!l.trimStart().startsWith('#') || l.trimStart().startsWith('#hb-claude '))) {
       const indent = l.match(/^ */)[0].length;
       open = open.filter((n) => indent > n.indent);
       const id = l.match(/^( {2}| {8})- id: ([\w-]+)/);
@@ -139,8 +139,8 @@ export function parseNodes(text) {
         open.push(node);
       } else {
         const node = open.at(-1);
-        const key = node && l.match(new RegExp(`^ {${node.keyIndent}}(#hb-claude )?([A-Za-z_][\\w-]*):`));
-        if (key) node.keys.push({ name: key[2], line: i, claudeOnly: Boolean(key[1]) });
+        const key = node && l.match(new RegExp(`^ {${node.keyIndent}}(#hb-claude )?(["']?)([A-Za-z_][\\w-]*)\\2:`));
+        if (key) node.keys.push({ name: key[3], line: i, claudeOnly: Boolean(key[1]) });
       }
     }
     owner[i] = open.at(-1) ?? null;
@@ -151,6 +151,21 @@ export function parseNodes(text) {
     n.ai = n.loop || plain.includes('prompt');
   }
   return { lines, nodes, owner };
+}
+
+// Inline or block plugin lists in installed workflows. The owning key bounds the list, so prompt text cannot add entries.
+export function nodePlugins({ lines, owner }, node) {
+  const at = node.keys.findIndex((key) => key.name === 'plugins' && !key.claudeOnly);
+  if (at < 0) return [];
+  const from = node.keys[at].line;
+  let to = from + 1;
+  while (to < (node.keys[at + 1]?.line ?? lines.length) && owner[to] === node) to++;
+  const value = lines.slice(from, to).join('\n').replace(/^[^:]*:/, '')
+    .replace(/"[^"\n]*"|'[^'\n]*'|(?<!\S)#[^\n]*/g, (part) => part.startsWith('#') ? '' : part).trim();
+  const items = value.startsWith('[') && value.endsWith(']')
+    ? value.slice(1, -1).match(/(?:"[^"]*"|'[^']*'|[^,"'])+/g) ?? []
+    : [...value.matchAll(/^\s*- +(.+)$/gm)].map((m) => m[1]);
+  return items.map((item) => item.trim().replace(/^(["'])(.*)\1$/, '$2')).filter(Boolean);
 }
 
 // Workflow-qualified keys outrank unqualified ones, which outrank default; within a level an exact key outranks wildcards.

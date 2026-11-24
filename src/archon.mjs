@@ -13,16 +13,16 @@ import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/proce
 import { capsLine, capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
-import { workflowPluginsProblem } from './workflow-plugins.mjs';
+import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, removedNote } from './claude-config.mjs';
-import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, onDeepseek, parseNodes } from './models.mjs';
+import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes } from './models.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, settleLaunch } from './integrate.mjs';
 import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
-import { agentCliProblem, stepEnv } from './node-env.mjs';
+import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
@@ -1145,7 +1145,7 @@ function refuseUnsaved(project, ref) {
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every hornbook-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false } = {}) {
   const kind = currentWorkflow(workflow);
   if (task && kind !== ADJUDICATE && kind !== RECHECK && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
@@ -1238,14 +1238,20 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   }
   else if (task && kind !== ADJUDICATE && kind !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
-  let release, steps = [];
+  let release, preparedPath;
   try { release = activeRelease(project); } catch { /* older callers can preflight without an installed release */ }
   if (release?.archon?.workflowPlugins?.length) {
+    let steps = [];
     try { steps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
-    const problem = workflowPluginsProblem(project, release, steps, { base, noWorktree, env, list: pluginList });
-    if (problem) throw Object.assign(refused(problem.message, 'workflow-plugins'), { workflowPluginName: problem.pluginName });
+    const plugins = requiredWorkflowPlugins(release, steps);
+    if (plugins.length) {
+      try { preparedPath = stepPath(env, { rtk: pinnedRtk(release), preview: !prepareSteps }); }
+      catch (err) { throw refused(`Cannot determine the step PATH for the workflow plugin check: ${err.message}. Nothing launched.`, 'workflow-plugins'); }
+      const problem = workflowPluginsProblem(project, release, plugins, { base, noWorktree, env: { ...env, ...preparedPath }, list: pluginList });
+      if (problem) throw Object.assign(refused(problem.message, 'workflow-plugins'), { workflowPluginName: problem.pluginName });
+    }
   }
-  return { message, base, integration, sourceFacts, warnings, ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }) };
+  return { message, base, integration, sourceFacts, warnings, ...(prepareSteps && preparedPath && { preparedPath }), ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }) };
 }
 
 // The line every preflight refusal ends with: where a session reads the state that explains the refusal.
@@ -1270,8 +1276,8 @@ const minutesText = (seconds) => {
 
 const scalar = (text) => {
   const value = String(text ?? '').trim();
-  const quoted = /^(['"])(.*)\1$/.exec(value);
-  return quoted ? quoted[2] : value;
+  const match = /^(?:"([^"]*)"|'([^']*)'|(.*?))(?:\s+#.*)?$/.exec(value);
+  return match ? (match[1] ?? match[2] ?? match[3]) : value;
 };
 
 // The AI steps of a rendered workflow file. A mapped release writes provider/model next to each AI node; an unmapped one
@@ -1279,24 +1285,27 @@ const scalar = (text) => {
 // exactly as Archon reads it. `capped` is true for a Claude step that is not a loop and carries its own maxBudgetUsd:
 // the only step Archon stops inside the step at a dollar cap.
 export function renderedSteps(text) {
-  const { lines, nodes } = parseNodes(text);
+  const parsed = parseNodes(text);
+  const { lines, nodes } = parsed;
   const top = {};
   for (const line of lines) {
-    const m = /^(provider|model|effort):\s*(.*)$/.exec(line);
-    if (m) top[m[1]] = scalar(m[2]);
+    const m = /^(["']?)(provider|model|effort)\1:\s*(.*)$/.exec(line);
+    if (m) top[m[2]] = scalar(m[3]);
   }
   const own = (node, name) => {
-    const key = node.keys.find((k) => k.name === name);
+    const key = node.keys.find((k) => k.name === name && !k.claudeOnly);
     return key ? scalar((lines[key.line].match(/:\s*(.*)$/) ?? [])[1]) : undefined;
   };
   return nodes.filter((n) => n.ai).map((node) => {
     const provider = own(node, 'provider') ?? top.provider ?? 'unknown';
+    const plugins = provider === 'claude' && !node.loop ? nodePlugins(parsed, node) : [];
     return {
       node: node.id,
       provider,
       model: own(node, 'model') ?? top.model ?? 'unknown',
       loop: node.loop,
       capped: provider === 'claude' && !node.loop && node.keys.some((k) => k.name === 'maxBudgetUsd' && !k.claudeOnly),
+      ...(plugins.length && { plugins }),
     };
   });
 }
@@ -1623,7 +1632,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     precheck(personalFiles(process.env));
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
-    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env });
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true });
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -1691,7 +1700,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     // After the branch and base, so the managed delivery launch keeps reading its branch from where[1].
     where.push('--workflow-source', workflowSourceDir);
   }
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration), { rtk: pinnedRtk(release) }), gitConfig,
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration), { rtk: pinnedRtk(release) }, pre.preparedPath), gitConfig,
     limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   // Both foreground and detached launchers use this preparation. Persist before

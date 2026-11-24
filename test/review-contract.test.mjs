@@ -8,8 +8,8 @@ import { expandRounds } from '../src/build.mjs';
 import * as archon from '../src/archon.mjs';
 const { buildBatch, reviewContract, reviewProblems } = archon;
 
-const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
-const expanded = expandRounds(yaml, 'harness-task.yaml');
+const yaml = fs.readFileSync('components/workflows/hornbook-task/hornbook-task.yaml', 'utf8');
+const expanded = expandRounds(yaml, 'hornbook-task.yaml');
 const output = { policy: 'defects-only-v1', blockers: [], advice: [{ id: 'A', text: 'Consider this.' }], coverage: [] };
 const run = 'r1';
 const node = { nodeId: 'review-r1', state: 'completed', execution: { attempt: { id: 'a' } } };
@@ -92,7 +92,7 @@ test('a gate routes advice-only forward and a blocker to repair', () => {
   assert.equal(call('fix-route', 1).stdout.trim(), 'skip');
   const review = JSON.parse(fs.readFileSync(path.join(dir, 'art/reviews/01.json')));
   assert.deepEqual(review.findings, []); assert.deepEqual(review.advice, output.advice);
-  const { batch } = buildBatch({ workflow: 'harness-task', run, provenance: { task: 'DH-1' }, nodes: {} },
+  const { batch } = buildBatch({ workflow: 'hornbook-task', run, provenance: { task: 'DH-1' }, nodes: {} },
     { actor: 'claude:coord', artifacts: path.join(dir, 'art'), status: { batchBaseline: 'base' }, head: review.head, tree: review.tree });
   assert.deepEqual(batch.receipts[1].advice, output.advice);
   assert.equal(batch.receipts[1].policy, output.policy);

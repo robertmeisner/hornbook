@@ -25,8 +25,8 @@ test('an accepted code finding with no repair evidence is offered to adjudicatio
   assert.equal(findings()[0].accepted, undefined);
   adjudicate('accepted');
   assert.deepEqual(findings().map((f) => [f.finding, f.accepted, f.head]), [['F1', true, head]]);
-  assert.match(JSON.stringify(status().gates), /accepted findings need independent repair evidence: \S+#F1; if the repair is not code, run hb run harness-adjudicate --task DH-1 --subject code/);
-  assert.match(status().actionable.next_action, /hb run harness-adjudicate --task DH-1 --subject code/);
+  assert.match(JSON.stringify(status().gates), /accepted findings need independent repair evidence: \S+#F1; if the repair is not code, run hb run hornbook-adjudicate --task DH-1 --subject code/);
+  assert.match(status().actionable.next_action, /hb run hornbook-adjudicate --task DH-1 --subject code/);
   // accepting it again leaves it owed and the gate unchanged
   adjudicate('accepted');
   assert.deepEqual(findings().map((f) => f.accepted), [true]);

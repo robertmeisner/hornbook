@@ -20,7 +20,7 @@ process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
 
 // The test process has an isolated HOME (test/temp-root.mjs); the installed tools and Archon providers are in the person's own.
 const HOME = os.userInfo().homedir;
-const WORKFLOWS = ['harness-groom', 'harness-task', 'harness-adjudicate'];
+const WORKFLOWS = ['hornbook-groom', 'hornbook-task', 'hornbook-adjudicate'];
 const ARCHON = { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] };
 const local = (p) => ({ kind: 'plugin', source: { type: 'local', path: p } });
 
@@ -46,7 +46,7 @@ function project({ list, extra = {}, models = false, workflows = components('wor
 }
 
 const build = async (dir) => (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
-const rendered = (rel, w) => fs.readFileSync(path.join(rel, 'archon/harness', w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n');
+const rendered = (rel, w) => fs.readFileSync(path.join(rel, 'archon/hornbook', w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n');
 const released = (rel) => readJson(path.join(rel, 'release.json'));
 
 // Every node of a rendered workflow: its provider, whether it is an AI node, and its plugins lines at its key indentation.
@@ -84,19 +84,19 @@ test('every Claude AI node of the three workflows loads read-guard, except the l
       assert.deepEqual(n.plugins, want, `${w}: ${n.id}`);
     }
   }
-  const groom = nodesOf(rel, 'harness-groom').map((n) => n.id);
+  const groom = nodesOf(rel, 'hornbook-groom').map((n) => n.id);
   for (const id of ['draft-r1', 'draft-r3', 'grill-risk-r2', 'synthesize-r3']) assert.ok(groom.includes(id), `${id} is unrolled`);
-  assert.ok(nodesOf(rel, 'harness-task').some((n) => n.id === 'review-r3' && n.plugins.length === 1));
-  assert.equal(nodesOf(rel, 'harness-task').find((n) => n.id === 'implement').plugins.length, 0);
+  assert.ok(nodesOf(rel, 'hornbook-task').some((n) => n.id === 'review-r3' && n.plugins.length === 1));
+  assert.equal(nodesOf(rel, 'hornbook-task').find((n) => n.id === 'implement').plugins.length, 0);
   assert.deepEqual(released(rel).archon.workflowPlugins, ['read-guard']);
 });
 
 test('several listed plugins render in the listed order, by plugin name and not by component id', async () => {
   const rel = await built('two', () => project({ list: ['read-guard', 'core', 'extra'] }));
   const want = 'plugins: ["hb-read-guard@skills-dir", "hb-core@skills-dir", "extra-tool@skills-dir"]';
-  assert.match(rendered(rel, 'harness-adjudicate'), new RegExp(`^    ${want.replace(/[[\]]/g, '\\$&')}$`, 'm'));
+  assert.match(rendered(rel, 'hornbook-adjudicate'), new RegExp(`^    ${want.replace(/[[\]]/g, '\\$&')}$`, 'm'));
   const reversed = await built('reversed', () => project({ list: ['core', 'read-guard'] }));
-  assert.match(rendered(reversed, 'harness-adjudicate'), /^ {4}plugins: \["hb-core@skills-dir", "hb-read-guard@skills-dir"\]$/m);
+  assert.match(rendered(reversed, 'hornbook-adjudicate'), /^ {4}plugins: \["hb-core@skills-dir", "hb-read-guard@skills-dir"\]$/m);
   assert.deepEqual(released(rel).archon.workflowPlugins, ['read-guard', 'core', 'extra']);
 });
 
@@ -135,14 +135,14 @@ test('with the key absent or empty the build is byte-identical to one of sources
     }
     return stripped;
   } }));
-  const sources = fs.readFileSync(path.join(components('workflows'), 'harness-groom/harness-groom.yaml'), 'utf8');
+  const sources = fs.readFileSync(path.join(components('workflows'), 'hornbook-groom/hornbook-groom.yaml'), 'utf8');
   assert.ok(sources.includes('#hb-claude plugins: {{workflowPlugins}}'), 'the sources carry the lines');
   for (const [key, list] of [['absent', undefined], ['empty', []]]) {
     const rel = await built(key, () => project({ list }));
     // The provenance line carries a digest that covers the lock fingerprint, which names the source folder, so it is masked.
     const masked = (r, w) => rendered(r, w).replace(/(gate\.mjs verify \S+) [0-9a-f]{64}/g, '$1 <digest>');
     for (const w of WORKFLOWS) assert.equal(masked(rel, w), masked(base, w), `${key}: ${w}`);
-    assert.ok(!walk(path.join(rel, 'archon/harness')).some((f) => fs.readFileSync(path.join(rel, 'archon/harness', f), 'utf8').includes('plugins:') && f.endsWith('.yaml')), key);
+    assert.ok(!walk(path.join(rel, 'archon/hornbook')).some((f) => fs.readFileSync(path.join(rel, 'archon/hornbook', f), 'utf8').includes('plugins:') && f.endsWith('.yaml')), key);
   }
   assert.deepEqual(released(await built('empty', () => project({ list: [] }))).archon.workflowPlugins, []);
   assert.equal('workflowPlugins' in released(await built('absent', () => project({}))).archon, false);
@@ -169,7 +169,7 @@ test('the shipped default profile lists read-guard, and a project can opt out', 
   const rel = await build(make({ archon: { provider: 'claude', model: 'opus' } }));
   assert.deepEqual(released(rel).archon.workflowPlugins, ['read-guard']);
   assert.ok(released(rel).plugins.some((p) => p.id === 'read-guard'), 'read-guard is built and listed by default');
-  const propose = nodesOf(rel, 'harness-adjudicate').find((node) => node.id === 'propose');
+  const propose = nodesOf(rel, 'hornbook-adjudicate').find((node) => node.id === 'propose');
   assert.equal(propose.provider, 'claude');
   assert.deepEqual(propose.plugins, ['    plugins: ["hb-read-guard@skills-dir"]']);
   assert.deepEqual(released(await build(make({ archon: { workflowPlugins: [] } }))).archon.workflowPlugins, []);
@@ -259,10 +259,10 @@ test('doctor warns about a plugin folder only for a release with a Claude step',
   const warns = (archon) => workflowPluginWarnings(p, release(archon)).length;
   // The folder is not on origin/main, so a release with a Claude step warns and one without says nothing.
   assert.equal(warns({ provider: 'codex' }), 0, 'no mapping and provider codex');
-  assert.equal(warns({ provider: 'codex', models: { 'harness-task': { implement: step('codex', 'gpt-5'), review: step('codex', 'gpt-5') } } }), 0, 'every mapped step on Codex');
+  assert.equal(warns({ provider: 'codex', models: { 'hornbook-task': { implement: step('codex', 'gpt-5'), review: step('codex', 'gpt-5') } } }), 0, 'every mapped step on Codex');
   assert.equal(warns({ provider: 'claude' }), 1, 'no mapping and provider claude');
-  assert.equal(warns({ provider: 'codex', models: { 'harness-task': { implement: step('codex', 'gpt-5'), review: step('claude', 'opus') } } }), 1, 'one mapped Claude step');
-  assert.equal(warns({ provider: 'claude', models: { 'harness-task': { implement: step('claude', 'deepseek-pro'), review: step('claude', 'deepseek-flash') } } }), 1, 'an all-DeepSeek release runs Claude steps');
+  assert.equal(warns({ provider: 'codex', models: { 'hornbook-task': { implement: step('codex', 'gpt-5'), review: step('claude', 'opus') } } }), 1, 'one mapped Claude step');
+  assert.equal(warns({ provider: 'claude', models: { 'hornbook-task': { implement: step('claude', 'deepseek-pro'), review: step('claude', 'deepseek-flash') } } }), 1, 'an all-DeepSeek release runs Claude steps');
 });
 
 // --- Archon ---

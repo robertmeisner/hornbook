@@ -28,7 +28,7 @@ const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const hb = (p, args, env = {}) => spawnSync(process.execPath, [HB, ...args, '--project', p], { encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true });
 const OWNED = '.claude/skills/hb-x/SKILL.md';
-const HB_BRANCHES = ['hb/backlog', 'hb/harness-task-1001', 'hb/task/DH-1'];
+const HB_BRANCHES = ['hb/backlog', 'hb/hornbook-task-1001', 'hb/task/DH-1'];
 let n = 0;
 const folder = (name) => {
   const d = path.join(TEST_TMP, `${name}${++n}`);
@@ -329,16 +329,16 @@ test('a local hb/ branch whose worktree cannot be removed does not hold the comm
   const c = git(p, 'commit-tree', git(p, 'rev-parse', 'HEAD^{tree}'), '-p', 'HEAD', '-m', 'only');
   git(p, 'push', '-q', 'origin', `${c}:refs/heads/feature/only`);
   const wt = path.join(folder('a'), 'workspaces', 'acme', 'proj', 'worktrees', 'w1');
-  git(p, 'worktree', 'add', '-q', '-b', 'hb/harness-task-2001', wt, c);
+  git(p, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-2001', wt, c);
   git(p, 'worktree', 'lock', wt);
   const first = plan(p);
-  assert.equal(first.localBranches.find((b) => b.name === 'hb/harness-task-2001').keep, null);
+  assert.equal(first.localBranches.find((b) => b.name === 'hb/hornbook-task-2001').keep, null);
   assert.match(first.stay, /^the remote holds feature\/only outside hb\//);
   const out = [];
   const r = apply(p, first, { print: (l) => out.push(l) });
   assert.equal(r.failed, null, r.failed?.reason);
   assert.match(out.join('\n'), /^kept worktree .*w1: .*locked/m);
-  assert.equal(git(p, 'branch', '--list', 'hb/harness-task-2001').length > 0, true, 'git kept the branch with its worktree');
+  assert.equal(git(p, 'branch', '--list', 'hb/hornbook-task-2001').length > 0, true, 'git kept the branch with its worktree');
   assert.equal(fs.existsSync(bare), true);
 });
 
@@ -511,7 +511,7 @@ test('a failing step stops the run with its name, leaves the later steps undone,
   assert.equal(fs.existsSync(bare), true);
   assert.equal(git(p, 'remote', 'get-url', 'origin'), bare);
   assert.equal(state(p), true, 'the later steps did not run');
-  assert.deepEqual(heads(bare), ['hb/backlog', 'hb/harness-task-1001', 'hb/task/DH-1', 'hb/task/DH-9', 'main']);
+  assert.deepEqual(heads(bare), ['hb/backlog', 'hb/hornbook-task-1001', 'hb/task/DH-1', 'hb/task/DH-9', 'main']);
 
   git(bare, 'config', '--unset', 'receive.denyDeletes');
   const second = apply(p, plan(p));
@@ -542,7 +542,7 @@ test('a step whose work is already done is skipped, so a second run reaches the 
 });
 
 // DH-939: origin is read again right before the branch step and the folder step, and a change stops that step.
-const REMOTE_HEADS = ['hb/backlog', 'hb/harness-task-1001', 'hb/task/DH-1', 'hb/task/DH-9', 'main'];
+const REMOTE_HEADS = ['hb/backlog', 'hb/hornbook-task-1001', 'hb/task/DH-1', 'hb/task/DH-9', 'main'];
 // A failed step left everything in place: the folder, the origin setting and the project's records.
 const assertStays = (p, bare) => {
   assert.equal(fs.existsSync(bare), true, 'the folder stays');
@@ -596,7 +596,7 @@ test('a hb/ branch that moves after the re-read is not deleted, and neither is a
   const r = apply(p, first, { recheck: () => first });
   assert.equal(r.failed.name, 'delete the hb/ branches on origin');
   assert.match(r.failed.reason, /\(stale info\)/);
-  assert.match(r.failed.reason, /; deleted 0 of 4 hb\/ branches on origin; left: hb\/backlog, hb\/harness-task-1001, hb\/task\/DH-1, hb\/task\/DH-9$/);
+  assert.match(r.failed.reason, /; deleted 0 of 4 hb\/ branches on origin; left: hb\/backlog, hb\/hornbook-task-1001, hb\/task\/DH-1, hb\/task\/DH-9$/);
   assert.deepEqual(heads(bare), REMOTE_HEADS);
   assert.equal(git(bare, 'rev-parse', 'refs/heads/hb/task/DH-1'), moved);
   assertStays(p, bare);

@@ -99,18 +99,18 @@ test('verifyRun records a refused-then-repaired groom as passed and names the re
   process.env.HB_HOME = path.join(root, 'home');
   try {
     const p = path.join(root, 'p');
-    const yamlRel = 'archon/harness/harness-groom/harness-groom.yaml';
+    const yamlRel = 'archon/hornbook/hornbook-groom/hornbook-groom.yaml';
     const relDir = path.join(p, '.harness/releases/test');
-    const yamlText = `name: harness-groom\nnodes:\n  - id: ${CYCLE}\n    bash: |\n      if true; then echo "${CYCLE} reached its limit of 3 rounds without settling"; exit 1; fi\n`;
+    const yamlText = `name: hornbook-groom\nnodes:\n  - id: ${CYCLE}\n    bash: |\n      if true; then echo "${CYCLE} reached its limit of 3 rounds without settling"; exit 1; fi\n`;
     writeFile(path.join(relDir, yamlRel), yamlText);
-    const release = { id: 'test', gates: { 'harness-groom': ['provenance', 'integrity', 'final-gate'] }, skills: {},
+    const release = { id: 'test', gates: { 'hornbook-groom': ['provenance', 'integrity', 'final-gate'] }, skills: {},
       tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } } };
     const active = (extra = {}) => writeJson(path.join(relDir, 'release.json'), { ...release, ...extra, content: treeHash(relDir, walk(relDir).filter((x) => x !== 'release.json')) });
     active();
     writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
-    writeFile(path.join(p, '.archon/workflows/harness/harness-groom/harness-groom.yaml'), yamlText);
+    writeFile(path.join(p, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), yamlText);
     writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', preexisting: {}, reused: {},
-      files: { '.archon/workflows/harness/harness-groom/harness-groom.yaml': hashFile(path.join(relDir, yamlRel)) } });
+      files: { '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml': hashFile(path.join(relDir, yamlRel)) } });
     const sh = (...args) => {
       const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: p, encoding: 'utf8', windowsHide: true });
       assert.equal(r.status, 0, r.stderr);
@@ -136,7 +136,7 @@ test('verifyRun records a refused-then-repaired groom as passed and names the re
       writeJson(path.join(dir, 'provenance.json'), { ...readJson(path.join(dir, 'provenance.json')), run: runId });
       mutate?.(dir);
       writeJson(detailFile, { status, working_path: wt, transcript_path: path.join(root, 'logs', `${runId}.jsonl`), nodes: structuredClone(nodes), checkout_baseline: { commit: baseline } });
-      return verifyRun(p, runId, 'harness-groom');
+      return verifyRun(p, runId, 'hornbook-groom');
     };
     const blocked = (record) => {
       assert.equal(record.status, 'failed');
@@ -168,7 +168,7 @@ test('verifyRun records a refused-then-repaired groom as passed and names the re
     const completed = runWith('plain-completed', { status: 'completed', nodes: withState({ 'check-proposal-r1': 'completed' }) });
     assert.equal(completed.outcome, undefined);
     // Another problem the host finds, here a session mismatch, blocks it too and names the problem.
-    active({ sessions: { 'harness-groom': { 'draft-r1': 'fresh' } } });
+    active({ sessions: { 'hornbook-groom': { 'draft-r1': 'fresh' } } });
     const session = runWith('session-problem');
     blocked(session);
     assert.ok(session.problems.includes('session mismatch: draft-r1 was unrecorded, expected fresh'), session.problems.join('\n'));

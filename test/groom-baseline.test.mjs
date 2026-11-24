@@ -23,7 +23,7 @@ const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8'
 git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.test');
 fs.writeFileSync(path.join(repo, 'tracked'), 'baseline'); git('add', 'tracked'); git('commit', '-qm', 'baseline');
 const baseline = git('rev-parse', 'HEAD');
-const sharedRel = '.archon/workflows/harness/.shared';
+const sharedRel = '.archon/workflows/hornbook/.shared';
 const shared = path.join(repo, sharedRel);
 const counter = path.join(tmp, 'count');
 const command = [process.execPath, '-e', `require("fs").appendFileSync(${JSON.stringify(counter)}, "x")`];
@@ -45,7 +45,7 @@ function prepare(config, { notes = [], release = 'release', ref = baseline, shar
   return { id, art, file: path.join(art, 'groom-baseline/results.json') };
 }
 // The shared result is kept for no time here, so a rerun of the same contract runs fresh checks, as these tests expect.
-const groomEnv = (id, env) => ({ ...process.env, WORKFLOW_ID: id, HB_TEST_GROOM_RETENTION_MS: '0', ...env });
+const groomEnv = (id, env) => ({ ...process.env, HB_HEAVY_CHECKS: '0', WORKFLOW_ID: id, HB_TEST_GROOM_RETENTION_MS: '0', ...env });
 function run(config, { cwd = repo, ...options } = {}) {
   const r = prepare(config, options);
   const proc = spawnSync(process.execPath, [gate, 'groom-baseline', r.art], { cwd, encoding: 'utf8', env: groomEnv(r.id), windowsHide: true });
@@ -58,7 +58,7 @@ function record(r, nodeState = 'completed') {
   const node = { nodeId: 'baseline-check', state: nodeState, outputPreview: output };
   const proof = nodeState === 'completed' ? archon.groomBaselineEvidence([node], r.art) : null;
   write(path.join(r.art, 'run-record.json'), {
-    run: r.id, workflow: 'harness-groom', status: nodeState === 'completed' ? 'completed' : 'failed',
+    run: r.id, workflow: 'hornbook-groom', status: nodeState === 'completed' ? 'completed' : 'failed',
     verdict: nodeState === 'completed' ? 'passed' : 'blocked', artifacts: r.art,
     nodes: { 'baseline-check': node.state }, outputs: { 'baseline-check': output },
     ...(proof && { baselineEvidence: proof.digest }),
@@ -178,7 +178,7 @@ test('reuse rejects changes to the manifest, record identity, runtime, baseline 
     assert.equal(r.result.reusedFrom, original.id); assert.equal(r.result.reusedSource, 'groom');
   };
   fs.appendFileSync(file, ' '); checkFresh(); fs.writeFileSync(file, savedManifest);
-  for (const mutate of [r => r.run = 'other', r => r.artifacts = '/other/project', r => r.workflow = 'harness-task', r => r.outputs['baseline-check'] = 'wrong', r => r.baselineEvidence = 'wrong']) {
+  for (const mutate of [r => r.run = 'other', r => r.artifacts = '/other/project', r => r.workflow = 'hornbook-task', r => r.outputs['baseline-check'] = 'wrong', r => r.baselineEvidence = 'wrong']) {
     const r = JSON.parse(savedRecord); mutate(r); write(recordFile(original), r); checkFresh();
   }
   // The run's own final status and verdict are not part of the baseline binding (DH-678).
@@ -472,7 +472,7 @@ const until = async (condition, ...grooms) => {
 function start(config, { env = {}, prepared, ...options } = {}) {
   const r = prepared ?? prepare(config, options);
   let stderr = '', stdout = '';
-  const child = spawn(process.execPath, [gate, 'groom-baseline', r.art], { cwd: repo, windowsHide: true, env: groomEnv(r.id, { HB_HEAVY_CHECKS: '0', HB_TEST_GROOM_RETENTION_MS: '600000', HB_TEST_GROOM_POLL_MS: '20', HB_TEST_GROOM_NOTE_MS: '100', ...env }) });
+  const child = spawn(process.execPath, [gate, 'groom-baseline', r.art], { cwd: repo, windowsHide: true, env: groomEnv(r.id, { HB_TEST_GROOM_RETENTION_MS: '600000', HB_TEST_GROOM_POLL_MS: '20', HB_TEST_GROOM_NOTE_MS: '100', ...env }) });
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
   const done = new Promise((resolve) => child.on('close', (status) => resolve({ status, stdout, stderr })));
@@ -692,7 +692,7 @@ test('a forced contention assertion cleans up the helpers and their groups', { s
 });
 
 test('workflow gates model rounds and instructs reviewers on all three premise outcomes', () => {
-  const yaml = fs.readFileSync(path.resolve('components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.resolve('components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   assert.match(yaml, /id: baseline-check # hb:gate/);
   assert.match(yaml, /id: split-state # hb:gate\n    depends_on: \[baseline-check\]/);
   assert.match(yaml, /id: context-pack\n    depends_on: \[split-state\]/);
@@ -816,7 +816,7 @@ test('DH-869 integration and lane setup copies survive a groom reuse chain', () 
 test('DH-870 controlled groom and all adoption records keep literal bytes', async () => {
   const preload = path.join(tmp, 'record-inputs.cjs');
   fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:module").syncBuiltinESMExports();}');
-  const env = { HB_HEAVY_CHECKS: '0', NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
+  const env = { NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
   const argv = text => [process.execPath, '-e', 'process.stdout.write(' + JSON.stringify(text) + ')'];
   const checkSetup = argv('setup\n'), config = { bytes: argv('check\n') };
   const tiers = { quick: config, full: config, singleTest: ['node', '{test}'], baselineSetup: argv('baseline\n') };

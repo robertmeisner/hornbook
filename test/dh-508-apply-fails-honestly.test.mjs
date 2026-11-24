@@ -168,7 +168,7 @@ test('apply replaces only a build folder left by hb build, and ignores unrelated
   await assert.rejects(apply(runsDir), /activation refused/);
   fs.rmSync(collision(runsDir));
   addPolicyLine(runsDir);
-  writeFile(statePath(runsDir, 'runs.jsonl'), '{"run":"00000000-0000-4000-8000-000000000000","release":"other-9.9.9","workflow":"harness-task","verdict":"passed"}\n');
+  writeFile(statePath(runsDir, 'runs.jsonl'), '{"run":"00000000-0000-4000-8000-000000000000","release":"other-9.9.9","workflow":"hornbook-task","verdict":"passed"}\n');
   const runs = await apply(runsDir);
   assert.equal(runs.replaced, ID);
   assert.equal(readJson(path.join(buildDir(runsDir), 'release.json')).content, readJson(path.join(releaseDir(runsDir), 'release.json')).content);
@@ -195,7 +195,7 @@ test('a release any recorded state names, or whose state is unreadable, is never
     }),
     'pending target': (d) => writeJson(statePath(d, 'pending.json'), { target: ID, files: {} }),
     'ledger release': (d) => writeJson(statePath(d, 'ledger.json'), { release: ID, files: {}, preexisting: {}, reused: {} }),
-    'run record': (d) => writeFile(statePath(d, 'runs.jsonl'), `{"run":"11111111-1111-4111-8111-111111111111","release":"${ID}","workflow":"harness-task","verdict":"passed"}\n`),
+    'run record': (d) => writeFile(statePath(d, 'runs.jsonl'), `{"run":"11111111-1111-4111-8111-111111111111","release":"${ID}","workflow":"hornbook-task","verdict":"passed"}\n`),
     'malformed active.json': (d) => writeFile(statePath(d, 'active.json'), '{not json\n'),
     'malformed run line': (d) => writeFile(statePath(d, 'runs.jsonl'), 'not json\n'),
   };

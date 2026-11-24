@@ -11,25 +11,25 @@ const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 
-const POLICY_LINE = '- Workflow routing: outside a workflow node, use a fitting installed workflow: refine a task with harness-groom; change code, tests or docs through a claimed task and harness-task; weigh findings with harness-adjudicate; integrate with harness-integrate where installed, otherwise by hb-delivery stage 9; release with harness-release where installed, otherwise with `hb upgrade`. When none fits, create one, a domain workflow of the project\'s own, through a backlog task delivered with harness-task. Where harness-groom or harness-task is missing, follow hb-delivery by hand until a release installs them. hb-delivery lists the work that needs no workflow. A workflow node never starts a workflow.';
+const POLICY_LINE = '- Workflow routing: outside workflow nodes, refine tasks with hornbook-groom; change code, tests or docs through a claimed task and hornbook-task; weigh findings with hornbook-adjudicate; integrate with hornbook-integrate where installed, otherwise by hb-delivery stage 9; release with harness-release where installed, otherwise with `hb upgrade`. When none fits, create one, a domain workflow of the project\'s own, through a backlog task delivered with hornbook-task. Where hornbook-groom or hornbook-task is missing, follow hb-delivery by hand until a release installs them. hb-delivery lists the work that needs no workflow. A workflow node never starts a workflow.';
 
 const ROUTING_STRINGS = [
-  'hb run harness-groom --task <id>',
-  'hb run harness-task --task <id>',
-  'hb run harness-adjudicate --task <id>',
+  'hb run hornbook-groom --task <id>',
+  'hb run hornbook-task --task <id>',
+  'hb run hornbook-adjudicate --task <id>',
   'record <id> adjudication',
-  'harness-integrate',
+  'hornbook-integrate',
   'stage 9',
   'harness-release',
   'hb upgrade',
-  '.archon/workflows/harness/',
+  '.archon/workflows/hornbook/',
   '.shared',
   'hb task new',
   'hb task claim <id>',
   'hb component add <id> workflows --local <dir>',
   'hb:default',
   'cannot be replaced',
-  'harness-groom or harness-task is missing',
+  'hornbook-groom or hornbook-task is missing',
   'needs no workflow',
   'native subagent',
   'hb task save',

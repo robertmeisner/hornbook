@@ -64,11 +64,11 @@ function releaseFixture(project, id, models) {
 // Archon's run list for the fixture: two runs in flight for this checkout, one of them named by a task id; runs
 // for another checkout, paused and completed ones; and the completed runs the run log joins for spend.
 function archonRuns(project) {
-  const run = (id, extra) => ({ id, workflow_name: 'harness-task', status: 'completed', started_at: AT(2), metadata: {}, ...extra });
+  const run = (id, extra) => ({ id, workflow_name: 'hornbook-task', status: 'completed', started_at: AT(2), metadata: {}, ...extra });
   return {
     runs: [
       run('aaaaaaaa-1111-2222-3333-444444444444', { status: 'running', user_message: 'Backlog task DH-4 (version 8847127a7e77): build it', started_at: new Date(BASE_MS - 35 * 60000).toISOString(), current_step_name: 'implement', metadata: { workflow_source: { origin: project } } }),
-      run('bbbbbbbb-1111-2222-3333-444444444444', { workflow_name: 'harness-groom', status: 'pending', user_message: 'DH-7 Task 7', started_at: new Date(BASE_MS - 5 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
+      run('bbbbbbbb-1111-2222-3333-444444444444', { workflow_name: 'hornbook-groom', status: 'pending', user_message: 'DH-7 Task 7', started_at: new Date(BASE_MS - 5 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
       run('cccccccc-1111-2222-3333-444444444444', { status: 'running', user_message: 'DH-99: elsewhere', started_at: new Date(BASE_MS - 10 * 60000).toISOString(), metadata: { workflow_source: { origin: path.join(TEST_TMP, 'another-project') } } }),
       run('dddddddd-1111-2222-3333-444444444444', { status: 'paused', user_message: 'DH-98: paused', started_at: new Date(BASE_MS - 20 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
       run('eeeeeeee-1111-2222-3333-444444444444', { status: 'completed', user_message: 'DH-97: finished', started_at: new Date(BASE_MS - 30 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
@@ -131,12 +131,12 @@ function buildReportFixture() {
 
   // The release each run log line names, so its provider group can be read from release.json.
   // release.json holds archon.models as { workflow: { node: pick } }; one pick per release unless it is mixed.
-  releaseFixture(project, 'rel-an', { 'harness-task': { build: { provider: 'claude', model: 'claude-opus-5-5', effort: 'high' } } });
-  releaseFixture(project, 'rel-codex', { 'harness-task': { build: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } } });
-  releaseFixture(project, 'rel-ds', { 'harness-task': { build: { provider: 'claude', model: 'deepseek-flash', effort: 'high' } } });
-  releaseFixture(project, 'rel-unknown', { 'harness-task': { build: { provider: 'claude', model: 'claude-opus-5-5' } }, 'harness-review': { review: { provider: 'codex', model: 'gpt-6.1-sol' } } });
+  releaseFixture(project, 'rel-an', { 'hornbook-task': { build: { provider: 'claude', model: 'claude-opus-5-5', effort: 'high' } } });
+  releaseFixture(project, 'rel-codex', { 'hornbook-task': { build: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } } });
+  releaseFixture(project, 'rel-ds', { 'hornbook-task': { build: { provider: 'claude', model: 'deepseek-flash', effort: 'high' } } });
+  releaseFixture(project, 'rel-unknown', { 'hornbook-task': { build: { provider: 'claude', model: 'claude-opus-5-5' } }, 'harness-review': { review: { provider: 'codex', model: 'gpt-6.1-sol' } } });
 
-  const line = (run, verdict, release, at) => ({ run, workflow: 'harness-task', verdict, release, at, tokens: { total: 100 }, usd: 0.1 });
+  const line = (run, verdict, release, at) => ({ run, workflow: 'hornbook-task', verdict, release, at, tokens: { total: 100 }, usd: 0.1 });
   const lines = [
     line('r-an1', 'passed', 'rel-an', AT(1)), line('r-an2', 'passed', 'rel-an', AT(2)), line('r-an3', 'blocked', 'rel-an', AT(3)),
     line('r-codex', 'passed', 'rel-codex', AT(4)), line('r-codex2', 'paused', 'rel-codex', AT(5)),
@@ -279,10 +279,10 @@ test('running: a run launched from a per-run workflow source stays this checkout
   // DH-1032: a task card's effort makes hb read the workflow from a temporary source, so the origin is that folder.
   const { project } = fixture();
   const here = 'ffffffff-1111-2222-3333-444444444444', elsewhere = 'gggggggg-1111-2222-3333-444444444444';
-  const runOf = (id, message) => ({ id, workflow_name: 'harness-task', status: 'running', user_message: message,
+  const runOf = (id, message) => ({ id, workflow_name: 'hornbook-task', status: 'running', user_message: message,
     started_at: new Date(BASE_MS - 5 * 60000).toISOString(), current_step_name: 'implement',
     metadata: { workflow_source: { origin: path.join(TEST_TMP, `hb-workflow-source-${id.slice(0, 6)}`) } } });
-  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: here, workflow: 'harness-task', at: AT(2) })}\n`);
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: here, workflow: 'hornbook-task', at: AT(2) })}\n`);
   const { running } = await panel(project, { runs: async () => ({ runs: [runOf(here, 'Backlog task DH-4 (version 8847127a7e77): build it'), runOf(elsewhere, 'DH-99: elsewhere')] }) });
   assert.deepEqual(running[0], { id: 'ffffffff', outcome: 'task', result: 'implement, 5m' });
   // A temporary source names no project by itself, so a run this project's launch log does not name stays out.

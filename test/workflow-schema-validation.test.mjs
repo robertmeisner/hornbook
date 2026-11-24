@@ -48,14 +48,14 @@ test('candidate workflows validate with pinned Archon and all review properties 
   });
   assert.equal(spawnSync('git', ['init', '-q', dir], { windowsHide: true }).status, 0);
   const release = (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
-  const workflows = path.join(dir, '.archon/workflows/harness');
-  fs.cpSync(path.join(release, 'archon/harness'), workflows, { recursive: true });
+  const workflows = path.join(dir, '.archon/workflows/hornbook');
+  fs.cpSync(path.join(release, 'archon/hornbook'), workflows, { recursive: true });
   const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
   fs.mkdirSync(path.dirname(receipt), { recursive: true });
   const provider = readJson(path.join(root, 'test/fixtures/archon/provider-claude/receipt.json'));
   provider.descriptor.version = readJson(path.join(root, 'harness.lock.json')).components.archon.version;
   fs.writeFileSync(receipt, JSON.stringify(provider));
-  const task = path.join(workflows, 'harness-task/harness-task.yaml');
+  const task = path.join(workflows, 'hornbook-task/hornbook-task.yaml');
   const yaml = fs.readFileSync(task, 'utf8');
   const check = (workflow) => {
     const reviews = workflow.nodes.filter((node) => /^review-r[123]$/.test(node.id));

@@ -1,4 +1,4 @@
-// The backlog side of harness-integrate: the read-only integration-check, and verify receipts through record-batch.
+// The backlog side of hornbook-integrate: the read-only integration-check, and verify receipts through record-batch.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,7 +44,7 @@ test('integration-check passes an unchanged patch and names what a differing one
   const open = check(p, diff.base, diff.head);
   assert.equal(open.ok, false);
   assert.match(open.problems.join(), /unadjudicated material findings in the integration recheck: .*#F1/);
-  assert.match(open.problems.join(), /hb run harness-adjudicate --task DH-1 --subject code --as <coordinator>/);
+  assert.match(open.problems.join(), /hb run hornbook-adjudicate --task DH-1 --subject code --as <coordinator>/);
   const recheck = task(p.project, ['history', '--task', ID, '--json']).history.filter((h) => h.type === 'recheck').at(-1).receipt;
   task(p.project, ['record', ID, 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: recheck, finding: 'F1', disposition: 'accepted', note: 'intended' }] })], { as: 'claude:coord' });
   assert.match(check(p, diff.base, diff.head).problems.join(), /accepted integration findings need independent repair evidence/);
@@ -69,7 +69,7 @@ test('integration-check passes an unchanged patch and names what a differing one
   task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'clean.json', { subject: 'code', head: descendant, policy: 'defects-only-v1', findings: [], advice: [] })], { as: 'claude:reviewer' });
   const ancestorRefusal = check(p, diff.base, descendant).problems.join();
   assert.match(ancestorRefusal, /#B/);
-  assert.match(ancestorRefusal, /hb run harness-adjudicate --task DH-1 --subject code --as <coordinator>/);
+  assert.match(ancestorRefusal, /hb run hornbook-adjudicate --task DH-1 --subject code --as <coordinator>/);
   task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'covered.json', { subject: 'code', head: descendant, findings: [], coverage: [{ receipt: blocker.receipt, finding: 'B', result: 'resolved' }] })], { as: 'claude:reviewer' });
   assert.doesNotMatch(check(p, diff.base, descendant).problems.join(), /#B/);
   assert.match(check(p, diff.base, repaired).problems.join(), /#B/);

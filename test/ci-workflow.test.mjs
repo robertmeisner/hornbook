@@ -43,8 +43,8 @@ test('both action steps name a 40-hex commit with the version in a comment', () 
   for (const line of uses) assert.match(line.trim(), /^- uses: actions\/[a-z-]+@[0-9a-f]{40} # v4\.\d+\.\d+$/);
 });
 
-test('the smoke script runs init, apply, doctor and run harness-selftest in order and names the failing step', () => {
-  const lists = ["'init', '--local-remote'", "'apply'", "'doctor'", "'run', 'harness-selftest'"];
+test('the smoke script runs init, apply, doctor and run hornbook-selftest in order and names the failing step', () => {
+  const lists = ["'init', '--local-remote'", "'apply'", "'doctor'", "'run', 'hornbook-selftest'"];
   const at = lists.map((l) => smoke.indexOf(`hb(${l}`));
   assert.ok(at.every((i) => i >= 0), `a list is missing: ${at}`);
   assert.deepEqual(at, [...at].sort((a, b) => a - b));

@@ -1,4 +1,4 @@
-// The build and review flow of harness-task: the stop check keeps the last implement report for the next try (DH-279),
+// The build and review flow of hornbook-task: the stop check keeps the last implement report for the next try (DH-279),
 // a result of a check given as an argument array is reused (DH-357), the findings ledger follows findings across review
 // rounds (DH-298), the task's notes are read again from the ledger while the run goes (DH-125), a classified failure
 // says whose it is (DH-148), the uncommitted work of a stopped run becomes a marked checkpoint (DH-656), and a run
@@ -14,7 +14,7 @@ import { CHECKPOINT, checkpointWork, declares } from '../src/archon.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
-const SHARED = '.archon/workflows/harness/.shared';
+const SHARED = '.archon/workflows/hornbook/.shared';
 const ID = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
 
 // A git repository with the gate's shared files, and a run artifacts folder outside it.
@@ -173,16 +173,16 @@ test('a checkpoint holds the changes inside the task\'s paths, on the run branch
   const paths = ['lib/', 'src.txt'];
   // Not a managed run branch: nothing is touched.
   assert.equal(checkpointWork(r.repo, 'run-1', 'main', { paths }), null);
-  r.git('checkout', '-q', '-b', 'hb/harness-task-7');
+  r.git('checkout', '-q', '-b', 'hb/hornbook-task-7');
   r.write('lib/new.txt', 'added');
   r.write('scratch/secret.txt', 'nobody chose to publish this');
   r.write('backlog/tasks/x.md', 'edited by the run');
   // A run that changed a harness surface is not committed; the summary names the folder that still holds the work.
-  const left = checkpointWork(r.repo, 'run-1', 'hb/harness-task-7', { paths, problems: ['surface changed in run: AGENTS.md'] });
+  const left = checkpointWork(r.repo, 'run-1', 'hb/hornbook-task-7', { paths, problems: ['surface changed in run: AGENTS.md'] });
   assert.equal(left.path, r.repo);
   assert.match(left.reason, /harness surface/);
   assert.equal(r.git('log', '-1', '--format=%s'), 'work');
-  const made = checkpointWork(r.repo, 'run-1', 'hb/harness-task-7', { paths });
+  const made = checkpointWork(r.repo, 'run-1', 'hb/hornbook-task-7', { paths });
   assert.equal(made.commit, r.git('rev-parse', 'HEAD'));
   assert.equal(r.git('log', '-1', '--format=%s'), `${CHECKPOINT} uncommitted work of run run-1`);
   assert.deepEqual(r.git('show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['lib/new.txt', 'src.txt']);
@@ -191,7 +191,7 @@ test('a checkpoint holds the changes inside the task\'s paths, on the run branch
   assert.deepEqual([made.left, made.path], [['backlog/tasks/x.md', 'scratch/secret.txt'], r.repo]);
   assert.match(r.git('log', '-1', '--format=%b'), /Left out of this commit[^\n]*\n- backlog\/tasks\/x\.md\n- scratch\/secret\.txt/);
   assert.equal(r.git('status', '--porcelain'), 'M backlog/tasks/x.md\n?? scratch/');
-  const again = checkpointWork(r.repo, 'run-1', 'hb/harness-task-7', { paths });
+  const again = checkpointWork(r.repo, 'run-1', 'hb/hornbook-task-7', { paths });
   assert.match(again.reason, /only changes outside the task's paths/);
   assert.equal(r.git('rev-parse', 'HEAD'), made.commit);
 });
@@ -206,10 +206,10 @@ test('a checkpoint takes a paths entry exactly as written: a pattern never widen
   const r = mkRepo('checkpoint-pattern');
   r.git('config', 'user.name', 't');
   r.git('config', 'user.email', 't@t');
-  r.git('checkout', '-q', '-b', 'hb/harness-task-11');
+  r.git('checkout', '-q', '-b', 'hb/hornbook-task-11');
   r.write('README.md', 'mine');
   r.write('scratch/secret.txt', 'not mine');
-  const made = checkpointWork(r.repo, 'run-5', 'hb/harness-task-11', { paths: ['*.md'] });
+  const made = checkpointWork(r.repo, 'run-5', 'hb/hornbook-task-11', { paths: ['*.md'] });
   assert.deepEqual([r.git('show', '--name-only', '--format=', 'HEAD'), made.left], ['README.md', ['scratch/secret.txt']]);
   assert.match(r.git('log', '-1', '--format=%b'), new RegExp(`only in the run's worktree at ${r.repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} `));
 });
@@ -221,11 +221,11 @@ test('a checkpoint reads names with spaces whole, and a folder named like a decl
   r.write('old name.txt', 'one');
   r.git('add', '.');
   r.git('commit', '-qm', 'work');
-  r.git('checkout', '-q', '-b', 'hb/harness-task-8');
+  r.git('checkout', '-q', '-b', 'hb/hornbook-task-8');
   r.git('mv', 'old name.txt', 'new name.txt');
   r.write('docs/user guide.md', 'mine');
   r.write('docs-private/notes.md', 'not mine');
-  const made = checkpointWork(r.repo, 'run-2', 'hb/harness-task-8', { paths: ['docs/', 'new name.txt', 'old name.txt'] });
+  const made = checkpointWork(r.repo, 'run-2', 'hb/hornbook-task-8', { paths: ['docs/', 'new name.txt', 'old name.txt'] });
   assert.ok(made?.commit, JSON.stringify(made));
   assert.deepEqual(r.git('show', '--no-renames', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['docs/user guide.md', 'new name.txt', 'old name.txt']);
   assert.deepEqual(made.left, ['docs-private/notes.md']);
@@ -240,12 +240,12 @@ test('a checkpoint never commits the far side of a move: a deletion outside the 
   r.write('outside.txt', 'not the task\'s');
   r.git('add', '.');
   r.git('commit', '-qm', 'work');
-  r.git('checkout', '-q', '-b', 'hb/harness-task-10');
+  r.git('checkout', '-q', '-b', 'hb/hornbook-task-10');
   // Both moves are staged by git mv, and each lands inside the task's paths.
   r.git('mv', 'backlog/tasks/x.md', 'notes.md');
   fs.mkdirSync(path.join(r.repo, 'lib'));
   r.git('mv', 'outside.txt', 'lib/moved.txt');
-  const made = checkpointWork(r.repo, 'run-4', 'hb/harness-task-10', { paths: ['notes.md', 'lib/'] });
+  const made = checkpointWork(r.repo, 'run-4', 'hb/hornbook-task-10', { paths: ['notes.md', 'lib/'] });
   assert.ok(made?.commit, JSON.stringify(made));
   assert.deepEqual(r.git('show', '--no-renames', '--name-status', '--format=', 'HEAD').split('\n').sort(), ['A\tlib/moved.txt', 'A\tnotes.md']);
   assert.deepEqual(made.left, ['backlog/tasks/x.md', 'outside.txt']);
@@ -262,7 +262,7 @@ test('a checkpoint whose staged harness files cannot be unstaged commits nothing
   r.write('backlog/tasks/x.md', 'task');
   r.git('add', '.');
   r.git('commit', '-qm', 'work');
-  r.git('checkout', '-q', '-b', 'hb/harness-task-9');
+  r.git('checkout', '-q', '-b', 'hb/hornbook-task-9');
   r.write('src.txt', 'two');
   r.write('backlog/tasks/x.md', 'edited by the run');
   // The run staged its backlog edit itself.
@@ -273,7 +273,7 @@ test('a checkpoint whose staged harness files cannot be unstaged commits nothing
   const saved = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${saved}`;
   let left;
-  try { left = checkpointWork(r.repo, 'run-3', 'hb/harness-task-9', { paths: ['src.txt'] }); } finally { process.env.PATH = saved; }
+  try { left = checkpointWork(r.repo, 'run-3', 'hb/hornbook-task-9', { paths: ['src.txt'] }); } finally { process.env.PATH = saved; }
   assert.match(left.reason, /uncommitted work was not committed: index\.lock exists/);
   assert.equal(r.git('log', '-1', '--format=%s'), 'work');
   assert.equal(r.git('diff', '--cached', '--name-only'), '');

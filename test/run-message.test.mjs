@@ -68,7 +68,7 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
     const id = process.argv[4];
     let user = process.env.HB59_USER_MESSAGE_BASE64 ? Buffer.from(process.env.HB59_USER_MESSAGE_BASE64, 'base64').toString('utf8') : null;
     if (user === null) { try { user = fs.readFileSync(path.join(state, 'last-message.json'), 'utf8'); } catch { user = ''; } }
-    out({ id, workflow_name: process.env.HB59_WORKFLOW || 'harness-task', status: process.env.HB59_STATUS || 'completed',
+    out({ id, workflow_name: process.env.HB59_WORKFLOW || 'hornbook-task', status: process.env.HB59_STATUS || 'completed',
       transcript_path: path.join(state, 'logs', id + '.jsonl'), user_message: user,
       working_path: process.env.HB59_WORKING_PATH || undefined,
       checkout_baseline: process.env.HB59_CHECKOUT_BASELINE ? { commit: process.env.HB59_CHECKOUT_BASELINE } : undefined,
@@ -128,29 +128,29 @@ function sh(cwd, ...args) {
 }
 
 const WORKFLOWS = {
-  'harness-task': `  - id: provenance # hb:gate
+  'hornbook-task': `  - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
-      node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 `,
-  'harness-selftest': `  - id: provenance # hb:gate
+  'hornbook-selftest': `  - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 `,
   w: `  - id: provenance
     bash: |
-      node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 `,
   cmd: `  - id: provenance
     bash: |
-      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" cmd "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" cmd "$ARGUMENTS"
 `,
 };
 
 // A disposable project with a test release, the workflow copies the route check reads, and (when asked) a stub task
-// script whose show and status answer a claimed harness-task task.
+// script whose show and status answer a claimed hornbook-task task.
 function project(name, { workflow = [], task = false } = {}) {
   const dir = path.join(ROOT, name);
   const origin = path.join(ROOT, `${name}-origin.git`);
@@ -166,16 +166,16 @@ function project(name, { workflow = [], task = false } = {}) {
   fs.writeFileSync(path.join(dir, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
   fs.writeFileSync(path.join(dir, '.harness/releases/test/release.json'), JSON.stringify({
     id: 'test', improvement: { retrospective: 'off' },
-    gates: { 'harness-task': ['provenance'], 'harness-selftest': ['provenance'], w: [], cmd: [] },
+    gates: { 'hornbook-task': ['provenance'], 'hornbook-selftest': ['provenance'], w: [], cmd: [] },
     tools: { archon: { version: 'test', bin: { [PLAT]: NODE_BASE } } },
   }));
   for (const w of workflow) {
     const text = `name: ${w}\nnodes:\n${WORKFLOWS[w]}`;
-    fs.mkdirSync(path.join(dir, `.archon/workflows/harness/${w}`), { recursive: true });
-    fs.writeFileSync(path.join(dir, `.archon/workflows/harness/${w}/${w}.yaml`), text);
+    fs.mkdirSync(path.join(dir, `.archon/workflows/hornbook/${w}`), { recursive: true });
+    fs.writeFileSync(path.join(dir, `.archon/workflows/hornbook/${w}/${w}.yaml`), text);
     // The same workflow as the active release pins it, so a run's own route is readable from its release.
-    fs.mkdirSync(path.join(dir, `.harness/releases/test/archon/harness/${w}`), { recursive: true });
-    fs.writeFileSync(path.join(dir, `.harness/releases/test/archon/harness/${w}/${w}.yaml`), text);
+    fs.mkdirSync(path.join(dir, `.harness/releases/test/archon/hornbook/${w}`), { recursive: true });
+    fs.writeFileSync(path.join(dir, `.harness/releases/test/archon/hornbook/${w}/${w}.yaml`), text);
   }
   if (task) stubTask(dir);
   fs.writeFileSync(path.join(dir, 'AGENTS.md'), 'base\n');
@@ -215,9 +215,9 @@ test('#1 the file route gives Archon two lines and the full message from a file,
   resetState();
   const title = 'T'.repeat(300);
   const marker = 'LONG-RUN-MESSAGE-MARKER-0123456789';
-  const p = project('one', { workflow: ['harness-task'], task: true });
+  const p = project('one', { workflow: ['hornbook-task'], task: true });
   stubTask(p, { title, description: `${marker}\n${'x'.repeat(100000)}` });
-  const result = await runWorkflow(p, 'harness-task', 'original words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50 });
+  const result = await runWorkflow(p, 'hornbook-task', 'original words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50 });
   assert.equal(result.exitCode, 0);
   const calls = stateRuns();
   assert.equal(calls.length, 1);
@@ -246,7 +246,7 @@ test('#1 the file route gives Archon two lines and the full message from a file,
   stubTask(p, { title, description: 'short description' });
   process.env.HB59_RUN_EXIT = '1';
   try {
-    const short = await runWorkflow(p, 'harness-task', 'short run', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50 });
+    const short = await runWorkflow(p, 'hornbook-task', 'short run', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50 });
     assert.equal(short.exitCode, 1);
     const again = stateRuns();
     assert.equal(again.length, 1);
@@ -260,9 +260,9 @@ test('#1 the file route gives Archon two lines and the full message from a file,
 // DH-925: deliver keeps the project-wide lock until this hook fires, so it fires once and only when the run is named.
 test('onNamed is called once with the run id when Archon names the run, and an error it throws ends the call', async () => {
   resetState();
-  const p = project('named', { workflow: ['harness-task'], task: true });
+  const p = project('named', { workflow: ['hornbook-task'], task: true });
   const names = [];
-  const result = await runWorkflow(p, 'harness-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50, onNamed: (id) => names.push(id) });
+  const result = await runWorkflow(p, 'hornbook-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50, onNamed: (id) => names.push(id) });
   assert.equal(result.exitCode, 0);
   assert.equal(names.length, 1);
   assert.match(names[0], /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -270,17 +270,17 @@ test('onNamed is called once with the run id when Archon names the run, and an e
 
   // A hook that throws is kept like a launch binding error: raised when the run ends, never inside the stream handler.
   resetState();
-  await assert.rejects(runWorkflow(p, 'harness-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50, onNamed: () => { throw new Error('the hook failed'); } }), /the hook failed/);
+  await assert.rejects(runWorkflow(p, 'hornbook-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50, onNamed: () => { throw new Error('the hook failed'); } }), /the hook failed/);
 });
 
 test('#2 a detached run keeps the file until Archon exits, and flushes it on startup failures', async (t) => {
   resetState();
-  const p = project('two', { workflow: ['harness-task'], task: true });
+  const p = project('two', { workflow: ['hornbook-task'], task: true });
   stubTask(p, { description: `DETACHED-MARKER\n${'y'.repeat(100000)}` });
   const gateFile = path.join(ROOT, 'release-the-fake');
   fs.rmSync(gateFile, { force: true });
   process.env.HB59_GATE_FILE = gateFile;
-  const result = await launchDetached(p, 'harness-task', 'detached words', { task: 'DH-59', actor: ACTOR, noWorktree: true, timing: FAST });
+  const result = await launchDetached(p, 'hornbook-task', 'detached words', { task: 'DH-59', actor: ACTOR, noWorktree: true, timing: FAST });
   const alive = () => { try { process.kill(result.supervisorPid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
   const settleSupervisor = async () => {
     await waitFor(() => !alive(), 15000);
@@ -394,7 +394,7 @@ test('#4 the built workflows read the whole run message and keep their gates', a
       core: { kind: 'plugin', source: { type: 'local', path: components('core') } },
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
       skills: skillsComponent(path.join(builderDir, 'skills')),
-      workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-task', 'harness-selftest'] },
+      workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'hornbook-task', 'hornbook-selftest'] },
     },
   }));
   built = await buildRelease(builderDir, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'release-')) });
@@ -407,9 +407,9 @@ test('#4 the built workflows read the whole run message and keep their gates', a
   sh(target, 'add', '-A');
   sh(target, 'commit', '-qm', 'base');
   install(target, built.dir);
-  const yaml = (w) => fs.readFileSync(path.join(target, `.archon/workflows/harness/${w}/${w}.yaml`), 'utf8');
-  const task = yaml('harness-task');
-  const self = yaml('harness-selftest');
+  const yaml = (w) => fs.readFileSync(path.join(target, `.archon/workflows/hornbook/${w}/${w}.yaml`), 'utf8');
+  const task = yaml('hornbook-task');
+  const self = yaml('hornbook-selftest');
   const blocks = (text) => [...text.matchAll(/^  - id: ([\w-]+)[^\n]*\n([\s\S]*?)(?=^  - id: |$(?![\s\S]))/gm)].map((m) => ({ id: m[1], text: m[0], at: m.index }));
   const block = (text, id) => blocks(text).find((b) => b.id === id)?.text ?? '';
   const provenance = block(task, 'provenance');
@@ -419,7 +419,7 @@ test('#4 the built workflows read the whole run message and keep their gates', a
   const selfProvenance = block(self, 'provenance');
   assert.match(selfProvenance, /gate\.mjs run-message "\$ARTIFACTS_DIR" "\$ARGUMENTS"/);
   // $ARGUMENTS reaches no node but the provenance gate.
-  for (const [name, text] of [['harness-task', task], ['harness-selftest', self]]) {
+  for (const [name, text] of [['hornbook-task', task], ['hornbook-selftest', self]]) {
     for (const b of blocks(text)) {
       const count = (b.text.match(/\$ARGUMENTS/g) ?? []).length;
       if (b.id !== 'provenance') assert.equal(count, 0, `${name} ${b.id}`);
@@ -452,17 +452,17 @@ test('#4 the built workflows read the whole run message and keep their gates', a
   assert.match(structured, /message=\$\(cat "\$ARTIFACTS_DIR\/message\.md"\)/);
   assert.match(structured, /\*REJECT\*/);
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
-  assert.deepEqual(release.gates['harness-task'], ['provenance', 'verify', 'final-gate']);
-  assert.deepEqual(release.gates['harness-selftest'], ['provenance', 'required-check', 'verdict-gate', 'final-gate']);
+  assert.deepEqual(release.gates['hornbook-task'], ['provenance', 'verify', 'final-gate']);
+  assert.deepEqual(release.gates['hornbook-selftest'], ['provenance', 'required-check', 'verdict-gate', 'final-gate']);
 });
 
 test('#5 verifyRun checks the recorded pointer and the run message.md', () => {
   resetState();
-  const p = project('verify', { workflow: ['harness-selftest'] });
+  const p = project('verify', { workflow: ['hornbook-selftest'] });
   const artifact = (run) => path.join(STATE, 'artifacts', 'runs', run);
   const message = 'the task as hb passed it';
   const pointer = prepareMessage(message);
-  const detailEnv = { workflow: 'harness-selftest', status: 'completed', nodes: JSON.stringify([{ nodeId: 'provenance', state: 'completed' }]) };
+  const detailEnv = { workflow: 'hornbook-selftest', status: 'completed', nodes: JSON.stringify([{ nodeId: 'provenance', state: 'completed' }]) };
   const setDetail = (recorded, nodes = detailEnv.nodes) => {
     process.env.HB59_WORKFLOW = detailEnv.workflow;
     process.env.HB59_STATUS = detailEnv.status;
@@ -474,33 +474,33 @@ test('#5 verifyRun checks the recorded pointer and the run message.md', () => {
     setDetail(pointer.text);
     fs.mkdirSync(artifact('match'), { recursive: true });
     fs.copyFileSync(pointer.file, path.join(artifact('match'), 'message.md'));
-    const match = verifyRun(p, 'match', 'harness-selftest', { surfaces: false });
+    const match = verifyRun(p, 'match', 'hornbook-selftest', { surfaces: false });
     for (const problem of ['run message pointer unreadable in run', 'run message missing in run: message.md', 'run message changed in run: message.md']) assert.ok(!match.problems.includes(problem), problem);
     assert.equal(match.verdict, 'passed');
     // Missing.
     setDetail(pointer.text);
-    const missing = verifyRun(p, 'missing', 'harness-selftest', { surfaces: false });
+    const missing = verifyRun(p, 'missing', 'hornbook-selftest', { surfaces: false });
     assert.equal(missing.verdict, 'blocked');
     assert.ok(missing.problems.includes('run message missing in run: message.md'));
     // Changed.
     setDetail(pointer.text);
     fs.mkdirSync(artifact('changed'), { recursive: true });
     fs.writeFileSync(path.join(artifact('changed'), 'message.md'), 'changed after the run');
-    const changed = verifyRun(p, 'changed', 'harness-selftest', { surfaces: false });
+    const changed = verifyRun(p, 'changed', 'hornbook-selftest', { surfaces: false });
     assert.equal(changed.verdict, 'blocked');
     assert.ok(changed.problems.includes('run message changed in run: message.md'));
     // A pointer that does not parse blocks the verdict.
     setDetail('Backlog task X\nRun message: not a pointer');
-    const unreadable = verifyRun(p, 'unreadable', 'harness-selftest', { surfaces: false });
+    const unreadable = verifyRun(p, 'unreadable', 'hornbook-selftest', { surfaces: false });
     assert.equal(unreadable.verdict, 'blocked');
     assert.ok(unreadable.problems.includes('run message pointer unreadable in run'));
     // No Run message: line: none of the three, even without message.md.
     setDetail('Backlog task X');
-    const plain = verifyRun(p, 'plain', 'harness-selftest', { surfaces: false });
+    const plain = verifyRun(p, 'plain', 'hornbook-selftest', { surfaces: false });
     for (const problem of ['run message pointer unreadable in run', 'run message missing in run: message.md', 'run message changed in run: message.md']) assert.ok(!plain.problems.includes(problem), problem);
     // Only a completed provenance node applies the check.
     setDetail(pointer.text, JSON.stringify([{ nodeId: 'provenance', state: 'failed' }]));
-    const failed = verifyRun(p, 'failed-provenance', 'harness-selftest', { surfaces: false });
+    const failed = verifyRun(p, 'failed-provenance', 'hornbook-selftest', { surfaces: false });
     for (const problem of ['run message pointer unreadable in run', 'run message missing in run: message.md', 'run message changed in run: message.md']) assert.ok(!failed.problems.includes(problem), problem);
   } finally {
     for (const k of ['HB59_WORKFLOW', 'HB59_STATUS', 'HB59_NODES', 'HB59_USER_MESSAGE_BASE64']) {
@@ -538,14 +538,14 @@ test('B1: recoverSourceIntent matches the launch proof against the full message 
     const baseline = 'a'.repeat(40);
     const claimBaseline = 'b'.repeat(40);
     fs.writeFileSync(path.join(artifacts, 'task-context.json'), JSON.stringify({ id: 'DH-59', version, derived: { version } }));
-    const proof = { task: 'DH-59', branch: 'hb/harness-task-1', actor: 'claude:tester', version, claimBaseline, baseline, release: 'test', messageHash: sha(text) };
-    fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ workflow: 'harness-task', deliveryLaunch: proof })}\n`);
+    const proof = { task: 'DH-59', branch: 'hb/hornbook-task-1', actor: 'claude:tester', version, claimBaseline, baseline, release: 'test', messageHash: sha(text) };
+    fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ workflow: 'hornbook-task', deliveryLaunch: proof })}\n`);
     const record = {
-      run: 'run-1', workflow: 'harness-task', artifacts, baseline,
-      provenance: { run: 'run-1', workflow: 'harness-task', task: prepared.text, branch: proof.branch, release: 'test', baseline, claimBaseline, criteriaSnapshot: { id: 'DH-59', version: version.slice(0, 12) } },
+      run: 'run-1', workflow: 'hornbook-task', artifacts, baseline,
+      provenance: { run: 'run-1', workflow: 'hornbook-task', task: prepared.text, branch: proof.branch, release: 'test', baseline, claimBaseline, criteriaSnapshot: { id: 'DH-59', version: version.slice(0, 12) } },
     };
     const status = { version, claim: { actor: { id: 'claude:tester' }, baseline: claimBaseline } };
-    const list = () => ({ runs: [{ id: 'run-1', workflow_name: 'harness-task', user_message: prepared.text }], total: 1 });
+    const list = () => ({ runs: [{ id: 'run-1', workflow_name: 'hornbook-task', user_message: prepared.text }], total: 1 });
     const lines = () => fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     assert.equal(recoverSourceIntent(project, record, 'claude:tester', prepared.text, status, list), true);
     assert.equal(lines().at(-1).run, 'run-1');
@@ -557,7 +557,7 @@ test('B1: recoverSourceIntent matches the launch proof against the full message 
 
 test('B1: prepareRecovery rebuilds and hashes the full message behind a file-route pointer', () => {
   resetState();
-  const p = project('recover', { workflow: ['harness-task'], task: true });
+  const p = project('recover', { workflow: ['hornbook-task'], task: true });
   const full = `Backlog task DH-59 (version ${VERSION.slice(0, 12)}): Long task\n\nDescription\n\n${'body line\n'.repeat(20)}`;
   const prepared = prepareMessage(full);
   const keys = ['HB59_WORKFLOW', 'HB59_STATUS', 'HB59_NODES', 'HB59_USER_MESSAGE_BASE64', 'HB59_WORKING_PATH', 'HB59_CHECKOUT_BASELINE'];
@@ -565,22 +565,22 @@ test('B1: prepareRecovery rebuilds and hashes the full message behind a file-rou
   const runId = '00000000-0000-4000-8000-000000000059';
   const wt = path.join(ROOT, 'recover-wt');
   try {
-    sh(p, 'worktree', 'add', '-q', '-b', 'hb/harness-task-1', wt);
+    sh(p, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-1', wt);
     const baseline = sh(wt, 'rev-parse', 'HEAD');
     const art = path.join(STATE, 'artifacts', 'runs', runId);
     fs.mkdirSync(art, { recursive: true });
     fs.copyFileSync(prepared.file, path.join(art, 'message.md'));
     fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({
-      run: runId, workflow: 'harness-task', task: prepared.text, branch: 'hb/harness-task-1', baseline,
+      run: runId, workflow: 'hornbook-task', task: prepared.text, branch: 'hb/hornbook-task-1', baseline,
       claimBaseline: 'a'.repeat(40), release: 'test', criteriaSnapshot: { id: 'DH-59', version: VERSION.slice(0, 12) },
     }));
     const proof = {
-      task: 'DH-59', branch: 'hb/harness-task-1', taskBranch: 'hb/task/DH-59', actor: ACTOR, version: VERSION,
+      task: 'DH-59', branch: 'hb/hornbook-task-1', taskBranch: 'hb/task/DH-59', actor: ACTOR, version: VERSION,
       claimBaseline: 'a'.repeat(40), claimReceipt: 'claim-r1', baseline, release: 'test', messageHash: sha(full),
     };
     fs.mkdirSync(path.join(p, '.harness'), { recursive: true });
-    fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow: 'harness-task', deliveryLaunch: proof })}\n`);
-    process.env.HB59_WORKFLOW = 'harness-task';
+    fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow: 'hornbook-task', deliveryLaunch: proof })}\n`);
+    process.env.HB59_WORKFLOW = 'hornbook-task';
     process.env.HB59_STATUS = 'failed';
     process.env.HB59_NODES = '[]';
     process.env.HB59_USER_MESSAGE_BASE64 = Buffer.from(prepared.text, 'utf8').toString('base64');
@@ -674,10 +674,10 @@ test('#7 --message-file reads UTF-8, strips only a BOM and trailing line breaks,
   assert.match(help.stdout, /run <workflow> --message-file <path>/);
   const runHelp = spawnSync(process.execPath, [cli, 'run', '--help'], { encoding: 'utf8', windowsHide: true });
   assert.match(runHelp.stdout, /--message-file path/);
-  // A harness-task run puts the file's text where the words would go: the coordinator's run input.
-  const taskProject = project('cli-task', { workflow: ['harness-task'], task: true });
+  // A hornbook-task run puts the file's text where the words would go: the coordinator's run input.
+  const taskProject = project('cli-task', { workflow: ['hornbook-task'], task: true });
   const text = 'from the file\r\nwith its own line breaks';
-  const pre = preflightRun(taskProject, 'harness-task', text, { task: 'DH-59', actor: ACTOR, noWorktree: true });
+  const pre = preflightRun(taskProject, 'hornbook-task', text, { task: 'DH-59', actor: ACTOR, noWorktree: true });
   assert.match(pre.message, /^Backlog task DH-59 /);
   const input = pre.message.match(/\nRun input: (?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+)(?=\n\nClaim baseline: )/);
   assert.ok(input);
@@ -687,10 +687,10 @@ test('#7 --message-file reads UTF-8, strips only a BOM and trailing line breaks,
 test('#8 the provenance gate keeps the short pointer in provenance.task and still names the task', () => {
   assert.ok(built, 'the release built for #4 is reused');
   const p = project('provenance');
-  fs.cpSync(path.join(built.dir, 'archon/harness/.shared'), path.join(p, '.archon/workflows/harness/.shared'), { recursive: true });
-  fs.mkdirSync(path.join(p, '.archon/workflows/harness/harness-task'), { recursive: true });
-  fs.copyFileSync(path.join(built.dir, 'archon/harness/harness-task/harness-task.yaml'), path.join(p, '.archon/workflows/harness/harness-task/harness-task.yaml'));
-  const identity = path.join(p, '.archon/workflows/harness/.shared/identity.json');
+  fs.cpSync(path.join(built.dir, 'archon/hornbook/.shared'), path.join(p, '.archon/workflows/hornbook/.shared'), { recursive: true });
+  fs.mkdirSync(path.join(p, '.archon/workflows/hornbook/hornbook-task'), { recursive: true });
+  fs.copyFileSync(path.join(built.dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), path.join(p, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'));
+  const identity = path.join(p, '.archon/workflows/hornbook/.shared/identity.json');
   fs.writeFileSync(identity, JSON.stringify({ release: 'rel-test', lockFingerprint: 'lf-test', provider: 'codex', model: 'm', effort: 'low' }));
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'rel-test', lockFingerprint: 'lf-test', builder: builderIdentity() }));
   sh(p, 'add', '-A');
@@ -722,11 +722,11 @@ Claim baseline: ${'a'.repeat(40)}`;
   const pointer = prepareMessage(full);
   const out = path.join(ROOT, 'provenance-out');
   fs.mkdirSync(out, { recursive: true });
-  const r = spawnSync(process.execPath, [gate, 'provenance', out, 'run-8', 'harness-task', pointer.text], { cwd: p, encoding: 'utf8', windowsHide: true });
+  const r = spawnSync(process.execPath, [gate, 'provenance', out, 'run-8', 'hornbook-task', pointer.text], { cwd: p, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   const record = JSON.parse(fs.readFileSync(path.join(out, 'provenance.json'), 'utf8'));
   assert.equal(record.task, pointer.text, 'provenance.task holds the short message hb passed');
-  assert.equal(record.workflow, 'harness-task');
+  assert.equal(record.workflow, 'hornbook-task');
   assert.equal(record.run, 'run-8');
   assert.equal(record.criteriaSnapshot.id, 'DH-59');
   assert.equal(record.criteriaSnapshot.version, VERSION.slice(0, 12));
@@ -734,7 +734,7 @@ Claim baseline: ${'a'.repeat(40)}`;
   // buildBatch still takes the task id from the first line of the short message.
   const artifacts = fs.mkdtempSync(path.join(ROOT, 'batch-'));
   const batch = buildBatch({
-    workflow: 'harness-task', run: randomUUID(), provenance: { task: pointer.text, release: 'rel-test' }, baseline: 'a'.repeat(40),
+    workflow: 'hornbook-task', run: randomUUID(), provenance: { task: pointer.text, release: 'rel-test' }, baseline: 'a'.repeat(40),
     verdict: 'passed', problems: [], nodes: {}, tokens: { run: { input: 0, output: 0, costUsd: 0 } }, spend: { usd: 0, tokens: 0 },
   }, { actor: ACTOR, artifacts, status: { batchBaseline: null }, head: null, tree: null });
   assert.equal(batch.id, 'DH-59');

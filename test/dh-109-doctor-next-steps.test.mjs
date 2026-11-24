@@ -41,15 +41,15 @@ const release = (over = {}) => ({
   skills: {},
   tools: {},
   agents: ['claude'],
-  archon: { provider: 'claude', providers: ['claude'], models: { 'harness-task': { implement: model('claude') } } },
+  archon: { provider: 'claude', providers: ['claude'], models: { 'hornbook-task': { implement: model('claude') } } },
   ...over,
 });
 const deepseekRelease = (over = {}) => release({
-  archon: { provider: 'claude', providers: ['claude'], models: { 'harness-task': { implement: model('claude', 'deepseek-flash') } } },
+  archon: { provider: 'claude', providers: ['claude'], models: { 'hornbook-task': { implement: model('claude', 'deepseek-flash') } } },
   ...over,
 });
 const codexRelease = (over = {}) => release({
-  archon: { provider: 'codex', providers: ['codex'], models: { 'harness-task': { implement: model('codex', 'gpt-6.1-terra') } } },
+  archon: { provider: 'codex', providers: ['codex'], models: { 'hornbook-task': { implement: model('codex', 'gpt-6.1-terra') } } },
   agents: ['codex'],
   ...over,
 });
@@ -61,7 +61,7 @@ function world(rel = release()) {
   writeJson(path.join(dir, `.harness/releases/${rel.id}/release.json`), rel);
   return dir;
 }
-const jevOn = (dir, id = 'fixture-1.0.0') => writeJson(path.join(dir, `.harness/releases/${id}/archon/harness/.shared/jev.json`), { enabled: true });
+const jevOn = (dir, id = 'fixture-1.0.0') => writeJson(path.join(dir, `.harness/releases/${id}/archon/hornbook/.shared/jev.json`), { enabled: true });
 
 // An all-satisfied probe; each case changes one field.
 function probe(over = {}) {
@@ -92,7 +92,7 @@ const text = (r) => {
 test('AC 1: next steps have exactly the documented keys, unique ids and non-empty text', () => {
   const dir = world(release({
     agents: ['claude'],
-    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: model('claude') } } },
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'hornbook-task': { implement: model('claude') } } },
     components: { rtk: { kind: 'tool', enabled: true, version: '1.1.0' } },
     tools: { rtk: { version: '1.1.0', bin: { [PLAT]: 'rtk' } } },
   }));
@@ -123,7 +123,7 @@ test('AC 1: next steps have exactly the documented keys, unique ids and non-empt
 test('AC 1: the items follow the documented order', () => {
   const dir = world(release({
     agents: ['claude', 'codex'],
-    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: model('claude') } } },
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'hornbook-task': { implement: model('claude') } } },
     plugins: [{ id: 'core', dir: 'hb-core', name: 'hb-core' }],
     components: { archon: { kind: 'tool', enabled: true, version: '0.13.2' }, rtk: { kind: 'tool', enabled: true, version: '1.1.0' } },
     tools: {
@@ -146,14 +146,14 @@ test('AC 1: the items follow the documented order', () => {
     'claude-cli', 'codex-login', 'tool-archon', 'jev-launcher', 'claude-rtk-hook', 'codex-rtk-hook', 'codex-trust',
   ]);
   const login = report(world(release({
-    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: model('claude') } } },
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'hornbook-task': { implement: model('claude') } } },
   })), probe({ onPath: (cmd) => cmd === 'claude', auth: () => ({ claude: false, codex: true }) }));
   assert.deepEqual(ids(login), ['codex-cli', 'claude-login']);
 });
 
 test('AC 2: the report and the text agree, and doctor --json carries both fields without changing the exit code', () => {
   const dir = world(release({
-    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: model('claude') } } },
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'hornbook-task': { implement: model('claude') } } },
   }));
   const r = doctor(dir, { env: ENV, external: EXTERNAL });
   assert.deepEqual(ids(r), ['claude-cli', 'codex-cli']);
@@ -294,7 +294,7 @@ test('AC 7: the Claude and Codex trust and RTK hook steps name their doctor outp
 
 test('AC 8: the note says what still works and what fails when no required provider CLI is installed', () => {
   const dir = world(release({
-    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: model('claude') } } },
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'hornbook-task': { implement: model('claude') } } },
   }));
   const r = report(dir, probe({ onPath: () => false }));
   assert.deepEqual(ids(r), ['claude-cli', 'codex-cli']);

@@ -19,7 +19,7 @@ const read = (...f) => fs.readFileSync(path.join(...f));
 const list = (dir) => fs.readdirSync(dir, { recursive: true }).filter((f) => !/^\.git(\/|$)/.test(f)).sort();
 // A passed run whose worktree hb gave back: recorded by wait, then the folder removed as retire does.
 function retired(options = {}) {
-  const s = stage({ workflow: 'harness-selftest', improvement: { retrospective: 'off' }, seed: false, ...options });
+  const s = stage({ workflow: 'hornbook-selftest', improvement: { retrospective: 'off' }, seed: false, ...options });
   const detail = JSON.parse(read(s.detail));
   detail.user_message = 'selftest';
   writeJson(s.detail, detail);
@@ -60,9 +60,9 @@ test('a plain check without a build record leaves the passed verdict intact; --r
   assert.deepEqual(rows.map((r) => r.verdict), ['passed', 'passed']);
 
   // The run lists and the pass-rate report count it as passed.
-  const listed = recentRuns(s.p, { archon: { runs: () => ({ runs: [{ id: RUN, workflow_name: 'harness-selftest', user_message: 'selftest', status: 'completed', started_at: '2026-11-05T10:00:00.000Z', completed_at: '2026-11-05T11:00:00.000Z' }] }), get: () => ({}) } });
+  const listed = recentRuns(s.p, { archon: { runs: () => ({ runs: [{ id: RUN, workflow_name: 'hornbook-selftest', user_message: 'selftest', status: 'completed', started_at: '2026-11-05T10:00:00.000Z', completed_at: '2026-11-05T11:00:00.000Z' }] }), get: () => ({}) } });
   assert.deepEqual(listed.rows.map((r) => [r.run, r.verdict]), [[RUN, 'passed']]);
-  assert.equal(report(s.p, { end: '2026-11-07' }).rows.find((r) => r.workflow === 'harness-selftest').passed, 1);
+  assert.equal(report(s.p, { end: '2026-11-07' }).rows.find((r) => r.workflow === 'hornbook-selftest').passed, 1);
 });
 
 test('run help describes the stored verdict and possible task note', () => {
@@ -103,11 +103,11 @@ test('a passed record marked unfinished is checked as before, so a refused deliv
 
 test('after a recorded groom the next: lines name the stored-verdict check and the final round folder', () => {
   const { s, detail, record } = retired();
-  detail.workflow_name = 'harness-groom';
+  detail.workflow_name = 'hornbook-groom';
   writeJson(s.detail, detail);
   for (const n of [1, 2]) writeJson(path.join(s.artifacts, 'rounds', String(n), 'round.json'), { n });
   fs.mkdirSync(path.join(s.artifacts, 'rounds', '3'));
-  writeJson(record, { ...JSON.parse(read(record)), workflow: 'harness-groom' });
+  writeJson(record, { ...JSON.parse(read(record)), workflow: 'hornbook-groom' });
   const before = read(record);
   const check = hb(s, '--check', RUN);
   assert.equal(check.status, 0, check.stderr);
@@ -124,10 +124,10 @@ const REFUSALS = [{ round: 1, reason: 'GATE FAILED: split/suggestions: drafts ar
 
 test('the summary of --check, --check --json and --wait shows outcome, archonStatus and refusals for a repaired groom, and none of them for an ordinary pass', () => {
   const { s, detail, record } = retired();
-  detail.workflow_name = 'harness-groom';
+  detail.workflow_name = 'hornbook-groom';
   writeJson(s.detail, detail);
   const plain = JSON.parse(read(record));
-  writeJson(record, { ...plain, workflow: 'harness-groom' });
+  writeJson(record, { ...plain, workflow: 'hornbook-groom' });
   const keys = (r) => NOTES.filter((k) => k in JSON.parse(r.stdout));
   for (const args of [['--check', RUN], ['--check', RUN, '--json'], ['--wait', RUN]]) {
     const r = hb(s, ...args);
@@ -135,7 +135,7 @@ test('the summary of --check, --check --json and --wait shows outcome, archonSta
     assert.deepEqual(keys(r), [], `${args.join(' ')} of an ordinary pass`);
   }
 
-  writeJson(record, { ...plain, workflow: 'harness-groom', outcome: 'refusal-repaired', archonStatus: 'failed', refusals: REFUSALS });
+  writeJson(record, { ...plain, workflow: 'hornbook-groom', outcome: 'refusal-repaired', archonStatus: 'failed', refusals: REFUSALS });
   const before = read(record);
   for (const args of [['--check', RUN], ['--check', RUN, '--json'], ['--wait', RUN]]) {
     const r = hb(s, ...args);

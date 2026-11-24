@@ -26,7 +26,7 @@ test('recorded exact interpretation and done decisions reach claimant next-step 
   fs.mkdirSync(artifacts);
   const branch = git(project, 'branch', '--show-current');
   const proof = { task: 'DH-1', version: shown.version, actor: 'codex:w1', claimReceipt: claimed.receipt, claimBaseline: claimed.baseline, baseline: claimed.baseline, branch, release: 'test' };
-  const provenance = { ...proof, run: runId, workflow: 'harness-task', criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } };
+  const provenance = { ...proof, run: runId, workflow: 'hornbook-task', criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } };
   const items = ['coordinator: interpret the current criterion', 'coordinator: finish the reserved action'];
   for (const [file, value] of Object.entries({
     'provenance.json': provenance, 'task-context.json': { id: 'DH-1', version: shown.version },
@@ -36,22 +36,22 @@ test('recorded exact interpretation and done decisions reach claimant next-step 
   })) writeJsonFile(artifacts, file, value);
   writeJsonFile(path.join(project, '.harness'), 'active.json', { release: 'test' });
   fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), [
-    { run: runId, workflow: 'harness-task', deliveryLaunch: proof }, { run: runId, workflow: 'harness-task', artifacts },
+    { run: runId, workflow: 'hornbook-task', deliveryLaunch: proof }, { run: runId, workflow: 'hornbook-task', artifacts },
   ].map((row) => JSON.stringify(row)).join('\n'));
   task(project, ['interpret', 'DH-1', '--run', runId, '--question', items[0], '--criterion', '1', '--answer', 'Keep the approved behavior.', '--widen-scope', 'no'], { as: 'human:robert' });
   const unanswered = run(project, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout;
   assert.match(unanswered, /unanswered coordinator items/);
-  assert.doesNotMatch(unanswered, /hb run harness-task|hb run --resume/);
+  assert.doesNotMatch(unanswered, /hb run hornbook-task|hb run --resume/);
   task(project, ['interpret', 'DH-1', '--run', runId, '--question', items[1], '--done', 'Completed in the named checkout.'], { as: 'human:robert' });
   const answered = run(project, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout;
   assert.ok(answered.includes(`hb run --resume ${runId} --as codex:w1`), answered);
-  assert.doesNotMatch(answered, /hb run harness-task|hb deliver/);
+  assert.doesNotMatch(answered, /hb run hornbook-task|hb deliver/);
   fs.unlinkSync(path.join(project, '.harness/runs.jsonl'));
   const missingJournal = run(project, ['next-step', 'DH-1'], { as: 'codex:w1' });
   assert.equal(missingJournal.status, 0, missingJournal.stderr);
   assert.match(missingJournal.stdout, /run journal.*unavailable/i);
   assert.ok(missingJournal.stdout.includes(runId), missingJournal.stdout);
-  assert.doesNotMatch(missingJournal.stdout, /hb run harness-task|hb deliver|hb run --resume/);
+  assert.doesNotMatch(missingJournal.stdout, /hb run hornbook-task|hb deliver|hb run --resume/);
   assert.match(missingJournal.stdout, /restore.*runs\.jsonl|inspect.*host/i);
 });
 const HB = path.join(REPO, 'bin/hb.mjs');
@@ -63,7 +63,7 @@ const view = (o) => ({
   integration: 'main', version: V, verify: R, integrated: I, peers: [], nextReady: null, canResume: false,
   lead: (o.roles ?? []).some((r) => r === 'coordinator' || r === 'po'), ...o, roles: new Set(o.roles ?? []),
 });
-const ADJUDICATE = (subject) => [`hb run harness-adjudicate --task APP-1 --subject ${subject} --as claude:coord`, 'hb run --check <the run id it printed> --as claude:coord',
+const ADJUDICATE = (subject) => [`hb run hornbook-adjudicate --task APP-1 --subject ${subject} --as claude:coord`, 'hb run --check <the run id it printed> --as claude:coord',
   'to confirm the proposal it prints, run that check again with --digest <the sha256 it prints>'];
 const DELEGATE = (what) => `as a delegate you may not ${what}: it needs APP-1's own coordinator (claude:coord) or PO (human:pat)`;
 // The product owner's second answer before implementation: close what the project will not do.
@@ -77,7 +77,7 @@ const TABLE = [
   ['unanswered stop, claimant', { stage: 'IMPLEMENTING', actor: 'codex:w1', claimant: 'codex:w1', roles: ['claimant'], continuation: { action: 'blocked', run: 'stopped-run', reason: 'coordinator: decide', nextAction: 'hb task show APP-1' } }, false,
     ['run stopped-run: coordinator: decide', 'hb task show APP-1']],
   ['REFINING, coordinator, no goal-fit line', { stage: 'REFINING', roles: ['coordinator'], goalFit: false }, true,
-    ['hb task goal-fit APP-1 yes|partly|no "<the goals it serves and why>" --as claude:coord', 'hb run harness-groom --task APP-1 --as claude:coord', 'hb run --wait <the run id it printed> --as claude:coord', 'hb task status APP-1']],
+    ['hb task goal-fit APP-1 yes|partly|no "<the goals it serves and why>" --as claude:coord', 'hb run hornbook-groom --task APP-1 --as claude:coord', 'hb run --wait <the run id it printed> --as claude:coord', 'hb task status APP-1']],
   ['REFINING with open grill findings, coordinator', { stage: 'REFINING', openTask: true, roles: ['coordinator'] }, true, ADJUDICATE('task')],
   ['REFINING with open grill findings, PO', { stage: 'REFINING', openTask: true, actor: 'human:pat', roles: ['po', 'owner'] }, false,
     ['APP-1 has open grill findings; its coordinator (claude:coord) weighs them', ...CLOSE('human:pat')]],
@@ -101,19 +101,19 @@ const TABLE = [
   ['READY, coordinator who may build', { roles: ['coordinator', 'implementer'] }, true,
     ['hb task claim APP-1 --as claude:coord', `hb deliver APP-1 --as claude:coord ${ADMISSION}`]],
   ['READY, PO by delegation who may build', { actor: 'claude:po-delegate', roles: ['po', 'implementer'], lead: false }, true,
-    ['hb task claim APP-1 --as claude:po-delegate', 'hb run harness-task --task APP-1 --as claude:po-delegate', 'hb run --wait <the run id it printed> --as claude:po-delegate', DELEGATE('drive it with hb deliver'), ...CLOSE('claude:po-delegate')]],
+    ['hb task claim APP-1 --as claude:po-delegate', 'hb run hornbook-task --task APP-1 --as claude:po-delegate', 'hb run --wait <the run id it printed> --as claude:po-delegate', DELEGATE('drive it with hb deliver'), ...CLOSE('claude:po-delegate')]],
   ['READY, builder', { actor: 'codex:w1', roles: ['implementer'] }, true,
-    ['hb task claim APP-1 --as codex:w1', 'hb run harness-task --task APP-1 --as codex:w1', 'hb run --wait <the run id it printed> --as codex:w1']],
+    ['hb task claim APP-1 --as codex:w1', 'hb run hornbook-task --task APP-1 --as codex:w1', 'hb run --wait <the run id it printed> --as codex:w1']],
   ['READY, PO who may not build', { actor: 'human:pat', roles: ['po', 'owner'] }, false,
     ['APP-1 is READY for its implementer (pool:agents): hb task claim APP-1 --as <an implementer>', ...CLOSE('human:pat')]],
   ['READY, waiting on a dependency', { roles: ['coordinator', 'implementer'], waits: 'dependency APP-0 is REVIEW' }, false, ['APP-1 waits: dependency APP-0 is REVIEW']],
   ['IMPLEMENTING, coordinator holding the claim', { stage: 'IMPLEMENTING', claimant: 'claude:coord', roles: ['coordinator', 'claimant', 'implementer'] }, true,
     [`hb deliver APP-1 --as claude:coord ${ADMISSION}`]],
   ['IMPLEMENTING, builder holding the claim', { stage: 'IMPLEMENTING', actor: 'codex:w1', claimant: 'codex:w1', roles: ['claimant', 'implementer'] }, true,
-    ['hb run harness-task --task APP-1 --as codex:w1', 'hb run --wait <the run id it printed> --as codex:w1']],
+    ['hb run hornbook-task --task APP-1 --as codex:w1', 'hb run --wait <the run id it printed> --as codex:w1']],
   ['IMPLEMENTING, another builder', { stage: 'IMPLEMENTING', actor: 'codex:w2', claimant: 'codex:w1', roles: ['implementer'] }, false, ['APP-1 is being built by codex:w1']],
   ['IMPLEMENTING after a release, builder', { stage: 'IMPLEMENTING', actor: 'codex:w2', roles: ['implementer'] }, true,
-    ['APP-1 has no claim; claim it again, and its finished work is kept:', 'hb task claim APP-1 --as codex:w2', 'hb run harness-task --task APP-1 --as codex:w2', 'hb run --wait <the run id it printed> --as codex:w2']],
+    ['APP-1 has no claim; claim it again, and its finished work is kept:', 'hb task claim APP-1 --as codex:w2', 'hb run hornbook-task --task APP-1 --as codex:w2', 'hb run --wait <the run id it printed> --as codex:w2']],
   ['REVIEW with open findings, coordinator', { stage: 'REVIEW', openCode: true, roles: ['coordinator'] }, true, ADJUDICATE('code')],
   ['REVIEW, the builder', { stage: 'REVIEW', actor: 'codex:w1', claimant: 'codex:w1', roles: ['claimant', 'implementer'] }, false,
     ['APP-1 needs an independent review (no review of the current head); a reviewer who did not build it records it, not you']],
@@ -188,7 +188,7 @@ const SOLO_TABLE = [
   ['READY without the implementer role', { ...SOLO, roles: ['po', 'owner', 'coordinator'] }, false,
     ['APP-1 is READY for its implementer (pool:agents): hb task claim APP-1 --as <an implementer>', ...CLOSE('human:pat')]],
   ['REFINING without the owner role', { ...SOLO, stage: 'REFINING', roles: ['po', 'coordinator', 'implementer'] }, true, [
-    'hb run harness-groom --task APP-1 --as human:pat', 'hb run --wait <the run id it printed> --as human:pat', 'hb task status APP-1', ...CLOSE('human:pat')]],
+    'hb run hornbook-groom --task APP-1 --as human:pat', 'hb run --wait <the run id it printed> --as human:pat', 'hb task status APP-1', ...CLOSE('human:pat')]],
   ['REVIEW with open code findings without the owner role, holding the claim', { ...SOLO, stage: 'REVIEW', openCode: true, claimant: 'human:pat', roles: ['po', 'coordinator', 'implementer', 'claimant'] }, true,
     ADJUDICATE('code').map((l) => l.replaceAll('claude:coord', 'human:pat'))],
 ];
@@ -226,7 +226,7 @@ test('the start screen gives a builder the claim and the build, in at most forty
   assert.match(lines[0], /^hb start: /);
   assert.ok(lines.includes('you: codex:w1: may claim 1 READY task(s)'), res.stdout);
   const at = lines.indexOf('next, for DH-1 at READY:');
-  assert.deepEqual(lines.slice(at + 1, at + 4), ['  hb task claim DH-1 --as codex:w1', '  hb run harness-task --task DH-1 --as codex:w1', '  hb run --wait <the run id it printed> --as codex:w1']);
+  assert.deepEqual(lines.slice(at + 1, at + 4), ['  hb task claim DH-1 --as codex:w1', '  hb run hornbook-task --task DH-1 --as codex:w1', '  hb run --wait <the run id it printed> --as codex:w1']);
   assert.ok(lines.includes('never:') && lines.some((l) => l.startsWith('load (required for your role): hb-guide, hb-implementer;')), res.stdout);
 });
 
@@ -255,11 +255,11 @@ test('a write ends with its next step in text, and its --json output is as it wa
   const { project } = fixtures.ready();
   const res = run(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(res.stdout, 'codex:w1 claimed DH-1 on hb/task/DH-1\nnext: hb run harness-task --task DH-1 --as codex:w1\nnext: hb run --wait <the run id it printed> --as codex:w1\n');
+  assert.equal(res.stdout, 'codex:w1 claimed DH-1 on hb/task/DH-1\nnext: hb run hornbook-task --task DH-1 --as codex:w1\nnext: hb run --wait <the run id it printed> --as codex:w1\n');
   const other = fixtures.ready().project;
   const json = JSON.parse(run(other, ['claim', 'DH-1', '--json'], { as: 'codex:w1' }).stdout);
   assert.deepEqual(Object.keys(json), ['id', 'ledger', 'branch']);
-  assert.equal(run(other, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout, 'next: hb run harness-task --task DH-1 --as codex:w1\nnext: hb run --wait <the run id it printed> --as codex:w1\n');
+  assert.equal(run(other, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout, 'next: hb run hornbook-task --task DH-1 --as codex:w1\nnext: hb run --wait <the run id it printed> --as codex:w1\n');
 });
 
 test('a person made every role by hb task role-default gets the one hb deliver line from hb task new, hb task next-step and hb start', () => {
@@ -275,7 +275,7 @@ test('a person made every role by hb task role-default gets the one hb deliver l
   // The one line first, then the PO's two close lines; none of the separate steps.
   for (const l of [created, next]) assert.deepEqual([l[0], l.length], [single(true), 3]);
   assert.equal(screen[screen.indexOf('next, for DH-1 at IDEA:') + 1], `  ${single(true)}`);
-  assert.ok(!screen.some((l) => /hb run harness-groom|hb task goal-fit|hb run --wait/.test(l)), screen.join('\n'));
+  assert.ok(!screen.some((l) => /hb run hornbook-groom|hb task goal-fit|hb run --wait/.test(l)), screen.join('\n'));
   // The explicit opt-out restores the typed declaration.
   task(project, ['set', 'admission', 'declared', '--channel', 'chat: "require a declaration"'], { as: me });
   assert.equal(lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout)[0], single(false));
@@ -284,7 +284,7 @@ test('a person made every role by hb task role-default gets the one hb deliver l
   task(unowned, roles(false), { as: me });
   const roleless = lines(run(unowned, ['new', 'Solo'], { as: me }).stdout);
   assert.equal(roleless[0], `hb task goal-fit DH-1 yes|partly|no "<the goals it serves and why>" --as ${me}`);
-  assert.equal(roleless[1], `hb run harness-groom --task DH-1 --as ${me}`);
+  assert.equal(roleless[1], `hb run hornbook-groom --task DH-1 --as ${me}`);
 });
 
 test('the start screen names hb-guide and the required skill of every role the actor holds', () => {
@@ -353,12 +353,12 @@ test('the coordinator of an agent set-up is told the one owner question and how 
   for (const s of [`the owner is still to be named: ask the person "${OWNER_QUESTION}" and record the answer, with their words, under your own name:`,
     'hb task role-default owner=human:<name> --channel "<their words and where>" --as claude:coord',
     'no task yet; the first one:', "write the project's goal at the head of docs/goals.md", 'hb task new "<title>" --as claude:coord',
-    'hb task goal-fit <id> yes "<the goals it serves>" --as claude:coord', 'hb run harness-groom --task <id> --as claude:coord']) assert.ok(out.includes(s), `${s}\n${out}`);
+    'hb task goal-fit <id> yes "<the goals it serves>" --as claude:coord', 'hb run hornbook-groom --task <id> --as claude:coord']) assert.ok(out.includes(s), `${s}\n${out}`);
   // Anyone else is told who asks.
   assert.match(start(project, 'codex:w1').stdout, /\nthe owner is still to be named: the coordinator \(claude:coord\) asks the person/);
   // hb task new ends with the coordinator's own next commands: the goal fit, then the groom.
   const created = run(project, ['new', 'The first'], { as: 'claude:coord' }).stdout;
-  assert.match(created, /\nnext: hb task goal-fit DH-1 yes\|partly\|no "<the goals it serves and why>" --as claude:coord\nnext: hb run harness-groom --task DH-1 --as claude:coord\n/);
+  assert.match(created, /\nnext: hb task goal-fit DH-1 yes\|partly\|no "<the goals it serves and why>" --as claude:coord\nnext: hb run hornbook-groom --task DH-1 --as claude:coord\n/);
 });
 
 test('role defaults: an agent records the first setup and, as coordinator, the owner once; a person changes any role in one command', () => {
@@ -636,7 +636,7 @@ test('hb help <command> prints the usage and one example of every command, and h
   }
   // What only the usage text held: the integration, adjudication and recheck forms of run, and who may run them.
   const runHelp = hb('help', 'run').stdout;
-  for (const s of ['harness-integrate --task ID', 'harness-adjudicate|harness-recheck', '--recover-launch', '--reconcile | --close', "Only the\n    task's coordinator or PO may launch and finish it"]) assert.ok(runHelp.includes(s), s);
+  for (const s of ['hornbook-integrate --task ID', 'hornbook-adjudicate|hornbook-recheck', '--recover-launch', '--reconcile | --close', "Only the\n    task's coordinator or PO may launch and finish it"]) assert.ok(runHelp.includes(s), s);
   assert.match(hb('help', 'lane').stdout, /Only the coordinator or PO of every task may land/);
   const { project } = fixtures.ready();
   const claim = spawnSync(process.execPath, [HB, 'help', 'task', 'claim', '--project', project], { encoding: 'utf8', windowsHide: true });

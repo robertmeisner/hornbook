@@ -7,9 +7,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
-import { assertStoreSeparate, DIGEST_STATE, manifestName, stateName, statePath, stateRel } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, manifestName, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
-const SHARED = '.archon/workflows/harness/.shared';
+const SHARED = '.archon/workflows/hornbook/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
 const spawnHidden = (command, args, options) => spawnSync(command, args, { ...options, windowsHide: true });
 const sha256 = (d) => createHash('sha256').update(d).digest('hex');
@@ -92,7 +92,7 @@ function verify(release, digest) {
   if (ledger.release !== release) die(`worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`);
   const drift = Object.entries({ ...ledger.files, ...ledger.preexisting }).filter(([f, h]) => !fs.existsSync(f) || hashFile(f) !== h).map(([f]) => f);
   const rulesDir = stateRel('.', 'rules');
-  const roots = ['.archon/workflows/harness', stateRel('.', 'bin'), ...(fs.existsSync(rulesDir) ? fs.readdirSync(rulesDir).map((d) => `${rulesDir}/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
+  const roots = ['.archon/workflows/hornbook', stateRel('.', 'bin'), ...(fs.existsSync(rulesDir) ? fs.readdirSync(rulesDir).map((d) => `${rulesDir}/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
   roots.push(...new Set(Object.keys({ ...ledger.files, ...ledger.preexisting }).map((f) => f.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)?.[1]).filter(Boolean)));
   for (const root of roots) for (const f of walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
   if (drift.length) die(`harness surfaces drifted: ${drift.join(', ')}`);
@@ -730,7 +730,7 @@ async function groomBaseline(outDir) {
       const record = readJson(path.join(runDir, 'run-record.json'));
       const file = path.join(runDir, 'groom-baseline/results.json');
       const result = readJson(file);
-      if (record.run !== candidate || record.workflow !== 'harness-groom' || record.artifacts !== runDir || record.nodes?.['baseline-check'] !== 'completed' || record.baselineEvidence !== hash(file) || record.outputs?.['baseline-check']?.split(/\r?\n/)[0] !== `baseline evidence ${hash(file)}` || JSON.stringify(result.contract) !== JSON.stringify(contract)) return null;
+      if (record.run !== candidate || currentWorkflow(record.workflow) !== 'hornbook-groom' || record.artifacts !== runDir || record.nodes?.['baseline-check'] !== 'completed' || record.baselineEvidence !== hash(file) || record.outputs?.['baseline-check']?.split(/\r?\n/)[0] !== `baseline evidence ${hash(file)}` || JSON.stringify(result.contract) !== JSON.stringify(contract)) return null;
       return validChecks(result, path.join(runDir, 'groom-baseline')) ? { result, runDir } : null;
     } catch { return null; }
   };
@@ -839,7 +839,7 @@ async function groomBaseline(outDir) {
       const previous = path.join(runs, r.run, 'groom-baseline/results.json');
       const old = readJson(previous);
       const previousRecord = readJson(path.join(runs, r.run, 'run-record.json'));
-      if (previousRecord.run === r.run && previousRecord.workflow === 'harness-groom' && previousRecord.artifacts === path.join(runs, r.run) && previousRecord.nodes?.['baseline-check'] === 'failed' && previousRecord.outputs?.['baseline-check']?.includes(`baseline evidence ${r.sha256}`) && path.basename(r.run) === r.run && r.task === task.id && r.sha256 === hash(previous) && JSON.stringify(old.contract) === JSON.stringify(contract) && old.checks?.some((x) => /^[a-f0-9]{16}\.log$/.test(x.log) && x.name === r.check && x.exitCode !== 0 && x.exitCode !== null && !x.timedOut && hash(path.join(runs, r.run, 'groom-baseline', x.log)) === x.sha256)) repair = r.check;
+      if (previousRecord.run === r.run && currentWorkflow(previousRecord.workflow) === 'hornbook-groom' && previousRecord.artifacts === path.join(runs, r.run) && previousRecord.nodes?.['baseline-check'] === 'failed' && previousRecord.outputs?.['baseline-check']?.includes(`baseline evidence ${r.sha256}`) && path.basename(r.run) === r.run && r.task === task.id && r.sha256 === hash(previous) && JSON.stringify(old.contract) === JSON.stringify(contract) && old.checks?.some((x) => /^[a-f0-9]{16}\.log$/.test(x.log) && x.name === r.check && x.exitCode !== 0 && x.exitCode !== null && !x.timedOut && hash(path.join(runs, r.run, 'groom-baseline', x.log)) === x.sha256)) repair = r.check;
     } catch { /* invalid repair is not authority */ }
   }
   result.repair = repair;
@@ -1035,7 +1035,7 @@ function claimBase(root) {
     if (!run || !project || provenance.run !== run || !/^[0-9a-f]{40}$/.test(base ?? '')) return null;
     let pinned = null;
     for (const line of fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n')) {
-      try { const row = JSON.parse(line); if (row.run === run && row.workflow === 'harness-task' && row.deliveryLaunch) pinned = row.deliveryLaunch.claimBaseline; } catch { /* a partial journal line */ }
+      try { const row = JSON.parse(line); if (row.run === run && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch) pinned = row.deliveryLaunch.claimBaseline; } catch { /* a partial journal line */ }
     }
     return pinned === base && git('cat-file', '-t', base).stdout.trim() === 'commit' && git('merge-base', '--is-ancestor', base, 'HEAD').status === 0 ? base : null;
   } catch { return null; }
@@ -1050,7 +1050,7 @@ function declaredNone() {
     if (!project) return null;
     const dir = statePath(project, 'releases', release);
     if (readJson(path.join(dir, 'release.json')).checks !== 'none') return null;
-    const declaration = readJson(path.join(dir, 'archon/harness/.shared/checks-declaration.json'));
+    const declaration = readJson(path.join(dir, 'archon/hornbook/.shared/checks-declaration.json'));
     return declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string'
       ? { file: declaration.file, line: declaration.line } : null;
   } catch { return null; }
@@ -1264,10 +1264,10 @@ function commits(outDir) {
   const batch = Number(count) === 0 && batchBaseline(outDir);
   if (Number(count) === 0 && !batch) die(`no commits on this branch since the run started at ${short}`);
   const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
-  if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run harness-task --task <ID> --as <actor>, or set it to the task's integration branch");
+  if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run hornbook-task --task <ID> --as <actor>, or set it to the task's integration branch");
   const ref = `origin/${integration}`;
   if (spawnHidden('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' }).status !== 0) {
-    die(`cannot resolve ${ref}: this local ref is unavailable. Branch (literal JSON data): ${JSON.stringify(integration)}. Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${integration}:refs/remotes/origin/${integration}`)}. If the branch exists remotely, fetch that exact refspec from origin to populate the missing tracking ref, including in single-branch clones. If it exists only locally, push that exact branch under existing authority. If the task's target is wrong, its PO or recorded delegate runs hb task scope-change <ID> --reason <reason> --regrill --as <po-or-delegate>, then edit the integration field in the task file and save: hb task save <ID> --as <po-or-delegate>. Re-groom: hb run harness-groom --task <ID> --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then approve that exact new version: hb task ready <ID> --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim <ID> --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily. Then retry the task run as its claimant.`);
+    die(`cannot resolve ${ref}: this local ref is unavailable. Branch (literal JSON data): ${JSON.stringify(integration)}. Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${integration}:refs/remotes/origin/${integration}`)}. If the branch exists remotely, fetch that exact refspec from origin to populate the missing tracking ref, including in single-branch clones. If it exists only locally, push that exact branch under existing authority. If the task's target is wrong, its PO or recorded delegate runs hb task scope-change <ID> --reason <reason> --regrill --as <po-or-delegate>, then edit the integration field in the task file and save: hb task save <ID> --as <po-or-delegate>. Re-groom: hb run hornbook-groom --task <ID> --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then approve that exact new version: hb task ready <ID> --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim <ID> --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily. Then retry the task run as its claimant.`);
   }
   const list = (...a) => {
     const r = git(...a);
@@ -1332,7 +1332,7 @@ function provenance(outDir, runId, workflow, task) {
   // The line says in words what it carries ("none", or the number of notes before the encoded list); a run started by
   // an older hb carries the encoded list alone.
   const input = task.match(/\nRun input: (?:none|(?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+))(?=\n\nClaim baseline: [^\n]+$|$)/);
-  if (input && (workflow === 'harness-task' || workflow === 'harness-groom')) {
+  if (input && (workflow === 'hornbook-task' || workflow === 'hornbook-groom')) {
     try {
       const notes = input[1] === undefined ? [] : JSON.parse(Buffer.from(input[1], 'base64').toString('utf8'));
       if (!Array.isArray(notes) || notes.some((note) => typeof note !== 'string')) throw new Error('invalid run input');
@@ -1340,8 +1340,8 @@ function provenance(outDir, runId, workflow, task) {
       task = task.slice(0, input.index) + task.slice(input.index + input[0].length);
     } catch (e) { die(`cannot read run input: ${e.message}`); }
   }
-  if (!input && (workflow === 'harness-task' || workflow === 'harness-groom')) fs.writeFileSync(path.join(outDir, 'run-input.json'), '[]');
-  if (workflow === 'harness-task') {
+  if (!input && (workflow === 'hornbook-task' || workflow === 'hornbook-groom')) fs.writeFileSync(path.join(outDir, 'run-input.json'), '[]');
+  if (workflow === 'hornbook-task') {
     try { snapshot = taskCriteria(task); } catch (e) { die(e.message); }
     const lines = task.split('\n').filter((line) => line.startsWith('Task context:'));
     if (lines.length) {
@@ -1361,9 +1361,9 @@ function provenance(outDir, runId, workflow, task) {
   }
   const record = {
     ...(snapshot && { criteriaSnapshot: snapshot }),
-    run: runId, workflow, task: originalTask, claimBaseline: workflow === 'harness-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
+    run: runId, workflow, task: originalTask, claimBaseline: workflow === 'hornbook-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
-    workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),
+    workflowDigest: hashFile(path.join('.archon/workflows/hornbook', workflow, `${workflow}.yaml`)),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
     node: process.version, startedAt: new Date().toISOString(),
   };
@@ -2061,7 +2061,7 @@ function splitStateCommand(outDir) {
 // `-fresh` twin merge into one step name. shortcut: a line scan, not a YAML parse; upgrade when a built workflow
 // nests a node's provider deeper than four spaces.
 function stepPicks() {
-  const root = '.archon/workflows/harness';
+  const root = '.archon/workflows/hornbook';
   const picks = {};
   for (const e of fs.readdirSync(root, { withFileTypes: true })) {
     const file = path.join(root, e.name, `${e.name}.yaml`);
@@ -2455,8 +2455,8 @@ async function saveAdjudication(outDir) {
 // it proposed (DH-129). Confirmation rechecks the ledger again and stays the authority for changes after this gate.
 function checkFreshness(loaded, current) {
   const { id, subject } = loaded;
-  if (current.condition === 'PAUSED') die(`${id} is paused; nothing was recorded. Resume the task and run harness-adjudicate again`);
-  if (current.taskVersion !== loaded.taskVersion) die(`${id} changed since the run loaded it: task version ${loaded.taskVersion.slice(0, 12)} is now ${current.taskVersion.slice(0, 12)}; run harness-adjudicate again and confirm the new proposal`);
+  if (current.condition === 'PAUSED') die(`${id} is paused; nothing was recorded. Resume the task and run hornbook-adjudicate again`);
+  if (current.taskVersion !== loaded.taskVersion) die(`${id} changed since the run loaded it: task version ${loaded.taskVersion.slice(0, 12)} is now ${current.taskVersion.slice(0, 12)}; run hornbook-adjudicate again and confirm the new proposal`);
   const by = (s) => new Map(s.findings.map((f) => [`${f.receipt}#${f.finding}`, f]));
   const [had, has] = [by(loaded), by(current)];
   const added = [...has.keys()].filter((k) => !had.has(k));
@@ -2464,7 +2464,7 @@ function checkFreshness(loaded, current) {
   const changed = [...has.keys()].filter((k) => had.has(k) && had.get(k).hash !== has.get(k).hash);
   if (!added.length && !removed.length && !changed.length) return;
   const parts = [added.length && `added ${added.join(', ')}`, removed.length && `removed ${removed.join(', ')}`, changed.length && `changed source hash ${changed.join(', ')}`].filter(Boolean);
-  die(`${id} ${subject} findings changed since the run loaded them: ${parts.join('; ')}; run harness-adjudicate again and confirm the new proposal`);
+  die(`${id} ${subject} findings changed since the run loaded them: ${parts.join('; ')}; run hornbook-adjudicate again and confirm the new proposal`);
 }
 
 async function finalAdjudication(outDir) {
@@ -2560,15 +2560,15 @@ async function finalRecheck(outDir) {
   } catch (e) { die(`cannot read selection.json: ${e.message}`); }
   const digest = await checkRecheck(outDir, fs.readFileSync(file));
   const current = await currentRecheck(loaded.id, loaded.subject, loaded.subject === 'task' ? loaded.taskVersion : loaded.head, loaded.covered?.receipt);
-  if (current.condition === 'PAUSED') die(`${loaded.id} is paused; nothing was recorded. Resume the task and run harness-recheck again`);
+  if (current.condition === 'PAUSED') die(`${loaded.id} is paused; nothing was recorded. Resume the task and run hornbook-recheck again`);
   const stale = freshnessProblems(loaded, current);
-  if (stale.length) die(`${stale.join('; ')}; run harness-recheck again and confirm the new proposal`);
+  if (stale.length) die(`${stale.join('; ')}; run hornbook-recheck again and confirm the new proposal`);
   console.log(`proposal sha256 ${digest}`);
 }
 
 const jev = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/jev.mjs'))).href);
 
-// The optional Jev path of harness-adjudicate. It answers `jev` only with a converted proposal that the
+// The optional Jev path of hornbook-adjudicate. It answers `jev` only with a converted proposal that the
 // same save-adjudication checks accept; every other outcome answers `agent`, records its cause and never
 // fails the run. Gates and receipts never read jev/; only this node and the run's route line do.
 async function jevStep(outDir) {
@@ -2640,7 +2640,7 @@ async function jevStep(outDir) {
   }
 }
 
-// harness-integrate: the run message hb builds, "<task> target=<sha> reviewed=<sha> launch=<id> [suffix=<encoded>]
+// hornbook-integrate: the run message hb builds, "<task> target=<sha> reviewed=<sha> launch=<id> [suffix=<encoded>]
 // actor=<host>:<name>". The actor is part of Archon's record of the run, so a finish can check the launch actor without
 // trusting the journal; the optional suffix is the pinned decoded value, empty when the launch pinned none.
 function integrateArgs(message) {
@@ -2868,7 +2868,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   let evaluation;
   let provenance;
   try { provenance = readJson(path.join(outDir, 'provenance.json')); } catch { /* no run identity */ }
-  if (run && provenance?.run === run && provenance.workflow === 'harness-task') {
+  if (run && provenance?.run === run && currentWorkflow(provenance.workflow) === 'hornbook-task') {
     const sequence = path.join(outDir, 'implement-attempts.jsonl');
     let n = null;
     try {

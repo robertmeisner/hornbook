@@ -16,7 +16,7 @@ const FLAKY = 'test/flaky.test.mjs';
 // entry FAKE_ALONE names for the id it is given (passed by default, none with status null) and exits with its code.
 // Both log where they ran and which results file they were given.
 function release(p, { tiers = true } = {}) {
-  const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/harness/.shared');
+  const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/hornbook/.shared');
   fs.writeFileSync(path.join(rel, 'suite.cjs'), `const fs = require('fs');
 fs.appendFileSync(process.env.LANE_CHECK_COUNTER, 'x');
 fs.appendFileSync(process.env.FAKE_SUITE_LOG, JSON.stringify({ cwd: process.cwd(), results: process.env.HB_TEST_RESULTS }) + '\\n');

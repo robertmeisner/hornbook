@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { archonBin, archonEnv, gone } from './archon.mjs';
 import { exists, git, run, storeDir } from './util.mjs';
-import { statePath, stateRel } from './names.mjs';
+import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
@@ -17,7 +17,7 @@ const KINDS = ['worktree', 'baseline-checkout', 'branch', 'origin-branch'];
 // A baseline check works in a detached checkout at <temporary folder>/hb-groom-baseline-<run id>-<random>/checkout (a
 // groom) or hb-baseline-<run id>-<random>/checkout (a task run) and removes it when it ends; a run that was cancelled
 // or killed leaves it behind, still registered as a worktree. The value is the workflow that makes each.
-const BASELINES = { 'hb-groom-baseline-': 'harness-groom', 'hb-baseline-': 'harness-task' };
+const BASELINES = { 'hb-groom-baseline-': 'hornbook-groom', 'hb-baseline-': 'hornbook-task' };
 const baselineOf = (dir) => Object.entries(BASELINES).find(([prefix]) => path.basename(path.dirname(dir)).startsWith(prefix))?.[1] ?? null;
 // Only a checkout under the system temporary folder counts, by its own name or the one its links resolve to.
 const underTemp = (dir) => [os.tmpdir(), (() => { try { return fs.realpathSync(os.tmpdir()); } catch { return os.tmpdir(); } })()].some((tmp) => inside(dir, tmp));
@@ -120,7 +120,7 @@ function baselineInUse(dir, runs) {
     if (!made) return `run ${id} made it, and Archon does not list that run for this project`;
     return going(made) ? `run ${id} is ${made.status}` : null;
   }
-  const other = runs.find((r) => r.workflow_name === baselineOf(dir) && going(r));
+  const other = runs.find((r) => currentWorkflow(r.workflow_name) === baselineOf(dir) && going(r));
   return other ? `it records no run, and ${baselineOf(dir)} run ${other.id} is ${other.status}` : null;
 }
 
@@ -150,7 +150,7 @@ function journal(project, id) {
   try { j = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return bad(`cannot be read: ${e.message}`); }
   if (typeof j !== 'object' || j === null || Array.isArray(j)) return bad('is not a JSON object');
   if (j.v !== 1) return bad('is not version 1');
-  if (j.workflow !== 'harness-integrate') return bad('is not a harness-integrate journal');
+  if (currentWorkflow(j.workflow) !== 'hornbook-integrate') return bad('is not a hornbook-integrate journal');
   if (typeof j.launch !== 'string' || !j.launch) return bad('has no launch');
   if (j.run !== id) return bad(`names run ${String(j.run)}, not ${id}`);
   if (typeof j.integration !== 'string' || !j.integration) return bad('has no target branch');

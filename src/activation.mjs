@@ -8,7 +8,7 @@ import path from 'node:path';
 import { ACTIVE, RUN_ID, archonBin, archonTry, gone } from './archon.mjs';
 import { INTEGRATE } from './integrate.mjs';
 import { git } from './util.mjs';
-import { statePath, stateRel } from './names.mjs';
+import { currentWorkflow, statePath, stateRel } from './names.mjs';
 
 const real = (p) => {
   let out;
@@ -107,7 +107,7 @@ function scanRuns(project, { list } = {}) {
     if (ours(r)) { count++; ids.push(r.id); }
     const state = r.status === 'paused' ? 'paused' : 'in progress';
     if (typeof r.working_path === 'string' && r.working_path && real(r.working_path) === here) held.push(`run ${r.id} (${r.workflow_name}) is ${state} and works in this checkout, not in a worktree of its own, so it is checked against the files an activation replaces`);
-    else if (r.workflow_name === INTEGRATE && ours(r)) held.push(`integration run ${r.id} is ${state}, and an integration is finished against the active release`);
+    else if (currentWorkflow(r.workflow_name) === INTEGRATE && ours(r)) held.push(`integration run ${r.id} is ${state}, and an integration is finished against the active release`);
   }
   // The listed runs are judged first, so a run that is seen holds even when the list is short.
   if (listing.runs.length < listing.total) return { held, unreadable: `Archon listed ${listing.runs.length} of ${listing.total} runs`, count, ids };

@@ -1,4 +1,4 @@
-// The run invocation of harness-integrate against the real Archon binary, in a throwaway repository with a local bare
+// The run invocation of hornbook-integrate against the real Archon binary, in a throwaway repository with a local bare
 // origin. Uses the pinned cached Archon, or HB_TEST_REAL_ARCHON when set. It shows only how
 // Archon 0.13.2 cuts a worktree for the flags hb passes, not provider execution or authority over a real target.
 import assert from 'node:assert/strict';

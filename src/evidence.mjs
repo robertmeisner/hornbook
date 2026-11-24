@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { currentWorkflow } from './names.mjs';
 import { exists, readJson } from './util.mjs';
 
 // Claude Code names a working path's transcript folder with every character that is not a letter or digit as a hyphen.
@@ -206,9 +207,10 @@ export function currentVerdicts(lines) {
 
 // The latest passed run of a workflow on a release: the greatest `at` among runs whose current verdict is passed; a tie goes to the later line.
 export function latestPassed(lines, releaseId, workflow) {
+  const name = currentWorkflow(workflow);
   let best = null;
   for (const { line, index } of currentVerdicts(lines).values()) {
-    if (line.verdict !== 'passed' || line.workflow !== workflow || line.release !== releaseId) continue;
+    if (line.verdict !== 'passed' || currentWorkflow(line.workflow) !== name || line.release !== releaseId) continue;
     const at = Date.parse(line.at) || -Infinity;
     if (!best || at > best.at || (at === best.at && index > best.index)) best = { line, index, at };
   }

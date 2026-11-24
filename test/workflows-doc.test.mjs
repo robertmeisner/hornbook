@@ -89,7 +89,7 @@ const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 // The "## Jev mode" inventory: one row per model node of the shipped workflows and per coordinator check,
 // with what it outputs, whether Jev or an agent answers, and why.
 const TABLE = (l) => l.trim().startsWith('|') && l.trim().replace(/^\||\|$/g, '').split('|')[0].trim() === 'Model step or check';
-const JEV_STEPS = new Set(['harness-adjudicate.propose', 'coordinator.adjudication', 'coordinator.acceptance']);
+const JEV_STEPS = new Set(['hornbook-adjudicate.propose', 'coordinator.adjudication', 'coordinator.acceptance']);
 export function jevInventoryProblems(pageText, yamlByName) {
   const problems = [];
   const lines = pageText.split(/\r?\n/);
@@ -108,7 +108,7 @@ export function jevInventoryProblems(pageText, yamlByName) {
   }
   for (const [name, row] of rows) {
     if (!['Jev', 'agent'].includes(row.who)) problems.push(`${name}: expected Jev or agent in the Jev or agent column, got ${row.who || 'nothing'}`);
-    else if (JEV_STEPS.has(name) !== (row.who === 'Jev')) problems.push(`${name} says ${row.who}, but only harness-adjudicate.propose, coordinator.adjudication and coordinator.acceptance run on Jev`);
+    else if (JEV_STEPS.has(name) !== (row.who === 'Jev')) problems.push(`${name} says ${row.who}, but only hornbook-adjudicate.propose, coordinator.adjudication and coordinator.acceptance run on Jev`);
   }
   for (const [workflow, yaml] of Object.entries(yamlByName)) {
     for (const [id, kind] of yamlNodes(yaml)) {
@@ -135,19 +135,19 @@ test('docs/workflows.md has a section, a diagram and a matching node table for e
 test('the Jev mode inventory covers every model node and names only the Jev steps', () => {
   const { page, yamls } = real();
   assert.deepEqual(jevInventoryProblems(page, yamls), []);
-  const removed = page.replace(/^\| `harness-task\.implement` \|.*$/m, '');
+  const removed = page.replace(/^\| `hornbook-task\.implement` \|.*$/m, '');
   assert.notEqual(removed, page);
-  assert.ok(jevInventoryProblems(removed, yamls).includes('harness-task.implement is a model node with no Jev mode row'));
-  const wrong = page.replace(/^(\| `harness-groom\.draft` \|[^|]*\|) agent \|/m, '$1 Jev |');
+  assert.ok(jevInventoryProblems(removed, yamls).includes('hornbook-task.implement is a model node with no Jev mode row'));
+  const wrong = page.replace(/^(\| `hornbook-groom\.draft` \|[^|]*\|) agent \|/m, '$1 Jev |');
   assert.notEqual(wrong, page);
-  assert.ok(jevInventoryProblems(wrong, yamls).some((p) => p.startsWith('harness-groom.draft says Jev')));
+  assert.ok(jevInventoryProblems(wrong, yamls).some((p) => p.startsWith('hornbook-groom.draft says Jev')));
 });
 
 test('the node kinds come from the YAML', () => {
   const { yamls } = real();
-  assert.deepEqual(Object.fromEntries(yamlNodes(yamls['harness-selftest'])),
+  assert.deepEqual(Object.fromEntries(yamlNodes(yamls['hornbook-selftest'])),
     { provenance: 'gate', 'required-check': 'gate', structured: 'script', 'verdict-gate': 'gate', 'final-gate': 'gate' });
-  const task = yamlNodes(yamls['harness-task']);
+  const task = yamlNodes(yamls['hornbook-task']);
   assert.equal(task.get('implement'), 'model', 'a loop prompt is a model step');
   assert.equal(task.get('review-cycle'), 'rounds');
   assert.equal(task.get('save-review'), 'script');
@@ -158,24 +158,24 @@ test('the check fails when the page or a YAML goes stale', () => {
   const { page, yamls, readme, guide } = real();
   const has = (problems, ...parts) => assert.ok(problems.some((p) => parts.every((x) => p.includes(x))), `expected a problem naming ${parts.join(', ')}; got ${JSON.stringify(problems)}`);
 
-  const noSelftest = page.replace(/^## `harness-selftest`[\s\S]*?(?=^## )/m, '');
+  const noSelftest = page.replace(/^## `hornbook-selftest`[\s\S]*?(?=^## )/m, '');
   assert.notEqual(noSelftest, page);
-  has(workflowDocProblems(noSelftest, yamls, readme, guide), 'harness-selftest', 'no section');
+  has(workflowDocProblems(noSelftest, yamls, readme, guide), 'hornbook-selftest', 'no section');
 
-  const renamed = { ...yamls, 'harness-task': yamls['harness-task'].replace('- id: save-review', '- id: store-review') };
+  const renamed = { ...yamls, 'hornbook-task': yamls['hornbook-task'].replace('- id: save-review', '- id: store-review') };
   const p = workflowDocProblems(page, renamed, readme, guide);
-  has(p, 'harness-task', 'save-review', 'not in harness-task.yaml');
-  has(p, 'harness-task', 'store-review', 'missing from the table');
+  has(p, 'hornbook-task', 'save-review', 'not in hornbook-task.yaml');
+  has(p, 'hornbook-task', 'store-review', 'missing from the table');
 
   const wrongKind = page.replace(/^\| `verdict-gate` \| gate \|/m, '| `verdict-gate` | script |');
   assert.notEqual(wrongKind, page);
-  has(workflowDocProblems(wrongKind, yamls, readme, guide), 'harness-selftest', 'verdict-gate', 'script in the table but gate');
+  has(workflowDocProblems(wrongKind, yamls, readme, guide), 'hornbook-selftest', 'verdict-gate', 'script in the table but gate');
 
-  const noDiagram = page.replace(/(^## `harness-groom`[\s\S]*?)```mermaid/m, '$1```text');
-  has(workflowDocProblems(noDiagram, yamls, readme, guide), 'harness-groom', 'mermaid');
+  const noDiagram = page.replace(/(^## `hornbook-groom`[\s\S]*?)```mermaid/m, '$1```text');
+  has(workflowDocProblems(noDiagram, yamls, readme, guide), 'hornbook-groom', 'mermaid');
 
-  const noTable = page.replace(/(^## `harness-adjudicate`[\s\S]*?)^\| Node \|/m, '$1| Step |');
-  has(workflowDocProblems(noTable, yamls, readme, guide), 'harness-adjudicate', 'no node table');
+  const noTable = page.replace(/(^## `hornbook-adjudicate`[\s\S]*?)^\| Node \|/m, '$1| Step |');
+  has(workflowDocProblems(noTable, yamls, readme, guide), 'hornbook-adjudicate', 'no node table');
 
   has(workflowDocProblems(page, yamls, readme.replaceAll('docs/workflows.md', 'docs/x.md'), guide), 'README.md');
   has(workflowDocProblems(page, yamls, readme, guide.replaceAll('workflows.md', 'x.md')), 'docs/guide.md');

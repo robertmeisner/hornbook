@@ -1,4 +1,4 @@
-// DH-123: hb run --resume and --adopt continue an eligible stopped harness-task run on the run and worktree it already
+// DH-123: hb run --resume and --adopt continue an eligible stopped hornbook-task run on the run and worktree it already
 // has, keep the original release, claim and provenance authoritative, and record the continuing actor under a durable
 // attempt. The stand-in Archon resumes the same run or adopts a new one on the old worktree; the tests also show every
 // refusal landing before anything is written or started, the worktree and its uncommitted files staying put, a recorded
@@ -45,7 +45,7 @@ fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
 const relDir = path.join(p, '.harness/releases/test');
 fs.mkdirSync(relDir, { recursive: true });
-const facts = writeWorkflows(relDir, { 'harness-task': ['provenance', 'verify', 'final-gate'] });
+const facts = writeWorkflows(relDir, { 'hornbook-task': ['provenance', 'verify', 'final-gate'] });
 const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
 const lockFingerprint = writeLock(relDir, tools);
 const content = releaseContent(relDir);
@@ -86,12 +86,12 @@ function fresh() {
 }
 
 let runs = 0;
-// A stopped harness-task run of DH-1: a real worktree on its own branch with one uncommitted file, the host launch proof
+// A stopped hornbook-task run of DH-1: a real worktree on its own branch with one uncommitted file, the host launch proof
 // hb writes, the provenance.json the run writes, and Archon's record of it. Overrides change exactly one fact per test.
 function sourceRun({ status = 'failed', proofOver = {}, omitProof = [], provenanceOver = {}, detailOver = {}, mutate } = {}) {
   runs += 1;
   const run = `00000000-0000-4000-8000-${String(runs).padStart(12, '0')}`;
-  const branch = `hb/harness-task-${runs}`;
+  const branch = `hb/hornbook-task-${runs}`;
   const wt = path.join(root, `wt-${runs}`);
   git(p, 'fetch', '-q', 'origin');
   git(p, 'worktree', 'add', '-q', '-b', branch, wt, 'origin/hb/task/DH-1');
@@ -102,13 +102,13 @@ function sourceRun({ status = 'failed', proofOver = {}, omitProof = [], provenan
     claimBaseline: claimed.claim.baseline, claimReceipt: claimed.claim.receipt, baseline, release: 'test',
     messageHash: createHash('sha256').update(text).digest('hex'), ...proofOver };
   for (const k of omitProof) delete proof[k];
-  fs.appendFileSync(journalFile, JSON.stringify({ run, workflow: 'harness-task', deliveryLaunch: proof }) + '\n');
+  fs.appendFileSync(journalFile, JSON.stringify({ run, workflow: 'hornbook-task', deliveryLaunch: proof }) + '\n');
   const art = path.join(root, 'arch/artifacts/runs', run);
   fs.mkdirSync(art, { recursive: true });
-  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, workflow: 'harness-task', task: text, branch,
+  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, workflow: 'hornbook-task', task: text, branch,
     baseline, claimBaseline: claimed.claim.baseline, release: 'test', builder: { fingerprint: builder.fingerprint },
     lockFingerprint, criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) }, ...provenanceOver }));
-  writeState([{ id: run, workflow_name: 'harness-task', status, user_message: text, working_path: wt,
+  writeState([{ id: run, workflow_name: 'hornbook-task', status, user_message: text, working_path: wt,
     checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'arch/logs', `${run}.jsonl`),
     started_at: '2026-11-10T00:00:00.000Z', completed_at: status === 'failed' ? '2026-11-10T01:00:00.000Z' : null,
     nodes: [{ nodeId: 'implement', state: status === 'completed' ? 'completed' : 'failed' }], ...detailOver }]);
@@ -168,7 +168,7 @@ describe('continuing a stopped task run', () => {
     await within(() => state().runs.find((x) => x.id === ADOPTED)?.status === 'completed', 'the adopted run to finish publishing');
     const adopted = state().runs.find((x) => x.id === ADOPTED);
     assert.deepEqual([adopted.working_path, adopted.user_message, adopted.adopted_from_run_id], [r.wt, r.text, r.run]);
-    assert.deepEqual(calls('run').at(-1).slice(0, 4), ['run', 'harness-task', r.text, '--adopt']);
+    assert.deepEqual(calls('run').at(-1).slice(0, 4), ['run', 'hornbook-task', r.text, '--adopt']);
     const source = attempts(r.run);
     assert.deepEqual([source.at(-1).state, source.at(-1).continuedBy], ['started', ADOPTED]);
     const fresh_ = attempts(ADOPTED);
@@ -209,10 +209,10 @@ describe('refusals land before anything is written or started', () => {
     assert.equal(calls().filter((a) => a[0] === 'resume' || a[0] === 'run').length, 0, 'nothing was launched');
   });
 
-  refusal('an unknown run', { runId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' }, /is an unknown workflow, not harness-task/);
+  refusal('an unknown run', { runId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' }, /is an unknown workflow, not hornbook-task/);
   refusal('a short run id', { runId: 'abcd' }, /recovery needs the full run id/);
   refusal('an unknown recovery mode', { mode: 'restart' }, /recovery mode must be resume or adopt/);
-  refusal('a run of another workflow', { source: { detailOver: { workflow_name: 'harness-other' } } }, /is harness-other, not harness-task/);
+  refusal('a run of another workflow', { source: { detailOver: { workflow_name: 'harness-other' } } }, /is harness-other, not hornbook-task/);
   refusal('a run with no provenance', { prepare: (r) => fs.rmSync(path.join(r.art, 'provenance.json')) }, /has no readable provenance.json/);
   refusal('a run with no host launch proof', { prepare: () => fs.rmSync(journalFile) }, /has no host launch proof/);
   refusal('a launch proof for another task', { source: { proofOver: { task: 'DH-2' } } }, /carries task DH-1, but its host launch proof names DH-2/);
@@ -221,7 +221,7 @@ describe('refusals land before anything is written or started', () => {
   refusal('a claim receipt that changed', { source: { proofOver: { claimReceipt: 'receipts/DH-1/other.json' } } }, /the claim changed, so the run cannot be continued/);
   refusal('a claim baseline that changed', { source: { proofOver: { claimBaseline: '0'.repeat(40) } } }, /the claim changed, so the run cannot be continued/);
   refusal('a task version that changed', { source: { proofOver: { version: '1'.repeat(64) } } }, /the task changed after the run started/);
-  refusal('provenance naming another branch', { source: { provenanceOver: { branch: 'hb/harness-task-other' } } }, /provenance branch is hb\/harness-task-other, but its launch proof records/);
+  refusal('provenance naming another branch', { source: { provenanceOver: { branch: 'hb/hornbook-task-other' } } }, /provenance branch is hb\/hornbook-task-other, but its launch proof records/);
   refusal('another run baseline in Archon', { source: { detailOver: { checkout_baseline: { commit: '2'.repeat(40) } } } }, /Archon records run .* baseline as 2222/);
   refusal('a live owner', { source: { detailOver: { metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } } } }, /still has a live owner process/);
   refusal('resuming a run that is not failed', { source: { detailOver: { status: 'running' } } }, /is running; --resume continues a failed run only/);
@@ -258,7 +258,7 @@ describe('refusals land before anything is written or started', () => {
     fresh();
     const r = sourceRun();
     const reason = 'run limit $5.00 of $5.00 reached after step build';
-    fs.appendFileSync(journalFile, JSON.stringify({ run: r.run, workflow: 'harness-task', stopped: reason, at: '2026-11-10T02:00:00.000Z' }) + '\n');
+    fs.appendFileSync(journalFile, JSON.stringify({ run: r.run, workflow: 'hornbook-task', stopped: reason, at: '2026-11-10T02:00:00.000Z' }) + '\n');
     await assert.rejects(recover('resume', r.run), new RegExp(`is spend-stopped: ${reason.replace(/[$.]/g, '\\$&')}; a stopped run cannot be resumed or adopted and its limit record is kept`));
     await assert.rejects(recover('adopt', r.run), /is spend-stopped: run limit/);
     assert.equal(journalLines(p).filter((x) => x.run === r.run && x.stopped === reason).length, 1, 'the limit record is retained');

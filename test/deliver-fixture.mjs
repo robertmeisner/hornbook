@@ -29,10 +29,10 @@ function build() {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(p, f), dest);
   }
-  const gates = { 'harness-task': GATES };
-  const facts = writeWorkflows(relDir, gates, { 'harness-task': legacyWorkflow(GATES) });
+  const gates = { 'hornbook-task': GATES };
+  const facts = writeWorkflows(relDir, gates, { 'hornbook-task': legacyWorkflow(GATES) });
   installWorkflows(p, relDir);
-  git(p, 'add', '-f', '.archon/workflows/harness/harness-task/harness-task.yaml');
+  git(p, 'add', '-f', '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml');
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const lockFingerprint = writeLock(relDir, tools);
   const content = releaseContent(relDir);

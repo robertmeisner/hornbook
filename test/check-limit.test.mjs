@@ -17,7 +17,7 @@ import { acquireHeavyCheck, groupGone, heavyCheckSettings, identityGone, loadAve
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
-const SHARED = '.archon/workflows/harness/.shared';
+const SHARED = '.archon/workflows/hornbook/.shared';
 
 test('checkLimitSeconds: 60 minutes, or 15 times suiteSeconds when that is larger, and an explicit value wins', () => {
   assert.equal(checkLimitSeconds({ testBudget: { suiteSeconds: 240 } }), 3600);

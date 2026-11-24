@@ -44,7 +44,7 @@ const saveSetup = (setup) => {
   git(dir, 'commit', '-qm', 'setup');
 };
 const headWarnings = () => doctor(dir).warnings.filter((w) => w.includes('the committed tree (HEAD) lacks'));
-const refusal = (options = {}) => { try { preflightRun(dir, 'harness-groom', 'x', options); return null; } catch (e) { return e; } };
+const refusal = (options = {}) => { try { preflightRun(dir, 'hornbook-groom', 'x', options); return null; } catch (e) { return e; } };
 
 test('the first upgrade lists every release file Git does not track, ten names and then the count', async () => {
   const first = await upgrade(dir, pass);
@@ -90,7 +90,7 @@ test('a release that adds a file: the upgrade names it, the printed command trac
   // --no-worktree works in the checkout, where the file is.
   assert.equal(refusal({ noWorktree: true }), null);
   // The preflight reports it as unmet instead of starting anything.
-  writeFile(path.join(dir, '.archon/workflows/harness/demo/demo.yaml'), 'name: demo\nnodes:\n  - id: plan\n    provider: claude\n    model: opus\n    prompt: plan\n');
+  writeFile(path.join(dir, '.archon/workflows/hornbook/demo/demo.yaml'), 'name: demo\nnodes:\n  - id: plan\n    provider: claude\n    model: opus\n    prompt: plan\n');
   const env = { ...process.env };
   const report = preflightReport(dir, 'demo', { env });
   assert.equal(report.ok, false);
@@ -149,15 +149,15 @@ test('task worktree preflight checks the fetched task tree even when HEAD has sa
   taskGit(p.project, 'push', '-q', 'origin', 'main');
   assert.deepEqual(missingFromTree(p.project, 'HEAD'), []);
   assert.deepEqual(missingFromTree(p.project, 'origin/hb/task/' + id), [rel]);
-  assert.throws(() => preflightRun(p.project, 'harness-task', '', { task: id, actor }), e => {
+  assert.throws(() => preflightRun(p.project, 'hornbook-task', '', { task: id, actor }), e => {
     assert.equal(e.refusal, 'release-files-unsaved');
     assert.ok(e.message.includes('hb/task/' + id) && e.message.includes(rel), e.message);
     return true;
   });
-  assert.doesNotThrow(() => preflightRun(p.project, 'harness-task', '', { task: id, actor, noWorktree: true }));
+  assert.doesNotThrow(() => preflightRun(p.project, 'hornbook-task', '', { task: id, actor, noWorktree: true }));
   taskGit(p.project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/' + id);
   taskGit(p.project, 'fetch', '-q', 'origin');
-  assert.doesNotThrow(() => preflightRun(p.project, 'harness-task', '', { task: id, actor }));
+  assert.doesNotThrow(() => preflightRun(p.project, 'hornbook-task', '', { task: id, actor }));
 });
 
 test('an unreadable source ref supplies no missing-tree evidence', () => {

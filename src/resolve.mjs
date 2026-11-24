@@ -1,3 +1,4 @@
+import { currentWorkflow, workflowMigration } from './names.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { builderRoot } from './identity.mjs';
@@ -143,7 +144,7 @@ const SKIP = new Set(['.git', 'node_modules', '.hb-complete']);
 // `include` entries are path prefixes relative to the component root. A symbolic link is refused rather than followed,
 // so a component copies only the regular files it holds and never a link target; any other non-regular entry is
 // refused the same way, like the host workflow source.
-function selectFiles(root, include, id) {
+function selectFiles(root, include, id, kind) {
   const files = walk(root, SKIP);
   for (const f of files) {
     const file = path.join(root, f);
@@ -152,6 +153,18 @@ function selectFiles(root, include, id) {
     if (!stat.isFile()) throw new Error(`${id ? `${id}: ` : ''}${file} is not a regular file; refusing to copy it`);
   }
   if (!include) return files;
+  if (kind === 'workflows') {
+    for (const entry of include) {
+      const [name, ...rest] = entry.split('/');
+      const current = currentWorkflow(name);
+      if (current === name || (rest.length && rest.join('/') !== `${name}.yaml`) || exists(path.join(root, entry))) continue;
+      const replacement = rest.length ? `${current}/${current}.yaml` : current;
+      if (files.includes(`${current}/${current}.yaml`)) throw new Error([
+        `components.${id}.include: replace ${entry} with ${replacement} in the project manifest.`,
+        ...workflowMigration(),
+      ].join('\n'));
+    }
+  }
   return files.filter((f) => include.some((p) => f === p || f.startsWith(`${p}/`)));
 }
 
@@ -167,7 +180,7 @@ function detectLicense(snapshot) {
 function resolveLocal(id, c) {
   const root = localPath(c.source, id);
   if (!exists(root)) throw new Error(`local component not found: ${root}`);
-  const files = selectFiles(root, c.include, id);
+  const files = selectFiles(root, c.include, id, c.kind);
   return {
     source: { type: 'local', path: c.source.path },
     version: `local-${treeHash(root, files).slice(0, 12)}`,
@@ -291,7 +304,7 @@ export async function resolveComponent(id, c, pinned, refresh = false) {
   }
   const snapshot = snapshotGit(c.source, pin.commit);
   const root = checkedRoot(path.join(snapshot, sub), [snapshot], id);
-  const files = selectFiles(root, c.include, id);
+  const files = selectFiles(root, c.include, id, c.kind);
   if (!files.length) throw new Error(`${id}: nothing selected from ${pin.commit}`);
   const hash = treeHash(root, files);
   // A constraint change can land on the same tree; a repo or path change selects a different one.
@@ -314,12 +327,12 @@ export async function resolveComponent(id, c, pinned, refresh = false) {
 export function componentContent(id, c, entry) {
   if (c.source.type === 'local') {
     const root = localPath(c.source, id);
-    return { root, files: selectFiles(root, c.include, id) };
+    return { root, files: selectFiles(root, c.include, id, c.kind) };
   }
   const sub = remotePath(undefined, c.source);
   const snapshot = snapshotGit(c.source, entry.commit);
   const root = checkedRoot(path.join(snapshot, sub), [snapshot], id);
-  return { root, files: selectFiles(root, c.include, id) };
+  return { root, files: selectFiles(root, c.include, id, c.kind) };
 }
 
 // Bases join the fingerprint only when there are some, so a harness without them keeps its value.

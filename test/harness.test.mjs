@@ -54,7 +54,7 @@ function builderProject(extra = {}, base = repoRoot) {
       core: { kind: 'plugin', source: { type: 'local', path: at('core') } },
       'read-guard': { kind: 'plugin', source: { type: 'local', path: at('hb-read-guard') } },
       policy: { kind: 'policy', source: { type: 'local', path: at('policy') } },
-      workflows: { kind: 'workflows', source: { type: 'local', path: at('workflows') }, include: ['.shared', 'harness-selftest'] },
+      workflows: { kind: 'workflows', source: { type: 'local', path: at('workflows') }, include: ['.shared', 'hornbook-selftest'] },
       ...extra,
     },
   });
@@ -135,7 +135,7 @@ test('composes remote and local components into a locked release', async () => {
   assert.match(fs.readFileSync(path.join(rel, 'skills/up-skill/SKILL.md'), 'utf8'), /two/);
   const release = readJson(path.join(rel, 'release.json'));
   assert.ok(release.builder.fingerprint);
-  assert.deepEqual(release.gates['harness-selftest'], ['provenance', 'required-check', 'verdict-gate', 'final-gate']);
+  assert.deepEqual(release.gates['hornbook-selftest'], ['provenance', 'required-check', 'verdict-gate', 'final-gate']);
 });
 
 test('diff compares built releases in text and JSON', async () => {
@@ -184,7 +184,7 @@ test('install preserves user content, is idempotent, and uninstall removes only 
   assert.equal(first.activated, true);
   assert.ok(fs.existsSync(path.join(p, '.claude/skills/hb-core/.claude-plugin/plugin.json')));
   assert.ok(fs.existsSync(path.join(p, '.agents/skills/my-skill/SKILL.md')));
-  assert.ok(fs.existsSync(path.join(p, '.archon/workflows/harness/harness-selftest/harness-selftest.yaml')));
+  assert.ok(fs.existsSync(path.join(p, '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml')));
   assert.deepEqual(snapshot(p, USER_FILES), original);
   const toml = fs.readFileSync(path.join(p, '.codex/config.toml'), 'utf8');
   assert.ok(toml.indexOf('developer_instructions') < toml.indexOf('[profiles.a]'));
@@ -332,7 +332,7 @@ test('build rejects a skill outside the workflow allowlist', async () => {
   const b = builderProject();
   const wf = path.join(b, 'wf');
   fs.cpSync(components('workflows'), wf, { recursive: true });
-  fs.appendFileSync(path.join(wf, 'harness-selftest/harness-selftest.yaml'), '# {{skill:ds-ship}}\n');
+  fs.appendFileSync(path.join(wf, 'hornbook-selftest/hornbook-selftest.yaml'), '# {{skill:ds-ship}}\n');
   const m = readJson(path.join(b, 'harness.json'));
   m.components.workflows.source.path = wf;
   writeJson(path.join(b, 'harness.json'), m);
@@ -355,9 +355,9 @@ test('in-run gate passes on an activated project, including CRLF checkouts, and 
   const { dir: rel, id } = await buildRelease(builderProject());
   const p = userProject();
   install(p, rel);
-  const yaml = fs.readFileSync(path.join(p, '.archon/workflows/harness/harness-selftest/harness-selftest.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(p, '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml'), 'utf8');
   const digest = yaml.match(/verify \S+ ([0-9a-f]{64})/)[1];
-  const gate = (...a) => spawnSync(process.execPath, ['.archon/workflows/harness/.shared/gate.mjs', ...a], { cwd: p, encoding: 'utf8', windowsHide: true });
+  const gate = (...a) => spawnSync(process.execPath, ['.archon/workflows/hornbook/.shared/gate.mjs', ...a], { cwd: p, encoding: 'utf8', windowsHide: true });
   assert.equal(gate('verify', id, digest).status, 0);
   const hooks = path.join(p, '.claude/skills/hb-core/hooks/hooks.json');
   fs.writeFileSync(hooks, fs.readFileSync(hooks, 'utf8').replace(/\r?\n/g, '\r\n'));
@@ -535,7 +535,7 @@ test('each CLI entry recovers a missing release and doctor reports failure', asy
 
 test('verify detects stray managed files', () => {
   const p = userProject();
-  for (const name of ['.archon/workflows/harness/node_modules/stray', '.claude/skills/hb-test/.git/stray']) writeFile(path.join(p, name), 'stray');
+  for (const name of ['.archon/workflows/hornbook/node_modules/stray', '.claude/skills/hb-test/.git/stray']) writeFile(path.join(p, name), 'stray');
   assert.match(verify(p).join('\n'), /node_modules\/stray/);
   assert.match(verify(p).join('\n'), /hb-test\/\.git\/stray/);
 });
@@ -559,7 +559,7 @@ test('host run verification blocks undeclared gates and nested stray files', () 
     const noGates = verifyRun(p, 'one', 'unknown');
     assert.equal(noGates.verdict, 'blocked');
     assert.ok(noGates.problems.includes('workflow has no declared gates'));
-    writeFile(path.join(wt, '.archon/workflows/harness/node_modules/stray'), 'stray');
+    writeFile(path.join(wt, '.archon/workflows/hornbook/node_modules/stray'), 'stray');
     const stray = verifyRun(p, 'two', 'gated');
     assert.equal(stray.verdict, 'blocked');
     assert.match(stray.problems.join('\n'), /node_modules\/stray/);
@@ -589,7 +589,7 @@ test('workflow gate detects unledgered nested files and tolerates absent Claude 
   assert.match(invoke().stderr, /owned\/nested\/stray/);
   fs.rmSync(path.join(p, '.agents/skills/owned'), { recursive: true });
   writeJson(statePath(p, 'ledger.json'), { release: 'test', files: {}, preexisting: {} });
-  writeFile(path.join(p, '.archon/workflows/harness/node_modules/stray'), 'stray');
+  writeFile(path.join(p, '.archon/workflows/hornbook/node_modules/stray'), 'stray');
   const result = invoke();
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /node_modules\/stray/);
@@ -609,7 +609,7 @@ test('codex-only doctor handles absent Claude skills and reports workflow exerci
   const release = { id: 'test', components: { ds: { kind: 'plugin', enabled: true, version: '1' }, ponytail: { kind: 'skills', enabled: true, version: '1' } }, plugins: [], skills: {}, tools: {} };
   writeJson(statePath(p, 'active.json'), { release: 'test' });
   writeJson(statePath(p, 'releases/test/release.json'), release);
-  writeFile(statePath(p, 'runs.jsonl'), JSON.stringify({ release: 'test', verdict: 'passed', workflow: 'harness-task' }) + '\n');
+  writeFile(statePath(p, 'runs.jsonl'), JSON.stringify({ release: 'test', verdict: 'passed', workflow: 'hornbook-task' }) + '\n');
   const report = doctor(p);
   assert.ok(report.warnings.includes('set checks in hornbook.json'));
   assert.equal(report.components.find((c) => c.id === 'ds').exercised, 'workflow (codex)');
@@ -649,7 +649,7 @@ test('pending writes survive repeated interrupted retries and uninstall', async 
 
 test('empty gate checks fail with configuration guidance', () => {
   const p = userProject();
-  writeJson(path.join(p, '.archon/workflows/harness/.shared/checks.json'), {});
+  writeJson(path.join(p, '.archon/workflows/hornbook/.shared/checks.json'), {});
   const result = spawnSync(process.execPath, [components('workflows/.shared/gate.mjs'), 'checks', p], { cwd: p, encoding: 'utf8', windowsHide: true });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /set checks in hornbook.json/);

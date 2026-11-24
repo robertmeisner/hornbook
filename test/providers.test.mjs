@@ -28,7 +28,7 @@ const pi = (model, key = 'OPENAI_API_KEY', effort = 'high') => ({ provider: 'pi'
 const OPUS = { provider: 'claude', model: 'opus', effort: 'high' };
 const OWNER = [
   'default: pi/openai/gpt-6.1-terra',
-  ...['harness-task.review', 'harness-groom.grill-risk', 'harness-groom.grill-structure', 'harness-adjudicate.propose', 'harness-recheck.review'].map((k) => `${k}: pi/openai/gpt-6.2-sol xhigh`),
+  ...['hornbook-task.review', 'hornbook-groom.grill-risk', 'hornbook-groom.grill-structure', 'hornbook-adjudicate.propose', 'hornbook-recheck.review'].map((k) => `${k}: pi/openai/gpt-6.2-sol xhigh`),
   '',
 ].join('\n');
 
@@ -44,7 +44,7 @@ function project({ providers, agents = ['claude', 'codex', 'pi'], models } = {})
   return dir;
 }
 const build = async (dir) => (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
-const flowOf = (rel) => read(path.join(rel, 'archon/harness/fixture-flow/fixture-flow.yaml'));
+const flowOf = (rel) => read(path.join(rel, 'archon/hornbook/fixture-flow/fixture-flow.yaml'));
 // What a rendered node holds, by id: its provider, model, effort and the pi line.
 const nodeFacts = (text) => {
   const { lines, nodes } = parseNodes(text);
@@ -70,7 +70,7 @@ test("AC 2: the owner's mapping builds every shipped workflow on pi, with the no
   const dir = path.join(REPO, 'components/workflows');
   const workflows = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
   const models = resolveModels(parseModels(OWNER, 'workflow-models.yaml'), workflows, manifest.archon, [...manifest.agents, 'pi']);
-  const sol = new Set(['harness-task.review', 'harness-groom.grill-risk', 'harness-groom.grill-structure', 'harness-adjudicate.propose', 'harness-recheck.review']);
+  const sol = new Set(['hornbook-task.review', 'hornbook-groom.grill-risk', 'hornbook-groom.grill-structure', 'hornbook-adjudicate.propose', 'hornbook-recheck.review']);
   let steps = 0;
   for (const [w, nodes] of Object.entries(models)) {
     const built = nodeFacts(applyModels(workflows[w], nodes, manifest.archon.provider));
@@ -211,7 +211,7 @@ test('AC 4: runEnv refuses a release that needs a key variable when it is unset 
   assert.equal(runEnv(releaseOf({ w: { a: pi('lmstudio/qwen3', null) } }), none), none);
   assert.equal(runEnv(releaseOf({ w: { a: OPUS } }), none), none);
   assert.equal(runEnv({ archon: { provider: 'claude' } }, none), none);
-  // The first variable that is missing is named, in mapping order; a harness-integrate launch that binds no model skips the check.
+  // The first variable that is missing is named, in mapping order; a hornbook-integrate launch that binds no model skips the check.
   const two = releaseOf({ w: { a: pi('acme/m', 'ACME_API_KEY'), b: pi('openai/x') } });
   assert.throws(() => runEnv(two, { OPENAI_API_KEY: 'k' }), { message: MISSING('ACME_API_KEY') });
   assert.throws(() => runEnv(two, { ACME_API_KEY: 'k' }), { message: MISSING('OPENAI_API_KEY') });
@@ -246,8 +246,8 @@ function setup(archon) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'providers-run-'));
   const p = path.join(root, 'p');
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
-  writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', gates: { 'harness-task': ['final-gate'] }, tools: { archon: archonTool }, archon });
-  const workflow = path.join(p, '.harness/releases/test/archon/harness/harness-task/harness-task.yaml');
+  writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', gates: { 'hornbook-task': ['final-gate'] }, tools: { archon: archonTool }, archon });
+  const workflow = path.join(p, '.harness/releases/test/archon/hornbook/hornbook-task/hornbook-task.yaml');
   fs.mkdirSync(path.dirname(workflow), { recursive: true });
   fs.copyFileSync(path.join(REPO, 'test/fixtures/legacy-review-workflow.yaml'), workflow);
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
@@ -262,7 +262,7 @@ function setup(archon) {
 }
 
 test('AC 4 and 5: hb tools registers pi, and hb run stops before Archon without the key and runs with it', async () => {
-  const withProvider = releaseOf({ 'harness-groom': { draft: pi('openai/gpt-6.1-terra') } });
+  const withProvider = releaseOf({ 'hornbook-groom': { draft: pi('openai/gpt-6.1-terra') } });
   withProvider.archon.providers = ['claude', 'pi'];
   const registered = setup(withProvider.archon);
   const seen = [];
@@ -284,7 +284,7 @@ process.exit(0);
     process.env.NODE_OPTIONS = `--require="${path.join(s.root, 'shim.cjs').replaceAll('\\', '/')}"`;
     if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key;
     let error = null;
-    await runWorkflow(s.p, 'harness-groom', 'x', {}).catch((e) => { error = e; });
+    await runWorkflow(s.p, 'hornbook-groom', 'x', {}).catch((e) => { error = e; });
     return { ...s, error, calls: fs.existsSync(calls) ? read(calls).trim().split('\n').map((l) => JSON.parse(l)) : [] };
   };
   try {
@@ -317,7 +317,7 @@ test('AC 5: the binding check accepts a stand-in record of pi with the requested
   });
   try {
     const run = (execution) => {
-      const { root, p } = setup({ provider: 'claude', models: { 'harness-task': { review: pi('openai/gpt-6.1-terra') } } });
+      const { root, p } = setup({ provider: 'claude', models: { 'hornbook-task': { review: pi('openai/gpt-6.1-terra') } } });
       const wt = path.join(root, 'wt');
       fs.mkdirSync(wt, { recursive: true });
       const art = path.join(root, 'artifacts/runs', RUN);
@@ -333,7 +333,7 @@ test('AC 5: the binding check accepts a stand-in record of pi with the requested
         { nodeId: 'final-gate', state: 'completed', execution: { binding: {} } },
       ];
       writeJson(detail, { events: [{ workflow_run_id: RUN, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: RUN, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: START }, nodes });
-      return verifyRun(p, RUN, 'harness-task');
+      return verifyRun(p, RUN, 'hornbook-task');
     };
     const ok = run(bound('pi', 'openai/gpt-6.1-terra'));
     assert.deepEqual(ok.problems, []);
@@ -359,7 +359,7 @@ function world(models, yamls) {
   writeJson(path.join(root, '.harness/active.json'), { release: id, builder: builderIdentity() });
   for (const [name, nodes] of Object.entries(yamls)) {
     const body = nodes.map(([node, provider, model]) => `  - id: ${node}\n    provider: ${provider}\n    model: ${JSON.stringify(model)}\n    prompt: go\n`).join('');
-    writeFile(path.join(root, `.archon/workflows/harness/${name}/${name}.yaml`), `name: ${name}\nnodes:\n${body}`);
+    writeFile(path.join(root, `.archon/workflows/hornbook/${name}/${name}.yaml`), `name: ${name}\nnodes:\n${body}`);
   }
   return root;
 }
@@ -399,13 +399,13 @@ test('AC 4: the preflight reports each key variable, a keyless vendor, and a var
   assert.equal(asked.ok, false);
 });
 
-test('AC 4: the preflight of harness-integrate skips the keys when the release maps none of its steps, as the launch does', () => {
-  const picks = { 'harness-task': { review: pi('openai/gpt-6.1-terra') } };
-  const unbound = world({ ...picks, 'harness-integrate': {} }, { 'harness-integrate': [] });
-  const skipped = preflightReport(unbound, 'harness-integrate', { env: {}, auth: noAuth });
+test('AC 4: the preflight of hornbook-integrate skips the keys when the release maps none of its steps, as the launch does', () => {
+  const picks = { 'hornbook-task': { review: pi('openai/gpt-6.1-terra') } };
+  const unbound = world({ ...picks, 'hornbook-integrate': {} }, { 'hornbook-integrate': [] });
+  const skipped = preflightReport(unbound, 'hornbook-integrate', { env: {}, auth: noAuth });
   assert.equal(skipped.lines.some((l) => l.includes('OPENAI_API_KEY')), false, skipped.lines.join('\n'));
-  const bound = world({ ...picks, 'harness-integrate': { merge: pi('openai/gpt-6.1-terra') } }, { 'harness-integrate': [['merge', 'pi', 'openai/gpt-6.1-terra']] });
-  assert.ok(preflightReport(bound, 'harness-integrate', { env: {}, auth: noAuth }).lines.includes('step merge: pi/openai/gpt-6.1-terra; OPENAI_API_KEY missing'));
+  const bound = world({ ...picks, 'hornbook-integrate': { merge: pi('openai/gpt-6.1-terra') } }, { 'hornbook-integrate': [['merge', 'pi', 'openai/gpt-6.1-terra']] });
+  assert.ok(preflightReport(bound, 'hornbook-integrate', { env: {}, auth: noAuth }).lines.includes('step merge: pi/openai/gpt-6.1-terra; OPENAI_API_KEY missing'));
 });
 
 test('AC 4: the preflight and hb doctor judge a key in the environment the Claude config folder leaves, for a project vendor', () => {

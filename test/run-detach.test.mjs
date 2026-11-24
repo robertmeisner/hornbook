@@ -44,7 +44,7 @@ const relDir = path.join(p, '.harness/releases/test');
 fs.mkdirSync(relDir, { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-const gates = { 'harness-selftest': ['x'] };
+const gates = { 'hornbook-selftest': ['x'] };
 const facts = writeWorkflows(relDir, gates);
 installWorkflows(p, relDir);
 const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
@@ -128,7 +128,7 @@ const cleanup = async () => {
 };
 beforeEach(cleanup);
 
-const launch = (workflow = 'harness-selftest', opts = {}) => launchDetached(p, workflow, 'x', { noWorktree: true, actor: 'claude:test', timing: FAST, ...opts });
+const launch = (workflow = 'hornbook-selftest', opts = {}) => launchDetached(p, workflow, 'x', { noWorktree: true, actor: 'claude:test', timing: FAST, ...opts });
 
 // The stand-in's socket ending lets Archon's process exit normally, after it has published its terminal status.
 async function finishDetached(result, detail) {
@@ -156,13 +156,13 @@ describe('hb run --detach starts a run that outlives its command', () => {
     assert.ok(fs.existsSync(log) && path.basename(log).startsWith('last-run-'), log);
     const line = runsLines().find((l) => l.launch === id);
     assert.equal(line.run, UUID);
-    assert.equal(line.workflow, 'harness-selftest');
+    assert.equal(line.workflow, 'hornbook-selftest');
     assert.equal(line.host, os.hostname());
     const { pid } = await peer('run');
     assert.ok(alive(pid), 'the run is still going after the launch returned');
     assert.ok(alive(supervisorPid), `the supervisor is still going; log:
 ${fs.readFileSync(log, 'utf8')}`);
-    assert.equal(calls('run')[0][1], 'harness-selftest');
+    assert.equal(calls('run')[0][1], 'hornbook-selftest');
     assert.deepEqual(calls('run')[0].slice(-2), ['--no-worktree', 'x']);
     assert.match(fs.readFileSync(log, 'utf8'), /heartbeat [0-9a-f]{24} /);
     // The wait sees a real launch as supervised, which needs the launch line to name the log the supervisor writes to.
@@ -199,7 +199,7 @@ ${fs.readFileSync(log, 'utf8')}`);
 
   test('a launch that is not confirmed within the deadline fails with one reason and cancels nothing', async () => {
     flag('print.none', 'run.unlisted');
-    const r = await launch('harness-selftest', { timing: { ...FAST, confirmMs: 1500 } });
+    const r = await launch('hornbook-selftest', { timing: { ...FAST, confirmMs: 1500 } });
     assert.match(r.error, /^no confirmation within 5 minutes; the run may have started; log: /);
     // The stand-in is started by the supervisor after the deadline in this test, so its run is awaited first.
     const { pid } = await peer('run');
@@ -211,7 +211,7 @@ ${fs.readFileSync(log, 'utf8')}`);
   test('a run that names another workflow is reported as a different workflow, not confirmed', async () => {
     flag('name.other');
     const r = await launch();
-    assert.match(r.error, /^the run named is a different workflow \(harness-other, not harness-selftest\)/);
+    assert.match(r.error, /^the run named is a different workflow \(harness-other, not hornbook-selftest\)/);
     const { pid } = await peer('run');
   });
 
@@ -247,7 +247,7 @@ ${fs.readFileSync(log, 'utf8')}`);
   });
 
   test('a terminal status read that hangs ends with a truthful unavailable diagnostic', async () => {
-    const r = await launch('harness-selftest', { timing: { ...FAST, readMs: 1000 } });
+    const r = await launch('hornbook-selftest', { timing: { ...FAST, readMs: 1000 } });
     assert.ok(r.started, JSON.stringify(r));
     flag('get.hang');
     const log = await finishDetached(r, { status: 'failed', error: 'sk-private-provider-error' });
@@ -294,7 +294,7 @@ child.stderr.on('data', d => stderr += d);
 child.on('error', e => { process.stdout.write(JSON.stringify({ error: e.message }) + '\\n'); });
 child.on('close', code => { process.stdout.write(JSON.stringify({ code, stdout, stderr }) + '\\n'); });
 process.stdin.resume();`;
-  const child = spawn(process.execPath, ['-e', wrapper, path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, detached: true, windowsHide: true });
+  const child = spawn(process.execPath, ['-e', wrapper, path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', 'hornbook-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, detached: true, windowsHide: true });
   t.after(async () => { if (child.exitCode === null && child.signalCode === null) await endTree(child, { graceMs: 0 }); });
   let stdout = '', wrapperError = '';
   child.stdout.on('data', (d) => { stdout += d; });
@@ -340,7 +340,7 @@ const recordOf = async (name) => until(() => { try { return JSON.parse(fs.readFi
 
 function ownedGate(t) {
   const repo = path.join(STATE, 'gate-repo'), out = path.join(STATE, 'gate-out');
-  const shared = path.join(repo, '.archon/workflows/harness/.shared');
+  const shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const identityFile = path.join(STATE, 'check-identity.json');
   const script = path.join(STATE, 'check.cjs');
@@ -357,7 +357,7 @@ test('owned asynchronous gate check ends after detached spend stop', { skip: pro
   const fixture = ownedGate(t);
   t.after(cleanup);
   flag('spend.over');
-  const r = await launch('harness-selftest', { timing: { ...FAST, spendMs: 3000 } });
+  const r = await launch('hornbook-selftest', { timing: { ...FAST, spendMs: 3000 } });
   assert.ok(r.started, JSON.stringify(r));
   const id = await until(fixture.identity, 'check identity', 60000);
   assert.ok(fixture.stillOwned(id));
@@ -512,7 +512,7 @@ test('a spend read that a descendant keeps open ends at its timeout, so a later 
   t.after(cleanup);
   flag('spend.over', 'spend.hang', 'spend.grandchild');
   // The hung read ends at readMs, so this case keeps it short.
-  const r = await launch('harness-selftest', { timing: { ...FAST, readMs: 5000 } });
+  const r = await launch('hornbook-selftest', { timing: { ...FAST, readMs: 5000 } });
   assert.ok(r.started, JSON.stringify(r));
   // The grandchild comes from the first read, which hangs; once its pid is known, the later reads answer.
   await recordOf('spend-grandchild.pid');
@@ -523,8 +523,8 @@ test('a spend read that a descendant keeps open ends at its timeout, so a later 
 
 describe('branch names and supervision', () => {
   test('two launches in one millisecond get their own branch names, still ending in digits', () => {
-    const a = branchName('harness-task', 1700000000000, 4100);
-    const b = branchName('harness-task', 1700000000000, 4200);
+    const a = branchName('hornbook-task', 1700000000000, 4100);
+    const b = branchName('hornbook-task', 1700000000000, 4200);
     assert.notEqual(a, b);
     for (const name of [a, b]) assert.match(name, /^hb\/[a-z][a-z0-9-]*-\d+$/);
   });
@@ -536,7 +536,7 @@ describe('branch names and supervision', () => {
     return dir;
   };
   const now = Date.parse('2026-11-06T12:00:00.000Z');
-  const launchLine = (over = {}) => ({ launch: 'L1', run: UUID, workflow: 'harness-selftest', host: os.hostname(), token: 'tok1', log: '', at: '2026-11-06T11:59:00.000Z', ...over });
+  const launchLine = (over = {}) => ({ launch: 'L1', run: UUID, workflow: 'hornbook-selftest', host: os.hostname(), token: 'tok1', log: '', at: '2026-11-06T11:59:00.000Z', ...over });
 
   test('a heartbeat of another token does not count, and a stopped supervisor is unsupervised', () => {
     const log = path.join(TEST_TMP, `sup-${process.pid}-${Date.now()}.log`);
@@ -568,10 +568,10 @@ describe('branch names and supervision', () => {
 test('fractional remaining confirmation keeps the named supervised run', async (t) => {
   t.after(cleanup);
   // readMs exceeds the full confirmation budget: the first read has a fractional remainder below readMs.
-  const r = await launch('harness-selftest', { timing: { ...FAST, readMs: FAST.confirmMs + 30000 } });
+  const r = await launch('hornbook-selftest', { timing: { ...FAST, readMs: FAST.confirmMs + 30000 } });
   assert.equal(r.started?.run, UUID, JSON.stringify(r));
   const line = runsLines().find((item) => item.run === UUID);
-  assert.equal(line.workflow, 'harness-selftest');
+  assert.equal(line.workflow, 'hornbook-selftest');
   assert.equal(line.host, os.hostname());
   assert.equal(line.log, r.started.log);
   assert.match(line.token, /^[a-f0-9]{24}$/);
@@ -620,28 +620,28 @@ test('expired confirmation preserves the actual task delivery launch proof', asy
     if (start === undefined) return (start = realNow());
     return lines().some((line) => line.run === UUID) ? start + FAST.confirmMs - 0.5 : start;
   });
-  const r = await launchDetached(project, 'harness-task', '', { task: 'DH-1', actor: 'codex:w1', timing: FAST });
+  const r = await launchDetached(project, 'hornbook-task', '', { task: 'DH-1', actor: 'codex:w1', timing: FAST });
   assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
   assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as codex:w1`));
   assert.match(r.error, /log: .*last-run-/);
   const proof = lines().find((line) => line.run === UUID && line.deliveryLaunch);
   assert.equal(proof.deliveryLaunch.task, 'DH-1');
-  assert.match(proof.deliveryLaunch.branch, /^hb\/harness-task-\d+$/);
-  assert.equal(proof.workflow, 'harness-task');
+  assert.match(proof.deliveryLaunch.branch, /^hb\/hornbook-task-\d+$/);
+  assert.equal(proof.workflow, 'hornbook-task');
   assert.equal(proof.host, os.hostname());
   assert.ok(alive(r.supervisorPid));
   assert.equal(calls('run').length, 1);
   assert.equal(launcherGets().length, 0);
 });
 
-// DH-934: through the supervisor, a stop that leaves a harness-task run's files uncommitted skips the abandon and says so,
+// DH-934: through the supervisor, a stop that leaves a hornbook-task run's files uncommitted skips the abandon and says so,
 // both in the spend-stop line and in the answer of hb run --cancel. The run names no task here, so it is not checkpointed;
 // its one file is listed with the folder, and Archon's own abandon, which removes the folder, is never called.
-describe('a stop that leaves a harness-task run\'s files uncommitted', () => {
+describe('a stop that leaves a hornbook-task run\'s files uncommitted', () => {
   const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
   const KEEP = 'hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.';
   const left = (dir) => `The run's message names no task, so hb could not tell which files its claim covers and saved nothing. Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. ${KEEP} ${EFFECT}`;
-  // The launch is confirmed as a harness-selftest run, which the stand-in then records as a harness-task run in this folder.
+  // The launch is confirmed as a hornbook-selftest run, which the stand-in then records as a hornbook-task run in this folder.
   async function launchedIn(t) {
     t.after(cleanup);
     const dir = fs.mkdtempSync(path.join(root, 'dirty-'));
@@ -651,7 +651,7 @@ describe('a stop that leaves a harness-task run\'s files uncommitted', () => {
     const r = await launch();
     assert.ok(r.started, JSON.stringify(r));
     const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
-    Object.assign(state.runs.find((x) => x.id === UUID), { workflow_name: 'harness-task', working_path: dir, user_message: 'build it' });
+    Object.assign(state.runs.find((x) => x.id === UUID), { workflow_name: 'hornbook-task', working_path: dir, user_message: 'build it' });
     publishStandInState(fs, STATE, state);
     return { dir, r };
   }

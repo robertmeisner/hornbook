@@ -213,7 +213,7 @@ test('a cherry-pick fails, naming the copied task-branch commit', () => {
 test('without HB_INTEGRATION_BRANCH the gate refuses with its own advice, not the merge rule', () => {
   const res = mkRepo().commits(null);
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /HB_INTEGRATION_BRANCH is not set: start the run through hb run harness-task --task <ID> --as <actor>, or set it to the task's integration branch/);
+  assert.match(res.stderr, /HB_INTEGRATION_BRANCH is not set: start the run through hb run hornbook-task --task <ID> --as <actor>, or set it to the task's integration branch/);
   assert.doesNotMatch(res.stderr, new RegExp(PHRASE));
 });
 
@@ -221,7 +221,7 @@ test('an integration branch origin does not have is refused with the push advice
   const res = mkRepo().commits('hb/task/DH-9');
   assert.equal(res.status, 1);
   assert.match(res.stderr, /cannot resolve origin\/hb\/task\/DH-9/);
-  for (const part of ['local ref', 'Branch (literal JSON data): "hb/task/DH-9"', 'Fetch refspec (literal JSON data): "refs/heads/hb/task/DH-9:refs/remotes/origin/hb/task/DH-9"', 'existing authority', 'hb task scope-change <ID>', 'edit the integration field', 'hb task save <ID>', 'hb run harness-groom --task <ID>', '--claimed', 'Scope-change clears the counted claim', 'hb task ready <ID>', 'hb task claim <ID> --as <original-claimant>', 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(res.stderr.includes(part), `${part} missing: ${res.stderr}`);
+  for (const part of ['local ref', 'Branch (literal JSON data): "hb/task/DH-9"', 'Fetch refspec (literal JSON data): "refs/heads/hb/task/DH-9:refs/remotes/origin/hb/task/DH-9"', 'existing authority', 'hb task scope-change <ID>', 'edit the integration field', 'hb task save <ID>', 'hb run hornbook-groom --task <ID>', '--claimed', 'Scope-change clears the counted claim', 'hb task ready <ID>', 'hb task claim <ID> --as <original-claimant>', 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(res.stderr.includes(part), `${part} missing: ${res.stderr}`);
   assert.doesNotMatch(res.stderr, new RegExp(PHRASE));
 });
 

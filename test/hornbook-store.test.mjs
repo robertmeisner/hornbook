@@ -419,7 +419,7 @@ test('bare help stays read-only even in an overlapping project', () => {
 
 test('workflow checks warn and run without a slot when home is a file', () => {
   const base = path.join(TEST_TMP, 'gate-file-home'), project = path.join(base, 'project'), out = path.join(base, 'out'), home = path.join(base, 'home');
-  const shared = path.join(project, '.archon', 'workflows', 'harness', '.shared');
+  const shared = path.join(project, '.archon', 'workflows', 'hornbook', '.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   fs.writeFileSync(home, 'not a directory');
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ ok: `"${process.execPath}" -e 0` }));

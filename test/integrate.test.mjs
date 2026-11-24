@@ -26,7 +26,7 @@ test('interrupted integration launches bind only one exact run for their launch 
   const j = { v: 1, launch: 'launch-1', task: 'DH-1', actor: 'claude:coord', message: 'DH-1 launch=launch-1', phase: 'launching' };
   const file = path.join(journals, `${j.launch}.json`);
   fs.writeFileSync(file, JSON.stringify(j));
-  const run = { id: 'run-1', workflow_name: 'harness-integrate', user_message: j.message };
+  const run = { id: 'run-1', workflow_name: 'hornbook-integrate', user_message: j.message };
   const list = (runs) => () => ({ runs });
   assert.throws(() => recoverLaunch(dir, j.launch, 'human:other', list([run])), { code: 'wrong-actor' });
   assert.throws(() => recoverLaunch(dir, j.launch, j.actor, list([])), { code: 'ambiguous-launch' });

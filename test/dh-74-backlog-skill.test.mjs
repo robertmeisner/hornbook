@@ -236,7 +236,7 @@ test('AC2: the backlog reference follows the parser, the configured target and t
     'APP-1', 'human:pat', 'claude:coord', 'delegations', 'configured target', 'rather than assuming `main`',
     'do not assume a universal mandatory procedure', 'not an exhaustive file or method restriction',
     'hb task path-ownership', 'BOM', 'status` line is a copy', 'parent_task_id', '40,000', 'maxRunChars',
-    '--decline', 'hb task groom', 'hb run harness-groom', 'milestone', 'priority', 'dependencies',
+    '--decline', 'hb task groom', 'hb run hornbook-groom', 'milestone', 'priority', 'dependencies',
   ]) assert.ok(backlog.includes(text), `backlog.md explains ${text}`);
   for (const file of NEW_REFERENCES) assert.doesNotMatch(read(file), /\bDH-\d+\b/, `${file} carries no repository task ids`);
 
@@ -344,7 +344,7 @@ test('AC3: documented scratch snapshots refresh without retaining deleted tasks 
 test('AC4: the playbook and receipt examples are kept intact and their entry points still work', () => {
   const playbook = read(PLAYBOOK);
   const examples = read(EXAMPLES);
-  for (const text of ['hb deliver APP-1 --as', 'acceptance-required', 'ancestor', 'harness-integrate', 'hb run --cancel', 'scope-change', 'independent']) {
+  for (const text of ['hb deliver APP-1 --as', 'acceptance-required', 'ancestor', 'hornbook-integrate', 'hb run --cancel', 'scope-change', 'independent']) {
     assert.ok(playbook.includes(text), text);
   }
   for (const text of ['## Grill', '## Review', '## Code recheck', '## Task recheck', '## Verify', '## Adjudication confirmation', '--digest']) {

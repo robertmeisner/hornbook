@@ -1,4 +1,4 @@
-// DH-1032: a task card's optional effort, the per-run workflow source a harness-task run applies it with, the line the
+// DH-1032: a task card's optional effort, the per-run workflow source a hornbook-task run applies it with, the line the
 // run preparation prints, and the folder's removal on both launch routes.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -57,9 +57,9 @@ async function standInAsync(fn) {
   }
 }
 
-// The release's rendered harness-task workflow: the top-level and review efforts are the manifest level, while a model
+// The release's rendered hornbook-task workflow: the top-level and review efforts are the manifest level, while a model
 // mapping gave fix another one, so a card's level must replace the first two and keep the third.
-const workflow = ({ releaseEffort = 'max', mapped = 'medium' } = {}) => `name: harness-task
+const workflow = ({ releaseEffort = 'max', mapped = 'medium' } = {}) => `name: hornbook-task
 description: effort fixture
 provider: codex
 model: test
@@ -94,7 +94,7 @@ const commit = (dir, message) => {
   return git(dir, 'rev-parse', 'HEAD');
 };
 
-// A project whose active release rel-B runs harness-task at archon.effort, with the task card's effort as given. The task
+// A project whose active release rel-B runs hornbook-task at archon.effort, with the task card's effort as given. The task
 // branch on origin holds the same ledger, so the managed preflight passes; the release and the installed tree hold the
 // same workflow, so a rewritten copy can be compared with both.
 function build({ effort, releaseEffort = 'max', mapped = 'medium' } = {}) {
@@ -112,14 +112,14 @@ function build({ effort, releaseEffort = 'max', mapped = 'medium' } = {}) {
   git(project, 'push', '-q', 'origin', 'main', `main:refs/heads/${BRANCH}`);
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
   const release = path.join(project, '.harness/releases/rel-B');
-  fs.mkdirSync(path.join(release, 'archon/harness/harness-task'), { recursive: true });
-  fs.writeFileSync(path.join(release, 'archon/harness/harness-task/harness-task.yaml'), workflow({ releaseEffort, mapped }));
+  fs.mkdirSync(path.join(release, 'archon/hornbook/hornbook-task'), { recursive: true });
+  fs.writeFileSync(path.join(release, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), workflow({ releaseEffort, mapped }));
   fs.writeFileSync(path.join(release, 'release.json'), JSON.stringify({
     id: 'rel-B', archon: { effort: releaseEffort }, tools: { archon: { version: 'test', bin: { [PLATFORM]: path.basename(process.execPath) } } },
   }));
-  const installedDir = path.join(project, '.archon/workflows/harness/harness-task');
+  const installedDir = path.join(project, '.archon/workflows/hornbook/hornbook-task');
   fs.mkdirSync(installedDir, { recursive: true });
-  fs.writeFileSync(path.join(installedDir, 'harness-task.yaml'), workflow({ releaseEffort, mapped }));
+  fs.writeFileSync(path.join(installedDir, 'hornbook-task.yaml'), workflow({ releaseEffort, mapped }));
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `import fs from 'node:fs';
 const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'));
 process.stdout.write(JSON.stringify(stub[process.argv[2]]));
@@ -144,7 +144,7 @@ const fixture = (opts = {}) => {
   const project = path.join(to, 'p');
   // The bare remote is inside the copy too; the clone's origin still names the original path.
   git(project, 'remote', 'set-url', 'origin', path.join(to, 'remote.git'));
-  return { root: to, project, installedFile: path.join(project, '.archon/workflows/harness/harness-task/harness-task.yaml') };
+  return { root: to, project, installedFile: path.join(project, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml') };
 };
 
 // The effort a card names, placed first in its front matter; '' is an absent value, which the task script accepts.
@@ -192,19 +192,19 @@ test('a card effort high launches from a temporary workflow source with high in 
   const { project, installedFile } = fixture({ effort: 'high' });
   const installed = fs.readFileSync(installedFile);
   const errs = [];
-  const prep = standIn(() => prepareRun(project, 'harness-task', '', { task: ID, actor: ACTOR }), errs);
+  const prep = standIn(() => prepareRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }), errs);
   // The per-run source follows the branch and base, so the managed delivery launch still reads its branch from where[1].
   assert.deepEqual(prep.where.slice(-2, -1), ['--workflow-source']);
   const dir = prep.where.at(-1);
   assert.equal(prep.workflowSourceDir, dir);
   assert.equal(prep.deliveryLaunch.branch, prep.where[1]);
-  assert.match(prep.deliveryLaunch.branch, /^hb\/harness-task-\d+$/);
-  const held = fs.readFileSync(path.join(dir, '.archon/workflows/harness/harness-task/harness-task.yaml'), 'utf8');
+  assert.match(prep.deliveryLaunch.branch, /^hb\/hornbook-task-\d+$/);
+  const held = fs.readFileSync(path.join(dir, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
   const [before, after] = [workflow({ releaseEffort: 'max', mapped: 'medium' }).split('\n'), held.split('\n')];
   assert.deepEqual(before.map((line, i) => [line, after[i]]).filter(([a, b]) => a !== b), [['effort: max', 'effort: high'], ['    effort: max', '    effort: high']]);
   // The installed tree and the release stay byte-identical.
   assert.deepEqual(fs.readFileSync(installedFile), installed);
-  assert.equal(fs.readFileSync(path.join(project, '.harness/releases/rel-B/archon/harness/harness-task/harness-task.yaml'), 'utf8'), workflow({ releaseEffort: 'max', mapped: 'medium' }));
+  assert.equal(fs.readFileSync(path.join(project, '.harness/releases/rel-B/archon/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8'), workflow({ releaseEffort: 'max', mapped: 'medium' }));
   // The printed line names the applied level and its source.
   assert.ok(errs.includes(`effort: high (task ${ID})`), errs.join('\n'));
   fs.rmSync(dir, { recursive: true, force: true });
@@ -213,7 +213,7 @@ test('a card effort high launches from a temporary workflow source with high in 
 test('a card without the field launches the installed workflow unchanged at the manifest level, with no temporary folder', () => {
   const { project } = fixture();
   const errs = [];
-  const prep = standIn(() => prepareRun(project, 'harness-task', '', { task: ID, actor: ACTOR }), errs);
+  const prep = standIn(() => prepareRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }), errs);
   assert.equal(prep.where.includes('--workflow-source'), false);
   assert.equal(prep.workflowSourceDir, null);
   assert.deepEqual(leftoverSources(), []);
@@ -222,17 +222,17 @@ test('a card without the field launches the installed workflow unchanged at the 
 
 test('a hand-edited effort outside the levels refuses the run before any launch', () => {
   const { project } = fixture({ effort: 'impossible' });
-  assert.throws(() => standIn(() => prepareRun(project, 'harness-task', '', { task: ID, actor: ACTOR })), /names effort "impossible" on its card; use one of low, medium, high, xhigh, max/);
+  assert.throws(() => standIn(() => prepareRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR })), /names effort "impossible" on its card; use one of low, medium, high, xhigh, max/);
   assert.deepEqual(leftoverSources(), []);
 });
 
 test('the deliver route removes the temporary workflow source when the run ends, and preflight prints the line', async () => {
   const { project } = fixture({ effort: 'high' });
-  const report = standIn(() => preflightReport(project, 'harness-task', { task: ID, actor: ACTOR, env: process.env, auth: () => ({}) }));
+  const report = standIn(() => preflightReport(project, 'hornbook-task', { task: ID, actor: ACTOR, env: process.env, auth: () => ({}) }));
   assert.ok(report.lines.includes(`effort: high (task ${ID})`), report.lines.join('\n'));
   assert.deepEqual(leftoverSources(), [], 'a preflight writes no temporary folder');
   // runWorkflow is the deliver route: the stand-in Archon never names a run, so the launch ends and its folder is removed.
-  await standInAsync(() => assert.rejects(runWorkflow(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }), /cannot tell which run this was/));
+  await standInAsync(() => assert.rejects(runWorkflow(project, 'hornbook-task', '', { task: ID, actor: ACTOR, noWorktree: true }), /cannot tell which run this was/));
   assert.deepEqual(leftoverSources(), []);
 });
 
@@ -240,12 +240,12 @@ test('the deliver route removes the temporary workflow source when the run ends,
 test('the supervisor removes the temporary workflow source handed to it when the run ends', async () => {
   const { project } = fixture({ effort: 'high' });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-workflow-source-'));
-  const file = path.join(dir, '.archon/workflows/harness/harness-task/harness-task.yaml');
+  const file = path.join(dir, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, 'effort: high\n');
   const detach = fileURLToPath(new URL('../src/detach.mjs', import.meta.url));
   const spec = {
-    launch: 't', token: randomBytes(12).toString('hex'), host: os.hostname(), project, bin: process.execPath, workflow: 'harness-selftest',
+    launch: 't', token: randomBytes(12).toString('hex'), host: os.hostname(), project, bin: process.execPath, workflow: 'hornbook-selftest',
     args: ['--no-worktree', 'x'], argv: ['-e', '0'], limits: {}, dayBefore: {}, ledgerBefore: null,
     log: path.join(OS_TMP, 'supervisor.log'), workflowSourceDir: dir,
     timing: { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 5000, readMs: 5000 },

@@ -19,7 +19,7 @@ delete process.env.HB_READONLY;
 const fresh = (name) => fs.mkdtempSync(path.join(TEST_TMP, `dh663-${name}-`));
 const project = fresh('project');
 const worktree = fresh('wt');
-const run = (id, over = {}) => ({ id, workflow_name: 'harness-task', status: 'running', working_path: worktree, ...over });
+const run = (id, over = {}) => ({ id, workflow_name: 'hornbook-task', status: 'running', working_path: worktree, ...over });
 const asked = (runs, extra = {}, dir = project) => activationBlockers(dir, { list: () => ({ runs, ...extra }) });
 const GONE = 2 ** 22 + 12345; // above the largest pid Linux gives out
 
@@ -30,14 +30,14 @@ test('runs in their own worktree, finished runs and leftover records hold nothin
 });
 
 test('a run in the checkout itself and an integration run hold the activation, running or paused, each named', () => {
-  const { held } = asked([run('in-checkout', { working_path: project }), run('merge', { workflow_name: 'harness-integrate' }), run('free'),
+  const { held } = asked([run('in-checkout', { working_path: project }), run('merge', { workflow_name: 'hornbook-integrate' }), run('free'),
     // A paused run has no owner process; it is resumed later against the same files, so it still holds.
     run('waiting', { status: 'paused', working_path: project, metadata: { execution_owner: { host: os.hostname(), pid: GONE } } }),
     run('merge-paused', { status: 'paused', workflow_name: 'harness-integrate' })]);
   assert.equal(held.length, 4);
-  assert.match(held[0], /^run in-checkout \(harness-task\) is in progress and works in this checkout, not in a worktree of its own/);
+  assert.match(held[0], /^run in-checkout \(hornbook-task\) is in progress and works in this checkout, not in a worktree of its own/);
   assert.match(held[1], /^integration run merge is in progress/);
-  assert.match(held[2], /^run waiting \(harness-task\) is paused and works in this checkout/);
+  assert.match(held[2], /^run waiting \(hornbook-task\) is paused and works in this checkout/);
   assert.match(held[3], /^integration run merge-paused is paused/);
   const text = activationRefusal(held);
   assert.match(text, /^activation refused, nothing written: /);
@@ -55,7 +55,7 @@ test('a run list that cannot be read, or only part of it, is not a pass: the cal
   assert.deepEqual(activationBlockers(project, { list: () => ({ runs: [run('a')], total: 2 }) }), { held: [], unreadable: 'Archon listed 1 of 2 runs' });
   assert.deepEqual(asked([run('a')], { total: 1 }), { held: [], unreadable: null });
   // A run that is listed holds even when the list is short, so the option for an unreadable list cannot pass it.
-  const short = () => ({ runs: [{ id: 'm', workflow_name: 'harness-integrate', status: 'running' }], total: 2 });
+  const short = () => ({ runs: [{ id: 'm', workflow_name: 'hornbook-integrate', status: 'running' }], total: 2 });
   const shortly = activationBlockers(project, { list: short });
   assert.equal(shortly.unreadable, 'Archon listed 1 of 2 runs');
   assert.deepEqual(shortly.held.map((h) => h.split(',')[0]), ['integration run m is in progress']);
@@ -74,10 +74,10 @@ test('a run list that cannot be read, or only part of it, is not a pass: the cal
 });
 
 test('a list Archon could not scope to the project counts only runs of this checkout', () => {
-  const foreign = run('theirs', { workflow_name: 'harness-integrate', metadata: { workflow_source: { origin: fresh('other') } } });
-  const own = run('ours', { workflow_name: 'harness-integrate', metadata: { workflow_source: { origin: project } } });
+  const foreign = run('theirs', { workflow_name: 'hornbook-integrate', metadata: { workflow_source: { origin: fresh('other') } } });
+  const own = run('ours', { workflow_name: 'hornbook-integrate', metadata: { workflow_source: { origin: project } } });
   const { held } = asked([foreign, own, run('here', { working_path: project })], { scopeFallback: true });
-  assert.deepEqual(held.map((line) => line.split(' ').slice(0, 3).join(' ')), ['integration run ours', 'run here (harness-task)']);
+  assert.deepEqual(held.map((line) => line.split(' ').slice(0, 3).join(' ')), ['integration run ours', 'run here (hornbook-task)']);
 });
 
 test('a launch Archon has not named holds while its process lives, however old, and says where to look', () => {
@@ -128,7 +128,7 @@ test('the guard: a seen run refuses whatever the option; the option passes only 
 
 test('runsInProgress counts this project\'s running and paused runs, and nothing when the list cannot be read', () => {
   const project = fresh('count');
-  const run = (id, status, origin) => ({ id, workflow_name: 'harness-task', status, working_path: path.join(TEST_TMP, `wt-${id}`), metadata: { workflow_source: { origin } } });
+  const run = (id, status, origin) => ({ id, workflow_name: 'hornbook-task', status, working_path: path.join(TEST_TMP, `wt-${id}`), metadata: { workflow_source: { origin } } });
   const runs = [run('a', 'running', project), run('b', 'paused', project), run('c', 'completed', project), run('d', 'running', path.join(TEST_TMP, 'elsewhere'))];
   assert.equal(runsInProgress(project, { list: () => ({ runs, total: 4 }) }), 3, 'without a scope fallback every listed run is this project\'s');
   assert.equal(runsInProgress(project, { list: () => ({ runs, total: 4, scopeFallback: true }) }), 2, 'with one, only the runs started from this repository');
@@ -188,14 +188,14 @@ test('apply, upgrade, install, activate and rollback all meet the guard; --force
   assert.equal(readActive(p).release, 'shop-1.1.0');
 
   // A run that works in this checkout holds every activating command, whatever option is given.
-  fs.writeFileSync(runs, JSON.stringify({ runs: [{ id: 'r-here', workflow_name: 'harness-task', status: 'running', working_path: p }], total: 1 }));
+  fs.writeFileSync(runs, JSON.stringify({ runs: [{ id: 'r-here', workflow_name: 'hornbook-task', status: 'running', working_path: p }], total: 1 }));
   writeJson(path.join(p, 'harness.json'), { ...manifest, checks: { test: 'true', more: 'true' } });
   for (const args of [['upgrade', '--locked', '--bump', 'patch'], ['activate', first], ['activate', first, '--force'], ['activate', first, '--ignore-unreadable-runs'],
     ['rollback'], ['install', B], ['apply']]) {
     if (args[0] === 'apply') writeJson(path.join(p, 'harness.json'), { ...manifest, version: '2.0.0' });
     const r = hb(args);
     assert.equal(r.status, 1, `${args.join(' ')}: ${r.stderr}`);
-    assert.match(r.stderr, /activation refused, nothing written: run r-here \(harness-task\) is in progress and works in this checkout/, args.join(' '));
+    assert.match(r.stderr, /activation refused, nothing written: run r-here \(hornbook-task\) is in progress and works in this checkout/, args.join(' '));
     assert.equal(readActive(p).release, 'shop-1.1.0', args.join(' '));
   }
   // Installing without activating switches nothing, so nothing holds it.
@@ -222,7 +222,7 @@ test('apply, upgrade, install, activate and rollback all meet the guard; --force
 
   // Runs in their own worktrees do not hold an activation; hb says how many finish on their own release: the running
   // and the paused ones, not the finished or failed, and not a leftover whose owner process on this machine is gone.
-  const worktree = (id, status, extra = {}) => ({ id, workflow_name: 'harness-task', status, working_path: path.join(TEST_TMP, `wt-${id}`), ...extra });
+  const worktree = (id, status, extra = {}) => ({ id, workflow_name: 'hornbook-task', status, working_path: path.join(TEST_TMP, `wt-${id}`), ...extra });
   const leftover = worktree('r-gone', 'running', { metadata: { execution_owner: { host: os.hostname(), pid: 2 ** 22 + 12345 } } });
   fs.writeFileSync(runs, JSON.stringify({ runs: [worktree('r-1', 'running'), worktree('r-2', 'paused'), worktree('r-3', 'completed'), worktree('r-4', 'failed'), leftover], total: 5 }));
   for (const args of [['activate', 'shop-1.1.0'], ['rollback']]) {

@@ -7,7 +7,7 @@ import { builderIdentity, compareHb, hbId, unknownWhy } from './identity.mjs';
 import { withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { git, readJson, sha256, storeDir, writeJsonAtomic } from './util.mjs';
-import { lockPath, showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
+import { lockPath, showState, STATE_DIRS, statePath, stateRel, WORKFLOW_LAYOUT, OLD_WORKFLOW_LAYOUT } from './names.mjs';
 
 export { compareHb, compareVersions, hbId } from './identity.mjs';
 
@@ -163,7 +163,7 @@ export function startChanges(project, { since = null } = {}) {
   }
   // Workflow files: the steps added, removed or changed.
   const names = (snap, re) => Object.keys(snap.files).filter((f) => re.test(f));
-  const WF = /^\.archon\/workflows\/harness\/(?!\.shared\/).+\.ya?ml$/;
+  const WF = /^\.archon\/workflows\/(?:hornbook|harness)\/(?!\.shared\/).+\.ya?ml$/;
   for (const rel of [...new Set([...names(now, WF), ...names(then, WF)])].sort()) {
     const a = stepsOf(textOf(then, rel), ids), b = stepsOf(textOf(now, rel), ids);
     const d = diff(a, b, (x, y) => x.text === y.text);
@@ -313,10 +313,10 @@ export function versionsOf(project, me = thisHb()) {
 const inState = (f, rel) => STATE_DIRS.some((d) => f.startsWith(`${d}/${rel}`));
 const PARTS = [
   ['hooks', (f) => /^\.claude\/skills\/[^/]+\/hooks\//.test(f)],
-  ['policy', (f) => /^\.claude\/skills\/[^/]+\/policy\.md$|^\.archon\/workflows\/harness\/\.shared\/policy\.md$/.test(f)],
+  ['policy', (f) => /^\.claude\/skills\/[^/]+\/policy\.md$|^\.archon\/workflows\/(?:hornbook|harness)\/\.shared\/policy\.md$/.test(f)],
   ['skills and plugins for Claude Code', (f) => f.startsWith('.claude/skills/')],
   ['skills for Codex', (f) => f.startsWith('.agents/skills/')],
-  ['workflows', (f) => f.startsWith('.archon/workflows/harness/')],
+  ['workflows', (f) => [WORKFLOW_LAYOUT, OLD_WORKFLOW_LAYOUT].some(({ installed }) => f.startsWith(`${installed}/`))],
   ['task script', (f) => inState(f, 'bin/')],
   ['rules', (f) => inState(f, 'rules/')],
 ];

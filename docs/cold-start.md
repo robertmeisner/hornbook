@@ -38,7 +38,7 @@ Ledger: DH-1 READY; `po` and `owner` human:robert, `coordinator` claude:coord, `
 hb brief
 hb start --as codex:w1
 hb task claim DH-1 --as codex:w1
-hb run harness-task --task DH-1 --as codex:w1
+hb run hornbook-task --task DH-1 --as codex:w1
 hb run --wait <the run id it printed> --as codex:w1
 ```
 
@@ -46,13 +46,13 @@ As claude:coord instead, the last three are `hb task claim DH-1 --as claude:coor
 
 ## Situation 2: a builder whose check fails
 
-Ledger: DH-1 IMPLEMENTING, claimed by codex:w1; its `harness-task` run ended `failed` with one failed check.
+Ledger: DH-1 IMPLEMENTING, claimed by codex:w1; its `hornbook-task` run ended `failed` with one failed check.
 
 ```sh
 hb run --check <run id> --as codex:w1       # records it; failedChecks and problems name the check
 ```
 
-Then read that check's log, `check-<name>.log`, in the run's artifacts (`hb ui` shows them). If the change caused it, either continue the failed run in its own worktree, keeping its uncommitted files, with `hb run --resume <run id> --as codex:w1`, or start over with `hb run harness-task --task DH-1 --as codex:w1`, which cuts a fresh worktree (the old one stays until `hb clean`); then `hb run --wait <the run id it printed> --as codex:w1`. If it did not, record why and stop: `hb task lesson "<the command, its output and why the cause lies outside DH-1>" --task DH-1 --as codex:w1`, and report it to the coordinator. Never weaken or skip the test, or edit files outside the task's paths.
+Then read that check's log, `check-<name>.log`, in the run's artifacts (`hb ui` shows them). If the change caused it, either continue the failed run in its own worktree, keeping its uncommitted files, with `hb run --resume <run id> --as codex:w1`, or start over with `hb run hornbook-task --task DH-1 --as codex:w1`, which cuts a fresh worktree (the old one stays until `hb clean`); then `hb run --wait <the run id it printed> --as codex:w1`. If it did not, record why and stop: `hb task lesson "<the command, its output and why the cause lies outside DH-1>" --task DH-1 --as codex:w1`, and report it to the coordinator. Never weaken or skip the test, or edit files outside the task's paths.
 
 ## Situation 3: a coordinator with two tasks at VERIFY
 

@@ -28,7 +28,7 @@ const GIT_ID = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
 const pick = (provider, model) => ({ provider, model, effort: 'high' });
 const release = (picks, over = {}) => ({
   id: 'fixture-1.0.0', components: {}, plugins: [], skills: {}, tools: {}, agents: ['claude', 'codex'],
-  archon: { provider: 'claude', providers: ['claude'], models: { 'harness-task': { implement: picks } } },
+  archon: { provider: 'claude', providers: ['claude'], models: { 'hornbook-task': { implement: picks } } },
   ...over,
 });
 const project = (rel) => {
@@ -72,7 +72,7 @@ test('a project that uses DeepSeek keeps its probe line, and one that uses Codex
   const deepseek = text(report(release(pick('claude', 'deepseek-flash'))));
   assert.match(deepseek, /probe deepseek never/);
   assert.match(deepseek, /probe due: no successful DeepSeek observation/);
-  const mixed = report(release(pick('codex', 'gpt-6.1-terra'), { ...rtk, archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: pick('codex', 'gpt-6.1-terra') } } } }));
+  const mixed = report(release(pick('codex', 'gpt-6.1-terra'), { ...rtk, archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'hornbook-task': { implement: pick('codex', 'gpt-6.1-terra') } } } }));
   assert.deepEqual(mixed.nextSteps.map((s) => s.id), ['codex-rtk-hook', 'codex-trust']);
 });
 
@@ -172,8 +172,8 @@ test('hb brief names the command that registers the project when Archon falls ba
   const { project: dir } = setup(0);
   const result = brief(dir, { fetch: false, archon: { runs: () => ({ runs: [], scopeFallback: true }), get: () => ({}) } });
   assert.equal(result.runs.active.unavailable, "Archon's run list fell back to another scope");
-  assert.match(result.runs.active.fix, /hb run harness-groom --task <task id>/);
-  assert.match(briefText(result), /runs in progress\nunavailable: Archon's run list fell back to another scope\n {2}fix: Archon does not list this project yet; its first run registers it: hb run harness-groom --task <task id>\n/);
+  assert.match(result.runs.active.fix, /hb run hornbook-groom --task <task id>/);
+  assert.match(briefText(result), /runs in progress\nunavailable: Archon's run list fell back to another scope\n {2}fix: Archon does not list this project yet; its first run registers it: hb run hornbook-groom --task <task id>\n/);
   const other = brief(dir, { fetch: false, archon: { runs: () => { throw new Error('archon exploded'); }, get: () => ({}) } });
   assert.equal('fix' in other.runs.active, false);
 });

@@ -1,4 +1,4 @@
-// A stand-in Archon for harness-integrate tests, loaded with --require into a copied node binary under tools/archon/.
+// A stand-in Archon for hornbook-integrate tests, loaded with --require into a copied node binary under tools/archon/.
 // It keeps its runs in $FAKE_ARCHON_STATE/db.json. `workflow run` cuts a real worktree from --from, runs the real
 // gate.mjs merge and candidate commands in it, then applies the mode in $FAKE_ARCHON_STATE/mode.json:
 // merge (default), ff, noop, extra, tree, dirty, gate-fail, forged-checks, message, none, two, quiet.
@@ -40,10 +40,10 @@ else if (sub === 'run') {
     db.n += 1;
     const id = `00000000-0000-4000-8000-${String(db.n).padStart(12, '0')}`;
     const wt = at(`wt-${db.n}`);
-    const added = git(project, 'worktree', 'add', '-q', '-b', name === 'harness-task' ? flag('--branch') : `${flag('--branch')}-${db.n}`, wt, name === 'harness-task' ? `origin/${flag('--base')}` : flag('--from'));
+    const added = git(project, 'worktree', 'add', '-q', '-b', name === 'hornbook-task' ? flag('--branch') : `${flag('--branch')}-${db.n}`, wt, name === 'hornbook-task' ? `origin/${flag('--base')}` : flag('--from'));
     if (added.status !== 0) throw Error(JSON.stringify({ args, error: added.stderr }));
     const [, target, reviewed] = message.match(/target=(\w+) reviewed=(\w+)/) ?? [];
-    if (name === 'harness-task') {
+    if (name === 'hornbook-task') {
       const baseline = git(wt, 'rev-parse', 'HEAD').stdout.trim();
       fs.mkdirSync(path.join(wt, 'docs'), { recursive: true });
       fs.writeFileSync(path.join(wt, 'docs/change.md'), 'small change\n');

@@ -43,10 +43,10 @@ const VERSION = 'a'.repeat(64);
 const SUPPORTED = { supported: true, reason: 'test mechanism' };
 const at = (run, iso) => iso;
 // A runs.jsonl line hb wrote for a finished run, and the managed delivery launch line that attributed it to the task.
-const line = (run, iso, extra = {}) => ({ run, workflow: 'harness-task', at: at(run, iso), artifacts: `/art/${run}`, verdict: 'blocked', ...extra });
-const launch = (run, iso, deliveryLaunch = { task: TASK, branch: `hb/harness-task-${run}`, taskBranch: 'hb/task/DH-9' }) => ({ run, workflow: 'harness-task', at: iso, deliveryLaunch });
+const line = (run, iso, extra = {}) => ({ run, workflow: 'hornbook-task', at: at(run, iso), artifacts: `/art/${run}`, verdict: 'blocked', ...extra });
+const launch = (run, iso, deliveryLaunch = { task: TASK, branch: `hb/hornbook-task-${run}`, taskBranch: 'hb/task/DH-9' }) => ({ run, workflow: 'hornbook-task', at: iso, deliveryLaunch });
 const rec = (run, over = {}) => ({
-  run, workflow: 'harness-task', status: 'failed', verdict: 'blocked', artifacts: `/art/${run}`, workingPath: `/wt/${run}`,
+  run, workflow: 'hornbook-task', status: 'failed', verdict: 'blocked', artifacts: `/art/${run}`, workingPath: `/wt/${run}`,
   provenance: {
     criteriaSnapshot: { id: TASK, version: VERSION.slice(0, 12) }, task: `Backlog task ${TASK} (version ${VERSION}): x`,
     requestedModel: 'opus',
@@ -124,7 +124,7 @@ test('resumeDecision: completed, paused, live, missing and unorderable evidence 
   // No record at all, a pending launch with no run id, a malformed line and an unreadable time each make the latest
   // prior run unknowable, so none of them may fall through to an older run.
   assert.equal(decide(prior({ runs: both(), records: [] })).code, 'evidence-unavailable');
-  assert.equal(decide(prior({ runs: [{ workflow: 'harness-task', deliveryLaunch: { task: TASK, branch: 'hb/harness-task-9' } }] })).code, 'evidence-unavailable');
+  assert.equal(decide(prior({ runs: [{ workflow: 'hornbook-task', deliveryLaunch: { task: TASK, branch: 'hb/hornbook-task-9' } }] })).code, 'evidence-unavailable');
   assert.equal(decide(prior({ runs: both(), records: [rec('r1')], malformed: 1 })).code, 'evidence-unavailable');
   assert.equal(decide(prior({ runs: [launch('r1', undefined), line('r1', undefined)], records: [rec('r1')] })).code, 'evidence-unavailable');
   // A run for another task is not a candidate at all.
@@ -139,7 +139,7 @@ test('resumeDecision: a changed provider, model or task version starts fresh; so
   assert.equal(decide(prior({ runs: both(), records: recOf({ bindings: { implement: { provider: 'codex', requestedModel: 'opus' } } }) })).code, 'provider-changed');
   assert.equal(decide(prior({ runs: both(), records: recOf({ bindings: { implement: { provider: 'claude', requestedModel: 'sonnet' } }, provenance: { criteriaSnapshot: { id: TASK, version: VERSION.slice(0, 12) }, requestedModel: 'sonnet' } }) })).code, 'model-changed');
   assert.equal(decide(prior({ runs: both(), records: recOf({ provenance: { criteriaSnapshot: { id: TASK, version: 'b'.repeat(12) }, requestedModel: 'opus' } }) })).code, 'task-version-changed');
-  assert.equal(decide(prior({ runs: both({ task: TASK, branch: 'hb/harness-task-1', taskBranch: 'hb/task/DH-8' }), records: recOf({}) })).code, 'branch-changed');
+  assert.equal(decide(prior({ runs: both({ task: TASK, branch: 'hb/hornbook-task-1', taskBranch: 'hb/task/DH-8' }), records: recOf({}) })).code, 'branch-changed');
   // A run with no managed launch line (an explicit branch or --no-worktree run) proves no task branch.
   assert.equal(decide(prior({ runs: [line('r1', '2026-01-01T00:00:10.000Z')], records: recOf({}) })).code, 'branch-unavailable');
 });
@@ -183,7 +183,7 @@ test('resumeDecision: the pinned Archon starts fresh with the unsupported mechan
 // --- model-mapping fallback ---
 
 // A project building the real workflows in the include list, with an optional workflow-models.yaml.
-function project(models, include = ['.shared', 'harness-task']) {
+function project(models, include = ['.shared', 'hornbook-task']) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'sessions-'));
   const components = (c) => path.join(REPO, 'components', c);
   writeJson(path.join(dir, 'harness.json'), {
@@ -202,20 +202,20 @@ function project(models, include = ['.shared', 'harness-task']) {
 }
 
 const fixContexts = (rel) => {
-  const yaml = fs.readFileSync(path.join(rel, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(rel, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
   return [1, 2, 3].map((r) => yaml.match(new RegExp(`^  - id: fix-r${r}\\n[^]*?^    context: (.*)$`, 'm'))[1]);
 };
 
 test('a fix mapped to another provider, model or effort than implement starts fresh and is reported; a matching one resumes', async () => {
   for (const fix of ['codex/gpt-6.1-sol high', 'claude/sonnet high', 'claude/opus low']) {
-    const built = await buildRelease(project(`default: claude/opus high\nharness-task.fix: ${fix}\n`), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
+    const built = await buildRelease(project(`default: claude/opus high\nhornbook-task.fix: ${fix}\n`), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
     assert.deepEqual(fixContexts(built.dir), ['fresh', 'fresh', 'fresh'], fix);
-    const fallbacks = { 'harness-task': [{ node: 'fix', source: 'implement' }] };
+    const fallbacks = { 'hornbook-task': [{ node: 'fix', source: 'implement' }] };
     assert.deepEqual(built.sessionFallbacks, fallbacks, fix);
     assert.deepEqual(readJson(path.join(built.dir, 'release.json')).sessionFallbacks, fallbacks, fix);
-    assert.equal(readJson(path.join(built.dir, 'release.json')).sessions['harness-task']['fix-r1'], 'fresh');
+    assert.equal(readJson(path.join(built.dir, 'release.json')).sessions['hornbook-task']['fix-r1'], 'fresh');
   }
-  for (const models of ['default: claude/opus high\nharness-task.fix: claude/opus high\n', undefined]) {
+  for (const models of ['default: claude/opus high\nhornbook-task.fix: claude/opus high\n', undefined]) {
     const built = await buildRelease(project(models), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
     assert.deepEqual(fixContexts(built.dir), Array(3).fill('{ resume: implement }'), String(models));
     assert.deepEqual(built.sessionFallbacks, {});
@@ -224,9 +224,9 @@ test('a fix mapped to another provider, model or effort than implement starts fr
 });
 
 test('groom reviewers keep their mapped provider and model in every round and continue their own previous round', async () => {
-  const models = 'default: claude/opus high\nharness-groom.grill-structure: codex/gpt-6.1-sol medium\nharness-groom.grill-risk: codex/gpt-6.1-sol high\n';
-  const built = await buildRelease(project(models, ['.shared', 'harness-groom']), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
-  const yaml = fs.readFileSync(path.join(built.dir, 'archon/harness/harness-groom/harness-groom.yaml'), 'utf8');
+  const models = 'default: claude/opus high\nhornbook-groom.grill-structure: codex/gpt-6.1-sol medium\nhornbook-groom.grill-risk: codex/gpt-6.1-sol high\n';
+  const built = await buildRelease(project(models, ['.shared', 'hornbook-groom']), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
+  const yaml = fs.readFileSync(path.join(built.dir, 'archon/hornbook/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   const node = (id) => yaml.match(new RegExp(`^  - id: ${id}\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
   const picks = (block) => ({ provider: block.match(/^    provider: (.*)$/m)?.[1], model: JSON.parse(block.match(/^    model: (.*)$/m)[1]), effort: block.match(/^    effort: (.*)$/m)?.[1] });
   const codex = (effort) => ({ provider: 'codex', model: 'gpt-6.1-sol', effort });
@@ -238,24 +238,24 @@ test('groom reviewers keep their mapped provider and model in every round and co
     assert.deepEqual(picks(node(`synthesize-r${r}`)), claude, `synthesize-r${r}`);
   }
   const release = readJson(path.join(built.dir, 'release.json'));
-  const sessions = release.sessions['harness-groom'];
+  const sessions = release.sessions['hornbook-groom'];
   for (const id of ['grill-structure', 'grill-risk', 'synthesize']) {
     assert.equal(sessions[`${id}-r1`], 'fresh');
     for (const r of [2, 3]) assert.deepEqual(sessions[`${id}-r${r}`], { resume: `${id}-r${r - 1}` }, `${id}-r${r}`);
   }
-  assert.equal(release.sessionFallbacks['harness-groom'], undefined);
+  assert.equal(release.sessionFallbacks['hornbook-groom'], undefined);
   assert.deepEqual(built.sessionFallbacks, {});
 });
 
 test('hb build prints the session fallbacks, also when the build is unchanged', () => {
-  const dir = project('default: claude/opus high\nharness-task.fix: codex/gpt-6.1-sol high\n');
+  const dir = project('default: claude/opus high\nhornbook-task.fix: codex/gpt-6.1-sol high\n');
   const env = { ...process.env, HB_HOME: process.env.HB_HOME };
   for (const unchanged of [false, true]) {
     const r = spawnSync(process.execPath, [path.join(REPO, 'bin/hb.mjs'), 'build', '--project', dir], { encoding: 'utf8', env, windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
     const out = JSON.parse(r.stdout);
     assert.equal(out.unchanged, unchanged);
-    assert.deepEqual(out.sessionFallbacks, { 'harness-task': [{ node: 'fix', source: 'implement' }] });
+    assert.deepEqual(out.sessionFallbacks, { 'hornbook-task': [{ node: 'fix', source: 'implement' }] });
   }
 });
 

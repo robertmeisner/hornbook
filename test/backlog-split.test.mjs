@@ -36,7 +36,7 @@ function prepareParent(project, id) {
 
 // Writes one settled groom run's artifacts and its .harness/runs.jsonl line. `mutate` changes the artifacts after the
 // run record and evidence are written, to prove the command rechecks them.
-function writeRun(project, id, { drafts = 2, version, status = 'completed', verdict = 'passed', problems = [], taskId = id, workflow = 'harness-groom', mutate, owner } = {}) {
+function writeRun(project, id, { drafts = 2, version, status = 'completed', verdict = 'passed', problems = [], taskId = id, workflow = 'hornbook-groom', mutate, owner } = {}) {
   const run = runId();
   const artifacts = tmp();
   const round = path.join(artifacts, 'rounds', '1');
@@ -179,7 +179,7 @@ test('split refuses an ineligible run, changed evidence, a moved parent and an u
   prepareParent(p.project, 'DH-1');
   const version = task(p.project, ['status', 'DH-1', '--json']).version;
 
-  refuses(p.project, ['split', 'DH-1', '--run', 'no-such-run'], /cannot find harness-groom run no-such-run/);
+  refuses(p.project, ['split', 'DH-1', '--run', 'no-such-run'], /cannot find hornbook-groom run no-such-run/);
 
   const failed = writeRun(p.project, 'DH-1', { version, status: 'failed', verdict: 'blocked' });
   refuses(p.project, ['split', 'DH-1', '--run', failed.run], /only a completed, passed run/);

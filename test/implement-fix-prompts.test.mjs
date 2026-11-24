@@ -1,4 +1,4 @@
-// DH-126: the implement and fix prompts of harness-task.yaml name the failure evidence of an earlier try, run only the
+// DH-126: the implement and fix prompts of hornbook-task.yaml name the failure evidence of an earlier try, run only the
 // checks closest to the change, one at a time, and never let a time finding weaken a test. The text is read from the
 // workflow source with whitespace collapsed; nothing is run and no file is written.
 import assert from 'node:assert/strict';
@@ -8,14 +8,14 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const YAML = path.join(root, 'components/workflows/harness-task/harness-task.yaml');
+const YAML = path.join(root, 'components/workflows/hornbook-task/hornbook-task.yaml');
 
 // The text from a start marker up to the next end marker, whitespace collapsed to single spaces.
 function section(src, from, to) {
   const start = src.indexOf(from);
-  assert.ok(start >= 0, `${from} is in harness-task.yaml`);
+  assert.ok(start >= 0, `${from} is in hornbook-task.yaml`);
   const end = src.indexOf(to, start + from.length);
-  assert.ok(end > start, `${to} follows ${from} in harness-task.yaml`);
+  assert.ok(end > start, `${to} follows ${from} in hornbook-task.yaml`);
   return src.slice(start, end).replace(/\s+/g, ' ');
 }
 

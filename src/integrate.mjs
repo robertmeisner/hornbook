@@ -1,4 +1,4 @@
-// harness-integrate on the host: launch pins the task facts and target in a git-ignored journal, the model-free run
+// hornbook-integrate on the host: launch pins the task facts and target in a git-ignored journal, the model-free run
 // prepares a merge candidate, and finish checks that candidate again, re-runs the release checks, re-reads every pin
 // and the permission, updates the target by compare-and-swap and records one verify receipt.
 // The journal is an index only: every value that carries authority is read again from git, origin or the ledger.
@@ -12,11 +12,11 @@ import { acquireHeavyCheckSync, CUSTODY_ENV } from '../components/backlog/lib/he
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
-import { MANIFEST_NAMES, stateName, statePath, stateRel } from './names.mjs';
+import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, sha256 } from './util.mjs';
 
-export const INTEGRATE = 'harness-integrate';
+export const INTEGRATE = 'hornbook-integrate';
 
 // Refusal codes. retry: hb run --check may finish later; hold: needs a person (or --reconcile); final: launch again.
 // Codes in KEEP are refused without writing the journal: another process may own it, or nothing changed.
@@ -79,7 +79,7 @@ const finished = (j) => j.phase === 'done' || (j.phase === 'refused' && REFUSALS
 // Any journal that is not finished blocks a new launch: a retryable refusal leaves a run that hb run --check may still
 // finish, and two open integrations of one task would compete for the same target.
 export const blocking = (j) => !finished(j);
-// The unfinished harness-integrate journal of a task, if any: a lane leaves such a task to its own run.
+// The unfinished hornbook-integrate journal of a task, if any: a lane leaves such a task to its own run.
 export const openIntegration = (project, task) => journals(project).find((x) => x.j.task === task && blocking(x.j)) ?? null;
 
 // Records a refusal in the journal with the phase it was refused at, unless the code leaves the journal as it is.
@@ -198,9 +198,9 @@ const freshRead = (project, args, fail) => {
 };
 const throwRefusal = (code, message) => { throw new Refusal(code, message); };
 
-export const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
+export const checksOf = (project, release) => readJson(sharedWorkflowFile(releasePath(project, release), 'checks.json'), {});
 export const setupOf = (project, release) => {
-  const file = path.join(releasePath(project, release), 'archon/harness/.shared/check-setup.json');
+  const file = sharedWorkflowFile(releasePath(project, release), 'check-setup.json');
   if (!fs.existsSync(file)) return null;
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) ?? false; } catch { return false; }
 };
@@ -237,7 +237,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}`
       : open?.j.run ? `; finish it with hb run --check ${open.j.run} --as ${open.j.actor}${open.j.refusal && PHASES.includes(open.j.refusal.from) && PHASES.indexOf(open.j.refusal.from) < PHASES.indexOf('intent') ? `, or close the refused attempt with hb run --check ${open.j.run} --as ${open.j.actor} --close` : ''}` : '';
     if (open) throw new Refusal('run-unfinished', `${task} has an unfinished integration ${open.j.run ?? open.j.launch} at ${open.j.phase}${open.j.refusal ? ` (${open.j.refusal.code})` : ''}${stuck}`, open.file);
-    const active = (listRuns().runs ?? []).filter((r) => r.workflow_name === INTEGRATE && UNFINISHED_RUN.includes(r.status) && String(r.user_message ?? '').trim().split(' ')[0] === task);
+    const active = (listRuns().runs ?? []).filter((r) => currentWorkflow(r.workflow_name) === INTEGRATE && UNFINISHED_RUN.includes(r.status) && String(r.user_message ?? '').trim().split(' ')[0] === task);
     if (active.length) throw new Refusal('run-unfinished', `Archon has an unfinished ${INTEGRATE} run for ${task}: ${active.map((r) => r.id).join(', ')}`);
     const target = rev(project, fetched.ref);
     const release = readActive(project).release;
@@ -298,7 +298,7 @@ export function recoverLaunch(project, launchId, actor, listRuns) {
     if (actor !== j.actor) throw new Refusal('wrong-actor', `only ${j.actor} may recover launch ${launchId}`);
     const listing = listRuns();
     if (!Array.isArray(listing?.runs)) throw new Refusal('ambiguous-launch', 'Archon did not return a run list');
-    const matches = listing.runs.filter((r) => r.workflow_name === INTEGRATE && String(r.user_message ?? '').trim() === j.message);
+    const matches = listing.runs.filter((r) => currentWorkflow(r.workflow_name) === INTEGRATE && String(r.user_message ?? '').trim() === j.message);
     if (matches.length !== 1) throw new Refusal('ambiguous-launch', `${matches.length} runs match launch ${launchId}; its journal remains pending`);
     return { launch: launchId, run: matches[0].id, journal: bindLaunch(project, j, matches[0].id) };
   });
@@ -415,7 +415,7 @@ export function integrationReuse(record, { tree, head, release, checks, tiers = 
 // The execution contract recorded with each host check (DH-678): the runtime and the release's check limit, by the same
 // check-limit.json/test-budget.json rule sourceChecks() applies, so a groom gate can hold a reused check to it.
 export function checkExecution(project, release) {
-  const shared = path.join(releasePath(project, release), 'archon/harness/.shared');
+  const shared = sharedWorkflowFile(releasePath(project, release), '');
   const limitFile = path.join(shared, 'check-limit.json');
   const budget = readJson(path.join(shared, 'test-budget.json'), {});
   const seconds = exists(limitFile) ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
@@ -436,7 +436,7 @@ function sourceChecks(project, j, candidate) {
     // Source-run records have no retained host setup proof; run fresh when one is required.
     if (j.checkSetup) return null;
     const release = releasePath(project, j.release);
-    const shared = path.join(release, 'archon/harness/.shared');
+    const shared = sharedWorkflowFile(release, '');
     const tiersFile = path.join(shared, 'check-tiers.json');
     const tiers = exists(tiersFile) ? readJson(tiersFile) : null;
     if (exists(tiersFile) && (!tiers || !tiers.full)) return null;
@@ -448,7 +448,7 @@ function sourceChecks(project, j, candidate) {
       if (!value.ok) continue;
       const review = JSON.parse(value.stdout);
       if (review.head !== j.reviewedHead || review.base !== j.batchBaseline || !review.run) continue;
-      const record = verifyRun(project, review.run, 'harness-task');
+      const record = verifyRun(project, review.run, 'hornbook-task');
       if (!String(record.provenance?.task ?? '').startsWith(`Backlog task ${j.task} `)) continue;
       const wtHead = record.workingPath && git(record.workingPath, 'rev-parse', 'HEAD');
       if (!wtHead?.ok || wtHead.stdout.trim() !== j.reviewedHead) continue;
@@ -551,7 +551,7 @@ export function keepOutput(project, run, bytes) {
 // The release's singleTest command (DH-1000): an argv array with exactly one whole argument {test}; null when it has none or the file is unreadable.
 export function singleTestOf(project, release) {
   try {
-    const argv = readJson(path.join(releasePath(project, release), 'archon/harness/.shared/check-tiers.json'), {}).singleTest;
+    const argv = readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {}).singleTest;
     return Array.isArray(argv) && argv.every((x) => typeof x === 'string' && x.trim()) && argv.filter((x) => x === '{test}').length === 1 && !argv.some((x) => x !== '{test}' && x.includes('{test}')) ? argv : null;
   } catch { return null; }
 }

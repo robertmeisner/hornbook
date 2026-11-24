@@ -3,7 +3,7 @@
 // once, on the head of the chain; `land` pushes that head and records one verify receipt per task and nothing else: a
 // recheck is recorded by its reviewer, never by the lane. Each task keeps its
 // own compared range (the lane before its merge .. its merge commit), so the ledger's range check and the independent
-// recheck of a changed patch work per task as they do for harness-integrate. The lane never accepts a task.
+// recheck of a changed patch work per task as they do for hornbook-integrate. The lane never accepts a task.
 // The state file is an index only: every value that carries authority is read again from git, origin or the ledger.
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -91,7 +91,7 @@ function sound(lane) {
 }
 
 // The lane never records a recheck: the reviewer does, through the routes every recheck takes.
-const recheckRoute = (s) => `hb task record ${s.task} recheck --file <recheck.json> --as <reviewer>, with {"subject":"code","head":"${s.merge}","findings":[]} in the file (each finding: {"id","severity","text"}), or hb run harness-recheck --task ${s.task} --subject code --head ${s.merge} --as <reviewer>`;
+const recheckRoute = (s) => `hb task record ${s.task} recheck --file <recheck.json> --as <reviewer>, with {"subject":"code","head":"${s.merge}","findings":[]} in the file (each finding: {"id","severity","text"}), or hb run hornbook-recheck --task ${s.task} --subject code --head ${s.merge} --as <reviewer>`;
 const materialOf = (project, lane, task) => path.join(folder(project, lane), `recheck-${task}.txt`);
 
 // The material an independent reviewer needs to recheck a merge whose patch differs from the reviewed one. Read only.
@@ -165,7 +165,7 @@ function handOff(project, lane, { task, base, reviewedHead: rh, files }) {
     'git fetch origin', `git worktree add --detach ${tmp} origin/${branch}`, `git -C ${tmp} merge --no-edit origin/${lane.integration}`,
     `# resolve only the files below, run the checks closest to them, then: git -C ${tmp} add <files> && git -C ${tmp} commit --no-edit`,
     `git -C ${tmp} push origin HEAD:${branch}`, `git worktree remove ${tmp}`, '',
-    `Then a reviewer who is not the implementer rechecks the new head, covering the resolution (git show --remerge-diff <merge>): hb run harness-recheck --task ${task} --subject code --as <reviewer>. ${task} then joins the next lane. A resolution that would change what a task listed below does stops there and goes back to the coordinator.`,
+    `Then a reviewer who is not the implementer rechecks the new head, covering the resolution (git show --remerge-diff <merge>): hb run hornbook-recheck --task ${task} --subject code --as <reviewer>. ${task} then joins the next lane. A resolution that would change what a task listed below does stops there and goes back to the coordinator.`,
     ...files.flatMap((f) => [
       '', `## ${f}`, '', `Lane commits that changed it (${short(mb)}..${short(base)}):`, g('log', '--first-parent', '--format=%h %s', `${mb}..${base}`, '--', f) || '(none)',
       '', `The lane side, ${short(mb)}..${short(base)}:`, '```diff', g('diff', `${mb}..${base}`, '--', f), '```',
@@ -215,7 +215,7 @@ function addTask(project, lane, task, lines, earlier = []) {
   }
   const suffix = mergeSuffix(project, lane.base);
   if (!suffix.ok) throw new Error(suffix.reason);
-  // The subject is the one harness-integrate gives its merge commit.
+  // The subject is the one hornbook-integrate gives its merge commit.
   const message = path.join(folder(project, lane), `merge-${task}.txt`);
   fs.writeFileSync(message, `Integrate ${task} (${short(rh)})${suffix.suffix ? ` ${suffix.suffix}` : ''}\n\nIntegrated in a batch of several tasks, with one run of the checks on the head of the batch.\n`);
   let how = 'clean merge', files = [];
@@ -472,7 +472,7 @@ export function laneLand(project, { actor }) {
       // of the lane, ending at T; a push is of the whole lane, so T is H whenever this call may push.
       const k = tip ? heldOf(project, lane, tip) : 0;
       const pushed = k > 0, steps = pushed ? lane.steps.slice(0, k) : lane.steps, T = steps.at(-1)?.merge ?? H, ids = steps.map((s) => s.task);
-      // The authority rule of harness-integrate, read from the ledger now and before anything is written.
+      // The authority rule of hornbook-integrate, read from the ledger now and before anything is written.
       const read = () => steps.map((s) => {
         const show = fresh(project, ['show', s.task, '--json']);
         if (!(show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])]).includes(actor)) throw new Error(`${actor} is not the coordinator (${show.meta.coordinator || 'none'}) or PO (${show.meta.po || 'none'}) of ${s.task}; nothing is pushed or recorded`);

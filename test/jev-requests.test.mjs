@@ -9,7 +9,7 @@ import { fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.
 import { callsLogged, gateRepoWith, gateRun, standIn } from './jev-helpers.mjs';
 import { MAX_REQUEST_CHARS, requestSize } from '../components/backlog/lib/jev.mjs';
 
-const MARKER = '.archon/workflows/harness/.shared/jev.json';
+const MARKER = '.archon/workflows/hornbook/.shared/jev.json';
 const LIMIT = `over the limit of ${MAX_REQUEST_CHARS}`;
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 // Three findings of 40,000 characters each: two fit in one request, the third starts the next.
@@ -114,7 +114,7 @@ const check = (p, args, env = {}) => run(p.project, ['jev-check', ...args], { en
 // Each finding gets its own grill receipt; pad adds characters to that receipt only.
 function jevCheckRepo(findings) {
   const p = fixtures.tasks(1);
-  fs.mkdirSync(path.join(p.project, '.archon/workflows/harness/.shared'), { recursive: true });
+  fs.mkdirSync(path.join(p.project, '.archon/workflows/hornbook/.shared'), { recursive: true });
   fs.writeFileSync(path.join(p.project, MARKER), JSON.stringify({ enabled: true }));
   findings.forEach((f, k) => {
     const body = { findings: [{ id: 'F1', severity: 'blocker', text: `tighten ${k}` }], ...(f.pad && { note: 'x'.repeat(f.pad) }) };

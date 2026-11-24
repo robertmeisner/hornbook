@@ -11,7 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SHARED_SRC = path.join(root, 'components/workflows/.shared');
 const GATE = path.join(SHARED_SRC, 'gate.mjs');
-const SHARED = '.archon/workflows/harness/.shared';
+const SHARED = '.archon/workflows/hornbook/.shared';
 const FLAGS = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${pathToFileURL(path.join(SHARED_SRC, 'file-times.mjs')).href} --test-reporter-destination=stdout`;
 
 test('file-times: one line per file, slowest first, from the top-level durations only', async () => {

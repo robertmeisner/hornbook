@@ -1,6 +1,6 @@
 // DH-138: a build commits on the task branch and never pushes it. hb run publishes a claimed task's branch when its run
 // passes, and the commit checks count from the run's start commit, not from origin's task branch. These are text checks
-// on the component sources: the harness-task prompts and commit checks, the drafting guidance and the documents.
+// on the component sources: the hornbook-task prompts and commit checks, the drafting guidance and the documents.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import { guideText } from './guide-text.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
-const YAML = read('components/workflows/harness-task/harness-task.yaml');
+const YAML = read('components/workflows/hornbook-task/hornbook-task.yaml');
 const FIELDS = read('components/workflows/.shared/task-fields.md');
 const NO_MERGE = 'do not merge, rebase, pull or cherry-pick another branch';
 const NO_PUSH = 'Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.';
@@ -21,7 +21,7 @@ const lastLine = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean)
 function node(src, id) {
   const lines = src.split('\n');
   const start = lines.findIndex((l) => new RegExp(`^ *- id: ${id}( |$)`).test(l));
-  assert.ok(start >= 0, `node ${id} is in harness-task.yaml`);
+  assert.ok(start >= 0, `node ${id} is in hornbook-task.yaml`);
   let end = start + 1;
   while (end < lines.length && !/^ {2,8}- id: /.test(lines[end])) end++;
   return lines.slice(start, end).join('\n');

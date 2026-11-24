@@ -84,7 +84,7 @@ describe('adjudication final gate', () => {
     const receipt = grill(p, [{ id: 'F2', severity: 'blocker', text: 'b' }]);
     const err = failed(final(p, prop));
     assert.ok(err.includes(`added ${receipt}#F2`), err);
-    assert.match(err, /run harness-adjudicate again/i);
+    assert.match(err, /run hornbook-adjudicate again/i);
     // The confirmation rereads the ledger, so it stays the authority after the final gate.
     assert.match(confirm(p, prop, 'claude:coord', { fail: true }), /stale/);
   });
@@ -97,7 +97,7 @@ describe('adjudication final gate', () => {
     task(p, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'a.json', { subject: 'task', dispositions: [{ receipt, finding: 'F2', disposition: 'rejected', note: 'n/a' }] })], { as: 'claude:coord' });
     const err = failed(final(p, prop));
     assert.ok(err.includes(`removed ${receipt}#F2`), err);
-    assert.match(err, /run harness-adjudicate again/i);
+    assert.match(err, /run hornbook-adjudicate again/i);
   });
 
   test('a changed source hash fails naming it', () => {
@@ -108,7 +108,7 @@ describe('adjudication final gate', () => {
     editReceipt(fx, receipt);
     const err = failed(final(fx.project, prop));
     assert.ok(err.includes(`changed source hash ${receipt}#F1`), err);
-    assert.match(err, /run harness-adjudicate again/i);
+    assert.match(err, /run hornbook-adjudicate again/i);
   });
 
   test('a changed task version fails with retry guidance', () => {
@@ -119,7 +119,7 @@ describe('adjudication final gate', () => {
     refine(p, 'DH-1', 'claude:coord', { description: 'Rewritten while the run was proposing.' });
     const err = failed(final(p, prop));
     assert.match(err, /task version/);
-    assert.match(err, /run harness-adjudicate again/i);
+    assert.match(err, /run hornbook-adjudicate again/i);
   });
 
   test('a paused task fails with resume guidance', () => {
@@ -130,7 +130,7 @@ describe('adjudication final gate', () => {
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     const err = failed(final(p, prop));
     assert.match(err, /DH-1 is paused/);
-    assert.match(err, /Resume the task and run harness-adjudicate again/);
+    assert.match(err, /Resume the task and run hornbook-adjudicate again/);
   });
 
   test('a fetch or findings read failure fails the gate clearly', () => {

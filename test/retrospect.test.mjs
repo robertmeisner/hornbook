@@ -32,7 +32,7 @@ const project = () => {
 const lines = (p, f) => (fs.existsSync(path.join(p, '.harness', f)) ? fs.readFileSync(path.join(p, '.harness', f), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
 // A finished run record as verifyRun returns it; artifacts is a real folder unless null.
-function record(p, run, { verdict = 'blocked', status = 'completed', nodes = {}, outputs = {}, stepUsage = {}, workflow = 'harness-task', mode = 'always', jev = false, file_to = 'project', startedAt = '2026-11-05T10:00:00.000Z', artifacts = true } = {}) {
+function record(p, run, { verdict = 'blocked', status = 'completed', nodes = {}, outputs = {}, stepUsage = {}, workflow = 'hornbook-task', mode = 'always', jev = false, file_to = 'project', startedAt = '2026-11-05T10:00:00.000Z', artifacts = true } = {}) {
   const dir = artifacts ? path.join(p, 'artifacts', run) : null;
   if (dir) fs.mkdirSync(dir, { recursive: true });
   return { run, workflow, status, verdict, nodes, outputs, stepUsage, artifacts: dir, startedAt, completedAt: startedAt, settings: { improvement: { retrospective: mode, file_to }, jev } };
@@ -122,7 +122,7 @@ test('causes are normalized and safe as file names', () => {
   assert.equal(normalizeCause('Request too large (2 MB)!'), 'request-too-large-n-mb');
   assert.equal(normalizeCause('review-r12'), 'review-rnn');
   assert.equal(normalizeCause('x'.repeat(200)).length, 120);
-  assert.equal(safeCause('slow-step:harness-task:implement'), 'slow-step-harness-task-implement');
+  assert.equal(safeCause('slow-step:hornbook-task:implement'), 'slow-step-hornbook-task-implement');
 });
 
 test('the final-gate detector fires only for a failed final gate', () => {
@@ -144,11 +144,11 @@ test('the review-cycle detector fires only when every configured round completed
   for (const nodes of [missing, { ...cycle, [last]: 'failed' }, { ...cycle, 'review-r1': 'skipped' }]) {
     assert.deepEqual(detect(record(p, 'r3', { nodes })), []);
   }
-  assert.deepEqual(detect(record(p, 'r4', { workflow: 'harness-groom', nodes: cycle })), []);
+  assert.deepEqual(detect(record(p, 'r4', { workflow: 'hornbook-groom', nodes: cycle })), []);
 });
 
-test('REVIEW_ROUNDS is the review cycle limit in the harness-task workflow source', () => {
-  const source = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-task/harness-task.yaml'), 'utf8');
+test('REVIEW_ROUNDS is the review cycle limit in the hornbook-task workflow source', () => {
+  const source = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-task/hornbook-task.yaml'), 'utf8');
   assert.equal(Number(source.match(/id: review-cycle[\s\S]*?hb_rounds:\s*\n\s*max:\s*(\d+)/)?.[1]), REVIEW_ROUNDS);
 });
 
@@ -168,7 +168,7 @@ test('the Jev fallback detector reads jev/route.json by cause', () => {
 // Three earlier steps of 10 minutes and 200,000 input tokens, then the step under test.
 function slow(steps, { past = 3, durationMs = 10 * MIN, inputTokens = 200_000 } = {}) {
   const p = project();
-  const rows = Array.from({ length: past }, (_, i) => ({ run: `old-${i}`, workflow: 'harness-task', node: 'implement', durationMs, inputTokens, at: `2026-11-0${i + 1}T00:00:00.000Z` }));
+  const rows = Array.from({ length: past }, (_, i) => ({ run: `old-${i}`, workflow: 'hornbook-task', node: 'implement', durationMs, inputTokens, at: `2026-11-0${i + 1}T00:00:00.000Z` }));
   fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
   const r = record(p, 'now', { verdict: 'passed', stepUsage: { implement: { ...steps, at: '2026-11-05T00:00:00.000Z' } } });
   const out = afterRun(p, { record: r, runTask: runner() });
@@ -176,7 +176,7 @@ function slow(steps, { past = 3, durationMs = 10 * MIN, inputTokens = 200_000 } 
 }
 
 test('the slow-step detector compares duration with the median of earlier steps, with a 15-minute floor', () => {
-  const cause = 'slow-step:harness-task:implement';
+  const cause = 'slow-step:hornbook-task:implement';
   assert.deepEqual(slow({ durationMs: 40 * MIN, inputTokens: 200_000 }), [cause]);
   assert.deepEqual(slow({ durationMs: 20 * MIN, inputTokens: 200_000 }), []);
   assert.deepEqual(slow({ durationMs: 40 * MIN, inputTokens: 200_000 }, { past: 2 }), []);
@@ -184,14 +184,14 @@ test('the slow-step detector compares duration with the median of earlier steps,
 });
 
 test('the slow-step detector compares input tokens with a 1,000,000-token floor', () => {
-  assert.deepEqual(slow({ durationMs: 10 * MIN, inputTokens: 3_000_000 }), ['slow-step:harness-task:implement']);
+  assert.deepEqual(slow({ durationMs: 10 * MIN, inputTokens: 3_000_000 }), ['slow-step:hornbook-task:implement']);
   assert.deepEqual(slow({ durationMs: 10 * MIN, inputTokens: 900_000 }), []);
 });
 
 test('a median needs three earlier measurements of its own kind: a row missing a measure does not count toward the other', () => {
   const sparse = (rows, steps) => {
     const p = project();
-    fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r, i) => `${JSON.stringify({ run: `old-${i}`, workflow: 'harness-task', node: 'implement', at: `2026-11-0${i + 1}T00:00:00.000Z`, ...r })}\n`).join(''));
+    fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r, i) => `${JSON.stringify({ run: `old-${i}`, workflow: 'hornbook-task', node: 'implement', at: `2026-11-0${i + 1}T00:00:00.000Z`, ...r })}\n`).join(''));
     const r = record(p, 'now', { verdict: 'passed', stepUsage: { implement: { ...steps, at: '2026-11-05T00:00:00.000Z' } } });
     return afterRun(p, { record: r, runTask: runner() }).findings.map((f) => f.cause);
   };
@@ -205,21 +205,22 @@ test('a median needs three earlier measurements of its own kind: a row missing a
 
 test('history excludes the run itself and steps that started after it, whatever order they were indexed in', () => {
   const p = project();
-  const row = (run, at, durationMs = 10 * MIN) => ({ run, workflow: 'harness-task', node: 'implement', durationMs, inputTokens: 1, at });
+  const row = (run, at, durationMs = 10 * MIN) => ({ run, workflow: 'hornbook-task', node: 'implement', durationMs, inputTokens: 1, at });
   // A newer run was checked first; the older run checked later must not count it.
   const rows = [row('newer', '2026-11-04T00:00:00.000Z', 100 * MIN), row('a', '2026-11-01T00:00:00.000Z'), row('old', '2026-11-03T00:00:00.000Z', 40 * MIN), row('b', '2026-11-02T00:00:00.000Z')];
   fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
-  assert.deepEqual(history(p, 'harness-task', 'implement', 'old').map((e) => e.run), ['a', 'b']);
+  assert.deepEqual(history(p, 'hornbook-task', 'implement', 'old').map((e) => e.run), ['a', 'b']);
+  assert.deepEqual(history(p, 'hornbook-task', 'implement', 'newer').map((e) => e.run), ['a', 'b', 'old']);
   assert.deepEqual(history(p, 'harness-task', 'implement', 'newer').map((e) => e.run), ['a', 'b', 'old']);
-  assert.ok(!history(p, 'harness-task', 'implement', 'unknown').some((e) => e.run === 'unknown'));
+  assert.ok(!history(p, 'hornbook-task', 'implement', 'unknown').some((e) => e.run === 'unknown'));
 });
 
 test('history is empty when the run has no start time of its own step, so no step counts as earlier', () => {
   const p = project();
-  const row = (run, at) => ({ run, workflow: 'harness-task', node: 'implement', durationMs: 10 * MIN, inputTokens: 1, at });
+  const row = (run, at) => ({ run, workflow: 'hornbook-task', node: 'implement', durationMs: 10 * MIN, inputTokens: 1, at });
   fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), [row('a', '2026-11-01T00:00:00.000Z'), row('own', null)].map((r) => `${JSON.stringify(r)}\n`).join(''));
-  assert.deepEqual(history(p, 'harness-task', 'implement', 'own'), []);
-  assert.deepEqual(history(p, 'harness-task', 'implement', 'unknown'), []);
+  assert.deepEqual(history(p, 'hornbook-task', 'implement', 'own'), []);
+  assert.deepEqual(history(p, 'hornbook-task', 'implement', 'unknown'), []);
 });
 
 test('a cause seen in two runs is filed once; a third run reports it already open', () => {
@@ -641,15 +642,15 @@ test('a refusal is recorded under its code, and a second one files through the t
   const p = project();
   withRelease(p, { retrospective: 'blocked-only', file_to: 'project' }, { jev: true });
   const task = runner();
-  assert.deepEqual(recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task, now: at('2026-11-05T10:00:00.000Z') }).filed, []);
+  assert.deepEqual(recordRefusal(p, refusal('stale-task-branch'), { workflow: 'hornbook-task', task: 'DH-1', runTask: task, now: at('2026-11-05T10:00:00.000Z') }).filed, []);
   const events = lines(p, 'friction.jsonl');
   assert.deepEqual(events.map((e) => [e.kind, e.cause, e.detail]), [['refusal', 'refusal:stale-task-branch', 'refused for stale-task-branch']]);
   assert.equal(events[0].evidence, 'DH-1@2026-11-05T10:00:00.000Z');
-  const second = recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task, now: at('2026-11-05T10:05:00.000Z') });
+  const second = recordRefusal(p, refusal('stale-task-branch'), { workflow: 'hornbook-task', task: 'DH-1', runTask: task, now: at('2026-11-05T10:05:00.000Z') });
   assert.equal(task.calls.length, 1);
   assert.ok(task.calls[0].includes('--judge'));
   assert.deepEqual(second.filed, [{ cause: 'refusal:stale-task-branch', task: 'DH-101' }]);
-  for (const code of ['message-too-long', 'stop-unanswered']) recordRefusal(p, refusal(code), { workflow: 'harness-groom', runTask: task });
+  for (const code of ['message-too-long', 'stop-unanswered']) recordRefusal(p, refusal(code), { workflow: 'hornbook-groom', runTask: task });
   assert.deepEqual(lines(p, 'friction.jsonl').filter((e) => e.kind === 'refusal').map((e) => e.cause).slice(2),
     ['refusal:message-too-long', 'refusal:stop-unanswered']);
 });
@@ -672,7 +673,7 @@ test('a workflow plugin refusal reproduces the failing Claude ID of the active r
       archon: { workflowPlugins: ['core', 'read-guard'] },
       plugins: [{ id: 'core', name: 'hb-core', dir: 'hb-core' }, { id: 'read-guard', name, dir: 'hb-read-guard' }],
     });
-    writeFile(path.join(p, '.archon/workflows/harness/demo/demo.yaml'),
+    writeFile(path.join(p, '.archon/workflows/hornbook/demo/demo.yaml'),
       'name: demo\nprovider: claude\nmodel: test\nnodes:\n  - id: work\n    type: ai\n    prompt: "do nothing"\n');
     const task = runner();
     const code = 'workflow-plugins';
@@ -812,9 +813,9 @@ test('each cause gives its own reproduction: the trigger, then the state the rec
   const drafts = path.join(p, '.harness/upstream');
   const reproOf = (file) => fs.readFileSync(path.join(drafts, file), 'utf8').split('## Minimal reproduction\n\n')[1].trim();
   for (const id of ['a', 'b']) afterRun(p, { record: gateFailed(p, id, { file_to: 'upstream' }), runTask: task });
-  assert.match(reproOf('final-gate-failed.md'), /^Run harness-task on a task whose final-gate command fails.*nodes\["final-gate"\] set to "failed"/);
+  assert.match(reproOf('final-gate-failed.md'), /^Run hornbook-task on a task whose final-gate command fails.*nodes\["final-gate"\] set to "failed"/);
   for (const iso of ['2026-11-05T10:00:00.000Z', '2026-11-05T10:05:00.000Z']) {
-    recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task, now: () => new Date(iso) });
+    recordRefusal(p, refusal('stale-task-branch'), { workflow: 'hornbook-task', task: 'DH-1', runTask: task, now: () => new Date(iso) });
   }
   assert.match(reproOf('refusal-stale-task-branch.md'), /^Claim a task whose hb\/task\/<id> branch on origin holds an older harness release/);
   for (const run of ['j1', 'j2']) {
@@ -826,9 +827,9 @@ test('each cause gives its own reproduction: the trigger, then the state the rec
   const jev = reproOf(fs.readdirSync(drafts).find((f) => f.startsWith('jev-fallback-')));
   assert.match(jev, /HB_JEV_LAUNCHER set to a launcher that exits 1 with that message\. jev\/route\.json then records route "agent"/);
   assert.ok(jev.includes('"Jev step failed: launcher exited 1"'));
-  const review = detect({ workflow: 'harness-task', nodes: { 'review-r1': 'completed', 'review-r2': 'completed', 'review-r3': 'completed', 'review-cycle': 'failed' }, stepUsage: {} });
+  const review = detect({ workflow: 'hornbook-task', nodes: { 'review-r1': 'completed', 'review-r2': 'completed', 'review-r3': 'completed', 'review-cycle': 'failed' }, stepUsage: {} });
   assert.match(review[0].repro, /review-cycle set to "failed"/);
-  const slow = detect({ workflow: 'harness-task', nodes: {}, stepUsage: { implement: { durationMs: 40 * MIN, inputTokens: 200_000 } } }, {
+  const slow = detect({ workflow: 'hornbook-task', nodes: {}, stepUsage: { implement: { durationMs: 40 * MIN, inputTokens: 200_000 } } }, {
     history: () => [0, 1, 2].map(() => ({ durationMs: 10 * MIN, inputTokens: 200_000 })),
   });
   assert.match(slow[0].repro, /three earlier rows.*takes 40 minutes/);
@@ -842,7 +843,7 @@ test('a Jev-only release hashes its settings file; the legacy layout writes none
   const legacy = await buildRelease(dir, { outDir: path.join(dir, 'legacy'), recovery: true, legacy: true });
   const release = (r) => JSON.parse(fs.readFileSync(path.join(r.dir, 'release.json'), 'utf8'));
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(first.dir, SETTINGS_FILE), 'utf8')), { improvement: null, jev: true });
-  assert.ok(fs.existsSync(path.join(first.dir, 'archon/harness/.shared/jev.json')));
+  assert.ok(fs.existsSync(path.join(first.dir, 'archon/hornbook/.shared/jev.json')));
   assert.equal(release(first).jev, true);
   assert.equal(release(again).content, release(first).content);
   assert.equal(fs.existsSync(path.join(legacy.dir, SETTINGS_FILE)), false);
@@ -853,7 +854,7 @@ test('a release built before the settings file reads as Jev-enabled from its mar
   const p = project();
   const dir = path.join(p, '.harness/releases/rel-old');
   // The folder as the earlier build wrote it: the Jev marker, no settings file, and no jev field in release.json.
-  writeJson(path.join(dir, 'archon/harness/.shared/jev.json'), { enabled: true });
+  writeJson(path.join(dir, 'archon/hornbook/.shared/jev.json'), { enabled: true });
   writeJson(path.join(dir, 'release.json'), { id: 'rel-old', content: treeHash(dir), gates: {} });
   const found = readRelease(p, 'rel-old');
   assert.equal(found.mismatch, undefined);
@@ -913,7 +914,7 @@ test('a no-workflows release that turns Jev on is installed with its switch, and
   assert.equal(releaseJev(found.dir, found.release), true);
   const task = runner();
   for (const iso of ['2026-11-05T10:00:00.000Z', '2026-11-05T10:05:00.000Z']) {
-    recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task, now: () => new Date(iso) });
+    recordRefusal(p, refusal('stale-task-branch'), { workflow: 'hornbook-task', task: 'DH-1', runTask: task, now: () => new Date(iso) });
   }
   assert.equal(task.calls.length, 1);
   assert.ok(task.calls[0].includes('--judge'));

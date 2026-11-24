@@ -91,14 +91,14 @@ function fixture({
     },
     launch: async (_project, workflow, _message, opts) => {
       calls.push(workflow);
-      if (workflow === 'harness-adjudicate') {
+      if (workflow === 'hornbook-adjudicate') {
         const run = `weigh-${weighed.size + 1}`;
         const result = { run, status: 'completed', verdict: 'passed', problems: [], recorded: null, proposal: proposalOf(run, opts.subject), ...weighing };
         weighed.set(run, result);
         active.push({ id: run, workflow_name: workflow, status: 'completed', started_at: new Date(1_700_000_000_000 + weighed.size * 1000).toISOString(), user_message: `DH-1 ${opts.subject}` });
         return result;
       }
-      if (workflow === 'harness-task') {
+      if (workflow === 'hornbook-task') {
         current = 'VERIFY';
         return { verdict: sourceVerdict, recorded: { delivery: sourceOutcome && { outcome: sourceOutcome } } };
       }
@@ -134,11 +134,11 @@ test('delivery exposes dropped coverage from launched and resumed source runs', 
   const launch = launched.deps.launch;
   launched.deps.launch = async (...args) => {
     const result = await launch(...args);
-    if (args[1] === 'harness-task') result.recorded.droppedCoverage = droppedCoverage;
+    if (args[1] === 'hornbook-task') result.recorded.droppedCoverage = droppedCoverage;
     return result;
   };
   assert.deepEqual((await deliver(launched.project, 'DH-1', 'codex:worker', launched.deps)).source.recorded.droppedCoverage, droppedCoverage);
-  const resumed = fixture({ deliveryRuns: [{ run: 'lost', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+  const resumed = fixture({ deliveryRuns: [{ run: 'lost', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     resume: { run: 'lost', verdict: 'passed', recorded: { delivery: { outcome: 'pushed' }, droppedCoverage } } });
   assert.deepEqual((await deliver(resumed.project, 'DH-1', 'codex:worker', resumed.deps)).source.recorded.droppedCoverage, droppedCoverage);
 });
@@ -152,7 +152,7 @@ test('requires the claimant and coordinator authority', async () => {
 });
 
 test('delivery continues an answered coordinator stop through the same run before integration admission', async () => {
-  const f = fixture({ stage: 'REVIEW', deliveryRuns: [{ run: 'stopped', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'run-branch' } }],
+  const f = fixture({ stage: 'REVIEW', deliveryRuns: [{ run: 'stopped', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'run-branch' } }],
     resume: { run: 'stopped', verdict: 'passed', recorded: { delivery: { outcome: 'unchanged' } } } });
   const continued = [];
   f.deps.continuation = () => ({ action: 'resume', run: 'stopped', reason: 'all exact items answered' });
@@ -170,7 +170,7 @@ test('recorded non-passing resumed reviews hand open findings to delivery, not a
     for (const [verdict, automatic] of [['blocked', false], ['failed', false], ['failed', true], ['passed', false], ['running', false], ['unavailable', false]]) {
       let recorded = false;
       const f = fixture({ stage: 'REVIEW', status: { ...reviewStatus(), ...(automatic && { admission: 'auto', parallelMax: 2 }) },
-        deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+        deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
         resume: (run) => { recorded = true; return { run, status: verdict === 'running' ? 'running' : verdict === 'blocked' ? 'failed' : 'completed', verdict,
           recorded: ['blocked', 'failed', 'passed'].includes(verdict) ? { task: 'DH-1', receipts: 2, delivery: { outcome: 'unchanged' } } : null }; } });
       const task = f.deps.task;
@@ -200,7 +200,7 @@ test('resumed findings do not bypass recording or coordinator authority', async 
   for (const mode of ['unrecorded', 'refused', 'po']) {
     let done = false;
     const f = fixture({ stage: 'REVIEW', status: reviewStatus(), ...(mode === 'po' && { coordinator: 'codex:other' }),
-      deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+      deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
       resume: (run) => { done = true; return { run, status: 'failed', verdict: 'failed', recorded: mode === 'unrecorded' ? null
         : { task: 'DH-1', receipts: 2, delivery: { outcome: mode === 'refused' ? 'refused' : 'unchanged' } } }; } });
     const task = f.deps.task;
@@ -211,7 +211,7 @@ test('resumed findings do not bypass recording or coordinator authority', async 
       return result;
     };
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
-    if (mode === 'po') assert.equal(result.nextAction, 'hb run harness-adjudicate --task DH-1 --subject code --as codex:other');
+    if (mode === 'po') assert.equal(result.nextAction, 'hb run hornbook-adjudicate --task DH-1 --subject code --as codex:other');
     else assert.doesNotMatch(result.nextAction, /--admission/);
     assert.deepEqual(f.calls, []);
   }
@@ -224,14 +224,14 @@ test('an unavailable continuation never turns into a misleading fresh build comm
     f.deps.continueRun = async () => { throw new Error('the release changed while acquiring the run lock'); };
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
     assert.equal(result.outcome, 'blocked');
-    assert.doesNotMatch(result.nextAction, /harness-task|--resume/);
+    assert.doesNotMatch(result.nextAction, /hornbook-task|--resume/);
     assert.deepEqual(f.calls, []);
     assert.deepEqual(f.resumed, []);
   }
 });
 
 test('an answered coordinator stop cannot resume beside a different unsettled source attempt', async () => {
-  const f = fixture({ deliveryRuns: [{ run: 'older-B', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'older-branch' } }],
+  const f = fixture({ deliveryRuns: [{ run: 'older-B', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'older-branch' } }],
     resume: { run: 'answered-A', verdict: 'passed', recorded: { delivery: { outcome: 'unchanged' } } } });
   const continued = [];
   f.deps.continuation = () => ({ action: 'resume', run: 'answered-A' });
@@ -247,7 +247,7 @@ test('an answered coordinator stop cannot resume beside a different unsettled so
 });
 
 test('an answered coordinator stop whose published receipt settles its source still continues', async () => {
-  const f = fixture({ deliveryRuns: [{ run: 'answered-A', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'answered-branch' } }],
+  const f = fixture({ deliveryRuns: [{ run: 'answered-A', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'answered-branch' } }],
     history: [{ type: 'run', receipt: 'source-A.json' }], receipts: { 'source-A.json': { run: 'answered-A', delivery: { outcome: 'pushed' } } },
     resume: { run: 'answered-A', verdict: 'passed', recorded: { delivery: { outcome: 'unchanged' } } } });
   const continued = [];
@@ -295,14 +295,14 @@ test('does not mistake a passed source run for delivered code', async () => {
     const f = fixture({ sourceOutcome });
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
     assert.equal(result.outcome, 'blocked');
-    assert.deepEqual(f.calls, ['harness-task']);
+    assert.deepEqual(f.calls, ['hornbook-task']);
   }
 });
 
 test('a failed source stops before integration', async () => {
   const f = fixture({ sourceVerdict: 'blocked' });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
-  assert.deepEqual(f.calls, ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
 });
 
 test('a failed fast lane source names the full-route recovery', async () => {
@@ -310,13 +310,13 @@ test('a failed fast lane source names the full-route recovery', async () => {
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /hb task fast-lane DH-1 --full/);
-  assert.deepEqual(f.calls, ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
 });
 
 test('waits for host integration and returns the packet the acting delegate assesses', async () => {
   const f = fixture();
   const result = await completeDelivery(f);
-  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-task', 'hornbook-integrate']);
   assert.equal(result.outcome, 'acceptance-required');
   assert.equal(result.integration.recorded.candidate, 'abc');
   assert.equal(result.status.stage, 'ACCEPTANCE');
@@ -363,22 +363,25 @@ test('a coordinator without a current owner delegation gets a packet that stays 
 });
 
 test('an unbound intent blocks replay when inventory omitted the run', async () => {
-  const f = fixture({ deliveryRuns: [{ workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }] });
+  const f = fixture({ deliveryRuns: [{ workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }] });
+  const pauses = [];
+  Object.assign(f.deps, { bindingMs: 5, bindingPollMs: 2, pause: async (ms) => { pauses.push(ms); } });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
+  assert.deepEqual(pauses, [2, 2, 1]);
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.resumed, []);
 });
 
 test('a refused receipt does not resolve an unproved run', async () => {
   const file = 'receipts/DH-1/run/refused.json';
-  const f = fixture({ active: [{ id: 'lost', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 x' }],
+  const f = fixture({ active: [{ id: 'lost', status: 'completed', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 x' }],
     history: [{ type: 'run', receipt: file }], receipts: { [file]: { run: 'lost', delivery: { outcome: 'refused' } } } });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
   assert.deepEqual(f.calls, []);
 });
 
 test('an unproved live completion cannot authorize replay', async () => {
-  const f = fixture({ active: [{ id: 'lost', status: 'running', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 x' }],
+  const f = fixture({ active: [{ id: 'lost', status: 'running', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 x' }],
     resume: { run: 'lost', verdict: 'passed', recorded: { delivery: { outcome: 'refused' } } } });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
   assert.deepEqual(f.calls, []);
@@ -388,25 +391,25 @@ test('an unproved live completion cannot authorize replay', async () => {
 test('a capped inventory is retried and an omitted legacy run blocks replay', async () => {
   const f = fixture();
   const filler = Array.from({ length: 1000 }, (_, i) => ({ id: 'other-' + i, workflow_name: 'other', status: 'completed' }));
-  f.deps.runs = (_project, args) => ({ total: 1001, runs: Number(args.at(-1)) === 1000 ? filler : [...filler, { id: 'lost', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 x' }] });
+  f.deps.runs = (_project, args) => ({ total: 1001, runs: Number(args.at(-1)) === 1000 ? filler : [...filler, { id: 'lost', status: 'completed', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 x' }] });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
   assert.deepEqual(f.calls, []);
 });
 
 test('a source run that completed before its recording is resumed once, not launched again', async () => {
   const f = fixture({
-    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     resume: (runId) => ({ run: runId, verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } }),
   });
   const result = await completeDelivery(f);
   assert.equal(result.outcome, 'acceptance-required');
   assert.deepEqual(f.resumed, ['run-8']);
-  assert.deepEqual(f.calls, ['harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-integrate']);
 });
 
 test('a completed source run without a host launch record blocks a duplicate launch', async () => {
   const f = fixture({
-    active: [{ id: 'lost-run-8', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }],
+    active: [{ id: 'lost-run-8', status: 'completed', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 (version v): task' }],
     history: [], deliveryRuns: [],
   });
   f.deps.launch = async (_project, workflow) => {
@@ -424,8 +427,8 @@ test('a completed source run without a host launch record blocks a duplicate lau
 test('an unknown completed source run blocks even when another source run is live', async () => {
   const f = fixture({
     active: [
-      { id: 'live-run', status: 'running', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' },
-      { id: 'lost-run', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' },
+      { id: 'live-run', status: 'running', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 (version v): task' },
+      { id: 'lost-run', status: 'completed', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 (version v): task' },
     ],
     history: [], deliveryRuns: [],
   });
@@ -438,21 +441,21 @@ test('an unknown completed source run blocks even when another source run is liv
 
 test('a recorded source run is neither resumed nor its old launch line repeated', async () => {
   const f = fixture({
-    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     history: [{ task: 'DH-1', type: 'run', receipt: 'receipts/DH-1/run/01.json' }, { task: 'DH-1', type: 'verify', receipt: VERIFY }],
     receipts: { 'receipts/DH-1/run/01.json': { task: 'DH-1', type: 'run', run: 'run-8', delivery: { outcome: 'unchanged' } } },
   });
   const result = await completeDelivery(f);
   assert.equal(result.outcome, 'acceptance-required');
   assert.deepEqual(f.resumed, []);
-  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-task', 'hornbook-integrate']);
 });
 
 test('two unrecorded source attempts stop with both run ids and launch nothing', async () => {
   const f = fixture({
     deliveryRuns: [
-      { run: 'run-7', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-7' } },
-      { run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } },
+      { run: 'run-7', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-7' } },
+      { run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } },
     ],
   });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
@@ -465,20 +468,20 @@ test('two unrecorded source attempts stop with both run ids and launch nothing',
 
 test('a completed source run with matching host proof is resumed once', async () => {
   const f = fixture({
-    active: [{ id: 'run-8', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }],
-    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    active: [{ id: 'run-8', status: 'completed', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 (version v): task' }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     resume: (runId) => ({ run: runId, verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } }),
   });
   const result = await completeDelivery(f);
   assert.equal(result.outcome, 'acceptance-required');
   assert.deepEqual(f.resumed, ['run-8']);
-  assert.deepEqual(f.calls, ['harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-integrate']);
 });
 
 test('a live source and a different proven unrecorded source are ambiguous', async () => {
   const f = fixture({
-    active: [{ id: 'run-7', status: 'running', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }],
-    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    active: [{ id: 'run-7', status: 'running', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 (version v): task' }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
   });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
@@ -490,20 +493,20 @@ test('a live source and a different proven unrecorded source are ambiguous', asy
 test('a completed source already in the ledger does not block a new authorized attempt', async () => {
   const runReceipt = 'receipts/DH-1/run/01.json';
   const f = fixture({
-    active: [{ id: 'run-8', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }],
+    active: [{ id: 'run-8', status: 'completed', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 (version v): task' }],
     history: [{ task: 'DH-1', type: 'run', receipt: runReceipt }, { task: 'DH-1', type: 'verify', receipt: VERIFY }],
     receipts: { [runReceipt]: { task: 'DH-1', type: 'run', run: 'run-8', delivery: { outcome: 'unchanged' } } },
-    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
   });
   const result = await completeDelivery(f);
   assert.equal(result.outcome, 'acceptance-required');
   assert.deepEqual(f.resumed, []);
-  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-task', 'hornbook-integrate']);
 });
 
 test('a resumed source run that still fails names its recovery and launches no integration', async () => {
   const f = fixture({
-    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     resume: (runId) => ({ run: runId, verdict: 'blocked', message: 'review found a blocker' }),
   });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
@@ -583,7 +586,7 @@ test('a finally refused integration does not block the next launch', async () =>
   });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'acceptance-required');
-  assert.deepEqual(f.calls, ['harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-integrate']);
 });
 
 test('a host result without an acceptance stage is blocked', async () => {
@@ -594,7 +597,7 @@ test('a host result without an acceptance stage is blocked', async () => {
 test('an ambiguous integration or active source run stops before launching', async () => {
   for (const config of [
     { journals: [{ j: { task: 'DH-1', phase: 'launching', launch: 'unknown' } }] },
-    { active: [{ id: 'run1', status: 'running', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }] },
+    { active: [{ id: 'run1', status: 'running', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 (version v): task' }] },
   ]) {
     const f = fixture(config);
     assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
@@ -622,7 +625,7 @@ test('concurrent delivery attempts launch once and release the lock', async () =
   let proceed;
   const barrier = new Promise((resolve) => { proceed = resolve; });
   f.deps.launch = async (...args) => {
-    if (args[1] === 'harness-task') { entered(); await barrier; }
+    if (args[1] === 'hornbook-task') { entered(); await barrier; }
     return launch(...args);
   };
   const first = deliver(f.project, 'DH-1', 'codex:worker', f.deps);
@@ -633,10 +636,10 @@ test('concurrent delivery attempts launch once and release the lock', async () =
   assert.deepEqual(f.calls, []);
   proceed();
   assert.equal((await first).outcome, 'admission-required');
-  assert.deepEqual(f.calls, ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
   f.deps.admission = 'fresh integration decision';
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
-  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-task', 'hornbook-integrate']);
   const next = fixture();
   assert.equal((await completeDelivery(next, f.project)).outcome, 'acceptance-required');
 });
@@ -748,7 +751,7 @@ test('different projects can deliver concurrently', async () => {
   const barrier = new Promise((resolve) => { release = resolve; });
   const launch = firstProject.deps.launch;
   firstProject.deps.launch = async (...args) => {
-    if (args[1] === 'harness-task') { entered(); await barrier; }
+    if (args[1] === 'hornbook-task') { entered(); await barrier; }
     return launch(...args);
   };
   const first = deliver(firstProject.project, 'DH-1', 'codex:worker', firstProject.deps);
@@ -798,7 +801,7 @@ for (const kind of ['project', 'task']) {
     const { file } = lockAt(f, provenHolder({ pid: process.pid }), kind);
     const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, readLockProcess: () => ownProof() });
     assert.equal(result.outcome, 'admission-required');
-    assert.deepEqual(f.calls, ['harness-task']);
+    assert.deepEqual(f.calls, ['hornbook-task']);
     assert.equal(fs.existsSync(file), false);
   });
   // Another user's or a not dumpable process hides its own namespace link; the reader's /proc identity still proves it.
@@ -811,7 +814,7 @@ for (const kind of ['project', 'task']) {
       });
       assert.equal(result.outcome, 'admission-required');
       assert.equal(fs.existsSync(file), false);
-      assert.deepEqual(f.calls, ['harness-task']);
+      assert.deepEqual(f.calls, ['hornbook-task']);
     }
   });
   test(`${kind} lock recovers a replaced PID of a real process through the real reader even when its namespace link is denied`, { skip: process.platform !== 'linux' }, async () => {
@@ -828,7 +831,7 @@ for (const kind of ['project', 'task']) {
       const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
       assert.equal(result.outcome, 'admission-required');
       assert.equal(fs.existsSync(file), false);
-      assert.deepEqual(f.calls, ['harness-task']);
+      assert.deepEqual(f.calls, ['hornbook-task']);
       assert.equal(child.exitCode, null, 'the replacement process was not signalled');
       assert.doesNotThrow(() => process.kill(child.pid, 0));
     } finally {
@@ -855,7 +858,7 @@ for (const kind of ['project', 'task']) {
       });
       assert.equal(result.outcome, 'admission-required');
       assert.equal(fs.existsSync(file), false);
-      assert.deepEqual(f.calls, ['harness-task']);
+      assert.deepEqual(f.calls, ['hornbook-task']);
     }
   });
   // The kernel has no time namespaces on both sides: there is no boot-time offset, so the rest of the proof decides.
@@ -866,7 +869,7 @@ for (const kind of ['project', 'task']) {
       const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, readLockProcess: (pid) => pid === process.pid ? ownProof({ timeNamespace: 'none' }) : live });
       assert.equal(result.outcome, 'admission-required');
       assert.equal(fs.existsSync(file), false);
-      assert.deepEqual(f.calls, ['harness-task']);
+      assert.deepEqual(f.calls, ['hornbook-task']);
     }
   });
   test(`${kind} lock keeps a live legacy holder, which cannot be told from a reused PID`, async () => {
@@ -1132,7 +1135,7 @@ test('a lock left by a dead local process is taken over once with one line namin
   assert.equal(fs.existsSync(file), false);
   assert.equal(fs.existsSync(`${file}.${process.pid}.stale`), false);
   assert.equal(fs.existsSync(`${file}.${DEAD_PID}.takeover`), false);
-  assert.deepEqual(f.calls, ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
 });
 
 // The task's lock is taken first, so its notice carries no "continuing delivery" claim: the project lock may still refuse.
@@ -1144,7 +1147,7 @@ test('a stale lock of the delivery\'s own task is taken over once with one line 
   assert.equal(result.outcome, 'admission-required');
   assert.deepEqual(lines, [`hb: took over the delivery lock of task DH-1 from process ${DEAD_PID} on host ${os.hostname()} for task DH-9 (started 2026-01-01T00:00:00.000Z)`]);
   assert.equal(fs.existsSync(file), false);
-  assert.deepEqual(f.calls, ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
 });
 
 test('the task lock takeover is named once even when the project lock then refuses', async () => {
@@ -1221,7 +1224,7 @@ test('two deliveries racing for a dead lock take over once', async () => {
   let proceed;
   const barrier = new Promise((resolve) => { proceed = resolve; });
   f.deps.launch = async (...args) => {
-    if (args[1] === 'harness-task') { entered(); await barrier; }
+    if (args[1] === 'hornbook-task') { entered(); await barrier; }
     return launch(...args);
   };
   const lines = [];
@@ -1248,12 +1251,12 @@ test('delivery launch lines keep only the named task, in journal order, past a p
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'delivery-lines-'));
   fs.mkdirSync(path.join(project, '.harness'));
   const lines = [
-    { run: 'old', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1' } },
-    { run: 'other', workflow: 'harness-task', deliveryLaunch: { task: 'DH-2', branch: 'hb/harness-task-2' } },
-    { run: 'groom', workflow: 'harness-groom' },
-    { run: 'manual', workflow: 'harness-task' },
-    { run: 'old', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1' } },
-    { run: 'new', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-3' } },
+    { run: 'old', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-1' } },
+    { run: 'other', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-2', branch: 'hb/hornbook-task-2' } },
+    { run: 'groom', workflow: 'hornbook-groom' },
+    { run: 'manual', workflow: 'hornbook-task' },
+    { run: 'old', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-1' } },
+    { run: 'new', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-3' } },
   ];
   fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\n{partial`);
   assert.deepEqual(deliveryLines(project, 'DH-1').map((r) => r.run), ['old', 'new']);
@@ -1263,7 +1266,7 @@ test('delivery launch lines keep only the named task, in journal order, past a p
 test('the journal retains intent through a crash and binds only its correlated run', () => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'delivery-intent-'));
   fs.mkdirSync(path.join(project, '.harness'));
-  const intent = { workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-123' } };
+  const intent = { workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-123' } };
   writeDeliveryLine(project, intent);
   assert.deepEqual(deliveryLines(project, 'DH-1'), [intent]);
   // A crash after spawn and before the ID is bound leaves the same unresolved intent.
@@ -1291,7 +1294,7 @@ test('an incomplete or fallback inventory never authorizes launch', async () => 
 test('a refused receipt remains unresolved even with a bound proof', async () => {
   const file = 'receipts/DH-1/run/refused.json';
   const f = fixture({
-    deliveryRuns: [{ run: 'run-1', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1' } }],
+    deliveryRuns: [{ run: 'run-1', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-1' } }],
     history: [{ type: 'run', receipt: file }], receipts: { [file]: { run: 'run-1', delivery: { outcome: 'refused' } } },
   });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
@@ -1301,12 +1304,12 @@ test('a refused receipt remains unresolved even with a bound proof', async () =>
 test('a later resolved receipt allows a safe retry', async () => {
   const old = 'receipts/DH-1/run/old.json', current = 'receipts/DH-1/run/current.json';
   const f = fixture({
-    deliveryRuns: [{ run: 'run-1', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1' } }],
+    deliveryRuns: [{ run: 'run-1', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-1' } }],
     history: [{ type: 'run', receipt: old }, { type: 'run', receipt: current }, { type: 'verify', receipt: VERIFY }],
     receipts: { [old]: { run: 'run-1', delivery: { outcome: 'refused' } }, [current]: { run: 'run-1', verdict: 'failed', delivery: { outcome: 'unchanged' } } },
   });
   assert.equal((await completeDelivery(f)).outcome, 'acceptance-required');
-  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-task', 'hornbook-integrate']);
 });
 
 test('checking an interrupted bound source recovers only from fully corroborated intent', () => {
@@ -1314,14 +1317,14 @@ test('checking an interrupted bound source recovers only from fully corroborated
   const art = path.join(project, 'artifacts');
   fs.mkdirSync(path.join(project, '.harness')); fs.mkdirSync(art);
   const task = 'DH-1', actor = 'codex:worker', version = 'a'.repeat(64), baseline = 'b'.repeat(40);
-  const branch = 'hb/harness-task-987', message = 'Backlog task DH-1 (version ' + version.slice(0, 12) + '): work';
+  const branch = 'hb/hornbook-task-987', message = 'Backlog task DH-1 (version ' + version.slice(0, 12) + '): work';
   const intent = { task, branch, actor, version, baseline, claimBaseline: baseline, release: 'rel-1', messageHash: createHash('sha256').update(message).digest('hex') };
-  writeDeliveryLine(project, { workflow: 'harness-task', deliveryLaunch: intent });
+  writeDeliveryLine(project, { workflow: 'hornbook-task', deliveryLaunch: intent });
   fs.writeFileSync(path.join(art, 'task-context.json'), JSON.stringify({ id: task, version, derived: { version } }));
-  const record = { run: 'run-1', workflow: 'harness-task', artifacts: art, baseline,
-    provenance: { run: 'run-1', workflow: 'harness-task', task: message, branch, baseline, claimBaseline: baseline, release: 'rel-1', criteriaSnapshot: { id: task, version: version.slice(0, 12) } } };
+  const record = { run: 'run-1', workflow: 'hornbook-task', artifacts: art, baseline,
+    provenance: { run: 'run-1', workflow: 'hornbook-task', task: message, branch, baseline, claimBaseline: baseline, release: 'rel-1', criteriaSnapshot: { id: task, version: version.slice(0, 12) } } };
   const status = { version, claim: { actor: { id: actor }, baseline } };
-  const listing = () => ({ total: 1, runs: [{ id: 'run-1', workflow_name: 'harness-task', user_message: message }] });
+  const listing = () => ({ total: 1, runs: [{ id: 'run-1', workflow_name: 'hornbook-task', user_message: message }] });
   assert.equal(sourceApi.recoverSourceIntent(project, record, actor, message, status, listing), true);
   assert.deepEqual(deliveryLines(project, task).map((r) => r.run), ['run-1']);
 });
@@ -1332,14 +1335,14 @@ test('source recovery refuses ambiguous or mismatched evidence without writing p
     const art = path.join(project, 'artifacts');
     fs.mkdirSync(path.join(project, '.harness')); fs.mkdirSync(art);
     const task = 'DH-1', actor = 'codex:worker', version = 'a'.repeat(64), baseline = 'b'.repeat(40);
-    const branch = 'hb/harness-task-987', message = 'Backlog task DH-1 (version ' + version.slice(0, 12) + '): work';
+    const branch = 'hb/hornbook-task-987', message = 'Backlog task DH-1 (version ' + version.slice(0, 12) + '): work';
     const intent = { task, branch, actor, version, baseline, claimBaseline: baseline, release: 'rel-1', messageHash: createHash('sha256').update(message).digest('hex') };
-    writeDeliveryLine(project, { workflow: 'harness-task', deliveryLaunch: intent });
+    writeDeliveryLine(project, { workflow: 'hornbook-task', deliveryLaunch: intent });
     fs.writeFileSync(path.join(art, 'task-context.json'), JSON.stringify({ id: task, version: mismatch === 'context' ? 'bad' : version, derived: { version } }));
-    const record = { run: 'run-1', workflow: 'harness-task', artifacts: art, baseline: mismatch === 'baseline' ? 'c'.repeat(40) : baseline,
-      provenance: { run: 'run-1', workflow: 'harness-task', task: message, branch, baseline, claimBaseline: baseline, release: mismatch === 'release' ? 'other' : 'rel-1', criteriaSnapshot: { id: task, version: version.slice(0, 12) } } };
+    const record = { run: 'run-1', workflow: 'hornbook-task', artifacts: art, baseline: mismatch === 'baseline' ? 'c'.repeat(40) : baseline,
+      provenance: { run: 'run-1', workflow: 'hornbook-task', task: message, branch, baseline, claimBaseline: baseline, release: mismatch === 'release' ? 'other' : 'rel-1', criteriaSnapshot: { id: task, version: version.slice(0, 12) } } };
     const status = { version: mismatch === 'version' ? 'bad' : version, claim: { actor: { id: actor }, baseline } };
-    const rows = [{ id: 'run-1', workflow_name: 'harness-task', user_message: mismatch === 'message' ? 'other' : message }];
+    const rows = [{ id: 'run-1', workflow_name: 'hornbook-task', user_message: mismatch === 'message' ? 'other' : message }];
     if (mismatch === 'multiple') rows.push({ ...rows[0], id: 'run-2' });
     const listing = () => ({ total: rows.length + (mismatch === 'partial' ? 1 : 0), runs: rows });
     assert.equal(sourceApi.recoverSourceIntent(project, record, mismatch === 'actor' ? 'codex:other' : actor, message, status, listing), false, mismatch);
@@ -1374,7 +1377,7 @@ test('new source launch refuses unknown admission and reports another active rou
 });
 
 test('a known source attempt resumes without a new admission', async () => {
-  const f = fixture({ admission: null, deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+  const f = fixture({ admission: null, deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     resume: { run: 'run-8', verdict: 'running', status: 'running' } });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
@@ -1384,7 +1387,7 @@ test('a known source attempt resumes without a new admission', async () => {
 
 test('an accepted finding owed repair evidence stops delivery at VERIFY before any admission or integration (DH-883)', async () => {
   const owed = ['F1', 'F2'].map((finding) => ({ receipt: 'receipts/DH-1/20261117T000000000Z-recheck-abcd1234.json', finding, accepted: true }));
-  const command = 'hb run harness-task --task DH-1 --as codex:worker';
+  const command = 'hb run hornbook-task --task DH-1 --as codex:worker';
   const f = fixture({ stage: 'VERIFY', status: { open: { task: [], code: [], owed } } });
   const admissions = [];
   f.deps.recordAdmission = (_project, entry) => admissions.push(entry);
@@ -1392,13 +1395,13 @@ test('an accepted finding owed repair evidence stops delivery at VERIFY before a
   assert.equal(result.outcome, 'blocked');
   for (const e of owed) assert.ok(result.reason.includes(`${e.receipt}#${e.finding}`), result.reason);
   assert.ok(result.reason.includes(command));
-  assert.ok(result.reason.includes('hb run harness-adjudicate --task DH-1 --subject code --as codex:worker'));
+  assert.ok(result.reason.includes('hb run hornbook-adjudicate --task DH-1 --subject code --as codex:worker'));
   assert.equal(result.nextAction, command);
   assert.deepEqual([f.calls, admissions], [[], []]);
   // The same task with nothing owed is admitted and integrated, so the stop above is the finding's doing.
   const clear = fixture({ stage: 'VERIFY', status: { open: { task: [], code: [], owed: [] } } });
   assert.equal((await deliver(clear.project, 'DH-1', 'codex:worker', clear.deps)).outcome, 'acceptance-required');
-  assert.deepEqual(clear.calls, ['harness-integrate']);
+  assert.deepEqual(clear.calls, ['hornbook-integrate']);
 });
 
 test('a new integration also requires admission', async () => {
@@ -1414,22 +1417,22 @@ test('changed inventory requires a fresh decision before integration', async () 
   const decisions = [];
   f.deps.recordAdmission = (_project, entry) => decisions.push(entry.admission);
   f.deps.runs = () => {
-    const id = f.calls.includes('harness-task') ? 'new-manual-run' : 'manual-run';
+    const id = f.calls.includes('hornbook-task') ? 'new-manual-run' : 'manual-run';
     return { total: 1, runs: [{ id, status: 'running', workflow_name: 'other' }] };
   };
   const first = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(first.outcome, 'admission-required');
   assert.equal(first.activeRuns[0].id, 'new-manual-run');
-  assert.deepEqual(f.calls, ['harness-task']);
-  assert.deepEqual(decisions.map((d) => d.workflow), ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
+  assert.deepEqual(decisions.map((d) => d.workflow), ['hornbook-task']);
   f.deps.admission = null;
   const missing = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(missing.outcome, 'blocked');
-  assert.deepEqual(f.calls, ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
   f.deps.admission = 'new-manual-run reviewed; integration allowed by instruction';
   const final = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(final.outcome, 'acceptance-required');
-  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-task', 'hornbook-integrate']);
   assert.equal(decisions[1].activeRuns[0].id, 'new-manual-run');
   assert.match(decisions[1].basis, /integration allowed/);
 });
@@ -1566,14 +1569,14 @@ test('new launch declarations are durable in the existing run journal', async ()
   delete f.deps.recordAdmission;
   assert.equal((await completeDelivery(f)).outcome, 'acceptance-required');
   const entries = fs.readFileSync(path.join(f.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
-  assert.deepEqual(entries.map((e) => e.admission.workflow), ['harness-task', 'harness-integrate']);
+  assert.deepEqual(entries.map((e) => e.admission.workflow), ['hornbook-task', 'hornbook-integrate']);
   assert.equal(entries[0].admission.actor, 'codex:worker');
   assert.equal(entries[0].admission.activeRuns[0].id, 'manual');
 });
 
 test('a completed source resume hands off before any integration admission', async () => {
   const f = fixture({ admission: null,
-    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     resume: { run: 'run-8', verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } },
   });
   const handoff = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
@@ -1591,7 +1594,7 @@ test('a reviewed fast lane hands off to diff inspection before integration', asy
   assert.equal(result.outcome, 'attestation-required');
   assert.match(result.nextAction, /hb task fast-lane-diff DH-1/);
   assert.match(result.nextAction, /hb task fast-lane DH-1 --full/);
-  assert.deepEqual(f.calls, ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
 });
 
 test('a passing fast lane review with advice directs the coordinator to adjudication', async () => {
@@ -1608,16 +1611,16 @@ test('a passing fast lane review with advice directs the coordinator to adjudica
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /hb deliver DH-1 --as codex:worker/);
-  assert.doesNotMatch(result.reason, /hb run harness-adjudicate/);
+  assert.doesNotMatch(result.reason, /hb run hornbook-adjudicate/);
   assert.match(result.nextAction, /^hb deliver DH-1 --as codex:worker --admission /);
-  assert.deepEqual(f.calls, ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
   // The weighing starts at the next call's entry: one proposal, and a third call shows it again without another launch.
   const again = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(again.outcome, 'confirmation-required');
-  assert.deepEqual(f.calls, ['harness-task', 'harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-task', 'hornbook-adjudicate']);
   const third = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.deepEqual(third, again);
-  assert.deepEqual(f.calls, ['harness-task', 'harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-task', 'hornbook-adjudicate']);
 });
 
 // DH-893: the weighing of open findings, started and confirmed by hb deliver.
@@ -1637,13 +1640,13 @@ test('a coordinator at IMPLEMENTING, REVIEW or VERIFY with open findings gets th
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
     const { digest } = f.weighed.get('weigh-1').proposal;
     assert.equal(result.outcome, 'confirmation-required', stage);
-    assert.deepEqual(f.calls, ['harness-adjudicate']);
+    assert.deepEqual(f.calls, ['hornbook-adjudicate']);
     assert.equal(result.run, 'weigh-1');
     assert.equal(result.proposal.digest, digest);
     assert.deepEqual(result.proposal.findings, [{ receipt: 'receipts/DH-1/review/01.json', finding: 'A1', severity: 'should', disposition: 'accepted', reason: 'the defect is real' }]);
     assert.equal(result.command, `hb deliver DH-1 --as codex:worker --digest ${digest}`);
     assert.match(result.nextAction, new RegExp(result.command));
-    assert.deepEqual(entries.map((e) => e.workflow), ['harness-adjudicate']);
+    assert.deepEqual(entries.map((e) => e.workflow), ['hornbook-adjudicate']);
     assert.deepEqual(f.writes, []);
     assert.deepEqual(f.confirmations, []);
   }
@@ -1664,7 +1667,7 @@ test('the weighing launch carries the five-minute bound on the wait for Archon t
   const launch = f.deps.launch;
   f.deps.launch = (project, workflow, message, opts) => { seen.push([workflow, opts.namingMs]); return launch(project, workflow, message, opts); };
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'confirmation-required');
-  assert.deepEqual(seen, [['harness-adjudicate', 300000]]);
+  assert.deepEqual(seen, [['hornbook-adjudicate', 300000]]);
 });
 
 test('a repeat call shows the proposal of the weighing that passed and launches no second one, until the task version moves', async () => {
@@ -1674,7 +1677,7 @@ test('a repeat call shows the proposal of the weighing that passed and launches 
   const entries = entriesOf(f);
   const again = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.deepEqual(again, first);
-  assert.deepEqual(f.calls, ['harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate']);
   assert.deepEqual(entries, []);
   // The proposal weighed an older version: it is not shown, and a new weighing needs an admission again.
   const task = f.deps.task;
@@ -1686,7 +1689,7 @@ test('a repeat call shows the proposal of the weighing that passed and launches 
   const weighedAgain = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(weighedAgain.outcome, 'blocked');
   assert.match(weighedAgain.reason, /weighed an older version of DH-1/);
-  assert.deepEqual(f.calls, ['harness-adjudicate', 'harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate', 'hornbook-adjudicate']);
 });
 
 test('proposal reuse follows the whole current selection, including owed code findings', async () => {
@@ -1732,7 +1735,7 @@ test('a change during a wait or launch never offers a stale proposal', async () 
       ? { id: 'DH-1', ledger: LEDGER, taskVersion: 'v', subject: 'code', findings: changed ? [finding(), finding({ finding: 'B' })] : [finding()] }
       : task(project, args, opts);
     if (waiting) {
-      const run = { id: 'live', workflow_name: 'harness-adjudicate', status: 'running', user_message: 'DH-1 code' };
+      const run = { id: 'live', workflow_name: 'hornbook-adjudicate', status: 'running', user_message: 'DH-1 code' };
       f.deps.runs = () => ({ runs: [run], total: 1 });
       f.deps.resume = async () => { changed = true; return { run: 'live', verdict: 'passed', proposal: proposalOf('live', 'code') }; };
     } else {
@@ -1751,7 +1754,7 @@ test('a change during a wait or launch never offers a stale proposal', async () 
   const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, digest: first.proposal.digest });
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /selection changed; nothing recorded/);
-  assert.deepEqual(f.calls, ['harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate']);
 });
 
 test('a ref-only integration change refreshes the selection before reuse or confirmation', async () => {
@@ -1801,12 +1804,12 @@ test('a ref-only integration change refreshes the selection before reuse or conf
     if (waiting) {
       assert.equal(next.outcome, 'blocked');
       assert.match(next.reason, /selection.*changed/);
-      assert.deepEqual(f.calls, ['harness-adjudicate']);
+      assert.deepEqual(f.calls, ['hornbook-adjudicate']);
     } else {
       assert.equal(next.outcome, 'confirmation-required');
       assert.equal(next.run, 'weigh-2');
       assert.deepEqual(next.proposal.findings.map((entry) => entry.finding), ['A1']);
-      assert.deepEqual(f.calls, ['harness-adjudicate', 'harness-adjudicate']);
+      assert.deepEqual(f.calls, ['hornbook-adjudicate', 'hornbook-adjudicate']);
     }
     assert.deepEqual(f.confirmations, []);
   }
@@ -1881,7 +1884,7 @@ test('a proposal confirmed during inspection is not reused even if its finding s
   const second = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(first.run, 'weigh-1');
   assert.equal(second.run, 'weigh-2');
-  assert.deepEqual(f.calls, ['harness-adjudicate', 'harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate', 'hornbook-adjudicate']);
 });
 
 test('refresh refuses unreadable selections and no longer eligible subjects without a new weighing', async () => {
@@ -1903,14 +1906,14 @@ test('refresh refuses unreadable selections and no longer eligible subjects with
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
     assert.equal(result.outcome, 'blocked');
     assert.match(result.reason, ['unreadable', 'empty'].includes(mode) ? /cannot refresh/ : /subject or eligibility changed/);
-    assert.deepEqual(f.calls, ['harness-adjudicate']);
+    assert.deepEqual(f.calls, ['hornbook-adjudicate']);
     assert.deepEqual(f.confirmations, []);
   }
 });
 
 test('a weighing that is still running is waited for, never launched beside', async () => {
   const f = weighingFixture();
-  const run = { id: 'weigh-live', workflow_name: 'harness-adjudicate', status: 'running', user_message: 'DH-1 code', started_at: '2026-01-01T00:00:00.000Z' };
+  const run = { id: 'weigh-live', workflow_name: 'hornbook-adjudicate', status: 'running', user_message: 'DH-1 code', started_at: '2026-01-01T00:00:00.000Z' };
   f.deps.runs = () => ({ runs: [run], total: 1 });
   f.deps.resume = async (_project, runId) => { f.resumed.push(runId); return { run: runId, status: 'completed', verdict: 'passed', problems: [], recorded: null, proposal: proposalOf(runId, 'code') }; };
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
@@ -1927,8 +1930,8 @@ test('hb deliver with the digest confirms that proposal through the confirmation
   const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, digest: shown.proposal.digest });
   assert.deepEqual(f.confirmations, [{ runId: 'weigh-1', actor: 'codex:worker', digest: shown.proposal.digest }]);
   // The findings are settled, so the same call goes on to the build, one admission for that one launch.
-  assert.deepEqual(f.calls, ['harness-adjudicate', 'harness-task']);
-  assert.deepEqual(entries.map((e) => e.workflow), ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate', 'hornbook-task']);
+  assert.deepEqual(entries.map((e) => e.workflow), ['hornbook-task']);
   assert.equal(result.outcome, 'admission-required');
   assert.equal(result.status.stage, 'VERIFY');
 });
@@ -1941,14 +1944,14 @@ test('a confirmation that leaves a finding open (deferred) stops the call withou
   assert.match(result.reason, /leaves findings open/);
   assert.match(result.nextAction, /^hb deliver DH-1 --as codex:worker --admission /);
   assert.equal(f.confirmations.length, 1);
-  assert.deepEqual(f.calls, ['harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate']);
   // The run was confirmed (it has an adjudication receipt now), so the next call weighs the open finding anew.
   f.deps.readReceipt = (_project, _ledger, file) => (file === 'receipts/DH-1/adjudication/01.json' ? { type: 'adjudication', run: 'weigh-1' } : baseReceipts()[file]);
   const history = f.deps.task;
   f.deps.task = (project, args) => (args[0] === 'history' && args[args.indexOf('--task') + 1] === 'DH-1'
     ? { ledger: LEDGER, history: [{ task: 'DH-1', type: 'adjudication', receipt: 'receipts/DH-1/adjudication/01.json' }] } : history(project, args));
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'confirmation-required');
-  assert.deepEqual(f.calls, ['harness-adjudicate', 'harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate', 'hornbook-adjudicate']);
 });
 
 test('a digest that no longer matches ends blocked with the ledger refusal, recording and launching nothing', async () => {
@@ -1958,14 +1961,14 @@ test('a digest that no longer matches ends blocked with the ledger refusal, reco
   const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, digest: stale });
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, new RegExp(`the proposal of run weigh-1 no longer has sha256 ${stale}.*nothing recorded`));
-  assert.deepEqual(f.calls, ['harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate']);
   assert.deepEqual(f.writes, []);
   // The ledger's own refusal of a task version that moved is passed on as it is.
   f.deps.confirm = async () => { throw new Error('stale or invalid proposal, nothing recorded: the proposal names taskVersion v, expected v2'); };
   const moved = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, digest: stale });
   assert.equal(moved.outcome, 'blocked');
   assert.match(moved.reason, /stale or invalid proposal, nothing recorded: the proposal names taskVersion v, expected v2/);
-  assert.deepEqual(f.calls, ['harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate']);
 });
 
 test('a digest with no ended weighing run, or with no open findings, confirms nothing', async () => {
@@ -1993,14 +1996,14 @@ test('a weighing run that failed or left no readable proposal ends blocked namin
     assert.equal(result.outcome, 'blocked');
     assert.match(result.reason, /weighing run weigh-1 /);
     assert.equal(result.nextAction, 'hb run --check weigh-1 --as codex:worker');
-    assert.deepEqual(f.calls, ['harness-adjudicate']);
+    assert.deepEqual(f.calls, ['hornbook-adjudicate']);
     assert.deepEqual(f.writes, []);
     assert.deepEqual(f.confirmations, []);
   }
 });
 
 test('DONE, ACCEPTANCE and an actor that is not the coordinator weigh and confirm nothing and keep the manual stop text', async () => {
-  const plain = /hb run harness-adjudicate --task DH-1 --subject code --as /;
+  const plain = /hb run hornbook-adjudicate --task DH-1 --subject code --as /;
   for (const config of [{ stage: 'DONE' }, { stage: 'ACCEPTANCE' }, { claim: 'human:po' }]) {
     const f = weighingFixture(config);
     const actor = config.claim ?? 'codex:worker';
@@ -2024,7 +2027,7 @@ test('a source run that ends a call with open code findings launches nothing mor
   f.deps.task = (project, args) => (built && args[0] === 'status' ? { ...task(project, args), ...OPEN_CODE } : task(project, args));
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
-  assert.deepEqual(f.calls, ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
   assert.match(result.reason, /hb deliver DH-1 --as codex:worker --admission/);
   assert.equal(result.nextAction, 'hb deliver DH-1 --as codex:worker --admission "<instruction and current capacity decision>"');
 });
@@ -2034,12 +2037,12 @@ const reviewStatus = (reason = `no review covering the batch from ${batchBaselin
   batchBaseline, reviewedHead: null, gates: [{ into: 'VERIFY', ok: false, reasons: [reason] }],
 });
 
-test('a REVIEW task whose batch has no independent review names the harness-task next command', async () => {
+test('a REVIEW task whose batch has no independent review names the hornbook-task next command', async () => {
   const f = fixture({ stage: 'REVIEW', status: reviewStatus() });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
-  assert.match(result.reason, new RegExp(`hb run harness-task --task DH-1 --as codex:worker`));
-  assert.equal(result.nextAction, 'hb run harness-task --task DH-1 --as codex:worker');
+  assert.match(result.reason, new RegExp(`hb run hornbook-task --task DH-1 --as codex:worker`));
+  assert.equal(result.nextAction, 'hb run hornbook-task --task DH-1 --as codex:worker');
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.resumed, []);
 });
@@ -2047,11 +2050,11 @@ test('a REVIEW task whose batch has no independent review names the harness-task
 test('a REVIEW task with an unsettled source attempt directs recovery and suggests no new run', async () => {
   const runReceipt = 'receipts/DH-1/run/blocked.json';
   const cases = [
-    { name: 'active', config: { active: [{ id: 'active-run', status: 'running', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'active-run' },
-    { name: 'paused', config: { active: [{ id: 'paused-run', status: 'paused', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'paused-run' },
-    { name: 'unrecorded', config: { active: [{ id: 'lost-run', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'lost-run' },
+    { name: 'active', config: { active: [{ id: 'active-run', status: 'running', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'active-run' },
+    { name: 'paused', config: { active: [{ id: 'paused-run', status: 'paused', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'paused-run' },
+    { name: 'unrecorded', config: { active: [{ id: 'lost-run', status: 'completed', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'lost-run' },
     { name: 'blocked', config: {
-      deliveryRuns: [{ run: 'blocked-run', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1' } }],
+      deliveryRuns: [{ run: 'blocked-run', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-1' } }],
       history: [{ task: 'DH-1', type: 'run', receipt: runReceipt }],
       receipts: { [runReceipt]: { task: 'DH-1', type: 'run', run: 'blocked-run', verdict: 'blocked', delivery: { outcome: 'refused', reason: 'review found a blocker' } } },
     }, run: 'blocked-run' },
@@ -2061,15 +2064,15 @@ test('a REVIEW task with an unsettled source attempt directs recovery and sugges
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
     assert.equal(result.outcome, 'blocked', name);
     assert.match(result.reason, new RegExp(`unresolved source attempt .*${run}`), name);
-    assert.doesNotMatch(result.reason, /hb run harness-task --task DH-1/, name);
+    assert.doesNotMatch(result.reason, /hb run hornbook-task --task DH-1/, name);
     assert.deepEqual(f.calls, [], name);
     assert.deepEqual(f.resumed, [], name);
   }
 });
 
-const startOver = 'hb run harness-task --task DH-1 --as codex:worker';
+const startOver = 'hb run hornbook-task --task DH-1 --as codex:worker';
 const buildRun = (run, receipt, extra = {}) => ({
-  deliveryRuns: [{ run, workflow: 'harness-task', release: 'r1', deliveryLaunch: { task: 'DH-1', branch: `hb/${run}` } }],
+  deliveryRuns: [{ run, workflow: 'hornbook-task', release: 'r1', deliveryLaunch: { task: 'DH-1', branch: `hb/${run}` } }],
   history: [{ task: 'DH-1', type: 'run', receipt }],
   receipts: { [receipt]: { task: 'DH-1', type: 'run', run, verdict: 'blocked', release: 'r1', ...extra } },
 });
@@ -2077,10 +2080,10 @@ const buildRun = (run, receipt, extra = {}) => ({
 test('a REVIEW task never takes a groom run for its source attempt', async () => {
   const groomReceipt = 'receipts/DH-1/run/groom.json';
   const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
-    active: [{ id: 'groom-1', status: 'completed', workflow_name: 'harness-groom', user_message: 'DH-1' }],
+    active: [{ id: 'groom-1', status: 'completed', workflow_name: 'hornbook-groom', user_message: 'DH-1' }],
     history: [{ task: 'DH-1', type: 'run', receipt: groomReceipt }],
     receipts: { [groomReceipt]: { task: 'DH-1', type: 'run', run: 'groom-1', verdict: 'passed' } },
-    deliveryRuns: [{ run: 'groom-1', workflow: 'harness-groom', deliveryLaunch: { task: 'DH-1', branch: 'hb/groom-1' } }],
+    deliveryRuns: [{ run: 'groom-1', workflow: 'hornbook-groom', deliveryLaunch: { task: 'DH-1', branch: 'hb/groom-1' } }],
     journals: [{ j: { task: 'DH-1', phase: 'done', run: 'groom-1', launch: 'lg' } }] });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
@@ -2103,7 +2106,7 @@ test('a REVIEW task whose build run was spend-stopped or started on another rele
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
     assert.equal(result.outcome, 'blocked', name);
     assert.match(result.reason, match, name);
-    assert.match(result.reason, /hb run harness-task --task DH-1 --as codex:worker/, name);
+    assert.match(result.reason, /hb run hornbook-task --task DH-1 --as codex:worker/, name);
     // DH-741: it says what the new run does with those commits: implement only what is missing, then check and review them.
     assert.ok(result.reason.includes(ON_BRANCH), name);
     assert.equal(result.nextAction, startOver, name);
@@ -2114,13 +2117,13 @@ test('a REVIEW task whose build run was spend-stopped or started on another rele
 
 test('a REVIEW task whose resumed source run changes nothing names the start-over command, not hb deliver again', async () => {
   const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
-    deliveryRuns: [{ run: 'run-9', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-9' } }],
+    deliveryRuns: [{ run: 'run-9', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-9' } }],
     resume: (run) => ({ run, verdict: 'unavailable', message: `source run ${run} cannot be resumed: started on an older release` }) });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
   assert.deepEqual(f.resumed, ['run-9']);
   assert.equal(result.nextAction, startOver);
-  assert.match(result.reason, /hb run harness-task --task DH-1 --as codex:worker/);
+  assert.match(result.reason, /hb run hornbook-task --task DH-1 --as codex:worker/);
   assert.doesNotMatch(`${result.reason} ${result.nextAction}`, /hb deliver DH-1/);
 });
 
@@ -2130,18 +2133,18 @@ test('a REVIEW task with an unfinished integration directs its journal recovery,
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /unfinished integration: int-1/);
-  assert.doesNotMatch(result.reason, /hb run harness-task --task DH-1/);
+  assert.doesNotMatch(result.reason, /hb run hornbook-task --task DH-1/);
   assert.deepEqual(f.calls, []);
 });
 
 test('a REVIEW task resumes its one recorded source attempt before naming a new review run', async () => {
   const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
-    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     resume: (runId) => ({ run: runId, verdict: 'running', status: 'running' }) });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /hb run --wait run-8 --as codex:worker/);
-  assert.doesNotMatch(result.reason, /hb run harness-task --task DH-1/);
+  assert.doesNotMatch(result.reason, /hb run hornbook-task --task DH-1/);
   assert.deepEqual(f.resumed, ['run-8']);
   assert.deepEqual(f.calls, []);
 });
@@ -2153,7 +2156,7 @@ test('other REVIEW blocks and separately claimed work keep their refusal', async
   assert.equal(untouched.reason, 'task needs a different action before delivery');
   // DH-645: every blocked hb deliver names a next command; for this block it is the status route, never a new launch.
   assert.equal(untouched.nextAction, 'run hb task status DH-1 --json, fix what it reports, then run hb deliver DH-1 --as codex:worker again');
-  assert.doesNotMatch(untouched.nextAction, /hb run harness-task/);
+  assert.doesNotMatch(untouched.nextAction, /hb run hornbook-task/);
   assert.deepEqual(otherReason.calls, []);
 
   const claimed = fixture({ stage: 'REVIEW', status: reviewStatus(), claim: 'codex:other' });
@@ -2202,7 +2205,7 @@ test('delivery uses real ledger settings and fails closed on damaged settings', 
     let result;
     try { result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps); }
     catch (e) { assert.match(e.message, /hb\.json/); }
-    assert.equal(f.calls.includes('harness-task'), automatic, `${content}: ${JSON.stringify(result)}`);
+    assert.equal(f.calls.includes('hornbook-task'), automatic, `${content}: ${JSON.stringify(result)}`);
   }
   ledgerTask(project, ['set', 'parallel.max', '3'], { as: 'human:robert' });
   ledgerTask(project, ['set', 'admission', 'declared'], { as: 'human:robert' });
@@ -2221,10 +2224,10 @@ test('an admission error prevents automatic launches, but does not prevent resum
   assert.deepEqual(f.calls, []);
   const typed = fixture({ admission: 'reviewed instruction and capacity', status: { ...status, admission: null } });
   await deliver(typed.project, 'DH-1', 'codex:worker', typed.deps);
-  assert.deepEqual(typed.calls, ['harness-task']);
+  assert.deepEqual(typed.calls, ['hornbook-task']);
 
   const resume = fixture({ admission: null, status: { ...status, admission: null },
-    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     resume: { run: 'run-8', status: 'running', verdict: 'running' } });
   await deliver(resume.project, 'DH-1', 'codex:worker', resume.deps);
   assert.deepEqual(resume.calls, []);
@@ -2244,7 +2247,7 @@ test('automatic delivery follow-up for newly open findings has no typed admissio
     };
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
     assert.equal(result.nextAction.includes('--admission'), mode === 'declared');
-    assert.deepEqual(f.calls, ['harness-task']);
+    assert.deepEqual(f.calls, ['hornbook-task']);
   }
 });
 
@@ -2260,8 +2263,8 @@ test('under admission auto, one call admits the build itself, goes on to the int
   f.deps.sayAdmission = (entry) => said.push(entry);
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
-  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
-  assert.deepEqual(entries.map((e) => e.workflow), ['harness-task', 'harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-task', 'hornbook-integrate']);
+  assert.deepEqual(entries.map((e) => e.workflow), ['hornbook-task', 'hornbook-integrate']);
   for (const e of entries) {
     assert.match(e.basis, /^automatic/);
     assert.match(e.basis, /active runs 1\b.*parallel\.max 3\b/);
@@ -2276,7 +2279,7 @@ test('under admission auto, a typed --admission wins for the first new launch on
   const f = fixture({ admission: 'typed instruction and capacity', status: AUTO, active: [{ id: 'other-run', status: 'running', workflow_name: 'other' }] });
   const entries = entriesOf(f);
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
-  assert.deepEqual(entries.map((e) => [e.workflow, e.basis.startsWith('automatic')]), [['harness-task', false], ['harness-integrate', true]]);
+  assert.deepEqual(entries.map((e) => [e.workflow, e.basis.startsWith('automatic')]), [['hornbook-task', false], ['hornbook-integrate', true]]);
   assert.equal(entries[0].basis, 'typed instruction and capacity');
   assert.match(entries[1].basis, /active runs 1\b.*parallel\.max 3\b/);
 });
@@ -2290,43 +2293,43 @@ test('under admission auto, the build\'s typed text does not admit an integratio
   assert.match(result.reason, /1 runs are active and parallel\.max is 1/);
   assert.deepEqual(result.activeRuns.map((r) => r.id), ['started-meanwhile']);
   assert.equal(result.source.verdict, 'passed');
-  assert.deepEqual([f.calls, entries.map((e) => e.workflow)], [['harness-task'], ['harness-task']]);
+  assert.deepEqual([f.calls, entries.map((e) => e.workflow)], [['hornbook-task'], ['hornbook-task']]);
 });
 
 test('under admission auto, a typed --admission admits the integration when a resumed source used none', async () => {
   const f = fixture({ admission: 'typed for the integration', status: AUTO,
-    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     resume: { run: 'run-8', verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } } });
   const entries = entriesOf(f);
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
-  assert.deepEqual(entries.map((e) => [e.workflow, e.basis]), [['harness-integrate', 'typed for the integration']]);
+  assert.deepEqual(entries.map((e) => [e.workflow, e.basis]), [['hornbook-integrate', 'typed for the integration']]);
 });
 
 test('under admission auto, a source that was resumed or continued is followed by the integration too', async () => {
   const run = { run: 'run-8', verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } };
-  const proof = [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }];
+  const proof = [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }];
   const resumed = fixture({ admission: null, status: AUTO, deliveryRuns: proof, resume: run });
   assert.equal((await deliver(resumed.project, 'DH-1', 'codex:worker', resumed.deps)).outcome, 'acceptance-required');
-  assert.deepEqual([resumed.resumed, resumed.calls], [['run-8'], ['harness-integrate']]);
+  assert.deepEqual([resumed.resumed, resumed.calls], [['run-8'], ['hornbook-integrate']]);
 
   const continued = fixture({ stage: 'REVIEW', admission: null, status: AUTO, deliveryRuns: proof, resume: run });
   continued.deps.continuation = () => ({ action: 'resume', run: 'run-8', reason: 'all exact items answered' });
   continued.deps.continueRun = async (_project, opts) => ({ started: { run: opts.runId } });
   const result = await deliver(continued.project, 'DH-1', 'codex:worker', continued.deps);
   assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
-  assert.deepEqual([continued.resumed, continued.calls], [['run-8'], ['harness-integrate']]);
+  assert.deepEqual([continued.resumed, continued.calls], [['run-8'], ['hornbook-integrate']]);
 
   const review = fixture({ stage: 'REVIEW', admission: null, status: { ...reviewStatus(), ...AUTO }, deliveryRuns: proof, resume: run });
   const reviewed = await deliver(review.project, 'DH-1', 'codex:worker', review.deps);
   assert.equal(reviewed.outcome, 'acceptance-required', JSON.stringify(reviewed));
-  assert.deepEqual([review.resumed, review.calls], [['run-8'], ['harness-integrate']]);
+  assert.deepEqual([review.resumed, review.calls], [['run-8'], ['hornbook-integrate']]);
 });
 
 test('under admission auto, a source that did not reach VERIFY or is still running is still a stop', async () => {
   const failed = fixture({ admission: null, status: AUTO, sourceVerdict: 'failed' });
   assert.equal((await deliver(failed.project, 'DH-1', 'codex:worker', failed.deps)).outcome, 'blocked');
-  assert.deepEqual(failed.calls, ['harness-task']);
-  const waiting = fixture({ admission: null, status: AUTO, deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+  assert.deepEqual(failed.calls, ['hornbook-task']);
+  const waiting = fixture({ admission: null, status: AUTO, deliveryRuns: [{ run: 'run-8', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
     resume: { run: 'run-8', verdict: 'running', status: 'running' } });
   assert.equal((await deliver(waiting.project, 'DH-1', 'codex:worker', waiting.deps)).outcome, 'blocked');
   assert.deepEqual(waiting.calls, []);
@@ -2353,10 +2356,10 @@ test('under admission auto, the integration is refused when the build filled the
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /1 runs are active and parallel\.max is 1/);
   assert.equal(result.source.verdict, 'passed');
-  assert.deepEqual(f.calls, ['harness-task']);
+  assert.deepEqual(f.calls, ['hornbook-task']);
   f.deps.runs = () => ({ runs: [], total: 0 });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
-  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+  assert.deepEqual(f.calls, ['hornbook-task', 'hornbook-integrate']);
 });
 
 test('an absent, declared or unreadable admission setting keeps the second launch behind a typed admission', async () => {
@@ -2364,7 +2367,7 @@ test('an absent, declared or unreadable admission setting keeps the second launc
     const f = fixture({ status });
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
     assert.equal(result.outcome, 'admission-required', JSON.stringify(status));
-    assert.deepEqual(f.calls, ['harness-task']);
+    assert.deepEqual(f.calls, ['hornbook-task']);
   }
 });
 
@@ -2397,15 +2400,15 @@ test('delivering an unclaimed READY task claims it for its coordinator and build
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'admission-required', JSON.stringify(result));
   assert.deepEqual(f.claims, [['claim', 'DH-1', '--as', 'codex:worker']]);
-  assert.deepEqual(f.order, ['claim', 'launch harness-task']);
-  assert.deepEqual(f.entries.map((e) => [e.workflow, e.basis]), [['harness-task', 'coordinator confirmed the project instruction and capacity']]);
+  assert.deepEqual(f.order, ['claim', 'launch hornbook-task']);
+  assert.deepEqual(f.entries.map((e) => [e.workflow, e.basis]), [['hornbook-task', 'coordinator confirmed the project instruction and capacity']]);
   assert.equal(result.status.claim.actor.id, 'codex:worker');
 });
 
 test('a PO who is not the coordinator claims an unclaimed READY task and builds it in the same call', async () => {
   const f = unclaimed({ coordinator: 'codex:other', po: 'codex:worker' });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'admission-required');
-  assert.deepEqual(f.order, ['claim', 'launch harness-task']);
+  assert.deepEqual(f.order, ['claim', 'launch hornbook-task']);
   assert.equal(f.entries.length, 1);
 });
 
@@ -2413,8 +2416,8 @@ test('under admission auto, one call claims, builds and integrates an unclaimed 
   const f = unclaimed({ admission: null, status: AUTO });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
-  assert.deepEqual(f.order, ['claim', 'launch harness-task', 'launch harness-integrate']);
-  assert.deepEqual(f.entries.map((e) => e.workflow), ['harness-task', 'harness-integrate']);
+  assert.deepEqual(f.order, ['claim', 'launch hornbook-task', 'launch hornbook-integrate']);
+  assert.deepEqual(f.entries.map((e) => e.workflow), ['hornbook-task', 'hornbook-integrate']);
 });
 
 test('a refused claim blocks with the claim\'s own text and launches and admits nothing', async () => {
@@ -2461,7 +2464,7 @@ test('a claim made by delivery is kept when the admission stops the build, and t
   assert.deepEqual(f.order, ['claim']);
   f.deps.admission = 'typed instruction and capacity';
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'admission-required');
-  assert.deepEqual(f.order, ['claim', 'launch harness-task']);
+  assert.deepEqual(f.order, ['claim', 'launch hornbook-task']);
 });
 
 // DH-895: an unclaimed IDEA or REFINING task. Delivery drafts it with one groom and stops at the PO's approval, which it never records.
@@ -2479,8 +2482,8 @@ const groomArtifacts = ({ version = 'v', drafts = 0 } = {}) => {
   }
   return dir;
 };
-const groomRun = (id, status, started = '2026-01-01T00:00:00.000Z') => ({ id, workflow_name: 'harness-groom', status, started_at: started, user_message: 'DH-1\nRun input: none' });
-const recordedRun = (run, verdict, artifacts) => ({ run, workflow: 'harness-groom', verdict, at: '2026-01-01T00:10:00.000Z', artifacts });
+const groomRun = (id, status, started = '2026-01-01T00:00:00.000Z') => ({ id, workflow_name: 'hornbook-groom', status, started_at: started, user_message: 'DH-1\nRun input: none' });
+const recordedRun = (run, verdict, artifacts) => ({ run, workflow: 'hornbook-groom', verdict, at: '2026-01-01T00:10:00.000Z', artifacts });
 const draftOf = (run, taskVersion = 'v') => ({ history: [{ task: 'DH-1', type: 'draft', receipt: `receipts/DH-1/draft/${run}.json` }], receipts: { [`receipts/DH-1/draft/${run}.json`]: { type: 'draft', run, taskVersion } } });
 
 function unready({ stage = 'REFINING', reasons = MUCH_MISSING, runs = [], journal = [], after = {}, groom = {}, setting = {}, ...config } = {}) {
@@ -2496,7 +2499,7 @@ function unready({ stage = 'REFINING', reasons = MUCH_MISSING, runs = [], journa
   };
   f.deps.journal = () => journal;
   f.deps.launch = async (project, workflow, message, opts) => {
-    if (workflow !== 'harness-groom') return launch(project, workflow, message, opts);
+    if (workflow !== 'hornbook-groom') return launch(project, workflow, message, opts);
     f.calls.push(workflow);
     launched.push(opts);
     patch = { ...patch, ...after };
@@ -2518,10 +2521,10 @@ test('an unclaimed IDEA or REFINING task with much missing gets one groom under 
     const f = unready({ stage, after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }] } });
     const result = await unreadyCall(f);
     assert.equal(result.outcome, 'approval-required', `${stage} ${JSON.stringify(result)}`);
-    assert.deepEqual(f.calls, ['harness-groom']);
+    assert.deepEqual(f.calls, ['hornbook-groom']);
     assert.deepEqual(f.launched.map((o) => [o.task, o.actor, typeof o.onNamed]), [['DH-1', 'codex:worker', 'function']]);
     assert.deepEqual(f.launched.map((o) => o.namingMs), [300000], 'the groom holds the project lock until named, so it is bounded (DH-938)');
-    assert.deepEqual(f.entries.map((e) => [e.workflow, e.basis]), [['harness-groom', 'coordinator confirmed the project instruction and capacity']]);
+    assert.deepEqual(f.entries.map((e) => [e.workflow, e.basis]), [['hornbook-groom', 'coordinator confirmed the project instruction and capacity']]);
     assert.deepEqual(f.writes, [], 'delivery approves and claims nothing');
   }
 });
@@ -2530,7 +2533,7 @@ test('the groom launch needs the typed admission like every launch, and a refuse
   const f = unready({ admission: null });
   const result = await unreadyCall(f);
   assert.equal(result.outcome, 'blocked');
-  assert.match(result.reason, /new harness-groom launch needs --admission/);
+  assert.match(result.reason, /new hornbook-groom launch needs --admission/);
   assert.deepEqual([f.calls, f.entries, f.writes], [[], [], []]);
 });
 
@@ -2579,23 +2582,23 @@ test('open task findings at the start of a call are weighed, never groomed over;
   const f = unready({ reasons: NEEDS_APPROVAL, status: { open: { task: [{ finding: 'T1' }], code: [] } } });
   const shown = await unreadyCall(f);
   assert.equal(shown.outcome, 'confirmation-required', JSON.stringify(shown));
-  assert.deepEqual(f.calls, ['harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate']);
   const confirmed = await unreadyCall(f, 'codex:worker', { digest: shown.proposal.digest });
   assert.deepEqual(f.confirmations.map((c) => c.digest), [shown.proposal.digest]);
   assert.equal(confirmed.outcome, 'approval-required', JSON.stringify(confirmed));
-  assert.deepEqual(f.calls, ['harness-adjudicate']);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate']);
   assert.deepEqual(f.writes, []);
   // A task with much missing is weighed, not groomed, while a finding is open.
   const more = unready({ status: { open: { task: [{ finding: 'T1' }], code: [] } } });
   assert.equal((await unreadyCall(more)).outcome, 'confirmation-required');
-  assert.deepEqual(more.calls, ['harness-adjudicate']);
+  assert.deepEqual(more.calls, ['hornbook-adjudicate']);
 });
 
 test('a PO who is not the coordinator gets the adjudication instruction, and nothing is launched (AC 5)', async () => {
   const f = unready({ coordinator: 'codex:other', status: { open: { task: [{ finding: 'T1' }], code: [] } } });
   const result = await unreadyCall(f, 'human:po');
   assert.equal(result.outcome, 'blocked');
-  assert.match(result.reason, /findings need coordinator adjudication; run hb run harness-adjudicate --task DH-1 --subject task --as human:po/);
+  assert.match(result.reason, /findings need coordinator adjudication; run hb run hornbook-adjudicate --task DH-1 --subject task --as human:po/);
   assert.deepEqual([f.calls, f.entries], [[], []]);
 });
 
@@ -2605,8 +2608,8 @@ test('findings the groom just recorded end the call at a stop naming hb deliver,
     const result = await unreadyCall(f);
     assert.equal(result.outcome, 'blocked', JSON.stringify(result));
     assert.match(result.nextAction, /^hb deliver DH-1 --as codex:worker --admission /);
-    assert.deepEqual(f.calls, waiting ? [] : ['harness-groom']);
-    assert.deepEqual(f.entries.map((e) => e.workflow), waiting ? [] : ['harness-groom']);
+    assert.deepEqual(f.calls, waiting ? [] : ['hornbook-groom']);
+    assert.deepEqual(f.entries.map((e) => e.workflow), waiting ? [] : ['hornbook-groom']);
   }
 });
 
@@ -2626,7 +2629,7 @@ test('a groom that failed, was blocked, left the task unsettled or applied nothi
     assert.match(result.reason, cause);
     assert.equal(result.run, 'groom-new');
     assert.equal(result.nextAction, check);
-    assert.deepEqual(f.calls, ['harness-groom']);
+    assert.deepEqual(f.calls, ['hornbook-groom']);
   }
 });
 
@@ -2636,7 +2639,7 @@ test('a groom that split the task ends blocked with the child-drafts handoff, al
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /groom run groom-new split DH-1 into child drafts/);
   assert.equal(result.nextAction, 'hb task split DH-1 --run groom-new --as codex:worker');
-  assert.deepEqual(f.calls, ['harness-groom']);
+  assert.deepEqual(f.calls, ['hornbook-groom']);
   // The version came from that recorded groom: a repeat call reads its drafts again and launches nothing.
   const again = unready({ reasons: NEEDS_APPROVAL, ...draftOf('groom-split'), journal: [recordedRun('groom-split', 'passed', groomArtifacts({ drafts: 2 }))], runs: [groomRun('groom-split', 'completed')] });
   const repeat = await unreadyCall(again);
@@ -2659,7 +2662,7 @@ test('a version a recorded groom produced, with a reason other than the PO\'s ap
   const ended = await unreadyCall(after);
   assert.equal(ended.outcome, 'blocked');
   assert.match(ended.reason, /DH-1 is not READY after groom run groom-new: no grill of the current version; no PO approval/);
-  assert.deepEqual(after.calls, ['harness-groom']);
+  assert.deepEqual(after.calls, ['hornbook-groom']);
 });
 
 test('a recorded groom that failed on this very version stops with its run named, and a changed version may be groomed again', async () => {
@@ -2675,12 +2678,12 @@ test('a recorded groom that failed on this very version stops with its run named
   for (const artifacts of [groomArtifacts({ version: 'older' }), null]) {
     const f = unready({ runs: [groomRun('groom-bad', 'failed')], journal: [recordedRun('groom-bad', 'blocked', artifacts)], after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }] } });
     assert.equal((await unreadyCall(f)).outcome, 'approval-required');
-    assert.deepEqual(f.calls, ['harness-groom']);
+    assert.deepEqual(f.calls, ['hornbook-groom']);
   }
   // A retired run is no failure of the version.
   const retired = unready({ runs: [groomRun('groom-gone', 'failed')], journal: [{ run: 'groom-gone', retired: true, reason: 'no artifacts', by: 'codex:worker', retiredAt: '2026-01-01T00:00:00.000Z' }], after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }] } });
   assert.equal((await unreadyCall(retired)).outcome, 'approval-required');
-  assert.deepEqual(retired.calls, ['harness-groom']);
+  assert.deepEqual(retired.calls, ['hornbook-groom']);
 });
 
 test('--digest confirms only a weighing: with no open findings or an unrecorded groom it confirms nothing and launches nothing', async () => {

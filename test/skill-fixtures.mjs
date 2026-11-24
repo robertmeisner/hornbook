@@ -1,4 +1,4 @@
-// Stand-in skill folders for fixture projects that build the real harness-task workflow: its skill-rules tokens need
+// Stand-in skill folders for fixture projects that build the real hornbook-task workflow: its skill-rules tokens need
 // a SKILL.md for each skill they name, and the real skills come from git sources that tests may not reach.
 import fs from 'node:fs';
 import path from 'node:path';

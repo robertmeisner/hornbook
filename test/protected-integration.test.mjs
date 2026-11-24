@@ -33,14 +33,14 @@ function claimedProject() {
     return git(project, 'rev-parse', 'HEAD');
   };
   const publish = (text) => { commit(text); git(project, 'push', '-q', 'origin', 'main'); };
-  const groom = () => preflightRun(project, 'harness-groom', '', { task: 'DH-1', actor: COORD, claimed: true });
-  const build = () => preflightRun(project, 'harness-task', '', { task: 'DH-1', actor: CLAIMANT, noWorktree: true });
+  const groom = () => preflightRun(project, 'hornbook-groom', '', { task: 'DH-1', actor: COORD, claimed: true });
+  const build = () => preflightRun(project, 'hornbook-task', '', { task: 'DH-1', actor: CLAIMANT, noWorktree: true });
   // Just enough of a release and two one-node workflows for `hb run --preflight` to read; no model step is involved.
   writeJson(path.join(project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
   writeJson(path.join(project, '.harness/active.json'), { release: 'rel' });
-  for (const wf of ['harness-groom', 'harness-task']) writeFile(path.join(project, `.archon/workflows/harness/${wf}/${wf}.yaml`), `name: ${wf}\nnodes:\n  - id: gather\n    command: echo hi\n`);
+  for (const wf of ['hornbook-groom', 'hornbook-task']) writeFile(path.join(project, `.archon/workflows/hornbook/${wf}/${wf}.yaml`), `name: ${wf}\nnodes:\n  - id: gather\n    command: echo hi\n`);
   const env = { ...process.env, HB_HOME: path.join(root, 'home') };
-  const report = (workflow) => preflightReport(project, workflow, { task: 'DH-1', actor: workflow === 'harness-groom' ? COORD : CLAIMANT, claimed: workflow === 'harness-groom', noWorktree: workflow === 'harness-task', env });
+  const report = (workflow) => preflightReport(project, workflow, { task: 'DH-1', actor: workflow === 'hornbook-groom' ? COORD : CLAIMANT, claimed: workflow === 'hornbook-groom', noWorktree: workflow === 'hornbook-task', env });
   shared = { project, commit, publish, groom, build, report };
   return shared;
 }
@@ -60,9 +60,9 @@ test('a protected integration branch refuses the groom and the build by name bef
 test('--preflight prints the refusal as one unmet line for the groom and the build', () => {
   const p = claimedProject();
   p.publish(JSON.stringify({ integration: { allow: [] } }));
-  for (const workflow of ['harness-groom', 'harness-task']) assert.deepEqual(p.report(workflow).lines.filter((l) => l.startsWith('unmet:')), [], `${workflow} with no declaration`);
+  for (const workflow of ['hornbook-groom', 'hornbook-task']) assert.deepEqual(p.report(workflow).lines.filter((l) => l.startsWith('unmet:')), [], `${workflow} with no declaration`);
   p.publish(manifest(['main']));
-  for (const workflow of ['harness-groom', 'harness-task']) {
+  for (const workflow of ['hornbook-groom', 'hornbook-task']) {
     const report = p.report(workflow);
     const unmet = report.lines.filter((l) => l.startsWith('unmet:'));
     assert.equal(report.ok, false, workflow);
@@ -127,8 +127,8 @@ function launchProject() {
   const target = declare(allow);
   fs.mkdirSync(path.join(dir, '.harness/bin'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'rel' }));
-  fs.mkdirSync(path.join(dir, '.harness/releases/rel/archon/harness/.shared'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.harness/releases/rel/archon/harness/.shared/checks.json'), JSON.stringify({ test: 'node --version' }));
+  fs.mkdirSync(path.join(dir, '.harness/releases/rel/archon/hornbook/.shared'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.harness/releases/rel/archon/hornbook/.shared/checks.json'), JSON.stringify({ test: 'node --version' }));
   const head = 'b'.repeat(40);
   const show = { ledger: 'c'.repeat(40), id: 'DH-9', version: 'v1', meta: { coordinator: COORD, po: 'human:robert', integration: 'main' },
     derived: { stage: 'VERIFY', claim: { baseline: target }, released: null, batchBaseline: target, reviewedHead: head, inputs: { taskBranch: head } } };

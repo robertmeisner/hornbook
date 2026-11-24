@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { diffLocks } from './resolve.mjs';
-import { RELEASE_LOCK } from './names.mjs';
+import { RELEASE_LOCK, workflowLayout } from './names.mjs';
 import { exists, readJson, walk } from './util.mjs';
 
 
@@ -76,13 +76,13 @@ export function guidanceHistory(a, b, history = []) {
 export function diffReleases(a, b, history = []) {
   const releases = [a, b].map((dir) => readJson(path.join(dir, 'release.json')));
   const text = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n');
-  const workflowDir = 'archon/harness';
-  const files = [...new Set([a, b].flatMap((dir) => walk(path.join(dir, workflowDir)).filter((f) => /\.ya?ml$/.test(f))))].sort();
+  const root = (dir) => workflowLayout(dir).release;
+  const files = [...new Set([a, b].flatMap((dir) => walk(path.join(dir, root(dir))).filter((f) => /\.ya?ml$/.test(f))))].sort();
   const workflows = Object.fromEntries(files.map((f) => {
-    const file = `${workflowDir}/${f}`;
-    return [f, !exists(path.join(a, file)) ? 'added' : !exists(path.join(b, file)) ? 'removed' : text(a, file) === text(b, file) ? 'unchanged' : 'changed'];
+    const [before, after] = [a, b].map((dir) => `${root(dir)}/${f}`);
+    return [f, !exists(path.join(a, before)) ? 'added' : !exists(path.join(b, after)) ? 'removed' : text(a, before) === text(b, after) ? 'unchanged' : 'changed'];
   }));
-  const checks = [a, b].map((dir) => readJson(path.join(dir, workflowDir, '.shared/checks.json'), {}));
+  const checks = [a, b].map((dir) => readJson(path.join(dir, root(dir), '.shared/checks.json'), {}));
   return {
     guidance: guidanceHistory(a, b, history),
     components: diffLocks(...[a, b].map((dir) => readJson(path.join(dir, RELEASE_LOCK)).components)),

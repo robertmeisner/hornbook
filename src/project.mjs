@@ -7,7 +7,7 @@ import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
-import { assertStoreSeparate, RELEASE_LOCK, STATE_DIRS, stateName, statePath, stateRel } from './names.mjs';
+import { assertStoreSeparate, RELEASE_LOCK, STATE_DIRS, stateName, statePath, stateRel, workflowLayout, sharedWorkflowFile } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
 // package.json).
@@ -52,7 +52,7 @@ const BLOCK_END = '# <<< hornbook';
 // The folder of a project's own surfaces that holds `rel`, or undefined; the state folder is the one the project uses.
 const ownRoots = (project) => {
   const state = stateName(project).replace('.', '\\.');
-  const own = new RegExp(`^(\\.claude/skills/[^/]+|\\.agents/skills/[^/]+|\\.archon/workflows/harness|${state}/bin|${state}/rules/[^/]+)/`);
+  const own = new RegExp(`^(\\.claude/skills/[^/]+|\\.agents/skills/[^/]+|\\.archon/workflows/(?:hornbook|harness)|${state}/bin|${state}/rules/[^/]+)/`);
   return (rel) => rel.match(own)?.[1];
 };
 
@@ -105,7 +105,8 @@ function desiredFiles(release, dir, project, { reuse = true } = {}) {
     for (const f of walk(path.join(dir, root))) files.set(`${prefix}/${f}`, path.join(dir, root, f));
   };
   add('.claude/skills', 'claude');
-  add('.archon/workflows/harness', 'archon/harness');
+  const layout = workflowLayout(dir);
+  add(layout.installed, layout.release);
   add(`${state}/bin`, 'bin');
   add(`${state}/rules`, 'rules');
   // The release's licence manifest, owned so verify reports it missing or modified. Releases built before it have none.
@@ -348,14 +349,14 @@ export function syncLocal(project) {
 export const SETTINGS_FILE = 'harness-settings.json';
 // The Jev marker a build writes when Jev is on: part of the content hash, and the only Jev record of a release built before its
 // release.json carried `jev`.
-export const JEV_MARKER = 'archon/harness/.shared/jev.json';
+export const JEV_MARKER = 'archon/hornbook/.shared/jev.json';
 const settingsKey = (improvement, jev) => JSON.stringify({ improvement: improvement ?? null, jev: jev === true });
 
 // The settings the content hash covers: the settings file when the release has one, otherwise what its Jev marker says.
 // A release built before the settings file has no file, and hashes as it did then.
 function hashedSettings(dir) {
   if (exists(path.join(dir, SETTINGS_FILE))) return readJson(path.join(dir, SETTINGS_FILE), {});
-  return { improvement: null, jev: exists(path.join(dir, JEV_MARKER)) };
+  return { improvement: null, jev: exists(sharedWorkflowFile(dir, 'jev.json')) };
 }
 
 // The Jev switch a release runs with: its own `jev` field, or for a release built before the field, its hashed marker.
@@ -378,7 +379,7 @@ export function readRelease(project, id) {
   const hashed = hashedSettings(dir);
   // A no-workflows release with neither settings file nor marker has no hashed Jev switch (its legacy content, see build.mjs), so
   // release.json states it and nothing hashed can check it. Every other release is checked against what its content records.
-  const unhashedJev = Object.keys(release.gates ?? {}).length === 0 && !exists(path.join(dir, SETTINGS_FILE)) && !exists(path.join(dir, JEV_MARKER));
+  const unhashedJev = Object.keys(release.gates ?? {}).length === 0 && !exists(path.join(dir, SETTINGS_FILE)) && !exists(sharedWorkflowFile(dir, 'jev.json'));
   if (settingsKey(release.improvement, unhashedJev ? hashed.jev : releaseJev(dir, release)) !== settingsKey(hashed.improvement, hashed.jev)) return { mismatch: true };
   return { release, dir };
 }
@@ -639,7 +640,7 @@ export function surfaceFiles(project, ledger = readLedger(project)) {
   const owned = Object.keys({ ...ledger.files, ...ledger.preexisting }).map(ownRoots(project)).filter(Boolean);
   const rulesRoot = statePath(project, 'rules');
   const rules = exists(rulesRoot) ? fs.readdirSync(rulesRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `${stateName(project)}/rules/${e.name}`) : [];
-  return [...new Set(['.archon/workflows/harness', stateRel(project, 'bin'), ...rules, ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
+  return [...new Set([workflowLayout(project, 'installed').installed, stateRel(project, 'bin'), ...rules, ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
 }
 
 // The complete managed-surface set, shared by live recording and the trusted groom proof producer.

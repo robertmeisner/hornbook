@@ -58,7 +58,7 @@ const allowances = {
   'components/delivery/skills/hb-delivery/coordinator-playbook.md': [
     /^`<store>` is the selected user store: under `HB_HOME` or the OS home, `\.hornbook` wins when present or neither name exists; `\.dev-harness` is used only when it alone exists\./,
   ],
-  'components/workflows/harness-task/harness-task.yaml': [
+  'components/workflows/hornbook-task/hornbook-task.yaml': [
     /where the state folder is \.hornbook, or \.harness in a project that still has that\./,
   ],
 };

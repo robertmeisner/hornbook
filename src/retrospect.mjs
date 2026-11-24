@@ -9,14 +9,14 @@ import { taskIdOf } from './suggestions.mjs';
 import { oneLine } from '../components/backlog/lib/jev.mjs';
 import { readActive, readRelease, releaseJev } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
-import { statePath } from './names.mjs';
+import { statePath, currentWorkflow } from './names.mjs';
 
 export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' };
 export const MODES = ['off', 'blocked-only', 'always'];
 export const TARGETS = ['project', 'upstream', 'both', 'split'];
 export const ALLOWED = { retrospective: MODES, file_to: TARGETS, suggestions: ['file', 'keep'] };
 
-// The harness-task review cycle runs this many rounds: hb_rounds max in components/workflows/harness-task/harness-task.yaml.
+// The hornbook-task review cycle runs this many rounds: hb_rounds max in components/workflows/hornbook-task/hornbook-task.yaml.
 // A test reads that file and fails when the two differ.
 export const REVIEW_ROUNDS = 3;
 const FINISHED = ['completed', 'failed', 'cancelled'];
@@ -55,14 +55,14 @@ const median = (xs) => {
 
 // The reproduction a draft gives for each finding: the steps that make it appear again and what the record then shows.
 const REPRO = {
-  'final-gate-failed': 'Run harness-task on a task whose final-gate command fails, for example a task whose tests fail at the final gate. The run record then has nodes["final-gate"] set to "failed", and hb reports the verdict "blocked".',
-  'review-cycle-limit': 'Run harness-task on a task whose review-r1, review-r2 and review-r3 nodes all complete with findings. The run record then has review-cycle set to "failed".',
+  'final-gate-failed': 'Run hornbook-task on a task whose final-gate command fails, for example a task whose tests fail at the final gate. The run record then has nodes["final-gate"] set to "failed", and hb reports the verdict "blocked".',
+  'review-cycle-limit': 'Run hornbook-task on a task whose review-r1, review-r2 and review-r3 nodes all complete with findings. The run record then has review-cycle set to "failed".',
   'slow-step': 'Add three earlier rows for the workflow and node named in the cause to steps.jsonl in the state folder of the project, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes; retrospective.json then lists the cause.',
 };
 const REFUSAL_REPRO = {
   'stale-task-branch': 'Claim a task whose hb/task/<id> branch on origin holds an older harness release than the active one, then start a run of that task with --task. hb refuses the run before any paid work.',
   'message-too-long': 'Start a run whose message is longer than its installed workflow accepts: over 24000 characters on the command-line route, or over 200000 through a message file. hb refuses the run before any paid work.',
-  'stop-unanswered': 'Let a managed harness-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
+  'stop-unanswered': 'Let a managed hornbook-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
 };
 
 function workflowPluginsRepro(name) {
@@ -83,7 +83,7 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
   }
   // The limit is reached only when every configured round completed and the cycle then failed.
   const roundsDone = Array.from({ length: REVIEW_ROUNDS }, (_, i) => nodes[`review-r${i + 1}`] === 'completed').every(Boolean);
-  if (record.workflow === 'harness-task' && nodes['review-cycle'] === 'failed' && roundsDone) {
+  if (currentWorkflow(record.workflow) === 'hornbook-task' && nodes['review-cycle'] === 'failed' && roundsDone) {
     add('review-cycle-limit', 'review-cycle-limit', 'A review cycle hit its round limit', 'A task run used every review round and the review still had findings.',
       `${REVIEW_ROUNDS} review rounds completed without approval`);
   }
@@ -169,7 +169,8 @@ export const failedRetrospective = (err) => ({ line: `retrospective: failed: ${o
 // The last 20 steps of workflow and node that started before excludeRun's own step, by time, never excludeRun itself.
 // Without that step's start time nothing can be called earlier, so there is no history.
 export function history(project, workflow, node, excludeRun) {
-  const all = lines(STEPS(project)).filter((e) => e.workflow === workflow && e.node === node);
+  const name = currentWorkflow(workflow);
+  const all = lines(STEPS(project)).filter((e) => currentWorkflow(e.workflow) === name && e.node === node);
   const cutoff = all.find((e) => e.run === excludeRun)?.at;
   if (typeof cutoff !== 'string') return [];
   return all.filter((e) => e.run !== excludeRun && typeof e.at === 'string' && e.at < cutoff)

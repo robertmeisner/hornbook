@@ -187,15 +187,15 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   fs.mkdirSync(artifacts, { recursive: true });
   fs.mkdirSync(doneArtifacts, { recursive: true });
   fs.mkdirSync(groomArtifacts, { recursive: true });
-  const provenance = { run: id, workflow: 'harness-task', release: 'old', lockFingerprint: old.lockFingerprint, builder: old.builder, baseline: old.baseline };
+  const provenance = { run: id, workflow: 'hornbook-task', release: 'old', lockFingerprint: old.lockFingerprint, builder: old.builder, baseline: old.baseline };
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance));
   fs.writeFileSync(path.join(doneArtifacts, 'provenance.json'), JSON.stringify({ ...provenance, run: doneId }));
-  fs.writeFileSync(path.join(groomArtifacts, 'provenance.json'), JSON.stringify({ ...provenance, run: groomId, workflow: 'harness-groom' }));
+  fs.writeFileSync(path.join(groomArtifacts, 'provenance.json'), JSON.stringify({ ...provenance, run: groomId, workflow: 'hornbook-groom' }));
   const receipt = path.join(artifacts, 'receipt.json');
   fs.writeFileSync(receipt, 'preserved');
-  const detail = { id, workflow_name: 'harness-task', status: 'failed', nodes: [{ nodeId: 'implement', state: 'failed' }], checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${id}.jsonl`) };
-  const done = { id: doneId, workflow_name: 'harness-task', status: 'passed', nodes: [{ nodeId: 'implement', state: 'completed' }], checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${doneId}.jsonl`) };
-  const groomed = { id: groomId, workflow_name: 'harness-groom', status: 'failed', nodes: [{ nodeId: 'groom', state: 'failed' }], checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${groomId}.jsonl`) };
+  const detail = { id, workflow_name: 'hornbook-task', status: 'failed', nodes: [{ nodeId: 'implement', state: 'failed' }], checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${id}.jsonl`) };
+  const done = { id: doneId, workflow_name: 'hornbook-task', status: 'passed', nodes: [{ nodeId: 'implement', state: 'completed' }], checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${doneId}.jsonl`) };
+  const groomed = { id: groomId, workflow_name: 'hornbook-groom', status: 'failed', nodes: [{ nodeId: 'groom', state: 'failed' }], checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${groomId}.jsonl`) };
   const runs = { [id]: detail, [doneId]: done, [groomId]: groomed };
   const shim = path.join(root, 'historic-shim.cjs');
   fs.writeFileSync(shim, `const runs=${JSON.stringify(runs)};if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { const hit=Object.keys(runs).find((k) => process.argv.includes(k)); process.stdout.write(JSON.stringify(hit ? runs[hit] : ${JSON.stringify(detail)})); process.exit(0); }`);
@@ -265,7 +265,7 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   const savedEnv = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
   Object.assign(process.env, env);
   try {
-    const failed = verifyRun(project, id, 'harness-task');
+    const failed = verifyRun(project, id, 'hornbook-task');
     assert.equal(failed.status, 'failed');
     assert.equal(failed.verdict, 'blocked');
     assert.equal(failed.provenance.release, 'old');

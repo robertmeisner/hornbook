@@ -1,4 +1,4 @@
-// DH-934: before hb names or runs `workflow abandon` on a run Archon reports active, a harness-task run's uncommitted edits
+// DH-934: before hb names or runs `workflow abandon` on a run Archon reports active, a hornbook-task run's uncommitted edits
 // are committed as a checkpoint on the run's own branch, what stays unsaved is listed, and the abandon is skipped unless
 // the worktree is gone or clean. Archon 0.14.0 abandon removes the worktree with its uncommitted files and keeps the branch.
 // A temporary git repository with real worktrees, the Archon stand-in, and a task script that answers one status call; the
@@ -47,7 +47,7 @@ fs.mkdirSync(path.join(p, '.harness/bin'), { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 sh(root, 'init', '-q', '-b', 'main', p);
 const rel = path.join(p, '.harness/releases/test');
-const gates = { 'harness-selftest': ['x'] };
+const gates = { 'hornbook-selftest': ['x'] };
 const facts = writeWorkflows(rel, gates);
 installWorkflows(p, rel);
 const tools = { archon: { version: '0.14.0', bin: { [plat]: path.basename(process.execPath) } } };
@@ -102,15 +102,15 @@ const calls = () => {
 const subs = () => calls().map((a) => (a[0] === 'get' && a.includes('--verbose') ? 'get --verbose' : a[0]));
 const claim = (value) => fs.writeFileSync(path.join(STATE, 'claim.json'), JSON.stringify(value));
 // A run Archon shows as running whose owner has gone, working in `wt`.
-const taskRun = (wt, extra = {}) => ({ id: UUID, workflow_name: 'harness-task', status: 'running', user_message: 'Backlog task DH-7 build it', working_path: wt,
+const taskRun = (wt, extra = {}) => ({ id: UUID, workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-7 build it', working_path: wt,
   metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } }, transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), ...extra });
 const runs = (...list) => publishStandInState(fs, STATE, { runs: list });
 
-// A worktree on a new hb/harness-task-<n> branch with the given edits, as a builder leaves it.
+// A worktree on a new hb/hornbook-task-<n> branch with the given edits, as a builder leaves it.
 let counter = 0;
 function worktree(edits = {}) {
   counter += 1;
-  const branch = `hb/harness-task-${counter}`;
+  const branch = `hb/hornbook-task-${counter}`;
   const wt = path.join(root, `wt-${counter}`);
   sh(repo, 'worktree', 'add', '-q', '-b', branch, wt);
   for (const [name, data] of Object.entries(edits)) write(wt, name, data);
@@ -129,7 +129,7 @@ beforeEach(() => {
   runs();
 });
 
-describe('abandonAdvice for a harness-task run', () => {
+describe('abandonAdvice for a hornbook-task run', () => {
   test('edits inside the claim become a checkpoint on the run branch; edits outside stay and are named with the worktree path', () => {
     const { wt, branch } = worktree({ 'src/a.txt': 'changed\n', 'src/new.txt': 'new\n', 'notes.txt': 'outside\n', 'docs/guide.md': 'outside too\n' });
     runs(taskRun(wt));
@@ -166,15 +166,15 @@ describe('abandonAdvice for a harness-task run', () => {
   });
 
   test('a changed harness surface commits nothing, even inside the claim', () => {
-    const { wt } = worktree({ 'src/a.txt': 'changed\n', '.archon/workflows/harness/x.yaml': 'name: x\n' });
+    const { wt } = worktree({ 'src/a.txt': 'changed\n', '.archon/workflows/hornbook/x.yaml': 'name: x\n' });
     runs(taskRun(wt));
     const before = head(wt);
     const { safe, text } = advise();
     assert.equal(head(wt), before);
     assert.equal(safe, false);
     assert.match(text, /hb made no checkpoint; uncommitted work was not committed: the run changed a harness surface\./);
-    assert.deepEqual(dirty(wt), ['.archon/workflows/harness/x.yaml', 'src/a.txt']);
-    assert.match(text, /Uncommitted in the run's worktree .* \(2 files\): src\/a\.txt, \.archon\/workflows\/harness\/x\.yaml\./);
+    assert.deepEqual(dirty(wt), ['.archon/workflows/hornbook/x.yaml', 'src/a.txt']);
+    assert.match(text, /Uncommitted in the run's worktree .* \(2 files\): src\/a\.txt, \.archon\/workflows\/hornbook\/x\.yaml\./);
   });
 
   test('a surface that cannot be read counts as changed', () => {
@@ -211,7 +211,7 @@ describe('abandonAdvice for a harness-task run', () => {
 
   test('a run of another workflow gets no checkpoint and no hold, however dirty its worktree', () => {
     const { wt } = worktree({ 'src/a.txt': 'changed\n', 'notes.txt': 'outside\n' });
-    runs(taskRun(wt, { workflow_name: 'harness-groom' }));
+    runs(taskRun(wt, { workflow_name: 'hornbook-groom' }));
     const before = head(wt);
     assert.deepEqual(advise(), { safe: true, text: EFFECT });
     assert.equal(head(wt), before);
@@ -331,7 +331,7 @@ describe('cancelRun', () => {
   test('another workflow still active after the cancel is abandoned, whatever its worktree holds', () => {
     flag('cancel.keep');
     const { wt } = worktree({ 'notes.txt': 'outside\n' });
-    runs(taskRun(wt, { workflow_name: 'harness-groom' }));
+    runs(taskRun(wt, { workflow_name: 'hornbook-groom' }));
     assert.deepEqual(abandon(), { status: 'cancelled', text: '' });
     assert.deepEqual(subs(), ['cancel', 'get', 'get --verbose', 'abandon', 'get']);
   });
@@ -352,7 +352,7 @@ describe('the messages that give the abandon command', () => {
     const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), readMs: 30000, lineMs: 50, say: () => {} });
     assert.equal(r.verdict, 'stale');
     assert.equal(r.exitCode, 1);
-    assert.equal(r.message, `hb: run ${UUID} (harness-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${listed(wt, ['notes.txt'])} ${EFFECT}`);
+    assert.equal(r.message, `hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${listed(wt, ['notes.txt'])} ${EFFECT}`);
     assert.ok(!subs().includes('abandon'), 'a wait releases nothing');
   });
 
@@ -362,8 +362,8 @@ describe('the messages that give the abandon command', () => {
     const said = [];
     const log = console.error;
     console.error = (m) => said.push(String(m));
-    try { prepareRun(p, 'harness-selftest', 'x', { noWorktree: true }); } finally { console.error = log; }
-    assert.deepEqual(said.filter((m) => /marked running/.test(m)), [`hb: run ${UUID} (harness-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${EFFECT}`]);
+    try { prepareRun(p, 'hornbook-selftest', 'x', { noWorktree: true }); } finally { console.error = log; }
+    assert.deepEqual(said.filter((m) => /marked running/.test(m)), [`hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${EFFECT}`]);
   });
 });
 

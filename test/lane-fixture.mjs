@@ -15,7 +15,7 @@ function build({ file = null, second = COORD, third = false } = {}) {
   const { project } = p;
   if (second !== COORD) refine(project, 'DH-2', COORD, { coordinator: second });
   const rel = path.join(project, '.harness/releases/test');
-  fs.mkdirSync(path.join(rel, 'archon/harness/.shared'), { recursive: true });
+  fs.mkdirSync(path.join(rel, 'archon/hornbook/.shared'), { recursive: true });
   // The check passes only where both tasks' changes exist, so it proves it ran on the head of the batch.
   fs.writeFileSync(path.join(rel, 'check.cjs'), `const fs = require('fs');
 fs.appendFileSync(process.env.LANE_CHECK_COUNTER, 'x');
@@ -25,8 +25,8 @@ if (process.env.FAKE_CHECK_FAIL) console.log('not ok 1 - ' + process.env.FAKE_CH
 const pass = process.env.FAKE_CHECK_PASS === 'first' ? !fs.existsSync('src/dh-2/DH-2.txt') : both || !!process.env.FAKE_CHECK_PASS;
 process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
 `);
-  fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
-  fs.writeFileSync(path.join(rel, 'archon/harness/.shared/check-limit.json'), JSON.stringify({ seconds: 300 }));
+  fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
+  fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-limit.json'), JSON.stringify({ seconds: 300 }));
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', integration: { allow: [{ target: 'main', actors: [COORD] }] } }, null, 2)}\n`);
   for (const f of ['guide.md', 'app.mjs']) fs.writeFileSync(path.join(project, f), `# Guide\n\n${PARAGRAPH}\n`);

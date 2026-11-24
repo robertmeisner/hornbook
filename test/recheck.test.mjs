@@ -1,4 +1,4 @@
-// harness-recheck: selection and coverage, the in-run proposal, the coordinator's digest confirmation and freshness.
+// hornbook-recheck: selection and coverage, the in-run proposal, the coordinator's digest confirmation and freshness.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -112,7 +112,7 @@ function fakeArchon(p, root, run, prop, subject) {
   fs.copyFileSync(process.execPath, archon);
   const relDir = path.join(p, '.harness/releases/test');
   fs.mkdirSync(relDir, { recursive: true });
-  const gates = { 'harness-recheck': ['provenance', 'final-gate'] };
+  const gates = { 'hornbook-recheck': ['provenance', 'final-gate'] };
   writeWorkflows(relDir, gates);
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const lockFingerprint = writeLock(relDir, tools);
@@ -134,7 +134,7 @@ function fakeArchon(p, root, run, prop, subject) {
   fs.mkdirSync(wt, { recursive: true });
   installWorkflows(wt, relDir);
   const fixture = path.join(root, 'detail.json');
-  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-recheck', status: 'completed', user_message: `DH-1 ${subject} ${prop.target}`, working_path: wt, checkout_baseline: { commit: baseline },
+  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'hornbook-recheck', status: 'completed', user_message: `DH-1 ${subject} ${prop.target}`, working_path: wt, checkout_baseline: { commit: baseline },
     transcript_path: `${prop.root}/logs/${run}.jsonl`, runs: [], nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'completed' }], ...over }));
   // Only the copied binary acts as Archon; every other node process is unaffected.
   const shim = path.join(root, 'archon-shim.cjs');
@@ -149,7 +149,7 @@ function fakeArchon(p, root, run, prop, subject) {
 }
 const err = (r) => r.stderr.toString();
 
-describe('harness-recheck selection and coverage', () => {
+describe('hornbook-recheck selection and coverage', () => {
   test('the task proposal selects material accepted findings by receipt and id, and drops those an earlier recheck consumed', () => {
     const { project: p } = fixtures.tasks(1);
     const first = grill(p, [
@@ -246,7 +246,7 @@ describe('harness-recheck selection and coverage', () => {
     assert.deepEqual(prop.selection.merges, [merge]);
     assert.equal(prop.selection.covered, null);
     assert.match(prop.selection.coveredReason, /whole change from [0-9a-f]{12} to [0-9a-f]{12} is reviewed as today/);
-    const workflow = fs.readFileSync(path.join(ROOT, 'components/workflows/harness-recheck/harness-recheck.yaml'), 'utf8');
+    const workflow = fs.readFileSync(path.join(ROOT, 'components/workflows/hornbook-recheck/hornbook-recheck.yaml'), 'utf8');
     assert.match(workflow, /git diff <batchBaseline> <head>/);
     assert.match(workflow, /git show --remerge-diff/);
     // The code-subject prompt classifies new blockers against covered.head and names the other exclusions and duties.
@@ -329,7 +329,7 @@ describe('harness-recheck selection and coverage', () => {
   });
 });
 
-describe('harness-recheck proposal gate', () => {
+describe('hornbook-recheck proposal gate', () => {
   test('load snapshots the target, the selected findings and every source receipt byte for byte', () => {
     const { project: p } = fixtures.tasks(1);
     const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'tighten' }]);
@@ -450,7 +450,7 @@ describe('harness-recheck proposal gate', () => {
   });
 });
 
-describe('harness-recheck confirmation', () => {
+describe('hornbook-recheck confirmation', () => {
   test('nothing is recorded until the digest confirmation, which writes exactly one receipt naming reviewer and coordinator', () => {
     const { project: p } = fixtures.tasks(1);
     const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'the scope is broad' }, { id: 'S2', severity: 'blocker', text: 'missing outcome' }]);
@@ -621,7 +621,7 @@ describe('harness-recheck confirmation', () => {
 });
 
 // DH-985: a confirmed code recheck whose reviewer read the whole change is proof; a later one compares against the latest.
-describe('harness-recheck proof of a full read', () => {
+describe('hornbook-recheck proof of a full read', () => {
   const claimed = () => {
     const { project: p } = fixtures.ready();
     task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
@@ -694,7 +694,7 @@ describe('harness-recheck proof of a full read', () => {
     const first = next();
     const good = proven(p, 'run-good', true, first);
     const second = next();
-    // A hand-recorded recheck names every field of a proof but was not written by a harness-recheck confirmation.
+    // A hand-recorded recheck names every field of a proof but was not written by a hornbook-recheck confirmation.
     task(p, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'h.json', { subject: 'code', head: second, findings: [], run: 'run-hand', proposalDigest: sha('x'), confirmedBy: 'claude:coord', reviewedRange: { base: baseline, head: second, merges: [] } })], { as: 'claude:reviewer' });
     assert.equal(covered(p).receipt, good.receipt, 'a hand-recorded receipt is skipped');
     // One newer proof, rewritten on the ledger one condition at a time; the last rewrite makes it eligible again.
@@ -787,7 +787,7 @@ describe('harness-recheck proof of a full read', () => {
   });
 });
 
-describe('hb run harness-recheck', () => {
+describe('hb run hornbook-recheck', () => {
   test('the launch starts one run and records nothing; inspection prints the proposal and its digest; the digest confirmation records the reviewer binding', async () => {
     const { project: p, root } = fixtures.tasks(1);
     const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'the scope is broad' }, { id: 'S2', severity: 'blocker', text: 'missing outcome' }]);
@@ -797,7 +797,7 @@ describe('hb run harness-recheck', () => {
     const prop = propose(p, 'task', run, (f) => (f.finding === 'S1' ? { unresolved: true, note: 'still broad' } : { unresolved: false, note: 'fixed' }), [{ id: 'N1', severity: 'blocker', text: 'new issue' }]);
     assert.equal(prop.res.status, 0, prop.res.stderr);
     const { hb, started } = fakeArchon(p, root, run, prop, 'task');
-    const r = hb('harness-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord');
+    const r = hb('hornbook-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord');
     assert.equal(r.status, 0, err(r));
     assert.equal(JSON.parse(r.stdout.toString()).run, run, 'the launch names the run it started');
     const [args] = started();
@@ -836,13 +836,13 @@ describe('hb run harness-recheck', () => {
     const art = path.join(root, 'artifacts/runs/no-work');
     fs.mkdirSync(art, { recursive: true });
     const { hb, started } = fakeArchon(p, root, 'no-work', { root, art, run: 'no-work', target: status(p).version }, 'task');
-    const r = hb('harness-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord');
+    const r = hb('hornbook-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord');
     assert.equal(r.status, 0, err(r));
     assert.equal(r.stdout.toString().trim(), 'DH-1 has no selected task finding and no uncovered task target; nothing to recheck (no independent grill names a version; groom the task before rechecking it)');
     assert.deepEqual(started(), [], 'Archon is never started');
     assert.equal(fs.existsSync(path.join(p, '.harness/runs.jsonl')), false);
     // --json returns the same no-work result as JSON, with the human message inside it.
-    const json = hb('harness-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord', '--json');
+    const json = hb('hornbook-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord', '--json');
     assert.equal(json.status, 0, err(json));
     const out = JSON.parse(json.stdout.toString());
     assert.equal(out.status, 'no-work');
@@ -860,7 +860,7 @@ describe('hb run harness-recheck', () => {
     const run = '99999999-8888-7777-6666-555555555555';
     const prop = propose(p, 'code', run);
     const { hb, started } = fakeArchon(p, root, run, prop, 'code');
-    const r = hb('harness-recheck', '--task', 'DH-1', '--subject', 'code', '--head', 'abc123', '--as', 'claude:coord');
+    const r = hb('hornbook-recheck', '--task', 'DH-1', '--subject', 'code', '--head', 'abc123', '--as', 'claude:coord');
     assert.notEqual(r.status, 0);
     assert.match(err(r), /full commit id of 40 to 64 hexadecimal characters/);
     assert.deepEqual(started(), []);
@@ -869,34 +869,34 @@ describe('hb run harness-recheck', () => {
   });
 });
 
-describe('harness-recheck model configuration', () => {
+describe('hornbook-recheck model configuration', () => {
   test('the mix set maps the review, the workflow names no provider, and workflow-models.yaml changes it without an edit', () => {
     const workflowsDir = path.join(ROOT, 'components/workflows');
     const workflows = Object.fromEntries(fs.readdirSync(workflowsDir, { withFileTypes: true })
       .filter((e) => e.isDirectory() && fs.existsSync(path.join(workflowsDir, e.name, `${e.name}.yaml`)))
       .map((e) => [e.name, fs.readFileSync(path.join(workflowsDir, e.name, `${e.name}.yaml`), 'utf8')]));
-    const text = workflows['harness-recheck'];
+    const text = workflows['hornbook-recheck'];
     for (const line of text.split('\n')) {
       const m = line.match(/^\s*(provider|model|effort):\s*(.*)$/);
       if (m) assert.equal(m[2], `{{${m[1]}}}`, `no literal provider, model or effort: ${line}`);
     }
     const manifest = loadManifest(ROOT);
     const mix = resolveModels(readModelSet('mix'), workflows, manifest.archon, manifest.agents);
-    assert.deepEqual(mix['harness-recheck'], { review: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } });
+    assert.deepEqual(mix['hornbook-recheck'], { review: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } });
     // The project mapping names the same node; the workflow file never changes.
     const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-recheck-models-'));
-    const write = (review) => fs.writeFileSync(path.join(dir, 'workflow-models.yaml'), `default: claude/opus ${manifest.archon.effort}\nharness-recheck.review: ${review}\n`);
+    const write = (review) => fs.writeFileSync(path.join(dir, 'workflow-models.yaml'), `default: claude/opus ${manifest.archon.effort}\nhornbook-recheck.review: ${review}\n`);
     const nodeOf = (rendered) => rendered.split(/\n(?=  - id: )/).find((b) => b.startsWith('  - id: review'));
     write('codex/gpt-6.1-sol high');
     const first = resolveModels(readModels(dir), workflows, manifest.archon, manifest.agents);
-    assert.deepEqual(first['harness-recheck'], { review: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } });
-    const codex = nodeOf(applyModels(text, first['harness-recheck'], manifest.archon.provider));
+    assert.deepEqual(first['hornbook-recheck'], { review: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } });
+    const codex = nodeOf(applyModels(text, first['hornbook-recheck'], manifest.archon.provider));
     assert.match(codex, /^    provider: codex$/m);
     assert.match(codex, /^    model: "gpt-6.1-sol"$/m);
     assert.match(codex, /^    effort: high$/m);
     write('claude/opus max');
     const second = resolveModels(readModels(dir), workflows, manifest.archon, manifest.agents);
-    const claude = nodeOf(applyModels(text, second['harness-recheck'], manifest.archon.provider));
+    const claude = nodeOf(applyModels(text, second['hornbook-recheck'], manifest.archon.provider));
     assert.match(claude, /^    provider: claude$/m);
     assert.match(claude, /^    model: "opus"$/m);
     assert.match(claude, /^    effort: max$/m);

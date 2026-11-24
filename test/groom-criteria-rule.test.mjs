@@ -18,7 +18,7 @@ const GRILL = 'A criterion that names neither the result expected before the cha
 const RULE = 'Each acceptance criterion names the command or the stated inspection and the result expected before the change and after it, red then green for a change and pass at both for a prerequisite.';
 const GRILL_ROW = 'A criterion that names neither the result expected before the change nor the result expected after it is a should finding, and the reviewer runs no check to establish it.';
 
-const yaml = read('components/workflows/harness-groom/harness-groom.yaml');
+const yaml = read('components/workflows/hornbook-groom/hornbook-groom.yaml');
 // The prompt of one node: from its id line to the next node's id line, on one line.
 const prompt = (id, next) => oneLine(yaml.slice(yaml.indexOf(`- id: ${id}\n`), yaml.indexOf(`- id: ${next}\n`)));
 // The one node-table row named for a node in docs/workflows.md.

@@ -29,7 +29,7 @@ before(async () => {
     components: {
       skills: skillsComponent(path.join(project, 'skills')),
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
-      workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-task'] },
+      workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'hornbook-task'] },
     },
   });
   release = await buildRelease(project);
@@ -39,7 +39,7 @@ before(async () => {
 });
 
 test('AC1 and AC2: the installed policy names the guide paths, the own-surface rule and the missing-guide stop', () => {
-  const policy = fs.readFileSync(path.join(installed, '.archon/workflows/harness/.shared/policy.md'), 'utf8');
+  const policy = fs.readFileSync(path.join(installed, '.archon/workflows/hornbook/.shared/policy.md'), 'utf8');
   assert.equal(policy, fs.readFileSync(path.join(release.dir, 'policy.md'), 'utf8'), 'the workflow policy is the built policy');
   const bullet = policy.split('\n').find((l) => l.startsWith('- Guide: '));
   assert.match(bullet, /load the `hb-guide` skill/);
@@ -52,11 +52,11 @@ test('AC1 and AC2: the installed policy names the guide paths, the own-surface r
 });
 
 test('AC3: the installed implement prompt holds the node core and names no policy file, and each stated path holds the guide built for this installation', () => {
-  const workflow = fs.readFileSync(path.join(installed, '.archon/workflows/harness/harness-task/harness-task.yaml'), 'utf8');
+  const workflow = fs.readFileSync(path.join(installed, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
   const flat = (text) => text.split('\n').map((l) => l.trim()).join('\n');
   const core = nodeCore(fs.readFileSync(path.join(components('policy'), 'policy.md'), 'utf8')).text.trimEnd();
   assert.ok(flat(workflow).includes(flat(core)), 'the installed workflow holds the node core as text');
-  assert.ok(!workflow.includes('.archon/workflows/harness/.shared/policy.md'), 'no installed prompt names the policy file');
+  assert.ok(!workflow.includes('.archon/workflows/hornbook/.shared/policy.md'), 'no installed prompt names the policy file');
   const built = fs.readFileSync(path.join(release.dir, 'skills/hb-guide/SKILL.md'), 'utf8');
   const id = readJson(path.join(release.dir, 'release.json')).id;
   for (const surface of SURFACES) {

@@ -10,7 +10,7 @@
     "workflows": {
       "kind": "workflows",
       "source": { "type": "local", "path": "../../components/workflows" },
-      "include": [".shared", "harness-selftest"]
+      "include": [".shared", "hornbook-selftest"]
     }
   }
 }

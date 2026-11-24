@@ -144,8 +144,8 @@ if (cmd === 'apply') {
     const line = fs.readFileSync(path.join(cwd, 'workflow-models.yaml'), 'utf8').split('\\n').find((l) => l.trim() && !l.trim().startsWith('#'));
     const pick = /^default: +([^/]+)\\/(\\S+)(?: +(\\S+))?$/.exec(line ?? '');
     if (pick) models = {
-      'harness-groom': { draft: { provider: pick[1], model: pick[2], effort: pick[3] ?? archon.effort } },
-      'harness-task': { implement: { provider: pick[1], model: pick[2], effort: archon.effort } },
+      'hornbook-groom': { draft: { provider: pick[1], model: pick[2], effort: pick[3] ?? archon.effort } },
+      'hornbook-task': { implement: { provider: pick[1], model: pick[2], effort: archon.effort } },
     };
   } catch { /* no mapping */ }
   const rel = path.join('.hornbook', 'releases', 'fixture-1');
@@ -203,11 +203,11 @@ if (cmd === 'run') {
   fs.mkdirSync(dir, { recursive: true });
   const startedAt = Date.now() - 1000;
   const record = { run, workflow, verdict: 'passed', startedAt: new Date(startedAt).toISOString(), completedAt: new Date(startedAt + 1000).toISOString(), costUsd: 0.5, tokens: { run: { input: 100, output: 40, cacheRead: 0, cacheWrite: 0, costUsd: 0.5 } }, stepUsage: {}, bindings: {} };
-  if (workflow === 'harness-groom') {
+  if (workflow === 'hornbook-groom') {
     if (process.env.HB_BENCH_FIXTURE_PAUSE) record.verdict = 'paused';
     record.stepUsage = { draft: { toolCalls: 2 } };
-    record.bindings = { 'harness-groom.draft': { provider: 'claude', requestedModel: archon.model, effort: archon.effort } };
-  } else if (workflow === 'harness-task') {
+    record.bindings = { 'hornbook-groom.draft': { provider: 'claude', requestedModel: archon.model, effort: archon.effort } };
+  } else if (workflow === 'hornbook-task') {
     if (instanceId.includes('fail')) { record.verdict = 'blocked'; record.problems = ['fixture build failed']; }
     else {
       git('checkout', '--quiet', '-B', 'hb/task/' + taskId, 'main');
@@ -218,8 +218,8 @@ if (cmd === 'run') {
     record.costUsd = 1.25;
     record.tokens.run = { input: 300, output: 120, cacheRead: 0, cacheWrite: 0, costUsd: 1.25 };
     record.stepUsage = { implement: { toolCalls: 5 } };
-    record.bindings = { 'harness-task.implement': { provider: 'claude', requestedModel: archon.model, effort: archon.effort } };
-  } else if (workflow === 'harness-integrate') {
+    record.bindings = { 'hornbook-task.implement': { provider: 'claude', requestedModel: archon.model, effort: archon.effort } };
+  } else if (workflow === 'hornbook-integrate') {
     // The real integrate launch refuses a release that configures no checks (src/integrate.mjs: no-checks), so a
     // checks: none release can build but never land. The fixture refuses the same way, before recording a run.
     if (manifest.checks === 'none' || !Object.keys(manifest.checks ?? {}).length) {
@@ -356,7 +356,7 @@ test('the report holds every field, the sorted sample, 4 of 5 resolved with its 
   assert.match(report, /^- Release under test: benchfixture-1\.0\.0$/m);
   assert.match(report, /^- Provider and model: claude\/bench-model$/m);
   assert.match(report, /^- Direct session effort: max$/m);
-  assert.match(report, /^- Per-step efforts: harness-groom\.draft claude\/bench-model max; harness-task\.implement claude\/bench-model max$/m);
+  assert.match(report, /^- Per-step efforts: hornbook-groom\.draft claude\/bench-model max; hornbook-task\.implement claude\/bench-model max$/m);
   assert.match(report, /^- Cost cap per arm: \$150\.00 each \(the throwaway project's limits\.runUsd\)$/m);
   assert.match(report, new RegExp(`^- Dataset: ${DATASET.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
   // The sample takes the first five ids after sorting, in that order, and leaves the sixth out.
@@ -420,7 +420,7 @@ test('--dataset reads through python3, and --effort moves only the direct sessio
   const report = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
   assert.match(report, /^- Dataset: fixture\/set$/m);
   assert.match(report, /^- Direct session effort: high$/m);
-  assert.match(report, /^- Per-step efforts: harness-groom\.draft claude\/bench-model max; harness-task\.implement claude\/bench-model max$/m);
+  assert.match(report, /^- Per-step efforts: hornbook-groom\.draft claude\/bench-model max; hornbook-task\.implement claude\/bench-model max$/m);
   assert.equal(argOf(calls(log).find((row) => row.prog === 'claude').argv, '--effort'), 'high');
 });
 
@@ -502,12 +502,12 @@ test('per-step efforts fall back to the throwaway release workflows when no run 
   const release = path.join(dir, '.hornbook', 'releases', 'fixture-1.0.0');
   writeJson(path.join(dir, '.hornbook', 'active.json'), { release: 'fixture-1.0.0' });
   writeJson(path.join(release, 'release.json'), { archon: { provider: 'claude', model: 'bench-model', effort: 'max' } });
-  fs.mkdirSync(path.join(release, 'archon', 'harness', 'harness-groom'), { recursive: true });
-  fs.writeFileSync(path.join(release, 'archon', 'harness', 'harness-groom', 'harness-groom.yaml'),
-    'workflows:\n  - id: harness-groom\n    steps:\n  - id: draft\n    prompt: "plan"\n    effort: medium\n  - id: grill\n    prompt: "check"\n');
+  fs.mkdirSync(path.join(release, 'archon', 'hornbook', 'hornbook-groom'), { recursive: true });
+  fs.writeFileSync(path.join(release, 'archon', 'hornbook', 'hornbook-groom', 'hornbook-groom.yaml'),
+    'workflows:\n  - id: hornbook-groom\n    steps:\n  - id: draft\n    prompt: "plan"\n    effort: medium\n  - id: grill\n    prompt: "check"\n');
   assert.deepEqual(releaseSteps(dir, { provider: 'claude', model: 'bench-model', effort: 'max' }), [
-    'harness-groom.draft claude/bench-model medium',
-    'harness-groom.grill claude/bench-model max',
+    'hornbook-groom.draft claude/bench-model medium',
+    'hornbook-groom.grill claude/bench-model max',
   ]);
 });
 

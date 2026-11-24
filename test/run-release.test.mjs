@@ -1,4 +1,4 @@
-import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_BOOTSTRAP, GROOM_SURFACE_PROOF_COMMANDS, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND, GROOM_SURFACE_PROOF_RECENT_COMMAND } from '../src/groom-proof-command.mjs';
+import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_BOOTSTRAP, GROOM_SURFACE_PROOF_LEGACY_COMMANDS, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND, GROOM_SURFACE_PROOF_RECENT_COMMAND } from '../src/groom-proof-command.mjs';
 import { builderIdentity, builderRoot } from '../src/identity.mjs';
 import { hostPath, importHost } from '../src/host.mjs';
 // A run is checked against the release it started on (its provenance.json), not the active one.
@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, WORKFLOW_RENAMES, workflowFile, workflowLayout } from '../src/names.mjs';
 import { checksKey, verifyRun } from '../src/archon.mjs';
 import { activate, install, releasePath } from '../src/project.mjs';
 import { hashFile, readJson, storeDir, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
@@ -23,16 +24,20 @@ let base;
 let baseline;
 let previous; // a baseline whose active release ends its groom final gate with the previous proof command (same content as A otherwise)
 let recent;
+let cutoverBaseline;
 let other; // the same with a command the recorder does not trust
 let n = 0;
 
 function makeRelease(id, { gates, rule, checks, model, groomCommand = GROOM_SURFACE_PROOF_COMMAND }) {
   const dir = path.join(TEST_TMP, 'src', id);
+  const layout = GROOM_SURFACE_PROOF_LEGACY_COMMANDS.includes(groomCommand)
+    ? OLD_WORKFLOW_LAYOUT : WORKFLOW_LAYOUT;
+  const groom = layout === OLD_WORKFLOW_LAYOUT ? Object.keys(WORKFLOW_RENAMES).find((name) => WORKFLOW_RENAMES[name] === 'hornbook-groom') : 'hornbook-groom';
   const files = {
     'claude/hb-x/SKILL.md': 'hb-x\n',
-    'archon/harness/flow.yaml': 'flow\n',
-    'archon/harness/harness-groom/harness-groom.yaml': `  - id: final-gate\n    bash: |\n      ${groomCommand}\n`,
-    'archon/harness/.shared/checks.json': JSON.stringify({ commands: [checks] }),
+    [`${layout.release}/flow.yaml`]: 'flow\n',
+    [`${layout.release}/${groom}/${groom}.yaml`]: `  - id: final-gate\n    bash: |\n      ${groomCommand}\n`,
+    [`${layout.release}/.shared/checks.json`]: JSON.stringify({ commands: [checks] }),
     'bin/task.mjs': 'task\n',
     'rules/r/rule.md': rule,
     'skills/shared/SKILL.md': 'shared skill\n',
@@ -42,7 +47,7 @@ function makeRelease(id, { gates, rule, checks, model, groomCommand = GROOM_SURF
   const skill = { surfaces: ['agents'], reuse: true };
   writeJson(path.join(dir, 'release.json'), {
     id, builder: builderIdentity(), content: treeHash(dir), agents: ['claude'], tools: { archon: tool }, skills: { shared: skill, copied: skill },
-    gates: { gated: gates, 'harness-groom': ['done', 'final-gate'] }, archon: { models: { gated: { done: model } } },
+    gates: { gated: gates, [groom]: ['done', 'final-gate'] }, archon: { models: { gated: { done: model } } },
   });
   return dir;
 }
@@ -87,6 +92,7 @@ before(() => {
   };
   previous = variant('rel-previous-1.0.0', GROOM_SURFACE_PROOF_PREVIOUS_COMMAND);
   recent = variant('rel-recent-1.0.0', GROOM_SURFACE_PROOF_RECENT_COMMAND);
+  cutoverBaseline = variant('rel-last-old-layout-1.0.0', GROOM_SURFACE_PROOF_LEGACY_COMMANDS[0]);
   other = variant('rel-other-1.0.0', OTHER_COMMAND);
   // The stand-in Archon comes after the fixture's activations: it answers no run list, and an activation beside an
   // installed Archon asks it for the runs in progress (DH-663).
@@ -131,7 +137,7 @@ const bound = (provider, model) => ({ nodeId: 'done', state: 'completed', execut
 const done = bound('claude', 'opus');
 const reusedChecks = (w, key) => writeJson(path.join(w.artifacts, 'checks.json'), [{ reused: true, key }]);
 const verifyNode = (key) => ({ nodeId: 'verify', state: 'completed', outputPreview: `checks key ${key}` });
-const keyFor = (w, id) => checksKey(sh(w.wt, 'rev-parse', 'HEAD^{tree}'), readJson(path.join(releasePath(w.p, id), 'archon/harness/.shared/checks.json')), id);
+const keyFor = (w, id) => checksKey(sh(w.wt, 'rev-parse', 'HEAD^{tree}'), readJson(path.join(releasePath(w.p, id), 'archon/hornbook/.shared/checks.json')), id);
 
 test('a run that started on A passes against A after B is activated', () => {
   const w = world();
@@ -237,13 +243,17 @@ const digest = (s) => createHash('sha256').update(s).digest('hex');
 // Archon writes its own version into the manifest it archives a groom's workflow source with; the fixture releases pin `tool`.
 function groomArchive(w, engine = tool.version) {
   const root = path.join(w.root, 'workflow-source/runs', w.runId);
-  const rel = 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml';
-  const yaml = fs.readFileSync(path.join(releasePath(w.p, w.release), 'archon/harness/harness-groom/harness-groom.yaml'));
+  const dir = releasePath(w.p, w.release);
+  const layout = workflowLayout(dir);
+  const file = workflowFile(dir, 'hornbook-groom');
+  const name = path.basename(file, '.yaml');
+  const rel = `project/${layout.installed}/${name}/${name}.yaml`;
+  const yaml = fs.readFileSync(file);
   writeFile(path.join(root, rel), yaml);
   const meta = { version: 1, root, origin: w.p, captured_at: 'now', digest: digest(rel + '\0' + digest(yaml) + '\n'),
     file_count: 1, byte_count: yaml.length, source_config: { load_default_workflows: true, load_default_commands: true } };
-  writeJson(path.join(root, 'manifest.json'), { ...meta, engine_version: engine, workflow_name: 'harness-groom' });
-  return { workflow_source: meta, dispatch: { source: 'project', pack: 'harness' } };
+  writeJson(path.join(root, 'manifest.json'), { ...meta, engine_version: engine, workflow_name: name });
+  return { workflow_source: meta, dispatch: { source: 'project', pack: layout.pack } };
 }
 function groomNode(w, output) {
   return { nodeId: 'final-gate', state: 'completed', outputPreview: output, execution: { runId: w.runId,
@@ -254,18 +264,19 @@ function groomNode(w, output) {
 function missingGroom(on) {
   const w = world({ on });
   const { baseline, release } = w;
-  const provenance = { run: w.runId, workflow: 'harness-groom', release, baseline };
+  const name = path.basename(workflowFile(releasePath(w.p, release), 'hornbook-groom'), '.yaml');
+  const provenance = { run: w.runId, workflow: name, release, baseline };
   const provenancePath = path.join(w.artifacts, 'provenance.json');
   writeJson(provenancePath, provenance);
   const ledger = JSON.parse(sh(w.p, 'show', `${baseline}:.harness/ledger.json`));
-  const proof = { schema: 1, run: w.runId, workflow: 'harness-groom', release,
+  const proof = { schema: 1, run: w.runId, workflow: name, release,
     baseline, head: baseline, tree: sh(w.p, 'rev-parse', `${baseline}^{tree}`),
     ledgerSha256: digest(JSON.stringify(ledger)), provenanceSha256: digest(fs.readFileSync(provenancePath)) };
   const file = path.join(w.artifacts, 'groom-surface-proof.json');
   writeJson(file, proof);
   const metadata = groomArchive(w);
   const node = () => groomNode(w, `groom surface proof ${digest(fs.readFileSync(file))}`);
-  const check = (overrides = {}) => w.verify({ id: w.runId, workflow_name: 'harness-groom', metadata, ...overrides, nodes: overrides.nodes ?? [done, node()] }, 'harness-groom');
+  const check = (overrides = {}) => w.verify({ id: w.runId, workflow_name: name, metadata, ...overrides, nodes: overrides.nodes ?? [done, node()] }, name);
   sh(w.p, 'worktree', 'remove', w.wt);
   return { ...w, proof, file, node, check };
 }
@@ -288,15 +299,16 @@ test('a missing-worktree groom is refused when its archive was captured by anoth
 
 // The release hornbook-0.12.163 ended its groom final gate with this command: pinned here, because the recorder must go on
 // trusting that text however the bootstrap is built later (a change of STATE_DIRS changes the built text, not this hash).
-test('the recorder trusts the current and both exact historical proof commands', () => {
+test('the recorder trusts the current and exact historical proof commands', () => {
   assert.equal(digest(GROOM_SURFACE_PROOF_PREVIOUS_COMMAND), 'd8ecda9f186bceedd6f708616b146917c335247c16f2effeef6c17d94954ac05');
   assert.equal(digest(GROOM_SURFACE_PROOF_RECENT_COMMAND), '97b1ec2df603b18daeff9f57c47cb8a6f57649e59635fc495941b272d21e52b0');
   assert.notEqual(GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND);
-  assert.deepEqual(GROOM_SURFACE_PROOF_COMMANDS, [GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_RECENT_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND]);
+  assert.equal(digest(GROOM_SURFACE_PROOF_LEGACY_COMMANDS[0]), 'ca05d724123a8f8cd78370ef28220476d0e16de392a7e6125ca25a9a3b5600d1');
+  assert.deepEqual(GROOM_SURFACE_PROOF_LEGACY_COMMANDS.slice(1), [GROOM_SURFACE_PROOF_RECENT_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND]);
 });
 
 test('a groom started on the release with the previous proof command is recorded after its checkout disappears', () => {
-  for (const old of [previous, recent]) {
+  for (const old of [previous, recent, cutoverBaseline]) {
     const w = missingGroom(old);
     const r = w.check();
     assert.equal(r.verdict, 'passed', r.problems.join('\n'));
@@ -331,13 +343,13 @@ test('missing groom refuses altered native workflow capture and execution identi
   for (const defect of ['archive-bytes', 'launch-graph', 'missing-source', 'wrong-run', 'wrong-tree', 'dirty-sample']) {
     const w = missingGroom();
     const metadata = groomArchive(w);
-    const archive = path.join(metadata.workflow_source.root, 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml');
+    const archive = path.join(metadata.workflow_source.root, 'project/.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml');
     const node = w.node();
     if (defect === 'archive-bytes' || defect === 'launch-graph') {
       fs.appendFileSync(archive, '# modified before launch\n');
       if (defect === 'launch-graph') {
         const bytes = fs.readFileSync(archive);
-        const rel = 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml';
+        const rel = 'project/.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml';
         metadata.workflow_source.digest = digest(rel + '\0' + digest(bytes) + '\n');
         metadata.workflow_source.byte_count = bytes.length;
         const manifest = path.join(metadata.workflow_source.root, 'manifest.json');
@@ -365,7 +377,7 @@ test('trusted producer detects tracked managed-byte changes hidden from Git stat
 
 // Exercise the real producer and recorder together; the missing checkout is removed only after the node proof is written.
 function captureGroom(w, overrides = {}) {
-  const provenance = { run: w.runId, workflow: 'harness-groom', release: A, baseline };
+  const provenance = { run: w.runId, workflow: 'hornbook-groom', release: A, baseline };
   writeJson(path.join(w.artifacts, 'provenance.json'), provenance);
   return spawnSync(process.execPath, ['--input-type=module', '-e', GROOM_SURFACE_PROOF_BOOTSTRAP, w.artifacts, w.runId], {
     cwd: w.wt, encoding: 'utf8', windowsHide: true,
@@ -420,7 +432,7 @@ test('real final gate captures surfaces and the missing-worktree groom recorder 
   assert.equal(capture.stderr, '');
   assert.match(capture.stdout, /^groom surface proof [0-9a-f]{64}\n$/);
   sh(w.p, 'worktree', 'remove', w.wt);
-  const r = w.verify({ id: w.runId, workflow_name: 'harness-groom', metadata: groomArchive(w), nodes: [done, groomNode(w, capture.stdout.trim())] }, 'harness-groom');
+  const r = w.verify({ id: w.runId, workflow_name: 'hornbook-groom', metadata: groomArchive(w), nodes: [done, groomNode(w, capture.stdout.trim())] }, 'hornbook-groom');
   assert.equal(r.verdict, 'passed', r.problems.join('\n'));
 });
 

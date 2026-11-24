@@ -117,7 +117,7 @@ function world({ yaml = MAPPED, estimate = ESTIMATE, tools = {}, agents = ['code
   // Built by this hb, as hb apply records it, so hb's release check stays silent.
   writeJson(path.join(project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
   if (limits) writeJson(path.join(project, `.harness/releases/${RELEASE}`, LIMITS_FILE), limits);
-  writeFile(path.join(project, '.archon/workflows/harness/demo/demo.yaml'), yaml);
+  writeFile(path.join(project, '.archon/workflows/hornbook/demo/demo.yaml'), yaml);
   if (taskStub) writeFile(path.join(project, '.harness/bin/task.mjs'), TASK_STUB);
   return { root, project, home, release };
 }
@@ -227,11 +227,11 @@ test('estimateFromCosts means completed runs and classes, and gives no USD mean 
     '',
     '| Run | Started | Workflow | Task | Status | Time | Input | Cached | Non-cached | Output | USD |',
     '|---|---|---|---|---|---|---|---|---|---|---|',
-    '| r1 | x | harness-task | DH-1 | completed | 15m | 1 | 0 | 1 | 1 | $7.33 |',
-    '| r2 | x | harness-task | DH-2 | completed | 1h 15m | 1 | 0 | 1 | 1 | – |',
-    '| r3 | x | harness-task | DH-3 | failed | 2h | 1 | 0 | 1 | 1 | $1.00 |',
-    '| r4 | x | harness-groom | DH-1 | completed | 30m | 1 | 0 | 1 | 1 | $1.00 |',
-    '| r5 | x | harness-groom | DH-2 | completed | 1h 00m | 1 | 0 | 1 | 1 | $3.00 |',
+    '| r1 | x | hornbook-task | DH-1 | completed | 15m | 1 | 0 | 1 | 1 | $7.33 |',
+    '| r2 | x | hornbook-task | DH-2 | completed | 1h 15m | 1 | 0 | 1 | 1 | – |',
+    '| r3 | x | hornbook-task | DH-3 | failed | 2h | 1 | 0 | 1 | 1 | $1.00 |',
+    '| r4 | x | hornbook-groom | DH-1 | completed | 30m | 1 | 0 | 1 | 1 | $1.00 |',
+    '| r5 | x | hornbook-groom | DH-2 | completed | 1h 00m | 1 | 0 | 1 | 1 | $3.00 |',
     '',
     '## Size per class',
     '',
@@ -244,8 +244,8 @@ test('estimateFromCosts means completed runs and classes, and gives no USD mean 
     label: 'estimate',
     source: 'docs/costs.md',
     workflows: {
-      'harness-task': { runs: 2, seconds: 2700, usd: null },
-      'harness-groom': { runs: 2, seconds: 2700, usd: 2 },
+      'hornbook-task': { runs: 2, seconds: 2700, usd: null },
+      'hornbook-groom': { runs: 2, seconds: 2700, usd: 2 },
     },
     classes: { S: { tasks: 20, seconds: 1860, usd: 7.33 } },
   });
@@ -339,8 +339,8 @@ test('preflight reports the subject restriction and integration admission', () =
   const subject = preflightReport(w.project, 'demo', { subject: 'code', env: {} });
   assert.equal(subject.ok, false);
   assert.ok(subject.lines.some((line) => line.includes('--subject is only for')));
-  writeFile(path.join(w.project, '.archon/workflows/harness/harness-integrate/harness-integrate.yaml'), NO_AI);
-  const integration = preflightReport(w.project, 'harness-integrate', { env: {} });
+  writeFile(path.join(w.project, '.archon/workflows/hornbook/hornbook-integrate/hornbook-integrate.yaml'), NO_AI);
+  const integration = preflightReport(w.project, 'hornbook-integrate', { env: {} });
   assert.equal(integration.ok, false);
   assert.ok(integration.lines.some((line) => line.includes('needs --task')));
 });
@@ -362,37 +362,37 @@ test('recheck CLI preflight validates subjects and code heads without launching 
   writeFile(shim, PROBE);
   const nodeOptions = [process.env.NODE_OPTIONS, '--require "' + shim.replaceAll('\\', '/') + '"'].filter(Boolean).join(' ');
   writeJson(path.join(w.project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
-  for (const workflow of ['harness-recheck', 'harness-adjudicate', 'demo']) {
-    writeFile(path.join(w.project, '.archon/workflows/harness', workflow, workflow + '.yaml'), workflow === 'harness-recheck' ? DEEPSEEK : NO_AI);
+  for (const workflow of ['hornbook-recheck', 'hornbook-adjudicate', 'demo']) {
+    writeFile(path.join(w.project, '.archon/workflows/hornbook', workflow, workflow + '.yaml'), workflow === 'hornbook-recheck' ? DEEPSEEK : NO_AI);
   }
   git(w.project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
   const head = git(w.project, 'rev-parse', 'HEAD');
   const invoke = (...args) => cli(w, [...args, '--preflight'], { HB_ACTOR: '', HB_FETCH_WINDOW: '0', DEEPSEEK_API_KEY: 'fixture-key', NODE_OPTIONS: nodeOptions, HB_ARCHON_MARKER: marker, HB_FETCH_LOG: log });
   for (const args of [
-    ['harness-recheck', '--task', 'DH-1', '--subject', 'task'],
-    ['harness-recheck', '--task', 'DH-1', '--subject', 'code'],
-    ['harness-recheck', '--task', 'DH-1', '--subject', 'code', '--head', head],
+    ['hornbook-recheck', '--task', 'DH-1', '--subject', 'task'],
+    ['hornbook-recheck', '--task', 'DH-1', '--subject', 'code'],
+    ['hornbook-recheck', '--task', 'DH-1', '--subject', 'code', '--head', head],
   ]) {
     const result = invoke(...args);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /launch checks:/);
   }
   for (const [args, expected] of [
-    [['harness-recheck', '--subject', 'task'], /needs --task/],
-    [['harness-recheck', '--task', 'DH-1'], /needs --subject task or code/],
-    [['harness-recheck', '--task', 'DH-1', '--subject', 'wrong'], /needs --subject task or code/],
-    [['harness-recheck', '--task', 'DH-1', '--subject', 'task', '--head', head], /--head is only for --subject code/],
-    [['harness-recheck', '--task', 'DH-1', '--subject', 'code', '--head', 'bad'], /--head must be a full commit id/],
-    [['harness-recheck', '--task', 'DH-1', '--subject', 'code', '--head', '0'.repeat(40)], /is not a commit/],
+    [['hornbook-recheck', '--subject', 'task'], /needs --task/],
+    [['hornbook-recheck', '--task', 'DH-1'], /needs --subject task or code/],
+    [['hornbook-recheck', '--task', 'DH-1', '--subject', 'wrong'], /needs --subject task or code/],
+    [['hornbook-recheck', '--task', 'DH-1', '--subject', 'task', '--head', head], /--head is only for --subject code/],
+    [['hornbook-recheck', '--task', 'DH-1', '--subject', 'code', '--head', 'bad'], /--head must be a full commit id/],
+    [['hornbook-recheck', '--task', 'DH-1', '--subject', 'code', '--head', '0'.repeat(40)], /is not a commit/],
     [['demo', '--subject', 'code'], /--subject is only for/],
     [['demo', '--head', head], /--head is only for/],
-    [['harness-adjudicate', '--task', 'DH-1', '--head', head], /--head is only for/],
+    [['hornbook-adjudicate', '--task', 'DH-1', '--head', head], /--head is only for/],
   ]) {
     const result = invoke(...args);
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stdout, expected);
   }
-  const adjudication = invoke('harness-adjudicate', '--task', 'DH-1', '--subject', 'task');
+  const adjudication = invoke('hornbook-adjudicate', '--task', 'DH-1', '--subject', 'task');
   assert.equal(adjudication.status, 0, adjudication.stdout + adjudication.stderr);
   assert.equal(fs.existsSync(marker), false, 'no Archon process or provider started');
   assert.equal(fs.existsSync(log), false, 'no network fetch');

@@ -63,7 +63,7 @@ const pick = { provider: 'claude', model: 'opus', effort: 'high' };
 const RELEASE = {
   id: 'readers-1.0.0', components: { rtk: { kind: 'tool', enabled: true, version: '1.1.0' } }, plugins: [{ id: 'core', dir: 'hb-core', name: 'hb-core' }], skills: {},
   tools: { rtk: { version: '1.1.0', bin: { [PLAT]: 'rtk' } } }, agents: ['claude'],
-  archon: { provider: 'claude', providers: ['claude'], models: { 'harness-task': { implement: pick } } },
+  archon: { provider: 'claude', providers: ['claude'], models: { 'hornbook-task': { implement: pick } } },
 };
 let n = 0;
 function project({ release = RELEASE } = {}) {
@@ -168,7 +168,7 @@ test('AC 1: the doctor rows describe the chosen folder', () => {
 
 function preflightWorld() {
   const dir = project();
-  writeFile(path.join(dir, '.archon/workflows/harness/demo/demo.yaml'), 'name: demo\nnodes:\n  - id: plan\n    provider: claude\n    model: opus\n    prompt: plan\n');
+  writeFile(path.join(dir, '.archon/workflows/hornbook/demo/demo.yaml'), 'name: demo\nnodes:\n  - id: plan\n    provider: claude\n    model: opus\n    prompt: plan\n');
   writeJson(statePath(dir, 'active.json'), { release: RELEASE.id, builder: builderIdentity() });
   return dir;
 }
@@ -207,8 +207,8 @@ test('AC 3: the preflight prints an unusable HB_CLAUDE_CONFIG_DIR as an unmet li
 
 test('AC 3: an unusable HB_CLAUDE_CONFIG_DIR is unmet and not ok for a workflow with no Claude step, as the launch refuses it', () => {
   const dir = preflightWorld();
-  writeFile(path.join(dir, '.archon/workflows/harness/codexonly/codexonly.yaml'), 'name: codexonly\nnodes:\n  - id: plan\n    provider: codex\n    model: gpt-5\n    prompt: plan\n');
-  writeFile(path.join(dir, '.archon/workflows/harness/noai/noai.yaml'), 'name: noai\nnodes:\n  - id: go\n    bash: echo hi\n');
+  writeFile(path.join(dir, '.archon/workflows/hornbook/codexonly/codexonly.yaml'), 'name: codexonly\nnodes:\n  - id: plan\n    provider: codex\n    model: gpt-5\n    prompt: plan\n');
+  writeFile(path.join(dir, '.archon/workflows/hornbook/noai/noai.yaml'), 'name: noai\nnodes:\n  - id: go\n    bash: echo hi\n');
   for (const workflow of ['codexonly', 'noai']) {
     fs.rmSync(LOG, { force: true });
     const bad = preflightReport(dir, workflow, { env: env({ [HB]: 'relative/folder' }), auth: agentAuth });
@@ -326,8 +326,8 @@ test('AC 5: transcript evidence reads the folder the record names, and the defau
   const evidence = (record) => {
     const artifacts = path.join(ROOT, `art-${++n}`);
     writeJson(path.join(artifacts, 'run-record.json'), { run: 'r1', verdict: 'passed', workingPath: WT, steps: { implement: { sessionIds: ['S1'], provider: 'claude', origin: 'fresh', state: 'completed' } }, ...record });
-    const lines = [{ run: 'r1', workflow: 'harness-task', release: 'rel', verdict: 'passed', artifacts, at: '2026-11-14T00:00:00Z' }];
-    return workflowEvidence({ workflow: 'harness-task', release: 'rel', lines, malformed: 0, home: HOME }).steps?.[0];
+    const lines = [{ run: 'r1', workflow: 'hornbook-task', release: 'rel', verdict: 'passed', artifacts, at: '2026-11-14T00:00:00Z' }];
+    return workflowEvidence({ workflow: 'hornbook-task', release: 'rel', lines, malformed: 0, home: HOME }).steps?.[0];
   };
   transcript(WORK, 'S1', 'ls');
   const named = evidence({ claudeConfig: { dir: WORK, source: HB } });
@@ -345,7 +345,7 @@ test('AC 5: transcript evidence reads the folder the record names, and the defau
 // (or the default one); a run record naming that folder must have its step evidence read there, which is what hb doctor and
 // its rtk row read.
 test('AC 5: a DeepSeek run records the ambient folder, and its step evidence is read there', () => {
-  const deepseek = { archon: { provider: 'claude', models: { 'harness-task': { implement: { provider: 'claude', model: 'deepseek-flash', effort: 'high' } } } } };
+  const deepseek = { archon: { provider: 'claude', models: { 'hornbook-task': { implement: { provider: 'claude', model: 'deepseek-flash', effort: 'high' } } } } };
   const resolved = claudeConfig(deepseek.archon, env({ CLAUDE_CONFIG_DIR: AMBIENT, DEEPSEEK_API_KEY: 'd' }));
   assert.deepEqual(resolved, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
   const WT = path.join(ROOT, 'wt-deepseek');
@@ -357,8 +357,8 @@ test('AC 5: a DeepSeek run records the ambient folder, and its step evidence is 
   writeFile(path.join(AMBIENT, 'projects', ENC(WT), 'S1.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
   const artifacts = path.join(ROOT, `art-deepseek-${++n}`);
   writeJson(path.join(artifacts, 'run-record.json'), { run: 'r1', verdict: 'passed', workingPath: WT, claudeConfig: resolved, steps: { implement: { sessionIds: ['S1'], provider: 'claude', origin: 'fresh', state: 'completed' } } });
-  const lines = [{ run: 'r1', workflow: 'harness-task', release: 'rel', verdict: 'passed', claudeConfig: resolved, artifacts, at: '2026-11-14T00:00:00Z' }];
-  const read = workflowEvidence({ workflow: 'harness-task', release: 'rel', lines, malformed: 0, home: HOME }).steps?.[0];
+  const lines = [{ run: 'r1', workflow: 'hornbook-task', release: 'rel', verdict: 'passed', claudeConfig: resolved, artifacts, at: '2026-11-14T00:00:00Z' }];
+  const read = workflowEvidence({ workflow: 'hornbook-task', release: 'rel', lines, malformed: 0, home: HOME }).steps?.[0];
   assert.notEqual(read?.code, 'transcript-missing', JSON.stringify(read));
   assert.equal(read?.boundary, 'known');
   assert.equal(read.counts.rewritten, 1, 'the rtk row reads the rewrites of that folder');

@@ -107,7 +107,7 @@ test('criterion 4: a ledger-named skill file the committed tree lacks is named b
   for (const rel of SKILLS) writeFile(path.join(dir, rel), 'x\n');
 
   const warnings = () => doctor(dir).warnings.filter((w) => w.includes('the committed tree (HEAD) lacks'));
-  const refusal = () => { try { preflightRun(dir, 'harness-groom', 'x'); return null; } catch (e) { return e; } };
+  const refusal = () => { try { preflightRun(dir, 'hornbook-groom', 'x'); return null; } catch (e) { return e; } };
   const said = (text) => {
     for (const rel of SKILLS) assert.ok(text.includes(rel), `${rel} in ${text}`);
     assert.ok(text.includes('git add -f -- '), text);

@@ -20,7 +20,7 @@ function release(id, guide, playbook, topics = {}) {
     fs.writeFileSync(file, value);
   }
   fs.writeFileSync(path.join(dir, 'skills/hb-guide/guide.md'), 'Full guide\\n');
-  fs.mkdirSync(path.join(dir, 'archon/harness/.shared'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'archon/hornbook/.shared'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id, archon: {} }));
   fs.writeFileSync(path.join(dir, 'harness.lock.json'), JSON.stringify({ components: {} }));
   fs.writeFileSync(path.join(dir, 'policy.md'), 'policy');

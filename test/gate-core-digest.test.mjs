@@ -10,8 +10,8 @@ import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const GATE = '.archon/workflows/harness/.shared/gate.mjs';
-const SELFTEST = '.archon/workflows/harness/harness-selftest/harness-selftest.yaml';
+const GATE = '.archon/workflows/hornbook/.shared/gate.mjs';
+const SELFTEST = '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml';
 
 // The default profile with the components that need the network removed, installed into a temporary git project, once as
 // it ships and once with authoring enabled, which adds the own-folder skill .claude/skills/hb-archon beside the plugins.

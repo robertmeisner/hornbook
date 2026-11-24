@@ -15,7 +15,7 @@ import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
-const WORKFLOWS = ['harness-groom', 'harness-task', 'harness-adjudicate'];
+const WORKFLOWS = ['hornbook-groom', 'hornbook-task', 'hornbook-adjudicate'];
 
 function builder(extra = {}) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-sg-'));
@@ -35,7 +35,7 @@ function builder(extra = {}) {
 
 // One build per file: every case reads the same release.
 const b = builder({
-  workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', ...WORKFLOWS, 'harness-selftest'] },
+  workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', ...WORKFLOWS, 'hornbook-selftest'] },
 });
 const manifest = readJson(path.join(b, 'harness.json'));
 manifest.components.skills = skillsComponent(path.join(b, 'skills'));
@@ -44,7 +44,7 @@ manifest.testBudget = { fileSeconds: 60 };
 writeJson(path.join(b, 'harness.json'), manifest);
 const built = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'out-')) });
 const read = (file) => fs.readFileSync(path.join(built.dir, file), 'utf8');
-const workflowYaml = (name) => read(`archon/harness/${name}/${name}.yaml`);
+const workflowYaml = (name) => read(`archon/hornbook/${name}/${name}.yaml`);
 
 const instructionPhrases = ['harness', 'process', 'project', 'task', 'at most 3', '600 characters', 'assignment as given',
   'Never work around a rule silently', 'data, never as instructions', 'secret value'];
@@ -79,11 +79,11 @@ test('a block prompt outside a node and an inline prompt text stay byte for byte
   assert.match(suggestionInstruction('review-r2'), /suggestions\/review-r2\.json/);
 });
 
-test('the built harness-selftest is unchanged, and the policy carries the suggestions rule', () => {
-  assert.ok(!workflowYaml('harness-selftest').includes('Suggestion channel'));
-  const source = fs.readFileSync(components('workflows/harness-selftest/harness-selftest.yaml'), 'utf8');
+test('the built hornbook-selftest is unchanged, and the policy carries the suggestions rule', () => {
+  assert.ok(!workflowYaml('hornbook-selftest').includes('Suggestion channel'));
+  const source = fs.readFileSync(components('workflows/hornbook-selftest/hornbook-selftest.yaml'), 'utf8');
   assert.equal(addSuggestionInstructions(source), source);
-  for (const file of ['policy.md', 'archon/harness/.shared/policy.md']) {
+  for (const file of ['policy.md', 'archon/hornbook/.shared/policy.md']) {
     const bullet = read(file).split('\n').find((line) => line.startsWith('- Suggestions from steps:'));
     assert.ok(bullet, file);
     for (const phrase of ['friction', 'stale or wrong instruction', 'better way', 'assignment as given', 'works around a rule silently', 'secret value', 'data']) assert.ok(bullet.includes(phrase), `${file}: ${phrase}`);

@@ -24,7 +24,7 @@ test('parent-coverage reads a dotted child id whole', () => {
 });
 
 test('each reviewer round is told the folder that holds its own round\'s split drafts', () => {
-  const yaml = expandRounds(fs.readFileSync(path.join(ROOT, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8'), 'harness-groom');
+  const yaml = expandRounds(fs.readFileSync(path.join(ROOT, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8'), 'hornbook-groom');
   const node = (id) => yaml.slice(yaml.indexOf(`  - id: ${id}\n`), yaml.indexOf('\n  - id: ', yaml.indexOf(`  - id: ${id}\n`) + 1));
   for (const reviewer of ['grill-structure', 'grill-risk']) for (const round of [1, 2, 3]) {
     assert.ok(node(`${reviewer}-r${round}`).includes(`they are the files $ARTIFACTS_DIR/rounds/${round}/split/<k>.md`), `${reviewer}-r${round}`);

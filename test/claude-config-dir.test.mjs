@@ -72,7 +72,7 @@ describe('the folder resolver and the run environment', () => {
     assert.equal(runEnv(claudeRelease, { CLAUDE_CONFIG_DIR: 'relative/missing' }).CLAUDE_CONFIG_DIR, 'relative/missing');
   });
 
-  test('an unbound harness-integrate launch of an applying release records the folder but keeps the plain environment and prints no line', () => {
+  test('an unbound hornbook-integrate launch of an applying release records the folder but keeps the plain environment and prints no line', () => {
     const env = { ...ENV, [HB]: WORK };
     const bound = launchEnv(claudeRelease, env, true);
     assert.deepEqual(bound.claude.config, { dir: WORK, source: HB });
@@ -155,7 +155,7 @@ fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
 const relDir = path.join(p, '.harness/releases/test');
 fs.mkdirSync(relDir, { recursive: true });
-const facts = writeWorkflows(relDir, { 'harness-task': ['provenance', 'verify', 'final-gate'], 'harness-selftest': ['x'] });
+const facts = writeWorkflows(relDir, { 'hornbook-task': ['provenance', 'verify', 'final-gate'], 'hornbook-selftest': ['x'] });
 const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
 const lockFingerprint = writeLock(relDir, tools);
 const content = releaseContent(relDir);
@@ -248,7 +248,7 @@ describe('the launch', () => {
     fresh();
     const lines = stderrOf(() => {
       withEnv({ [HB]: WORK, CLAUDE_CONFIG_DIR: AMBIENT, ANTHROPIC_API_KEY: 'secret-value' }, () => {
-        const prep = prepareRun(p, 'harness-selftest', 'x', { noWorktree: true });
+        const prep = prepareRun(p, 'hornbook-selftest', 'x', { noWorktree: true });
         assert.equal(prep.env.CLAUDE_CONFIG_DIR, WORK);
         assert.equal('ANTHROPIC_API_KEY' in prep.env, false);
         assert.deepEqual(prep.claudeConfig, { dir: WORK, source: HB });
@@ -264,20 +264,20 @@ describe('the launch', () => {
     fresh();
     const lines = stderrOf(() => {
       withEnv({ CLAUDE_CONFIG_DIR: AMBIENT, ANTHROPIC_API_KEY: 'k' }, () => {
-        const prep = prepareRun(p, 'harness-selftest', 'x', { noWorktree: true });
+        const prep = prepareRun(p, 'hornbook-selftest', 'x', { noWorktree: true });
         assert.equal(prep.env.CLAUDE_CONFIG_DIR, AMBIENT);
         assert.equal(prep.env.ANTHROPIC_API_KEY, 'k');
         assert.deepEqual(prep.claudeConfig, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
       });
     });
     assert.equal(lines.some((l) => l.includes('Claude config folder')), false);
-    assert.deepEqual(withEnv({}, () => prepareRun(p, 'harness-selftest', 'x', { noWorktree: true }).claudeConfig), { dir: path.join(os.homedir(), '.claude'), source: 'default' });
+    assert.deepEqual(withEnv({}, () => prepareRun(p, 'hornbook-selftest', 'x', { noWorktree: true }).claudeConfig), { dir: path.join(os.homedir(), '.claude'), source: 'default' });
   });
 
   test('a bad HB_CLAUDE_CONFIG_DIR is refused before Archon is started', () => {
     fresh();
     for (const value of ['relative', path.join(root, 'missing'), AN_FILE]) {
-      assert.throws(() => withEnv({ [HB]: value }, () => prepareRun(p, 'harness-selftest', 'x', { noWorktree: true })), new RegExp(HB));
+      assert.throws(() => withEnv({ [HB]: value }, () => prepareRun(p, 'hornbook-selftest', 'x', { noWorktree: true })), new RegExp(HB));
     }
     assert.deepEqual(calls('run'), []);
   });
@@ -291,7 +291,7 @@ describe('the launch', () => {
       const write = console.error;
       console.error = (...a) => lines.push(a.join(' '));
       let result;
-      try { result = await withEnv({ [HB]: WORK, ANTHROPIC_API_KEY: 'secret-value' }, () => runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, pollMs: 20, queryTimeout: 30000 })).catch((e) => e); } finally { console.error = write; }
+      try { result = await withEnv({ [HB]: WORK, ANTHROPIC_API_KEY: 'secret-value' }, () => runWorkflow(p, 'hornbook-selftest', 'x', { noWorktree: true, pollMs: 20, queryTimeout: 30000 })).catch((e) => e); } finally { console.error = write; }
       const rows = fs.readFileSync(journalFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.run === UUID);
       assert.deepEqual(rows.map((l) => l.claudeConfig), rows.map(() => ({ dir: WORK, source: HB })), `${rows.length} lines; ${result?.message ?? ''}`);
       assert.ok(rows.length >= 1);
@@ -307,13 +307,13 @@ describe('the launch', () => {
     // release.json is outside the release content hash, so the active release can map a DeepSeek step for this test only.
     const file = path.join(relDir, 'release.json');
     const original = fs.readFileSync(file, 'utf8');
-    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(original), archon: { provider: 'claude', models: { 'harness-selftest': { x: pick('claude', 'deepseek-flash') } } } }));
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(original), archon: { provider: 'claude', models: { 'hornbook-selftest': { x: pick('claude', 'deepseek-flash') } } } }));
     const lines = [];
     const write = console.error;
     console.error = (...a) => lines.push(a.join(' '));
     let result;
     try {
-      result = await withEnv({ CLAUDE_CONFIG_DIR: AMBIENT, DEEPSEEK_API_KEY: 'd', [HB]: WORK }, () => runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, pollMs: 20, queryTimeout: 30000 })).catch((e) => e);
+      result = await withEnv({ CLAUDE_CONFIG_DIR: AMBIENT, DEEPSEEK_API_KEY: 'd', [HB]: WORK }, () => runWorkflow(p, 'hornbook-selftest', 'x', { noWorktree: true, pollMs: 20, queryTimeout: 30000 })).catch((e) => e);
     } finally {
       console.error = write;
       fs.writeFileSync(file, original);
@@ -332,7 +332,7 @@ describe('the launch', () => {
     test(`a detached launch records the folder from ${name} on its launch line`, async () => {
       fresh();
       flag('run.completes');
-      const r = await withEnv(env, () => launchDetached(p, 'harness-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
+      const r = await withEnv(env, () => launchDetached(p, 'hornbook-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
       assert.ok(r.started, JSON.stringify(r));
       assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, expected);
       await waitForCompletion();
@@ -345,7 +345,7 @@ describe('a run found from the run list', () => {
   test('a detached launch records the folder on the launch line of a run Archon lists without printing', async () => {
     fresh();
     flag('run.completes', 'print.none');
-    const r = await withEnv({ [HB]: WORK }, () => launchDetached(p, 'harness-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
+    const r = await withEnv({ [HB]: WORK }, () => launchDetached(p, 'hornbook-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
     assert.ok(r.started, JSON.stringify(r));
     assert.equal(r.started.run, UUID);
     assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, { dir: WORK, source: HB });
@@ -358,7 +358,7 @@ describe('a run found from the run list', () => {
     if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
     const hello = new Promise((resolve) => server.once('connection', (sock) => { sock.once('data', resolve); }));
     const signals = new EventEmitter();
-    const run = withEnv({ [HB]: WORK }, () => runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, pollMs: 20, queryTimeout: 30000 }));
+    const run = withEnv({ [HB]: WORK }, () => runWorkflow(p, 'hornbook-selftest', 'x', { noWorktree: true, signals, pollMs: 20, queryTimeout: 30000 }));
     await hello;
     signals.emit('SIGINT');
     const result = await run;
@@ -367,13 +367,13 @@ describe('a run found from the run list', () => {
   });
 });
 
-// A stopped harness-task run of DH-1 on a real worktree, whose launch line names the Claude config folder (or none: a run
+// A stopped hornbook-task run of DH-1 on a real worktree, whose launch line names the Claude config folder (or none: a run
 // recorded before this change).
 let runs = 0;
 function sourceRun(recorded, ledger) {
   runs += 1;
   const run = `00000000-0000-4000-8000-${String(runs).padStart(12, '0')}`;
-  const branch = `hb/harness-task-cc-${runs}`;
+  const branch = `hb/hornbook-task-cc-${runs}`;
   const wt = path.join(root, `wt-${runs}`);
   git(p, 'fetch', '-q', 'origin');
   git(p, 'worktree', 'add', '-q', '-b', branch, wt, 'origin/hb/task/DH-1');
@@ -386,12 +386,12 @@ function sourceRun(recorded, ledger) {
   const text = `Backlog task DH-1 (version ${show.version.slice(0, 12)}): Task 1\nHost launch branch: ${branch}`;
   const proof = { task: 'DH-1', branch, taskBranch: 'hb/task/DH-1', actor: 'codex:w1', version: show.version,
     claimBaseline: claimed.claim.baseline, claimReceipt: claimed.claim.receipt, baseline, release: ledger?.release ?? 'test', messageHash: createHash('sha256').update(text).digest('hex') };
-  fs.appendFileSync(journalFile, JSON.stringify({ run, workflow: 'harness-task', deliveryLaunch: proof, ...(recorded && { claudeConfig: recorded }) }) + '\n');
+  fs.appendFileSync(journalFile, JSON.stringify({ run, workflow: 'hornbook-task', deliveryLaunch: proof, ...(recorded && { claudeConfig: recorded }) }) + '\n');
   const art = path.join(root, 'arch/artifacts/runs', run);
   fs.mkdirSync(art, { recursive: true });
-  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, workflow: 'harness-task', task: text, branch, baseline, claimBaseline: claimed.claim.baseline,
+  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, workflow: 'hornbook-task', task: text, branch, baseline, claimBaseline: claimed.claim.baseline,
     release: ledger?.release ?? 'test', builder: { fingerprint: builder.fingerprint }, lockFingerprint, criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) } }));
-  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: [{ id: run, workflow_name: 'harness-task', status: 'failed', user_message: text, working_path: wt,
+  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: [{ id: run, workflow_name: 'hornbook-task', status: 'failed', user_message: text, working_path: wt,
     checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'arch/logs', `${run}.jsonl`), started_at: '2026-11-10T00:00:00.000Z',
     completed_at: '2026-11-10T01:00:00.000Z', nodes: [{ nodeId: 'implement', state: 'failed' }] }] }));
   return { run, art };
@@ -467,14 +467,14 @@ describe('hb run --resume and hb run --check', () => {
 describe('hb run --check reads the reused skills of the recorded folder', () => {
   const reuseDir = path.join(p, '.harness/releases/reuse');
   fs.mkdirSync(reuseDir, { recursive: true });
-  writeWorkflows(reuseDir, { 'harness-task': ['provenance', 'verify', 'final-gate'], 'harness-selftest': ['x'] });
+  writeWorkflows(reuseDir, { 'hornbook-task': ['provenance', 'verify', 'final-gate'], 'hornbook-selftest': ['x'] });
   const copy = (dir, text) => { fs.mkdirSync(path.join(dir, 'mine'), { recursive: true }); fs.writeFileSync(path.join(dir, 'mine/SKILL.md'), text); };
   copy(path.join(reuseDir, 'skills'), 'pinned\n');
   const reuseLock = writeLock(reuseDir, tools);
   fs.writeFileSync(path.join(reuseDir, 'release.json'), JSON.stringify({ id: 'reuse', skills: { mine: { surfaces: ['claude'], reuse: true } }, content: releaseContent(reuseDir), lockFingerprint: reuseLock,
     gates: facts.gates, sessions: facts.sessions, tools, archon: { provider: 'claude' } }));
   const ledger = { release: 'reuse', files: ledgerFiles(reuseDir), preexisting: {}, reused: { 'claude:mine': treeHash(path.join(reuseDir, 'skills/mine')) } };
-  const reusedProblems = (r) => verifyRun(p, r.run, 'harness-task').problems.filter((x) => x.startsWith('reused skill'));
+  const reusedProblems = (r) => verifyRun(p, r.run, 'hornbook-task').problems.filter((x) => x.startsWith('reused skill'));
 
   test('the copy in the recorded folder is judged, whatever the default folder holds', () => {
     fresh();
@@ -503,7 +503,7 @@ describe('hb run --check reads the reused skills of the recorded folder', () => 
 
 // DH-933: a release that maps a step to a vendor with a key variable (a pick's `key`) needs the variable at a resume too.
 describe('a key variable a mapped step needs', () => {
-  const piRelease = { provider: 'claude', providers: ['claude', 'pi'], models: { 'harness-task': { implement: { provider: 'pi', model: 'openai/gpt-6.1-terra', effort: 'high', key: 'OPENAI_API_KEY' } } } };
+  const piRelease = { provider: 'claude', providers: ['claude', 'pi'], models: { 'hornbook-task': { implement: { provider: 'pi', model: 'openai/gpt-6.1-terra', effort: 'high', key: 'OPENAI_API_KEY' } } } };
 
   test('a resume is refused without it before Archon is asked to resume, and is prepared with it', async () => {
     fresh();

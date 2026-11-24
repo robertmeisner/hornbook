@@ -24,14 +24,14 @@ test('setup validation, inheritance and release digest', async (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-build-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const component = (name, kind) => ({ kind, source: { type: 'local', path: path.join(root, 'components', name) } });
-  const base = { ...m, agents: ['codex'], archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] }, components: { core: component('core', 'plugin'), policy: component('policy', 'policy'), workflows: { ...component('workflows', 'workflows'), include: ['.shared', 'harness-selftest'] } }, checks: { test: 'node -e 0' } };
+  const base = { ...m, agents: ['codex'], archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] }, components: { core: component('core', 'plugin'), policy: component('policy', 'policy'), workflows: { ...component('workflows', 'workflows'), include: ['.shared', 'hornbook-selftest'] } }, checks: { test: 'node -e 0' } };
   json(path.join(dir, 'harness.json'), base);
   const a = await buildRelease(dir, { outDir: path.join(dir, 'a') });
-  assert.equal(fs.existsSync(path.join(a.dir, 'archon/harness/.shared/check-setup.json')), false);
+  assert.equal(fs.existsSync(path.join(a.dir, 'archon/hornbook/.shared/check-setup.json')), false);
   json(path.join(dir, 'harness.json'), { ...base, checkSetup: ['node', 'scripts/setup.mjs'] });
   const b = await buildRelease(dir, { outDir: path.join(dir, 'b') });
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(b.dir, 'archon/harness/.shared/check-setup.json'))), ['node', 'scripts/setup.mjs']);
-  assert.notEqual(fs.readFileSync(path.join(a.dir, 'archon/harness/harness-selftest/harness-selftest.yaml'), 'utf8'), fs.readFileSync(path.join(b.dir, 'archon/harness/harness-selftest/harness-selftest.yaml'), 'utf8'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(b.dir, 'archon/hornbook/.shared/check-setup.json'))), ['node', 'scripts/setup.mjs']);
+  assert.notEqual(fs.readFileSync(path.join(a.dir, 'archon/hornbook/hornbook-selftest/hornbook-selftest.yaml'), 'utf8'), fs.readFileSync(path.join(b.dir, 'archon/hornbook/hornbook-selftest/hornbook-selftest.yaml'), 'utf8'));
   const child = path.join(dir, 'child'); fs.mkdirSync(child);
   json(path.join(child, 'harness.json'), { extends: '..', checkSetup: ['node', 'other'] });
   assert.deepEqual(loadManifest(child).checkSetup, ['node', 'other']);
@@ -40,7 +40,7 @@ test('setup validation, inheritance and release digest', async (t) => {
 test('setup runs before checks, baseline setup and reuse; failures stop checks', (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-gate-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
@@ -90,7 +90,7 @@ test('setup runs before checks, baseline setup and reuse; failures stop checks',
 
 const sourceText = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 
-const SETUP_SENTENCE = 'If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.';
+const SETUP_SENTENCE = 'If .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once before your closest checks.';
 const SETUP_EVIDENCE = {
   implement: ['Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`.'],
   fix: [
@@ -125,12 +125,12 @@ function assertPromptSetup(yaml, id) {
 }
 
 test('implement and fix prompts each describe their own setup and evidence', () => {
-  const yaml = sourceText('components/workflows/harness-task/harness-task.yaml');
+  const yaml = sourceText('components/workflows/hornbook-task/hornbook-task.yaml');
   for (const id of ['implement', 'fix']) assertPromptSetup(yaml, id);
 });
 
 test('setup instruction checks reject moving either instruction into the other prompt', () => {
-  const yaml = sourceText('components/workflows/harness-task/harness-task.yaml');
+  const yaml = sourceText('components/workflows/hornbook-task/hornbook-task.yaml');
   for (const id of ['implement', 'fix']) {
     const offset = id === 'fix' ? yaml.indexOf('        - id: fix\n') : 0;
     let moved = yaml.slice(0, offset) + yaml.slice(offset).replace(SETUP_SENTENCE, '');
@@ -146,7 +146,7 @@ test('task and selftest artifact descriptions keep their own setup artifacts and
   const page = sourceText('docs/workflows.md');
   const artifacts = (name) => page.split('## `' + name + '`:')[1].split('\n## ')[0]
     .split('### Artifacts and hb ui\n')[1].split('\n### ')[0];
-  const task = artifacts('harness-task'), selftest = artifacts('harness-selftest');
+  const task = artifacts('hornbook-task'), selftest = artifacts('hornbook-selftest');
   for (const body of [task, selftest]) {
     assert.equal(body.split("In the run's artifacts folder:").length - 1, 1);
     assert.ok(body.includes('check-setup.json') && body.includes('check-setup.log'));
@@ -208,7 +208,7 @@ test('DH-869 supervised setup duration is diagnostic while outcome and intact pr
 test('DH-870 controlled checks, reuse and baseline records keep their literal bytes', (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-record-bytes-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const preload = path.join(dir, 'inputs.cjs'), uuid = '00000000-0000-4000-8000-000000000001';
   fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:crypto").randomUUID=()=>"' + uuid + '";require("node:module").syncBuiltinESMExports();}');
@@ -262,7 +262,7 @@ const retryGate = process.env.HB_GATE ?? path.join(root, 'components/workflows/.
 const retryCaller = (node) => ({ WORKFLOW_ID: 'dh872-fixture', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'dh872-fixture', path: node }) });
 function retryFixture(t) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-post-fix-retry-'));
-  const repo = path.join(dir, 'repo'), out = path.join(repo, 'art'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  const repo = path.join(dir, 'repo'), out = path.join(repo, 'art'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const ready = path.join(dir, 'ready'), resume = path.join(dir, 'resume'), order = path.join(dir, 'order');
   const run = (args, node, input = '') => spawnSync(process.execPath, [retryGate, ...args], { cwd: repo, env: { ...process.env, ...retryCaller(node) }, input, encoding: 'utf8', windowsHide: true });

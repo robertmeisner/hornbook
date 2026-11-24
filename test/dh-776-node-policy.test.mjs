@@ -70,9 +70,9 @@ before(async () => {
   for (const provider of ['claude', 'codex']) {
     const release = await buildRelease(projectOf({ provider, append: [APPENDED] }));
     const policy = read(path.join(release.dir, 'policy.md'));
-    const workflows = Object.fromEntries(fs.readdirSync(path.join(release.dir, 'archon/harness'), { withFileTypes: true })
+    const workflows = Object.fromEntries(fs.readdirSync(path.join(release.dir, 'archon/hornbook'), { withFileTypes: true })
       .filter((e) => e.isDirectory() && e.name !== '.shared')
-      .map((e) => [e.name, read(path.join(release.dir, 'archon/harness', e.name, `${e.name}.yaml`))]));
+      .map((e) => [e.name, read(path.join(release.dir, 'archon/hornbook', e.name, `${e.name}.yaml`))]));
     builds[provider] = { release, policy, core: read(path.join(release.dir, 'claude/hb-core/policy-core.md')), workflows };
   }
 });
@@ -92,11 +92,11 @@ const times = (text, part) => text.split(part).length - 1;
 const closingOf = (text) => text.trimEnd().split('\n').pop();
 const withoutClosing = (text) => text.trimEnd().split('\n').slice(0, -1).join('\n').trimEnd();
 const prompt = (provider, id) => {
-  const node = aiNodes(builds[provider].workflows['harness-task']).find((n) => n.id === id);
-  assert.ok(node, `harness-task has a node ${id}`);
+  const node = aiNodes(builds[provider].workflows['hornbook-task']).find((n) => n.id === id);
+  assert.ok(node, `hornbook-task has a node ${id}`);
   return flat(node.lines);
 };
-const stepIds = (provider, re) => aiNodes(builds[provider].workflows['harness-task']).map((n) => n.id).filter((id) => re.test(id));
+const stepIds = (provider, re) => aiNodes(builds[provider].workflows['hornbook-task']).map((n) => n.id).filter((id) => re.test(id));
 const fixIds = (provider) => stepIds(provider, /^fix-r\d+$/);
 
 for (const provider of ['claude', 'codex']) {
@@ -121,7 +121,7 @@ for (const provider of ['claude', 'codex']) {
   test(`criterion 2 (${provider}): every AI node of every shipped workflow holds the whole policy as systemPrompt or the node core`, () => {
     const { policy, workflows } = builds[provider];
     const text = flat(NODE_CORE.trimEnd().split('\n'));
-    for (const workflow of ['harness-task', 'harness-groom', 'harness-adjudicate', 'harness-recheck']) assert.ok(aiNodes(workflows[workflow]).length > 0, `${workflow} has AI nodes`);
+    for (const workflow of ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck']) assert.ok(aiNodes(workflows[workflow]).length > 0, `${workflow} has AI nodes`);
     for (const [workflow, yaml] of Object.entries(workflows)) {
       for (const node of aiNodes(yaml)) {
         const system = node.lines.flatMap((l) => l.match(/^\s*systemPrompt: (".*")$/)?.[1] ?? []).map((v) => JSON.parse(v));
@@ -134,7 +134,7 @@ for (const provider of ['claude', 'codex']) {
 
   test(`criterion 3 (${provider}): the implement and fix prompts do not name the policy file and hold the yielded-commands rule once`, () => {
     for (const id of ['implement', ...fixIds(provider)]) {
-      assert.ok(!prompt(provider, id).includes('.archon/workflows/harness/.shared/policy.md'), `${id} names no policy file`);
+      assert.ok(!prompt(provider, id).includes('.archon/workflows/hornbook/.shared/policy.md'), `${id} names no policy file`);
       assert.equal(times(prompt(provider, id), 'host continuation facility'), 1, `${id} holds the yielded-commands rule once`);
     }
   });
@@ -142,8 +142,8 @@ for (const provider of ['claude', 'codex']) {
   test(`closing line (${provider}): the node core names the policy file the build writes for workflow steps, not the Claude hook's copy, and lists no rule it holds`, () => {
     const { release, core } = builds[provider];
     const closing = closingOf(NODE_CORE);
-    assert.match(closing, /`policy\.md` in the `\.shared` folder of `\.archon\/workflows\/harness`/, 'names the shared policy file');
-    assert.ok(fs.existsSync(path.join(release.dir, 'archon/harness/.shared/policy.md')), 'the build writes the file the closing line names');
+    assert.match(closing, /`policy\.md` in the `\.shared` folder of `\.archon\/workflows\/hornbook`/, 'names the shared policy file');
+    assert.ok(fs.existsSync(path.join(release.dir, 'archon/hornbook/.shared/policy.md')), 'the build writes the file the closing line names');
     assert.ok(!closing.includes('hb-core') && !closing.includes('.claude/'), 'names no Claude-only path');
     assert.ok(!/unsafe commands|yielded commands/i.test(closing), 'lists no rule the node core holds');
     assert.ok(closingOf(core).includes('.claude/skills/hb-core/policy.md'), 'the session hook keeps its own closing line');
@@ -160,13 +160,13 @@ for (const provider of ['claude', 'codex']) {
     assert.equal(cell.state, 'advisory', cell.reason);
     assert.ok(cell.reason.includes(`(${total})`), `${cell.reason}: counts all ${total} AI nodes`);
     // Without the core's closing line the implement and fix steps are the gap, so the cell reads the core and nothing else.
-    const bare = policyStep({ ...workflows, 'harness-task': workflows['harness-task'].replaceAll(NODE_CORE_MARK, 'a file') });
+    const bare = policyStep({ ...workflows, 'hornbook-task': workflows['hornbook-task'].replaceAll(NODE_CORE_MARK, 'a file') });
     assert.equal(bare.state, 'partial');
-    assert.deepEqual(bare.without, ['implement', ...fixIds(provider)].map((id) => `harness-task.${id}`));
+    assert.deepEqual(bare.without, ['implement', ...fixIds(provider)].map((id) => `hornbook-task.${id}`));
   });
 
   test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 25,000 characters`, (t) => {
-    const yaml = builds[provider].workflows['harness-task'];
+    const yaml = builds[provider].workflows['hornbook-task'];
     const lines = yaml.split('\n');
     const start = lines.findIndex((l) => /^ {6}prompt: \|$/.test(l));
     const end = lines.findIndex((l, i) => i > start && l.trim() && !l.startsWith(' '.repeat(8)));
@@ -179,16 +179,16 @@ for (const provider of ['claude', 'codex']) {
 test('the whole policy file stays in the release and no rendered workflow holds a marker', () => {
   for (const provider of ['claude', 'codex']) {
     const { release, policy, workflows } = builds[provider];
-    assert.equal(read(path.join(release.dir, 'archon/harness/.shared/policy.md')), policy);
+    assert.equal(read(path.join(release.dir, 'archon/hornbook/.shared/policy.md')), policy);
     for (const [name, yaml] of Object.entries(workflows)) assert.ok(!yaml.includes('{{'), `${name} holds a marker or token`);
   }
 });
 
-// The nodes of a harness-task built from a fixture policy, and the warnings the build printed.
+// The nodes of a hornbook-task built from a fixture policy, and the warnings the build printed.
 const buildFixture = async (t, text) => {
   const warn = t.mock.method(console, 'error', () => {});
-  const release = await buildRelease(projectOf({ policyText: text, workflows: { include: ['.shared', 'harness-task'] } }));
-  const yaml = read(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'));
+  const release = await buildRelease(projectOf({ policyText: text, workflows: { include: ['.shared', 'hornbook-task'] } }));
+  const yaml = read(path.join(release.dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'));
   const nodes = aiNodes(yaml).filter((n) => n.id === 'implement' || /^fix-r\d+$/.test(n.id));
   assert.ok(nodes.length >= 2);
   return { nodes, warnings: warn.mock.calls.map((c) => c.arguments.join(' ')) };
@@ -231,10 +231,10 @@ test('a policy with the heading but without a named rule below it gives the sess
 });
 
 test('a Codex-only project is sent to a policy file its build writes: the implement and fix prompts name no file of the Claude hook', async () => {
-  const release = await buildRelease(projectOf({ provider: 'codex', agents: ['codex'], workflows: { include: ['.shared', 'harness-task'] } }));
+  const release = await buildRelease(projectOf({ provider: 'codex', agents: ['codex'], workflows: { include: ['.shared', 'hornbook-task'] } }));
   assert.ok(!fs.existsSync(path.join(release.dir, 'claude')), 'a Codex-only build writes no Claude folder, so the hook copy of the policy is absent');
-  assert.ok(fs.existsSync(path.join(release.dir, 'archon/harness/.shared/policy.md')), 'and the workflow folder holds the whole policy');
-  const yaml = read(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'));
+  assert.ok(fs.existsSync(path.join(release.dir, 'archon/hornbook/.shared/policy.md')), 'and the workflow folder holds the whole policy');
+  const yaml = read(path.join(release.dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'));
   const nodes = aiNodes(yaml).filter((n) => n.id === 'implement' || /^fix-r\d+$/.test(n.id));
   assert.ok(nodes.length >= 2);
   for (const node of nodes) {

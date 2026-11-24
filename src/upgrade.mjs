@@ -10,7 +10,7 @@ import { releaseOrder } from './changes.mjs';
 import { localRemotePath } from './edit.mjs';
 import { readyIntegrations } from './integrate.mjs';
 import { ensureIntegrationAllow } from './manifest.mjs';
-import { statePath } from './names.mjs';
+import { manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration, statePath } from './names.mjs';
 import { activate, install, needsStateReconciliation, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
@@ -199,6 +199,10 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     await checkLedger(project, active, built.dir);
     const candidate = readJson(path.join(built.dir, 'release.json'), null);
     const pluginMigrations = guardPluginMigrations(project, active.release, candidate, activateNow);
+    const workflowMigrations = active.release && (workflowLayout(releasePath(project, active.release)) === OLD_WORKFLOW_LAYOUT ||
+      workflowLayout(project, 'installed') === OLD_WORKFLOW_LAYOUT) &&
+      workflowLayout(built.dir) === WORKFLOW_LAYOUT && exists(path.join(built.dir, WORKFLOW_LAYOUT.release))
+      ? workflowMigration(manifestName(project)) : [];
     const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
     const ui = await observeUi(project, { health });
     const out = {
@@ -208,6 +212,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         ? `${why ?? ''}${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
         : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
       ...(pluginMigrations.length && { pluginMigrations }),
+      ...(workflowMigrations.length && { workflowMigrations }),
     };
     // The files the person still has to save, as hb apply lists them, and what an upgrade leaves ready beside the
     // release; a folder that is not a Git work tree, and --no-activate, add neither.
@@ -237,7 +242,7 @@ export function formatUpgrade(result) {
   if (result.planned) lines.push(`planned release: ${result.planned.release} with Archon ${result.planned.pin ?? 'none'} (installed, not active)`);
   lines.push(uiLine(result.ui));
   lines.push(result.message);
-  lines.push(...(result.pluginMigrations ?? []));
+  lines.push(...(result.pluginMigrations ?? []), ...(result.workflowMigrations ?? []));
   if (result.setup) lines.push(...setupLines(result.setup));
   for (const line of result.readiness ?? []) lines.push(line);
   return lines.join('\n');

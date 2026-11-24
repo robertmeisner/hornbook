@@ -9,7 +9,7 @@ import { readJson, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const repo = path.resolve(import.meta.dirname, '..');
-const gate = '.archon/workflows/harness/.shared/gate.mjs';
+const gate = '.archon/workflows/hornbook/.shared/gate.mjs';
 
 function run(program, args, cwd, env = process.env) {
   const result = spawnSync(program, args, { cwd, env, encoding: 'utf8', timeout: 120_000, windowsHide: true });

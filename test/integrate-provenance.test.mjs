@@ -41,7 +41,7 @@ async function fixture() {
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: local('backlog') } },
-      workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') }, include: ['.shared', 'harness-integrate'] },
+      workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') }, include: ['.shared', 'hornbook-integrate'] },
       archon: { kind: 'tool', source: pin.source, assets: { [platform]: pin.assets[platform].name }, bin: { [platform]: pin.assets[platform].name } },
     },
   };
@@ -71,7 +71,7 @@ test('the real gate rejects broken targets and production launch integrates an o
   const p = await fixture();
   checkBrokenTargets(p);
   let result;
-  try { result = await runWorkflow(p.project, 'harness-integrate', '', { task: 'DH-1', actor: 'claude:coord', signals: { on() {}, off() {} }, pollMs: 600000 }); }
+  try { result = await runWorkflow(p.project, 'hornbook-integrate', '', { task: 'DH-1', actor: 'claude:coord', signals: { on() {}, off() {} }, pollMs: 600000 }); }
   catch (e) { throw new Error(`${e.message}\n${fs.readFileSync(path.join(p.project, '.harness', `last-run-${process.pid}.log`), 'utf8')}`); }
   assert.equal(result.exitCode, 0, JSON.stringify(result));
   const candidate = git(p.remote, 'rev-parse', 'refs/heads/main');
@@ -88,7 +88,7 @@ test('the real gate rejects broken targets and production launch integrates an o
 
 // Each broken target is committed before the gate, as it would be in a freshly cut run worktree.
 function checkBrokenTargets(p) {
-  const yaml = fs.readFileSync(path.join(p.project, '.archon/workflows/harness/harness-integrate/harness-integrate.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(p.project, '.archon/workflows/hornbook/hornbook-integrate/hornbook-integrate.yaml'), 'utf8');
   const [, release, digest] = yaml.match(/gate\.mjs verify (\S+) (\S+)/);
   const original = git(p.remote, 'rev-parse', 'refs/heads/main');
   for (const kind of ['missing', 'stale', 'altered']) {
@@ -97,11 +97,11 @@ function checkBrokenTargets(p) {
     const ledger = path.join(wt, '.harness/ledger.json');
     if (kind === 'missing') fs.rmSync(ledger);
     if (kind === 'stale') { const data = readJson(ledger); data.release = p.old; writeJson(ledger, data); }
-    if (kind === 'altered') fs.appendFileSync(path.join(wt, '.archon/workflows/harness/.shared/checks.json'), ' ');
+    if (kind === 'altered') fs.appendFileSync(path.join(wt, '.archon/workflows/hornbook/.shared/checks.json'), ' ');
     git(wt, 'add', '-A');
     git(wt, 'commit', '-qm', `broken ${kind}`);
     const broken = git(wt, 'rev-parse', 'HEAD');
-    const gate = spawnSync(process.execPath, [path.join(wt, '.archon/workflows/harness/.shared/gate.mjs'), 'verify', release, digest], { cwd: wt, encoding: 'utf8', windowsHide: true });
+    const gate = spawnSync(process.execPath, [path.join(wt, '.archon/workflows/hornbook/.shared/gate.mjs'), 'verify', release, digest], { cwd: wt, encoding: 'utf8', windowsHide: true });
     assert.equal(gate.status, 1, kind + gate.stdout + gate.stderr);
     assert.match(gate.stderr, /GATE FAILED/);
     assert.equal(git(wt, 'rev-parse', 'HEAD'), broken);
@@ -119,7 +119,7 @@ test('a broken target stops the production integration before merge and host che
   git(p.project, 'push', '-q', 'origin', 'main');
   const broken = git(p.project, 'rev-parse', 'HEAD');
   const ledger = git(p.remote, 'rev-parse', 'refs/heads/hb/backlog');
-  await assert.rejects(runWorkflow(p.project, 'harness-integrate', '', { task: 'DH-1', actor: 'claude:coord', signals: { on() {}, off() {} }, pollMs: 600000 }), (error) => {
+  await assert.rejects(runWorkflow(p.project, 'hornbook-integrate', '', { task: 'DH-1', actor: 'claude:coord', signals: { on() {}, off() {} }, pollMs: 600000 }), (error) => {
     assert.equal(error.code, 'run-failed');
     assert.match(error.message, /gate provenance is failed; gate candidate is skipped; gate final-gate is skipped/);
     return true;

@@ -49,7 +49,7 @@ function fixture({ list = ['read-guard'], provider = 'claude' } = {}) {
     writeJson(path.join(dir, '.harness/active.json'), { release: 'fixture', history: [] });
     writeJson(path.join(dir, '.harness/ledger.json'), { release: 'fixture', files: {} });
     writeJson(path.join(dir, '.harness/releases/fixture/release.json'), release);
-    writeFile(path.join(dir, '.archon/workflows/harness/demo/demo.yaml'),
+    writeFile(path.join(dir, '.archon/workflows/hornbook/demo/demo.yaml'),
       'name: demo\nprovider: ' + provider + '\nmodel: test\nnodes:\n  - id: work\n    type: ai\n    prompt: "do nothing"\n');
   };
   install(project);

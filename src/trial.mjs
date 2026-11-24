@@ -430,7 +430,7 @@ export function runOfflineTrial(options, data, fixtures) {
         const selected = Object.fromEntries(fields.filter(key => typeof record[key] === 'string').map(key => [key, record[key]]));
         if (kind === 'runs' && 'session_id' in selected && typeof retainString(selected.session_id, sessionId) !== 'string') { delete selected.session_id; row.reasons.push('unverified session id omitted'); }
         if (kind === 'receipts') {
-          for (const [key, allowed] of Object.entries({ actor: ['claude:shop-arm', 'codex:shop-arm', 'human:shop-po'], action: ['groom', 'grill', 'adjudication', 'ready', 'claim', 'harness-task', 'delegation'] })) {
+          for (const [key, allowed] of Object.entries({ actor: ['claude:shop-arm', 'codex:shop-arm', 'human:shop-po'], action: ['groom', 'grill', 'adjudication', 'ready', 'claim', 'hornbook-task', 'delegation'] })) {
             if (key in selected && typeof retainString(selected[key], value => allowed.includes(value)) !== 'string') { delete selected[key]; row.reasons.push(`unverified receipt ${key} omitted`); }
           }
         }

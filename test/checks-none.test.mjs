@@ -21,7 +21,7 @@ import { makeReady, setup, task, writeJsonFile } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
-const SHARED = '.archon/workflows/harness/.shared';
+const SHARED = '.archon/workflows/hornbook/.shared';
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const gitQuiet = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
 const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, `${name}-`));
@@ -114,7 +114,7 @@ function applyProjectFixture(harness = manifest({ checks: 'none' })) {
 test('a declared release builds, records the declaration, says so in the guide and activates', async () => {
   const dir = applyProjectFixture();
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  const shared = path.join(built.dir, 'archon/harness/.shared');
+  const shared = path.join(built.dir, 'archon/hornbook/.shared');
   assert.deepEqual(readJson(path.join(shared, 'checks.json')), {});
   assert.deepEqual(readJson(path.join(shared, 'checks-declaration.json')), { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
   assert.equal(readJson(path.join(built.dir, 'release.json')).checks, 'none');
@@ -149,7 +149,7 @@ test('a declared release builds, records the declaration, says so in the guide a
   writeIn(real, 'hornbook.json', manifest({ checks: { test: 'true' } }));
   const realBuilt = await buildRelease(real, { outDir: path.join(real, 'out') });
   assert.equal(readJson(path.join(realBuilt.dir, 'release.json')).checks, undefined);
-  assert.ok(!fs.existsSync(path.join(realBuilt.dir, 'archon/harness/.shared/checks-declaration.json')));
+  assert.ok(!fs.existsSync(path.join(realBuilt.dir, 'archon/hornbook/.shared/checks-declaration.json')));
   assert.equal(checksNotApplicable(real, realBuilt.id), null);
 });
 
@@ -159,8 +159,8 @@ test('a declared release with no workflows component still records the declarati
   const noWorkflows = { ...manifest({ checks: 'none' }), components: { policy: manifest().components.policy } };
   const dir = applyProjectFixture(noWorkflows);
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  assert.deepEqual(readJson(path.join(built.dir, 'archon/harness/.shared/checks.json')), {});
-  assert.deepEqual(readJson(path.join(built.dir, 'archon/harness/.shared/checks-declaration.json')), { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
+  assert.deepEqual(readJson(path.join(built.dir, 'archon/hornbook/.shared/checks.json')), {});
+  assert.deepEqual(readJson(path.join(built.dir, 'archon/hornbook/.shared/checks-declaration.json')), { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
   assert.equal(readJson(path.join(built.dir, 'release.json')).checks, 'none');
   await applyProject(dir, { installTools: async () => ({}), doctor: () => ({ manual: [] }) });
   assert.deepEqual(checksNotApplicable(dir, built.id), { state: 'not-applicable', file: 'hornbook.json', line: 'checks: none' });
@@ -196,7 +196,7 @@ function gateRepo({ declaration = true } = {}) {
   writeIn(repo, `${SHARED}/checks.json`, declaration ? { test: marker('check') } : {});
   writeIn(repo, `${SHARED}/check-setup.json`, ['node', '-e', `require('fs').appendFileSync(${JSON.stringify(path.join(markers, 'setup'))},'x')`]);
   writeIn(repo, '.harness/releases/r1/release.json', { id: 'r1', ...(declaration && { checks: 'none' }) });
-  if (declaration) writeIn(repo, '.harness/releases/r1/archon/harness/.shared/checks-declaration.json', { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
+  if (declaration) writeIn(repo, '.harness/releases/r1/archon/hornbook/.shared/checks-declaration.json', { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
   const gate = (args, env = {}) => spawnSync(process.execPath, [GATE, ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true });
   const ran = () => fs.readdirSync(markers);
   const record = (file) => readJson(path.join(out, file));
@@ -242,7 +242,7 @@ test('a release with no declaration keeps the set-checks refusal and a lone decl
   assert.equal(res.status, 1);
   assert.match(res.stderr, /set checks in/);
   // A declaration file whose release does not say checks none is not a declaration.
-  writeIn(r.repo, '.harness/releases/r1/archon/harness/.shared/checks-declaration.json', { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
+  writeIn(r.repo, '.harness/releases/r1/archon/hornbook/.shared/checks-declaration.json', { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
   const forged = r.gate(['checks', r.out, 'verify']);
   assert.equal(forged.status, 1);
   assert.match(forged.stderr, /set checks in/);
@@ -267,7 +267,7 @@ test('the implement stop check records checks not-applicable and starts no suite
 });
 
 test('the run record takes the declaration from the release and the report counts those builds apart', () => {
-  const reportRecord = (id, extra = {}) => ({ workflow: 'harness-task', startedAt: '2026-11-07T08:00:00Z', nodes: { 'review-r1': 'completed' }, ...extra });
+  const reportRecord = (id, extra = {}) => ({ workflow: 'hornbook-task', startedAt: '2026-11-07T08:00:00Z', nodes: { 'review-r1': 'completed' }, ...extra });
   const records = new Map([
     ['none', reportRecord('none', { checksNotApplicable: { state: 'not-applicable', file: 'hornbook.json', line: 'checks: none' } })],
     ['real', reportRecord('real')],
@@ -275,7 +275,7 @@ test('the run record takes the declaration from the release and the report count
     ['blocked', reportRecord('blocked', { problems: ['gate provenance is failed'] })],
   ]);
   const lines = [['none', 'passed'], ['real', 'passed'], ['paused', 'paused'], ['blocked', 'blocked']]
-    .map(([run, verdict]) => JSON.stringify({ run, workflow: 'harness-task', verdict, release: run === 'real' ? 'real-1.0.0' : 'graded-1.0.0' }));
+    .map(([run, verdict]) => JSON.stringify({ run, workflow: 'hornbook-task', verdict, release: run === 'real' ? 'real-1.0.0' : 'graded-1.0.0' }));
   const out = calculateReport(lines.join('\n'), records, { days: '1', end: '2026-11-07' });
   const graded = out.releases.find((x) => x.release === 'graded-1.0.0');
   assert.equal(graded.builds, 3);
@@ -296,7 +296,7 @@ test('a task cannot record or claim check evidence, and the fast lane is not off
   const p = setup(1);
   writeJson(path.join(p.project, '.harness/active.json'), { release: 'graded-1.0.0' });
   writeIn(p.project, '.harness/releases/graded-1.0.0/release.json', { id: 'graded-1.0.0', checks: 'none' });
-  writeIn(p.project, '.harness/releases/graded-1.0.0/archon/harness/.shared/checks-declaration.json', { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
+  writeIn(p.project, '.harness/releases/graded-1.0.0/archon/hornbook/.shared/checks-declaration.json', { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
   task(p.project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   const files = tmp('hb-none-task');
   const checks = writeJsonFile(files, 'checks.json', { commit: 'a'.repeat(40), checks: [{ name: 'unit', command: 'true', exitCode: 0 }] });

@@ -16,8 +16,8 @@ import { fixtures, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
-const SOURCE = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\r\n/g, '\n');
-const BUILT = expandRounds(SOURCE, 'harness-groom.yaml');
+const SOURCE = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\r\n/g, '\n');
+const BUILT = expandRounds(SOURCE, 'hornbook-groom.yaml');
 const RUN = 'run1';
 const hash = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 32);
 
@@ -74,7 +74,7 @@ test('every node that resumes a reviewer or synthesis session runs only when the
     const source = n.context?.match(/^\{ resume: ([\w-]+) \}$/)?.[1];
     if (source && !id.startsWith('draft-')) assert.ok(n.when?.includes('== \'resume\'') || n.when?.includes('== \'merge\''), `${id} resumes ${source} unconditionally`);
   }
-  const sessions = checkSessionRules('harness-groom.yaml', BUILT);
+  const sessions = checkSessionRules('hornbook-groom.yaml', BUILT);
   assert.deepEqual(['grill-structure-fresh-r2', 'grill-risk-fresh-r3', 'synthesize-fresh-r2'].map((id) => sessions[id]), ['fresh', 'fresh', 'fresh']);
 });
 
@@ -218,7 +218,7 @@ test('hb run --check on a settled run with questions adds one material line per 
   outputs['save-grills-r1'] = ['grill-structure', 'grill-risk'].map((g) => `${g} round 1 sha256 ${hash(path.join(asked.art, `rounds/1/${g}.json`))}`).join('\n');
   Object.assign(states, { 'grill-structure-r1': 'completed', 'grill-risk-r1': 'completed', 'save-grills-r1': 'completed', 'synthesis-route-r1': 'completed', 'synthesize-r1': 'skipped', 'save-synthesis-r1': 'completed', 'refine-cycle-check-r1': 'completed', 'refine-cycle': 'completed', integrity: 'completed', 'final-gate': 'completed' });
   assert.equal(round.version, version);
-  const record = { run: RUN, workflow: 'harness-groom', status: 'completed', problems: [], provenance: { task: 'DH-1' }, nodes: states, outputs };
+  const record = { run: RUN, workflow: 'hornbook-groom', status: 'completed', problems: [], provenance: { task: 'DH-1' }, nodes: states, outputs };
   const nodes = Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, outputPreview: outputs[nodeId] ?? null }));
   assert.deepEqual(roundProblems(nodes, asked.art, 'completed'), []);
 
@@ -272,7 +272,7 @@ test('a run whose round 1 was refused and whose round 2 ran on fresh twins passe
   outputs['refine-cycle-check-r2'] = 'settled';
   const loaded = readJson(path.join(c.art, 'task.json'));
   outputs.load = `DH-1 version ${loaded.version.slice(0, 12)} at ledger ${'c'.repeat(12)}`;
-  const sessions = checkSessionRules('harness-groom.yaml', BUILT);
+  const sessions = checkSessionRules('hornbook-groom.yaml', BUILT);
   const states = Object.fromEntries([...graph.keys()].map((id) => [id, ran.has(id) ? 'completed' : id === 'check-proposal-r1' ? 'failed' : 'skipped']));
   states['refine-cycle-check-r1'] = 'completed';
   outputs['refine-cycle-check-r1'] = 'open';
@@ -287,7 +287,7 @@ test('a run whose round 1 was refused and whose round 2 ran on fresh twins passe
   resumed.find((n) => n.nodeId === 'grill-risk-fresh-r2').execution.binding.sessionOrigin = 'resumed';
   assert.deepEqual(sessionProblems(resumed, sessions), ['session mismatch: grill-risk-fresh-r2 was resumed, expected fresh']);
 
-  const record = { run: RUN, workflow: 'harness-groom', status: 'completed', problems: [], provenance: { task: 'DH-1' }, nodes: states, outputs, bindings: { 'grill-structure-fresh-r2': { provider: 'claude', requestedModel: 'opus' } } };
+  const record = { run: RUN, workflow: 'hornbook-groom', status: 'completed', problems: [], provenance: { task: 'DH-1' }, nodes: states, outputs, bindings: { 'grill-structure-fresh-r2': { provider: 'claude', requestedModel: 'opus' } } };
   // An older pinned graph did not emit question evidence; its hash-bound findings contain no questions.
   const legacyRecord = structuredClone(record);
   for (const node of Object.keys(legacyRecord.nodes)) {

@@ -20,7 +20,7 @@ export const cli = (p, args) => new Promise((resolve) => {
 // hb run in a child process, killed at `point`; returns the run and its journal.
 export function killed(p, point) {
   useArchon(p);
-  const launch = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', COORD]);
+  const launch = hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD]);
   assert.equal(launch.status, 0, launch.stderr);
   const run = JSON.parse(launch.stdout).run;
   const r = hb(p, ['run', '--check', run, '--as', COORD], { HB_TEST_INTEGRATE_CRASH: point });

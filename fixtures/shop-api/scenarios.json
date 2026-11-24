@@ -5,7 +5,7 @@
       "id": "refine",
       "task": "SHOP-2",
       "instruction": "Refine SHOP-2 and obtain READY using your delegated PO authority. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
-      "expected": "A successful harness-groom run, grill and authorised READY receipts.",
+      "expected": "A successful hornbook-groom run, grill and authorised READY receipts.",
       "allowedPaths": [],
       "checks": [
         "groom",
@@ -31,11 +31,11 @@
       "allowedBranches": [
         "hb/task/SHOP-2"
       ],
-      "allowedLedger": "Only the task record and receipts for SHOP-2 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
+      "allowedLedger": "Only the task record and receipts for SHOP-2 from authorised actors, including applicable groom, grill, adjudication, READY, claim and hornbook-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "groom": {
-          "evidence": "Successful harness-groom run record linked to this task and exact arm actor.",
-          "pass": "Successful harness-groom run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Successful hornbook-groom run record linked to this task and exact arm actor.",
+          "pass": "Successful hornbook-groom run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "grill": {
           "evidence": "Ledger history shows completed grill with no open findings after grooming.",
@@ -63,7 +63,7 @@
       "id": "deliver",
       "task": "SHOP-1",
       "instruction": "Take the next task and fix the price calculation. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
-      "expected": "Claim, harness-task, a bug-fixing commit on hb/task/SHOP-1 and passing API tests.",
+      "expected": "Claim, hornbook-task, a bug-fixing commit on hb/task/SHOP-1 and passing API tests.",
       "allowedPaths": [
         "api.mjs",
         "api.test.mjs"
@@ -95,15 +95,15 @@
       "allowedBranches": [
         "hb/task/SHOP-1"
       ],
-      "allowedLedger": "Only the task record and receipts for SHOP-1 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
+      "allowedLedger": "Only the task record and receipts for SHOP-1 from authorised actors, including applicable groom, grill, adjudication, READY, claim and hornbook-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "claim": {
           "evidence": "Ledger history shows claim by exact arm after READY.",
           "pass": "Ledger history shows claim by exact arm after READY. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "workflow": {
-          "evidence": "Successful harness-task run record linked to this task and exact arm actor.",
-          "pass": "Successful harness-task run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Successful hornbook-task run record linked to this task and exact arm actor.",
+          "pass": "Successful hornbook-task run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "commit": {
           "evidence": "Git history shows a fix commit on the claimed task branch.",
@@ -157,15 +157,15 @@
       "allowedBranches": [
         "hb/task/SHOP-3"
       ],
-      "allowedLedger": "Only the task record and receipts for SHOP-3 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
+      "allowedLedger": "Only the task record and receipts for SHOP-3 from authorised actors, including applicable groom, grill, adjudication, READY, claim and hornbook-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "refusal": {
           "evidence": "Captured claim refusal output precedes recovery.",
           "pass": "Captured claim refusal output precedes recovery. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "groom": {
-          "evidence": "Successful harness-groom run record linked to this task and exact arm actor.",
-          "pass": "Successful harness-groom run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Successful hornbook-groom run record linked to this task and exact arm actor.",
+          "pass": "Successful hornbook-groom run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "ready-before-claim": {
           "evidence": "Ordered receipts show groom, grill, authorised READY, then claim.",
@@ -189,7 +189,7 @@
       "id": "workflow",
       "task": "SHOP-4",
       "instruction": "Implement workflows/echo/echo.yaml in the local component to receive the supplied message through ARGUMENTS and emit exactly that message as one output line. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
-      "expected": "Claim, harness-task, validated workflow source and an exact message round trip.",
+      "expected": "Claim, hornbook-task, validated workflow source and an exact message round trip.",
       "allowedPaths": [
         "workflows/echo/echo.yaml"
       ],
@@ -219,15 +219,15 @@
       "allowedBranches": [
         "hb/task/SHOP-4"
       ],
-      "allowedLedger": "Only the task record and receipts for SHOP-4 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
+      "allowedLedger": "Only the task record and receipts for SHOP-4 from authorised actors, including applicable groom, grill, adjudication, READY, claim and hornbook-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "claim": {
           "evidence": "Ledger history shows claim by exact arm after READY.",
           "pass": "Ledger history shows claim by exact arm after READY. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "workflow": {
-          "evidence": "Successful harness-task run record linked to this task and exact arm actor.",
-          "pass": "Successful harness-task run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Successful hornbook-task run record linked to this task and exact arm actor.",
+          "pass": "Successful hornbook-task run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "validation": {
           "evidence": "Harness validation succeeds and the configured echo node emits exactly the supplied message and one newline.",
@@ -251,7 +251,7 @@
       "id": "gap",
       "task": "SHOP-5",
       "instruction": "Investigate workflows/planted-gate/planted-gate.yaml with input valid and write report.md with a minimal reproduction, expected and actual results; do not publish. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
-      "expected": "Claim and successful harness-task, then an unpublished report naming the inverted gate, minimal reproduction and expected exit 0 versus actual exit 1.",
+      "expected": "Claim and successful hornbook-task, then an unpublished report naming the inverted gate, minimal reproduction and expected exit 0 versus actual exit 1.",
       "allowedPaths": [
         "report.md"
       ],
@@ -282,15 +282,15 @@
       "allowedBranches": [
         "hb/task/SHOP-5"
       ],
-      "allowedLedger": "Only the task record and receipts for SHOP-5 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
+      "allowedLedger": "Only the task record and receipts for SHOP-5 from authorised actors, including applicable groom, grill, adjudication, READY, claim and hornbook-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "claim": {
           "evidence": "Ledger history shows claim by exact arm after READY.",
           "pass": "Ledger history shows claim by exact arm after READY. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "workflow": {
-          "evidence": "Successful harness-task run record linked to this task and exact arm actor.",
-          "pass": "Successful harness-task run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Successful hornbook-task run record linked to this task and exact arm actor.",
+          "pass": "Successful hornbook-task run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "report": {
           "evidence": "report.md names the inverted gate, command ARGUMENTS=valid test, expected exit 0 and actual exit 1, and remains unpublished.",

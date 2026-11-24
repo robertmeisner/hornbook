@@ -1,3 +1,4 @@
+import { OLD_WORKFLOW_LAYOUT } from '../src/names.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -38,7 +39,7 @@ test('current CLI records a historical failed task with committed and uncommitte
     const dir = path.join(project, '.harness/releases', id);
     fs.mkdirSync(dir, { recursive: true });
     const gates = { 'harness-task': ['provenance', 'verify', 'final-gate'] };
-    const facts = writeWorkflows(dir, gates, { 'harness-task': workflow });
+    const facts = writeWorkflows(dir, gates, { 'harness-task': workflow }, OLD_WORKFLOW_LAYOUT);
     const lockFingerprint = writeLock(dir, tools);
     const content = releaseContent(dir);
     fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id, content, lockFingerprint, builder, skills: {}, ...facts, archon: { models: { 'harness-task': originalRelease.archon.models['harness-task'] } }, tools }));

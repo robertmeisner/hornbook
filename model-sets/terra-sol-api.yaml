@@ -1,7 +1,7 @@
 # Terra builds and Sol reviews through Pi's OpenAI API, on the review steps of mix.
 default: pi/openai/gpt-6.1-terra
-harness-task.review: pi/openai/gpt-6.2-sol xhigh
-harness-groom.grill-risk: pi/openai/gpt-6.2-sol xhigh
-harness-groom.grill-structure: pi/openai/gpt-6.2-sol xhigh
-harness-adjudicate.propose: pi/openai/gpt-6.2-sol xhigh
-harness-recheck.review: pi/openai/gpt-6.2-sol xhigh
+hornbook-task.review: pi/openai/gpt-6.2-sol xhigh
+hornbook-groom.grill-risk: pi/openai/gpt-6.2-sol xhigh
+hornbook-groom.grill-structure: pi/openai/gpt-6.2-sol xhigh
+hornbook-adjudicate.propose: pi/openai/gpt-6.2-sol xhigh
+hornbook-recheck.review: pi/openai/gpt-6.2-sol xhigh

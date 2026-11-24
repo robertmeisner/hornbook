@@ -8,7 +8,7 @@ const read = path => readFileSync(path, 'utf8');
 test('coordinator references describe supported delivery and recovery', () => {
   const playbook = read('components/delivery/skills/hb-delivery/coordinator-playbook.md');
   const examples = read('components/delivery/skills/hb-delivery/receipt-examples.md');
-  for (const text of ['hb deliver APP-1 --as', 'acceptance-required', 'ancestor', 'harness-integrate', 'hb run --cancel', 'scope-change', 'independent']) assert.ok(playbook.includes(text), text);
+  for (const text of ['hb deliver APP-1 --as', 'acceptance-required', 'ancestor', 'hornbook-integrate', 'hb run --cancel', 'scope-change', 'independent']) assert.ok(playbook.includes(text), text);
   for (const text of ['## Grill', '## Review', '## Code recheck', '## Task recheck', '## Verify', '## Adjudication confirmation', '--digest']) assert.ok(examples.includes(text), text);
   for (const file of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/guide.md', 'docs/readme-reference.md']) assert.match(file === 'docs/guide.md' ? guideText() : read(file), /coordinator-playbook\.md/);
 });

@@ -53,7 +53,7 @@ function project(root, stub = { improvement: IMPROVEMENT, lesson: {}, adjudicate
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
   writeJson(path.join(dir, SETTINGS_FILE), { improvement, jev: false });
-  const facts = writeWorkflows(dir, { 'harness-check': ['final-gate'], 'harness-adjudicate': ['provenance', 'final-gate'] });
+  const facts = writeWorkflows(dir, { 'harness-check': ['final-gate'], 'hornbook-adjudicate': ['provenance', 'final-gate'] });
   const tools = { archon: { version: 'test', bin: { [platform]: exe } } };
   const lockFingerprint = writeLock(dir, tools);
   const content = releaseContent(dir);
@@ -135,7 +135,7 @@ function stage({ status = 'completed', workflow = 'harness-check', stub, suggest
   const artifacts = path.join(root, 'artifacts/runs', RUN);
   fs.mkdirSync(artifacts, { recursive: true });
   writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release: 'rel-1', lockFingerprint: JSON.parse(fs.readFileSync(path.join(p, '.harness/active.json'), 'utf8')).lockFingerprint, builder: BUILDER, baseline: baseRepo.commit });
-  const nodes = workflow === 'harness-adjudicate'
+  const nodes = workflow === 'hornbook-adjudicate'
     ? [nodeOf('provenance', 'completed'), nodeOf('propose', 'completed'), nodeOf('final-gate', status === 'completed' ? 'completed' : 'failed')]
     : [nodeOf('implement', 'completed'), nodeOf('final-gate', status === 'completed' ? 'completed' : 'failed')];
   const detail = path.join(root, 'detail.json');
@@ -320,7 +320,7 @@ test('a paused or cancelled run files nothing, and only a completed or failed re
 });
 
 test('an adjudication inspection files nothing, and a confirmed adjudication files its items', () => {
-  const inspected = stage({ workflow: 'harness-adjudicate', suggestions: { propose: [TWO[0]] }, userMessage: 'DH-1 task' });
+  const inspected = stage({ workflow: 'hornbook-adjudicate', suggestions: { propose: [TWO[0]] }, userMessage: 'DH-1 task' });
   const inspection = checkRun(inspected);
   assert.equal(inspection.status, 0, inspection.stderr);
   const inspectedOut = read(inspection);
@@ -329,7 +329,7 @@ test('an adjudication inspection files nothing, and a confirmed adjudication fil
   assert.equal(stateOf(inspected), null);
   assert.deepEqual(filings(inspected.p), []);
 
-  const confirmed = stage({ workflow: 'harness-adjudicate', suggestions: { propose: [TWO[0]] }, userMessage: 'DH-1 task' });
+  const confirmed = stage({ workflow: 'hornbook-adjudicate', suggestions: { propose: [TWO[0]] }, userMessage: 'DH-1 task' });
   const bytes = 'the proposal\n';
   fs.writeFileSync(path.join(confirmed.artifacts, 'proposal.json'), bytes);
   const res = checkRun(confirmed, { args: ['--digest', sha256(bytes)] });
@@ -602,7 +602,7 @@ test('the noted text is one line without a comment opener, and no task, no file,
 });
 
 test('the implement, fix and review prompts and task-fields.md name task-record.md and call its line the builder\'s statement', () => {
-  const yaml = fs.readFileSync(path.join(ROOT, 'components/workflows/harness-task/harness-task.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(ROOT, 'components/workflows/hornbook-task/hornbook-task.yaml'), 'utf8');
   const between = (from, to) => yaml.slice(yaml.indexOf(from), yaml.indexOf(to, yaml.indexOf(from) + from.length)).replace(/\s+/g, ' ');
   const prompts = { implement: between('  - id: implement\n', '  - id: implement-result'), review: between('        - id: review\n', '        - id: save-review'), fix: between('        - id: fix\n', '        - id: fix-check') };
   const fields = fs.readFileSync(path.join(ROOT, 'components/workflows/.shared/task-fields.md'), 'utf8').replace(/\s+/g, ' ');

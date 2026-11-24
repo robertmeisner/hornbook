@@ -10,7 +10,7 @@ import { writeJson } from '../src/util.mjs';
 import { HB, RUN, archon, calls, checkRun, node, stage, useArchon } from './run-retrospective-helpers.mjs';
 
 test('task-less checks and waits record the run without looking up a task', () => {
-  const s = stage({ workflow: 'harness-selftest', improvement: { retrospective: 'off' }, seed: false });
+  const s = stage({ workflow: 'hornbook-selftest', improvement: { retrospective: 'off' }, seed: false });
   const detail = JSON.parse(fs.readFileSync(s.detail));
   detail.user_message = 'selftest';
   fs.writeFileSync(s.detail, JSON.stringify(detail));
@@ -50,10 +50,10 @@ test('task-less non-passing checks and waits retain gates and do not look up a t
 
 test('only named task and groom messages reach task status', () => {
   for (const [workflow, message, named] of [
-    ['harness-groom', 'DH-999 ambiguous text', true],
-    ['harness-groom', 'free text DH-999', false],
-    ['harness-task', 'Backlog task DH-999 version', true],
-    ['harness-task', 'free text DH-999', false],
+    ['hornbook-groom', 'DH-999 ambiguous text', true],
+    ['hornbook-groom', 'free text DH-999', false],
+    ['hornbook-task', 'Backlog task DH-999 version', true],
+    ['hornbook-task', 'free text DH-999', false],
     ['harness-check', 'Backlog task DH-999 version', false],
   ]) {
     const s = stage({ workflow, improvement: { retrospective: 'off' }, stub: { status: 'exit1' }, seed: false });
@@ -67,7 +67,7 @@ test('only named task and groom messages reach task status', () => {
 });
 
 
-// A harness-task run stopped on a coordinator item: implement stopped, the unrolled review-cycle node printed its limit
+// A hornbook-task run stopped on a coordinator item: implement stopped, the unrolled review-cycle node printed its limit
 // message although no round ran, verify was skipped and final-gate failed. The diagnostic is what the implement stop
 // check writes (components/workflows/.shared/gate.mjs implementComplete).
 const COORDINATOR_STOP = 'coordinator-owned work stops retries; coordinator: DH-2 owns the surface map; wait for its release';
@@ -87,7 +87,7 @@ test('a run stopped on a coordinator item reports review not started and keeps i
   const { p, detail } = coordinatorStop();
   const restore = useArchon(detail);
   let record;
-  try { record = verifyRun(p, RUN, 'harness-task'); } finally { restore(); }
+  try { record = verifyRun(p, RUN, 'hornbook-task'); } finally { restore(); }
   assert.deepEqual(record.problems.slice(0, 3), ['gate verify is skipped', 'gate final-gate is failed', `review not started: ${COORDINATOR_STOP}`]);
   assert.match(record.problems[3], /--criterion.*--done.*--resume.*worktree.*fresh one/);
   assert.deepEqual(record.gates, { verify: 'skipped', 'final-gate': 'failed' });
@@ -102,7 +102,7 @@ test('a run whose diagnostic is not a blocked coordinator stop gets no review no
   const { p, detail } = coordinatorStop({ diagnostic: { ok: false, blocked: false, message: 'fix: retry the failed check', count: 1, checks: 'failed' } });
   const restore = useArchon(detail);
   let record;
-  try { record = verifyRun(p, RUN, 'harness-task'); } finally { restore(); }
+  try { record = verifyRun(p, RUN, 'hornbook-task'); } finally { restore(); }
   assert.deepEqual(record.problems, ['gate verify is skipped', 'gate final-gate is failed']);
 });
 
@@ -226,7 +226,7 @@ function exhaustionCase(task) {
     assert.notEqual(res.status, 0, res.stderr);
     assert.equal(summary.verdict, 'blocked');
     assert.deepEqual(summary.gates, { verify: 'skipped', 'final-gate': 'failed' });
-    assert.ok(summary.problems.includes(`implement did not finish in 2 tries; nothing blocks it; continue: hb run harness-task --task ${task} --as claude:tester`), summary.problems.join('; '));
+    assert.ok(summary.problems.includes(`implement did not finish in 2 tries; nothing blocks it; continue: hb run hornbook-task --task ${task} --as claude:tester`), summary.problems.join('; '));
   }
   const negatives = [
     [row(1)], [row(1), row(1)], [row(1), { ...row(2), run: 'old-run' }],
@@ -239,34 +239,34 @@ function exhaustionCase(task) {
   try {
     for (const bad of negatives) {
       write(bad);
-      assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+      assert.ok(!verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
     }
     write(rows);
     // A successful implement node cannot have ended in an unfinished report, so its shape is never unblocked exhaustion.
     const passedImplement = JSON.parse(fs.readFileSync(s.detail));
     passedImplement.nodes.find((n) => n.nodeId === 'implement').state = 'completed';
     fs.writeFileSync(s.detail, JSON.stringify(passedImplement));
-    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    assert.ok(!verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
     passedImplement.nodes.find((n) => n.nodeId === 'implement').state = 'failed';
     fs.writeFileSync(s.detail, JSON.stringify(passedImplement));
     const wrongEvaluation = history.map((e, i) => i === 2 ? { ...e, stderr_tail: 'GATE FAILED: a different evaluation' } : e);
     fs.writeFileSync(transcript, wrongEvaluation.map(JSON.stringify).join('\n') + '\n');
-    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    assert.ok(!verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
     fs.writeFileSync(transcript, history.slice(0, 3).map(JSON.stringify).join('\n') + '\n');
-    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    assert.ok(!verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
     fs.writeFileSync(transcript, history.map(JSON.stringify).join('\n') + '\n');
     fs.appendFileSync(sequence, '{');
-    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    assert.ok(!verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
     write(rows);
     writeJson(path.join(s.artifacts, 'checks.json'), [{ exitCode: 1 }]);
-    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    assert.ok(!verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
     fs.rmSync(path.join(s.artifacts, 'checks.json'));
     writeJson(path.join(s.artifacts, 'implement-diagnostic.json'), { ...result, blocked: true });
-    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    assert.ok(!verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
     writeJson(path.join(s.artifacts, 'implement-diagnostic.json'), result);
     const detail = JSON.parse(fs.readFileSync(s.detail));
     detail.nodes.push(node('other', 'failed', 0, 0));
     fs.writeFileSync(s.detail, JSON.stringify(detail));
-    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    assert.ok(!verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
   } finally { restore(); }
 }

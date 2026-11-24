@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJson } from './util.mjs';
-import { statePath, stateRel } from './names.mjs';
+import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
 export function calculateReport(content, records, { days = '7', end, now = new Date() } = {}) {
   end ??= now.toISOString().slice(0, 10);
@@ -21,13 +21,14 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     if (!record || typeof record !== 'object' || Array.isArray(record)) { notReported++; continue; }
     const day = typeof record.startedAt === 'string' && Number.isFinite(Date.parse(record.startedAt)) ? new Date(record.startedAt).toISOString().slice(0, 10) : null;
     if (!day || day < first || day > end) continue;
-    const workflow = typeof record.workflow === 'string' ? record.workflow : typeof entry.workflow === 'string' ? entry.workflow : '(unknown)'; const key = JSON.stringify([day, workflow]);
+    const workflow = currentWorkflow(typeof record.workflow === 'string' ? record.workflow : typeof entry.workflow === 'string' ? entry.workflow : '(unknown)');
+    const key = JSON.stringify([day, workflow]);
     const rows = groups.get(key) ?? []; rows.push({ record, verdict: entry.verdict }); groups.set(key, rows);
-    if (workflow === 'harness-task' || workflow === 'harness-selftest') {
+    if (workflow === 'hornbook-task' || workflow === 'hornbook-selftest') {
       const release = [entry.release, record.provenance?.release].find((r) => typeof r === 'string' && r) ?? UNRECORDED;
       const row = byRelease.get(release) ?? { release, builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } };
       byRelease.set(release, row);
-      if (workflow === 'harness-selftest') row.selftest[selftestKind(record, entry.verdict)]++;
+      if (workflow === 'hornbook-selftest') row.selftest[selftestKind(record, entry.verdict)]++;
       else {
         row.builds++;
         // A build on a release that declares checks: none is counted apart rather than as a pass: no check ran, so its
@@ -95,14 +96,14 @@ const UNRECORDED = '(unrecorded)';
 
 // The completed review (task) or draft (groom) round a run reached; null for other workflows or when none completed.
 function rounds(workflow, record) {
-  const prefix = workflow === 'harness-task' ? 'review' : workflow === 'harness-groom' ? 'draft' : null;
+  const prefix = workflow === 'hornbook-task' ? 'review' : workflow === 'hornbook-groom' ? 'draft' : null;
   if (!prefix) return null;
   const ns = Object.entries(record.nodes && typeof record.nodes === 'object' ? record.nodes : {}).filter(([n, s]) => s === 'completed' && new RegExp(`^${prefix}-r\\d+$`).test(n)).map(([n]) => Number(n.match(/\d+$/)[0]));
   return ns.length ? Math.max(...ns) : null;
 }
 
 // A passed run; a task or groom run is first time only with one completed round. Shared by the day rows and the release rows.
-const firstTime = (workflow, { record, verdict }) => verdict === 'passed' && (!['harness-task', 'harness-groom'].includes(workflow) || rounds(workflow, record) === 1);
+const firstTime = (workflow, { record, verdict }) => verdict === 'passed' && (!['hornbook-task', 'hornbook-groom'].includes(workflow) || rounds(workflow, record) === 1);
 
 // The problem lines of a record, empty when the record has none.
 const problemsOf = (record) => (Array.isArray(record?.problems) ? record.problems : []).filter((p) => typeof p === 'string');

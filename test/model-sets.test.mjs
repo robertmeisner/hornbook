@@ -28,12 +28,12 @@ const SOL = { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' };
 const sol = (effort) => ({ ...SOL, effort });
 // The mix set resolved against this repository's workflows; test/models.test.mjs checks the same object.
 const MIX = {
-  'harness-adjudicate': { propose: sol('high') },
-  'harness-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...OPUS, effort: 'medium' } },
-  'harness-integrate': {},
-  'harness-recheck': { review: sol('high') },
-  'harness-selftest': {},
-  'harness-task': { implement: repo(OPUS), review: sol('high'), fix: repo(OPUS) },
+  'hornbook-adjudicate': { propose: sol('high') },
+  'hornbook-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...OPUS, effort: 'medium' } },
+  'hornbook-integrate': {},
+  'hornbook-recheck': { review: sol('high') },
+  'hornbook-selftest': {},
+  'hornbook-task': { implement: repo(OPUS), review: sol('high'), fix: repo(OPUS) },
 };
 
 // A copy of the fixture project; modelSet undefined leaves harness.json without the key.
@@ -50,8 +50,8 @@ function project({ modelSet, agents, models } = {}) {
 
 const build = (dir, outDir = 'out') => buildRelease(dir, { outDir: path.join(dir, outDir) });
 const releaseOf = (rel) => readJson(path.join(rel, 'release.json'));
-const identityOf = (rel) => readJson(path.join(rel, 'archon/harness/.shared/identity.json'));
-const flowOf = (rel) => read(path.join(rel, 'archon/harness/fixture-flow/fixture-flow.yaml'));
+const identityOf = (rel) => readJson(path.join(rel, 'archon/hornbook/.shared/identity.json'));
+const flowOf = (rel) => read(path.join(rel, 'archon/hornbook/fixture-flow/fixture-flow.yaml'));
 const FLOW_NODES = ['plan', 'build', 'review', 'review-security'];
 const every = (pick) => ({ 'fixture-flow': Object.fromEntries(FLOW_NODES.map((n) => [n, pick])), 'fixture-bash': {} });
 const lineOf = (name, key) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').findIndex((l) => l.startsWith(`${key}:`)) + 1;
@@ -68,39 +68,39 @@ test('the builder ships nine model sets, each with one comment line', () => {
   assert.equal(read(path.join(SETS_DIR, 'codex-sol.yaml')).split('\n').filter((line) => line.startsWith('#')).length, 1);
   assert.deepEqual(body('codex-sol'), [
     'default: codex/gpt-6.2-sol high',
-    'harness-groom.draft: codex/gpt-6.2-sol max',
-    'harness-groom.grill-structure: codex/gpt-6.2-sol max',
-    'harness-groom.grill-risk: codex/gpt-6.2-sol max',
-    'harness-groom.synthesize: codex/gpt-6.2-sol max',
-    'harness-task.review: codex/gpt-6.2-sol max',
-    'harness-recheck.review: codex/gpt-6.2-sol max',
-    'harness-adjudicate.propose: codex/gpt-6.2-sol max',
+    'hornbook-groom.draft: codex/gpt-6.2-sol max',
+    'hornbook-groom.grill-structure: codex/gpt-6.2-sol max',
+    'hornbook-groom.grill-risk: codex/gpt-6.2-sol max',
+    'hornbook-groom.synthesize: codex/gpt-6.2-sol max',
+    'hornbook-task.review: codex/gpt-6.2-sol max',
+    'hornbook-recheck.review: codex/gpt-6.2-sol max',
+    'hornbook-adjudicate.propose: codex/gpt-6.2-sol max',
   ]);
   assert.deepEqual(body('deepseek-only'), ['default: claude/deepseek-flash']);
   assert.deepEqual(body('work-claude'), [
     'default: claude/claude-sonnet-5-5',
-    'harness-task.review: claude/claude-opus-5-5 high',
-    'harness-recheck.review: claude/claude-opus-5-5 high',
-    'harness-task.fix: claude/claude-haiku-5-5',
-    'harness-groom.synthesize: claude/claude-haiku-5-5',
-    'harness-adjudicate.propose: claude/claude-haiku-5-5',
+    'hornbook-task.review: claude/claude-opus-5-5 high',
+    'hornbook-recheck.review: claude/claude-opus-5-5 high',
+    'hornbook-task.fix: claude/claude-haiku-5-5',
+    'hornbook-groom.synthesize: claude/claude-haiku-5-5',
+    'hornbook-adjudicate.propose: claude/claude-haiku-5-5',
   ]);
-  assert.deepEqual(body('terra-haiku'), ['default: codex/gpt-6.1-terra', 'harness-groom.draft: claude/haiku medium']);
+  assert.deepEqual(body('terra-haiku'), ['default: codex/gpt-6.1-terra', 'hornbook-groom.draft: claude/haiku medium']);
   assert.deepEqual(body('terra-sol-api'), [
     'default: pi/openai/gpt-6.1-terra',
-    'harness-task.review: pi/openai/gpt-6.2-sol xhigh',
-    'harness-groom.grill-risk: pi/openai/gpt-6.2-sol xhigh',
-    'harness-groom.grill-structure: pi/openai/gpt-6.2-sol xhigh',
-    'harness-adjudicate.propose: pi/openai/gpt-6.2-sol xhigh',
-    'harness-recheck.review: pi/openai/gpt-6.2-sol xhigh',
+    'hornbook-task.review: pi/openai/gpt-6.2-sol xhigh',
+    'hornbook-groom.grill-risk: pi/openai/gpt-6.2-sol xhigh',
+    'hornbook-groom.grill-structure: pi/openai/gpt-6.2-sol xhigh',
+    'hornbook-adjudicate.propose: pi/openai/gpt-6.2-sol xhigh',
+    'hornbook-recheck.review: pi/openai/gpt-6.2-sol xhigh',
   ]);
   assert.deepEqual(body('mix'), [
     'default: claude/opus',
-    'harness-task.review: codex/gpt-6.1-sol high',
-    'harness-groom.grill-risk: codex/gpt-6.1-sol high',
-    'harness-groom.grill-structure: codex/gpt-6.1-sol medium',
-    'harness-adjudicate.propose: codex/gpt-6.1-sol high',
-    'harness-recheck.review: codex/gpt-6.1-sol high',
+    'hornbook-task.review: codex/gpt-6.1-sol high',
+    'hornbook-groom.grill-risk: codex/gpt-6.1-sol high',
+    'hornbook-groom.grill-structure: codex/gpt-6.1-sol medium',
+    'hornbook-adjudicate.propose: codex/gpt-6.1-sol high',
+    'hornbook-recheck.review: codex/gpt-6.1-sol high',
   ]);
 });
 
@@ -111,24 +111,24 @@ test("each set resolves against this repository's workflows; mix gives the mix s
   assert.deepEqual(resolve(readModelSet('mix')), MIX);
   const all = (pick, models) => {
     // The groom synthesis hints its own effort (hb_effort: medium), which stands in for the repository's.
-    for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, `${w}.${n}` === 'harness-groom.synthesize' ? { ...pick, effort: 'medium' } : pick, `${w}.${n}`);
+    for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, `${w}.${n}` === 'hornbook-groom.synthesize' ? { ...pick, effort: 'medium' } : pick, `${w}.${n}`);
   };
   const claude = resolve(readModelSet('claude-only'));
   all(repo(OPUS), claude);
-  assert.ok(Object.keys(claude['harness-task']).includes('implement'));
+  assert.ok(Object.keys(claude['hornbook-task']).includes('implement'));
   // Work Claude: Sonnet 5.5 by default, Opus 5.5 high on the two reviews, Haiku 5.5 on the supporting steps.
   const wc = (model, effort) => ({ provider: 'claude', model, effort });
   assert.deepEqual(resolve(readModelSet('work-claude')), {
-    'harness-adjudicate': { propose: wc('claude-haiku-5-5', manifest.archon.effort) },
-    'harness-groom': { draft: wc('claude-sonnet-5-5', manifest.archon.effort), 'grill-structure': wc('claude-sonnet-5-5', manifest.archon.effort), 'grill-risk': wc('claude-sonnet-5-5', manifest.archon.effort), synthesize: wc('claude-haiku-5-5', 'medium') },
-    'harness-integrate': {},
-    'harness-recheck': { review: wc('claude-opus-5-5', 'high') },
-    'harness-selftest': {},
-    'harness-task': { implement: wc('claude-sonnet-5-5', manifest.archon.effort), review: wc('claude-opus-5-5', 'high'), fix: wc('claude-haiku-5-5', manifest.archon.effort) },
+    'hornbook-adjudicate': { propose: wc('claude-haiku-5-5', manifest.archon.effort) },
+    'hornbook-groom': { draft: wc('claude-sonnet-5-5', manifest.archon.effort), 'grill-structure': wc('claude-sonnet-5-5', manifest.archon.effort), 'grill-risk': wc('claude-sonnet-5-5', manifest.archon.effort), synthesize: wc('claude-haiku-5-5', 'medium') },
+    'hornbook-integrate': {},
+    'hornbook-recheck': { review: wc('claude-opus-5-5', 'high') },
+    'hornbook-selftest': {},
+    'hornbook-task': { implement: wc('claude-sonnet-5-5', manifest.archon.effort), review: wc('claude-opus-5-5', 'high'), fix: wc('claude-haiku-5-5', manifest.archon.effort) },
   });
   const openai = resolve(readModelSet('openai-only'));
   all(repo(SOL), openai);
-  for (const w of ['harness-task', 'harness-groom']) {
+  for (const w of ['hornbook-task', 'hornbook-groom']) {
     const text = applyModels(workflows[w], openai[w], manifest.archon.provider);
     assert.doesNotMatch(text, /#hb-claude/, w);
     assert.equal((text.match(/^\s+provider: codex$/gm) ?? []).length, Object.keys(openai[w]).length, w);
@@ -138,11 +138,11 @@ test("each set resolves against this repository's workflows; mix gives the mix s
 
 // Independent file mapping, not read from the set under test.
 const TERRA_SOL = `default: pi/openai/gpt-6.1-terra
-harness-task.review: pi/openai/gpt-6.2-sol xhigh
-harness-groom.grill-risk: pi/openai/gpt-6.2-sol xhigh
-harness-groom.grill-structure: pi/openai/gpt-6.2-sol xhigh
-harness-adjudicate.propose: pi/openai/gpt-6.2-sol xhigh
-harness-recheck.review: pi/openai/gpt-6.2-sol xhigh
+hornbook-task.review: pi/openai/gpt-6.2-sol xhigh
+hornbook-groom.grill-risk: pi/openai/gpt-6.2-sol xhigh
+hornbook-groom.grill-structure: pi/openai/gpt-6.2-sol xhigh
+hornbook-adjudicate.propose: pi/openai/gpt-6.2-sol xhigh
+hornbook-recheck.review: pi/openai/gpt-6.2-sol xhigh
 `;
 
 // Build the real shipped workflows with local components, never network or a real provider.
@@ -184,12 +184,12 @@ test('terra-sol-api builds shipped workflows like an independent file and record
   const terra = (effort = 'high') => pi('6.1-terra', effort);
   const sol = pi('6.2-sol', 'xhigh');
   assert.deepEqual(set.models, {
-    'harness-adjudicate': { propose: sol },
-    'harness-groom': { draft: terra(), 'grill-structure': sol, 'grill-risk': sol, synthesize: terra('medium') },
-    'harness-integrate': {},
-    'harness-recheck': { review: sol },
-    'harness-selftest': {},
-    'harness-task': { implement: terra(), review: sol, fix: terra() },
+    'hornbook-adjudicate': { propose: sol },
+    'hornbook-groom': { draft: terra(), 'grill-structure': sol, 'grill-risk': sol, synthesize: terra('medium') },
+    'hornbook-integrate': {},
+    'hornbook-recheck': { review: sol },
+    'hornbook-selftest': {},
+    'hornbook-task': { implement: terra(), review: sol, fix: terra() },
   });
   await assert.rejects(build(shippedProject(['claude', 'codex'], 'terra-sol-api')), /model set terra-sol-api:2: default: provider pi is not in the manifest's agents/);
 });
@@ -216,10 +216,10 @@ test('the work-claude set builds on the work Claude account and passes its ambie
   assert.equal(rel.archon.modelSource, 'set:work-claude');
   assert.deepEqual(rel.archon.providers, ['claude']);
   const pick = (model, effort = 'high') => ({ provider: 'claude', model, effort });
-  assert.deepEqual(rel.archon.models['harness-task'], { implement: pick('claude-sonnet-5-5'), review: pick('claude-opus-5-5'), fix: pick('claude-haiku-5-5') });
-  assert.deepEqual(rel.archon.models['harness-groom'].synthesize, pick('claude-haiku-5-5', 'medium'));
-  assert.deepEqual(rel.archon.models['harness-recheck'].review, pick('claude-opus-5-5'));
-  assert.deepEqual(rel.archon.models['harness-adjudicate'].propose, pick('claude-haiku-5-5'));
+  assert.deepEqual(rel.archon.models['hornbook-task'], { implement: pick('claude-sonnet-5-5'), review: pick('claude-opus-5-5'), fix: pick('claude-haiku-5-5') });
+  assert.deepEqual(rel.archon.models['hornbook-groom'].synthesize, pick('claude-haiku-5-5', 'medium'));
+  assert.deepEqual(rel.archon.models['hornbook-recheck'].review, pick('claude-opus-5-5'));
+  assert.deepEqual(rel.archon.models['hornbook-adjudicate'].propose, pick('claude-haiku-5-5'));
   for (const nodes of Object.values(rel.archon.models)) for (const p of Object.values(nodes)) assert.equal('key' in p, false, 'the route key stays with the set, not the pick');
 
   const release = { archon: rel.archon };
@@ -325,7 +325,7 @@ test('a set that cannot be applied is refused naming the set and its line', asyn
   const line = lineOf('openai-only', 'default');
   await assert.rejects(build(dir), { message: new RegExp(`node review keeps skills: on line ${at + 1}, which Codex cannot load; model set openai-only:${line}: default maps it to codex`) });
 
-  await assert.rejects(build(project({ modelSet: 'mix' })), { message: new RegExp(`model set mix:${lineOf('mix', 'harness-task.review')}: harness-task\\.review: no workflow harness-task in this release`) });
+  await assert.rejects(build(project({ modelSet: 'mix' })), { message: new RegExp(`model set mix:${lineOf('mix', 'hornbook-task.review')}: hornbook-task\\.review: no workflow hornbook-task in this release`) });
   await assert.rejects(build(project({ modelSet: 'openai-only', agents: ['claude'] })), { message: new RegExp(`model set openai-only:${line}: default: provider codex is not in the manifest's agents`) });
 });
 

@@ -37,7 +37,7 @@ test('the rendered step carries the effort and no hint line, with a mapping and 
   fs.cpSync(FIXTURE, dir, { recursive: true, filter: (src) => path.resolve(src) !== path.join(FIXTURE, 'golden') });
   fs.writeFileSync(path.join(dir, 'workflows/fixture-flow/fixture-flow.yaml'), text);
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  const flow = read(path.join(built.dir, 'archon/harness/fixture-flow/fixture-flow.yaml'));
+  const flow = read(path.join(built.dir, 'archon/hornbook/fixture-flow/fixture-flow.yaml'));
   assert.doesNotMatch(flow, /hb_effort/);
   assert.match(flow, /^  - id: plan\n    effort: low\n    depends_on: \[start\]$/m);
 
@@ -49,7 +49,7 @@ test('the rendered step carries the effort and no hint line, with a mapping and 
 test('the groom synthesis runs at medium under a set that names no effort', () => {
   const dir = path.join(REPO, 'components/workflows');
   const workflows = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
-  const groom = resolveModels(readModelSet('deepseek-only'), workflows, ARCHON, ['claude', 'codex'])['harness-groom'];
+  const groom = resolveModels(readModelSet('deepseek-only'), workflows, ARCHON, ['claude', 'codex'])['hornbook-groom'];
   assert.equal(groom.synthesize.effort, 'medium');
   for (const step of ['draft', 'grill-structure', 'grill-risk']) assert.equal(groom[step].effort, 'max', step);
 });

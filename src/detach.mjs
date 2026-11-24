@@ -157,7 +157,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   }
 }
 
-// Continues an eligible harness-task run: --resume re-executes the same Archon run, --adopt starts a new run from its
+// Continues an eligible hornbook-task run: --resume re-executes the same Archon run, --adopt starts a new run from its
 // ownerless terminal one. Eligibility is read once to refuse fast, then again under the run's record lock, where the
 // attempt is allocated and recorded and the launch is confirmed: a check cannot record the run while it is being
 // continued, and two recoveries of one run cannot both start. The worktree, its uncommitted files and the original
@@ -167,10 +167,11 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
   const timing = { ...TIMING, ...overrides };
   return withRecordLock(project, runId, async () => {
     const prep = prepareRecovery(project, { mode, runId, actor });
+    const workflow = prep.detail.workflow_name;
     if (prep.claudeLine) console.error(prep.claudeLine);
     const attempt = lastAttemptOf(project, runId) + 1;
     const row = {
-      run: runId, workflow: 'harness-task', recovery: mode, attempt, actor, originalActor: prep.originalActor,
+      run: runId, workflow, recovery: mode, attempt, actor, originalActor: prep.originalActor,
       state: 'starting', pid: process.pid, at: new Date().toISOString(),
     };
     appendRunsLine(project, row);
@@ -191,6 +192,7 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
 // --resume, or the adopted run carries this message and worktree for --adopt. An unconfirmed launch is reported with the
 // log and the route that reads the run again; nothing is declared abandoned and no worktree is touched.
 async function launchRecovery(project, prep, { attempt, row, timing }) {
+  const workflow = prep.detail.workflow_name;
   const adopt = prep.mode === 'adopt';
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
   const token = randomBytes(12).toString('hex');
@@ -199,7 +201,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   // A file-route continuation needs its message file while the new Archon process goes: --adopt gets a fresh pointer to
   // the rebuilt full message, --resume reads the pointer the source run recorded. The supervisor removes the folder when
   // Archon exits; a start that never takes ownership leaves the folder to this launcher.
-  const fileRoute = runMessageRoute(project, 'harness-task') === 'file';
+  const fileRoute = runMessageRoute(project, workflow) === 'file';
   let messageFile = null;
   let argvMessage = prep.message;
   try {
@@ -209,10 +211,10 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     }
   } catch (error) { removeMessageFile(messageFile?.dir); throw error; }
   const spec = {
-    launch, token, host: os.hostname(), project, bin: prep.bin, workflow: 'harness-task',
+    launch, token, host: os.hostname(), project, bin: prep.bin, workflow,
     // --resume works the same run id, so the supervisor learns it up front; --adopt names a new run and the supervisor
     // reads its id from Archon's output.
-    argv: adopt ? ['workflow', 'run', 'harness-task', argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
+    argv: adopt ? ['workflow', 'run', workflow, argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
     expectedRun: adopt ? null : prep.runId,
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore,
     deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing,
@@ -262,13 +264,13 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       if (line?.run) {
         const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], remaining(timing.readMs), prep.plain);
         if (detail) {
-          if (detail.workflow_name !== 'harness-task') return fail(`the adopted run named ${detail.workflow_name}, not harness-task`, line.run);
+          if (detail.workflow_name !== workflow) return fail(`the adopted run named ${detail.workflow_name}, not ${workflow}`, line.run);
           if (String(detail.user_message ?? '') !== argvMessage) return fail('the adopted run does not carry the original run message', line.run);
           if (detail.working_path !== prep.workingPath) return fail(`the adopted run works at ${detail.working_path ?? 'no path'}, not the original worktree ${prep.workingPath}`, line.run);
           const at = new Date().toISOString();
           appendRunsLine(project, { ...row, state: 'started', continuedBy: line.run, at });
-          appendRunsLine(project, { run: line.run, workflow: 'harness-task', recovery: 'adopt', attempt, state: 'started', actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
-          return { started: { run: line.run, workflow: 'harness-task', status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: child.pid };
+          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
+          return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: child.pid };
         }
       }
       const ended = gone();
@@ -285,9 +287,9 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       || (detail.started_at ?? null) !== prep.before.startedAt
       || (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(',') !== prep.before.nodes)) {
       // The recovered supervisor replaces the original one as the run's watcher; its line is what --cancel connects to.
-      appendRunsLine(project, { launch, run: prep.runId, workflow: 'harness-task', host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
+      appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
-      return { started: { run: prep.runId, workflow: 'harness-task', status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: child.pid };
+      return { started: { run: prep.runId, workflow, status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: child.pid };
     }
     const ended = gone();
     if (ended) return fail(`the resume of run ${prep.runId} was not accepted: Archon exited (${ended})`);

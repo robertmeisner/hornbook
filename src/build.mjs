@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { checkLimitSeconds, loadManifest, PROTOTYPE_KEYS, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, currentWorkflow, workflowMigration } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
@@ -34,10 +34,10 @@ const CORE_CLOSING = 'The rest of the policy (unsafe commands, workflow routing,
 
 // The node core's own closing line: the session line names the Claude-only hb-core file and lists unsafe commands among the rules it leaves out,
 // while a workflow step runs on either provider and holds that rule. The one policy file every build with workflows writes is the one in the
-// workflow folder (written below as archon/harness/.shared/policy.md); the path is spelled in two parts because criterion 3 of DH-776 keeps the
+// workflow folder (written below as archon/hornbook/.shared/policy.md); the path is spelled in two parts because criterion 3 of DH-776 keeps the
 // whole path out of the implement and fix prompts, which no longer send the agent there to receive the rules.
 // NODE_CORE_MARK is the part of it that a rendered prompt always holds when it carries the node core; hb doctor reads it (src/rule-contexts.mjs).
-export const NODE_CORE_MARK = 'the file `policy.md` in the `.shared` folder of `.archon/workflows/harness`';
+export const NODE_CORE_MARK = 'the file `policy.md` in the `.shared` folder of `.archon/workflows/hornbook`';
 const NODE_CLOSING = `The rest of the policy (workflow routing, friction, documentation and other rules) is the section "Further rules" of ${NODE_CORE_MARK}: read it once, on your first try, before you change files, Git state or the backlog.`;
 
 // The text the Claude session hook delivers: the policy above the `## Further rules` line (all of it when there is none),
@@ -144,7 +144,7 @@ export function estimateFromCosts(text) {
     if (row.Status !== 'completed' || !row.Workflow) continue;
     const seconds = secondsText(row.Time);
     if (seconds === null) continue;
-    const sample = (workflows[row.Workflow] ??= { runs: 0, seconds: 0, usd: 0, priced: true });
+    const sample = (workflows[currentWorkflow(row.Workflow)] ??= { runs: 0, seconds: 0, usd: 0, priced: true });
     sample.runs += 1;
     sample.seconds += seconds;
     const usd = usdText(row.USD);
@@ -231,10 +231,11 @@ function coreDigest(releaseDir) {
   const entries = [];
   for (const f of walk(path.join(releaseDir, 'claude'))) entries.push([`.claude/skills/${f}`, path.join(releaseDir, 'claude', f)]);
   for (const root of ['bin', 'rules']) for (const f of walk(path.join(releaseDir, root))) entries.push([`${DIGEST_STATE}/${root}/${f}`, path.join(releaseDir, root, f)]);
-  const shared = path.join(releaseDir, 'archon/harness/.shared');
+  const layout = workflowLayout(releaseDir);
+  const shared = path.join(releaseDir, layout.release, '.shared');
   // jev.json only marks the setting for hb task jev-check; leaving it out keeps groom and task identical
   // between a release with Jev on and one with it off, and it grants nothing a run can use.
-  for (const f of walk(shared)) if (f !== 'jev.json') entries.push([`.archon/workflows/harness/.shared/${f}`, path.join(shared, f)]);
+  for (const f of walk(shared)) if (f !== 'jev.json') entries.push([`${layout.installed}/.shared/${f}`, path.join(shared, f)]);
   entries.sort((a, b) => (a[0] < b[0] ? -1 : 1));
   return sha256(entries.map(([p, f]) => `${p}\0${hashFile(f)}\n`).join(''));
 }
@@ -589,7 +590,7 @@ function measuredSamples(runs, workflow) {
   const samples = {};
   let readable = 0;
   for (const row of [...runs].reverse()) {
-    if (row.workflow !== workflow || typeof row.artifacts !== 'string') continue;
+    if (currentWorkflow(row.workflow) !== workflow || typeof row.artifacts !== 'string') continue;
     const stoppedNode = capStoppedNode(row.stopped);
     if (!stoppedNode && (row.verdict !== 'passed' || readable >= STEP_CAP_RUNS)) continue;
     let record;
@@ -681,7 +682,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
   const sessionFallbacks = {};
   const descriptions = {};
   const steps = {};
-  const dir = path.join(releaseDir, 'archon/harness');
+  const dir = path.join(releaseDir, WORKFLOW_LAYOUT.release);
   const files = walk(dir).filter((x) => x.endsWith('.yaml'));
   const name = (f) => path.basename(f, '.yaml');
   const sources = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n')]));
@@ -812,11 +813,18 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
         skills[s] = { surfaces: agents, component: cid, reuse: c.reuse === 'user-if-identical' };
       }
     } else if (c.kind === 'workflows') {
+      const oldWorkflow = content.files.find((f) => f.endsWith('.yaml') && currentWorkflow(path.basename(f, '.yaml')) !== path.basename(f, '.yaml'));
+      const oldGate = content.files.includes('.shared/gate.mjs') &&
+        fs.readFileSync(path.join(content.root, '.shared/gate.mjs'), 'utf8').includes(`const SHARED = '${OLD_WORKFLOW_LAYOUT.installed}/.shared'`);
+      if (oldWorkflow || oldGate) throw new Error([
+        `components.${cid}: ${oldWorkflow ?? '.shared/gate.mjs'} uses the old workflow layout. Select a workflow component source or base revision that ships the renamed workflows and shared gates.`,
+        ...workflowMigration(manifestName(dir)),
+      ].join('\n'));
       // A second workflows component may add workflows but not silently replace one.
       for (const f of content.files) {
-        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);
+        if (exists(path.join(tmp, 'archon/hornbook', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);
       }
-      copyComponent(content, path.join(tmp, 'archon/harness'));
+      copyComponent(content, path.join(tmp, 'archon/hornbook'));
       workflows = { ...c, shared: { ...workflows?.shared, ...c.shared } };
     } else if (c.kind === 'backlog') {
       if (exists(path.join(tmp, 'bin'))) throw new Error(`${cid}: only one backlog component is allowed`);
@@ -873,8 +881,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   // limits file: every refusal and hb doctor read the declaration from the active release, and a declared project may
   // carry only a policy and a backlog.
   if (checksNone) {
-    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), checksMap);
-    writeJson(path.join(tmp, 'archon/harness/.shared/checks-declaration.json'), { checks: 'none', ...checksNone });
+    writeJson(path.join(tmp, 'archon/hornbook/.shared/checks.json'), checksMap);
+    writeJson(path.join(tmp, 'archon/hornbook/.shared/checks-declaration.json'), { checks: 'none', ...checksNone });
   }
   // The settings file hashes the retrospective setting and the Jev switch, Jev off included, so release.json cannot change either
   // unseen. The legacy layout (recoverRelease's third try) writes it only when the manifest sets an improvement, as before.
@@ -901,23 +909,23 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       const [cid, rel] = from.split(':');
       const src = componentContent(cid, manifest.components[cid], lock.components[cid]);
       for (const f of src.files.filter((x) => x.startsWith(`${rel}/`))) {
-        copyFile(path.join(src.root, f), path.join(tmp, 'archon/harness/.shared', sub, f.slice(rel.length + 1)));
+        copyFile(path.join(src.root, f), path.join(tmp, 'archon/hornbook/.shared', sub, f.slice(rel.length + 1)));
       }
     }
     // The whole built policy stays in the workflow folder, where the rules below the core are one file away. No prompt names it: the
     // implement and fix steps get the node core as text ({{policy-core}}) and every other AI step gets the whole policy as systemPrompt.
-    writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
+    writeFile(path.join(tmp, 'archon/hornbook/.shared/policy.md'), policy);
     // shortcut: warns whenever workflows are built, even when none holds the marker; narrow it if a project ships its own workflows without one.
     if (node.missing.length && !recovery) {
       const names = node.missing.map((n) => `"${n}"`).join(' and ');
-      console.error(`hb: the policy has no ${names} rule below its "${FURTHER_RULES_HEADING}" line, so the implement and fix prompts of harness-task carry the session core alone and not ${node.missing.length > 1 ? 'those rules' : 'that rule'}. Update the base pin to a release whose policy has ${node.missing.length > 1 ? 'them' : 'it'}.`);
+      console.error(`hb: the policy has no ${names} rule below its "${FURTHER_RULES_HEADING}" line, so the implement and fix prompts of hornbook-task carry the session core alone and not ${node.missing.length > 1 ? 'those rules' : 'that rule'}. Update the base pin to a release whose policy has ${node.missing.length > 1 ? 'them' : 'it'}.`);
     }
-    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), checksMap);
-    if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/harness/.shared/check-setup.json'), manifest.checkSetup);
-    if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/harness/.shared/check-tiers.json'), manifest.checkTiers);
-    writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
-    writeJson(path.join(tmp, 'archon/harness/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });
-    writeJson(path.join(tmp, 'archon/harness/.shared/identity.json'), {
+    writeJson(path.join(tmp, 'archon/hornbook/.shared/checks.json'), checksMap);
+    if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/check-setup.json'), manifest.checkSetup);
+    if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/hornbook/.shared/check-tiers.json'), manifest.checkTiers);
+    writeJson(path.join(tmp, 'archon/hornbook/.shared/test-budget.json'), manifest.testBudget ?? {});
+    writeJson(path.join(tmp, 'archon/hornbook/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });
+    writeJson(path.join(tmp, 'archon/hornbook/.shared/identity.json'), {
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),
     });

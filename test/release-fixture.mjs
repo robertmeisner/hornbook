@@ -1,3 +1,4 @@
+import { workflowLayout } from '../src/names.mjs';
 // Disposable release fixtures whose release.json facts are derived from the files the release records, as buildRelease
 // writes them: rendered workflows (inside the content hash) and a pinned harness.lock.json (named by its fingerprint).
 // Tests that go through the host entry point use these, so the release facts can be proven before they are used.
@@ -16,26 +17,26 @@ export function gateWorkflow(gates, { name = 'workflow', body = '' } = {}) {
   return `name: ${name}\nprovider: claude\nmodel: test\neffort: high\nnodes:\n${gates.map((id) => `  - id: ${id} # hb:gate\n    bash: "true"\n`).join('')}${body}`;
 }
 
-// The legacy review schema with the gates a harness-task release declares and the session every prompt node records now.
+// The legacy review schema with the gates a hornbook-task release declares and the session every prompt node records now.
 // reviewContract still reads the legacy schema from it.
-export function legacyWorkflow(gates, name = 'harness-task') {
+export function legacyWorkflow(gates, name = 'hornbook-task') {
   const body = fs.readFileSync(LEGACY_WORKFLOW, 'utf8').replace(/^nodes:\n/, '').replace(/^(  - id: review-r1\n)/m, '$1    context: fresh\n');
   return gateWorkflow(gates, { name, body });
 }
 
-export function writeWorkflow(dir, name, text) {
-  const file = path.join(dir, 'archon/harness', name, `${name}.yaml`);
+export function writeWorkflow(dir, name, text, layout = workflowLayout(dir)) {
+  const file = path.join(dir, layout.release, name, `${name}.yaml`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 }
 
 // Every workflow release.json names is a rendered workflow with exactly those gates. Returns the gate and session
 // facts the builder would record for the written files, so release.json carries what its own content proves.
-export function writeWorkflows(dir, gates, texts = {}) {
+export function writeWorkflows(dir, gates, texts = {}, layout = workflowLayout(dir)) {
   const facts = { gates: {}, sessions: {} };
   for (const [name, ids] of Object.entries(gates)) {
     const text = texts[name] ?? gateWorkflow(ids, { name });
-    writeWorkflow(dir, name, text);
+    writeWorkflow(dir, name, text, layout);
     facts.gates[name] = checkGateRules(name, text);
     facts.sessions[name] = checkSessionRules(name, text);
   }
@@ -56,14 +57,16 @@ export const releaseContent = (dir) => treeHash(dir, walk(dir).filter((f) => f !
 // The ledger a project activation would record for this release: the installed copies of its rendered workflows, so a
 // baseline ledger and the release agree before a run starts.
 export function ledgerFiles(dir) {
-  return Object.fromEntries(walk(path.join(dir, 'archon/harness')).map((f) => [`.archon/workflows/harness/${f}`, hashFile(path.join(dir, 'archon/harness', f))]));
+  const layout = workflowLayout(dir);
+  return Object.fromEntries(walk(path.join(dir, layout.release)).map((f) => [`${layout.installed}/${f}`, hashFile(path.join(dir, layout.release, f))]));
 }
 
 // The installed surface those ledger entries name, as activate() installs it.
 export function installWorkflows(project, dir) {
-  const source = path.join(dir, 'archon/harness');
+  const layout = workflowLayout(dir);
+  const source = path.join(dir, layout.release);
   for (const f of walk(source)) {
-    const target = path.join(project, '.archon/workflows/harness', f);
+    const target = path.join(project, layout.installed, f);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(path.join(source, f), target);
   }

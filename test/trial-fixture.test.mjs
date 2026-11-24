@@ -98,7 +98,7 @@ const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
 if (args.length !== 5 || args[0] !== 'validate' || args[1] !== 'workflows' || !['echo', 'planted-gate'].includes(args[2]) || args[3] !== '--cwd') process.exit(1);
-const source = fs.readFileSync(args[4] + '/.archon/workflows/harness/' + args[2] + '/' + args[2] + '.yaml', 'utf8');
+const source = fs.readFileSync(args[4] + '/.archon/workflows/hornbook/' + args[2] + '/' + args[2] + '.yaml', 'utf8');
 // shortcut: parse only this fixture's YAML grammar; use a full YAML parser for broader workflow forms.
 function parse(source) {
   const lines = source.split('\\n');
@@ -146,7 +146,7 @@ process.exit(check.status === 0 ? 0 : 1);
     const plantedValidation = validateRelease(plantedBuild.dir);
     assert.equal(plantedValidation.ok, true, JSON.stringify(plantedValidation.results));
     assert.ok(plantedValidation.results.some(r => r.name === 'archon validate planted-gate' && r.ok), JSON.stringify(plantedValidation.results));
-    const renderedGate = fs.readFileSync(path.join(plantedBuild.dir, 'archon/harness/planted-gate/planted-gate.yaml'), 'utf8');
+    const renderedGate = fs.readFileSync(path.join(plantedBuild.dir, 'archon/hornbook/planted-gate/planted-gate.yaml'), 'utf8');
     const gateCommand = renderedGate.match(/      (test .*)/)[1];
     assert.equal(spawnSync('bash', ['-c', gateCommand], { env: { ...process.env, ARGUMENTS: 'valid' }, windowsHide: true }).status, 1);
     fs.rmSync(planted);
@@ -179,9 +179,9 @@ process.exit(check.status === 0 ? 0 : 1);
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   }
-  const probe = path.join(dir, 'malformed-description/.archon/workflows/harness/echo');
+  const probe = path.join(dir, 'malformed-description/.archon/workflows/hornbook/echo');
   fs.mkdirSync(probe, { recursive: true });
-  const renderedSource = fs.readFileSync(path.join(built.dir, 'archon/harness/echo/echo.yaml'), 'utf8');
+  const renderedSource = fs.readFileSync(path.join(built.dir, 'archon/hornbook/echo/echo.yaml'), 'utf8');
   fs.writeFileSync(path.join(probe, 'echo.yaml'), renderedSource.replace('description: Echo a message.', 'description: ['));
   assert.equal(spawnSync(stub, ['validate', 'workflows', 'echo', '--cwd', path.join(dir, 'malformed-description')], { windowsHide: true }).status, 1);
   assert.equal(validation.ok, true, JSON.stringify(validation.results));
@@ -195,7 +195,7 @@ process.exit(check.status === 0 ? 0 : 1);
     const project = path.join(dir, 'project'); fs.mkdirSync(project);
     const init = spawnSync('git', ['init', '-q', project], { windowsHide: true });
     assert.equal(init.status, 0);
-    fs.cpSync(path.join(built.dir, 'archon/harness'), path.join(project, '.archon/workflows/harness'), { recursive: true });
+    fs.cpSync(path.join(built.dir, 'archon/hornbook'), path.join(project, '.archon/workflows/hornbook'), { recursive: true });
     const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
     fs.mkdirSync(path.dirname(receipt), { recursive: true });
     const provider = JSON.parse(fs.readFileSync('test/fixtures/archon/provider-claude/receipt.json', 'utf8'));
@@ -205,7 +205,7 @@ process.exit(check.status === 0 ? 0 : 1);
     assert.equal(validation.status, 0, validation.stdout + validation.stderr);
     assert.doesNotMatch(validation.stdout + validation.stderr, /\bWARN(ING)?\b/);
   } else t.diagnostic('Pinned Archon unavailable; harness build validation ran, Archon validation unavailable');
-  const rendered = fs.readFileSync(path.join(built.dir, 'archon/harness/echo/echo.yaml'), 'utf8');
+  const rendered = fs.readFileSync(path.join(built.dir, 'archon/hornbook/echo/echo.yaml'), 'utf8');
   const command = rendered.match(/    bash: \|\n((?:      .*\n)+)/)[1].replace(/^      /gm, '');
   const message = 'shop: $quoted & distinct';
   const result = spawnSync('bash', ['-c', command], { env: { ...process.env, ARGUMENTS: message }, encoding: 'utf8', windowsHide: true });

@@ -25,7 +25,7 @@ test('tier contract rejects partial, empty and ambiguous settings', () => {
 test('tiers isolate and cache baseline and classify full failures without changing the gate', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-tiers-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
-  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args, cwd = repo) => spawnSync(cmd, args, { cwd, encoding: 'utf8', windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
@@ -49,10 +49,10 @@ test('tiers isolate and cache baseline and classify full failures without changi
   git('add', 'state'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'implementation');
   fs.mkdirSync(path.join(repo, '.harness'), { recursive: true });
   write(path.join(repo, '.harness/active.json'), JSON.stringify({ release: 'r1' }));
-  fs.mkdirSync(path.join(repo, '.archon/workflows/harness/harness-task'), { recursive: true });
-  write(path.join(repo, '.archon/workflows/harness/harness-task/harness-task.yaml'), 'workflow');
+  fs.mkdirSync(path.join(repo, '.archon/workflows/hornbook/hornbook-task'), { recursive: true });
+  write(path.join(repo, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'workflow');
   const task = `Backlog task DH-1 (version abcdef012345): test\n\nAcceptance criteria:\n1. Works\n\nDefinition of done:\n1. Done\n\nClaim baseline: ${claim}`;
-  const provenance = run(process.execPath, [gateFile, 'provenance', out, 'run', 'harness-task', task]);
+  const provenance = run(process.execPath, [gateFile, 'provenance', out, 'run', 'hornbook-task', task]);
   assert.equal(provenance.status, 0, provenance.stderr);
   assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'provenance.json'))).baseline, git('rev-parse', 'HEAD'));
   assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'provenance.json'))).claimBaseline, claim);
@@ -119,7 +119,7 @@ test('tiers isolate and cache baseline and classify full failures without changi
 test('failure classifications use valid same-check baseline evidence and cap isolated reruns', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-classify-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
-  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
@@ -152,7 +152,7 @@ test('failure classifications use valid same-check baseline evidence and cap iso
 test('a failed full check runs only its failing tests at the baseline, once per run, and names none for no test', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-single-baseline-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
-  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args, env = process.env) => spawnSync(cmd, args, { cwd: repo, env, encoding: 'utf8', windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
@@ -193,7 +193,7 @@ test('a failed full check runs only its failing tests at the baseline, once per 
 test('a path identity outside the checkout is unknown and never run at the baseline, while plain identities are', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-outside-baseline-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
-  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args, env = process.env) => spawnSync(cmd, args, { cwd: repo, env, encoding: 'utf8', windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
@@ -240,10 +240,10 @@ test('release ships the tier contract and full checks for host integration', asy
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const component = (name, kind) => ({ kind, source: { type: 'local', path: path.join(root, 'components', name) } });
   const tiers = { quick: { q: 'node -e 0' }, full: { f: 'node -e 0' }, singleTest: ['node', '{test}'] };
-  const workflows = { ...component('workflows', 'workflows'), include: ['.shared', 'harness-selftest'] };
+  const workflows = { ...component('workflows', 'workflows'), include: ['.shared', 'hornbook-selftest'] };
   fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ name: 'fixture', version: '1.0.0', agents: ['codex'], archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] }, components: { core: component('core', 'plugin'), policy: component('policy', 'policy'), workflows }, checks: { legacy: 'bad' }, checkTiers: tiers }));
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  const shared = path.join(built.dir, 'archon/harness/.shared');
+  const shared = path.join(built.dir, 'archon/hornbook/.shared');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(shared, 'check-tiers.json'))), tiers);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'))), tiers.full);
 });
@@ -251,7 +251,7 @@ test('release ships the tier contract and full checks for host integration', asy
 test('quick passes never satisfy a full gate even when commands are identical', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-tier-reuse-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
-  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
@@ -285,8 +285,8 @@ test('quick passes never satisfy a full gate even when commands are identical', 
 });
 
 test('workflow prompts direct retries to evidence and groom changed expectations', () => {
-  const task = fs.readFileSync(path.join(root, 'components/workflows/harness-task/harness-task.yaml'), 'utf8');
-  const groom = fs.readFileSync(path.join(root, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  const task = fs.readFileSync(path.join(root, 'components/workflows/hornbook-task/hornbook-task.yaml'), 'utf8');
+  const groom = fs.readFileSync(path.join(root, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   for (const word of ['baseline', 'suite-only', 'regression', 'unknown', 'classification/results.json', 'baseline/results.json']) assert.ok(task.includes(word), word);
   assert.match(groom, /Name existing tests whose expectations must change/);
 });

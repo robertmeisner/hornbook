@@ -1,4 +1,4 @@
-// Test hook for harness-integrate: moves DH-1's reviewed head on the project given as argv[2], by a code recheck of a
+// Test hook for hornbook-integrate: moves DH-1's reviewed head on the project given as argv[2], by a code recheck of a
 // new commit on its task branch. The hook runs at one exact step of a finish, so the change is deterministic.
 import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from '../../backlog-helpers.mjs';
 

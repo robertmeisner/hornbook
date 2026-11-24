@@ -55,7 +55,7 @@ function repo(manifest, folder) {
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: path.join(root, 'components/backlog') } },
-      workflows: { kind: 'workflows', source: { type: 'local', path: path.join(root, 'components/workflows') }, include: ['.shared', 'harness-selftest'] },
+      workflows: { kind: 'workflows', source: { type: 'local', path: path.join(root, 'components/workflows') }, include: ['.shared', 'hornbook-selftest'] },
     },
   });
   if (folder) fs.mkdirSync(path.join(dir, folder));
@@ -114,10 +114,10 @@ test('AC2: in that new project the installed task script names the active releas
   const start = node(dir, '.hornbook/bin/task.mjs', 'start', '--as', 'claude:test', '--no-fetch', '--json');
   assert.equal(start.status, 0, start.stderr);
   assert.equal(JSON.parse(start.stdout).project.release, release);
-  const yaml = fs.readFileSync(path.join(dir, '.archon/workflows/harness/harness-selftest/harness-selftest.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(dir, '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml'), 'utf8');
   const call = yaml.match(/gate\.mjs verify (\S+) ([0-9a-f]{64})/);
   assert.equal(call[1], release);
-  const gate = node(dir, '.archon/workflows/harness/.shared/gate.mjs', 'verify', call[1], call[2]);
+  const gate = node(dir, '.archon/workflows/hornbook/.shared/gate.mjs', 'verify', call[1], call[2]);
   assert.equal(gate.status, 0, gate.stdout + gate.stderr);
   assert.match(gate.stdout, new RegExp(`harness ${release} verified`));
 });
@@ -133,7 +133,7 @@ test('AC3: a project with only .harness works as before, every file lands under 
     assert.ok(res.status === 0 || args[0] === 'doctor', `${args.join(' ')}: ${res.stderr}`);
   }
   // hb run reads the active release from .harness (the release pins no Archon here, so it stops at that, writing nothing).
-  const run = hb(dir, 'run', 'harness-selftest');
+  const run = hb(dir, 'run', 'hornbook-selftest');
   assert.equal(run.status, 1);
   assert.match(run.stderr, /Archon is not installed: the active release pins no Archon tool/);
   assert.equal(fs.existsSync(path.join(dir, '.hornbook')), false);
@@ -154,14 +154,14 @@ for (const occupant of ['directory', 'dangling link', 'regular file']) test(`AC4
   }
   const link = occupant === 'dangling link' && fs.readlinkSync(path.join(dir, '.hornbook'));
   const before = everything(dir);
-  const call = fs.readFileSync(path.join(dir, '.archon/workflows/harness/harness-selftest/harness-selftest.yaml'), 'utf8').match(/gate\.mjs verify (\S+) ([0-9a-f]{64})/);
+  const call = fs.readFileSync(path.join(dir, '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml'), 'utf8').match(/gate\.mjs verify (\S+) ([0-9a-f]{64})/);
   for (const [what, res] of [
     ['hb version', hb(dir, 'version')],
     ['hb doctor', hb(dir, 'doctor')],
     ['hb task', hb(dir, 'task', 'list')],
-    ['hb run', hb(dir, 'run', 'harness-selftest')],
+    ['hb run', hb(dir, 'run', 'hornbook-selftest')],
     ['task script', node(dir, `${live}/bin/task.mjs`, 'list')],
-    ['gate script', node(dir, '.archon/workflows/harness/.shared/gate.mjs', 'verify', call[1], call[2])],
+    ['gate script', node(dir, '.archon/workflows/hornbook/.shared/gate.mjs', 'verify', call[1], call[2])],
   ]) {
     assert.notEqual(res.status, 0, what);
     assert.ok((res.stdout + res.stderr).includes(BOTH), `${what}: ${res.stdout}${res.stderr}`);

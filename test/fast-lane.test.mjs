@@ -186,7 +186,7 @@ test('a small change moves through delivery to explicit owner acceptance', () =>
   assert.ok(archon.checksRun() >= 1);
   assert.equal(final.integration.verdict, 'passed');
   assert.ok(final.packet.verify.checks.some((check) => check.name === 'test' && check.exitCode === 0));
-  assert.deepEqual(archon.argv().filter((args) => args[0] === 'run').map((args) => args[1]), ['harness-task', 'harness-integrate']);
+  assert.deepEqual(archon.argv().filter((args) => args[0] === 'run').map((args) => args[1]), ['hornbook-task', 'hornbook-integrate']);
   assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
   assert.equal(git(p.remote, 'show', 'main:docs/change.md'), 'small change');
   task(p.project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });

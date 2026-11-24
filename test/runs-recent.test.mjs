@@ -14,12 +14,12 @@ test('a long build that just ended comes first, and each ended run says what the
   const { project } = setup(3);
   makeReady(project, 'DH-2');
   const runs = [
-    row('build-2', 'harness-task', 'Backlog task DH-2 Task 2', 'completed', 0, 130),
-    row('groom-1', 'harness-groom', 'DH-1', 'completed', 60, 70),
-    row('adjudicate-1', 'harness-adjudicate', 'DH-1 task', 'completed', 72, 75),
-    row('groom-3', 'harness-groom', 'DH-3', 'failed', 80, 90),
-    row('adjudicate-3', 'harness-adjudicate', 'DH-3 task', 'cancelled', 95, 100),
-    row('groom-2', 'harness-groom', 'DH-2', 'running', 120),
+    row('build-2', 'hornbook-task', 'Backlog task DH-2 Task 2', 'completed', 0, 130),
+    row('groom-1', 'hornbook-groom', 'DH-1', 'completed', 60, 70),
+    row('adjudicate-1', 'hornbook-adjudicate', 'DH-1 task', 'completed', 72, 75),
+    row('groom-3', 'hornbook-groom', 'DH-3', 'failed', 80, 90),
+    row('adjudicate-3', 'hornbook-adjudicate', 'DH-3 task', 'cancelled', 95, 100),
+    row('groom-2', 'hornbook-groom', 'DH-2', 'running', 120),
   ];
   const verdict = (run, v) => JSON.stringify({ run, verdict: v, at: at(0) });
   fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), [verdict('build-2', 'passed'), verdict('groom-1', 'passed'), verdict('adjudicate-1', 'passed'), ''].join('\n'));
@@ -40,22 +40,22 @@ test('a long build that just ended comes first, and each ended run says what the
 
   // Without the running groom, the passed build carries DH-2's next step from the ledger; a passed groom of a task in
   // refining with no adjudication after it owes one.
-  const ended = { runs: () => ({ runs: [runs[0], row('groom-9', 'harness-groom', 'DH-3', 'completed', 140, 150)] }), get: () => ({}) };
+  const ended = { runs: () => ({ runs: [runs[0], row('groom-9', 'hornbook-groom', 'DH-3', 'completed', 140, 150)] }), get: () => ({}) };
   fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${verdict('groom-9', 'passed')}\n`);
   const next = task(project, ['brief', '--json']).next.find((n) => n.id === 'DH-2').action;
   const two = recentRuns(project, { archon: ended, limit: 5 }).rows;
-  assert.deepEqual(two.map((r) => [r.run, r.next]), [['groom-9', 'adjudicate: hb run harness-adjudicate --task DH-3 --subject task --as <coordinator>'], ['build-2', next]]);
+  assert.deepEqual(two.map((r) => [r.run, r.next]), [['groom-9', 'adjudicate: hb run hornbook-adjudicate --task DH-3 --subject task --as <coordinator>'], ['build-2', next]]);
   assert.equal(recentRuns(project, { archon: ended, limit: 1 }).rows.length, 1);
 
   const text = recentText({ rows: two });
-  assert.match(text, /^Ended \(UTC\) \| Task \| Title \| Workflow \| Verdict \| Duration \| Next\n2026-11-11 12:30 \| DH-3 \| Task 3 \| harness-groom \| passed \| 10m \| adjudicate: /);
+  assert.match(text, /^Ended \(UTC\) \| Task \| Title \| Workflow \| Verdict \| Duration \| Next\n2026-11-11 12:30 \| DH-3 \| Task 3 \| hornbook-groom \| passed \| 10m \| adjudicate: /);
   assert.equal(recentText({ rows: [] }).split('\n').pop(), 'no ended runs');
 });
 
 test('a retired run shows its reason and actor, and owes no check', () => {
   const { project } = setup(2);
-  const runs = [row('retired-1', 'harness-task', 'Backlog task DH-1', 'completed', 0, 10)];
-  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: 'retired-1', workflow: 'harness-task', retired: true, reason: 'its run folder was deleted', by: 'claude:coordinator', retiredAt: at(5) })}\n`);
+  const runs = [row('retired-1', 'hornbook-task', 'Backlog task DH-1', 'completed', 0, 10)];
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: 'retired-1', workflow: 'hornbook-task', retired: true, reason: 'its run folder was deleted', by: 'claude:coordinator', retiredAt: at(5) })}\n`);
   const { rows } = recentRuns(project, { archon: { runs: () => ({ runs }), get: () => ({}) } });
   assert.deepEqual(rows.map((r) => [r.run, r.verdict, r.next, r.reason, r.by]), [
     ['retired-1', 'retired', null, 'its run folder was deleted', 'claude:coordinator'],

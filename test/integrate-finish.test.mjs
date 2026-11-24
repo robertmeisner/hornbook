@@ -1,4 +1,4 @@
-// harness-integrate end to end against a stand-in Archon, a real backlog and a local bare origin (fixture evidence only).
+// hornbook-integrate end to end against a stand-in Archon, a real backlog and a local bare origin (fixture evidence only).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -152,7 +152,7 @@ test('a configured merge suffix reaches the pushed merge subject, with one verif
 test('a malformed merge suffix refuses the launch before Archon starts, with no journal and no base branch', () => {
   const p = fixture({ suffix: { marker: true } });
   const st = useArchon(p);
-  const r = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', COORD]);
+  const r = hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /integrate refused \[bad-merge-suffix\]: .*not a string/);
   assert.deepEqual(journalFiles(p), []);
@@ -186,7 +186,7 @@ test('checks changed in the release after launch refuse the update for good', as
   assert.equal(await refusal(integrate(p)), 'check-failed');
   const [name] = journalFiles(p);
   const run = name.replace('.json', '');
-  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/harness/.shared/checks.json'), JSON.stringify({ test: 'node -e ""' }));
+  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/checks.json'), JSON.stringify({ test: 'node -e ""' }));
   assert.equal(await refusal(check(p, run)), 'checks-altered');
   assert.equal(journal(p, run).refusal.kind, 'final');
   assert.equal(await refusal(check(p, run)), 'checks-altered');
@@ -206,7 +206,7 @@ test('empty and whitespace-only host checks refuse before updating', async () =>
     const j = journal(p, run);
     j.checks = { test: command };
     fs.writeFileSync(file, JSON.stringify(j));
-    fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/harness/.shared/checks.json'), JSON.stringify(j.checks));
+    fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/checks.json'), JSON.stringify(j.checks));
     assert.equal(await refusal(check(p, run)), 'no-checks');
     assert.equal(journal(p, run).refusal.code, 'no-checks');
     assert.equal(originMain(p), before);
@@ -277,7 +277,7 @@ test('an attested small documentation change integrates and waits for owner acce
 test('host runs pinned setup before checks and refuses a changed setup', async () => {
   const setup = ['node', '-e', "require('fs').writeFileSync('setup-marker','ok')"];
   const p = fixture({ checkSetup: setup, hostCheck: 'node -e "if(!require(\'fs\').existsSync(\'setup-marker\'))process.exit(9)"' }); useArchon(p);
-  const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+  const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
   const r = await integrate(p);
   const j = journal(p, r.run);
   assert.deepEqual(j.hostSetup.command, setup); assert.equal(j.hostSetup.exitCode, 0); assert.match(j.hostSetup.outputSha256, /^[a-f0-9]{64}$/);
@@ -288,7 +288,7 @@ test('host runs pinned setup before checks and refuses a changed setup', async (
 test('malformed and failing host setup refuse safely', async () => {
   {
     const p = fixture({ checkSetup: {} }); const st = useArchon(p);
-    const r = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', COORD]);
+    const r = hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD]);
     assert.match(r.stderr, /integrate refused \[no-checks\]/); assert.equal(st.argv().some((x) => x[0] === 'run'), false);
   }
   {

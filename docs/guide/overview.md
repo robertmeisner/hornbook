@@ -50,12 +50,12 @@ flowchart TD
     delivery["delivery<br/>skills"]
     authoring["authoring<br/>optional skills"]
     subgraph wf ["workflows"]
-      groom["harness-groom"]
-      adjudicate["harness-adjudicate"]
-      recheck["harness-recheck"]
-      task["harness-task"]
-      integrate["harness-integrate"]
-      selftest["harness-selftest"]
+      groom["hornbook-groom"]
+      adjudicate["hornbook-adjudicate"]
+      recheck["hornbook-recheck"]
+      task["hornbook-task"]
+      integrate["hornbook-integrate"]
+      selftest["hornbook-selftest"]
     end
   end
   claude["Claude Code<br/>host"]
@@ -101,12 +101,12 @@ flowchart TD
 - **delivery:** exists so agents have the skills that say how to take, build, review and accept a task.
 - **authoring:** exists so the `hb-archon` skill reaches only people who create or change harness workflows; it is off by default, and `hb component enable authoring` followed by `hb upgrade` adds it.
 - **workflows:** exist so the repeatable stages of a task are fixed sequences that cannot skip a step.
-- **harness-groom:** exists to refine a task until its criteria can be built and checked.
-- **harness-adjudicate:** exists to weigh review findings so only real defects stop a task.
-- **harness-recheck:** exists to confirm that a repaired task or code head fixes what was found.
-- **harness-task:** exists to build a claimed task and review it in a loop on its own branch.
-- **harness-integrate:** exists to merge checked work into the integration branch and record that it was verified.
-- **harness-selftest:** exists to check that the installed release and its workflows still run.
+- **hornbook-groom:** exists to refine a task until its criteria can be built and checked.
+- **hornbook-adjudicate:** exists to weigh review findings so only real defects stop a task.
+- **hornbook-recheck:** exists to confirm that a repaired task or code head fixes what was found.
+- **hornbook-task:** exists to build a claimed task and review it in a loop on its own branch.
+- **hornbook-integrate:** exists to merge checked work into the integration branch and record that it was verified.
+- **hornbook-selftest:** exists to check that the installed release and its workflows still run.
 - **Claude Code** and **Codex:** are the hosts where people and agents work, and both get the same policy and skills.
 - **Archon:** exists to run each workflow in its own git worktree and keep the run state and limits.
 - **hb/backlog:** exists to hold every task and receipt in git, shared with the remote, apart from your code.
@@ -125,7 +125,7 @@ Mechanism detail for each workflow is in [Workflows explained](../workflows.md).
 | **Release** | A built, numbered harness that never changes once built. It is named after your project and the version in `hornbook.json`, for example `my-project-0.1.0`. |
 | **Active harness** | The release your project currently uses. Only commands that activate a release change it: `hb apply`, `hb install`, `hb activate`, `hb upgrade` and `hb rollback`. |
 | **Policy** | The one set of working rules every agent receives, for example "questions to people carry context", "evidence names the command that was run" and "write in the task's language". |
-| **Workflow** | A fixed sequence of steps that Archon runs, for example `harness-task`: implement, review, fix, re-review. |
+| **Workflow** | A fixed sequence of steps that Archon runs, for example `hornbook-task`: implement, review, fix, re-review. |
 | **Gate** | A check a workflow or task must pass before it moves on. A failing gate blocks; it is never skipped. |
 | **Backlog** | The shared task list. It lives on its own git branch, `hb/backlog`, and appears as the `backlog/` folder in your project. |
 | **Receipt** | A small record of one step in a task's life: a review, a decision, a claim, a run. A task's stage is worked out from its receipts. |

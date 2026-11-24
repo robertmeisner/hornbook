@@ -16,6 +16,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { hashFile, treeHash } from '../src/util.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 import { importCommits, run as runTask, setup, task as ledgerTask } from './backlog-helpers.mjs';
@@ -2071,6 +2072,122 @@ test('a REVIEW task with an unsettled source attempt directs recovery and sugges
 });
 
 const startOver = 'hb run hornbook-task --task DH-1 --as codex:worker';
+
+function releaseRecoveryFixture({ stage, receiptRelease, resume } = {}) {
+  const active = [];
+  const receipt = 'receipts/DH-1/run/conflicting.json';
+  const f = fixture({ stage, status: stage === 'REVIEW' ? reviewStatus() : {}, active, resume,
+    history: receiptRelease ? [{ type: 'run', receipt }] : [],
+    receipts: receiptRelease ? { [receipt]: { run: 'old-build', release: receiptRelease, delivery: { outcome: 'refused' } } } : {} });
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: f.project, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git('init', '-q');
+  const state = path.join(f.project, '.harness');
+  fs.mkdirSync(state);
+  const write = (dir, name, data) => fs.writeFileSync(path.join(dir, name), JSON.stringify(data));
+  const commits = new Map();
+  for (const release of ['r1', 'r2']) {
+    write(state, 'ledger.json', { release });
+    git('add', '.harness/ledger.json');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', release);
+    commits.set(release, git('rev-parse', 'HEAD'));
+  }
+  f.deps.active = () => ({ release: 'r2' });
+  f.deps.deliveryRuns = deliveryLines;
+  f.deps.runs = (_project, args) => args[1] === 'get' ? active.find((r) => r.id === args[2]) : { runs: active, total: active.length };
+  f.addRun = (run, { release = 'r1', checkoutRelease = release, status = 'failed', workflow = 'hornbook-task', legacy = false,
+    journaled = false, bound = false, question, task = 'DH-1' } = {}) => {
+    const message = `Backlog task ${task} (version v): task`;
+    const baseline = commits.get(checkoutRelease);
+    const artifacts = path.join(f.project, 'artifacts', 'runs', run);
+    fs.mkdirSync(artifacts, { recursive: true });
+    active.push({ id: run, status, workflow_name: workflow, user_message: message, checkout_baseline: { commit: baseline },
+      transcript_path: path.join(f.project, 'logs', `${run}.jsonl`) });
+    const provenance = { run, workflow, task: message, baseline, release, ...(!legacy && { criteriaSnapshot: { id: task, version: 'v' } }) };
+    write(artifacts, 'provenance.json', provenance);
+    if (bound) writeDeliveryLine(f.project, { run, workflow, artifacts, deliveryLaunch: { task, branch: `hb/${run}` } });
+    if (journaled) {
+      write(artifacts, 'run-record.json', { run, provenance, status, completedAt: '2026-01-01T00:00:00Z', verdict: status });
+      writeDeliveryLine(f.project, { run, workflow, artifacts, ...(status === 'failed' && { verdict: 'failed' }) });
+    }
+    write(artifacts, 'implement-diagnostic.json', { blocked: !!question, checks: 'failed', ...(question && { coordinatorItems: [question] }) });
+    if (question) {
+      write(artifacts, 'task-context.json', { id: task, version: 'v' });
+      write(artifacts, 'implement-stop.json', { remaining: [question], coordinatorItems: [question] });
+    }
+  };
+  return f;
+}
+
+test('only corroborated stale builds at IMPLEMENTING or REVIEW lead to an explicit start-over', async () => {
+  for (const stage of ['IMPLEMENTING', 'REVIEW']) {
+    const f = releaseRecoveryFixture({ stage });
+    f.addRun('legacy-build', { status: 'completed', workflow: 'harness-task', legacy: true });
+    f.addRun('old-build', { journaled: true });
+    f.addRun('cancelled-build', { status: 'cancelled' });
+    f.addRun('different-task', { task: 'DH-10', status: 'completed' });
+    const advice = stoppedContinuation(f.project, { id: 'DH-1', version: 'v', claim: { actor: { id: 'codex:worker' } } });
+    assert.match(advice.reason, /no managed host launch proof/);
+    assert.equal(advice.run, 'old-build');
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.equal(result.nextAction, startOver, result.reason);
+    for (const run of ['legacy-build', 'old-build', 'cancelled-build']) assert.match(result.reason, new RegExp(`${run}[^;]*release r1`));
+    assert.doesNotMatch(result.reason, /different-task/);
+    assert.ok(result.reason.includes(ON_BRANCH));
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.resumed, []);
+  }
+});
+
+test('a current bound source is waited on while a corroborated old build is shown as stale history', async () => {
+  const notices = [];
+  const staleHistory = /stale.*old-build[^;]*release r1/i;
+  const f = releaseRecoveryFixture({ resume: (run) => {
+    assert.match(notices.join('\n'), staleHistory);
+    return { run, verdict: 'running', status: 'running' };
+  } });
+  f.deps.saySource = (notice) => notices.push(notice);
+  f.addRun('old-build', { journaled: true });
+  f.addRun('current-build', { status: 'running', release: 'r2', bound: true, journaled: true });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.match(result.reason, /hb run --wait current-build --as codex:worker/);
+  assert.match(result.reason, staleHistory);
+  assert.deepEqual(f.resumed, ['current-build']);
+  assert.deepEqual(f.calls, []);
+});
+
+test('REVIEW keeps a proofless run unresolved when the receipt or checkout contradicts provenance', async () => {
+  for (const { receiptRelease, release, checkoutRelease } of [
+    { receiptRelease: 'r1', release: 'r2', checkoutRelease: 'r2' },
+    { receiptRelease: 'r2', release: 'r1', checkoutRelease: 'r1' },
+    { release: 'r1', checkoutRelease: 'r2' },
+  ]) {
+    const f = releaseRecoveryFixture({ stage: 'REVIEW', receiptRelease });
+    f.addRun('old-build', { status: 'completed', release, checkoutRelease });
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.match(result.reason, /unresolved source attempt old-build.*hb run --check/);
+    assert.notEqual(result.nextAction, startOver);
+    assert.deepEqual(f.resumed, []);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('an unanswered coordinator item takes precedence over stale-release recovery', async () => {
+  const f = releaseRecoveryFixture();
+  f.addRun('old-build', { journaled: true, question: 'coordinator: confirm criterion one' });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /unanswered coordinator items: coordinator: confirm criterion one/);
+  assert.match(result.reason, /hb task interpret DH-1 --run old-build/);
+  assert.equal(result.nextAction, 'hb task show DH-1');
+  assert.deepEqual(f.resumed, []);
+  assert.deepEqual(f.calls, []);
+});
+
 const buildRun = (run, receipt, extra = {}) => ({
   deliveryRuns: [{ run, workflow: 'hornbook-task', release: 'r1', deliveryLaunch: { task: 'DH-1', branch: `hb/${run}` } }],
   history: [{ task: 'DH-1', type: 'run', receipt }],

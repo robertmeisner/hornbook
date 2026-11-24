@@ -11,7 +11,7 @@ const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 
-const POLICY_LINE = '- Workflow routing: outside a workflow node, use a fitting installed workflow: refine a task with hornbook-groom; change code, tests or docs through a claimed task and hornbook-task; weigh findings with hornbook-adjudicate; integrate with hornbook-integrate where installed, otherwise by hb-delivery stage 9; release with harness-release where installed, otherwise with `hb upgrade`. When none fits, create one, a domain workflow of the project\'s own, through a backlog task delivered with hornbook-task. Where hornbook-groom or hornbook-task is missing, follow hb-delivery by hand until a release installs them. hb-delivery lists the work that needs no workflow. A workflow node never starts a workflow.';
+const POLICY_LINE = '- Workflow routing: outside workflow nodes, refine tasks with hornbook-groom; change code, tests or docs through a claimed task and hornbook-task; weigh findings with hornbook-adjudicate; integrate with hornbook-integrate where installed, otherwise by hb-delivery stage 9; release with harness-release where installed, otherwise with `hb upgrade`. When none fits, create one, a domain workflow of the project\'s own, through a backlog task delivered with hornbook-task. Where hornbook-groom or hornbook-task is missing, follow hb-delivery by hand until a release installs them. hb-delivery lists the work that needs no workflow. A workflow node never starts a workflow.';
 
 const ROUTING_STRINGS = [
   'hb run hornbook-groom --task <id>',

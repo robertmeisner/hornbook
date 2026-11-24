@@ -13,6 +13,8 @@ The project-root moves are `harness.json` → `hornbook.json`, `harness.lock.jso
 
 Record each move. Run `hb upgrade --bump patch` to activate and reconcile the moved state, or add `--locked` to keep matching pins. Verify with `hb doctor` and save the setup from the selected paths. To restore the starting layout, reverse only the moves you recorded, in reverse order, then run `hb rollback --to <saved-release>` and verify again. Review settings and pins separately. See the [full move and rollback procedure](guide/updating.md#move-an-existing-project-to-the-hornbook-names).
 
+A release that prints “Workflow rename” moves the built-in workflows to `.archon/workflows/hornbook`. Follow the [workflow cutover and rollback steps](guide/updating.md#rename-the-built-in-workflows) before resuming admissions.
+
 The shared user store is separate. Hornbook reads `.dev-harness` in place when it is the only store in the selected parent (`HB_HOME` or the OS home). Before its owner renames it by hand to `.hornbook` in that parent, pause new activity and let all store users finish across projects, including runs, checks and background services. Confirm older releases have stopped using it and the destination is vacant, including dangling links. Compare the destination with each affected project’s current and future state paths, resolving symlinks in the parent paths. If it would overlap either state path, leave the legacy store in place. This can happen when `HB_HOME` is a project root. See [User store](guide/overview.md#user-store).
 
 After the rename, use `git remote -v` in affected checkouts to find local `origin` URLs that still point into the old store. Confirm the corresponding path under the new store holds the same bare repository. For an affected fetch URL, use `git remote set-url origin "<new-bare-path>" '<old-url-regex>'`. For an affected explicit push URL, use `git remote set-url --push origin "<new-bare-path>" '<old-url-regex>'`. Build the selector from the old value stored in `remote.origin.url` or `remote.origin.pushurl`. Anchor it with `^` and `$` and escape regex metacharacters, for example `'^/old/store/remotes/project\.git$'`.
@@ -96,6 +98,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
 - [`guide/updating.md`](guide/updating.md): updates, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date)
+  - [Rename the built-in workflows](guide/updating.md#rename-the-built-in-workflows)
   - [Upgrading the Claude guards](guide/updating.md#upgrading-the-claude-guards)
   - [Move an existing project to the Hornbook names](guide/updating.md#move-an-existing-project-to-the-hornbook-names)
   - [Restoring a missing rollback payload](guide/updating.md#restoring-a-missing-rollback-payload)

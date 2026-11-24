@@ -13,7 +13,7 @@ const ACTOR = 'claude:coordinator';
 
 // A run as projectRuns returns it.
 const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
-  id, workflow: `harness-${workflow}`, task, status, stale: false, live: ['running', 'pending', 'queued'].includes(status),
+  id, workflow: `hornbook-${workflow}`, task, status, stale: false, live: ['running', 'pending', 'queued'].includes(status),
   started: NOW - minutesAgo * 60000, ended: NOW - minutesAgo * 60000,
 });
 
@@ -37,7 +37,7 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
       // An array answers the starts of that task in turn; the last answer stays.
       const given = starts[`${workflow} ${task}`];
       const out = (Array.isArray(given) ? given.length > 1 ? given.shift() : given[0] : given) ?? { run: `new-run-${++n}` };
-      if (out.run) runs.push(run(out.run, workflow.replace('harness-', ''), task));
+      if (out.run) runs.push(run(out.run, workflow.replace('hornbook-', ''), task));
       return out;
     },
     // The READY tasks in the order next proposes them; the ledger has `free` places, as many as are asked for by default.

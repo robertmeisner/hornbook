@@ -11,7 +11,7 @@ test('reports latest verdicts, missing values, rounds and bindings without writi
   try {
     fs.mkdirSync(path.join(dir, '.harness'));
     const index = [];
-    for (const [id, workflow, nodes, verdict, model] of [['a', 'hornbook-task', { 'review-r1': 'completed' }, 'passed', 'one'], ['b', 'hornbook-task', { 'review-r1': 'completed', 'review-r2': 'completed' }, 'passed', 'two'], ['c', 'hornbook-groom', { 'draft-r3': 'completed' }, 'blocked', null]]) {
+    for (const [id, workflow, nodes, verdict, model] of [['a', 'harness-task', { 'review-r1': 'completed' }, 'passed', 'one'], ['b', 'hornbook-task', { 'review-r1': 'completed', 'review-r2': 'completed' }, 'passed', 'two'], ['c', 'hornbook-groom', { 'draft-r3': 'completed' }, 'blocked', null]]) {
       const artifacts = path.join(dir, id); fs.mkdirSync(artifacts);
       fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ workflow, nodes, startedAt: '2026-11-07T00:00:00Z', completedAt: '2026-11-07T00:01:00Z', ...(model && { bindings: { 'write-r1': { provider: 'p', requestedModel: model, effort: 'high' } }, tokens: { run: { input: 10, cacheRead: 4, output: 2 } }, costUsd: 1 }) }));
       index.push(JSON.stringify({ run: id, artifacts, workflow, verdict }));

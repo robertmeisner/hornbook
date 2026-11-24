@@ -90,6 +90,27 @@ At least once a week, run the explicit read-only `hb outdated` check and check H
 
 **Bringing a task branch up to date after a release:** `hb task refresh <id> --as <actor>` compares the release named by the fetched `hb/task/<id>` with the release this checkout activated (`.hornbook/active.json`) and with origin's task-specific integration target, the task's `integration` field or `main` when it is empty. At IMPLEMENTING or REVIEW it refuses, naming the branch release, the active release and the target's release, when the target does not carry the active release, because the merge would not update the branch; nothing is merged. Otherwise it merges the target into the branch in a temporary worktree outside your checkout and pushes the result without force, so the branch only moves forward. Only the actor holding the branch's active claim, its coordinator or its PO may push; another actor is refused before anything is merged. `--no-push` performs the merge, keeps the temporary worktree and prints its path, the push command and the command that removes it, which is how to inspect the result first. A conflict changes no branch and no ledger: the command removes the temporary worktree, names every conflicting file and prints the commands that redo the merge by hand from origin's branch. A task at VERIFY or later is unchanged: it integrates as it is, and a merge would send it back to REVIEW, so its branch is refreshed only at IMPLEMENTING or REVIEW. A task before IMPLEMENTING, a parent task, a missing active release and a branch without a readable `.hornbook/ledger.json` are reported without a merge. The caller's checkout, working tree, worktrees and the ledger tip are not touched; only `origin/hb/task/<id>` moves.
 
+### Rename the built-in workflows
+
+A release crossing to `.archon/workflows/hornbook` prints **Workflow rename** during `hb upgrade`, including `--no-activate`. In `hb upgrade --json` the same steps appear under `workflowMigrations`. An update-required refusal on the previous layout also prints these steps.
+
+1. Pause new admissions and finish or stop affected runs and launches. Record the active release ID and the project-owned references you will edit.
+2. Replace the names in project commands and CI using this table.
+
+   | Previous | Current |
+   | --- | --- |
+   | `harness-adjudicate` | `hornbook-adjudicate` |
+   | `harness-groom` | `hornbook-groom` |
+   | `harness-integrate` | `hornbook-integrate` |
+   | `harness-recheck` | `hornbook-recheck` |
+   | `harness-selftest` | `hornbook-selftest` |
+   | `harness-task` | `hornbook-task` |
+
+3. In `workflow-models.yaml`, change the workflow qualifier and keep the step and value. For example, `harness-task.implement` becomes `hornbook-task.implement`. In the project manifest, update affected `components.<id>.include` entries for directories and YAML files. For example, `harness-task` becomes `hornbook-task`, and `harness-task/harness-task.yaml` becomes `hornbook-task/hornbook-task.yaml`. In custom workflows, replace `.archon/workflows/harness/.shared/` with `.archon/workflows/hornbook/.shared/` in shared gate paths.
+4. Run or retry `hb upgrade --bump patch` if the new release is pending. Activation switches the managed workflow layout and removes stale owned files. Run `hb doctor`, save the activation and project edits with the usual setup steps, then resume admissions.
+
+To roll back, pause admissions and settle affected runs again. Restore the project-owned command, CI, model, include and shared gate references that match the release you are restoring. Run `hb rollback --to <saved-release>` and `hb doctor`. Rollback restores that release's managed workflow files. Retained runs are checked against the workflows and gates of the release they started on.
+
 ### Upgrading the Claude guards
 
 `hb upgrade` prints one migration line for each installed guard whose Claude name changes. With `--json` the lines are in `pluginMigrations`. If you stage the upgrade with `--no-activate`, wait for the new release to be active before editing workflow IDs.

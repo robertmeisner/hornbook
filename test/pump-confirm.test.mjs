@@ -15,7 +15,7 @@ import { git, importCommits, ledgerTip, setup, task, writeJsonFile, tmp } from '
 const NOW = Date.parse('2026-11-11T12:00:00Z');
 const PO = 'claude:po';
 const V = 'a'.repeat(64);
-const run = (id, workflow, minutesAgo) => ({ id, workflow: `harness-${workflow}`, task: 'DH-1', status: 'completed', stale: false, live: false, started: NOW - minutesAgo * 60000, ended: NOW - minutesAgo * 60000 });
+const run = (id, workflow, minutesAgo) => ({ id, workflow: `hornbook-${workflow}`, task: 'DH-1', status: 'completed', stale: false, live: false, started: NOW - minutesAgo * 60000, ended: NOW - minutesAgo * 60000 });
 const HUMAN = [{ role: 'po', delegate: PO, scope: '*', actor: 'human:robert' }];
 const REF = 'refs/heads/hb/backlog';
 const stored = (remote) => JSON.parse(git(remote, 'show', `${REF}:hb.json`)).pumpConfirm;

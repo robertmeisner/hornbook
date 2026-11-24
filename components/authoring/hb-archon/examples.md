@@ -1,6 +1,6 @@
 # hb-archon examples
 
-Except for the current groom excerpt identified below, these are historical verbatim excerpts for the hb-archon skill, at Archon 0.13.2. Their line numbers are those of the harness source when this file was written; search for the text if they have moved. In a built release, `{{…}}` tokens are already replaced.
+These excerpts illustrate the shipped workflow layout and commands. Their line numbers are those of the harness source when this file was written; search for the text if they have moved. In a built release, `{{…}}` tokens are already replaced.
 
 ## Provenance gate: the first node of every workflow
 

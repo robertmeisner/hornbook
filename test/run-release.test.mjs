@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, WORKFLOW_RENAMES, workflowFile, workflowLayout } from '../src/names.mjs';
 import { checksKey, verifyRun } from '../src/archon.mjs';
 import { activate, install, releasePath } from '../src/project.mjs';
 import { hashFile, readJson, storeDir, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
@@ -28,11 +29,14 @@ let n = 0;
 
 function makeRelease(id, { gates, rule, checks, model, groomCommand = GROOM_SURFACE_PROOF_COMMAND }) {
   const dir = path.join(TEST_TMP, 'src', id);
+  const layout = [GROOM_SURFACE_PROOF_PREVIOUS_COMMAND, GROOM_SURFACE_PROOF_RECENT_COMMAND].includes(groomCommand)
+    ? OLD_WORKFLOW_LAYOUT : WORKFLOW_LAYOUT;
+  const groom = layout === OLD_WORKFLOW_LAYOUT ? Object.keys(WORKFLOW_RENAMES).find((name) => WORKFLOW_RENAMES[name] === 'hornbook-groom') : 'hornbook-groom';
   const files = {
     'claude/hb-x/SKILL.md': 'hb-x\n',
-    'archon/hornbook/flow.yaml': 'flow\n',
-    'archon/hornbook/hornbook-groom/hornbook-groom.yaml': `  - id: final-gate\n    bash: |\n      ${groomCommand}\n`,
-    'archon/hornbook/.shared/checks.json': JSON.stringify({ commands: [checks] }),
+    [`${layout.release}/flow.yaml`]: 'flow\n',
+    [`${layout.release}/${groom}/${groom}.yaml`]: `  - id: final-gate\n    bash: |\n      ${groomCommand}\n`,
+    [`${layout.release}/.shared/checks.json`]: JSON.stringify({ commands: [checks] }),
     'bin/task.mjs': 'task\n',
     'rules/r/rule.md': rule,
     'skills/shared/SKILL.md': 'shared skill\n',
@@ -42,7 +46,7 @@ function makeRelease(id, { gates, rule, checks, model, groomCommand = GROOM_SURF
   const skill = { surfaces: ['agents'], reuse: true };
   writeJson(path.join(dir, 'release.json'), {
     id, builder: builderIdentity(), content: treeHash(dir), agents: ['claude'], tools: { archon: tool }, skills: { shared: skill, copied: skill },
-    gates: { gated: gates, 'hornbook-groom': ['done', 'final-gate'] }, archon: { models: { gated: { done: model } } },
+    gates: { gated: gates, [groom]: ['done', 'final-gate'] }, archon: { models: { gated: { done: model } } },
   });
   return dir;
 }
@@ -237,13 +241,17 @@ const digest = (s) => createHash('sha256').update(s).digest('hex');
 // Archon writes its own version into the manifest it archives a groom's workflow source with; the fixture releases pin `tool`.
 function groomArchive(w, engine = tool.version) {
   const root = path.join(w.root, 'workflow-source/runs', w.runId);
-  const rel = 'project/.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml';
-  const yaml = fs.readFileSync(path.join(releasePath(w.p, w.release), 'archon/hornbook/hornbook-groom/hornbook-groom.yaml'));
+  const dir = releasePath(w.p, w.release);
+  const layout = workflowLayout(dir);
+  const file = workflowFile(dir, 'hornbook-groom');
+  const name = path.basename(file, '.yaml');
+  const rel = `project/${layout.installed}/${name}/${name}.yaml`;
+  const yaml = fs.readFileSync(file);
   writeFile(path.join(root, rel), yaml);
   const meta = { version: 1, root, origin: w.p, captured_at: 'now', digest: digest(rel + '\0' + digest(yaml) + '\n'),
     file_count: 1, byte_count: yaml.length, source_config: { load_default_workflows: true, load_default_commands: true } };
-  writeJson(path.join(root, 'manifest.json'), { ...meta, engine_version: engine, workflow_name: 'hornbook-groom' });
-  return { workflow_source: meta, dispatch: { source: 'project', pack: 'hornbook' } };
+  writeJson(path.join(root, 'manifest.json'), { ...meta, engine_version: engine, workflow_name: name });
+  return { workflow_source: meta, dispatch: { source: 'project', pack: layout.pack } };
 }
 function groomNode(w, output) {
   return { nodeId: 'final-gate', state: 'completed', outputPreview: output, execution: { runId: w.runId,
@@ -254,18 +262,19 @@ function groomNode(w, output) {
 function missingGroom(on) {
   const w = world({ on });
   const { baseline, release } = w;
-  const provenance = { run: w.runId, workflow: 'hornbook-groom', release, baseline };
+  const name = path.basename(workflowFile(releasePath(w.p, release), 'hornbook-groom'), '.yaml');
+  const provenance = { run: w.runId, workflow: name, release, baseline };
   const provenancePath = path.join(w.artifacts, 'provenance.json');
   writeJson(provenancePath, provenance);
   const ledger = JSON.parse(sh(w.p, 'show', `${baseline}:.harness/ledger.json`));
-  const proof = { schema: 1, run: w.runId, workflow: 'hornbook-groom', release,
+  const proof = { schema: 1, run: w.runId, workflow: name, release,
     baseline, head: baseline, tree: sh(w.p, 'rev-parse', `${baseline}^{tree}`),
     ledgerSha256: digest(JSON.stringify(ledger)), provenanceSha256: digest(fs.readFileSync(provenancePath)) };
   const file = path.join(w.artifacts, 'groom-surface-proof.json');
   writeJson(file, proof);
   const metadata = groomArchive(w);
   const node = () => groomNode(w, `groom surface proof ${digest(fs.readFileSync(file))}`);
-  const check = (overrides = {}) => w.verify({ id: w.runId, workflow_name: 'hornbook-groom', metadata, ...overrides, nodes: overrides.nodes ?? [done, node()] }, 'hornbook-groom');
+  const check = (overrides = {}) => w.verify({ id: w.runId, workflow_name: name, metadata, ...overrides, nodes: overrides.nodes ?? [done, node()] }, name);
   sh(w.p, 'worktree', 'remove', w.wt);
   return { ...w, proof, file, node, check };
 }

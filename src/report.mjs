@@ -10,7 +10,7 @@ import { archonBin, archonEnv, taskScript } from './archon.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, writeJsonAtomic } from './util.mjs';
 import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
-import { statePath } from './names.mjs';
+import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
 
 // hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
 // its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
@@ -33,6 +33,11 @@ export const flowText = (f) => [
 ].join('\n');
 
 const IN_FLIGHT = new Set(['running', 'pending', 'queued']);
+const builtInWorkflows = new Set(Object.values(WORKFLOW_RENAMES));
+const workflowOutcome = (name) => {
+  const workflow = currentWorkflow(name);
+  return builtInWorkflows.has(workflow) ? workflow.slice('hornbook-'.length) : String(workflow ?? '');
+};
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -162,7 +167,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
       const first = String(x.user_message ?? '').trim().split(/\s+/)[0];
       running.push({
         id: TASK_ID.test(first) ? first : String(x.id ?? '').slice(0, 8),
-        outcome: String(x.workflow_name ?? '').replace(/^harness-/, ''),
+        outcome: workflowOutcome(x.workflow_name),
         result: `${x.current_step_name ?? x.status}, ${elapsed(x.started_at, nowMs)}`,
       });
     }

@@ -51,15 +51,8 @@
       "source": { "type": "git", "repo": "google/elephant-goldfish-model", "constraint": "0.1.1" },
       "include": [".claude-plugin/plugin.json", ".claude-plugin/agents", "LICENSE", "agents", "docs/claude.md", "docs/harnesses.md", "resources", "skills"]
     },
-    "shunt": {
-      "kind": "plugin",
-      "enabled": false,
-      "blockedBy": ["portal-cli", "jq"],
-      "source": { "type": "git", "repo": "spotify/portal-ai-plugins", "path": "plugins/shunt", "commit": "aa252eb21df5bbf32b0beb45f84a2c03341ccad8" },
-      "license": "Apache-2.0"
-    },
     "core": { "kind": "plugin", "source": { "type": "local", "path": "../../components/core" } },
-    "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/hb-read-guard" } },
+    "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/hb-read-guard" }, "codexSkills": ["hb-delegate"] },
     "shell-guard": { "kind": "plugin", "enabled": false, "source": { "type": "local", "path": "../../components/hb-shell-guard" } },
     "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },
     "backlog": { "kind": "backlog", "source": { "type": "local", "path": "../../components/backlog" } },

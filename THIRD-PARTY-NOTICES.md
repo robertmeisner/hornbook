@@ -20,4 +20,4 @@ Their files are copied into every release that enables them, each with its upstr
 
 Not copied into any release unless a project enables them.
 
-- **shunt** aa252eb21df5bbf32b0beb45f84a2c03341ccad8, licence Apache-2.0, source https://github.com/spotify/portal-ai-plugins
+None.

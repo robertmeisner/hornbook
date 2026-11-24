@@ -9,6 +9,7 @@ process.env.HB_TEST_TMP ||= path.join(os.tmpdir(), 'hb-test-tmp');
 const { TEST_TMP } = await import('./temp-root.mjs');
 import { verifyRun } from '../src/archon.mjs';
 import { activate, install, readActive, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { lockPath, manifestPath, statePath } from '../src/names.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 
 test('mixed marker blocks preserve user lines and consolidate on sync', () => {
@@ -143,10 +144,15 @@ test('baseline release remains installed, activates, rolls back and verifies run
   // The ds licence sits at the repository root, outside the pinned skills path; the baseline install does not carry it, and the build now refuses a copied component without one.
   writeFile(path.join(ds, 'LICENSE'), 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n');
   writeFile(path.join(ds, '.hb-complete'), '');
+  // Only this scratch build omits the historical disabled pin whose tree is unavailable offline.
+  for (const file of ['harness.json', 'profiles/default/harness.json']) {
+    const settings = readJson(path.join(clone, file));
+    delete settings.components.shunt;
+    writeJson(path.join(clone, file), settings);
+  }
   execFileSync(process.execPath, ['bin/hb.mjs', 'build'], { cwd: clone, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
-  assert.equal(git(clone, 'diff', '--', 'harness.json', 'profiles/default/harness.json'), '');
   const builtLock = readJson(path.join(clone, 'harness.lock.json'));
-  for (const id of ['ponytail', 'egm', 'ds', 'shunt']) {
+  for (const id of ['ponytail', 'egm', 'ds']) {
     assert.equal(builtLock.components[id].treeSha256, lock.components[id].treeSha256);
   }
   const legacy = `dev-harness-${manifest.version}`;
@@ -161,10 +167,11 @@ test('baseline release remains installed, activates, rolls back and verifies run
   git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, candidate);
   // The historical same-ID payload may have a stale guide; the source route refuses to rewrite it.
   execFileSync(process.execPath, ['bin/hb.mjs', 'build', '--bump', 'patch'], { cwd: candidate, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
-  const newManifest = readJson(path.join(candidate, 'harness.json'));
+  assert.equal(readJson(lockPath(candidate)).components.shunt, undefined);
+  const newManifest = readJson(manifestPath(candidate));
   const current = `hornbook-${newManifest.version}`;
   const { install: installNew, activate: activateNew } = await import(pathToFileURL(path.join(candidate, 'src/project.mjs')).href);
-  const newDir = path.join(candidate, '.harness/build', current);
+  const newDir = statePath(candidate, 'build', current);
   assert.equal(readJson(path.join(newDir, 'release.json')).name, 'hornbook');
   const project = path.join(TEST_TMP, 'release-project');
   fs.mkdirSync(project);

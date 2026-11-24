@@ -177,10 +177,10 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 
    ```bash
    hb component disable egm
-   hb component remove shunt
+   hb component remove shell-guard
    ```
 
-   `disable` writes only `"enabled": false` for `egm`; `remove` writes `null` for `shunt`. Disable a component that a workflow copies from, such as `egm`, rather than remove it: in the example, removing `egm` stopped `hb build`. These commands edit `hornbook.json` only; nothing is built in this repository. Add the policy line by hand, for example `"policy": { "append": ["Sprite files use lowercase kebab-case names, such as hero-idle-01.png."] }`.
+   `disable` writes only `"enabled": false` for `egm`; `remove` writes `null` for `shell-guard`. Disable a component that a workflow copies from, such as `egm`, rather than remove it: in the example, removing `egm` stopped `hb build`. These commands edit `hornbook.json` only; nothing is built in this repository. Add the policy line by hand, for example `"policy": { "append": ["Sprite files use lowercase kebab-case names, such as hero-idle-01.png."] }`.
 
 4. **Check the folder in a scratch project before tagging.** Make an empty project in a scratch folder, with its own Archon home set by `ARCHON_HOME`, and start it with `git init`, a first commit and `hb init --local-remote`. Then set its `extends` to the repository folder, `"../2d-game"`, and run:
 

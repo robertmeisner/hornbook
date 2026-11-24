@@ -217,7 +217,7 @@ archon      0.14.0               enabled=true installed=true auth=codex true, cl
 
 - `id`: the component name.
 - `version`: its pinned version.
-- `enabled`: whether the release turns it on. `shunt` reads `enabled=false` in the test copy.
+- `enabled`: whether the release turns it on. `shell-guard` reads `enabled=false` in the test copy.
 - `installed`: whether the pinned copy is present; `n/a` where nothing is installed.
 - `auth`: the sign-in state that doctor reads from Codex and Claude; `n/a` where no sign-in applies.
 - `active`: what the active release does with it, such as `claude: not loaded` until the trust dialog is accepted. The `workflows` row says where the release is pushed: `pushed to <ref>` or `not pushed: <ref> has <release>` for the ref doctor reads (origin's default branch, `origin/main`, the branch this checkout tracks, else the only fetched branch of origin, so a project whose origin holds only its integration branch is read correctly), a recovery command naming the ledger integration branch when several branches are fetched and no valid default can be selected (fetching that branch first if needed), or an explicit uncertainty when the ledger integration branch is unavailable, `not pushed: origin is configured but none of its branches is fetched; run git fetch origin`, and `no git remote` only when there is no origin at all.

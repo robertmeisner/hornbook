@@ -23,7 +23,7 @@ hb task new "Rate-limit the export endpoint" --priority high --as claude:me
 Then set the other fields in the task file:
 
 - **po**, **owner**, **coordinator**, **implementer**: who decides what the task is, who accepts the result, who adjudicates findings and integrates, and who may claim it: an actor id such as `claude:me`, or `pool:agents` for any agent. They come from the role defaults; an agent does not edit them. An empty one is set by the person, in the file, saved as themselves with `hb task save <id> --as human:<name>`. A recorded delegate acts under its own name; `hb task history` and `hb task who` show the delegations the project records. Never invent a delegation or approval words. One actor may hold several roles.
-- **baseline**: the branch or commit the task branch starts from. **integration**: the branch the finished work lands in.
+- **baseline** selects the groom revision. Use a literal Git branch name or a revision that resolves locally to a commit. **integration** is the literal branch name on the project's `origin` that receives the work. A first claim takes its baseline from the fetched integration head.
 - **environment**: where the acceptance checks run.
 - **paths**: the files known to change, for planning and claim overlap; one per entry, a folder only when the task creates it, with a trailing `/`. Paths and the plan guide ownership, not an exhaustive file or method restriction: ordinary authorized work may choose related files and helpers within Scope and Excluded. Before editing a newly identified path, batch it in `hb task path-ownership <id> <path...> --json` and stop for blocked, unavailable or unknown ownership. The answer is a snapshot, not a reservation or permission.
 - **permissions**: additional authority beyond ordinary local implementation, committing on the task branch and running checks. Notes and remembered guidance grant no authority; external, sensitive and spending actions need the owner's actual authorization.
@@ -32,6 +32,8 @@ Then set the other fields in the task file:
 - **dependencies**: the ids that must reach DONE before this task can be claimed. They gate the claim; they do not move this task's stage and do not replace a split's `parent_task_id`.
 
 Use the project's configured target rather than assuming `main`: the ledger's `integration` setting and existing tasks show it, `hb task set integration` changes it for new tasks (the owner: a person, or an agent that is the owner, with `--channel`), and claim, next and brief warn about a difference without blocking an approved target. Readiness and claiming are decided by the supported checks: `hb task ready` refuses an approval that leaves the task short of READY, and `hb task claim` and `hb task next` check the actor, dependencies, paths and parallel limit. Follow the project's own integration step; do not assume a universal mandatory procedure. Refining the text to READY is stage 1 of the [delivery stages](coordinator-playbook.md#refine-and-ready).
+
+Save validates changed nonblank target fields. READY approval and source copy validate both, including source copy with `--no-fetch`. A claim without an active claim validates integration before fetching. Edit and save a draft to correct it. For an approved task, the PO or recorded delegate uses `hb task scope-change <id> --reason "<why>" --regrill --as <actor>`, then edits and saves, re-grooms and obtains READY approval again. To create a task with the ledger defaults after a source refusal, omit `--source-task`.
 
 ## Task file format
 

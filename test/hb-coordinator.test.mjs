@@ -12,7 +12,7 @@ import { guideText } from './guide-text.mjs';
 const REPO = path.resolve(import.meta.dirname, '..');
 const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8');
 const SOURCE = 'components/delivery/skills/hb-coordinator/SKILL.md';
-const profile = readJson(path.join(REPO, 'profiles/default/harness.json'));
+const profile = readJson(path.join(REPO, 'profiles/default/hornbook.json'));
 
 test('a release ships hb-coordinator byte-identical on the Claude and Codex surfaces', async () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-coordinator-'));

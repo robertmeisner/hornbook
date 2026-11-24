@@ -670,6 +670,6 @@ test('skill and manifest: hb-report defines the four reports and Codex installs 
   assert.match(skill, /zero counts are placeholders, not observed state/);
   assert.match(skill, /\*\*0 running · 0 need you · 0 ready \(counts unknown\)\*\*/);
   assert.ok(skill.includes('hb report'));
-  const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles/default/harness.json'), 'utf8'));
+  const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles/default/hornbook.json'), 'utf8'));
   assert.ok(profile.components.delivery.codexSkills.includes('hb-report'));
 });

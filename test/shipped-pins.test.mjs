@@ -13,7 +13,7 @@ import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const SHIPPED = path.join(repoRoot, 'profiles/default/harness.json');
+const SHIPPED = path.join(repoRoot, 'profiles/default/hornbook.json');
 const SHIPPED_LOCK = path.join(repoRoot, 'harness.lock.json');
 const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm', 'shunt'];
 const originalFetch = globalThis.fetch;
@@ -140,7 +140,7 @@ function builderCopy(name, edit = () => {}) {
   for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md', 'docs/guide', 'docs/model-guidance.json', 'LICENSE']) {
     fs.cpSync(path.join(repoRoot, f), path.join(dir, f), { recursive: true });
   }
-  const file = path.join(dir, 'profiles/default/harness.json');
+  const file = path.join(dir, 'profiles/default/hornbook.json');
   const profile = readJson(file);
   edit(profile);
   writeJson(file, profile);
@@ -178,7 +178,7 @@ test('checkShippedPins passes the shipped profile and refuses each unpinned shap
   const shipped = readJson(SHIPPED);
   assert.doesNotThrow(() => checkShippedPins(SHIPPED, shipped.components));
   const cases = [
-    ['a range on a release', (c) => { c.archon.source.constraint = '0.13'; }, /profiles\/default\/harness\.json: archon: constraint "0\.13" is not one exact version; set source\.constraint to one exact version x\.y\.z$/],
+    ['a range on a release', (c) => { c.archon.source.constraint = '0.13'; }, /profiles\/default\/hornbook\.json: archon: constraint "0\.13" is not one exact version; set source\.constraint to one exact version x\.y\.z$/],
     ['a range on a git source', (c) => { c.egm.source.constraint = '0'; }, /egm: constraint "0" is not one exact version/],
     ['no pin on a git source', (c) => { delete c.shunt.source.commit; }, /shunt: has no pin; set source\.constraint to one exact version x\.y\.z, or source\.commit to a full commit id/],
     ['no pin on a release', (c) => { delete c.rtk.source.constraint; }, /rtk: has no pin; set source\.constraint to one exact version x\.y\.z$/],
@@ -193,6 +193,16 @@ test('checkShippedPins passes the shipped profile and refuses each unpinned shap
     edit(components);
     assert.throws(() => checkShippedPins(SHIPPED, components), pattern, label);
   }
+});
+
+test('hb:default resolves through only the shipped hornbook.json profile', () => {
+  const dir = project('default-profile', {}, { extends: 'hb:default' });
+  const manifest = loadManifest(dir);
+  const folder = path.dirname(SHIPPED);
+  assert.ok(fs.existsSync(path.join(folder, 'hornbook.json')), 'shipped hornbook.json is missing');
+  assert.equal(fs.existsSync(path.join(folder, 'harness.json')), false, 'legacy profile still ships');
+  const profile = readJson(path.join(folder, 'hornbook.json'));
+  for (const id of OUTSIDE) assert.deepEqual(manifest.components[id], profile.components[id], id);
 });
 
 test('a project keeps a range in its own harness.json, while validate refuses a malformed commit in any manifest', () => {

@@ -122,6 +122,8 @@ When the runs in progress cannot be read (Archon does not answer within 30 secon
 
 ### Checking a run's requirements before starting it
 
+Pass the task ID with `--task` for `hornbook-task`, `hornbook-integrate`, `hornbook-adjudicate` and `hornbook-recheck`. If the first word of a positional message is a task ID, even inside a quoted note, hb refuses before launch and suggests the flag with that ID, such as `--task APP-7`. With `--preflight` the same refusal appears as an `unmet:` line and exits 1. With the task already set by `--task`, positional words remain run notes. Message-file contents follow the usual message-file rules. `hornbook-groom` still accepts a positional ID, as in `hb run hornbook-groom APP-7`. For integration-branch errors in a run that already started, see the [workflow troubleshooting table](../workflows.md#hornbook-task-implement-and-review-a-task).
+
 `hb run <workflow> --preflight [--task <id>] [--as <host>:<name>] [--no-worktree]` reports what a run needs before anything starts, and changes nothing:
 
 - **AI steps.** Every AI step's provider and model, and whether the sign-in or key that step needs is present: a Claude login, a Codex login, or `DEEPSEEK_API_KEY` for a `deepseek-*` model. A workflow with no AI step says so. An unmapped release takes the provider from the workflow file's top level, as a run would.

@@ -465,6 +465,8 @@ The ledger's integration default is `main` when absent; set it with `hb task set
 
 ## Run workflows
 
+Pass the task ID with `--task APP-7` for `hornbook-task`, `hornbook-integrate`, `hornbook-adjudicate` and `hornbook-recheck`. If a command-line message starts with the ID and the flag is absent, hb refuses before launch. `--preflight` prints the same correction as an `unmet:` line. Groom still accepts the positional form `hb run hornbook-groom APP-7`. For an integration-branch error from an existing run, see the [workflow troubleshooting table](workflows.md#hornbook-task-implement-and-review-a-task).
+
 Set `"taskRunLimit": { "limit": 3, "mode": "warn" }` in `hornbook.json` and rebuild and activate the release to check concurrent project `hornbook-task` runs at launch. Use `"refuse"` to stop at the limit or when the inventory is unavailable; `"warn"` proceeds with a diagnostic. With no setting the default is nonblocking. This is a snapshot, so simultaneous launches can both pass; policy text and `parallel.max` do not enforce this run limit.
 
 `hb run`, `hb deliver`, and ordinary run checks and waits use the verified host recorded for the workflow release, except for the bounded failed-run recovery described below. Development source may advance independently. The host is retained under `<store>/hosts`; keep it while any run may need it. For local bootstrap and recovery, use `hb host import --path <local-builder-source>`; for an older run use `hb host import --check <run-id> --path <local-builder-repository>`. See [host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery).

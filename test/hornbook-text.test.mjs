@@ -26,7 +26,6 @@ const storeSections = {
 };
 const legacyRecordRemoval = /`hb uninstall --remove-records` (?:also )?removes the kept records under `\.hornbook\/` or legacy `\.harness\/`/;
 const legacyNestedWorkspace = /the later records sweep can still delete a workspace nested inside `\.hornbook\/` or legacy `\.harness\/`,/;
-const scratch = /~\/\.dev-harness\/test-tmp(?![\w.-])/g;
 const allowances = {
   'README.md': [legacyRecordRemoval],
   'docs/readme-reference.md': [
@@ -34,7 +33,9 @@ const allowances = {
     legacyRecordRemoval,
     legacyNestedWorkspace,
   ],
-  'docs/guide/overview.md': [scratch],
+  'docs/guide/overview.md': [
+    /^The independent test scratch default remains `~\/\.dev-harness\/test-tmp`, even when the user store is `\.hornbook`\.$/,
+  ],
   'docs/guide/getting-started.md': [
     /(?<=^\*\*Legacy setup transcript\.\*\* .*?the extra five being )`harness\.json`, `harness\.lock\.json`, `\.harness\/\.gitignore`, `\.harness\/active\.json` and `\.harness\/ledger\.json`,/,
     /^- Lock fingerprint \(`lockFingerprint` in `\.harness\/active\.json`\): `[0-9a-f]{64}`, the same in every copy and repository G\.$/,
@@ -45,8 +46,10 @@ const allowances = {
     legacyNestedWorkspace,
   ],
   'docs/testing.md': [
-    scratch,
-    /The root sits inside `~\/\.dev-harness`,/,
+    /(?<=^- \*\*test\/test-root\.mjs\*\* .*?The root is `HB_TEST_TMP` when that is set and not empty, otherwise )`~\/\.dev-harness\/test-tmp`\./,
+    /(?<=^- \*\*test\/test-root\.mjs\*\* .*?)The root sits inside `~\/\.dev-harness`,/,
+    /^- \*\*The count:\*\* each `npm test` run keeps an entry in the `running-suites` folder under the test root \(`HB_TEST_TMP`, or `~\/\.dev-harness\/test-tmp`\)\./,
+    /(?<=^- \*\*Where dumps go\.\*\* .*?the helper uses `stall-dumps` under the test root \()`~\/\.dev-harness\/test-tmp\/stall-dumps`, see Helpers\)/,
     /copies the task script into `\.harness\/bin`/,
     /(?<=^Measured with DH-68, .*?Defender exclusion of )`~\/\.dev-harness`/,
   ],

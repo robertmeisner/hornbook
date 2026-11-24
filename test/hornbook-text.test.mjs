@@ -32,6 +32,7 @@ const allowances = {
   'docs/guide/overview.md': [scratch],
   'docs/guide/getting-started.md': [
     /(?<=^\*\*Legacy setup transcript\.\*\* .*?the extra five being )`harness\.json`, `harness\.lock\.json`, `\.harness\/\.gitignore`, `\.harness\/active\.json` and `\.harness\/ledger\.json`,/,
+    /^- Lock fingerprint \(`lockFingerprint` in `\.harness\/active\.json`\): `[0-9a-f]{64}`, the same in every copy and repository G\.$/,
   ],
   'docs/guide/uninstall.md': [legacyRecords],
   'docs/testing.md': [
@@ -54,7 +55,7 @@ const allowances = {
 const legacySections = {
   'README.md': ['Moving from legacy names'],
   'docs/guide.md': ['Moving from legacy names'],
-  'docs/guide/getting-started.md': ['Legacy refusal transcripts', 'Checked on'],
+  'docs/guide/getting-started.md': ['Legacy refusal transcripts'],
   'docs/guide/uninstall.md': ['Legacy uninstall transcript'],
 };
 

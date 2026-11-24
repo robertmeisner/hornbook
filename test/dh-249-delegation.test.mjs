@@ -181,6 +181,8 @@ test('workflow requests cannot use an interactive allowance or an environment op
   } };
   assert.equal(await run([...read, '--codex'], request), 'answer');
   assert.equal(calls, 1);
+  await assert.rejects(run([...read, '--codex'], { cwd: project, env, interactive: true }),
+    /requires a transport that refuses redirects/);
 });
 
 test('real Linux Codex profiles isolate staged inputs, transport credentials and a local listener', async t => {

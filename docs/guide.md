@@ -7,7 +7,7 @@ Applies to builder 0.12.237.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
-For large reads or routine code generation, [delegate selected files](guide/customising.md#delegating-named-files) from the project root. The default Codex worker requires a supported Linux sandbox, OpenAI sign-in and interactive approval.
+For large reads or routine code generation, [delegate selected files](guide/customising.md#delegating-named-files) from the project root. The default Codex worker requires a supported Linux sandbox, OpenAI sign-in, interactive approval and a redirect-refusing transport.
 
 ## Moving from legacy names
 

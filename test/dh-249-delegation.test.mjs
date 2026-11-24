@@ -134,6 +134,26 @@ test('redirects and incomplete, refused or malformed DeepSeek responses preserve
   await assert.rejects(run(read.slice(0, 3), { cwd: project, env }), /missing required/);
 });
 
+test('DeepSeek requires its key and accepts the legacy manifest only without the current name', async () => {
+  const noKey = invoke('claude', read, { DEEPSEEK_API_KEY: '' });
+  assert.equal(noKey.status, 1);
+  assert.match(noKey.stderr, /credential is unavailable/);
+  const current = path.join(project, 'hornbook.json');
+  const legacy = path.join(project, 'harness.json');
+  await fs.copyFile(current, legacy);
+  try {
+    const ambiguous = invoke('claude', read);
+    assert.equal(ambiguous.status, 1);
+    assert.match(ambiguous.stderr, /invalid delegation configuration/);
+    await fs.unlink(current);
+    const legacyResult = invoke('claude', read);
+    assert.equal(legacyResult.status, 0, legacyResult.stderr);
+    assert.equal(legacyResult.stdout, 'answer\n');
+  } finally {
+    await fs.rename(legacy, current);
+  }
+});
+
 test('both built implement prompts name the installed route with plugins off', async () => {
   for (const [surface, dir] of Object.entries(built)) {
     const yaml = await fs.readFile(path.join(dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
@@ -150,6 +170,9 @@ test('both built implement prompts name the installed route with plugins off', a
 
 test('workflow requests cannot use an interactive allowance or an environment opt-in', async () => {
   await approval('deepseek');
+  await fs.mkdir(workflowEnv.ARTIFACTS_DIR, { recursive: true });
+  await fs.writeFile(path.join(workflowEnv.ARTIFACTS_DIR, 'delegation-approval.json'),
+    JSON.stringify({ runId: workflowId, spendUsd: 1 }), { mode: 0o600 });
   for (const surface of Object.keys(installed)) {
     const result = invoke(surface, read, workflowEnv);
     assert.equal(result.status, 1);

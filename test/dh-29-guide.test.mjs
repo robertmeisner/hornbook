@@ -193,7 +193,7 @@ test('AC4: a release with no workflows component says so', async () => {
   const skill = skillOf(release);
   assert.deepEqual(releaseOf(release).gates, {});
   assert.ok(skill.includes('No workflows are installed in this release.'));
-  assert.equal(skill.split('\n').some((l) => /^- `harness-/.test(l)), false);
+  assert.equal(skill.split('\n').some((l) => /^- `hornbook-/.test(l)), false);
 });
 
 // The value a workflow file's description: reads as, or null when none is declared.
@@ -366,7 +366,7 @@ test('AC9: the recovery section covers every case with its command or next actor
 test('AC10: the authored skill names no DH- or APP- task id and no concrete task branch, outside copied descriptions', async () => {
   const release = await groomRelease();
   // Each workflow entry is copied from the workflow file (its description may name a task), so the scan skips the entries.
-  const authored = skillOf(release).replace(/^- `harness-[\s\S]*?Run: `hb run [^`]*`\.$/gm, '');
+  const authored = skillOf(release).replace(/^- `hornbook-[\s\S]*?Run: `hb run [^`]*`\.$/gm, '');
   assert.equal(/\b(DH|APP)-\d+\b/.test(authored), false);
   assert.equal(/hb\/task\/(?!<id>)[\w.-]/.test(authored), false);
 });

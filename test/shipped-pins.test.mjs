@@ -499,11 +499,12 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
     assert.ok(found >= 0, `guide upgrade order is missing ${line}`);
     at += found + 1;
   }
-  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install .hornbook/build/<release> --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate .hornbook/build/<release>'];
+  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install "<candidate-path>" --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate "<candidate-path>"'];
   let pos = guide.indexOf('Upgrading one outside component on purpose');
   assert.ok(pos >= 0, 'guide tool upgrade section is missing');
   const end = guide.indexOf('\n4. **Run the project', pos);
   assert.ok(end > pos, 'guide tool upgrade section has no end');
+  assert.match(guide.slice(pos, end), /Use the build’s printed `dir` for `<candidate-path>` and `release` for `<release>`/);
   for (const c of commands) {
     const found = guide.indexOf(c, pos);
     assert.ok(found > pos && found < end, `guide tool order is missing ${c} after the previous step`);

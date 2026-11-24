@@ -19,12 +19,17 @@ const docFiles = ['guide', 'agent-guide', 'readme-reference', 'workflows', 'test
     .split(' ').map((topic) => `guide/${topic}`)].map((doc) => `docs/${doc}.md`);
 
 const storeSelection = /^The user store holds shared tools, caches and records, separate from a project’s `\.hornbook\/` \(or legacy `\.harness\/`\) state\.|if only `\.dev-harness` exists it is reused,/g;
+const storeSections = {
+  'README.md': 'User store',
+  'docs/readme-reference.md': 'Shared prerequisites',
+  'docs/guide/overview.md': 'User store',
+};
 const legacyRecords = /(?:under|inside) `\.hornbook\/` (?:\(or legacy `\.harness\/`\)|or legacy `\.harness\/`)/gi;
 const scratch = /~\/\.dev-harness\/test-tmp(?![\w.-])/g;
 const allowances = {
-  'README.md': [storeSelection, legacyRecords],
-  'docs/readme-reference.md': [storeSelection, legacyRecords],
-  'docs/guide/overview.md': [storeSelection, scratch],
+  'README.md': [legacyRecords],
+  'docs/readme-reference.md': [legacyRecords],
+  'docs/guide/overview.md': [scratch],
   'docs/guide/getting-started.md': [
     /(?<=^\*\*Legacy setup transcript\.\*\* .*?the extra five being )`harness\.json`, `harness\.lock\.json`, `\.harness\/\.gitignore`, `\.harness\/active\.json` and `\.harness\/ledger\.json`,/,
   ],
@@ -58,13 +63,15 @@ test('shipped names use the current project and store layout', () => {
     walk(path.join(root, dir)).filter((file) => /\.(md|ya?ml|json)$/i.test(file)).map((file) => `${dir}/${file}`))];
   const unexpected = [];
   for (const file of files) {
-    let block;
+    let block, section;
     for (const match of file.matchAll(legacy)) unexpected.push(`${file}: ${match[0]}`);
     fs.readFileSync(path.join(root, file), 'utf8').split(/\r?\n/).forEach((line, index) => {
       const heading = /^(#{1,6}) (.+)$/.exec(line);
+      if (heading) section = heading[2];
       if (heading && block && heading[1].length <= block) block = undefined;
       if (heading && legacySections[file]?.includes(heading[2])) block = heading[1].length;
       if (block) return;
+      if (section && section === storeSections[file]) line = line.replace(storeSelection, '');
       for (const allowed of allowances[file] ?? []) line = line.replace(allowed, '');
       for (const match of line.matchAll(legacy)) unexpected.push(`${file}:${index + 1}: ${match[0]}`);
     });

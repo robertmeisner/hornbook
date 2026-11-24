@@ -139,7 +139,7 @@ export function parseNodes(text) {
         open.push(node);
       } else {
         const node = open.at(-1);
-        const key = node && l.match(new RegExp(`^ {${node.keyIndent}}(#hb-claude )?(["']?)([A-Za-z_][\\w-]*)\\2:`));
+        const key = node && l.match(new RegExp(`^ {${node.keyIndent}}(#hb-claude )?(["']?)([A-Za-z_][\\w-]*)\\2[ \\t]*:`));
         if (key) node.keys.push({ name: key[3], line: i, claudeOnly: Boolean(key[1]) });
       }
     }
@@ -160,11 +160,20 @@ export function nodePlugins({ lines, owner }, node) {
   const from = node.keys[at].line;
   let to = from + 1;
   while (to < (node.keys[at + 1]?.line ?? lines.length) && owner[to] === node) to++;
-  const value = lines.slice(from, to).join('\n').replace(/^[^:]*:/, '')
-    .replace(/"[^"\n]*"|'[^'\n]*'|(?<!\S)#[^\n]*/g, (part) => part.startsWith('#') ? '' : part).trim();
-  const items = value.startsWith('[') && value.endsWith(']')
-    ? value.slice(1, -1).match(/(?:"[^"]*"|'[^']*'|[^,"'])+/g) ?? []
-    : [...value.matchAll(/^\s*- +(.+)$/gm)].map((m) => m[1]);
+  const value = lines.slice(from, to).join('\n').replace(/^[^:]*:/, '').trim();
+  const items = [];
+  if (value.startsWith('[')) {
+    // A quote opens a quoted scalar only at the start of an entry.
+    const entry = /(?:\s|#[^\n]*\n)*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^"'\s,\[\]#](?:(?![ \t]+#)[^,\]\r\n])*)(?:\s|#[^\n]*\n)*([,\]])/gy;
+    entry.lastIndex = 1;
+    for (let match; (match = entry.exec(value));) {
+      items.push(match[1]);
+      if (match[2] === ']') break;
+    }
+  } else {
+    const entries = /^[ \t]*-[ \t]+("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|.*?)(?:[ \t]+#.*)?$/gm;
+    for (const match of value.matchAll(entries)) items.push(match[1]);
+  }
   return items.map((item) => item.trim().replace(/^(["'])(.*)\1$/, '$2')).filter(Boolean);
 }
 

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { claudeConfig, claudeEnv, namedFolder, shellFolder } from './claude-config.mjs';
+import { pathKey } from './node-env.mjs';
 import { git, run } from './util.mjs';
 
 // A Claude CLI that never answers must not hold a run or a preflight; run() ends the process tree at the limit.
@@ -19,8 +20,11 @@ export function requiredWorkflowPlugins(release, steps) {
 export function workflowPluginsProblem(project, release, plugins, { base, noWorktree, env = process.env, timeoutMs = LIST_TIMEOUT_MS, list = (cwd, chosenEnv) => listPlugins(cwd, chosenEnv, timeoutMs) } = {}) {
   if (!plugins.length) return null;
   const config = claudeConfig(release.archon, env);
-  // The environment the run gets, unchanged: claudeEnv sets CLAUDE_CONFIG_DIR only for a folder hb chose, and an ambient or default folder stays as it is.
+  // Resolve relative step PATH entries from the project, even though Claude lists from the main checkout.
   const chosen = claudeEnv(config, env).env;
+  const key = pathKey(chosen);
+  const lookup = chosen[key]?.split(path.delimiter).map((dir) =>
+    path.isAbsolute(dir) ? dir : path.resolve(project) + path.sep + dir).join(path.delimiter);
   const named = namedFolder(config);
   const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const checkout = common.ok ? path.dirname(common.stdout.trim()) : project;
@@ -28,7 +32,7 @@ export function workflowPluginsProblem(project, release, plugins, { base, noWork
   let pluginName;
   let rows;
   try {
-    const result = list(checkout, chosen);
+    const result = list(checkout, lookup === undefined ? chosen : { ...chosen, [key]: lookup });
     if (result.error?.code === 'ETIMEDOUT') throw new Error('timed out after ' + timeoutMs / 1000 + ' s');
     if (!result.ok) throw new Error(result.error?.message || result.stderr?.trim() || 'command exited ' + result.status);
     try { rows = JSON.parse(result.stdout); } catch { throw new Error('output is not JSON'); }

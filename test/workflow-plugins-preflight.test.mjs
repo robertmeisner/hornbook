@@ -37,6 +37,7 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
     "import fs from 'node:fs';",
     'const args = process.argv.slice(2);',
     'fs.appendFileSync(process.env.PLUGIN_CALLS, JSON.stringify({args,stub:import.meta.filename,cwd:process.cwd(),config:process.env.CLAUDE_CONFIG_DIR,hasConfig:"CLAUDE_CONFIG_DIR" in process.env,routing:process.env.ANTHROPIC_BASE_URL}) + "\\n");',
+    "if (args[0] === 'plugin' && process.env.PLUGIN_SWITCH_ACTIVE) fs.writeFileSync(process.env.PLUGIN_SWITCH_ACTIVE, JSON.stringify({release:'next'}));",
     "if (process.env.PLUGIN_STALL_MS && args[0] === 'plugin') await new Promise((resolve) => setTimeout(resolve, Number(process.env.PLUGIN_STALL_MS)));",
     "process.stdout.write(args[0] === 'auth' ? '{\"loggedIn\":true}' : fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8'));",
   ].join('\n'));
@@ -99,7 +100,7 @@ test('the guard checks the union of both Claude prompt declarations and ignores 
   - id: first
     prompt: |
       plugins: [ignored@skills-dir]
-    plugins: ["hb-read-guard@skills-dir", third-party@skills-dir, ignored@skills-dir-extra, prefix ignored@skills-dir]
+    plugins : ["hb-read-guard@skills-dir", third-party@skills-dir, ignored@skills-dir-extra, prefix ignored@skills-dir, other'ignored@skills-dir]
   - id: second
     provider: "claude" # Node override.
     prompt: Review again.
@@ -126,9 +127,20 @@ test('the guard checks the union of both Claude prompt declarations and ignores 
     writeJson(f.response, [first]);
     preflightRun(f.project, 'demo', '', { env: f.env });
   }, { refusal: 'workflow-plugins', workflowPluginName: 'other' });
+  writeJson(f.response, [{ id: 'other@skills-dir', enabled: true }]);
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env }), {
+    refusal: 'workflow-plugins', workflowPluginName: 'hb-read-guard',
+  });
   writeJson(f.response, [first, { id: 'other@skills-dir', enabled: true }]);
   assert.equal(preflightRun(f.project, 'demo', '', { env: f.env }).base, 'main');
-  assert.equal(f.readCalls().length, 2);
+  assert.equal(f.readCalls().length, 3);
+});
+
+test('an apostrophe in a bare flow scalar does not declare a release plugin', () => {
+  const f = fixture({ nodes: "  - id: review\n    prompt: Review the change.\n    plugins: [other'hb-read-guard@skills-dir]\n" });
+  writeJson(f.response, []);
+  assert.doesNotThrow(() => preflightRun(f.project, 'demo', '', { env: f.env }));
+  assert.deepEqual(f.readCalls(), []);
 });
 
 test('plugin listing uses the pinned-release step PATH without writing shims or starting Archon', { skip: process.platform === 'win32' }, () => {
@@ -168,6 +180,29 @@ test('preflight reports a step PATH setup failure before listing any plugin', ()
   assert.throws(() => prepareFixture(f), /pins no Archon tool/);
   assert.deepEqual(f.readCalls().filter((call) => call.args[0] === 'plugin').map((call) => call.stub),
     [path.join(f.bin, process.platform === 'win32' ? 'claude.mjs' : 'claude')]);
+});
+
+test('preflight refuses a dangling shim ancestor before listing plugins', { skip: process.platform === 'win32' }, () => {
+  const f = fixture();
+  f.push();
+  const runBin = path.join(f.env.HB_HOME, '.hornbook/run-bin');
+  fs.mkdirSync(path.dirname(runBin), { recursive: true });
+  fs.symlinkSync(path.join(f.root, 'absent'), runBin);
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env }), {
+    refusal: 'workflow-plugins', message: /step PATH.*ENOENT.*run-bin/,
+  });
+  assert.deepEqual(f.readCalls(), []);
+  assert.ok(fs.lstatSync(runBin).isSymbolicLink());
+  assert.ok(!fs.existsSync(path.join(f.root, 'absent')));
+});
+
+test('launch preparation refuses when the active release changes during the plugin probe', () => {
+  const f = fixture();
+  f.push();
+  f.env.PLUGIN_SWITCH_ACTIVE = path.join(f.project, '.harness/active.json');
+  writeJson(path.join(f.project, '.harness/releases/next/release.json'), { ...f.release, id: 'next' });
+  assert.throws(() => prepareFixture(f), /active release changed from fixture to next.*Nothing launched/);
+  assert.equal(f.readCalls().length, 1);
 });
 function refused(f, options = {}) {
   assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env, ...options }), (err) => {
@@ -246,6 +281,22 @@ test('a linked worktree lists plugins from its main checkout', () => {
   f.install(wt);
   preflightRun(wt, 'demo', '', { env: f.env, noWorktree: true });
   assert.equal(f.readCalls()[0].cwd, f.project);
+});
+
+test('relative step PATH finds Claude in the linked worktree but lists from the main checkout', { skip: process.platform === 'win32' }, () => {
+  const f = fixture();
+  const wt = path.join(f.root, 'worktree');
+  git(f.project, 'worktree', 'add', '-q', '--detach', wt);
+  f.install(wt);
+  const stepClaude = path.join(wt, 'bin/claude');
+  writeFile(stepClaude, fs.readFileSync(f.script, 'utf8'));
+  fs.chmodSync(stepClaude, 0o755);
+  const mainClaude = path.join(f.project, 'bin/claude');
+  writeFile(mainClaude, fs.readFileSync(f.script, 'utf8').replace(
+    "fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8')", "'[]'"));
+  fs.chmodSync(mainClaude, 0o755);
+  preflightRun(wt, 'demo', '', { env: { ...f.env, PATH: './bin:/usr/bin:/bin' }, noWorktree: true });
+  assert.deepEqual(f.readCalls().map(({ stub, cwd }) => ({ stub, cwd })), [{ stub: stepClaude, cwd: f.project }]);
 });
 
 test('empty or absent requirements and non-Claude steps make no list call; no-worktree skips only the tree', () => {

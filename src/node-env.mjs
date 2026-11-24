@@ -7,7 +7,7 @@ import { toolInstalled, toolPath } from './tools.mjs';
 import { sha256, storeDir } from './util.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
-const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+export const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
 
 // A folder that holds hb: this installation's CLI, run with the Node that started the run. It goes first on a step's PATH,
 // so `hb task show` works in a step's shell whatever that shell's own PATH holds, and it is always the installation that
@@ -32,7 +32,10 @@ export function hbShimDir(env = process.env, { cli = CLI, node = process.execPat
     if (preview) {
       // A read-only preview can detect definite setup failures. Launch still checks the actual writes.
       let parent = dir;
-      while (!fs.statSync(parent, { throwIfNoEntry: false })) parent = path.dirname(parent);
+      while (!fs.statSync(parent, { throwIfNoEntry: false })) {
+        if (fs.lstatSync(parent, { throwIfNoEntry: false })) throw new Error(`ENOENT: shim directory path ${parent} is a dangling symlink`);
+        parent = path.dirname(parent);
+      }
       if (!fs.statSync(parent).isDirectory()) throw new Error(`ENOTDIR: ${parent}`);
       fs.accessSync(parent, fs.constants.W_OK | fs.constants.X_OK);
       continue;

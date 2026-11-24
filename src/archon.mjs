@@ -210,8 +210,8 @@ export function uiLine(ui) {
 }
 
 // Runs Archon shows as running whose owner process on this machine no longer exists, as after a forced kill of hb run.
-export function staleRuns(project, { timeout = 60000, env } = {}) {
-  const runs = archonTry(archonBin(project), project, ['workflow', 'status', '--json'], timeout, env)?.runs;
+export function staleRuns(project, { timeout = 60000, env, bin = archonBin(project) } = {}) {
+  const runs = archonTry(bin, project, ['workflow', 'status', '--json'], timeout, env)?.runs;
   if (!Array.isArray(runs)) return [];
   return runs.filter((r) => r?.status === 'running' && r.metadata?.execution_owner?.host === os.hostname() && gone(r.metadata.execution_owner.pid))
     .map((r) => ({ id: r.id, workflow: r.workflow_name, pid: r.metadata.execution_owner.pid }));
@@ -1251,7 +1251,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
       if (problem) throw Object.assign(refused(problem.message, 'workflow-plugins'), { workflowPluginName: problem.pluginName });
     }
   }
-  return { message, base, integration, sourceFacts, warnings, ...(prepareSteps && preparedPath && { preparedPath }), ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }) };
+  return { message, base, integration, sourceFacts, warnings,
+    ...(prepareSteps && preparedPath && { preparedPath, stepRelease: release.id }),
+    ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }) };
 }
 
 // The line every preflight refusal ends with: where a session reads the state that explains the refusal.
@@ -1644,33 +1646,39 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (pre.recovery?.action === 'resume') throw new Error('this release reports a cross-run implement resume mechanism, but this hb has no launch wiring for it; nothing launched');
   const plain = archonEnv();
   const release = activeRelease(project);
+  const checkStepRelease = (id) => {
+    if (pre.stepRelease && pre.stepRelease !== id) {
+      throw new Error(`The active release changed from ${pre.stepRelease} to ${id ?? '(none)'} during run preparation. Nothing launched. Retry on the active release.`);
+    }
+  };
+  checkStepRelease(release.id);
   // The effort this task's implementation run applies: the card's level, else the release's manifest level.
   const effort = kind === 'hornbook-task' && task ? runEffort(release, task, pre.effortCard) : null;
   const { env, claude } = launchEnv(release, plain, launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length);
-  const bin = archonBin(project);
+  const bin = archonBinFor(release);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
   try { aiSteps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
-  for (const s of staleRuns(project, { timeout: queryTimeout, env: plain })) {
+  for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin })) {
     const { text } = abandonAdvice(bin, project, s.id, plain, queryTimeout);
     console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`, text));
   }
   if (kind === 'hornbook-task') {
-    const file = path.join(releasePath(project, activeRelease(project).id), 'task-run-limit.json');
-    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)]));
+    const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
+    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
     if (warning) console.error(warning);
   }
-  const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
-  const baselineRuns = namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout), listing) : listing.runs;
+  const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000'], undefined, release);
+  const baselineRuns = namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout, release), listing) : listing.runs;
   const before = new Set(baselineRuns.map((r) => r.id));
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
-  const limits = releaseLimits(releasePath(project, activeRelease(project).id));
-  const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
+  const limits = releaseLimits(releasePath(project, release.id));
+  const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, release));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
-  const estimateLines = launchEstimateLines(project, activeRelease(project), workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
+  const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
@@ -1689,7 +1697,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     const baseline = resolved.ok ? resolved.stdout.trim() : null;
     deliveryLaunch = { ...deliveryLaunch, actor, version: pre.sourceFacts?.version ?? null,
       claimBaseline: pre.sourceFacts?.claimBaseline ?? null, claimReceipt: pre.sourceFacts?.claimReceipt ?? null,
-      baseline, release: readActive(project).release ?? null,
+      baseline, release: release.id,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
   // A task whose card names an effort runs the release's hornbook-task workflow from a temporary workflow source carrying
@@ -1703,6 +1711,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration), { rtk: pinnedRtk(release) }, pre.preparedPath), gitConfig,
     limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
+  if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
   if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });

@@ -11,10 +11,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { LINE_MS, activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, uiLine } from './archon.mjs';
-import { MANIFEST_NAMES, baseManifestPath } from './names.mjs';
+import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
 import { pageRecordPath } from './ui-state.mjs';
-import { readJson, run, writeJson } from './util.mjs';
+import { readJson, run, userHome, writeJson } from './util.mjs';
 
 const WAIT_MS = 600000;
 const BOARD_PORT = 6420;
@@ -205,8 +205,9 @@ function resolveProjects(named, cwd) {
     try { real = fs.realpathSync(dir); } catch { /* a missing folder has no manifest and is refused below */ }
     if (seen.has(real)) throw new Error(`${dir} is named twice; name each project once`);
     seen.add(real);
-    const manifest = baseManifestPath(dir);
-    if (!manifest) throw new Error(`${dir} is not a harness project: it has no ${MANIFEST_NAMES.join(' or ')}`);
+    assertStoreSeparate(dir, userHome());
+    const manifest = manifestPath(dir);
+    if (!fs.existsSync(manifest)) throw new Error(`${dir} is not a harness project: it has no ${MANIFEST_NAMES.join(' or ')}`);
     let parsed;
     try { parsed = readJson(manifest); } catch (e) { throw new Error(`${dir}: its ${path.basename(manifest)} cannot be read (${e.message})`); }
     if (typeof parsed?.name !== 'string' || !parsed.name.trim()) throw new Error(`${dir}: its ${path.basename(manifest)} names no project (name is missing)`);

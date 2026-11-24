@@ -216,7 +216,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 
    `hb update` re-resolves every base, including the builder that the domain extends, and writes the new pins into `harness.lock.json`. When a base moves it prints a line such as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`; review that diff before the next step. `hb upgrade` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `harness.json` (0.1.0 to 0.2.0 in the example). Commit `harness.json` and `harness.lock.json` together.
 
-8. **Undo with `hb rollback`.** The previous installed release becomes active. `harness.json` and `harness.lock.json` stay as they were; inspect their changes and the rest of the working tree before deciding what to keep.
+8. **Undo with `hb rollback`.** The previous installed release becomes active. Review settings and pins separately and inspect the working tree before deciding what to keep. To restore the layout after a name change, first reverse the recorded moves. See [Move an existing project to the Hornbook names](updating.md#move-an-existing-project-to-the-hornbook-names).
 
 **The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the `harness.json` version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
 

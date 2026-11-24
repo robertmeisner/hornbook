@@ -45,7 +45,7 @@ const fixture = (name, change) => {
 };
 const board = (dir) => writeFile(path.join(dir, 'backlog/board.md'), '## APP-1: old task\n');
 const apply = (dir) => applyProject(dir, { installTools: async () => ({}), doctor: () => ({ manual: [] }), actor: 'human:test' });
-const cli = (dir) => spawnSync(process.execPath, [HB, 'apply', '--project', dir], { encoding: 'utf8', windowsHide: true });
+const cli = (dir) => spawnSync(process.execPath, [HB, 'apply', '--project', dir], { encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_OLD_NAMES_NOTICED: '1' } });
 const everything = (dir) => treeHash(dir, walk(dir).filter((f) => !f.startsWith('.git/')));
 const ledgerOnOrigin = (origin) => git(TEST_TMP, 'ls-remote', origin, 'refs/heads/hb/backlog').trim();
 
@@ -88,8 +88,7 @@ test('the command line prints one hb: line and exits 1', () => {
   board(dir);
   const res = cli(dir);
   assert.equal(res.status, 1);
-  // The fixture holds the old file names, so hb also prints its one notice line (DH-803).
-  const lines = res.stderr.trim().split('\n').filter((l) => !l.startsWith('hb: this project still uses '));
+  const lines = res.stderr.trim().split('\n');
   assert.equal(lines.length, 1, res.stderr);
   assert.match(lines[0], /^hb: .*backlog.*move it aside.*hb task migrate/);
   assert.equal(exists(statePath(dir, 'active.json')), false);

@@ -94,12 +94,32 @@ if (process.argv.includes('--forget')) {
   process.exit(0);
 }
 
+class NameCollision extends Error {}
+
 // The project's state folder, as the lookup in names.mjs answers it (a hook cannot import it): .hornbook, or .harness when
 // only that exists; both is refused, and the line below shows the refusal.
 function stateFolder(project) {
-  const [current, old] = ['.hornbook', '.harness'].map((name) => existsSync(join(project, name)));
-  if (current && old) throw new Error(`both .hornbook and .harness exist in ${project}; keep one: move what .harness holds into .hornbook and delete .harness`);
-  return old ? '.harness' : '.hornbook';
+  const state = ['.hornbook', '.harness'];
+  for (const [current, old] of [state, ['hornbook.json', 'harness.json'], ['hornbook.lock.json', 'harness.lock.json']]) {
+    if (has(join(project, current)) && has(join(project, old))) {
+      const park = (source) => {
+        const base = `${source}.backup`;
+        let dest = base;
+        for (let n = 1; has(join(project, dest)); n++) dest = `${base}.${n}`;
+        return `git ls-files -- ${source}\nTracked: vacant ${dest} && git mv -- ${source} ${dest}\nElse: vacant ${dest} && mv -- ${source} ${dest}`;
+      };
+      throw new NameCollision([
+        `both ${current} and ${old} exist. Park only the non-authoritative entry.`,
+        'Project root (Git Bash on Windows):',
+        ...(current === state[0] ? ['Confirm it belongs to this project and source and destination are separate from the user store, including through links. If you cannot confirm separation, resolve it before moving anything. Pause admissions and settle runs and launches.'] : []),
+        'vacant() { test ! -e "$1" && test ! -L "$1"; }',
+        park(old),
+        park(current),
+        'Run hb upgrade --bump patch then hb doctor.',
+      ].join('\n'));
+    }
+  }
+  return has(join(project, state[1])) ? state[1] : state[0];
 }
 
 // The compact backlog summary: one line per part, offline and time-bounded. A workflow node skips it, as the policy says.
@@ -128,6 +148,14 @@ try {
   const text = summary();
   if (text) additionalContext = withSummary(additionalContext, text);
 } catch (e) {
-  additionalContext = withSummary(additionalContext, { lines: [], tail: `hb brief: summary unavailable (${e.message}); run hb brief` });
+  if (e instanceof NameCollision) {
+    const combined = withSummary(additionalContext, { lines: [], tail: e.message });
+    // Keep the whole refusal if the policy and advice cannot fit together. The full policy stays available on disk.
+    additionalContext = combined === additionalContext
+      ? `Read the full policy in .claude/skills/hb-core/policy.md before moving either entry or making any other changes to files, Git state or the backlog.\n${e.message}`
+      : combined;
+  } else {
+    additionalContext = withSummary(additionalContext, { lines: [], tail: `hb brief: summary unavailable (${e.message}); run hb brief` });
+  }
 }
 process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));

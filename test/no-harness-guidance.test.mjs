@@ -14,7 +14,7 @@ import { statePath, stateRel } from '../src/names.mjs';
 import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { encoding: 'utf8', windowsHide: true });
+const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_OLD_NAMES_NOTICED: '1' } });
 // The route the task criteria require, word for word: the file, one stage per heading, and the actor its writes need.
 // It writes people into roles, so the person runs it as themselves (the role rule); an agent shows the line.
 const IMPORT = 'hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>';
@@ -52,8 +52,7 @@ function writeInstallLedger(project) {
 const briefTextOf = (project, ...extra) => {
   const res = hb('brief', '--project', project, ...extra);
   assert.equal(res.status, 0, res.stderr);
-  // An old-name fixture also gets hb's one notice line (DH-803).
-  assert.equal(res.stderr.replace(/^hb: this project still uses .*\n/, ''), '');
+  assert.equal(res.stderr, '');
   return res.stdout;
 };
 
@@ -170,8 +169,7 @@ describe('hb: projects that have part of a harness keep their old output', () =>
     const next = hb('task', 'next', '--project', project);
     assert.equal(next.status, 1);
     assert.equal(next.stdout, '');
-    // The fixture holds the old file name, so hb also prints its one notice line (DH-803).
-    assert.equal(next.stderr.trimEnd().split('\n').filter((l) => !l.startsWith('hb: this project still uses ')).join('\n'), 'hb: this project has no backlog component; add it to harness.json and activate');
+    assert.equal(next.stderr.trimEnd(), 'hb: this project has no backlog component; add it to harness.json and activate');
   });
 
   test('the task script without a manifest or active release keeps its parts and the drift refusal', () => {

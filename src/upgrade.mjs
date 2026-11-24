@@ -11,7 +11,7 @@ import { localRemotePath } from './edit.mjs';
 import { readyIntegrations } from './integrate.mjs';
 import { ensureIntegrationAllow } from './manifest.mjs';
 import { statePath } from './names.mjs';
-import { install, readActive, releasePath } from './project.mjs';
+import { activate, install, needsStateReconciliation, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 import { BRANCH, readLedger } from '../components/backlog/lib/ledger.mjs';
@@ -148,6 +148,18 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         }
         if (probe.id === active.release && content === active.content && !why) {
           restore();
+          if (activateNow && needsStateReconciliation(project)) {
+            restorationAttempted = false;
+            const result = activate(project, active.release, { expectedActive: active, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
+            const ui = await observeUi(project, { health });
+            const ready = workTree(project) ? readiness(project, actor) : null;
+            return {
+              release: active.release, lockDiff: diff, activated: true, previous: active.previous ?? null, written: result.written,
+              active: ui.active ?? active.release, pin: ui.pin, ui,
+              message: `${active.release} is active. Reconciled ownership for the moved project state folder.`,
+              ...(ready && { setup: ready.setup, readiness: ready.lines }),
+            };
+          }
           const ui = await observeUi(project, { health });
           return {
             upToDate: true, active: ui.active ?? active.release, pin: ui.pin, ui,

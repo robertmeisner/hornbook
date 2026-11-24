@@ -235,11 +235,12 @@ const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || 
 // protect: a bare .git does not make the folder a project.
 function guardProject(project, required = true, inspectStore = false) {
   try {
+    const line = oldNamesNotice(project);
     const present = (file) => { try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
     const projectFiles = [...MANIFEST_NAMES, STATE_DIRS[1]].some((name) => present(path.join(project, name)));
     const stateFiles = ['active.json', 'ledger.json', 'releases', 'build'].some((name) => present(path.join(project, STATE_DIRS[0], name)));
     if (required || projectFiles || stateFiles) assertStoreSeparate(project, userHome(), { inspectStore });
-    const line = oldNamesNotice(project); if (line) console.error(line);
+    if (line) console.error(line);
   } catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 

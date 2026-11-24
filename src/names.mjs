@@ -12,16 +12,44 @@ const PAIRS = { ...FILES, state: { current: '.hornbook', old: '.harness' } };
 // The lock inside a release folder is not the project's pin file: it keeps its name, a part of the release's content.
 export const RELEASE_LOCK = 'harness.lock.json';
 
-const has = (dir, f) => fs.existsSync(path.join(dir, f));
-
-// A broken link is still a selected store: let its consumer report the error instead of falling back.
-const storeExists = (file) => {
+// A broken link still occupies a name and must never be replaced by a move.
+const occupied = (file) => {
   try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
 };
 export function storePath(home) {
   const current = path.join(home, '.hornbook');
   const old = path.join(home, '.dev-harness');
-  return storeExists(current) || !storeExists(old) ? current : old;
+  return occupied(current) || !occupied(old) ? current : old;
+}
+
+const has = (dir, name) => occupied(path.join(dir, name));
+const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+const fromRoot = (dir) => `From the project root (use Git Bash on Windows): cd -- ${quote(path.resolve(dir).split(path.sep).join('/'))}`;
+const stateMoveSafety = 'For any project state folder move, confirm the entry belongs to this project and confirm both source and destination are separate from the user store (HB_HOME or your home, including through links). If you cannot confirm separation, resolve it before moving anything. Pause admissions and settle runs and launches before moving project state.';
+const moveHelp = (source, dest) => [
+  `Check tracking: git ls-files -- ${source}`,
+  `Confirm ${dest} is vacant, including dangling links. If occupied, stop and resolve it before moving.`,
+  `For tracked paths: test ! -e ${dest} && test ! -L ${dest} && git mv -- ${source} ${dest}`,
+  `Otherwise: test ! -e ${dest} && test ! -L ${dest} && mv -- ${source} ${dest}`,
+].join('\n');
+const retryMove = 'Retry with hb upgrade --bump patch (add --locked to keep the pinned components), then verify with hb doctor.';
+
+function parkHelp(dir, source) {
+  const base = `${source}.backup`;
+  let dest = base;
+  for (let n = 1; has(dir, dest); n++) dest = `${base}.${n}`;
+  return moveHelp(source, dest);
+}
+
+function collision(dir, kind, current, old) {
+  return [
+    `both ${current} and ${old} exist in ${path.resolve(dir)}. Identify the authoritative entry and park only the other one at a vacant backup path. Keep both copies.`,
+    fromRoot(dir),
+    ...(kind === 'state' ? [stateMoveSafety] : []),
+    parkHelp(dir, old),
+    parkHelp(dir, current),
+    retryMove,
+  ].join('\n');
 }
 
 // The name a project uses for `kind`: the new name when present, the old one when only it exists, else the new name.
@@ -30,9 +58,19 @@ export function storePath(home) {
 // remembered: the answer is read again at every call, because the folder can change name during one process.
 function nameIn(dir, kind) {
   const { current, old } = PAIRS[kind];
-  if (has(dir, current) && has(dir, old)) throw new Error(`both ${current} and ${old} exist in ${path.resolve(dir)}; keep one: move what ${old} holds into ${current} and delete ${old}, then run the command again`);
-  if (has(dir, current)) return current;
-  return has(dir, old) || (kind === 'lock' && nameIn(dir, 'manifest') === FILES.manifest.old) ? old : current;
+  const present = has(dir, current), legacy = has(dir, old);
+  if (present && legacy) throw new Error(collision(dir, kind, current, old));
+  if (kind !== 'state' && (present || legacy)) {
+    const selected = present ? current : old;
+    // A dangling settings or pin entry must not be used as a write destination.
+    if (!fs.existsSync(path.join(dir, selected))) throw new Error([
+      `cannot read ${selected} in ${path.resolve(dir)}. Repair the link or park the entry before retrying.`,
+      fromRoot(dir),
+      parkHelp(dir, selected),
+    ].join('\n'));
+  }
+  if (present) return current;
+  return legacy || (kind === 'lock' && nameIn(dir, 'manifest') === FILES.manifest.old) ? old : current;
 }
 
 // The folder that holds the project's release, run records and scripts, as a bare name: .hornbook, or .harness when only that exists.
@@ -65,11 +103,13 @@ const within = (child, parent) => {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };
 export function assertStoreSeparate(project, home, { inspectStore = false } = {}) {
+  nameIn(project, 'manifest');
+  nameIn(project, 'lock');
   const selected = statePath(project), store = storePath(home);
   // A new store can create the current state name beside an existing legacy state folder.
   const pairs = [[store, selected], [store, path.join(project, '.hornbook')], [path.join(home, '.hornbook'), selected]];
   const legacy = path.join(project, '.harness');
-  if (storeExists(legacy)) pairs.push([store, legacy], [path.join(home, '.hornbook'), legacy]);
+  if (occupied(legacy)) pairs.push([store, legacy], [path.join(home, '.hornbook'), legacy]);
   for (const [storeFile, stateFile] of pairs) {
     const resolved = prospectiveRealpath(storeFile), state = prospectiveRealpath(stateFile);
     if (within(state, resolved) || within(resolved, state)) {
@@ -78,7 +118,7 @@ export function assertStoreSeparate(project, home, { inspectStore = false } = {}
       throw error;
     }
   }
-  if (inspectStore && storeExists(store)) {
+  if (inspectStore && occupied(store)) {
     // Below the roots checked above only a link can put store data inside project state, so each link's target is
     // checked once and never entered: no loop, and nothing outside the store is read. Real folders are walked as they are.
     // shortcut: the walk reads every folder of the store, so a very large store makes record deletion slow; add an index if that bites.
@@ -129,14 +169,20 @@ export const baseManifestPath = (dir) => MANIFEST_NAMES.map((f) => path.join(dir
 // The old files a project holds, each as its name; the lookup refuses a project that holds both of a pair.
 export const oldNamesIn = (dir) => Object.keys(PAIRS).filter((k) => nameIn(dir, k) === PAIRS[k].old && has(dir, PAIRS[k].old)).map((k) => PAIRS[k].old);
 
-// The one stderr line for a project that still uses the old names, or null. hb prints it once per process tree:
+// The stderr notice for a project that still uses the old names, or null. hb prints it once per process tree:
 // the environment mark keeps the hosts and scripts it starts from printing it again.
 export function oldNamesNotice(dir) {
   const old = oldNamesIn(dir);
   if (!old.length || process.env.HB_OLD_NAMES_NOTICED) return null;
   process.env.HB_OLD_NAMES_NOTICED = '1';
-  // It names the new names without promising a move: hb upgrade does not move the files yet (DH-806).
-  const now = Object.values(PAIRS).filter((f) => old.includes(f.old)).map((f) => f.current);
+  const moves = Object.values(PAIRS).filter((f) => old.includes(f.old));
+  const now = moves.map((f) => f.current);
   const list = (names) => names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-  return `hb: this project still uses ${list(old)}; the new name${now.length > 1 ? 's are' : ' is'} ${list(now)}`;
+  return [
+    `hb: this project still uses ${list(old)}; the new name${now.length > 1 ? 's are' : ' is'} ${list(now)}`,
+    fromRoot(dir),
+    ...(old.includes(PAIRS.state.old) ? [stateMoveSafety] : []),
+    ...moves.map(({ old, current }) => moveHelp(old, current)),
+    retryMove,
+  ].join('\n');
 }

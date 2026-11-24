@@ -38,7 +38,7 @@ The diagram shows what each part is and what calls, reads or writes what. Boxes 
 
 ```mermaid
 flowchart TD
-  builder["hb builder<br/>harness.json, release lifecycle"]
+  builder["hb builder<br/>hornbook.json, release lifecycle"]
   release["release<br/>numbered, never changes"]
   project["your project<br/>the active release, beside your files"]
   subgraph comps ["components/"]
@@ -89,7 +89,7 @@ flowchart TD
   integ -->|"is main unless the task names another"| main
 ```
 
-- **hb builder:** exists so one tool builds, checks, installs and rolls back a harness from a manifest, `harness.json`.
+- **hb builder:** exists so one tool builds, checks, installs and rolls back a harness from a manifest, `hornbook.json`.
 - **release:** exists so a project always runs a numbered build that cannot change under it.
 - **your project:** is where the active release sits beside your own files, so the harness never has to be copied by hand.
 - **components/:** are the ingredients the builder assembles, kept as plain directories so each can be changed and checked alone.
@@ -121,8 +121,8 @@ Mechanism detail for each workflow is in [Workflows explained](../workflows.md).
 |---|---|
 | **Builder** (`hb`) | The command-line tool that builds, installs and checks harnesses. |
 | **Component** | One ingredient: a skill pack, a plugin, the policy, the workflows, the backlog script, or a tool such as Archon. It is either kept locally or fetched from GitHub at a pinned version. |
-| **Manifest** (`harness.json`) | Your project's list of components and settings. It builds on a shared default profile. |
-| **Release** | A built, numbered harness that never changes once built. It is named after your project and the version in `harness.json`, for example `my-project-0.1.0`. |
+| **Manifest** (`hornbook.json`) | Your project's list of components and settings. It builds on a shared default profile. |
+| **Release** | A built, numbered harness that never changes once built. It is named after your project and the version in `hornbook.json`, for example `my-project-0.1.0`. |
 | **Active harness** | The release your project currently uses. Only commands that activate a release change it: `hb apply`, `hb install`, `hb activate`, `hb upgrade` and `hb rollback`. |
 | **Policy** | The one set of working rules every agent receives, for example "questions to people carry context", "evidence names the command that was run" and "write in the task's language". |
 | **Workflow** | A fixed sequence of steps that Archon runs, for example `harness-task`: implement, review, fix, re-review. |
@@ -141,7 +141,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 ### Where things run
 
-- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for delivery and backlog work — finding, creating, editing and splitting tasks, grooming and keeping the backlog healthy, implementing, reviewing and accepting, and showing the backlog on a scratch board, and the hb-testing skill when they write or review tests. The hb-archon skill is for people who create or change harness workflows, so a default release leaves it out: it comes from the optional `authoring` component, which `hb component enable authoring` turns on in `harness.json` and `hb upgrade` then builds and installs. Every build also generates the `hb-guide` skill from the builder's guide, with a map of the installed release and the recovery steps. Agents load it before they work, and `hb guide` prints the same text for people.
+- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for delivery and backlog work — finding, creating, editing and splitting tasks, grooming and keeping the backlog healthy, implementing, reviewing and accepting, and showing the backlog on a scratch board, and the hb-testing skill when they write or review tests. The hb-archon skill is for people who create or change harness workflows, so a default release leaves it out: it comes from the optional `authoring` component, which `hb component enable authoring` turns on in `hornbook.json` and `hb upgrade` then builds and installs. Every build also generates the `hb-guide` skill from the builder's guide, with a map of the installed release and the recovery steps. Agents load it before they work, and `hb guide` prints the same text for people.
 
   If skill discovery omits `hb-guide`, read the installed `SKILL.md` for the surface you run on: Claude Code uses `.claude/skills/hb-guide/SKILL.md` and Codex uses `.agents/skills/hb-guide/SKILL.md`, which is also where a Pi step finds it. Only your own surface's path applies, and a project that does not configure that surface need not have it. A workflow node that cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow or silently skipping it.
 - **Archon:** runs each workflow in its own git worktree, a separate checkout on its own branch, so a run never disturbs your working copy. Its web page shows every run: run `hb ui`, then open <http://127.0.0.1:3090>. With `--project <dir>` repeated, the same page carries a tab for each named project alongside Archon, each showing the project's manifest name and active release id and embedding a read-only board of that project's backlog.

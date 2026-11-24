@@ -7,14 +7,15 @@ import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { lockProject } from '../src/build.mjs';
 import { checkShippedPins, loadManifest, validate } from '../src/manifest.mjs';
+import { lockPath } from '../src/names.mjs';
 import { resolveComponent } from '../src/resolve.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const SHIPPED = path.join(repoRoot, 'profiles/default/harness.json');
-const SHIPPED_LOCK = path.join(repoRoot, 'harness.lock.json');
+const SHIPPED = path.join(repoRoot, 'profiles/default/hornbook.json');
+const SHIPPED_LOCK = lockPath(repoRoot);
 const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm', 'shunt'];
 const originalFetch = globalThis.fetch;
 let tmp;
@@ -140,7 +141,7 @@ function builderCopy(name, edit = () => {}) {
   for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md', 'docs/guide', 'docs/model-guidance.json', 'LICENSE']) {
     fs.cpSync(path.join(repoRoot, f), path.join(dir, f), { recursive: true });
   }
-  const file = path.join(dir, 'profiles/default/harness.json');
+  const file = path.join(dir, 'profiles/default/hornbook.json');
   const profile = readJson(file);
   edit(profile);
   writeJson(file, profile);
@@ -178,7 +179,7 @@ test('checkShippedPins passes the shipped profile and refuses each unpinned shap
   const shipped = readJson(SHIPPED);
   assert.doesNotThrow(() => checkShippedPins(SHIPPED, shipped.components));
   const cases = [
-    ['a range on a release', (c) => { c.archon.source.constraint = '0.13'; }, /profiles\/default\/harness\.json: archon: constraint "0\.13" is not one exact version; set source\.constraint to one exact version x\.y\.z$/],
+    ['a range on a release', (c) => { c.archon.source.constraint = '0.13'; }, /profiles\/default\/hornbook\.json: archon: constraint "0\.13" is not one exact version; set source\.constraint to one exact version x\.y\.z$/],
     ['a range on a git source', (c) => { c.egm.source.constraint = '0'; }, /egm: constraint "0" is not one exact version/],
     ['no pin on a git source', (c) => { delete c.shunt.source.commit; }, /shunt: has no pin; set source\.constraint to one exact version x\.y\.z, or source\.commit to a full commit id/],
     ['no pin on a release', (c) => { delete c.rtk.source.constraint; }, /rtk: has no pin; set source\.constraint to one exact version x\.y\.z$/],
@@ -195,6 +196,16 @@ test('checkShippedPins passes the shipped profile and refuses each unpinned shap
   }
 });
 
+test('hb:default resolves through only the shipped hornbook.json profile', () => {
+  const dir = project('default-profile', {}, { extends: 'hb:default' });
+  const manifest = loadManifest(dir);
+  const folder = path.dirname(SHIPPED);
+  assert.ok(fs.existsSync(path.join(folder, 'hornbook.json')), 'shipped hornbook.json is missing');
+  assert.equal(fs.existsSync(path.join(folder, 'harness.json')), false, 'legacy profile still ships');
+  const profile = readJson(path.join(folder, 'hornbook.json'));
+  for (const id of OUTSIDE) assert.deepEqual(manifest.components[id], profile.components[id], id);
+});
+
 test('a project keeps a range in its own harness.json, while validate refuses a malformed commit in any manifest', () => {
   const ranged = project('ranged', { archon: { source: { type: 'github-release', repo: 'coleam00/Archon', constraint: '0.13' } } }, { extends: 'hb:default' });
   assert.equal(loadManifest(ranged).components.archon.source.constraint, '0.13');
@@ -207,7 +218,7 @@ test('a project keeps a range in its own harness.json, while validate refuses a 
   assert.throws(() => validate(manifest({ type: 'github-release', repo: 'a/b', constraint: '1.0.0', commit: 'b'.repeat(40) }, 'tool', { assets: {} })), /up: commit is for a git source/);
 });
 
-test('each shipped pin equals the release or commit locked in harness.lock.json', () => {
+test('each shipped pin equals the release or commit locked in the project lock', () => {
   const profile = readJson(SHIPPED).components;
   const lock = readJson(SHIPPED_LOCK).components;
   for (const id of OUTSIDE) assert.deepEqual(lock[id].source, profile[id].source, id);
@@ -488,11 +499,12 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
     assert.ok(found >= 0, `guide upgrade order is missing ${line}`);
     at += found + 1;
   }
-  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install .harness/build/<release> --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate .harness/build/<release>'];
+  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install "<candidate-path>" --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate "<candidate-path>"'];
   let pos = guide.indexOf('Upgrading one outside component on purpose');
   assert.ok(pos >= 0, 'guide tool upgrade section is missing');
   const end = guide.indexOf('\n4. **Run the project', pos);
   assert.ok(end > pos, 'guide tool upgrade section has no end');
+  assert.match(guide.slice(pos, end), /Use the build’s printed `dir` for `<candidate-path>` and `release` for `<release>`/);
   for (const c of commands) {
     const found = guide.indexOf(c, pos);
     assert.ok(found > pos && found < end, `guide tool order is missing ${c} after the previous step`);
@@ -502,10 +514,10 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
   assert.match(guide, /DH-147/);
   const readme = doc('docs/readme-reference.md');
   assert.match(readme, /"constraint":"5\.3\.3"/);
-  assert.match(readme, /hb install \.harness\/build\/my-project-0\.2\.1 --no-activate/);
+  assert.match(readme, /hb install \.hornbook\/build\/my-project-0\.2\.1 --no-activate/);
   assert.match(readme, /guide\/updating\.md#keeping-the-harness-up-to-date/);
   assert.match(readme, /a moved release is refused/);
-  assert.match(readme, /a range in your own `harness\.json` still moves within that range/);
+  assert.match(readme, /a range in your own `hornbook\.json` still moves within that range/);
   assert.match(readme, /checksum file on every refresh, even when its pin is unchanged/);
   assert.match(readme, /at most three attempts in total, after 200 ms and then 400 ms/);
   assert.match(readme, /A sustained outage still blocks a full refresh/);

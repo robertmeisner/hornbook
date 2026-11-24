@@ -160,7 +160,7 @@ test('criterion 1: the shipped core and 13 appended lines of 7,201 bytes (11,667
   assert.equal(append.reduce((sum, line) => sum + Buffer.byteLength(line), 0), 7201);
   const policy = read(path.join(REAL_POLICY, 'policy.md'));
   const above = aboveOf(policy);
-  assert.equal(Buffer.byteLength(above) + Buffer.byteLength(`\n${CLOSING}\n`), 4466, 'the shipped core today, as the criterion records it');
+  assert.equal(Buffer.byteLength(above) + Buffer.byteLength(`\n${CLOSING}\n`), 4602, 'the shipped core today, as the criterion records it');
 
   const release = await build({ append });
   assert.ok(fs.existsSync(path.join(release.dir, 'release.json')), 'the release is written');

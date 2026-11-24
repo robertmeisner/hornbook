@@ -232,7 +232,7 @@ test('disabling shell-guard removes it from the next build', async () => {
 });
 
 test('the default profile ships shell-guard disabled, and an explicit enable builds it', async () => {
-  const shipped = readJson(path.join(repoRoot, 'profiles/default/harness.json')).components['shell-guard'];
+  const shipped = readJson(path.join(repoRoot, 'profiles/default/hornbook.json')).components['shell-guard'];
   assert.equal(shipped.kind, 'plugin');
   assert.deepEqual(shipped.source, { type: 'local', path: '../../components/hb-shell-guard' });
   assert.equal(shipped.enabled, false);

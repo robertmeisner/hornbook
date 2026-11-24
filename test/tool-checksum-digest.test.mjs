@@ -204,7 +204,7 @@ test('AC2: a metadata read that never answers times out per attempt, then resolv
 });
 
 test('Scope: the shipped archon and rtk pins resolve against stubbed metadata with their locked hashes', async () => {
-  const profile = readJson(path.join(repoRoot, 'profiles/default/harness.json')).components;
+  const profile = readJson(path.join(repoRoot, 'profiles/default/hornbook.json')).components;
   const locked = readJson(path.join(repoRoot, 'harness.lock.json')).components;
   for (const id of ['archon', 'rtk']) {
     const c = structuredClone(profile[id]);

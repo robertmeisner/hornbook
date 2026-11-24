@@ -11,7 +11,7 @@ import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const root = path.join(import.meta.dirname, '..');
-const profilePath = path.join(root, 'profiles/default/harness.json');
+const profilePath = path.join(root, 'profiles/default/hornbook.json');
 const profile = readJson(profilePath);
 const cli = path.join(root, 'bin/hb.mjs');
 const guards = ['read-guard', 'shell-guard'];

@@ -183,33 +183,39 @@ export function checkGateRules(name, yaml) {
 
 ## The push and drift checks in verify
 
-`components/workflows/.shared/gate.mjs` lines 32-41:
+Excerpt from `verify` in `components/workflows/.shared/gate.mjs`. The lookup uses the project’s active state folder.
 
 ```js
 function verify(release, digest) {
-  if (!fs.existsSync('.harness/ledger.json')) die('no .harness/ledger.json; activation is not committed and pushed');
-  const ledger = readJson('.harness/ledger.json');
+  const ledgerFile = statePath('.', 'ledger.json');
+  if (!fs.existsSync(ledgerFile)) die(`no ${ledgerFile}; activation is not committed and pushed`);
+  const ledger = readJson(ledgerFile);
   if (ledger.release !== release) die(`worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`);
   const drift = Object.entries({ ...ledger.files, ...ledger.preexisting }).filter(([f, h]) => !fs.existsSync(f) || hashFile(f) !== h).map(([f]) => f);
-  const roots = ['.archon/workflows/harness', '.harness/bin', ...(fs.existsSync('.harness/rules') ? fs.readdirSync('.harness/rules').map((d) => `.harness/rules/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
+  const rulesDir = stateRel('.', 'rules');
+  const roots = ['.archon/workflows/harness', stateRel('.', 'bin'), ...(fs.existsSync(rulesDir) ? fs.readdirSync(rulesDir).map((d) => `${rulesDir}/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
   roots.push(...new Set(Object.keys({ ...ledger.files, ...ledger.preexisting }).map((f) => f.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)?.[1]).filter(Boolean)));
   for (const root of roots) for (const f of walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
   if (drift.length) die(`harness surfaces drifted: ${drift.join(', ')}`);
   if (coreDigest() !== digest) die('core digest differs from the digest built into this workflow');
+  console.log(`harness ${release} verified`);
+}
 ```
 
 ## provenance.json and the workflow digest
 
-`components/workflows/.shared/gate.mjs` lines 142-155:
+Excerpts from `provenance` in `components/workflows/.shared/gate.mjs`.
 
 ```js
 function provenance(outDir, runId, workflow, task) {
-  const git = (...a) => spawnSync('git', a, { encoding: 'utf8' }).stdout.trim();
+  const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' }).stdout.trim();
   const identity = readJson(`${SHARED}/identity.json`);
-  const active = readJson('.harness/active.json');
+  const active = readJson(statePath('.', 'active.json'));
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
+  // …
   const record = {
-    run: runId, workflow, task, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
+    ...(snapshot && { criteriaSnapshot: snapshot }),
+    run: runId, workflow, task: originalTask, claimBaseline: workflow === 'harness-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
@@ -217,6 +223,7 @@ function provenance(outDir, runId, workflow, task) {
   };
   fs.writeFileSync(path.join(outDir, 'provenance.json'), JSON.stringify(record, null, 2));
   console.log(JSON.stringify({ release: record.release, baseline: record.baseline }));
+}
 ```
 
 ## Second workflows component and merged shared maps
@@ -236,7 +243,7 @@ function provenance(outDir, runId, workflow, task) {
 
 ## The default workflows component and its shared folder
 
-`profiles/default/harness.json` lines 71-75:
+The `workflows` entry in `profiles/default/hornbook.json`.
 
 ```json
     "workflows": {

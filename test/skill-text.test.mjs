@@ -164,7 +164,7 @@ test('AC 2: every built node on Claude that names a skill holds its rules, or de
   assert.ok(checked > 0, 'some node on Claude names a skill');
 });
 
-const allowedNames = [...JSON.parse(fs.readFileSync(path.join(REPO, 'profiles/default/harness.json'), 'utf8')).archon.workflowSkills, 'hb-guide'];
+const allowedNames = [...JSON.parse(fs.readFileSync(path.join(REPO, 'profiles/default/hornbook.json'), 'utf8')).archon.workflowSkills, 'hb-guide'];
 function missingSkills(workflow, id, text) {
   const allowed = skillsLine(text);
   if (!allowed) return [];

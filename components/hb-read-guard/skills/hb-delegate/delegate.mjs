@@ -150,8 +150,10 @@ async function atomicWrite(destination, text, uid, mode = 0o600) {
     const pending = path.join(tmp, 'output');
     const file = await fs.open(pending, 'wx', 0o600);
     try {
+      await file.chmod(0o600);
+      if (!ownedFile(await file.stat(), uid, 0o600)) throw Error();
       await file.writeFile(text);
-      await file.chmod(mode);
+      if (mode !== 0o600) await file.chmod(mode);
       if (!ownedFile(await file.stat(), uid, mode)) throw Error();
     } finally { await file.close(); }
     await fs.rename(pending, destination);

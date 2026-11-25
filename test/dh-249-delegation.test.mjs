@@ -214,6 +214,36 @@ test('only a terminal can approve, and either workflow marker closes approval an
   assert.equal(calls, 0);
 });
 
+test('approval refuses an unverifiable file before writing any allowance bytes', posix, async () => {
+  const home = path.join(TEST_TMP, 'unprotected');
+  await fs.mkdir(home);
+  const setup = tty + `
+    const { default: fs } = await import('node:fs/promises');
+    const open = fs.open;
+    let writes = 0;
+    fs.open = async (...args) => {
+      const file = await open(...args);
+      const stat = file.stat.bind(file);
+      file.stat = async () => {
+        const info = await stat();
+        info.mode |= 0o044;
+        return info;
+      };
+      const writeFile = file.writeFile.bind(file);
+      file.writeFile = (...args) => {
+        writes++;
+        return writeFile(...args);
+      };
+      return file;
+    };
+    process.on('exit', () => assert.equal(writes, 0, 'allowance bytes written before verifying permissions'));
+  `;
+  const result = invoke(approve, { extraEnv: { HB_HOME: home }, setup });
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, 'delegate: cannot record delegation allowance\n');
+  assert.deepEqual(await fs.readdir(home), []);
+});
+
 test('unsupported hosts refuse before writing an allowance or dispatching', async () => {
   const home = path.join(TEST_TMP, 'unsupported');
   await fs.mkdir(home);

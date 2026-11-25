@@ -1,5 +1,7 @@
 # Hornbook guide: parallel work
 
+The commands below describe the default `origin` workflow. With [private workflow routing](tasks.md#private-workflow-remote) enabled by a supporting release, claim and task refresh use the private task and integration branches. A dry run can update the selected route's tracking refs while leaving both remote repositories unchanged. For a checkout left behind by overlapping edits, use the ledger ref in the command's recovery message. Lane and managed landing support are outside the staged task route.
+
 ### Several agents at once
 
 - **Taking work:** each agent names itself on every change. `hb task next` gives an agent the next task it may take, and `hb task next --parallel <n>` proposes a set of tasks to run at once (see "Working in parallel" below). When `hb task next` finds nothing it exits 1 and starts with `no task is available for this actor`, then gives one line per unfinished task with its reason, each starting with the task's id (or `no unfinished task`).

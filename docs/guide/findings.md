@@ -10,6 +10,8 @@ A proven interrupted attempt is retained under `post-fix/<round>.interrupted-<un
 
 ### Weighing findings
 
+For [private workflow routing](tasks.md#private-workflow-remote), the task component selects the task head and checks integration reachability using the configured private route. Use the refs printed by `hb task next-step` for an independent review. The managed recheck and adjudication procedures below require a release that supports those workflows on the selected route.
+
 Every blocker finding from a Grill or task recheck, and every blocker or legacy should finding of a code review or recheck, needs a decision from the coordinator before the task can move on. A workflow can prepare that decision, but only the coordinator makes it.
 
 For a task you deliver, at IMPLEMENTING, REVIEW or VERIFY, `hb deliver` prepares it. A call that starts with open findings, made by the task's coordinator or a delegate it recorded, launches `hornbook-adjudicate` for the subject the stop names (code findings when any is open, otherwise task findings), waits for it and returns `confirmation-required`: the run id, each finding's proposed disposition and reason, the proposal's sha256 and the one command that confirms it. The weighing is a launch like the build, so under the default `auto` setting it checks capacity; under `declared` the call needs `--admission` (one typed admission covers that launch). It writes nothing to the ledger:

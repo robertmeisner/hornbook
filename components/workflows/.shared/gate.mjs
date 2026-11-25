@@ -697,7 +697,9 @@ async function groomBaseline(outDir) {
   if (typeof ref !== 'string' || !ref.trim()) die('groom baseline is missing');
   let baseline;
   for (const revision of [`refs/remotes/origin/${ref}`, ref, `refs/heads/${ref}`]) {
-    const resolved = git('rev-parse', '--verify', '--end-of-options', revision);
+    // A commit type hint can disambiguate a hex prefix shared with a non-commit.
+    const input = /^[0-9a-f]{4,64}$/i.test(revision) ? `${revision}^{commit}` : revision;
+    const resolved = git('rev-parse', '--verify', '--end-of-options', input);
     if (resolved.status !== 0) continue;
     // Peel the object ID so Git cannot read the suffix as part of a path or commit-message search.
     const commit = git('rev-parse', '--verify', `${resolved.stdout.trim()}^{commit}`);

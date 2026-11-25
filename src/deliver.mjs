@@ -4,7 +4,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, checkRun, deliveryLines, journalLines, runArtifactsOf, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, checkRun, deliveryLines, journalLines, RECOVERY_MODES, runArtifactsOf, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
@@ -19,6 +19,26 @@ import { showState, stateRel, currentWorkflow } from './names.mjs';
 const NAMING_MS = 300000;
 const ENDED = ['completed', 'failed', 'cancelled'];
 const spendStopped = (entry) => typeof entry?.stopped === 'string' && entry.stopped;
+
+function conflictingSpendStops(receipts, rows, record) {
+  const stops = new Map();
+  const conflicts = (attempt, stopped) => {
+    if (stopped === undefined) return false;
+    if (stops.has(attempt) && stops.get(attempt) !== stopped) return true;
+    stops.set(attempt, stopped);
+    return false;
+  };
+  let recoveryAttempt = 0;
+  for (const row of rows) {
+    if (RECOVERY_MODES.includes(row.recovery) && Number.isSafeInteger(row.attempt)) {
+      recoveryAttempt = Math.max(recoveryAttempt, row.attempt);
+    }
+    // The live spend watcher writes its stop without an attempt number after the recovery journal marks the attempt.
+    const liveStop = spendStopped(row) && !row.verdict && !row.artifacts;
+    if (conflicts(row.attempt ?? (liveStop ? recoveryAttempt : 0), row.stopped)) return true;
+  }
+  return [...receipts, record].some((row) => conflicts(row?.attempt ?? 0, row?.stopped));
+}
 
 function prooflessCoordinatorStop({ artifacts, run, record, journaled, id, version, decisions }) {
   const saved = readJson(path.join(artifacts, 'implement-stop.json'), null);
@@ -361,8 +381,7 @@ export async function deliver(project, id, actor, {
           if (record && (record.run !== run || !identifiesBuild(record.provenance) || record.provenance.release !== release
               || record.provenance.criteriaSnapshot?.version !== provenance.criteriaSnapshot?.version
               || (record.workflow && record.workflow !== detail.workflow_name) || (record.baseline && record.baseline !== baseline))) continue;
-          const reportedStops = new Set([...runReceipts, ...rows, record].map((r) => r?.stopped).filter((value) => value !== undefined));
-          if (reportedStops.size > 1) continue;
+          if (conflictingSpendStops(runReceipts, rows, record)) continue;
           const coordinator = prooflessCoordinatorStop({ artifacts, run, record, id,
             journaled: rows.some((r) => r.artifacts && currentWorkflow(r.workflow) === 'hornbook-task'),
             version: state.show.version, decisions: state.show.interpretations ?? [] });

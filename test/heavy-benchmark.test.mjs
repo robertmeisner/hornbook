@@ -88,8 +88,10 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${name}.yaml`), workflow(model));
   }
+  const lockFingerprint = 'c'.repeat(64);
+  writeJson(join(release, 'archon/hornbook/.shared/identity.json'), { release: releaseId, lockFingerprint });
   const content = treeHash(release);
-  writeJson(join(release, 'release.json'), { id: releaseId, content, archon: { provider: 'claude', model } });
+  writeJson(join(release, 'release.json'), { id: releaseId, content, lockFingerprint, archon: { provider: 'claude', model } });
   const config = {
     dataset: { path: dataset, revision: 'b'.repeat(40) }, releaseId, provider: 'claude', model, gateway: 'http://internal:8000',
     count: 2, seed, mode: 'local', perArm: { nanoUsd: 0, tokens: 2000, seconds: 60, cpus: 1, memoryMb: 2048 },
@@ -97,6 +99,7 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
   const plan = makePlan(TEST_TMP, config);
   assert.deepEqual(plan.ids, selectTasks(ids, 2, seed));
   assert.equal(plan.release.content, content);
+  assert.equal(plan.release.lockFingerprint, lockFingerprint);
   assert.equal(plan.release.gateway, 'http://internal:8000');
   assert.equal(plan.estimatedMaxUsd, 0);
   assert.throws(() => makePlan(TEST_TMP, { ...config, model: 'wrong' }), /Model mismatch/);

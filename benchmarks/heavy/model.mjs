@@ -2,16 +2,20 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runEnv } from '../../src/archon.mjs';
 import { parseNodes } from '../../src/models.mjs';
-import { workflowLayout } from '../../src/names.mjs';
+import { sharedWorkflowFile, workflowLayout } from '../../src/names.mjs';
 import { readRelease } from '../../src/project.mjs';
 import { walk } from '../../src/util.mjs';
 
+const routeField = /^(fallbackModel|providerConfig|env)$/;
 const scalar = value => value?.trim().replace(/^(['"])([^'"]+)\1$/, '$2');
 
 export function verifyRenderedModels(workflows, { provider, model }) {
   const bindings = {};
   for (const [name, source] of Object.entries(workflows)) {
     const { lines, nodes, owner } = parseNodes(source);
+    if (lines.some(line => /^(fallbackModel|providerConfig|env):/.test(line))) {
+      throw new Error(`Cannot verify a single model and route for ${name}`);
+    }
     const defaults = Object.fromEntries(lines.flatMap(line => {
       const match = /^(provider|model):\s+(.+)$/.exec(line);
       return match ? [[match[1], scalar(match[2])]] : [];
@@ -22,7 +26,7 @@ export function verifyRenderedModels(workflows, { provider, model }) {
         return entry && scalar(lines[entry.line].slice(lines[entry.line].indexOf(':') + 1));
       };
       const step = `${name}.${node.id}`;
-      if (node.keys.some(key => key.name === 'fallbackModel' || key.name === 'providerConfig' || key.name === 'env')
+      if (node.keys.some(key => routeField.test(key.name))
           || lines.some((line, i) => owner[i] === node && /^ {8}(model|provider|fallbackModel|env):/.test(line))) {
         throw new Error(`Cannot verify a single model and route for ${step}`);
       }
@@ -41,14 +45,19 @@ export function inspectRelease(project, id, { provider, model, gateway }) {
   if (release?.id !== id || !/^[a-f0-9]{64}$/.test(release.content)) {
     throw new Error('Selected release is missing or its content cannot be verified');
   }
+  const identity = JSON.parse(readFileSync(sharedWorkflowFile(dir, 'identity.json'), 'utf8'));
+  if (identity.release !== id || !/^[a-f0-9]{64}$/.test(identity.lockFingerprint) || identity.lockFingerprint !== release.lockFingerprint) {
+    throw new Error('Selected release has an inconsistent lock fingerprint');
+  }
   const root = join(dir, workflowLayout(dir).release);
-  const sources = Object.fromEntries(walk(root).filter(file => /^[\w-]+\/[\w-]+\.yaml$/.test(file))
-    .map(file => [file.split('/')[0], readFileSync(join(root, file), 'utf8')]));
-  for (const workflow of ['hornbook-groom', 'hornbook-task']) {
+  const sources = Object.fromEntries(walk(root).filter(file => file.endsWith('.yaml') && !file.startsWith('.shared/'))
+    .map(file => [file, readFileSync(join(root, file), 'utf8')]));
+  const workflows = ['hornbook-groom', 'hornbook-task'].map(name => `${name}/${name}.yaml`);
+  for (const workflow of workflows) {
     if (!sources[workflow]) throw new Error(`Selected release is missing ${workflow}`);
   }
   const bindings = verifyRenderedModels(sources, { provider, model });
-  for (const workflow of ['hornbook-groom', 'hornbook-task']) {
+  for (const workflow of workflows) {
     if (!Object.keys(bindings).some(step => step.startsWith(`${workflow}.`))) {
       throw new Error(`Selected release has no verifiable model steps in ${workflow}`);
     }

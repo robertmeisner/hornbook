@@ -20,17 +20,18 @@ function* parents(dir) {
 
 // Linked worktrees share the primary checkout's manifest. Their own manifest can be part of a proposed change.
 export function workflowConfig(project, git) {
-  if (!fs.existsSync(path.join(project, '.git'))) {
-    for (const parent of parents(real(project) ?? path.resolve(project))) {
-      if (!fs.existsSync(path.join(parent, '.git'))) continue;
-      project = parent;
-      break;
-    }
+  const options = { allowFail: true, env: { ...quietRouteTrace, GIT_DIR: undefined, GIT_COMMON_DIR: undefined, GIT_WORK_TREE: undefined } };
+  const dir = real(project) ?? path.resolve(project);
+  if ([dir, ...parents(dir)].some((candidate) => fs.existsSync(path.join(candidate, '.git')))) {
+    // A .git entry alone does not identify a worktree. Git can skip an empty intermediate directory.
+    const top = git(dir, ['rev-parse', '--show-toplevel'], { ...options, raw: true });
+    const checkout = top.ok && real(top.out.replace(/\r?\n$/, ''));
+    if (!checkout || !commonDir(checkout)) throw refuse('the checkout root could not be identified');
+    project = checkout;
   }
   let primary = project;
   const common = commonDir(project);
   if (common && !fs.statSync(path.join(project, '.git')).isDirectory()) {
-    const options = { allowFail: true, env: { ...quietRouteTrace, GIT_DIR: undefined, GIT_COMMON_DIR: undefined, GIT_WORK_TREE: undefined } };
     const local = git(project, ['rev-parse', '--absolute-git-dir'], options);
     if (!local.ok) throw refuse('the checkout Git directory could not be identified');
     // A primary checkout can have a .git pointer too. Git may list its data directory as the main worktree.

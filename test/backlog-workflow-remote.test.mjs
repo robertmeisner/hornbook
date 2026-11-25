@@ -250,6 +250,14 @@ test('staged host and unsupported task commands refuse before contacting either 
   const fromSubdir = host('apply', '--project', nested);
   assert.equal(fromSubdir.status, 1, fromSubdir.stderr);
   assert.match(fromSubdir.stderr, /workflowRemote routing refused: hb apply is unavailable/);
+  fs.mkdirSync(path.join(nested, '.git'));
+  const deeper = path.join(nested, 'deeper');
+  fs.mkdirSync(deeper);
+  assert.equal(fs.realpathSync(git(deeper, 'rev-parse', '--show-toplevel')), fs.realpathSync(linked));
+  const pastEmptyGit = host('apply', '--project', deeper);
+  assert.deepEqual(evidence.contacts(), []);
+  assert.equal(pastEmptyGit.status, 1, pastEmptyGit.stderr);
+  assert.match(pastEmptyGit.stderr, /workflowRemote routing refused: hb apply is unavailable/);
   const other = clone(root, publicRepo, 'ordinary');
   assert.match(host('ui', '--project', project, '--project', other, '--port=65536').stderr, /hb ui is unavailable/);
   assert.match(run(project, ['direct'], { env: evidence.env }).stderr, /hb task direct is unavailable/);

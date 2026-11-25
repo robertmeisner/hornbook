@@ -48,7 +48,7 @@ node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs bulk-read --qu
 node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs code-write --spec "Write a unit test" --reference src/main.mjs --output test/main.test.mjs
 ```
 
-Repeat `--file` or `--reference` for each input. The command sends the question or specification and only those regular files, labeled by project-relative path, to DeepSeek. Paths and symlink targets must stay inside the real project root. Keep directories and symlinks stable throughout the invocation. Bulk reads print the answer. Code writes replace the selected output atomically after a complete answer.
+Repeat `--file` or `--reference` for each input. The command sends the question or specification and only those regular files, labeled by project-relative path, to DeepSeek. Paths and symlink targets must stay inside the real project root. Use paths without `..` and keep directories and symlinks stable throughout the invocation. Bulk reads print the answer. Code writes replace the selected output atomically after a complete answer and preserve its ordinary permission bits.
 
 The allowance records the operator identity in `HB_HOME/delegation-allowance.json` with mode `0600`, using the home directory when `HB_HOME` is unset. The trusted operator and user account control this local setting. It applies to each request individually. The allowance and workflow markers provide no isolation between processes under the same user account.
 
@@ -56,7 +56,7 @@ The command refuses ambiguous or invalid configuration, an unsupported model, a 
 
 Either Archon workflow marker closes approval and transport, even if its value is empty or invalid. In a workflow use a bounded read or search. See [Guards in workflow steps](#guards-in-workflow-steps) for where the Claude hook runs.
 
-## Guards in workflow steps
+### Guards in workflow steps
 
 Claude Code loads a project's plugins for a person working in it, but a workflow step is a separate Claude session that Archon starts, and Archon switches off every installed plugin the step does not name. A step that names none therefore runs with all of them off, `hb-read-guard` included. `archon.workflowPlugins` in `hornbook.json` lists the plugin components whose plugins the Claude steps name:
 

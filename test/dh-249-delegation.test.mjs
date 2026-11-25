@@ -43,25 +43,35 @@ Object.defineProperty(process.stdin, 'isTTY', { value: true });
 Object.defineProperty(process.stdout, 'isTTY', { value: true });
 `;
 
-function invoke(argv, { extraEnv = {}, setup = '', expectedContent } = {}) {
+function invoke(argv, { extraEnv = {}, setup = '', expectedContent, status = 200 } = {}) {
   const stub = `
     import assert from 'node:assert/strict';
+    import { EventEmitter } from 'node:events';
+    import https from 'node:https';
+    import { Readable } from 'node:stream';
     ${setup}
     let calls = 0;
-    globalThis.fetch = async (url, opts) => {
-      assert.equal(++calls, 1);
+    https.request = (url, opts, respond) => {
+      calls++;
       assert.equal(url, 'https://api.deepseek.com/anthropic/v1/messages');
       assert.equal(opts.method, 'POST');
-      assert.equal(opts.redirect, 'error');
+      assert.ok(opts.signal instanceof AbortSignal);
       assert.deepEqual(opts.headers, {
         'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': ${JSON.stringify(key)},
       });
       assert.notEqual(${JSON.stringify(expectedContent)}, undefined);
-      assert.deepEqual(JSON.parse(opts.body), {
-        model: 'deepseek-flash', max_tokens: 4096, messages: [{ role: 'user', content: ${JSON.stringify(expectedContent)} }],
-      });
-      return { ok: true, json: async () => (${JSON.stringify(answer)}) };
+      const request = new EventEmitter();
+      request.end = body => {
+        assert.deepEqual(JSON.parse(body), {
+          model: 'deepseek-flash', max_tokens: 4096, messages: [{ role: 'user', content: ${JSON.stringify(expectedContent)} }],
+        });
+        const response = Readable.from([Buffer.from(${JSON.stringify(JSON.stringify(answer))})]);
+        response.statusCode = calls === 1 ? ${status} : 200;
+        respond(response);
+      };
+      return request;
     };
+    globalThis.fetch = async () => { throw Error('unexpected fetch'); };
     process.on('exit', () => assert.equal(calls, ${expectedContent === undefined ? 0 : 1}));
   `;
   const preload = 'data:text/javascript,' + encodeURIComponent(stub);
@@ -110,22 +120,42 @@ test('installed Claude commands send the exact named files and print or write th
   assert.equal(await fs.readFile(out, 'utf8'), 'answer');
 });
 
+test('code-write preserves the ordinary permissions of an existing executable', posix, async () => {
+  await fs.writeFile(out, 'existing');
+  await fs.chmod(out, 0o755);
+  assert.equal(await run(write, request), 'answer');
+  assert.equal(await fs.readFile(out, 'utf8'), 'answer');
+  assert.equal((await fs.stat(out)).mode & 0o7777, 0o755);
+});
+
 test('named inputs and outputs cannot escape through files or directories', posix, async () => {
   const outside = path.join(TEST_TMP, 'outside');
   await fs.writeFile(outside, 'preserve');
   await fs.symlink(outside, path.join(project, 'escape'));
   await fs.symlink(TEST_TMP, path.join(project, 'escaped-dir'));
+  await fs.mkdir(path.join(TEST_TMP, 'outside-subdir'));
+  await fs.symlink(path.join(TEST_TMP, 'outside-subdir'), path.join(project, 'jump'));
   let calls = 0;
   const options = { ...request, fetcher: async () => { calls++; return success(); } };
-  for (const input of ['escape', 'escaped-dir/outside', '../outside', 'escaped-dir']) {
+  for (const input of ['escape', 'escaped-dir/outside', '../outside', 'escaped-dir', 'jump/../named']) {
     await assert.rejects(run(read.with(4, input), options), /named input inside the project/);
   }
-  for (const output of ['escape', 'escaped-dir/new-output', '../outside']) {
+  for (const output of ['escape', 'escaped-dir/new-output', '../outside', 'jump/../named']) {
     await assert.rejects(run(write.with(6, output), options), /output inside the project/);
   }
   assert.equal(calls, 0);
+  assert.equal(await fs.readFile(path.join(project, 'named'), 'utf8'), 'named content');
   assert.equal(await fs.readFile(outside, 'utf8'), 'preserve');
   await assert.rejects(fs.access(path.join(TEST_TMP, 'new-output')), { code: 'ENOENT' });
+});
+
+test('the installed transport refuses redirects and HTTP 421 without resending the POST', posix, () => {
+  for (const status of [302, 421]) {
+    const result = invoke(read, { expectedContent: readContent, status });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, 'delegate: DeepSeek request failed\n');
+  }
 });
 
 test('only a terminal can approve, and either workflow marker closes approval and transport', posix, async () => {

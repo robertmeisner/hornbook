@@ -15,7 +15,7 @@ node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs bulk-read --qu
 node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs code-write --spec "Write a unit test" --reference src/main.mjs --output test/main.test.mjs
 ```
 
-Repeat `--file` or `--reference` to select regular files. The request includes the question or specification and only those files, labeled by project-relative path. All paths and symlink targets must stay within the real project root. Keep directories and symlinks stable during the invocation. Bulk read prints the answer. Code write replaces the specified output atomically after a complete answer. Review generated code before using it.
+Repeat `--file` or `--reference` to select regular files. The request includes the question or specification and only those files, labeled by project-relative path. All paths and symlink targets must stay within the real project root. Use paths without `..` and keep directories and symlinks stable during the invocation. Bulk read prints the answer. Code write replaces the specified output atomically after a complete answer and preserves its ordinary permission bits. Review generated code before using it.
 
 The allowance records the operator's identity and per-request spend cap in `HB_HOME/delegation-allowance.json` with mode `0600`. With `HB_HOME` unset it uses the home directory. A trusted operator and account are required. The file and workflow markers provide no isolation between processes under that account.
 

@@ -1,7 +1,9 @@
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { json } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 
 function parse(argv) {
@@ -45,8 +47,8 @@ function posixOperator() {
   throw Error('delegation requires verifiable POSIX ownership and permissions');
 }
 
-function privateFile(stat, uid) {
-  return stat.isFile() && stat.uid === uid && (stat.mode & 0o7777) === 0o600;
+function ownedFile(stat, uid, mode) {
+  return stat.isFile() && stat.uid === uid && (stat.mode & 0o7777) === mode;
 }
 
 async function approve(args, env, operator) {
@@ -65,7 +67,7 @@ async function requireAllowance(env, operator) {
   try {
     const file = await fs.open(allowancePath(env), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
-      if (!privateFile(await file.stat(), operator.uid)) throw Error();
+      if (!ownedFile(await file.stat(), operator.uid, 0o600)) throw Error();
       const approval = JSON.parse(await file.readFile('utf8'));
       if (approval?.provider === 'deepseek' && positive(approval.spendUsd) &&
           approval.person === operator.username && Object.keys(approval).length === 3) return approval.spendUsd;
@@ -96,9 +98,15 @@ function inside(root, file) {
   return relative.split(path.sep).join('/');
 }
 
+function namedPath(root, supplied) {
+  // Resolving ".." lexically can select a different file when it follows a symlink.
+  if (supplied.split(path.sep).includes('..')) throw Error();
+  return path.resolve(root, supplied);
+}
+
 async function inputFile(root, input) {
   try {
-    const named = path.resolve(root, input);
+    const named = namedPath(root, input);
     const name = inside(root, named);
     const resolved = await fs.realpath(named);
     inside(root, resolved);
@@ -112,14 +120,18 @@ async function inputFile(root, input) {
 
 async function outputFile(root, output) {
   try {
-    const named = path.resolve(root, output);
+    const named = namedPath(root, output);
     inside(root, named);
     let resolved;
+    let mode = 0o600;
     try {
       const stat = await fs.lstat(named);
       if (!stat.isFile() && !stat.isSymbolicLink()) throw Error();
       resolved = await fs.realpath(named).catch(() => { throw Error(); });
-      if (!(await fs.stat(resolved)).isFile()) throw Error();
+      inside(root, resolved);
+      const target = await fs.stat(resolved);
+      if (!target.isFile()) throw Error();
+      mode = target.mode & 0o777;
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
       const parent = await fs.realpath(path.dirname(named));
@@ -127,26 +139,38 @@ async function outputFile(root, output) {
       resolved = path.join(parent, path.basename(named));
     }
     inside(root, resolved);
-    return resolved;
+    return { file: resolved, mode };
   } catch { throw Error('cannot resolve output inside the project'); }
 }
 
-async function atomicWrite(destination, text, uid) {
+async function atomicWrite(destination, text, uid, mode = 0o600) {
   const tmp = await fs.mkdtemp(path.join(path.dirname(destination), '.hb-delegate-'));
   try {
     await fs.chmod(tmp, 0o700);
     const pending = path.join(tmp, 'output');
     const file = await fs.open(pending, 'wx', 0o600);
     try {
-      await file.chmod(0o600);
-      if (!privateFile(await file.stat(), uid)) throw Error();
       await file.writeFile(text);
+      await file.chmod(mode);
+      if (!ownedFile(await file.stat(), uid, mode)) throw Error();
     } finally { await file.close(); }
     await fs.rename(pending, destination);
   } finally {
     // The rename is the commit point. Cleanup cannot turn a committed write into a reported failure.
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+async function postOnce(url, { method, body, headers, signal }) {
+  const response = await new Promise((resolve, reject) => {
+    // https.request issues one request and leaves redirects and retry decisions to the caller.
+    const request = https.request(url, { method, headers, signal }, resolve);
+    request.once('error', reject);
+    request.end(body);
+  });
+  const ok = response.statusCode >= 200 && response.statusCode < 300;
+  if (!ok) response.destroy();
+  return { ok, json: () => json(response) };
 }
 
 async function deepseek(request, inputs, model, key, fetcher) {
@@ -169,7 +193,7 @@ async function deepseek(request, inputs, model, key, fetcher) {
   } catch { throw Error('DeepSeek request failed'); }
 }
 
-export async function run(argv, { cwd = process.cwd(), env = process.env, fetcher = fetch } = {}) {
+export async function run(argv, { cwd = process.cwd(), env = process.env, fetcher = postOnce } = {}) {
   if (env.WORKFLOW_ID !== undefined || env.ARCHON_NODE_EXECUTION !== undefined) {
     throw Error('delegation is unavailable in a workflow. Use bounded reads or search.');
   }
@@ -186,8 +210,9 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, fetche
   const answer = await deepseek(request, inputs, model, env.DEEPSEEK_API_KEY, fetcher);
   if (target) {
     try {
-      if (await outputFile(root, request.output) !== target) throw Error();
-      await atomicWrite(target, answer, operator.uid);
+      const output = await outputFile(root, request.output);
+      if (output.file !== target.file) throw Error();
+      await atomicWrite(output.file, answer, operator.uid, output.mode);
     } catch { throw Error('cannot write output inside the project'); }
   }
   return answer;

@@ -137,7 +137,7 @@ It exits 0 only when every check passes and every sign-in or key is present, and
 
 ### Protected code rechecks
 
-Use a clean, trusted launch checkout with the active Hornbook release committed. This route requires Linux x64, system Python 3, Landlock ABI 6 or later, seccomp filtering, the installed Archon 0.14.0 executable and matching Codex provider, and working user, mount, PID and IPC namespaces. The host checks filesystem confinement and the reviewer's restricted access to runtime state before starting Archon. The installed `hornbook-recheck.review` binding must be Codex without an environment key.
+Use a clean, trusted launch checkout with the active Hornbook release committed. This route requires Linux x64, system Python 3, Landlock ABI 6 or later, seccomp filtering, the installed Archon 0.14.0 executable and matching Codex provider, and working user, mount, PID and IPC namespaces. The host checks filesystem confinement, creation of an anonymous session keyring and the reviewer's restricted access to runtime state before starting Archon. The installed `hornbook-recheck.review` binding must be Codex without an environment key.
 
 Provision a separate Codex sign-in outside the checkout. Use a trusted standalone Codex executable. For an npm installation, select the native executable.
 
@@ -150,7 +150,7 @@ hb run hornbook-recheck --task APP-7 --subject code --require-step-boundary --pr
 hb run hornbook-recheck --task APP-7 --subject code --require-step-boundary --as human:maintainer
 ```
 
-The host validates the local sign-in file, rejects credentials copied from the ordinary profile and copies only `auth.json`. The supervisor removes the runtime profile at exit and reports cleanup failures. The selected sign-in and approved review inputs are readable by the reviewer. Provider traffic is allowed and there is no network-destination filter. Use a sign-in you are willing to make available to this review. Host homes, credential stores and sibling runs stay outside the filesystem view. The boundary omits ambient variables and Git credential helpers, isolates host abstract Unix sockets, and blocks Linux keyring access. Committed dotenv input in the trusted checkout causes a refusal.
+The host validates the local sign-in file, rejects credentials copied from the ordinary profile and copies only `auth.json`. The supervisor removes the runtime profile at exit and reports cleanup failures. The selected sign-in and approved review inputs are readable by the reviewer. Provider traffic is allowed and there is no network-destination filter. Use a sign-in you are willing to make available to this review. Host homes, credential stores and sibling runs stay outside the filesystem view. The boundary omits ambient variables and Git credential helpers, isolates host abstract Unix sockets, and joins a fresh anonymous session keyring before blocking the Linux keyring syscalls. Committed dotenv input in the trusted checkout causes a refusal.
 
 The reviewer sees a fresh worktree cut from the trusted launch commit, the selected head and its Git history, and the captured ledger and source receipts. The host fetches remote refs with its usual credentials. The confined run uses private Git objects and read-only Git metadata. Writes are confined to the worktree and allocated artifacts and runtime directories. The installed workflow, task scripts, tools and system runtime files are read-only. Checkout cleanliness is required for a passing result.
 

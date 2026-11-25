@@ -59,7 +59,7 @@ def protect_syscalls(review):
         (0x20, 0, 0, 4), (0x15, 1, 0, 0xc000003e), (0x06, 0, 0, deny), # AUDIT_ARCH_X86_64
         (0x20, 0, 0, 0), (0x35, 0, 1, 0x40000000), (0x06, 0, 0, deny), # Reject x32
     ]
-    # Block add_key, request_key and keyctl even in the inherited session keyring.
+    # Block add_key, request_key and keyctl in both boundary layers.
     blocked = (248, 249, 250, 425) # io_uring must not bypass the syscall filter
     if review:
         # Landlock does not mediate permissions, ACLs or filesystem attribute ioctls.
@@ -93,6 +93,8 @@ if mode == "review":
     os.close(fd)
 syscall(446, ruleset, 0)
 os.close(ruleset)
+if mode == "launch" and libc.syscall(250, 1, 0) < 0: # keyctl(KEYCTL_JOIN_SESSION_KEYRING, NULL)
+    raise OSError(c.get_errno(), "cannot join an anonymous session keyring")
 protect_syscalls(mode == "review")
 os.execv(argv[0], argv)
 `;

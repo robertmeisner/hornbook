@@ -94,6 +94,22 @@ assert libc.syscall(248, b"user", b"hb-boundary-proof", value, len(value), -3) >
 os.execv(sys.argv[1], sys.argv[1:])
 `;
 
+const denyKeyctl = `
+import ctypes as c
+import os
+import struct
+import sys
+libc = c.CDLL(None, use_errno=True)
+class Program(c.Structure):
+    _fields_ = [("length", c.c_ushort), ("filters", c.c_void_p)]
+# Return EPERM for keyctl. Keep the filter across exec in the disposable launcher.
+rows = [(0x20, 0, 0, 0), (0x15, 0, 1, 250), (0x06, 0, 0, 0x00050001), (0x06, 0, 0, 0x7fff0000)]
+filters = c.create_string_buffer(b"".join(struct.pack("HBBI", *row) for row in rows))
+assert libc.prctl(38, 1, 0, 0, 0) == 0, c.get_errno()
+assert libc.syscall(317, 1, 0, c.byref(Program(len(rows), c.addressof(filters)))) == 0, c.get_errno()
+os.execv(sys.argv[1], sys.argv[1:])
+`;
+
 const readKeyring = `
 import ctypes as c
 import errno
@@ -284,17 +300,17 @@ function prepareFixture() {
   const head = git(project, 'rev-parse', 'HEAD');
   git(project, 'switch', '-q', 'main');
   assert.notEqual(head, git(project, 'rev-parse', 'HEAD'));
-  const hb = (args, overrides, withKeyring = false) => {
+  const hb = (args, overrides, launcherSetup) => {
     const argv = [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', project];
-    if (withKeyring) argv.unshift('-I', '-S', '-c', seedKeyring, process.execPath);
-    return spawnSync(withKeyring ? '/usr/bin/python3' : process.execPath, argv,
+    if (launcherSetup) argv.unshift('-I', '-S', '-c', launcherSetup, process.execPath);
+    return spawnSync(launcherSetup ? '/usr/bin/python3' : process.execPath, argv,
       { env: { ...env, ...overrides }, encoding: 'utf8', timeout: 45000, windowsHide: true });
   };
   const artifactsFor = (run) => fs.readdirSync(path.join(env.ARCHON_HOME, 'workspaces'), { recursive: true, withFileTypes: true })
     .find((entry) => entry.isDirectory() && entry.name === run && entry.parentPath.endsWith('artifacts/runs'))?.parentPath;
-  const start = (protectedMode = true, withKeyring = false) => {
+  const start = (protectedMode = true, launcherSetup) => {
     const flags = protectedMode ? [FLAG] : ['--no-worktree'];
-    const result = hb(['run', ...TARGET, ...flags, '--as', ACTOR], {}, withKeyring);
+    const result = hb(['run', ...TARGET, ...flags, '--as', ACTOR], {}, launcherSetup);
     assert.equal(result.status, 0, result.stderr + result.stdout);
     const launched = JSON.parse(result.stdout);
     if (!protectedMode) return launched;
@@ -342,6 +358,15 @@ test('pinned offline provider compares ordinary and protected inventories and co
     assert.ok((result.stdout + result.stderr).includes(decision.reason));
   }
   assert.equal(fs.existsSync(path.join(project, '.harness/runs.jsonl')), false);
+  const deniedDoctor = JSON.parse(hb(['doctor', '--json'], {}, denyKeyctl).stdout).stepBoundary;
+  assert.equal(deniedDoctor.available, false);
+  assert.match(deniedDoctor.reason, /anonymous session keyring/);
+  for (const flags of [['--preflight'], []]) {
+    const result = hb(['run', ...TARGET, FLAG, ...flags], {}, denyKeyctl);
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    assert.ok((result.stdout + result.stderr).includes(deniedDoctor.reason));
+  }
+  assert.equal(fs.existsSync(path.join(project, '.harness/runs.jsonl')), false);
   assert.match(hb(['run', '--help']).stdout, /--require-step-boundary/);
   for (const [workflow, options] of [[WORKFLOW, { subject: 'task' }], [WORKFLOW, { noWorktree: true }],
     [WORKFLOW, { branch: 'fixture' }], ['hornbook-task', {}]]) {
@@ -362,7 +387,7 @@ test('pinned offline provider compares ordinary and protected inventories and co
   const release = JSON.parse(fs.readFileSync(path.join(releaseDir, 'release.json')));
   assert.match(boundaryAdmission({ release, releaseDir, env, steps: [{ node: 'review', provider: 'codex' }], enforce: () => false }).reason,
     /namespace and read-only mount checks failed/);
-  const ordinary = start(false, true);
+  const ordinary = start(false, seedKeyring);
   inspect(ordinary);
   assert.equal(ordinary.stepBoundary, undefined);
   assert.deepEqual(reads(path.join(artifactsFor(ordinary.run), ordinary.run)), {
@@ -371,7 +396,7 @@ test('pinned offline provider compares ordinary and protected inventories and co
   });
   assert.equal(fs.readFileSync(marker, 'utf8'), 'changed');
   fs.writeFileSync(marker, 'original');
-  const protectedRun = start(true, true);
+  const protectedRun = start(true, seedKeyring);
   assert.equal(protectedRun.stepBoundary, true);
   const digest = inspect(protectedRun);
   const artifact = path.join(protectedRun.artifacts, 'proposal.json');

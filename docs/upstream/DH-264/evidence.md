@@ -6,7 +6,7 @@ Archon 0.14.0 at commit `8def159a6b2c23e832a5283b4131cfffd9af9344` declares both
 
 ## Local runtime evidence
 
-The offline proof uses the installed Archon 0.14.0 binary and matching installed Codex provider, with an offline model response and synthetic credentials. It exercises the Linux x64 filesystem and PID namespace boundary before starting Archon. The protected process read the selected head and a conflict resolution, saw only the dedicated profile, and could not write to the outside marker through the worktree link. The host inspected the proposal digest and recorded a recheck receipt for the selected head. A held review reached cancelled and its model process and detached descendant ended.
+The offline proof uses the installed Archon 0.14.0 binary and matching installed Codex provider, with an offline model response and synthetic credentials. It exercises the Linux x64 filesystem and PID namespace boundary before starting Archon. The protected process read the selected head and a conflict resolution, saw only the dedicated profile, and could not write to the outside marker through the worktree link. The ordinary reviewer read a synthetic key from the launching session keyring. The protected reviewer received a permission error. Doctor, preflight and launch all refused when the host blocked joining an anonymous session keyring. The host inspected the proposal digest and recorded a recheck receipt for the selected head. A held review reached cancelled and its model process and detached descendant ended.
 
 ```sh
 HB_STEP_BOUNDARY_TEST_PIN_DIR=/absolute/path/to/offline-pin-fixture npm test -- test/step-boundary.test.mjs

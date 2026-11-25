@@ -165,7 +165,7 @@ Delivery guidance uses a concise `hb-delivery` router: read its direct situation
 
 ### Operating notes
 
-For public contributions, require a Linux x64 filesystem and credential boundary for a fresh Codex code recheck. Set up a dedicated sign-in and use `--require-step-boundary` from a trusted checkout. An unreadable final usage record blocks daily admission. [Protected code rechecks](docs/guide/runs.md#protected-code-rechecks)
+For public contributions, require a Linux x64 filesystem and credential boundary for a fresh Codex code recheck. Set up a dedicated sign-in and use `--require-step-boundary` from a trusted checkout. The host must allow a fresh anonymous session keyring for the protected run. An unreadable final usage record blocks daily admission. [Protected code rechecks](docs/guide/runs.md#protected-code-rechecks)
 
 For `hornbook-task`, `hornbook-integrate`, `hornbook-adjudicate` and `hornbook-recheck`, pass the ID with `--task APP-7`. If the flag is missing and the command-line message starts with a task ID, hb refuses before launch. `--preflight` prints the same correction as an `unmet:` line. `hb run hornbook-groom APP-7` still accepts a positional ID. For a run that already has an ID, see the [workflow troubleshooting table](docs/workflows.md#hornbook-task-implement-and-review-a-task) for integration-branch errors.
 

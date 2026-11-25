@@ -106,7 +106,20 @@ node benchmarks/heavy/run.mjs /path/to/project /path/to/config.json --probe
 node benchmarks/heavy/run.mjs /path/to/project /path/to/config.json /path/to/scorecards
 ```
 
-For each pair, the runner creates the fresh project, bare local origin and disposable ledger, then prints an exact `docker exec` command for a second terminal. In that terminal, the operator acts as the named human role holder. Use your own explanations for the two delegation channels.
+For each pair, the runner creates the fresh project, bare local origin and disposable ledger, then prints an exact `docker exec` command for a second terminal. Run that command to enter `/work/project` as the solver user with `HOME=/home/bench`. Releases that use Claude workflow plugins, including the default read guard, need workspace trust in this fresh home before groom preflight can see the plugins.
+
+In that container shell, substitute the `gateway` and `model` from the benchmark config for the sample values below. Start Claude Code interactively, review and accept the workspace trust dialog for `/work/project`, then exit the session without submitting a prompt. Use the disposable home and the literal local placeholder shown here. If Claude Code requires a real credential or the expected plugin remains missing, disabled or in error, record a blocked proof.
+
+```sh
+export ANTHROPIC_BASE_URL='http://benchmark-gateway:8000'
+export ANTHROPIC_MODEL='local-model'
+export ANTHROPIC_API_KEY='benchmark-placeholder'
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+claude --model "$ANTHROPIC_MODEL"
+claude plugin list --json
+```
+
+For the default read guard, confirm that `hb-read-guard@skills-dir` is enabled without errors. The runner stages the release's plugin files on the disposable origin. From the same shell, act as the named human role holder and use your own explanations for the two delegation channels.
 
 ```sh
 hb task new "Implement the selected benchmark issue" \

@@ -129,7 +129,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Jev mode](guide/models.md#jev-mode)
   - [Learning from its own runs](guide/models.md#learning-from-its-own-runs)
 - [`guide/benchmark.md`](guide/benchmark.md): one command for a limited, repeatable cost and quality comparison.
-  - [Heavy benchmark local trial](../benchmarks/heavy/README.md) covers the isolated Claude Code route, offline Harbor verifier staging and release-keyed score cards, including partial results after interruption, an authorization stop or a cleanup failure.
+  - [Heavy benchmark local trial](../benchmarks/heavy/README.md) covers the isolated Claude Code route, workspace trust inside the disposable attempt, offline Harbor verifier staging and release-keyed score cards, including partial results after interruption, an authorization stop or a cleanup failure.
   - [The command](guide/benchmark.md#the-command)
   - [What it refuses](guide/benchmark.md#what-it-refuses)
   - [What it runs](guide/benchmark.md#what-it-runs)

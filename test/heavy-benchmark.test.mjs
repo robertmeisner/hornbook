@@ -298,6 +298,54 @@ test('keeps completed pairs in a score card when the next authorization stops', 
   assert.equal(card.plan.evidence[ids[0]].reports.harness, 'b'.repeat(64));
 });
 
+test('dispatches pending SIGINT between arms, between pairs and before success', { skip: process.platform === 'win32' }, () => {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { readFileSync } from 'node:fs';
+    import { runBatch, runPair } from ${JSON.stringify(new URL('../benchmarks/heavy/run.mjs', import.meta.url).href)};
+    const [root] = process.argv.slice(1);
+    const ids = ['first', 'second'];
+    for (const point of ['harness', 'plain', 'teardown']) {
+      const controller = new AbortController();
+      const stop = () => controller.abort(new Error('Benchmark interrupted'));
+      process.once('SIGINT', stop);
+      const interrupt = () => process.kill(process.pid, 'SIGINT');
+      const plan = { ids, seed: 'signal', mode: 'local', release: { id: point, content: 'a'.repeat(64) } };
+      const visits = [];
+      const launched = [];
+      await assert.rejects(runBatch(root, plan, ids.map(id => ({ id })), ({ id }, _, signal) => {
+        visits.push(id);
+        return runPair({
+          signal,
+          withSolver: use => use({}),
+          prepare: () => ({ start() {} }),
+          authorize() {},
+          probe() {},
+          solve(_, arm) {
+            launched.push(arm);
+            if (id === ids[0] && arm === point) interrupt();
+            return { patch: arm };
+          },
+          grade: () => ({ status: 'scored', success: true }),
+        });
+      }, { signal: controller.signal, async route(use) {
+        await use();
+        if (point === 'teardown') interrupt();
+      } }), error => {
+        assert.match(error.message, /Benchmark interrupted/);
+        const file = error.message.match(/Partial score card: (.+)/)[1];
+        const card = JSON.parse(readFileSync(file, 'utf8'));
+        assert.equal(card.attempts.first.harness.success, true);
+        assert.equal(card.analysis.completed, { harness: 0, plain: 1, teardown: 2 }[point]);
+        return true;
+      });
+      assert.equal(visits.length, point === 'teardown' ? 2 : 1);
+      assert.equal(launched.length, { harness: 1, plain: 2, teardown: 4 }[point]);
+    }
+  `, join(TEST_TMP, 'pending-signals')], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+});
+
 test('saves completed pairs and stops before the next pair when a route probe is interrupted', async () => {
   const plan = { ids, seed, mode: 'local', release: { id: 'interrupted', content: 'a'.repeat(64) } };
   const root = join(TEST_TMP, 'interrupted-pairs');
@@ -607,6 +655,48 @@ test('counts a refused Hornbook task save or goal-fit as an unsuccessful harness
     };
     const result = solveHarness(project, { instruction: 'Fix the selected issue.' }, {}, { id, grants: {} }, {});
     assert.deepEqual(result.failure, { status: 'gate-failure', reason: 'groom' });
+  }
+});
+
+test('excludes a harness Docker exec failure before groom starts or returns a verdict', async () => {
+  const [instanceId] = ids;
+  const id = 'BENCH-1';
+  const base = 'a'.repeat(40);
+  const operator = 'human:operator';
+  const actor = 'claude:bench';
+  const role = { holder: operator, actors: [actor], via: { [actor]: '123-delegation-abc.json' } };
+  const card = { file: 'tasks/bench-1.md', raw: renderSkeleton({ id }),
+    roles: { owner: role, po: role, coordinator: role, implementer: { holder: actor } } };
+  const ok = (value = {}) => ({ code: 0, stdout: JSON.stringify(value) });
+  const instance = { base, instruction: 'Fix the selected issue.' };
+  const plan = { model: 'fixture-model', release: { gateway: 'http://benchmark-gateway:8000' }, perArm: { seconds: 2 } };
+  for (const point of ['hornbook-groom', '--wait']) {
+    let failed = false;
+    const container = { exec(argv) {
+      if (argv.includes('rev-parse')) return { code: 0, stdout: base };
+      const args = argv.slice(argv.indexOf('hb') + 1);
+      if (args[0] === 'task' && args[1] === 'show') return ok(card);
+      if (args[0] === 'run' && args[1] === point) {
+        failed = true;
+        return point === '--wait' ? { code: 1, stderr: 'Error response from daemon: No such container' }
+          : { code: 126, stdout: '' };
+      }
+      if (args[0] === 'run') return ok({ run: 'groom-run' });
+      return ok();
+    } };
+    const pair = await runPair({
+      withSolver: use => use(container),
+      prepare: () => stageSolver(container, '', instance, plan),
+      authorize: (_, { hb }) => ({ id, operator, po: actor, coordinator: actor, implementer: actor, grants: {}, hb }),
+      probe() {},
+      solve: (project, arm, auth) => arm === 'harness' ? solveHarness(project, instance, plan, auth, {})
+        : { patch: 'candidate' },
+      grade: () => scored(true),
+    });
+    assert.equal(failed, true, point);
+    const comparison = comparePairs([instanceId], { [instanceId]: pair.attempts }, seed);
+    assert.equal(comparison.completed, 0, `${point}: ${JSON.stringify(pair.attempts)}`);
+    assert.deepEqual(comparison.excluded, [{ id: instanceId, harness: 'launch' }]);
   }
 });
 

@@ -4,7 +4,7 @@ import { lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as immediate, setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { readRelease } from '../../src/project.mjs';
 import { sha256 } from '../../src/util.mjs';
@@ -102,9 +102,15 @@ export function admitLocal(project, config) {
   return { plan, instances };
 }
 
+function execUnavailable({ code, stderr }) {
+  return code === null || [125, 126, 127].includes(code) ||
+    stderr?.toString().startsWith('Error response from daemon:') === true;
+}
+
 function checked(result, label, accepted = [0]) {
   if (result.timeout) throw Object.assign(new Error(`${label} timed out`), { timeout: true });
-  if (!accepted.includes(result.code)) throw Object.assign(new Error(`${label} failed`), { unavailable: result.code === null });
+  const unavailable = execUnavailable(result);
+  if (unavailable || !accepted.includes(result.code)) throw Object.assign(new Error(`${label} failed`), { unavailable });
   return result.stdout;
 }
 
@@ -443,7 +449,8 @@ export function solveHarness(project, instance, plan, auth, evidence) {
   } catch (error) {
     const cause = error.cause ?? error;
     const status = cause.timeout ? 'timeout' : cause.unavailable ? 'infrastructure-failure' : 'gate-failure';
-    failure = { status, reason: { 'patch extraction': 'patch', 'actor delegation': 'build' }[error.stage] ?? error.stage ?? 'groom' };
+    const stage = { 'patch extraction': 'patch', 'actor delegation': 'build' }[error.stage] ?? error.stage ?? 'groom';
+    failure = { status, reason: cause.unavailable ? 'launch' : stage };
   }
   return { patch, failure, ...usageOf(usage) };
 }
@@ -459,8 +466,7 @@ export function solvePlain(project, instance, plan) {
   const usage = answer?.usage;
   const input = Number.isSafeInteger(usage?.input_tokens) ? usage.input_tokens
     + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) : null;
-  const launchFailed = result.code === null || (answer?.type !== 'result' &&
-    ([125, 126, 127].includes(result.code) || result.stderr?.startsWith('Error response from daemon:')));
+  const launchFailed = result.code === null || (answer?.type !== 'result' && execUnavailable(result));
   const failure = result.timeout ? { status: 'timeout' }
     : launchFailed ? { status: 'infrastructure-failure', reason: 'launch' }
     : result.code !== 0 || answer?.is_error || answer?.type !== 'result' ? { status: 'agent-failure' } : null;
@@ -470,10 +476,15 @@ export function solvePlain(project, instance, plan) {
   return { patch, ...usageOf([{ input, output: usage?.output_tokens }]) };
 }
 
-export async function runPair({ withSolver, prepare, authorize, probe, solve, grade, now = () => performance.now() }) {
+export async function runPair({ withSolver, prepare, authorize, probe, solve, grade, signal, now = () => performance.now() }) {
   const attempts = {};
   const evidence = {};
   for (const arm of ['harness', 'plain']) {
+    if (signal) {
+      // Docker commands block the event loop. Let Node dispatch queued signals before opening another arm.
+      await immediate();
+      if (signal.aborted) break;
+    }
     let phase = 'launch';
     let metrics;
     const failedCleanup = error => {
@@ -488,6 +499,10 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
         const auth = arm === 'harness' ? await authorize(container, project) : undefined;
         phase = 'isolation';
         await probe(container);
+        if (signal) {
+          await immediate();
+          signal.throwIfAborted();
+        }
         phase = 'launch';
         const started = now();
         project.start();
@@ -532,6 +547,7 @@ export async function runBatch(scorecards, plan, instances, run, { route = use =
     await route(async withSolver => {
       for (const instance of instances) {
         const pairSignal = AbortSignal.any(signal ? [signal] : []);
+        if (signal) await immediate();
         pairSignal.throwIfAborted();
         const evidence = plan.evidence[instance.id] = {};
         let pair;
@@ -549,12 +565,15 @@ export async function runBatch(scorecards, plan, instances, run, { route = use =
         if (stopped) break;
       }
     });
-    signal?.throwIfAborted();
   } catch (error) {
     failure = error;
   } finally {
     try { file = saveComparison(scorecards, randomUUID(), plan, attempts); }
     catch (error) { saveError = error; }
+  }
+  if (signal) {
+    await immediate();
+    failure ??= signal.reason;
   }
   if (failure || saveError) {
     const message = [
@@ -607,6 +626,7 @@ async function execute(project, config, scorecards, probeOnly, signal) {
         harness.baselineReport = baseline.reportSha256;
         return runPair({
           withSolver,
+          signal: pairSignal,
           prepare: (container, arm) => stageSolver(container, objects.get(instance.id), instance, plan,
             arm === 'harness' ? releaseTar : null),
           authorize: (container, project) => authorize(container, project, instance, config.authorizationSeconds, pairSignal),
@@ -619,6 +639,11 @@ async function execute(project, config, scorecards, probeOnly, signal) {
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
+  }
+  await immediate();
+  if (signal.aborted && !results?.stopped) {
+    if (!results) signal.throwIfAborted();
+    throw new Error(`${signal.reason.message}\nPartial score card: ${results.file}`, { cause: signal.reason });
   }
   if (probeOnly) return 'Local model route and container isolation probe passed. Attempt resources removed.';
   if (results.stopped) throw new Error(`Operator authorization stopped at ${results.stopped}. Partial score card: ${results.file}`);

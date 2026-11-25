@@ -7,8 +7,9 @@ const uid = '1000:1000';
 const sockets = 'unix:///var/run/docker.sock';
 const scratch = ['/tmp', '/work', '/home/bench'];
 const scratchOptions = 'rw,nosuid,nodev,uid=1000,gid=1000,size=512m';
+const scratchMount = (dir, solver) => scratchOptions + (solver && dir === '/home/bench' ? ',exec' : '');
 
-export function sandboxPolicy(info, { cpus, memoryMb, network = 'none', writable = false }) {
+export function sandboxPolicy(info, { cpus, memoryMb, network = 'none', writable = false, solver = false }) {
   const host = info?.HostConfig;
   return info?.Config?.User === uid && host?.ReadonlyRootfs === !writable && host.Privileged === false &&
     host.NetworkMode === network && !host.PidMode && !host.UTSMode && !host.PublishAllPorts && !Object.keys(host.PortBindings ?? {}).length &&
@@ -20,12 +21,12 @@ export function sandboxPolicy(info, { cpus, memoryMb, network = 'none', writable
     host.NanoCpus === cpus * 1e9 && host.Memory === memoryMb * 1024 * 1024 &&
     host.MemorySwap === host.Memory && host.PidsLimit === 256 &&
     Object.keys(host.Tmpfs ?? {}).length === scratch.length &&
-    scratch.every(dir => host.Tmpfs?.[dir] === scratchOptions);
+    scratch.every(dir => host.Tmpfs?.[dir] === scratchMount(dir, solver));
 }
 
-function docker(args, { timeout = 15_000, input, killSignal = 'SIGKILL' } = {}) {
+function docker(args, { timeout = 15_000, input, killSignal = 'SIGKILL', binary = false } = {}) {
   const result = spawnSync('docker', ['--host', sockets, ...args], {
-    env: { PATH: process.env.PATH }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+    env: { PATH: process.env.PATH }, encoding: binary ? 'buffer' : 'utf8', maxBuffer: 16 * 1024 * 1024,
     timeout, killSignal, input, windowsHide: true,
   });
   if (result.error?.code === 'ETIMEDOUT') return { timeout: true, code: null };
@@ -58,7 +59,7 @@ function cleanupAfterError(error, cleanup) {
   throw error;
 }
 
-function withContainer({ image, argv, cpus, memoryMb, seconds, network = 'none', alias, writable = false }, call, use) {
+function withContainer({ image, argv, cpus, memoryMb, seconds, network = 'none', alias, writable = false, solver = false }, call, use) {
   if (!digest.test(image) || !Array.isArray(argv) || !argv.length || argv.some(arg => typeof arg !== 'string') ||
       [cpus, memoryMb, seconds].some(n => !Number.isSafeInteger(n) || n <= 0) ||
       !Number.isSafeInteger(cpus * 1e9) || !Number.isSafeInteger(memoryMb * 1024 * 1024) || seconds > 86_400) {
@@ -72,7 +73,7 @@ function withContainer({ image, argv, cpus, memoryMb, seconds, network = 'none',
     '--cgroupns=private', ...(writable ? [] : ['--read-only']), '--user', uid, '--cap-drop=ALL', '--security-opt=no-new-privileges',
     '--log-driver=none', '--entrypoint', '/usr/bin/env', '--workdir', '/work',
     '--cpus', String(cpus), '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`, '--pids-limit', '256',
-    ...scratch.flatMap(dir => ['--tmpfs', `${dir}:${scratchOptions}`]),
+    ...scratch.flatMap(dir => ['--tmpfs', `${dir}:${scratchMount(dir, solver)}`]),
     image, ...cleanEnv.slice(1), ...argv]);
   const id = launch.stdout?.trim();
   if (launch.code !== 0 || !idPattern.test(id)) {
@@ -83,7 +84,7 @@ function withContainer({ image, argv, cpus, memoryMb, seconds, network = 'none',
   let result;
   try {
     const info = inspect(call, ['inspect', id]);
-    if (!sandboxPolicy(info, { cpus, memoryMb, network, writable }) ||
+    if (!sandboxPolicy(info, { cpus, memoryMb, network, writable, solver }) ||
         (network !== 'none' && (info.HostConfig.Dns?.join() !== '192.0.2.1' || info.Image !== image ||
           Object.keys(info.NetworkSettings?.Networks ?? {}).join() !== network))) {
       throw new Error('Docker isolation could not be verified');
@@ -118,8 +119,8 @@ async function routedContainer(options, call, use) {
   // Container custody spans the interactive authorization wait.
   return withContainer(options, call, id => {
     if (call(['start', id]).code !== 0) throw new Error('Docker sandbox unavailable');
-    const exec = (argv, { timeout, input, cwd = '/work', detach = false } = {}) =>
-      call(['exec', detach ? '--detach' : '--interactive', '--workdir', cwd, id, ...cleanEnv, ...argv], { timeout, input });
+    const exec = (argv, { timeout, input, cwd = '/work', detach = false, binary = false } = {}) =>
+      call(['exec', detach ? '--detach' : '--interactive', '--workdir', cwd, id, ...cleanEnv, ...argv], { timeout, input, binary });
     return use({ id, exec });
   });
 }
@@ -137,10 +138,10 @@ export async function withLocalRoute(services, use, call = docker) {
     const created = call(['network', 'create', '--driver', 'bridge', '--internal', '--ipv6=false',
       '--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated', network]).code === 0;
     if (!created || !isolated(read(), [])) throw new Error('Docker internal isolated bridge could not be verified');
-    result = await routedContainer({ ...services.gateway, network, alias: 'benchmark-gateway' }, call, async gateway => {
+    result = await routedContainer({ ...services.gateway, network, solver: false, alias: 'benchmark-gateway' }, call, async gateway => {
       if (!isolated(read(), [gateway.id])) throw new Error('Gateway network containment could not be verified');
       return use(gateway, solver => routedContainer({
-        ...services.solver, network, argv: ['/bin/sleep', 'infinity'],
+        ...services.solver, network, solver: true, argv: ['/bin/sleep', 'infinity'],
       }, call, async container => {
         if (!isolated(read(), [gateway.id, container.id])) throw new Error('Solver network containment could not be verified');
         return solver(container);

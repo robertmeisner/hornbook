@@ -90,6 +90,26 @@ test('verifies singly and doubly quoted node IDs, including their model and rout
     /single model and route/);
 });
 
+test('verifies command nodes and refuses nested workflow composition', () => {
+  const choice = { provider: 'claude', model: 'local-model' };
+  const source = workflow(choice.model);
+  const command = source + '  - id: command-review\n    command: review\n';
+  assert.deepEqual(verifyRenderedModels({ task: command }, choice)['task.command-review'], choice);
+  assert.throws(() => verifyRenderedModels({ task: command + '    model: other\n' }, choice), /Model mismatch at task.command-review/);
+  assert.throws(() => verifyRenderedModels({ task: command + '    env: { ANTHROPIC_BASE_URL: http://other }\n' }, choice),
+    /single model and route/);
+  assert.throws(() => verifyRenderedModels({
+    task: source + `  - id: outer
+    'loop_group':
+      until_bash: "true"
+      nodes:
+        - id: inner
+          prompt: review
+          model: other
+`,
+  }, choice), /single model and route for task.outer/);
+});
+
 test('plans a Harbor export before launch and atomically saves a release-specific score card', () => {
   const dataset = join(TEST_TMP, 'dataset');
   for (const id of ids) {
@@ -278,6 +298,36 @@ test('keeps completed pairs in a score card when the next authorization stops', 
   assert.equal(card.plan.evidence[ids[0]].reports.harness, 'b'.repeat(64));
 });
 
+test('writes a partial score card and still reports a cleanup failure in a later pair', async () => {
+  const plan = { ids, seed, mode: 'local', release: { id: 'cleanup', content: 'a'.repeat(64) } };
+  const root = join(TEST_TMP, 'cleanup-pairs');
+  const failure = Object.assign(new Error('Docker container hb-heavy-fixture cleanup could not be verified'), { cleanup: true });
+  const visited = [];
+  await assert.rejects(runner.runBatch(root, plan, ids.map(id => ({ id })), ({ id }) => {
+    visited.push(id);
+    return runPair({
+      withSolver: use => use({}),
+      prepare: () => ({ start() {} }),
+      authorize() {},
+      probe() {},
+      solve: (_, arm) => ({ patch: arm }),
+      grade: patch => {
+        if (id === ids[1] && patch === 'plain') throw failure;
+        return scored(patch === 'harness');
+      },
+    });
+  }), error => error.cleanup === true && /hb-heavy-fixture.*Partial score card:/s.test(error.message));
+  const dir = join(root, plan.release.id, plan.release.content);
+  const [file] = readdirSync(dir);
+  const card = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+  assert.deepEqual(visited, ids.slice(0, 2));
+  assert.equal(card.analysis.completed, 1);
+  assert.equal(card.analysis.potentialBias, true);
+  assert.equal(card.attempts[ids[1]].harness.success, true);
+  assert.equal(card.attempts[ids[1]].plain.reason, 'cleanup');
+  assert.equal(card.analysis.excluded[0].plain, 'cleanup');
+});
+
 test('initializes the disposable ledger as the setup actor and stages only owned ignored files by force', () => {
   const base = 'a'.repeat(40);
   const plan = { release: { id: 'bench-1', gateway: 'http://benchmark-gateway:8000' }, model: 'local', perArm: { seconds: 1 } };
@@ -295,6 +345,31 @@ test('initializes the disposable ledger as the setup actor and stages only owned
   stageSolver(container, '', { base, instruction: 'Fix the selected issue.' }, plan, Buffer.from('archive'));
   assert.ok(calls.some(args => args.join(' ') === 'hb task init --prefix BENCH --as claude:benchmark-coordinator --json'));
   assert.ok(calls.some(args => args.join(' ') === 'git --literal-pathspecs add --force -- .hornbook/bin/task.mjs'));
+});
+
+test('transfers non-UTF-8 Git patch bytes from the solver to verifier stdin', () => {
+  const [id] = ids;
+  const base = 'a'.repeat(40);
+  const instance = { id, base, instruction: 'Fix it', source: { verifierImage: 'image', verifierSeconds: 10 }, expected: reportTests };
+  const plan = { release: { gateway: 'http://benchmark-gateway:8000' }, model: 'local', perArm: { seconds: 10, cpus: 1, memoryMb: 256 } };
+  const bytes = Buffer.concat([Buffer.from('diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+'), Buffer.from([0xe9, 10])]);
+  const container = { exec(argv, options) {
+    if (argv.includes('rev-parse')) return { code: 0, stdout: base + '\n' };
+    if (argv.includes('diff')) return { code: 0, stdout: options.binary ? bytes : bytes.toString('utf8') };
+    return { code: 0, stdout: '' };
+  } };
+  const project = stageSolver(container, Buffer.alloc(0), instance, plan);
+  project.start();
+  const patch = project.timedGit('diff', '--cached', '--binary', base, '--');
+  assert.deepEqual(patch, bytes);
+  let phase = 0;
+  assert.equal(verify(instance, plan, patch, ({ input }) => {
+    if (phase++ === 0) {
+      assert.deepEqual(input, bytes);
+      return { status: 'exited', stdout: 'fixture test output' };
+    }
+    return verifierReport(id, false);
+  }).success, false);
 });
 
 test('scores only isolated verifier output and refuses missing test-execution evidence', () => {
@@ -559,6 +634,7 @@ test('local route admits one solver beside the gateway and cleans both up on iso
   const services = { gateway: args, solver: args };
   let network;
   let badBridge = false;
+  let noToolExec = false;
   let extraEndpoint = false;
   const active = new Set();
   const removed = [];
@@ -586,11 +662,15 @@ test('local route admits one solver beside the gateway and cleans both up on iso
     if (argv[0] === 'create') {
       assert.ok(argv.includes(`--network=${network}`));
       assert.ok(argv.includes('192.0.2.1'));
+      const gateway = argv.includes('benchmark-gateway');
+      const home = argv.find(arg => arg.startsWith('/home/bench:'));
+      assert.equal(home?.endsWith(',exec'), !gateway);
       return ok(argv.includes('benchmark-gateway') ? gatewayId : solverId);
     }
     if (argv[0] === 'inspect') {
       const info = sandboxInfo();
       Object.assign(info.HostConfig, { NetworkMode: network, Dns: ['192.0.2.1'] });
+      if (argv[1] === solverId && !noToolExec) info.HostConfig.Tmpfs['/home/bench'] += ',exec';
       return ok(JSON.stringify([{ ...info, Image: image, NetworkSettings: { Networks: { [network]: {} } } }]));
     }
     if (argv[0] === 'start') active.add(argv.at(-1));
@@ -610,6 +690,10 @@ test('local route admits one solver beside the gateway and cleans both up on iso
     assert.deepEqual([...active], [gatewayId]);
   }, docker);
   assert.deepEqual(removed.splice(0), [solverId, gatewayId, 'network']);
+  noToolExec = true;
+  await assert.rejects(withLocalRoute(services, (gateway, withSolver) => withSolver(assert.fail), docker), /isolation could not be verified/);
+  assert.deepEqual(removed.splice(0), [solverId, gatewayId, 'network']);
+  noToolExec = false;
   extraEndpoint = true;
   await assert.rejects(withLocalRoute(services, (gateway, withSolver) => withSolver(assert.fail), docker), /Solver network containment/);
   assert.deepEqual(removed.splice(0), [solverId, gatewayId, 'network']);

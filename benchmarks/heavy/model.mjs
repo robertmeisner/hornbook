@@ -7,6 +7,7 @@ import { readRelease } from '../../src/project.mjs';
 import { walk } from '../../src/util.mjs';
 
 const routeField = /^(fallbackModel|providerConfig|env)$/;
+const composedNode = /^(hb_rounds|loop_group|include|workflow|uses)$/;
 const scalar = value => value?.trim().replace(/^(['"])([^'"]+)\1$/, '$2');
 
 export function localClaudeEnv(gateway, model) {
@@ -55,10 +56,9 @@ export function verifyRenderedModels(workflows, { provider, model }) {
     for (const node of nodes) {
       const step = `${name}.${node.id}`;
       const keys = node.keys.map(key => key.name);
-      if (ids.has(node.id) || new Set(keys).size !== keys.length || keys.includes('hb_rounds') ||
-          keys.includes('workflow') || keys.includes('uses')) refuse(step);
+      if (ids.has(node.id) || new Set(keys).size !== keys.length || keys.some(key => composedNode.test(key))) refuse(step);
       ids.add(node.id);
-      if (!node.ai) continue;
+      if (!node.ai && !keys.includes('command')) continue;
       const field = (key) => {
         const entry = node.keys.find(entry => entry.name === key);
         return entry && scalar(lines[entry.line].slice(lines[entry.line].indexOf(':') + 1));

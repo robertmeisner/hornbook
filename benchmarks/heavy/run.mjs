@@ -234,7 +234,8 @@ export function stageSolver(container, objects, instance, plan, releaseTar) {
     git('push', '-u', 'origin', 'main');
     hb('task', 'init', '--prefix', 'BENCH', '--as', roles.coordinator, '--json');
   }
-  return { hb, baseline, invoke, timedGit: (...args) => checked(invoke(['git', ...args]), 'Attempt Git'),
+  return { hb, baseline, invoke,
+    timedGit: (...args) => checked(invoke(['git', ...args], { binary: args[0] === 'diff' }), 'Attempt Git'),
     start: () => { deadline = performance.now() + plan.perArm.seconds * 1000; } };
 }
 
@@ -471,6 +472,10 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
   const attempts = {};
   const evidence = {};
   for (const arm of ['harness', 'plain']) {
+    const failedCleanup = error => {
+      attempts[arm] = { status: 'infrastructure-failure', reason: 'cleanup' };
+      return { attempts, evidence, cleanupError: error };
+    };
     let phase = 'launch';
     let result;
     try {
@@ -491,7 +496,7 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
         return { ...result, wallMs: Math.max(0, Math.round(now() - started)) };
       });
     } catch (error) {
-      if (error.cleanup) throw error;
+      if (error.cleanup) return failedCleanup(error);
       attempts[arm] = { status: 'infrastructure-failure', reason: phase };
       if (phase === 'authorization') return { attempts, evidence, stopped: true };
       break;
@@ -501,7 +506,7 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
     if (!score) {
       try { score = grade(patch); }
       catch (error) {
-        if (error.cleanup) throw error;
+        if (error.cleanup) return failedCleanup(error);
         score = { status: 'infrastructure-failure', reason: 'verifier-setup' };
       }
     }
@@ -515,17 +520,37 @@ export async function runBatch(scorecards, plan, instances, run) {
   const attempts = {};
   plan.evidence = {};
   let stopped;
+  let cleanupError;
   for (const instance of instances) {
     const evidence = plan.evidence[instance.id] = {};
-    const pair = await run(instance, evidence);
+    let pair;
+    try { pair = await run(instance, evidence); }
+    catch (error) {
+      if (!error.cleanup) throw error;
+      const failure = { status: 'infrastructure-failure', reason: 'cleanup' };
+      pair = { attempts: { plain: failure, harness: failure }, cleanupError: error };
+    }
     if (pair.evidence) evidence.reports = pair.evidence;
     attempts[instance.id] = pair.attempts;
+    if (pair.cleanupError) {
+      cleanupError = pair.cleanupError;
+      break;
+    }
     if (pair.stopped) {
       stopped = instance.id;
       break;
     }
   }
-  return { file: saveComparison(scorecards, randomUUID(), plan, attempts), stopped };
+  let file;
+  try { file = saveComparison(scorecards, randomUUID(), plan, attempts); }
+  catch (error) {
+    if (!cleanupError) throw error;
+    throw Object.assign(new AggregateError([cleanupError, error],
+      `${cleanupError.message}\nPartial score card could not be written: ${error.message}`), { cleanup: true });
+  }
+  if (cleanupError) throw Object.assign(new Error(`${cleanupError.message}\nPartial score card: ${file}`,
+    { cause: cleanupError }), { cleanup: true });
+  return { file, stopped };
 }
 
 async function execute(project, config, scorecards, probeOnly, signal) {

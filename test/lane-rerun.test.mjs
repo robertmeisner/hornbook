@@ -21,18 +21,33 @@ function release(p, { tiers = true } = {}) {
   fs.writeFileSync(path.join(rel, 'suite.cjs'), `const fs = require('fs'), path = require('node:path');
 fs.appendFileSync(process.env.LANE_CHECK_COUNTER, 'x');
 fs.appendFileSync(process.env.FAKE_SUITE_LOG, JSON.stringify({ cwd: process.cwd(), results: process.env.HB_TEST_RESULTS }) + '\\n');
-const { exit = 0, results, leaks = [], descendant, extraOutput } = JSON.parse(process.env.FAKE_SUITE || '{}');
+const { exit = 0, results, leaks = [], nestedLeaks = [], descendant, extraOutput, outsideDir } = JSON.parse(process.env.FAKE_SUITE || '{}');
 if (results !== undefined) fs.writeFileSync(process.env.HB_TEST_RESULTS, typeof results === 'string' ? results : JSON.stringify(results));
 console.log('suite output');
-for (const { id, relative } of leaks) {
-  console.log('test at ${LEAK_GUARD}:63:5');
-  console.log('✖ ' + path.resolve('${LEAK_GUARD}') + ' (6.475465ms)');
-  console.log('  Error: leaked child process from ' + (relative ? id : path.resolve(id)) + ' (pid 123, 456)');
-  console.log('      at TestContext.<anonymous> (file://' + path.resolve('${LEAK_GUARD}') + ':78:13)');
-  console.log('');
-}
-if (descendant) console.error('leaked Node process from ' + path.resolve(descendant) + ' (pid 789, could not stop safely)');
 if (extraOutput) console.log(extraOutput);
+if (outsideDir) {
+  fs.mkdirSync('test', { recursive: true });
+  fs.symlinkSync(outsideDir, 'test/escape', 'junction');
+}
+for (const { id } of leaks) {
+  if (path.isAbsolute(id) || id.startsWith('../') || fs.existsSync(id)) continue;
+  fs.mkdirSync(path.dirname(id), { recursive: true });
+  fs.writeFileSync(id, '');
+}
+function reportLeaks(owners, cwd) {
+  if (!owners.length) return;
+  console.log('✖ failing tests:\\n');
+  for (const { id, relative } of owners) {
+    console.log('test at ${LEAK_GUARD}:63:5');
+    console.log('✖ ' + path.resolve(cwd, '${LEAK_GUARD}') + ' (6.475465ms)');
+    console.log('  Error: leaked child process from ' + (relative ? id : path.resolve(cwd, id)) + ' (pid 123, 456)');
+    console.log('      at TestContext.<anonymous> (file://' + path.resolve(cwd, '${LEAK_GUARD}') + ':78:13)');
+    console.log('');
+  }
+}
+reportLeaks(nestedLeaks, path.join(path.dirname(process.env.FAKE_SUITE_LOG), 'nested-suite'));
+reportLeaks(leaks, process.cwd());
+if (descendant) console.error('leaked Node process from ' + path.resolve(descendant) + ' (pid 789, could not stop safely)');
 process.exit(exit);
 `);
   fs.writeFileSync(path.join(rel, 'alone.cjs'), `const fs = require('fs');
@@ -216,6 +231,22 @@ test('an owner that exits nonzero alone leaves the check failed (DH-1079)', () =
   const checked = check(p, leaking([{ id: FLAKY }]), { [FLAKY]: { exit: 1 } });
   const [record] = checked.checks;
   assert.deepEqual([checked.ok, record.exitCode, 'loadSensitive' in record, rerunIds()], [false, 1, false, [FLAKY]]);
+});
+
+test('the lane refuses a listed leak owner reached through a link outside its worktree (DH-1079 B1)', () => {
+  const { p } = prepared();
+  const outsideDir = path.join(p.root, 'outside');
+  fs.mkdirSync(outsideDir);
+  fs.writeFileSync(path.join(outsideDir, 'flaky.test.mjs'), '');
+  const checked = check(p, { ...leaking([{ id: 'test/escape/flaky.test.mjs' }]), outsideDir });
+  assert.deepEqual([checked.ok, checked.checks[0].exitCode, rerunIds()], [false, 1, []]);
+});
+
+test('the lane uses the outer summary when a fixture prints its own leak summary (DH-1079 B2)', () => {
+  const { p } = prepared();
+  const checked = check(p, { ...leaking([{ id: FLAKY }]), nestedLeaks: [{ id: 'test/nested-owner.test.mjs' }] });
+  assert.equal(checked.ok, true, checked.lines.join('\n'));
+  assert.deepEqual([checked.checks[0].loadSensitive.map((x) => x.id), rerunIds()], [[FLAKY], [FLAKY]]);
 });
 
 test('unusable guard attribution keeps the original check failed (DH-1079)', () => {

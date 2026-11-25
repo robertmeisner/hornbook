@@ -28,19 +28,20 @@ mkdir -p /opt/benchmark/wheels
   pytest-astropy==0.10.0 pytest-astropy-header==0.2.2 pytest-xdist==3.3.1
 ```
 
-The runner sets `PIP_NO_INDEX=1` and `PIP_FIND_LINKS=/opt/benchmark/wheels` for the adapter’s test section, including its isolated `pip install -e '.[test]'` build. For other instances, stage all dependencies required by that instance’s install command and build metadata. [Astropy build requirements](https://github.com/astropy/astropy/blob/d16bfe05a744909de4b27f5875fe0d4ed41ce607/pyproject.toml)
+The runner sets `PIP_NO_INDEX=1` and `PIP_FIND_LINKS=/opt/benchmark/wheels` for the adapter’s test section, including its isolated `pip install -e '.[test]'` build. The build uses disposable scratch under `/logs/verifier` so Python can load extensions while Docker’s `/tmp` stays `noexec`. For other instances, stage all dependencies required by that instance’s install command and build metadata. [Astropy build requirements](https://github.com/astropy/astropy/blob/d16bfe05a744909de4b27f5875fe0d4ed41ce607/pyproject.toml)
 
-Install `uv` 0.9.30 and a Python 3.11 interpreter on PATH outside root’s home. Seed `UV_CACHE_DIR=/opt/benchmark/uv-cache` for the parser and observation check using the adapter’s inline metadata, which includes `swebench==4.0.3`, `datasets==2.16.1` and `fastcore<1.11`.
+Install `uv` 0.9.30 and Python 3.11.14 on PATH outside root’s home. For the Linux AMD64 sample, use `uv python install 3.11.14 --install-dir /opt/benchmark/python`, then link `/usr/local/bin/python3.11` to `/opt/benchmark/python/cpython-3.11.14-linux-x86_64-gnu/bin/python3.11`. Seed `UV_CACHE_DIR=/opt/benchmark/uv-cache` for the parser and observation check using the adapter’s inline metadata, which includes `swebench==4.0.3`, `datasets==2.16.1` and `fastcore<1.11`.
 
 ```sh
 export UV_CACHE_DIR=/opt/benchmark/uv-cache
 sed -n '/^cat > parser.py <<EOF$/,+4p' /tests/test.sh | tail -4 >/tmp/parser-seed.py
 cp /tmp/parser-seed.py /tmp/observed-seed.py
+printf '%s\n' 'from swebench.harness.grading import get_logs_eval' >>/tmp/parser-seed.py
 uv run /tmp/parser-seed.py
 uv run /tmp/observed-seed.py
 ```
 
-Leave `/testbed` clean at the base with an empty `/logs/verifier` before pinning the final image.
+Run `uv run /tmp/parser-seed.py` again with Docker network mode `none`, UID/GID 1000, the same cache, and `UV_OFFLINE=1` to check the imports. Leave `/testbed` clean at the base with an empty `/logs/verifier` before pinning the final image.
 
 The runner uses Docker network mode `none` and `UV_OFFLINE=1`. Before it launches either arm, the pristine base must produce a valid unresolved report. For each candidate it captures the adapter’s test output and checks the exit status before Harbor’s wrapper discards it. A separate fresh scoring container receives the captured stream and runs the adapter’s scoring section. It requires the parser to observe every expected test and the report to account for each one. An interruption or incomplete report excludes the pair as an infrastructure failure. Harbor grades what the test process prints, so use this trial with ordinary benchmark patches.
 

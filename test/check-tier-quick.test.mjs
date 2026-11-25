@@ -1,5 +1,5 @@
 // DH-824: the quick check tier (QUICK, npm run test:quick), the HB_TEST_RESULTS list and the checkTiers of hornbook.json.
-// DH-931: npm run test:changed (--changed), the quick tier plus the test files changed since HB_FULL_PASS_HEAD.
+// DH-931 and DH-1070: --changed runs the quick tier, changed test files and affected text readers since HB_FULL_PASS_HEAD.
 // DH-969: and, when no whole-suite pass is proven, since HB_CHANGED_BASE, the claim baseline the gate checked.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
 import assert from 'node:assert/strict';
@@ -103,7 +103,7 @@ test('--changed runs the quick tier and the test files changed since HB_FULL_PAS
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(r.ran, ['a.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
   assert.deepEqual(JSON.parse(fs.readFileSync(results, 'utf8')).map((x) => [x.id, x.status]).sort(), [['test/a.test.mjs', 'passed'], ['test/sub/c.test.mjs', 'passed'], [QUICK_ONLY, 'passed']].sort());
-  assert.match(r.out, /--changed: the quick tier and 2 test file\(s\) changed since /);
+  assert.match(r.out, /--changed: the quick tier plus 2 selected test file\(s\) \(changed test files and affected text readers\) since /);
   // No change since that head: the quick tier alone.
   fs.rmSync(path.join(dir, 'ran.txt'));
   const none = run(dir, { HB_FULL_PASS_HEAD: git(dir, 'rev-parse', 'HEAD') }, '--changed');
@@ -142,23 +142,110 @@ test('--changed starts from HB_CHANGED_BASE, the claim baseline, across every co
   const ranOf = (extra) => { fs.rmSync(path.join(dir, 'ran.txt'), { force: true }); const r = run(dir, extra, '--changed'); assert.equal(r.status, 0, r.out); return r; };
   const since = ranOf({ HB_CHANGED_BASE: base });
   assert.deepEqual(since.ran, ['a.test.mjs', 'c.test.mjs', 'fix1.test.mjs', 'fix2.test.mjs', path.basename(QUICK_ONLY)].sort());
-  assert.match(since.out, new RegExp(`--changed: the quick tier and 4 test file\\(s\\) changed since ${base}`));
+  assert.match(since.out, new RegExp(`--changed: the quick tier plus 4 selected test file\\(s\\) \\(changed test files and affected text readers\\) since ${base}`));
   // The later whole-suite pass is the base, and the claim baseline beside it is not read.
   const later = ranOf({ HB_CHANGED_BASE: base, HB_FULL_PASS_HEAD: pass });
   assert.deepEqual(later.ran, ['fix1.test.mjs', 'fix2.test.mjs', path.basename(QUICK_ONLY)].sort());
   assert.match(later.out, new RegExp(`since ${pass}`));
 });
 
+const missedReaders = [
+  ['docs/guide/maintainers.md', 'hornbook-workflow-names', '\nFormerly harness-task.\n',
+    'active source and documentation use the current workflow names', /docs\/guide\/maintainers\.md/],
+  ['bin/hb.mjs', 'next-step', ['Only the coordinator or PO of every task may land', 'Any actor may land'],
+    'hb help <command> prints the usage and one example', /Only the coordinator or PO of every task may land/],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-skeleton', ['**baseline:**', '**baseline**'],
+    'the docs define the fields|the guide and the hb-delivery backlog section define each field', /hb-delivery defines baseline with an example/],
+];
+
+let readersFixture;
+for (const [input, reader, edit, pattern, diagnostic] of missedReaders) {
+  test(`--changed reports the unchanged ${reader} reader failing on ${input} (DH-1070)`, () => {
+    if (!readersFixture) {
+      readersFixture = fixture({ [QUICK_ONLY]: true });
+      for (const file of ['src', 'bin', 'components', 'docs', 'package.json', 'README.md',
+        ...['backlog-helpers', 'release-fixture', 'guide-text', 'temp-root', 'test-root', 'run-suite', 'process-leaks',
+          ...missedReaders.map(([, name]) => `${name}.test`)].map((name) => `test/${name}.mjs`)]) {
+        fs.cpSync(path.join(repo, file), path.join(readersFixture, file), { recursive: true });
+      }
+      git(readersFixture, 'init', '-q');
+      git(readersFixture, 'add', '-A');
+      git(readersFixture, 'commit', '-qm', 'unchanged reader fixtures');
+    }
+    const dir = readersFixture;
+    const base = git(dir, 'rev-parse', 'HEAD');
+    const file = path.join(dir, input);
+    const original = fs.readFileSync(file, 'utf8');
+    const broken = Array.isArray(edit) ? original.replace(...edit) : original + edit;
+    assert.notEqual(broken, original, input);
+    fs.writeFileSync(file, broken);
+    git(dir, 'commit', '-qm', `break ${input}`, '--', input);
+    const results = path.join(dir, 'results.json');
+    try {
+      // Run the original assertion from each original reader, with a quick fixture as a passing control.
+      const r = run(dir, { HB_CHANGED_BASE: base, HB_TEST_RESULTS: results,
+        NODE_OPTIONS: `--test-name-pattern=${JSON.stringify(`^case$|${pattern}`)}` }, '--changed');
+      const id = `test/${reader}.test.mjs`;
+      const report = JSON.parse(fs.readFileSync(results, 'utf8'));
+      assert.deepEqual(report.find((entry) => entry.id === id), { id, status: 'failed' }, r.out);
+      assert.equal(r.status, 1, r.out);
+      assert.match(r.out, diagnostic);
+    } finally {
+      fs.writeFileSync(file, original);
+      git(dir, 'commit', '-qm', `restore ${input}`, '--', input);
+    }
+  });
+}
+
+test('--changed selects the exact union for adds, deletes and both sides of a rename (DH-1070)', () => {
+  const readers = ['guide-text', 'guide-links', 'backlog-skeleton', 'backlog-run', 'next-step', 'platform-support',
+    'dh-1029-security-md', 'hornbook-workflow-names'];
+  const dir = fixture({ [QUICK_ONLY]: true, ...Object.fromEntries(readers.map((name) => [`test/${name}.test.mjs`, true])),
+    'test/unrelated.test.mjs': false, 'test/sub/.hidden.test.mjs': false });
+  const write = (name, data) => {
+    const file = path.join(dir, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, data);
+  };
+  const commit = (message) => {
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', message);
+    return git(dir, 'rev-parse', 'HEAD');
+  };
+  git(dir, 'init', '-q');
+  write('docs/capabilities.md', 'A renamed input\n');
+  write('components/backlog/task.mjs', '// A deleted input\n');
+  const base = commit('base');
+  write('docs/guide/maintainers.md', 'An earlier input edit\n');
+  const pass = commit('earlier input');
+  write('components/delivery/skills/hb-delivery/coordinator-playbook.md', 'An added input\n');
+  git(dir, 'rm', '-q', 'components/backlog/task.mjs');
+  git(dir, 'mv', 'docs/capabilities.md', 'SECURITY.md');
+  write('test/hornbook-workflow-names.test.mjs', body(true) + '// Also changed\n');
+  write('test/sub/.hidden.test.mjs', body(false) + '// Still hidden\n');
+  write('fixtures/shop-api/other.test.mjs', body(false));
+  write('unrelated.txt', 'An unmapped input\n');
+  commit('add, delete and rename inputs');
+  const check = (env, expected) => {
+    fs.rmSync(path.join(dir, 'ran.txt'), { force: true });
+    const r = run(dir, { HB_CHANGED_BASE: base, ...env }, '--changed');
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.ran, [path.basename(QUICK_ONLY), ...expected.map((name) => `${name}.test.mjs`)].sort(), r.out);
+  };
+  check({}, readers);
+  check({ HB_FULL_PASS_HEAD: pass }, readers.slice(1));
+});
+
 // What a model step is told the gate runs after it: the check actually performed, and where the whole suite is still owed.
 test('the refusal for a model step names the afterFix tier, the claim baseline and the whole suite landing runs (DH-969)', () => {
-  assert.match(REFUSAL, /afterFix tier \(npm run test:changed\) the quick tier and the test files changed since the claim baseline, else the whole suite, which landing runs again on the integrated result/);
+  assert.match(REFUSAL, /afterFix tier \(npm run test:changed\) the quick tier plus changed test files and affected text readers, using the last proven whole-suite head or the claim baseline, else the whole suite, which landing runs again on the integrated result/);
   assert.doesNotMatch(REFUSAL, /runs the whole suite once after your step/);
 });
 
 test('--changed takes no other argument, like --quick (DH-931)', () => {
   assert.equal(argumentProblem(['--changed']), null);
   for (const args of [['--changed', 'test/a.test.mjs'], ['test/a.test.mjs', '--changed'], ['--changed', '--watch'], ['--changed', '--quick'], ['--quick', '--changed']]) {
-    assert.match(argumentProblem(args), /^npm test did not run: --(changed runs the quick tier and the changed test files|quick runs the quick tier) alone and takes no other argument\./, args.join(' '));
+    assert.match(argumentProblem(args), /^npm test did not run: --(changed runs the quick tier plus changed test files and affected text readers|quick runs the quick tier) alone and takes no other argument\./, args.join(' '));
   }
 });
 

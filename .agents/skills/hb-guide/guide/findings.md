@@ -68,6 +68,8 @@ A resolved entry closes the finding like any repair, with the Git and the ledger
 
 ### Rechecking a repaired version
 
+To review a code contribution in confinement, select `--require-step-boundary` on a fresh Codex recheck. The host resolves the same exact head and checks the authoritative selection before showing a digest and again when the coordinator confirms it. [Protected code rechecks](runs.md#protected-code-rechecks)
+
 A recheck is a workflow, so its provider, model and effort come from the same model configuration as every other step:
 
 ```bash

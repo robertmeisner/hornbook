@@ -36,6 +36,26 @@ hb apply
 
 A skill that is not in `archon.workflowSkills`, and a path inside a plugin folder such as `.claude/skills/hb-ponytail/`, keep the collision message without this route.
 
+### Delegating named files
+
+In an interactive Claude Code project with the read guard installed, set `"delegation": { "provider": "deepseek" }` in `hornbook.json` or the project's sole legacy manifest. The optional `delegation.model` defaults to `deepseek-flash`. Keep `DEEPSEEK_API_KEY` in the authorized operator's interactive environment. Use only the owner's existing approved recipient and spend limits.
+
+From the project root on Linux or macOS, an authorized person sets `approved_usd` to the approved per-request amount in US dollars and records it in an interactive terminal.
+
+```sh
+node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs approve --spend-usd "$approved_usd" --provider deepseek
+node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs bulk-read --question "How does this work?" --file src/main.mjs
+node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs code-write --spec "Write a unit test" --reference src/main.mjs --output test/main.test.mjs
+```
+
+Repeat `--file` or `--reference` for each input. The command sends the question or specification and only those regular files, labeled by project-relative path, to DeepSeek. Paths and symlink targets must stay inside the real project root. Use paths without `..` and keep directories and symlinks stable throughout the invocation. Bulk reads print the answer. Code writes replace the selected output atomically after a complete answer and preserve its ordinary permission bits.
+
+The allowance records the operator identity in `HB_HOME/delegation-allowance.json` with mode `0600`, using the home directory when `HB_HOME` is unset. The trusted operator and user account control this local setting. It applies to each request individually. The allowance and workflow markers provide no isolation between processes under the same user account.
+
+The command refuses ambiguous or invalid configuration, an unsupported model, a missing key, unverifiable POSIX ownership or mode, and an absent, invalid or insufficient allowance. It checks the configured model's worst-case cost before sending one request. Redirects, provider refusals, malformed replies and incomplete answers fail with a short diagnostic and preserve existing output.
+
+Either Archon workflow marker closes approval and transport, even if its value is empty or invalid. In a workflow use a bounded read or search. See [Guards in workflow steps](#guards-in-workflow-steps) for where the Claude hook runs.
+
 ### Guards in workflow steps
 
 Claude Code loads a project's plugins for a person working in it, but a workflow step is a separate Claude session that Archon starts, and Archon switches off every installed plugin the step does not name. A step that names none therefore runs with all of them off, `hb-read-guard` included. `archon.workflowPlugins` in `hornbook.json` lists the plugin components whose plugins the Claude steps name:
@@ -177,10 +197,10 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 
    ```bash
    hb component disable egm
-   hb component remove shunt
+   hb component remove shell-guard
    ```
 
-   `disable` writes only `"enabled": false` for `egm`; `remove` writes `null` for `shunt`. Disable a component that a workflow copies from, such as `egm`, rather than remove it: in the example, removing `egm` stopped `hb build`. These commands edit `hornbook.json` only; nothing is built in this repository. Add the policy line by hand, for example `"policy": { "append": ["Sprite files use lowercase kebab-case names, such as hero-idle-01.png."] }`.
+   `disable` writes only `"enabled": false` for `egm`; `remove` writes `null` for `shell-guard`. Disable a component that a workflow copies from, such as `egm`, rather than remove it: in the example, removing `egm` stopped `hb build`. These commands edit `hornbook.json` only; nothing is built in this repository. Add the policy line by hand, for example `"policy": { "append": ["Sprite files use lowercase kebab-case names, such as hero-idle-01.png."] }`.
 
 4. **Check the folder in a scratch project before tagging.** Make an empty project in a scratch folder, with its own Archon home set by `ARCHON_HOME`, and start it with `git init`, a first commit and `hb init --local-remote`. Then set its `extends` to the repository folder, `"../2d-game"`, and run:
 

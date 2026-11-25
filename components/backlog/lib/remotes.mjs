@@ -95,6 +95,15 @@ export function workflowConfig(project, git) {
   const primary = !nearestGit || (nearestGit === checkout && fs.statSync(path.join(checkout, '.git')).isDirectory())
     ? checkout
     : primaryCheckout(dir, ancestors, git, options);
+  // The host can use a manifest below the worktree root. It cannot safely stage a separately routed project there.
+  const shared = nearestGit && dir !== primary && real(commonDir(primary));
+  const worktree = shared && ancestors.find((candidate) => real(commonDir(candidate)) === shared);
+  if (worktree && dir !== worktree) {
+    const primaryDir = path.join(primary, path.relative(worktree, dir));
+    if (manifestAlias(dir) !== 'origin' || (primaryDir !== dir && manifestAlias(primaryDir) !== 'origin')) {
+      throw refuse('a nested project configures a private route; set workflowRemote in the primary checkout root');
+    }
+  }
   const alias = manifestAlias(primary);
   if (alias !== 'origin') {
     const gitCommonDir = (cwd) => {
@@ -157,11 +166,14 @@ function endpoint(cwd, url, git) {
     // Git file transports differ in their handling of URL escaping. Accept a literal local path or an unescaped file URL.
     if (url.startsWith('~') || url.split(/[\\/]/).includes('..') || (/^file:\/\//i.test(url) && /[%?#]/.test(url))) throw new Error();
     const local = fs.realpathSync(/^file:\/\//i.test(url) ? fileURLToPath(url) : path.resolve(cwd, url));
-    // A worktree path and its .git directory address the same repository.
-    const gitdir = fs.realpathSync(commonDir(local) ?? local);
+    // A worktree path, its administrative directory and the common directory can all address the same refs.
+    const resolved = git(cwd, ['--git-dir', commonDir(local) ?? local, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+      { allowFail: true, raw: true, env: gitContext });
+    if (!resolved.ok) throw new Error();
+    const gitdir = fs.realpathSync(resolved.out.replace(/\r?\n$/, ''));
     const stat = fs.statSync(gitdir, { bigint: true });
     // A directory alone is insufficient: the transport can also try a sibling with a .git suffix.
-    if (!stat.isDirectory() || !git(cwd, ['--git-dir', gitdir, 'rev-parse', '--git-dir'], { allowFail: true }).ok) throw new Error();
+    if (!stat.isDirectory()) throw new Error();
     const identity = `local:${stat.dev}:${stat.ino}`;
     return { identity, repository: identity, url: gitdir };
   } catch { throw refuse('a local Git endpoint could not be resolved to a Git repository'); }
@@ -188,7 +200,7 @@ function configured(cwd, alias, git, resolve) {
   return { fetch: urls(false), push: urls(true) };
 }
 
-export function resolveWorkflowRoute(project, { primary, alias }, git) {
+export function resolveWorkflowRoute(project, { primary, checkout, alias }, git) {
   if (alias === 'origin') return originRoute;
   const routeGit = (cwd, args, options) => git(cwd, args, { ...options, env: { ...quietRouteTrace, ...options?.env } });
   const verify = (cwd) => {
@@ -213,6 +225,7 @@ export function resolveWorkflowRoute(project, { primary, alias }, git) {
     return actual;
   };
   if (project !== primary) check(project);
+  if (checkout !== project && checkout !== primary) check(checkout);
   const key = hash(`${alias}\0${expected.identity}`);
   const prefix = `refs/hb/workflow/${key}`;
   return {

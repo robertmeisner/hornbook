@@ -4096,13 +4096,13 @@ function prepare(args, sync) {
   if (!pinnedSnapshot) guardWorkflowGitContext(call.env);
   if (config.alias !== 'origin') {
     if (call.project !== config.checkout) assertStoreSeparate(config.checkout, call.env.HB_HOME ?? os.homedir());
-    call.project = config.checkout;
     setGitEnv({ ...call.env, ...quietRouteTrace });
   }
-  manifestName(call.project); lockName(call.project); stateName(call.project);
-  fetchWindow(call.env);
   guardWorkflowRemote(config.alias, `task ${cmd}`, !['direct', 'integration-fence'].includes(cmd));
   call.route = resolveWorkflowRoute(call.project, config, git);
+  if (config.alias !== 'origin') call.project = config.checkout;
+  manifestName(call.project); lockName(call.project); stateName(call.project);
+  fetchWindow(call.env);
   return () => commands[cmd](opts);
 }
 

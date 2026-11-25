@@ -191,6 +191,12 @@ test('DH-1072 F3: Git picks a nested .git repository ahead of the managed bare',
   assert.equal(hasUnmanagedOriginPushTarget(dir), true);
 });
 
+test('DH-1072 F3: an invalid nested gitfile stops Git before the managed bare', () => {
+  const { dir, bare } = managedOrigin();
+  fs.writeFileSync(path.join(bare, '.git'), 'invalid gitfile\n');
+  assert.equal(hasUnmanagedOriginPushTarget(dir), true);
+});
+
 test('an --as records the actor without --local-remote, and an existing manifest is left unchanged', () => {
   const dir = project();
   sh(dir, 'init', '-q', '-b', 'main');

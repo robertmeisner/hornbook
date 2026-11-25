@@ -12,6 +12,8 @@
 // Returns { mine, lines }: mine is true when the actor is the one who acts. A line is either a command to paste, alone,
 // or a sentence; a sentence that leads into commands ends with a colon.
 
+import { workflowRef } from './remotes.mjs';
+
 export const ADMISSION = '--admission "<the instruction you follow and your capacity decision>"';
 
 // The roles and who records them: one text, printed by hb start and hb task new, and copied word for word into the
@@ -176,4 +178,3 @@ function stepFor(v) {
       return wait(`hb task status ${id} names what ${id} needs`);
   }
 }
-import { workflowRef } from './remotes.mjs';

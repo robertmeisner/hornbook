@@ -1,0 +1,252 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { clone, git, ledgerTip, makeProject, makeReady, refine, run, task, writeJsonFile } from './backlog-helpers.mjs';
+import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const REMOTE = 'hb-private';
+const LEDGER = 'refs/heads/hb/backlog';
+const BRANCH = 'refs/heads/hb/task/DH-1';
+const INTEGRATION = 'release/stable';
+const COORD = { as: 'claude:coord' };
+const CLAIMANT = { as: 'codex:w1' };
+const manifest = { name: 'routing-fixture', version: '1.0.0', checks: 'none', workflowRemote: REMOTE };
+const hb = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+const absent = (dir, ref) => assert.equal(git(dir, 'for-each-ref', '--format=%(refname)', ref), '');
+
+function fixture() {
+  const { root, project, remote: publicRepo } = makeProject();
+  const privateRepo = path.join(root, 'private.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', privateRepo);
+  git(privateRepo, 'config', 'receive.autoGc', 'false');
+  git(project, 'remote', 'add', REMOTE, privateRepo);
+  git(project, 'push', '-q', REMOTE, 'main');
+  writeJsonFile(project, 'hornbook.json', manifest);
+  return { root, project, publicRepo, privateRepo };
+}
+
+const init = (project) => task(project, ['init', '--prefix', 'DH', '--json'], COORD);
+const addTask = (project) => task(project, ['new', 'Private task', '--json'], COORD);
+const claim = (project) => task(project, ['claim', 'DH-1', '--json'], CLAIMANT);
+
+function trace(root, name) {
+  const file = path.join(root, name);
+  return {
+    env: { GIT_TRACE: file },
+    contacts: () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').split('\n')
+      .filter((line) => /run_command:.*git-(?:receive|upload)-pack/.test(line)),
+  };
+}
+
+test('a private fetch with an effective public push destination refuses before any endpoint contact', () => {
+  const { root, project, privateRepo, publicRepo } = fixture();
+  // The old origin-only writer would fetch the private ledger and push it to public origin.
+  git(project, 'remote', 'set-url', 'origin', privateRepo);
+  git(project, 'remote', 'set-url', '--push', 'origin', publicRepo);
+  const aliasUrl = 'https://fixture.invalid/private.git';
+  git(project, 'remote', 'set-url', REMOTE, aliasUrl);
+  git(project, 'remote', 'set-url', '--push', REMOTE, 'https://user:fixture-password@fixture.invalid/public.git');
+  git(project, 'config', `url.${privateRepo}.insteadOf`, aliasUrl);
+  git(project, 'config', `url.${publicRepo}.insteadOf`, 'https://user:fixture-password@fixture.invalid/public.git');
+  const evidence = trace(root, 'invalid-route.trace');
+  const result = run(project, ['init', '--prefix', 'DH'], { ...COORD, env: evidence.env });
+  assert.deepEqual(evidence.contacts(), []);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /workflowRemote routing refused.*same repository/);
+  assert.doesNotMatch(result.stderr, /fixture-password/);
+  absent(publicRepo, LEDGER);
+  absent(privateRepo, LEDGER);
+});
+
+test('local aliases of origin and multiple push URLs are refused before any transfer', () => {
+  const { root, project, privateRepo, publicRepo } = fixture();
+  const evidence = trace(root, 'ambiguous-route.trace');
+  git(project, 'config', '--add', `remote.${REMOTE}.pushurl`, privateRepo);
+  git(project, 'config', '--add', `remote.${REMOTE}.pushurl`, publicRepo);
+  assert.match(run(project, ['list'], { env: evidence.env }).stderr, /routing refused.*one fetch and one push/);
+  git(project, 'config', '--unset-all', `remote.${REMOTE}.pushurl`);
+  git(project, 'remote', 'set-url', REMOTE, decodeURI(pathToFileURL(publicRepo).href));
+  assert.match(run(project, ['list'], { env: evidence.env }).stderr, /routing refused.*distinct from origin/);
+  const ambiguous = publicRepo.slice(0, -'.git'.length);
+  fs.mkdirSync(ambiguous);
+  git(project, 'remote', 'set-url', REMOTE, ambiguous);
+  assert.match(run(project, ['list'], { env: evidence.env }).stderr, /routing refused.*local Git endpoint/);
+  git(project, 'remote', 'set-url', REMOTE, privateRepo);
+  git(project, 'config', `remote.${REMOTE}.receivepack`, 'fixture-receive-pack');
+  assert.match(run(project, ['list'], { env: evidence.env }).stderr, /routing refused.*custom Git pack commands/);
+  assert.deepEqual(evidence.contacts(), []);
+});
+
+test('two clones adopt the same private ledger and keep public refs and snapshots separate', () => {
+  const { root, project, privateRepo, publicRepo } = fixture();
+  init(project);
+  addTask(project);
+  absent(publicRepo, LEDGER);
+
+  // Give origin an unrelated ledger and cache it in the second clone before enabling its private route.
+  const publicLedger = git(project, 'commit-tree', 'origin/main^{tree}', '-m', 'unrelated public ledger');
+  git(project, 'push', '-q', 'origin', `${publicLedger}:${LEDGER}`);
+  const other = clone(root, publicRepo, 'other');
+  task(other, ['list', '--json']);
+  git(publicRepo, 'update-ref', '-d', LEDGER, publicLedger);
+  git(other, 'remote', 'add', REMOTE, privateRepo);
+  writeJsonFile(other, 'harness.json', manifest);
+  const adopted = task(other, ['init', '--adopt', '--json']);
+  const tip = ledgerTip(privateRepo);
+  assert.equal(adopted.ledger, tip);
+  assert.equal(git(other, '-C', 'backlog', 'rev-parse', 'HEAD'), tip);
+  const first = task(project, ['list', '--json']);
+  const second = task(other, ['list', '--json'], { env: { HB_FETCH_WINDOW: '3600' } });
+  assert.equal(first.ledger, tip);
+  assert.deepEqual(second, first);
+  assert.equal(second.tasks[0].id, 'DH-1');
+  assert.equal(git(other, 'rev-parse', 'refs/remotes/origin/hb/backlog'), publicLedger);
+  absent(publicRepo, LEDGER);
+  assert.match(run(other, ['list', '--no-fetch', '--ref', publicLedger]).stderr, /snapshot is outside the history/);
+});
+
+function ready({ seedPublic = false } = {}) {
+  const f = fixture();
+  const old = (ref) => git(f.project, 'commit-tree', `${ref}^{tree}`, '-p', ref, '-m', 'branch tip');
+  const publicTip = git(f.publicRepo, 'rev-parse', 'main');
+  fs.mkdirSync(path.join(f.project, '.harness'), { recursive: true });
+  const ledger = writeJsonFile(f.project, '.harness/ledger.json', { release: 'old', files: {} });
+  git(f.project, 'add', ledger);
+  git(f.project, 'commit', '-qm', 'private integration release');
+  const privateTip = git(f.project, 'rev-parse', 'HEAD');
+  git(f.project, 'push', '-q', REMOTE, `HEAD:refs/heads/${INTEGRATION}`);
+  git(f.project, 'push', '-q', 'origin', `${old(publicTip)}:refs/heads/${INTEGRATION}`);
+  // A matching ledger on origin lets the baseline claim run far enough to exercise the wrong atomic destination.
+  const writer = seedPublic ? clone(f.root, f.privateRepo, 'ledger-source') : f.project;
+  init(writer);
+  addTask(writer);
+  refine(writer, 'DH-1', COORD.as, { integration: INTEGRATION });
+  makeReady(writer, 'DH-1');
+  if (seedPublic) git(writer, 'push', '-q', f.publicRepo, `${ledgerTip(f.privateRepo)}:${LEDGER}`);
+  return { ...f, privateTip, publicTip, ledger };
+}
+
+test('a claim uses the private integration tip and updates both private refs in one transaction', () => {
+  const { root, project, privateRepo, publicRepo, privateTip } = ready({ seedPublic: true });
+  const hook = (name, body) => fs.writeFileSync(path.join(privateRepo, 'hooks', name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const before = ledgerTip(privateRepo);
+  const transaction = path.join(root, 'transaction');
+  git(privateRepo, 'config', 'fixture.transaction', transaction);
+  hook('reference-transaction', 'if [ "$1" = committed ]; then cat >> "$(git config fixture.transaction)"; echo end >> "$(git config fixture.transaction)"; fi');
+  hook('update', `if [ "$1" = "${BRANCH}" ]; then exit 1; fi`);
+  assert.match(task(project, ['claim', 'DH-1'], { ...CLAIMANT, fail: true }), /push failed/);
+  assert.equal(ledgerTip(privateRepo), before);
+  absent(privateRepo, BRANCH);
+  absent(publicRepo, BRANCH);
+  assert.equal(ledgerTip(publicRepo), before);
+  fs.unlinkSync(path.join(privateRepo, 'hooks', 'update'));
+
+  // The branch under review omits the setting and cannot choose a destination.
+  const worktree = path.join(root, 'claim-worktree');
+  git(project, 'worktree', 'add', '-q', '--detach', worktree, 'origin/main');
+  writeJsonFile(worktree, 'hornbook.json', { workflowRemote: 'origin' });
+  claim(worktree);
+  const after = ledgerTip(privateRepo);
+  assert.equal(git(privateRepo, 'rev-parse', BRANCH), privateTip);
+  assert.notEqual(after, before);
+  assert.ok(fs.readFileSync(transaction, 'utf8').split('end\n').some((entry) =>
+    entry.includes(`${before} ${after} ${LEDGER}`) && entry.includes(`${'0'.repeat(privateTip.length)} ${privateTip} ${BRANCH}`)));
+  assert.equal(task(project, ['status', 'DH-1', '--json']).claim.baseline, privateTip);
+  assert.equal(ledgerTip(publicRepo), before);
+  absent(publicRepo, BRANCH);
+
+  // A conflicting route configured just in a linked worktree must also stop a supported command.
+  git(project, 'config', 'extensions.worktreeConfig', 'true');
+  git(worktree, 'config', '--worktree', `remote.${REMOTE}.pushurl`, publicRepo);
+  const evidence = trace(root, 'worktree.trace');
+  assert.match(run(worktree, ['list'], { env: evidence.env }).stderr, /routing refused/);
+  assert.deepEqual(evidence.contacts(), []);
+});
+
+function interceptGit(intercept, action) {
+  setGitSpawn({ spawn(command, args, options) {
+    intercept(args, options.cwd);
+    return spawnSync(command, args, options);
+  } });
+  try { return action(); } finally { setGitSpawn(); }
+}
+
+test('a CAS race cannot send its retry to a changed push URL', () => {
+  const { root, project, privateRepo, publicRepo } = fixture();
+  const { ledger: before } = init(project);
+  const rival = git(project, 'commit-tree', `${before}^{tree}`, '-p', before, '-m', 'concurrent ledger write');
+  const evidence = trace(root, 'race.trace');
+  let first = true;
+  const result = interceptGit((args, cwd) => {
+    if (!first || args[0] !== 'push' || cwd !== project) return;
+    first = false;
+    git(project, 'push', '-q', REMOTE, `${rival}:${LEDGER}`);
+    git(project, 'remote', 'set-url', '--push', REMOTE, publicRepo);
+  }, () => run(project, ['new', 'Contested private task'], { ...COORD, env: evidence.env }));
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /routing refused/);
+  assert.equal(ledgerTip(privateRepo), rival);
+  assert.ok(evidence.contacts().some((line) => line.includes('git-receive-pack') && line.includes(privateRepo)));
+  assert.ok(evidence.contacts().every((line) => !line.includes(publicRepo)));
+  absent(publicRepo, LEDGER);
+});
+
+test('refresh rechecks the merge worktree and review selects the private task head', (t) => {
+  const { root, project, privateRepo, publicRepo, privateTip, publicTip, ledger } = ready();
+  claim(project);
+  git(project, 'push', '-q', 'origin', `${publicTip}:${BRANCH}`);
+  writeJsonFile(path.dirname(ledger), 'ledger.json', { release: 'new', files: {} });
+  git(project, 'commit', '-qam', 'activate new private release');
+  const integration = git(project, 'rev-parse', 'HEAD');
+  git(project, 'push', '-q', REMOTE, `HEAD:refs/heads/${INTEGRATION}`);
+  writeJsonFile(path.dirname(ledger), 'active.json', { release: 'new' });
+
+  t.mock.method(os, 'tmpdir', () => TEST_TMP);
+  git(project, 'config', 'extensions.worktreeConfig', 'true');
+  let mergeTree;
+  const evidence = trace(root, 'refresh-refused.trace');
+  const refused = interceptGit((args, cwd) => {
+    if (args[0] !== 'merge' || !path.basename(cwd).startsWith('hb-refresh-')) return;
+    mergeTree = cwd;
+    git(cwd, 'config', '--worktree', `remote.${REMOTE}.pushurl`, publicRepo);
+  }, () => run(project, ['refresh', 'DH-1', '--json'], { ...CLAIMANT, env: evidence.env }));
+  try {
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(refused.stderr, /routing refused/);
+    assert.equal(git(privateRepo, 'rev-parse', BRANCH), privateTip);
+    assert.equal(git(publicRepo, 'rev-parse', BRANCH), publicTip);
+    assert.ok(evidence.contacts().every((line) => !line.includes(publicRepo)));
+  } finally {
+    if (mergeTree) git(project, 'worktree', 'remove', '--force', mergeTree);
+  }
+
+  const refreshed = task(project, ['refresh', 'DH-1', '--json'], CLAIMANT);
+  assert.equal(refreshed.outcome, 'pushed');
+  assert.equal(git(privateRepo, 'rev-parse', BRANCH), integration);
+  assert.equal(git(publicRepo, 'rev-parse', BRANCH), publicTip);
+  assert.equal(task(project, ['recheck-target', 'DH-1', '--subject', 'code', '--json']).head, integration);
+  assert.match(task(project, ['landed', 'DH-1', '--on', INTEGRATION, '--commit', integration, '--channel', 'fixture', '--dry-run'], { as: COORD.as, fail: true }), /not on origin/);
+});
+
+test('staged host and unsupported task commands refuse before contacting either endpoint', () => {
+  const { root, project, publicRepo, privateRepo } = fixture();
+  const evidence = trace(root, 'staged.trace');
+  const host = (...args) => spawnSync(process.execPath, [hb, ...args], {
+    encoding: 'utf8', cwd: project, env: { ...process.env, HB_ACTOR: undefined, ...evidence.env },
+  });
+  const result = host('apply', '--project', project);
+  assert.deepEqual(evidence.contacts(), []);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /workflowRemote routing refused: hb apply is unavailable/);
+  const other = clone(root, publicRepo, 'ordinary');
+  assert.match(host('ui', '--project', project, '--project', other, '--port=65536').stderr, /hb ui is unavailable/);
+  assert.match(run(project, ['direct'], { env: evidence.env }).stderr, /hb task direct is unavailable/);
+  assert.deepEqual(evidence.contacts(), []);
+  absent(publicRepo, LEDGER);
+  absent(privateRepo, LEDGER);
+});

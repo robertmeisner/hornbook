@@ -42,7 +42,7 @@ export const originRoute = {
 
 export const workflowRef = (model, branch) => (model.route ?? originRoute).ref(branch);
 
-function endpoint(cwd, url) {
+function endpoint(cwd, url, git) {
   if (!url || /[\r\n\0]/.test(url) || url.includes('::') && !url.includes('://')) throw refuse('a Git endpoint is ambiguous or unsupported');
   const scp = !url.includes('://') && !path.isAbsolute(url) && /^(?:([^@/:]+)@)?([^/:]+):(.+)$/.exec(url);
   if (scp || (/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !/^file:\/\//i.test(url))) {
@@ -66,22 +66,35 @@ function endpoint(cwd, url) {
   }
   try {
     // Git file transports differ in their handling of URL escaping. Accept a literal local path or an unescaped file URL.
-    if (/^file:\/\//i.test(url) && (url.includes('%') || /[?#]/.test(url))) throw new Error();
+    if (url.startsWith('~') || (/^file:\/\//i.test(url) && /[%?#]/.test(url))) throw new Error();
     const local = fs.realpathSync(/^file:\/\//i.test(url) ? fileURLToPath(url) : path.resolve(cwd, url));
     // A worktree path and its .git directory address the same repository.
-    const gitdir = commonDir(local) ?? local;
+    const gitdir = fs.realpathSync(commonDir(local) ?? local);
     const stat = fs.statSync(gitdir, { bigint: true });
-    if (!stat.isDirectory()) throw new Error();
+    // A directory alone is insufficient: the transport can also try a sibling with a .git suffix.
+    if (!stat.isDirectory() || !git(cwd, ['--git-dir', gitdir, 'rev-parse', '--git-dir'], { allowFail: true }).ok) throw new Error();
     const identity = `local:${stat.dev}:${stat.ino}`;
-    return { identity, repository: identity, url: fs.realpathSync(gitdir) };
-  } catch { throw refuse('a local Git endpoint could not be resolved to a directory'); }
+    return { identity, repository: identity, url: gitdir };
+  } catch { throw refuse('a local Git endpoint could not be resolved to a Git repository'); }
 }
 
-function configured(cwd, alias, git) {
+function configured(cwd, alias, git, resolve) {
+  const config = git(cwd, ['config', '--null', '--get-regexp', `^remote\\.${alias.replaceAll('.', '\\.')}\\.(url|pushurl|vcs|uploadpack|receivepack)$`], { allowFail: true, raw: true });
+  if (!config.ok) throw refuse(`configure the ${alias} remote with readable fetch and push destinations`);
+  const entries = config.out.split('\0').filter(Boolean).map((line) => {
+    const i = line.indexOf('\n');
+    return [line.slice(0, i).split('.').at(-1), line.slice(i + 1)];
+  });
+  if (entries.some(([key, value]) => !['url', 'pushurl'].includes(key) || !value || /[\r\n]/.test(value))) {
+    throw refuse(`${alias} has ambiguous URLs or custom Git pack commands`);
+  }
+  const count = (kind) => entries.filter(([key]) => key === kind).length;
   const urls = (push) => {
     const res = git(cwd, ['remote', 'get-url', '--all', ...(push ? ['--push'] : []), alias], { allowFail: true, raw: true });
     if (!res.ok || !res.out) throw refuse(`configure the ${alias} remote with readable fetch and push destinations`);
-    return res.out.replace(/\n$/, '').split('\n').map((url) => endpoint(cwd, url));
+    const values = res.out.replace(/\n$/, '').split('\n');
+    if (values.length > ((push && count('pushurl')) || count('url'))) throw refuse(`${alias} has ambiguous rewritten Git URLs`);
+    return values.map(resolve);
   };
   return { fetch: urls(false), push: urls(true) };
 }
@@ -89,9 +102,14 @@ function configured(cwd, alias, git) {
 export function resolveWorkflowRoute(project, { primary, alias }, git) {
   if (alias === 'origin') return originRoute;
   const verify = (cwd) => {
-    const { fetch, push } = configured(cwd, alias, git);
+    const endpoints = new Map();
+    const resolve = (url) => {
+      if (!endpoints.has(url)) endpoints.set(url, endpoint(cwd, url, git));
+      return endpoints.get(url);
+    };
+    const { fetch, push } = configured(cwd, alias, git, resolve);
     if (fetch.length !== 1 || push.length !== 1 || fetch[0].identity !== push[0].identity) throw refuse(`${alias} must have one fetch and one push destination for the same repository`);
-    const origin = configured(cwd, 'origin', git);
+    const origin = configured(cwd, 'origin', git, resolve);
     if ([...origin.fetch, ...origin.push].some((other) => other.repository === fetch[0].repository
       || (other.hosted && fetch[0].hosted && other.repository.toLowerCase() === fetch[0].repository.toLowerCase()))) {
       throw refuse(`${alias} must be distinct from origin's fetch and push destinations`);
@@ -113,7 +131,7 @@ export function resolveWorkflowRoute(project, { primary, alias }, git) {
     branch: `hb/ledger/${key}`,
     detail: () => `Git did not complete the request to ${alias}; check its access and repository hooks`,
     matchesReadOnly: (cwd, value) => {
-      try { return endpoint(cwd, value).repository === expected.repository; } catch { return false; }
+      try { return endpoint(cwd, value, git).repository === expected.repository; } catch { return false; }
     },
     run(git, cwd, args, refs) {
       const actual = check(cwd);
@@ -129,10 +147,12 @@ export function resolveWorkflowRoute(project, { primary, alias }, git) {
         [`remote.${alias}.pushurl`, token],
         [`remote.${alias}.fetch`, `+refs/heads/*:${prefix}/*`],
       ];
-      if (selected.hosted && /^https?:/i.test(selected.url)) settings.push([`http.${selected.url}.followRedirects`, 'false']);
+      if (selected.hosted && /^https?:/i.test(selected.url)) {
+        settings.push(['http.followRedirects', 'false'], [`http.${selected.url}.followRedirects`, 'false']);
+      }
       try {
         const isolated = args[0] === 'push' ? ['--recurse-submodules=no', '--no-follow-tags']
-          : args[0] === 'fetch' ? ['--recurse-submodules=no', '--no-tags'] : [];
+          : args[0] === 'fetch' ? ['--recurse-submodules=no', '--no-tags', '--no-prune-tags'] : [];
         return git(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings });
       } catch { throw refuse(`Git could not run the bound request to ${this.alias}`); }
     },

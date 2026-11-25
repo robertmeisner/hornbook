@@ -1450,13 +1450,15 @@ const checksNoneRefusal = (d) => `the active release declares checks: none in ${
 
 // Read a literal branch into the tracking namespace of the selected route.
 function fetchBranch(branch, route = call.route) {
-  assertTaskTarget('task', 'integration', branch);
+  if (route.key) assertTaskTarget('task', 'integration', branch);
   const listed = remoteGit(['ls-remote', '--exit-code'], [`refs/heads/${branch}`], call.project, route);
   if (listed.status === 2) return { missing: true };
-  const detail = (res) => call.route.key && !route.key ? call.route.detail(res.err) : res.err || `git exited ${res.status}`;
+  const publicProof = call.route.key && !route.key;
+  const detail = (res) => publicProof ? 'Git did not complete the request; check origin access' : res.err || `git exited ${res.status}`;
   if (!listed.ok) return { error: fetchFailure(branch, detail(listed), route) };
   const ref = route.ref(branch);
-  const res = lockRetry(() => remoteGit(['fetch', '-q'], [`+refs/heads/${branch}:${ref}`], call.project, route));
+  const args = ['fetch', '-q', ...(publicProof ? ['--recurse-submodules=no', '--no-tags'] : [])];
+  const res = lockRetry(() => remoteGit(args, [`+refs/heads/${branch}:${ref}`], call.project, route));
   if (!res.ok) return { error: fetchFailure(branch, detail(res), route) };
   staleRefs(call.project);
   return { ref };
@@ -2815,7 +2817,7 @@ const commands = {
     if (remote.missing) throw new Error(`${routeName()} has no ${branch}; nothing was merged. Claim ${id} with hb task claim ${id} --as ${actor.id}, then run this command again.`);
     if (remote.error) throw new Error(`${remote.error}; nothing was merged.`);
     const head = git(call.project, ['rev-parse', remote.ref]).out;
-    const branchRelease = releaseAt(remote.ref);
+    const branchRelease = releaseAt(head);
     if (!branchRelease) throw new Error(`${branch} has no readable ${stateRel(call.project, 'ledger.json')} naming a release; nothing was merged. Restore the harness files on the branch, or claim ${id} again.`);
     if (branchRelease === active) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} already names the active harness ${active}; nothing was merged or pushed.`);
 
@@ -2828,23 +2830,24 @@ const commands = {
     const target = fetchBranch(integration);
     if (target.missing) throw new Error(`${routeName()} has no ${integration}; nothing was merged. Push that branch or correct ${id}'s integration field, then run this command again.`);
     if (target.error) throw new Error(`${target.error}; nothing was merged.`);
-    const targetRelease = releaseAt(target.ref);
+    const targetHead = git(call.project, ['rev-parse', target.ref]).out;
+    const targetRelease = releaseAt(targetHead);
     if (targetRelease !== active) {
       throw refuse(`${branch} names harness ${branchRelease}, and the active release is ${active}, but ${routeName()}/${integration} names ${targetRelease ?? 'no harness release'}, so merging it would not bring the branch up to date; nothing was merged. Push the activation of ${active} to ${integration}, then run hb task refresh ${id} again.`);
     }
     // Merging would change nothing here, but the branch's ledger would stay stale: report it rather than push a no-op.
-    if (git(call.project, ['merge-base', '--is-ancestor', target.ref, remote.ref], { allowFail: true }).ok) {
+    if (git(call.project, ['merge-base', '--is-ancestor', targetHead, head], { allowFail: true }).ok) {
       throw new Error(`${branch} already contains ${routeName()}/${integration}, but its ledger names ${branchRelease} rather than the active ${active}; nothing was merged or pushed. Move the branch to the active release, or claim ${id} again.`);
     }
 
     const dir = path.join(os.tmpdir(), `hb-refresh-${id}-${process.pid}-${randomBytes(3).toString('hex')}`);
-    const added = git(call.project, ['worktree', 'add', '-q', '--detach', dir, remote.ref], { allowFail: true });
+    const added = git(call.project, ['worktree', 'add', '-q', '--detach', dir, call.route.key ? head : remote.ref], { allowFail: true });
     if (!added.ok) throw new Error(`cannot create a temporary worktree at ${dir}: ${added.err || `git exited ${added.status}`}; nothing was merged or pushed.`);
     const drop = () => {
       const res = git(call.project, ['worktree', 'remove', '--force', dir], { allowFail: true });
       if (!res.ok) out('stderr', `note: could not remove the temporary worktree ${dir}: ${res.err || `git exited ${res.status}`}\n`);
     };
-    const merged = git(dir, ['merge', '--no-edit', target.ref], { allowFail: true });
+    const merged = git(dir, ['merge', '--no-edit', call.route.key ? targetHead : target.ref], { allowFail: true });
     if (!merged.ok) {
       const files = git(dir, ['diff', '--name-only', '--diff-filter=U'], { allowFail: true }).out.split('\n').filter(Boolean);
       drop();
@@ -2862,12 +2865,19 @@ const commands = {
     const pushNote = mayPush ? '' : `\nOnly the claimant, coordinator or PO may push it (${allowed.join(', ') || 'none recorded'}); ${actor.id} may not.`;
     const removeCommand = `git worktree remove --force "${dir}"`;
     if (opts.noPush) return reply('no-push', { release: { from: branchRelease, to: active }, from: head, to, worktree: dir }, `${id} refreshed in ${dir}: merged ${routeName()}/${integration} into ${branch} (${branchRelease} -> ${active}); nothing was pushed.${pushNote}\nInspect it with: git -C "${dir}" log --oneline -3\nPush it with: ${pushCommand}\nRemove it with: ${removeCommand}`);
-    const pushed = lockRetry(() => remoteGit(['push'], [`HEAD:refs/heads/${branch}`], dir));
+    let pushed;
+    try { pushed = lockRetry(() => remoteGit(['push'], [`HEAD:refs/heads/${branch}`], dir)); }
+    catch (e) {
+      if (!call.route.key) throw e;
+      throw new Error(`${e.message}; the merged result is kept at ${dir}`);
+    }
     if (!pushed.ok) {
       throw new Error(`pushed nothing: git could not push ${to.slice(0, 12)} to ${branch}: ${call.route.detail(pushed.err) || `git exited ${pushed.status}`}; ${routeName()}/${branch} is unchanged and the merged result is kept at ${dir}. Fix the cause, then push it with: ${pushCommand}\nThen remove it with: ${removeCommand}. Rerunning hb task refresh ${id} instead merges again from the branch's unchanged head.`);
     }
     // The branch moved: update the local copy so a later read in this checkout sees the new head.
-    const updated = fetchBranch(branch);
+    let updated;
+    try { updated = fetchBranch(branch); }
+    catch (e) { updated = { error: e.message }; }
     if (!updated.ref) out('stderr', `note: pushed ${branch}, but its local copy could not be updated: ${updated.error ?? `the branch is missing from ${routeName()}`}\n`);
     drop();
     return reply('pushed', { release: { from: branchRelease, to: active }, from: head, to }, `${id} refreshed: merged ${routeName()}/${integration} into ${branch} (${branchRelease} -> ${active}) and pushed ${head.slice(0, 12)} -> ${to.slice(0, 12)} without force.`);

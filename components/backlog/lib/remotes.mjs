@@ -28,11 +28,26 @@ export function workflowConfig(project, git) {
       const unidentified = () => refuse('the primary checkout could not be identified; run from the primary checkout');
       if (!worktrees.ok || !root || first[1] === 'bare') throw unidentified();
       if (real(root) === shared) {
-        // A separate Git directory has no backlink to its primary checkout. Use the shared config's explicit path.
+        // A separate Git directory has no backlink to its primary checkout.
         const configured = git(project, ['config', '--file', path.join(shared, 'config'), '--no-includes', '--null', '--get-all', 'core.worktree'], { ...options, raw: true });
-        const [worktree, end, ...extra] = configured.out.split('\0');
-        if (!configured.ok || !worktree || end !== '' || extra.length) throw unidentified();
-        root = path.resolve(shared, worktree);
+        if (configured.ok) {
+          const [worktree, end, ...extra] = configured.out.split('\0');
+          if (!worktree || end !== '' || extra.length) throw unidentified();
+          root = path.resolve(shared, worktree);
+        } else {
+          if (configured.status !== 1 || configured.err) throw unidentified();
+          // A registered ledger checkout can locate its parent. Only a direct pointer to the common Git directory proves it is primary.
+          const parents = worktrees.out.split('\0\0').flatMap((record) => {
+            const [entry, ...fields] = record.split('\0');
+            if (!entry.startsWith('worktree ') || fields.includes('prunable') || fields.some((field) => field.startsWith('prunable '))) return [];
+            const checkout = entry.slice(9);
+            if (path.basename(checkout) !== 'backlog' || !fields.some((field) => /^branch refs\/heads\/hb\/(?:backlog|ledger\/[a-f0-9]{64})$/.test(field))) return [];
+            return [path.dirname(checkout)];
+          }).filter((dir) => real(commonDir(dir)) === shared);
+          const candidates = [...new Set(parents.map(real))];
+          if (candidates.length !== 1 || !candidates[0]) throw unidentified();
+          [root] = candidates;
+        }
         if (real(commonDir(root)) !== shared) throw unidentified();
         const pointer = git(root, ['rev-parse', '--absolute-git-dir'], options);
         if (!pointer.ok || real(pointer.out) !== shared) throw unidentified();

@@ -266,13 +266,18 @@ test('a separate Git directory preserves the verified primary route and refuses 
   }
   assert.deepEqual(evidence.contacts(), []);
 
-  git(project, 'config', '--local', 'core.worktree', project);
-  const split = run(linked, ['list'], { env: evidence.env });
-  assert.match(split.stderr, /hb\/backlog does not exist on hb-private/);
   const { workflowRemote, ...defaultManifest } = manifest;
   writeJsonFile(project, 'hornbook.json', defaultManifest);
   writeJsonFile(linked, 'hornbook.json', manifest);
   const created = init(project);
+  assert.equal(task(linked, ['list', '--json']).ledger, created.ledger);
+
+  writeJsonFile(project, 'hornbook.json', manifest);
+  assert.match(run(linked, ['list']).stderr, /hb\/backlog does not exist on hb-private/);
+  git(project, 'config', '--local', 'core.worktree', project);
+  const split = run(linked, ['list'], { env: evidence.env });
+  assert.match(split.stderr, /hb\/backlog does not exist on hb-private/);
+  writeJsonFile(project, 'hornbook.json', defaultManifest);
   assert.equal(task(linked, ['list', '--json']).ledger, created.ledger);
 
   git(project, 'config', '--local', 'core.worktree', linked);

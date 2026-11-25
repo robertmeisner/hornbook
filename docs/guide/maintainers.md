@@ -58,7 +58,7 @@ A task at REVIEW whose batch no independent review covers is not a dead end. An 
 
 #### Recovering from stale source runs
 
-At IMPLEMENTING or REVIEW, `hb deliver` can identify an exact task build with missing host launch proof as stale history. Archon must list it for this project as completed, failed or cancelled. The run's provenance must identify the build, and its release must match the Git ledger at Archon's recorded checkout commit and differ from the active release. An existing run receipt must agree with that evidence. Legacy `harness-task` builds can identify the task by their task header.
+At IMPLEMENTING or REVIEW, `hb deliver` can identify an exact task build with missing host launch proof as stale history. Archon must list it for this project as completed, failed or cancelled. The run's provenance must identify the build, and its release must match the Git ledger at Archon's recorded checkout commit and differ from the active release. An existing run receipt must agree with that evidence. Builds from before the task workflow was renamed to `hornbook-task` can identify the task by their task header.
 
 Delivery lists each confirmed stale run ID and starting release. If only stale attempts remain, it stops and prints `hb run hornbook-task --task <id> --as <actor>` to start over using the commits on the task branch. Other attempts keep their recovery routes. Pending launch bindings, unfinished integration journals and saved coordinator stops still need recovery. Missing, unreadable or conflicting evidence leaves an attempt unresolved.
 

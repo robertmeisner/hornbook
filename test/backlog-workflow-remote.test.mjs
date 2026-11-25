@@ -250,3 +250,73 @@ test('staged host and unsupported task commands refuse before contacting either 
   absent(publicRepo, LEDGER);
   absent(privateRepo, LEDGER);
 });
+
+test('a separate Git directory cannot hide the primary manifest from the host', () => {
+  const { root, project } = fixture();
+  git(project, 'init', '-q', '--separate-git-dir', path.join(root, 'git-data'));
+  const linked = path.join(root, 'linked');
+  git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  const evidence = trace(root, 'separate.trace');
+  for (const cwd of [project, linked]) {
+    const result = spawnSync(process.execPath, [hb, 'apply', '--project', cwd], {
+      cwd, encoding: 'utf8', env: { ...process.env, ...evidence.env, HB_ACTOR: undefined }, windowsHide: true,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /workflowRemote routing refused/);
+  }
+  assert.deepEqual(evidence.contacts(), []);
+});
+
+test('a local URL containing a parent segment cannot bypass repository identity checks', () => {
+  const { root, project, privateRepo } = fixture();
+  const dir = path.join(root, 'parent');
+  fs.mkdirSync(path.join(dir, 'child'), { recursive: true });
+  fs.symlinkSync(path.join(dir, 'child'), path.join(root, 'link'), 'junction');
+  git(root, 'init', '-q', '--bare', path.join(dir, 'private.git'));
+  git(project, 'remote', 'set-url', 'origin', `${root}/link/../private.git`);
+  git(project, 'remote', 'set-url', REMOTE, path.join(dir, 'private.git'));
+  const evidence = trace(root, 'parent.trace');
+  assert.match(run(project, ['init', '--prefix', 'DH'], { ...COORD, env: evidence.env }).stderr, /workflowRemote routing refused/);
+  assert.deepEqual(evidence.contacts(), []);
+  absent(privateRepo, LEDGER);
+  absent(path.join(dir, 'private.git'), LEDGER);
+});
+
+test('save refuses before reading a private backlog checkout with the origin route selected', () => {
+  const { root, project, publicRepo } = fixture();
+  init(project);
+  addTask(project);
+  const { workflowRemote, ...defaultManifest } = manifest;
+  writeJsonFile(project, 'hornbook.json', defaultManifest);
+  const evidence = trace(root, 'checkout-route.trace');
+  const result = run(project, ['save', 'DH-1'], { ...COORD, env: evidence.env });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /backlog\/ is checked out for a different ledger route/);
+  assert.deepEqual(evidence.contacts(), []);
+  absent(publicRepo, LEDGER);
+});
+
+test('a bound HTTPS operation overrides inherited redirects and keeps URL credentials out of Trace2', () => {
+  const { root, project } = fixture();
+  const placeholder = 'placeholder-fixture-password';
+  const url = `https://git:${placeholder}@example.invalid/team/private.git`;
+  git(project, 'remote', 'set-url', REMOTE, url);
+  const traceFile = path.join(root, 'events.json');
+  const env = {
+    GIT_CONFIG_PARAMETERS: `'http.${url}.followRedirects=true'`,
+    GIT_TRACE2_EVENT: traceFile,
+    GIT_TRACE2_CONFIG_PARAMS: 'http.*,url.*',
+  };
+  let redirectSetting;
+  setGitSpawn({ spawn(command, args, options) {
+    if (args[0] !== 'fetch') return spawnSync(command, args, { ...options, windowsHide: true });
+    // Query the exact Git configuration of the bound invocation without contacting a hosted repository.
+    const query = spawnSync(command, ['config', '--get-urlmatch', 'http.followRedirects', url], { ...options, windowsHide: true });
+    redirectSetting = query.stdout.trim();
+    return { status: 1, stdout: '', stderr: 'fixture stops before transport' };
+  } });
+  try { assert.equal(run(project, ['list'], { env }).status, 1); }
+  finally { setGitSpawn(); }
+  const credentialTraced = fs.existsSync(traceFile) && fs.readFileSync(traceFile, 'utf8').includes(placeholder);
+  assert.deepEqual({ redirectSetting, credentialTraced }, { redirectSetting: 'false', credentialTraced: false });
+});

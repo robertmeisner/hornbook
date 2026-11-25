@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
@@ -24,7 +24,7 @@ import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.m
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { guardWorkflowRemote, originRoute, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
+import { guardWorkflowRemote, originRoute, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -388,6 +388,7 @@ function guardReadOnly() {
 function guardWrite() {
   guardReadOnly();
   if (call.route.key) assertCheckoutFree(call.project, call.route);
+  else assertCheckoutRoute(call.project, call.route);
   const file = statePath(call.project, 'ledger.json');
   const bin = `${stateRel(call.project, 'bin')}/`;
   if (!fs.existsSync(file)) return;
@@ -1924,6 +1925,7 @@ const commands = {
     const actor = makeActor(opts, call.env);
     const dir = path.join(call.project, 'backlog');
     if (!fs.existsSync(path.join(dir, '.git'))) throw new Error('no backlog/ checkout; run hb task init');
+    assertCheckoutRoute(call.project, call.route);
     const rel = fs.readdirSync(path.join(dir, 'tasks')).map((f) => `tasks/${f}`).find((f) => f.endsWith('.md') && parseTask(fs.readFileSync(path.join(dir, f), 'utf8')).meta.id === id);
     if (!rel) throw new Error(`no task ${id} in backlog/`);
     const content = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
@@ -4090,6 +4092,7 @@ function prepare(args, sync) {
   manifestName(call.project); lockName(call.project); stateName(call.project);
   fetchWindow(call.env);
   const config = workflowConfig(call.project, git);
+  if (config.alias !== 'origin') setGitEnv({ ...call.env, ...quietRouteTrace });
   guardWorkflowRemote(config.alias, `task ${cmd}`, !['direct', 'integration-fence'].includes(cmd));
   call.route = resolveWorkflowRoute(call.project, config, git);
   return () => commands[cmd](opts);

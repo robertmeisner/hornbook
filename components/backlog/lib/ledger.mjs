@@ -53,12 +53,9 @@ const silentEnd = (res) => `Git printed nothing; ${res.signal ? `it was ended by
 export function git(cwd, args, { input, env, allowFail = false, raw = false, config } = {}) {
   const effective = { ...callEnv, ...env };
   if (config) {
-    let index = Number(effective.GIT_CONFIG_COUNT ?? 0);
-    for (const [key, value] of config) {
-      effective[`GIT_CONFIG_KEY_${index}`] = key;
-      effective[`GIT_CONFIG_VALUE_${index++}`] = value;
-    }
-    effective.GIT_CONFIG_COUNT = String(index);
+    // Git reads these like its own -c options, after GIT_CONFIG_COUNT and prior inherited -c options.
+    const quote = (text) => `'${text.replace(/['!]/g, (c) => `'\\${c}'`)}'`;
+    effective.GIT_CONFIG_PARAMETERS = [effective.GIT_CONFIG_PARAMETERS, ...config.map(([key, value]) => `${quote(key)}=${quote(value)}`)].filter(Boolean).join(' ');
   }
   const res = spawnGit(args, { cwd, input, encoding: 'utf8', maxBuffer: 1 << 28, env: effective, windowsHide: true }, { allowFail });
   if (res.status !== 0 && !allowFail) throw new Error(`git ${args.join(' ')}: ${(res.stderr || res.stdout || '').trim() || silentEnd(res)}`);
@@ -598,14 +595,17 @@ function headCopies(repo, dir, paths, cache) {
 
 // Refuses a non-empty backlog/ folder that is not the ledger checkout, so an init that would refuse it can
 // check before it fetches or writes anything.
+export function assertCheckoutRoute(repo, route) {
+  const dir = path.join(repo, 'backlog');
+  if (fs.existsSync(path.join(dir, '.git'))
+    && git(dir, ['symbolic-ref', '-q', 'HEAD'], { allowFail: true }).out !== `refs/heads/${route.branch}`) {
+    throw new Error('backlog/ is checked out for a different ledger route; use a checkout for the selected ledger');
+  }
+}
+
 export function assertCheckoutFree(repo, route = originRoute) {
   const dir = path.join(repo, 'backlog');
-  if (fs.existsSync(path.join(dir, '.git'))) {
-    if (route.key && git(dir, ['symbolic-ref', '-q', 'HEAD'], { allowFail: true }).out !== `refs/heads/${route.branch}`) {
-      throw new Error('backlog/ is checked out for a different ledger route; use a fresh clone for the private ledger');
-    }
-    return;
-  }
+  if (fs.existsSync(path.join(dir, '.git'))) return assertCheckoutRoute(repo, route);
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw new Error(`${dir} exists and is not the ledger checkout`);
 }
 

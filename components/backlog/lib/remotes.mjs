@@ -7,17 +7,28 @@ import { manifestName } from './names.mjs';
 
 const refuse = (why) => new Error(`workflowRemote routing refused: ${why}`);
 const hash = (value) => createHash('sha256').update(value).digest('hex');
+export const quietRouteTrace = { GIT_TRACE2: '0', GIT_TRACE2_EVENT: '0', GIT_TRACE2_PERF: '0' };
 
 // Linked worktrees share the primary checkout's manifest. Their own manifest can be part of a proposed change.
 export function workflowConfig(project, git) {
   let primary = project;
   const common = commonDir(project);
   if (common && !fs.statSync(path.join(project, '.git')).isDirectory()) {
-    const worktrees = git(project, ['worktree', 'list', '--porcelain', '-z'], { allowFail: true });
-    const first = worktrees.out.split('\0');
-    const root = first[0]?.startsWith('worktree ') && first[0].slice(9);
-    if (!worktrees.ok || !root || first[1] === 'bare') throw refuse('the primary checkout could not be identified');
-    primary = root;
+    const options = { allowFail: true, env: { ...quietRouteTrace, GIT_DIR: undefined, GIT_COMMON_DIR: undefined, GIT_WORK_TREE: undefined } };
+    const local = git(project, ['rev-parse', '--absolute-git-dir'], options);
+    if (!local.ok) throw refuse('the checkout Git directory could not be identified');
+    // A primary checkout can have a .git pointer too. Git may list its data directory as the main worktree.
+    const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
+    if (!real(common)) throw refuse('the common Git directory could not be identified');
+    if (real(local.out) !== real(common)) {
+      const worktrees = git(project, ['worktree', 'list', '--porcelain', '-z'], options);
+      const first = worktrees.out.split('\0');
+      const root = first[0]?.startsWith('worktree ') && first[0].slice(9);
+      if (!worktrees.ok || !root || first[1] === 'bare' || real(commonDir(root)) !== real(common)) {
+        throw refuse('the primary checkout could not be identified; run from the primary checkout');
+      }
+      primary = root;
+    }
   }
   const file = path.join(primary, manifestName(primary));
   let manifest;
@@ -66,7 +77,7 @@ function endpoint(cwd, url, git) {
   }
   try {
     // Git file transports differ in their handling of URL escaping. Accept a literal local path or an unescaped file URL.
-    if (url.startsWith('~') || (/^file:\/\//i.test(url) && /[%?#]/.test(url))) throw new Error();
+    if (url.startsWith('~') || url.split(/[\\/]/).includes('..') || (/^file:\/\//i.test(url) && /[%?#]/.test(url))) throw new Error();
     const local = fs.realpathSync(/^file:\/\//i.test(url) ? fileURLToPath(url) : path.resolve(cwd, url));
     // A worktree path and its .git directory address the same repository.
     const gitdir = fs.realpathSync(commonDir(local) ?? local);
@@ -101,15 +112,16 @@ function configured(cwd, alias, git, resolve) {
 
 export function resolveWorkflowRoute(project, { primary, alias }, git) {
   if (alias === 'origin') return originRoute;
+  const routeGit = (cwd, args, options) => git(cwd, args, { ...options, env: { ...quietRouteTrace, ...options?.env } });
   const verify = (cwd) => {
     const endpoints = new Map();
     const resolve = (url) => {
-      if (!endpoints.has(url)) endpoints.set(url, endpoint(cwd, url, git));
+      if (!endpoints.has(url)) endpoints.set(url, endpoint(cwd, url, routeGit));
       return endpoints.get(url);
     };
-    const { fetch, push } = configured(cwd, alias, git, resolve);
+    const { fetch, push } = configured(cwd, alias, routeGit, resolve);
     if (fetch.length !== 1 || push.length !== 1 || fetch[0].identity !== push[0].identity) throw refuse(`${alias} must have one fetch and one push destination for the same repository`);
-    const origin = configured(cwd, 'origin', git, resolve);
+    const origin = configured(cwd, 'origin', routeGit, resolve);
     if ([...origin.fetch, ...origin.push].some((other) => other.repository === fetch[0].repository
       || (other.hosted && fetch[0].hosted && other.repository.toLowerCase() === fetch[0].repository.toLowerCase()))) {
       throw refuse(`${alias} must be distinct from origin's fetch and push destinations`);
@@ -131,9 +143,9 @@ export function resolveWorkflowRoute(project, { primary, alias }, git) {
     branch: `hb/ledger/${key}`,
     detail: () => `Git did not complete the request to ${alias}; check its access and repository hooks`,
     matchesReadOnly: (cwd, value) => {
-      try { return endpoint(cwd, value, git).repository === expected.repository; } catch { return false; }
+      try { return endpoint(cwd, value, routeGit).repository === expected.repository; } catch { return false; }
     },
-    run(git, cwd, args, refs) {
+    run(_git, cwd, args, refs) {
       const actual = check(cwd);
       const selected = args[0] === 'push' ? actual.push : actual.fetch;
       // A one-use alias and explicit pushurl make Git's rewrite a single substitution. A change to the configured
@@ -153,7 +165,8 @@ export function resolveWorkflowRoute(project, { primary, alias }, git) {
       try {
         const isolated = args[0] === 'push' ? ['--recurse-submodules=no', '--no-follow-tags']
           : args[0] === 'fetch' ? ['--recurse-submodules=no', '--no-tags', '--no-prune-tags'] : [];
-        return git(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings });
+        const env = selected.hosted ? { GIT_TRACE: '0', GIT_TRACE_CURL: '0', GIT_CURL_VERBOSE: undefined } : undefined;
+        return routeGit(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings, env });
       } catch { throw refuse(`Git could not run the bound request to ${this.alias}`); }
     },
   };

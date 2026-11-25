@@ -264,8 +264,8 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const flag = process.argv.indexOf('--project');
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
   if (flag > taskAt) process.argv.splice(flag, 2);
-  if (!['help', '--help'].includes(process.argv[taskAt + 1])) guardStagedWorkflow(projectDir, 'task');
   guardProject(projectDir);
+  if (!['help', '--help'].includes(process.argv[taskAt + 1])) guardStagedWorkflow(projectDir, 'task');
   const script = statePath(projectDir, 'bin/task.mjs');
   orientationGate(projectDir, 'task', [], {}, called, true);
   if (!exists(script)) {
@@ -423,11 +423,11 @@ const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestio
 const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
 if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
+if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 if (!globalCommand && !opts.help) {
   const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
   for (const dir of projects) guardStagedWorkflow(dir, cmd);
 }
-if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 const retryArgs = () => [
   ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),
   ...(args.length ? ['--', ...args] : []),

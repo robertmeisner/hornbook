@@ -24,6 +24,7 @@ import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.m
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
+import { parseTaskArgs } from './lib/task-args.mjs';
 import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, originRoute, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -53,22 +54,6 @@ function harness() {
   let release = 'unknown';
   try { release = JSON.parse(fs.readFileSync(statePath(call.project, 'active.json'), 'utf8')).release ?? 'unknown'; } catch {}
   return { release, scriptHash: scriptHash() };
-}
-
-// --- arguments ---
-
-function parseArgs(argv) {
-  const opts = { _: [], stage: [], claim: [], image: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith('--')) { opts._.push(a); continue; }
-    const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related'].includes(key)) { opts[key] = true; continue; }
-    const value = argv[++i];
-    if (value === undefined) throw new Error(`${a} needs a value`);
-    if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
-  }
-  return opts;
 }
 
 // The role defaults live in lib/state.mjs, which also reads the owner default for a task whose owner field is empty.
@@ -4067,26 +4052,6 @@ function helpOf(sub) {
 
 // --- calls ---
 
-const REF_READS = new Set([
-  'brief', 'findings', 'groom', 'history', 'integration-check', 'integration-fence', 'jev-check',
-  'list', 'next-step', 'path-ownership', 'recheck-target', 'report', 'show', 'sizes', 'start', 'status', 'verify', 'who',
-]);
-
-// The host may invoke an older pinned task script, so check its arguments before handing over a write.
-export function taskWritesWorkflowRefs(args) {
-  let opts;
-  try { opts = parseArgs(args); } catch { return false; }
-  const [cmd, sub] = opts._;
-  if (!Object.hasOwn(commands, cmd) || opts.help || opts.dryRun || REF_READS.has(cmd)) return false;
-  if (cmd === 'init') return !opts.adopt || opts.prefix !== undefined;
-  if (cmd === 'refresh') return !opts.noPush;
-  if (cmd === 'next') return opts.parallel === undefined;
-  if (cmd === 'record') return opts.example === undefined;
-  if (cmd === 'optimise') return sub === 'add' || sub === 'confirm' || sub === 'archive';
-  if (cmd === 'decision') return sub === 'record';
-  return true;
-}
-
 // Starts a call: options give the project, the environment, the working directory and optional writers.
 // live: the tasks of the project's runs that have not ended, which hb passes in-process for direct; never read from the environment.
 function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live } = {}) {
@@ -4098,7 +4063,7 @@ function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr
 // Parses the arguments and returns the command to run, or null when the help already answered the call.
 function prepare(args, sync) {
   if (!call.project) throw new Error('the project is missing: pass options.project');
-  const opts = parseArgs(args);
+  const opts = parseTaskArgs(args);
   // Help is a flag, so it prints the usage in place of a command; an option value equal to --help stays a value.
   if (opts.help) { out('stdout', `${helpOf(opts._[0]) ?? HELP}\n`); return null; }
   for (const k of ['file', 'out', 'proposal', 'artifacts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);

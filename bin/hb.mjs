@@ -49,7 +49,7 @@ import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { taskWritesWorkflowRefs } from '../components/backlog/task.mjs';
+import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);

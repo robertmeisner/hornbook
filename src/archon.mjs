@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { taskWritesWorkflowRefs } from '../components/backlog/task.mjs';
+import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';

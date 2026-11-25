@@ -171,7 +171,7 @@ test('a claim uses the private integration tip and updates both private refs in 
 function interceptGit(intercept, action) {
   setGitSpawn({ spawn(command, args, options) {
     intercept(args, options.cwd);
-    return spawnSync(command, args, options);
+    return spawnSync(command, args, { ...options, windowsHide: true });
   } });
   try { return action(); } finally { setGitSpawn(); }
 }
@@ -237,7 +237,7 @@ test('staged host and unsupported task commands refuse before contacting either 
   const { root, project, publicRepo, privateRepo } = fixture();
   const evidence = trace(root, 'staged.trace');
   const host = (...args) => spawnSync(process.execPath, [hb, ...args], {
-    encoding: 'utf8', cwd: project, env: { ...process.env, HB_ACTOR: undefined, ...evidence.env },
+    encoding: 'utf8', cwd: project, env: { ...process.env, HB_ACTOR: undefined, ...evidence.env }, windowsHide: true,
   });
   const result = host('apply', '--project', project);
   assert.deepEqual(evidence.contacts(), []);

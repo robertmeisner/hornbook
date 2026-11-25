@@ -24,7 +24,7 @@ import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.m
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { guardWorkflowRemote, originRoute, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
+import { guardWorkflowRemote, originRoute, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -1452,14 +1452,15 @@ const checksNoneRefusal = (d) => `the active release declares checks: none in ${
 // Read a literal branch into the tracking namespace of the selected route.
 function fetchBranch(branch, route = call.route) {
   if (route.key) assertTaskTarget('task', 'integration', branch);
-  const listed = remoteGit(['ls-remote', '--exit-code'], [`refs/heads/${branch}`], call.project, route);
-  if (listed.status === 2) return { missing: true };
   const publicProof = call.route.key && !route.key;
+  const request = (args, refs) => route.run(git, call.project, args, refs, publicProof ? quietHostedTrace : undefined);
+  const listed = request(['ls-remote', '--exit-code'], [`refs/heads/${branch}`]);
+  if (listed.status === 2) return { missing: true };
   const detail = (res) => publicProof ? 'Git did not complete the request; check origin access' : res.err || `git exited ${res.status}`;
   if (!listed.ok) return { error: fetchFailure(branch, detail(listed), route) };
   const ref = route.ref(branch);
   const args = ['fetch', '-q', ...(publicProof ? ['--recurse-submodules=no', '--no-tags'] : [])];
-  const res = lockRetry(() => remoteGit(args, [`+refs/heads/${branch}:${ref}`], call.project, route));
+  const res = lockRetry(() => request(args, [`+refs/heads/${branch}:${ref}`]));
   if (!res.ok) return { error: fetchFailure(branch, detail(res), route) };
   staleRefs(call.project);
   return { ref };
@@ -3966,7 +3967,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        one landing receipt each, in one write; stage, version and acceptance stay; a repeat writes nothing
   list [--closed | --all]              closed tasks are left out; --closed lists only them, --all every task
   claim <id> | next | heartbeat <id> | release <id> --reason R
-  refresh <id> [--no-push]             merge origin's task integration target into a stale task branch after a release;
+  refresh <id> [--no-push]             merge the workflow remote's integration target into a stale task branch after a release;
                                        only the claimant, coordinator or PO pushes it, without force; --no-push keeps the merge
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
   fast-lane <id> --attest observable | --full

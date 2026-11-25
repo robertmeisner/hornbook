@@ -243,6 +243,13 @@ test('staged host and unsupported task commands refuse before contacting either 
   assert.deepEqual(evidence.contacts(), []);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /workflowRemote routing refused: hb apply is unavailable/);
+  const linked = path.join(root, 'linked');
+  git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  const nested = path.join(linked, 'subdir');
+  fs.mkdirSync(nested);
+  const fromSubdir = host('apply', '--project', nested);
+  assert.equal(fromSubdir.status, 1, fromSubdir.stderr);
+  assert.match(fromSubdir.stderr, /workflowRemote routing refused: hb apply is unavailable/);
   const other = clone(root, publicRepo, 'ordinary');
   assert.match(host('ui', '--project', project, '--project', other, '--port=65536').stderr, /hb ui is unavailable/);
   assert.match(run(project, ['direct'], { env: evidence.env }).stderr, /hb task direct is unavailable/);
@@ -252,7 +259,7 @@ test('staged host and unsupported task commands refuse before contacting either 
 });
 
 test('a separate Git directory preserves the verified primary route and refuses an unknown route', () => {
-  const { root, project } = fixture();
+  const { root, project, publicRepo } = fixture();
   git(project, 'init', '-q', '--separate-git-dir', path.join(root, 'git-data'));
   const linked = path.join(root, 'linked');
   git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
@@ -269,7 +276,14 @@ test('a separate Git directory preserves the verified primary route and refuses 
   const { workflowRemote, ...defaultManifest } = manifest;
   writeJsonFile(project, 'hornbook.json', defaultManifest);
   writeJsonFile(linked, 'hornbook.json', manifest);
-  const created = init(project);
+  const created = init(clone(root, publicRepo, 'donor'));
+  const nested = path.join(project, 'nested');
+  git(project, 'worktree', 'add', '-q', '--detach', nested, 'HEAD');
+  writeJsonFile(nested, 'hornbook.json', manifest);
+  assert.equal(task(nested, ['list', '--json']).ledger, created.ledger);
+  assert.equal(fs.existsSync(path.join(project, 'backlog')), false);
+
+  assert.equal(task(project, ['init', '--adopt', '--json']).ledger, created.ledger);
   assert.equal(task(linked, ['list', '--json']).ledger, created.ledger);
 
   writeJsonFile(project, 'hornbook.json', manifest);
@@ -282,6 +296,59 @@ test('a separate Git directory preserves the verified primary route and refuses 
 
   git(project, 'config', '--local', 'core.worktree', linked);
   assert.match(run(linked, ['list']).stderr, /the primary checkout could not be identified/);
+});
+
+test('SSH dot segments are refused before invoking the transport', () => {
+  const { project } = fixture();
+  let contacted = false;
+  setGitSpawn({ spawn(command, args, options) {
+    if (args[0] === 'fetch') {
+      contacted = true;
+      return { status: 1, stdout: '', stderr: 'fixture stops before transport' };
+    }
+    return spawnSync(command, args, { ...options, windowsHide: true });
+  } });
+  try {
+    for (const [fetch, push] of [
+      ['ssh://fixture.invalid/team/repo.git', 'ssh://fixture.invalid/team/links/../repo.git'],
+      ['ssh://fixture.invalid/team/repo.git', 'ssh://fixture.invalid/team/links/%2e%2e/repo.git'],
+      ['fixture.invalid:/team/links/../repo.git', 'fixture.invalid:/team/links/../repo.git'],
+    ]) {
+      git(project, 'remote', 'set-url', REMOTE, fetch);
+      git(project, 'config', `remote.${REMOTE}.pushurl`, push);
+      const refused = run(project, ['list']);
+      assert.equal(refused.status, 1, refused.stderr);
+      assert.match(refused.stderr, /routing refused: an SSH Git endpoint has an ambiguous path/);
+      assert.equal(contacted, false);
+    }
+  } finally { setGitSpawn(); }
+});
+
+test('landed suppresses URL tracing for both public reachability requests in split mode', () => {
+  const { project } = fixture();
+  const commit = git(project, 'rev-parse', 'HEAD');
+  const placeholder = 'placeholder-public-password';
+  git(project, 'remote', 'set-url', 'origin', `https://git:${placeholder}@example.invalid/public.git`);
+  const inherited = { GIT_TRACE: '1', GIT_TRACE_CURL: '1', GIT_CURL_VERBOSE: '1', GIT_TRACE2_EVENT: '1' };
+  const requests = [];
+  setGitSpawn({ spawn(command, args, options) {
+    if (args.includes('origin') && ['ls-remote', 'fetch'].includes(args[0])) {
+      requests.push([args[0], ...Object.keys(inherited).map((key) => options.env[key])]);
+      if (args[0] === 'ls-remote') return { status: 0, stdout: `${commit}\trefs/heads/main\n` };
+      return { status: 1, stderr: `fixture transport error with ${placeholder}` };
+    }
+    return spawnSync(command, args, { ...options, windowsHide: true });
+  } });
+  try {
+    const result = run(project, ['landed', 'DH-1', '--on', 'main', '--commit', commit, '--channel', 'fixture', '--dry-run'], { ...COORD, env: inherited });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /check origin access/);
+    assert.ok(!result.stderr.includes(placeholder));
+    assert.deepEqual(requests, [
+      ['ls-remote', '0', '0', undefined, '0'],
+      ['fetch', '0', '0', undefined, '0'],
+    ]);
+  } finally { setGitSpawn(); }
 });
 
 test('a local URL containing a parent segment cannot bypass repository identity checks', () => {

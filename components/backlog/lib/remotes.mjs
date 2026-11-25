@@ -8,9 +8,25 @@ import { manifestName } from './names.mjs';
 const refuse = (why) => new Error(`workflowRemote routing refused: ${why}`);
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 export const quietRouteTrace = { GIT_TRACE2: '0', GIT_TRACE2_EVENT: '0', GIT_TRACE2_PERF: '0' };
+export const quietHostedTrace = { ...quietRouteTrace, GIT_TRACE: '0', GIT_TRACE_CURL: '0', GIT_CURL_VERBOSE: undefined };
+const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
+
+function* parents(dir) {
+  while (path.dirname(dir) !== dir) {
+    dir = path.dirname(dir);
+    yield dir;
+  }
+}
 
 // Linked worktrees share the primary checkout's manifest. Their own manifest can be part of a proposed change.
 export function workflowConfig(project, git) {
+  if (!fs.existsSync(path.join(project, '.git'))) {
+    for (const parent of parents(real(project) ?? path.resolve(project))) {
+      if (!fs.existsSync(path.join(parent, '.git'))) continue;
+      project = parent;
+      break;
+    }
+  }
   let primary = project;
   const common = commonDir(project);
   if (common && !fs.statSync(path.join(project, '.git')).isDirectory()) {
@@ -18,7 +34,6 @@ export function workflowConfig(project, git) {
     const local = git(project, ['rev-parse', '--absolute-git-dir'], options);
     if (!local.ok) throw refuse('the checkout Git directory could not be identified');
     // A primary checkout can have a .git pointer too. Git may list its data directory as the main worktree.
-    const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
     const shared = real(common);
     if (!shared) throw refuse('the common Git directory could not be identified');
     if (real(local.out) !== shared) {
@@ -28,29 +43,33 @@ export function workflowConfig(project, git) {
       const unidentified = () => refuse('the primary checkout could not be identified; run from the primary checkout');
       if (!worktrees.ok || !root || first[1] === 'bare') throw unidentified();
       if (real(root) === shared) {
+        const pointsToPrimary = (dir) => {
+          if (real(commonDir(dir)) !== shared) return false;
+          const pointer = git(dir, ['rev-parse', '--absolute-git-dir'], options);
+          return pointer.ok && real(pointer.out) === shared;
+        };
         // A separate Git directory has no backlink to its primary checkout.
         const configured = git(project, ['config', '--file', path.join(shared, 'config'), '--no-includes', '--null', '--get-all', 'core.worktree'], { ...options, raw: true });
         if (configured.ok) {
           const [worktree, end, ...extra] = configured.out.split('\0');
           if (!worktree || end !== '' || extra.length) throw unidentified();
           root = path.resolve(shared, worktree);
+          if (!pointsToPrimary(root)) throw unidentified();
         } else {
           if (configured.status !== 1 || configured.err) throw unidentified();
-          // A registered ledger checkout can locate its parent. Only a direct pointer to the common Git directory proves it is primary.
-          const parents = worktrees.out.split('\0\0').flatMap((record) => {
+          // An enclosing checkout or the parent of a registered ledger can have a direct pointer to the common Git directory.
+          const ledgerParents = worktrees.out.split('\0\0').flatMap((record) => {
             const [entry, ...fields] = record.split('\0');
             if (!entry.startsWith('worktree ') || fields.includes('prunable') || fields.some((field) => field.startsWith('prunable '))) return [];
             const checkout = entry.slice(9);
             if (path.basename(checkout) !== 'backlog' || !fields.some((field) => /^branch refs\/heads\/hb\/(?:backlog|ledger\/[a-f0-9]{64})$/.test(field))) return [];
             return [path.dirname(checkout)];
-          }).filter((dir) => real(commonDir(dir)) === shared);
-          const candidates = [...new Set(parents.map(real))];
-          if (candidates.length !== 1 || !candidates[0]) throw unidentified();
+          });
+          const candidates = [...new Set([...parents(real(project) ?? project), ...ledgerParents].map(real))]
+            .filter((dir) => dir && pointsToPrimary(dir));
+          if (candidates.length !== 1) throw unidentified();
           [root] = candidates;
         }
-        if (real(commonDir(root)) !== shared) throw unidentified();
-        const pointer = git(root, ['rev-parse', '--absolute-git-dir'], options);
-        if (!pointer.ok || real(pointer.out) !== shared) throw unidentified();
       }
       if (real(commonDir(root)) !== shared) throw unidentified();
       primary = root;
@@ -74,7 +93,7 @@ export const originRoute = {
   ref: (branch) => `refs/remotes/origin/${branch}`,
   branch: 'hb/backlog',
   detail: (text) => text.trim(),
-  run: (git, cwd, args, refs) => git(cwd, [...args, 'origin', ...refs], { allowFail: true }),
+  run: (git, cwd, args, refs, env) => git(cwd, [...args, 'origin', ...refs], { allowFail: true, env }),
 };
 
 export const workflowRef = (model, branch) => (model.route ?? originRoute).ref(branch);
@@ -83,11 +102,12 @@ function endpoint(cwd, url, git) {
   if (!url || /[\r\n\0]/.test(url) || url.includes('::') && !url.includes('://')) throw refuse('a Git endpoint is ambiguous or unsupported');
   const scp = !url.includes('://') && !path.isAbsolute(url) && /^(?:([^@/:]+)@)?([^/:]+):(.+)$/.exec(url);
   if (scp || (/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !/^file:\/\//i.test(url))) {
-    let host, repo, identity;
+    let host, repo, identity, sshPath;
     if (scp) {
       const [, user = '', name, location] = scp;
       host = name.toLowerCase();
       repo = location;
+      sshPath = repo;
       identity = ['scp', user, host, repo].join('\0');
     } else {
       let parsed;
@@ -95,9 +115,15 @@ function endpoint(cwd, url, git) {
       if (!['https:', 'http:', 'ssh:', 'git:'].includes(parsed.protocol) || !parsed.hostname || parsed.hash || parsed.search) throw refuse('a hosted Git endpoint is ambiguous or unsupported');
       host = parsed.hostname;
       repo = parsed.pathname;
+      // URL parsing can collapse dot segments which Git still passes to the SSH server.
+      if (parsed.protocol === 'ssh:') sshPath = url.slice(url.indexOf('://') + 3).replace(/^[^/]*/, '');
       identity = [parsed.protocol, host, parsed.port, parsed.protocol === 'ssh:' ? parsed.username : '', repo].join('\0');
     }
-    try { repo = decodeURIComponent(repo); } catch { throw refuse('a hosted Git endpoint has an invalid path'); }
+    try {
+      repo = decodeURIComponent(repo);
+      if (sshPath !== undefined) sshPath = decodeURIComponent(sshPath);
+    } catch { throw refuse('a hosted Git endpoint has an invalid path'); }
+    if (sshPath?.split(/[\\/]/).some((part) => part === '.' || part === '..')) throw refuse('an SSH Git endpoint has an ambiguous path');
     const repository = path.posix.normalize(`/${repo}`).replace(/\/$/, '').replace(/\.git$/i, '');
     return { identity, repository: `${host.replace(/\.$/, '')}${repository}`, url, hosted: true };
   }
@@ -191,7 +217,7 @@ export function resolveWorkflowRoute(project, { primary, alias }, git) {
       try {
         const isolated = args[0] === 'push' ? ['--recurse-submodules=no', '--no-follow-tags']
           : args[0] === 'fetch' ? ['--recurse-submodules=no', '--no-tags', '--no-prune-tags'] : [];
-        const env = selected.hosted ? { GIT_TRACE: '0', GIT_TRACE_CURL: '0', GIT_CURL_VERBOSE: undefined } : undefined;
+        const env = selected.hosted ? quietHostedTrace : undefined;
         return routeGit(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings, env });
       } catch { throw refuse(`Git could not run the bound request to ${this.alias}`); }
     },

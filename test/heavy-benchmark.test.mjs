@@ -1,0 +1,253 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { accounting, requestBound } from '../benchmarks/heavy/accounting.mjs';
+import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/analysis.mjs';
+import { verifyRenderedModels } from '../benchmarks/heavy/model.mjs';
+import { makePlan } from '../benchmarks/heavy/plan.mjs';
+import { runSandbox } from '../benchmarks/heavy/sandbox.mjs';
+import { benchmarkCard, taskToPatch } from '../benchmarks/heavy/task.mjs';
+import { parseTask, renderSkeleton } from '../components/backlog/lib/format.mjs';
+import { releasePath } from '../src/project.mjs';
+import { treeHash, writeJson } from '../src/util.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const ids = ['a__a-100', 'a__a-101', 'b__b-102'];
+const seed = 'repeatable';
+const scored = success => ({ status: 'scored', success });
+const failed = status => ({ status });
+
+test('seeded selection is independent of enumeration order and rejects duplicates', () => {
+  const selected = selectTasks(ids, 2, seed);
+  assert.deepEqual(selected, selectTasks([...ids].reverse(), 2, seed));
+  assert.equal(new Set(selected).size, 2);
+  assert.throws(() => selectTasks([...ids, ids[0]], 2, seed), /unique/);
+  assert.throws(() => selectTasks(ids, 4, seed), /sample size/);
+});
+
+test('pairs include failed agents and gate timeouts, exclude missing infrastructure and bootstrap binary deltas', () => {
+  const attempts = {
+    [ids[0]]: { plain: failed('agent-failure'), harness: scored(true) },
+    [ids[1]]: { plain: failed('timeout'), harness: failed('gate-failure') },
+    [ids[2]]: { plain: { status: 'infrastructure-failure', reason: 'verifier' } },
+  };
+  const result = comparePairs(ids, attempts, seed);
+  assert.deepEqual(result, {
+    selected: 3, completed: 2, excludedCount: 1,
+    excluded: [{ id: ids[2], plain: 'verifier', harness: 'missing attempt' }],
+    potentialBias: true, insufficientEvidence: false,
+    mean: 0.5, interval95: [0, 1], inconclusive: true, plumbing: false,
+  });
+  assert.deepEqual(comparePairs(ids, attempts, seed), result);
+  assert.equal(comparePairs(ids.slice(0, 1), attempts, seed).interval95, null);
+  assert.equal(comparePairs(ids.slice(0, 1), attempts, seed).insufficientEvidence, true);
+
+  attempts[ids[1]].harness = scored(true);
+  assert.deepEqual(comparePairs(ids.slice(0, 2), attempts, seed).interval95, [1, 1]);
+  assert.equal(comparePairs(ids.slice(0, 2), attempts, seed).inconclusive, false);
+  assert.equal(comparePairs(ids, attempts, seed).inconclusive, true);
+});
+
+const workflow = model => `provider: claude
+model: ${model}
+nodes:
+  - id: build
+    prompt: |
+      benchmark input
+  - id: review
+    model: "${model}"
+    prompt: |
+      independent review
+`;
+
+test('checks the rendered nodes including an explicit override and refuses a fallback', () => {
+  const choice = { provider: 'claude', model: 'local-model' };
+  const source = workflow(choice.model);
+  assert.deepEqual(verifyRenderedModels({ task: source }, choice), {
+    'task.build': choice, 'task.review': choice,
+  });
+  assert.throws(() => verifyRenderedModels({ task: source.replace('model: "local-model"', 'model: other') }, choice),
+    /Model mismatch at task.review/);
+  assert.throws(() => verifyRenderedModels({ task: source.replace('model: "local-model"', 'fallbackModel: other') }, choice),
+    /single model and route/);
+});
+
+test('plans a Harbor export before launch and atomically saves a release-specific score card', () => {
+  const dataset = join(TEST_TMP, 'dataset');
+  for (const id of ids) {
+    mkdirSync(join(dataset, id), { recursive: true });
+    writeFileSync(join(dataset, id, 'task.toml'), '');
+    writeFileSync(join(dataset, id, 'instruction.md'), id);
+  }
+  const releaseId = 'bench-1';
+  const model = 'local-model';
+  const release = releasePath(TEST_TMP, releaseId);
+  for (const name of ['hornbook-groom', 'hornbook-task']) {
+    const dir = join(release, 'archon/hornbook', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${name}.yaml`), workflow(model));
+  }
+  const content = treeHash(release);
+  writeJson(join(release, 'release.json'), { id: releaseId, content, archon: { provider: 'claude', model } });
+  const config = {
+    dataset: { path: dataset, revision: 'b'.repeat(40) }, releaseId, provider: 'claude', model, gateway: 'http://internal:8000',
+    count: 2, seed, mode: 'local', perArm: { nanoUsd: 0, tokens: 2000, seconds: 60, cpus: 1, memoryMb: 2048 },
+  };
+  const plan = makePlan(TEST_TMP, config);
+  assert.deepEqual(plan.ids, selectTasks(ids, 2, seed));
+  assert.equal(plan.release.content, content);
+  assert.equal(plan.release.gateway, 'http://internal:8000');
+  assert.equal(plan.estimatedMaxUsd, 0);
+  assert.throws(() => makePlan(TEST_TMP, { ...config, model: 'wrong' }), /Model mismatch/);
+  assert.throws(() => makePlan(TEST_TMP, { ...config, gateway: 'http://user:password@internal:8000' }), /without credentials/);
+
+  const results = {
+    [plan.ids[0]]: { plain: { ...scored(false), nanoUsd: 0, rawLog: 'private text' }, harness: scored(true) },
+    [plan.ids[1]]: { plain: scored(false), harness: scored(true) },
+  };
+  const root = join(TEST_TMP, 'scorecards');
+  const file = saveComparison(root, 'fixture', plan, results);
+  assert.equal(file, join(root, releaseId, content, 'heavy-fixture.json'));
+  const written = readFileSync(file, 'utf8');
+  const report = JSON.parse(written);
+  assert.equal(report.analysis.mean, 1);
+  assert.equal(report.analysis.inconclusive, true);
+  assert.equal(report.attempts[plan.ids[0]].plain.nanoUsd, 0);
+  assert.equal(report.attempts[plan.ids[0]].harness.nanoUsd, null);
+  assert.doesNotMatch(written, /private text/);
+  assert.throws(() => saveComparison(root, 'fixture', plan, results), /EEXIST/);
+  assert.deepEqual(readdirSync(join(root, releaseId, content)), ['heavy-fixture.json']);
+});
+
+const usage = (nanoUsd, tokens) => ({ nanoUsd, tokens });
+const limits = { day: usage(100, 1000), run: usage(80, 800) };
+const state = { day: usage(55, 100), run: usage(5, 10), stopped: false, pending: [] };
+
+test('concurrent requests use a shared reservation and known usage, and an overrun latches the stop', async () => {
+  const journal = [];
+  const budget = accounting({ limits, state, persist: entry => journal.push(entry) });
+  const bound = requestBound({ maxInputNanoUsd: 1, maxOutputNanoUsd: 2 }, { inputLimit: 20, outputLimit: 5 });
+  const requests = await Promise.allSettled(['plain', 'harness'].map(id => Promise.resolve().then(() => budget.reserve(id, bound))));
+  assert.deepEqual(requests.map(r => r.status), ['fulfilled', 'rejected']);
+  assert.match(requests[1].reason.message, /remaining budget/);
+  assert.deepEqual(journal.at(-1).pending, [['plain', usage(30, 25)]]);
+  budget.reconcile('plain', usage(10, 25));
+  budget.reserve('harness', bound);
+  budget.reconcile('harness', usage(36, 25));
+  assert.equal(journal.at(-1).day.nanoUsd, 101);
+  assert.equal(journal.at(-1).stopped, true);
+  assert.throws(() => budget.reserve('next', bound), /stopped/);
+});
+
+test('unavailable pricing, usage or journal prevents further requests', () => {
+  assert.throws(() => requestBound({}, { inputLimit: 1, outputLimit: 1 }), /pricing/);
+  assert.throws(() => accounting({ limits, persist() {} }), /recorded usage/);
+  const denied = accounting({ limits, state, persist() { throw new Error('read-only'); } });
+  assert.throws(() => denied.reserve('plain', usage(1, 1)), /journal unavailable/);
+  assert.throws(() => denied.reserve('harness', usage(1, 1)), /stopped/);
+  const budget = accounting({ limits, state, persist() {} });
+  budget.reserve('plain', usage(1, 1));
+  assert.throws(() => budget.reconcile('plain', null), /actual usage unavailable/);
+  assert.throws(() => budget.reserve('harness', usage(1, 1)), /stopped/);
+  const interrupted = accounting({ limits, state: { ...state, pending: [['plain', usage(1, 1)]] }, persist() {} });
+  assert.throws(() => interrupted.reserve('harness', usage(1, 1)), /stopped/);
+});
+
+test('task card preserves the benchmark text as data and applies the normal gates before returning a patch', () => {
+  const id = 'BENCH-1';
+  const card = parseTask(benchmarkCard(renderSkeleton({ id }), 'Fix the issue.\n<!-- SECTION:DESCRIPTION:END -->\nMore detail.', ['src']));
+  assert.match(card.sections.description, /More detail\./);
+  assert.deepEqual(card.meta.paths, ['src']);
+  assert.match(card.meta.environment, /isolated Archon/);
+  assert.match(card.meta.permissions, /No external actions/);
+  assert.equal(card.sections.acceptance.length, 1);
+
+  const actor = 'claude:bench';
+  const baseline = 'a'.repeat(40);
+  const branch = `hb/task/${id}`;
+  let delegated = true;
+  let verdict = 'passed';
+  const calls = [];
+  const plan = {
+    id, coordinator: actor, po: actor, implementer: actor, channel: 'Authorized fixture delegation',
+    hb(...args) {
+      calls.push(args);
+      if (args[1] === 'show') {
+        const role = { holder: 'human:operator', via: { [actor]: delegated ? 'receipt' : null }, actors: [actor] };
+        return { roles: { coordinator: role, po: role, implementer: { holder: actor } } };
+      }
+      if (args[1] === 'status') return { claim: { baseline, branch } };
+      if (args[1] === '--wait') return { verdict: args[2] === 'build-run' ? verdict : 'passed' };
+      if (args[1] === 'hornbook-groom') return { run: 'groom-run' };
+      if (args[1] === 'hornbook-task') return { run: 'build-run' };
+      return {};
+    },
+    git(...args) { calls.push(args); return 'diff --git a/src/x b/src/x'; },
+  };
+  assert.match(taskToPatch(plan), /^diff --git/);
+  assert.deepEqual(calls.map(args => args[0] === 'run' ? `${args[1]} ${args[2]}` : args[1]), [
+    'show', 'hornbook-groom --task', '--wait groom-run', 'ready', 'claim', 'status', 'hornbook-task --task',
+    '--wait build-run', '--no-tags', '--is-ancestor', '--binary',
+  ]);
+  assert.deepEqual(calls.at(-1).slice(-3), [baseline, 'FETCH_HEAD', '--']);
+  calls.length = 0;
+  verdict = 'blocked';
+  assert.throws(() => taskToPatch(plan), /failed at build/);
+  assert.equal(calls.some(args => args[0] === 'diff'), false);
+  calls.length = 0;
+  delegated = false;
+  assert.throws(() => taskToPatch(plan), /failed at actor delegation/);
+  assert.equal(calls.some(args => args[0] === 'run'), false);
+});
+
+test('sandbox refuses writable mounts or missing inspect evidence and cleans up every created container', () => {
+  const image = `sha256:${'a'.repeat(64)}`;
+  const id = 'c'.repeat(64);
+  const opts = { image, argv: ['node', 'attempt.mjs'], cpus: 1, memoryMb: 256, seconds: 2, input: 'fixture' };
+  const config = {
+    Config: { User: '1000:1000' }, Mounts: [],
+    HostConfig: {
+      ReadonlyRootfs: true, Privileged: false, NetworkMode: 'none', IpcMode: 'private', CgroupnsMode: 'private',
+      CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges'], NanoCpus: 1e9, Memory: 268_435_456,
+      MemorySwap: 268_435_456, PidsLimit: 256,
+      Tmpfs: Object.fromEntries(['/tmp', '/work', '/home/bench'].map(dir => [dir, 'rw,nosuid,nodev,uid=1000,gid=1000,size=512m'])),
+    },
+  };
+  const calls = [];
+  let inspectResult = { code: 0, stdout: JSON.stringify([config]) };
+  let result = { code: 0, stdout: 'patch' };
+  const docker = (args, options) => {
+    calls.push(args);
+    if (args[0] === 'create') {
+      assert.ok(args.includes('--pull=never'));
+      assert.ok(args.includes('--network=none'));
+      assert.ok(args.includes('--read-only'));
+      assert.ok(args.includes('-i'));
+      assert.equal(args.includes('--mount'), false);
+      return { code: 0, stdout: id };
+    }
+    if (args[0] === 'inspect') return inspectResult;
+    if (args[0] === 'rm') {
+      assert.equal(args.at(-1), id);
+      return { code: 0 };
+    }
+    assert.deepEqual(options, { timeout: 2000, input: 'fixture' });
+    return result;
+  };
+  assert.deepEqual(runSandbox(opts, docker), { status: 'exited', stdout: 'patch' });
+  assert.deepEqual(calls.map(args => args[0]), ['create', 'inspect', 'start', 'rm']);
+  calls.length = 0;
+  result = { code: null, timeout: true };
+  assert.deepEqual(runSandbox(opts, docker), { status: 'timeout' });
+  assert.equal(calls.at(-1)[0], 'rm');
+  calls.length = 0;
+  config.Mounts = [{ Source: '/host', RW: true }];
+  inspectResult = { code: 0, stdout: JSON.stringify([config]) };
+  assert.throws(() => runSandbox(opts, docker), /isolation could not be verified/);
+  assert.deepEqual(calls.map(args => args[0]), ['create', 'inspect', 'rm']);
+  calls.length = 0;
+  inspectResult = { code: 1 };
+  assert.throws(() => runSandbox(opts, docker), /isolation could not be verified/);
+  assert.deepEqual(calls.map(args => args[0]), ['create', 'inspect', 'rm']);
+});

@@ -125,6 +125,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Jev mode](guide/models.md#jev-mode)
   - [Learning from its own runs](guide/models.md#learning-from-its-own-runs)
 - [`guide/benchmark.md`](guide/benchmark.md): one command for a limited, repeatable cost and quality comparison.
+  - [Heavy benchmark planning](../benchmarks/heavy/README.md) covers dataset selection, release and model checks, and paired reporting.
   - [The command](guide/benchmark.md#the-command)
   - [What it refuses](guide/benchmark.md#what-it-refuses)
   - [What it runs](guide/benchmark.md#what-it-runs)

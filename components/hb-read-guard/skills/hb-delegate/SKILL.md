@@ -1,17 +1,24 @@
 ---
 name: hb-delegate
-description: Delegate named files for a question or code-writing task.
+description: Send named project files to DeepSeek for an interactive bulk read or code write.
 ---
 
-From the project root, run:
+# Delegate named files
+
+Use in an interactive Claude Code project from its root on Linux or macOS. Set `"delegation": { "provider": "deepseek" }` in `hornbook.json` or the sole legacy `harness.json`. The optional `delegation.model` defaults to `deepseek-flash`. Keep `DEEPSEEK_API_KEY` in the authorized operator's interactive environment and use only the owner's existing approved recipient and spend limits.
+
+An authorized person sets `approved_usd` to the approved per-request amount in US dollars and runs the approval command in an interactive terminal.
 
 ```sh
-node <installed-skill>/delegate.mjs bulk-read --question "question" --file path
-node <installed-skill>/delegate.mjs code-write --spec "specification" --reference path --output path
+node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs approve --spend-usd "$approved_usd" --provider deepseek
+node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs bulk-read --question "How does this work?" --file src/main.mjs
+node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs code-write --spec "Write a unit test" --reference src/main.mjs --output test/main.test.mjs
 ```
 
-Replace `<installed-skill>` with `.claude/skills/hb-read-guard/skills/hb-delegate` for Claude Code or `.agents/skills/hb-delegate` for Codex. Repeat `--file` or `--reference` for each named input. Review answers and generated code.
+Repeat `--file` or `--reference` to select regular files. The request includes the question or specification and only those files, labeled by project-relative path. All paths and symlink targets must stay within the real project root. Keep directories and symlinks stable during the invocation. Bulk read prints the answer. Code write replaces the specified output atomically after a complete answer. Review generated code before using it.
 
-Use `delegation.provider` and optional `delegation.model` in `hornbook.json`, or in legacy `harness.json` when it is the only manifest. Codex is the default. It uses OpenAI sign-in and low effort in a fresh Linux sandbox. Add `--codex` from an interactive terminal when a redirect-refusing transport is available. The current launcher refuses before dispatch when that transport is unavailable. DeepSeek requires explicit `"provider": "deepseek"`, an approved recipient, and `DEEPSEEK_API_KEY`. A person records a standing allowance with `delegate.mjs approve --spend-usd <N> --provider <codex|deepseek>` before interactive use.
+The allowance records the operator's identity and per-request spend cap in `HB_HOME/delegation-allowance.json` with mode `0600`. With `HB_HOME` unset it uses the home directory. A trusted operator and account are required. The file and workflow markers provide no isolation between processes under that account.
 
-Workflow nodes can use bounded reads and search. Stateless DeepSeek in a workflow requires launch approval and a cumulative run budget. An interactive allowance or an environment opt-in alone grants no workflow authority.
+The command refuses ambiguous or invalid configuration, unsupported models or hosts, a missing key and allowances that are missing, invalid, unverifiable or below the worst-case request cost. Redirects, refusals and malformed or incomplete replies fail and preserve existing output.
+
+Either Archon workflow marker closes approval and transport, including partial or invalid context. In a workflow read a range with offset and limit or search.

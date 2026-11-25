@@ -1,15 +1,11 @@
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
-import { codex } from './codex.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 function parse(argv) {
-  const [kind, ...options] = argv;
-  const codex = options.includes('--codex');
-  const args = options.filter(arg => arg !== '--codex');
-  if (options.length - args.length > 1) throw Error('repeated --codex option');
+  const [kind, ...args] = argv;
   if (!['bulk-read', 'code-write'].includes(kind)) throw Error('expected bulk-read or code-write');
   const textKey = kind === 'bulk-read' ? '--question' : '--spec';
   const fileKey = kind === 'bulk-read' ? '--file' : '--reference';
@@ -24,10 +20,9 @@ function parse(argv) {
     else throw Error('unknown or repeated option');
   }
   if (!text?.trim() || !files.length || (kind === 'code-write' && !output)) throw Error('missing required options');
-  return { kind, text, files, output, codex };
+  return { kind, text, files, output };
 }
 
-const providers = ['codex', 'deepseek'];
 const maxOutput = 4096;
 const deepseekModel = 'deepseek-flash';
 
@@ -39,40 +34,44 @@ function deepseekCost(model) {
 }
 const allowancePath = env => path.join(env.HB_HOME ?? os.homedir(), 'delegation-allowance.json');
 const positive = value => Number.isFinite(value) && value > 0;
-const readJson = async file => JSON.parse(await fs.readFile(file, 'utf8'));
 
-function workflowContext(env) {
-  const { WORKFLOW_ID: id, ARCHON_NODE_EXECUTION: node } = env;
-  if (id === undefined && node === undefined) return false;
-  try {
-    if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) && JSON.parse(node)?.runId === id) return true;
-  } catch { /* Both markers must agree. */ }
-  throw Error('invalid Archon workflow context');
+function posixOperator() {
+  if (['linux', 'darwin'].includes(process.platform) && constants.O_NOFOLLOW && constants.O_NONBLOCK) {
+    try {
+      const operator = os.userInfo();
+      if (Number.isInteger(operator.uid) && operator.uid >= 0 && operator.username) return operator;
+    } catch { /* No verifiable operator identity. */ }
+  }
+  throw Error('delegation requires verifiable POSIX ownership and permissions');
 }
 
-async function approve(args, env) {
-  if (workflowContext(env) || !process.stdin.isTTY || !process.stdout.isTTY) throw Error('approval requires an interactive terminal');
-  const provider = args[3];
+function privateFile(stat, uid) {
+  return stat.isFile() && stat.uid === uid && (stat.mode & 0o7777) === 0o600;
+}
+
+async function approve(args, env, operator) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('approval requires an interactive terminal');
   const spendUsd = Number(args[1]);
-  if (args.length !== 4 || args[0] !== '--spend-usd' || !positive(spendUsd) || args[2] !== '--provider' || !providers.includes(provider)) {
-    throw Error('use approve --spend-usd <N> --provider <codex|deepseek>');
+  if (args.length !== 4 || args[0] !== '--spend-usd' || !positive(spendUsd) || args[2] !== '--provider' || args[3] !== 'deepseek') {
+    throw Error('use approve --spend-usd <N> --provider deepseek');
   }
   try {
-    await atomicWrite(allowancePath(env), JSON.stringify({ provider, spendUsd, person: os.userInfo().username }) + '\n');
+    const approval = { provider: 'deepseek', spendUsd, person: operator.username };
+    await atomicWrite(allowancePath(env), JSON.stringify(approval) + '\n', operator.uid);
   } catch { throw Error('cannot record delegation allowance'); }
 }
 
-async function requireAllowance(provider, env) {
+async function requireAllowance(env, operator) {
   try {
     const file = await fs.open(allowancePath(env), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
-      const stat = await file.stat();
-      if (!stat.isFile() || (stat.mode & 0o777) !== 0o600 || stat.uid !== os.userInfo().uid) throw Error();
+      if (!privateFile(await file.stat(), operator.uid)) throw Error();
       const approval = JSON.parse(await file.readFile('utf8'));
-      if (approval.provider === provider && positive(approval.spendUsd) && approval.person === os.userInfo().username) return approval.spendUsd;
+      if (approval?.provider === 'deepseek' && positive(approval.spendUsd) &&
+          approval.person === operator.username && Object.keys(approval).length === 3) return approval.spendUsd;
     } finally { await file.close(); }
   } catch { /* Missing and invalid allowances have the same recovery. */ }
-  throw Error(`record an allowance with delegate.mjs approve --spend-usd <N> --provider ${provider}`);
+  throw Error('record an allowance with delegate.mjs approve --spend-usd <N> --provider deepseek');
 }
 
 async function configuration(cwd) {
@@ -83,14 +82,12 @@ async function configuration(cwd) {
       catch (e) { if (e.code !== 'ENOENT') throw e; }
     }
     if (manifests.length !== 1) throw Error();
-    const data = await readJson(path.join(cwd, manifests[0]));
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error();
-    const config = Object.hasOwn(data, 'delegation') ? data.delegation : {};
-    if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error();
-    const { provider = 'codex', model } = config;
-    if (!providers.includes(provider) || (model !== undefined && (typeof model !== 'string' || !model.trim()))) throw Error();
-    return { provider, model };
-  } catch { throw Error('invalid delegation configuration: use one readable hornbook.json or legacy harness.json'); }
+    const { content } = await inputFile(cwd, manifests[0]);
+    const config = JSON.parse(content)?.delegation;
+    if (config?.provider !== 'deepseek' || (config.model !== undefined &&
+        (typeof config.model !== 'string' || !config.model.trim()))) throw Error();
+    return config.model ?? deepseekModel;
+  } catch { throw Error('invalid delegation configuration: set delegation.provider to deepseek in one readable hornbook.json or legacy harness.json'); }
 }
 
 function inside(root, file) {
@@ -134,13 +131,22 @@ async function outputFile(root, output) {
   } catch { throw Error('cannot resolve output inside the project'); }
 }
 
-async function atomicWrite(destination, text) {
+async function atomicWrite(destination, text, uid) {
   const tmp = await fs.mkdtemp(path.join(path.dirname(destination), '.hb-delegate-'));
   try {
+    await fs.chmod(tmp, 0o700);
     const pending = path.join(tmp, 'output');
-    await fs.writeFile(pending, text, { flag: 'wx', mode: 0o600 });
+    const file = await fs.open(pending, 'wx', 0o600);
+    try {
+      await file.chmod(0o600);
+      if (!privateFile(await file.stat(), uid)) throw Error();
+      await file.writeFile(text);
+    } finally { await file.close(); }
     await fs.rename(pending, destination);
-  } finally { await fs.rm(tmp, { recursive: true, force: true }); }
+  } finally {
+    // The rename is the commit point. Cleanup cannot turn a committed write into a reported failure.
+    await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 async function deepseek(request, inputs, model, key, fetcher) {
@@ -149,7 +155,7 @@ async function deepseek(request, inputs, model, key, fetcher) {
     const res = await fetcher('https://api.deepseek.com/anthropic/v1/messages', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(180_000),
       headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key },
-      body: JSON.stringify({ model: model ?? deepseekModel, max_tokens: maxOutput, messages: [{ role: 'user', content }] }),
+      body: JSON.stringify({ model, max_tokens: maxOutput, messages: [{ role: 'user', content }] }),
     });
     if (!res.ok || res.redirected) throw Error();
     const data = await res.json();
@@ -163,29 +169,25 @@ async function deepseek(request, inputs, model, key, fetcher) {
   } catch { throw Error('DeepSeek request failed'); }
 }
 
-export async function run(argv, { cwd = process.cwd(), env = process.env, fetcher = fetch, codexRunner = codex, interactive = process.stdin.isTTY } = {}) {
-  if (argv[0] === 'approve') return approve(argv.slice(1), env);
+export async function run(argv, { cwd = process.cwd(), env = process.env, fetcher = fetch } = {}) {
+  if (env.WORKFLOW_ID !== undefined || env.ARCHON_NODE_EXECUTION !== undefined) {
+    throw Error('delegation is unavailable in a workflow. Use bounded reads or search.');
+  }
+  const operator = posixOperator();
+  if (argv[0] === 'approve') return approve(argv.slice(1), env, operator);
   const request = parse(argv);
   const root = await fs.realpath(cwd).catch(() => { throw Error('cannot resolve project root'); });
-  const { provider, model } = await configuration(root);
-  const workflow = workflowContext(env);
-  if (workflow && provider === 'codex') throw Error('Codex delegation is interactive only. Use bounded reads or search.');
-  if (workflow) throw Error('DeepSeek workflow delegation requires launcher approval and a run budget');
-  if (request.codex !== (provider === 'codex')) throw Error(provider === 'codex'
-    ? 'interactive Codex delegation requires explicit --codex' : '--codex requires the Codex provider');
-  if (provider === 'deepseek' && !env.DEEPSEEK_API_KEY) throw Error('DeepSeek credential is unavailable');
-  const spendUsd = await requireAllowance(provider, env);
-  if (provider === 'codex' && !interactive) throw Error('Codex delegation requires an interactive terminal');
-  if (provider === 'deepseek' && deepseekCost(model ?? deepseekModel) > spendUsd) throw Error('DeepSeek request exceeds the standing spend allowance');
+  const model = await configuration(root);
+  if (!env.DEEPSEEK_API_KEY?.trim()) throw Error('DeepSeek credential is unavailable');
+  const cost = deepseekCost(model);
+  if (cost > await requireAllowance(env, operator)) throw Error('DeepSeek request exceeds the standing spend allowance');
   const target = request.output && await outputFile(root, request.output);
   const inputs = await Promise.all(request.files.map(file => inputFile(root, file)));
-  const answer = provider === 'deepseek'
-    ? await deepseek(request, inputs, model, env.DEEPSEEK_API_KEY, fetcher)
-    : await codexRunner(request, inputs, model);
+  const answer = await deepseek(request, inputs, model, env.DEEPSEEK_API_KEY, fetcher);
   if (target) {
     try {
       if (await outputFile(root, request.output) !== target) throw Error();
-      await atomicWrite(target, answer);
+      await atomicWrite(target, answer, operator.uid);
     } catch { throw Error('cannot write output inside the project'); }
   }
   return answer;

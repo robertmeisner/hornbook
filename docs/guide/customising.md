@@ -38,21 +38,23 @@ A skill that is not in `archon.workflowSkills`, and a path inside a plugin folde
 
 ### Delegating named files
 
-From the project root, replace `<skill>` below with `.claude/skills/hb-read-guard/skills/hb-delegate` in Claude Code or `.agents/skills/hb-delegate` in Codex.
+In an interactive Claude Code project with the read guard installed, set `"delegation": { "provider": "deepseek" }` in `hornbook.json` or the sole legacy `harness.json`. The optional `delegation.model` defaults to `deepseek-flash`. Keep `DEEPSEEK_API_KEY` in the authorized operator's interactive environment. Use only the owner's existing approved recipient and spend limits.
+
+From the project root on Linux or macOS, an authorized person sets `approved_usd` to the approved per-request amount in US dollars and records it in an interactive terminal.
 
 ```sh
-node <skill>/delegate.mjs bulk-read --question "<question>" --file path
-node <skill>/delegate.mjs code-write --spec "<specification>" --reference path --output path
-node <skill>/delegate.mjs approve --spend-usd <N> --provider <codex|deepseek>
+node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs approve --spend-usd "$approved_usd" --provider deepseek
+node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs bulk-read --question "How does this work?" --file src/main.mjs
+node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs code-write --spec "Write a unit test" --reference src/main.mjs --output test/main.test.mjs
 ```
 
-Repeat `--file` or `--reference` to select files. The command resolves paths within the project, including symlink targets. Bulk reads print the answer. Code writes replace the requested file only after successful generation.
+Repeat `--file` or `--reference` for each input. The command sends the question or specification and only those regular files, labeled by project-relative path, to DeepSeek. Paths and symlink targets must stay inside the real project root. Keep directories and symlinks stable throughout the invocation. Bulk reads print the answer. Code writes replace the selected output atomically after a complete answer.
 
-Set `delegation.provider` and optional `delegation.model` in `hornbook.json` or in `harness.json` if the project still uses that name. Having both manifests is refused. The default is the installed Codex model at low effort through OpenAI sign-in. For Codex add `--codex` in an interactive terminal on Linux with a supported Codex sandbox and file-backed ChatGPT sign-in. The worker stages selected inputs in private scratch and runs with a separate read-only, network-disabled tool profile. An unavailable sandbox, sign-in or verified redirect-refusing transport stops the command. The installed Codex route currently refuses before dispatch because its HTTP client can follow redirects.
+The allowance records the operator identity in `HB_HOME/delegation-allowance.json` with mode `0600`, using the home directory when `HB_HOME` is unset. The trusted operator and user account control this local setting. It applies to each request individually. The allowance and workflow markers provide no isolation between processes under the same user account.
 
-DeepSeek defaults to `deepseek-flash`. It sends the request and named files to the DeepSeek Anthropic-compatible endpoint only with explicit selection, `DEEPSEEK_API_KEY` and an approved allowance. The interactive command above records the terminal user's standing allowance at `HB_HOME/delegation-allowance.json` with mode 0600, using the home directory if `HB_HOME` is unset. DeepSeek checks that the allowance covers the model's peak-rate request bound. Redirects, refusals and incomplete responses fail the request.
+The command refuses ambiguous or invalid configuration, an unsupported model, a missing key, unverifiable POSIX ownership or mode, and an absent, invalid or insufficient allowance. It checks the configured model's worst-case cost before sending one request. Redirects, provider refusals, malformed replies and incomplete answers fail with a short diagnostic and preserve existing output.
 
-Workflow nodes start no Codex worker. The stateless DeepSeek route requires a verified launcher opt-in for the individual run and a launcher-owned, run-bound cumulative budget. When this authorization is unavailable, use bounded reads or search. See [Guards in workflow steps](#guards-in-workflow-steps) for where the Claude hook runs.
+Either Archon workflow marker closes approval and transport, even if its value is empty or invalid. In a workflow use a bounded read or search. See [Guards in workflow steps](#guards-in-workflow-steps) for where the Claude hook runs.
 
 ## Guards in workflow steps
 

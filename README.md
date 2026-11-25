@@ -33,7 +33,7 @@ If Hornbook makes your project delivery faster, give the repo a star: it helps o
 
 ## Delegate a large read or routine code write
 
-Run `hb-delegate` from the project root with selected files. The interactive Codex route requires OpenAI sign-in, a supported Linux sandbox and a transport that refuses redirects. DeepSeek requires explicit configuration, a credential and authorization. The Claude read guard offers delegation alongside bounded reads and search. See [Delegating named files](docs/guide/customising.md#delegating-named-files) for commands and approval requirements.
+In interactive Claude Code on Linux or macOS, use `hb-delegate` to read selected files or generate a file from named references. Configure DeepSeek and record a per-request allowance within the owner’s approved recipient and spend limits. The workflow fallback is a bounded read or search. [Setup, commands and refusal conditions](docs/guide/customising.md#delegating-named-files)
 
 ## Next reads
 

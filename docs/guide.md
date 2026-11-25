@@ -7,7 +7,7 @@ Applies to builder 0.12.240.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
-For large reads or routine code generation, [delegate selected files](guide/customising.md#delegating-named-files) from the project root. The default Codex worker requires a supported Linux sandbox, OpenAI sign-in, interactive approval and a redirect-refusing transport.
+In interactive Claude Code on Linux or macOS, [delegate selected files](guide/customising.md#delegating-named-files) with explicit DeepSeek configuration and a person-recorded allowance. Workflow steps use bounded reads or search.
 
 ## Moving from legacy names
 

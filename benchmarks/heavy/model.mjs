@@ -9,6 +9,20 @@ import { walk } from '../../src/util.mjs';
 const routeField = /^(fallbackModel|providerConfig|env)$/;
 const scalar = value => value?.trim().replace(/^(['"])([^'"]+)\1$/, '$2');
 
+export function localClaudeEnv(gateway, model) {
+  return {
+    ANTHROPIC_BASE_URL: gateway,
+    ANTHROPIC_API_KEY: 'benchmark-placeholder',
+    ANTHROPIC_MODEL: model,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: model,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: model,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
+    ANTHROPIC_SMALL_FAST_MODEL: model,
+    CLAUDE_CODE_SUBAGENT_MODEL: model,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+  };
+}
+
 export function verifyRenderedModels(workflows, { provider, model }) {
   const bindings = {};
   for (const [name, source] of Object.entries(workflows)) {
@@ -64,12 +78,15 @@ export function inspectRelease(project, id, { provider, model, gateway }) {
   }
 
   // A fresh child environment keeps user-level agent settings and credentials out of this route calculation.
-  if (provider !== 'claude') throw new Error('Codex gateway routing through the selected Archon release is unverified');
+  if (provider !== 'claude') throw new Error('Only the Claude Code route is supported');
   const url = new URL(gateway);
   if (url.protocol !== 'http:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
     throw new Error('Expected an internal HTTP gateway origin without credentials');
   }
-  const route = runEnv(release, { ANTHROPIC_BASE_URL: url.origin, ANTHROPIC_API_KEY: 'benchmark-placeholder' });
-  if (route.ANTHROPIC_BASE_URL !== url.origin) throw new Error('Selected release overrides the benchmark gateway');
+  const expected = localClaudeEnv(url.origin, model);
+  const route = runEnv(release, expected);
+  if (Object.entries(expected).some(([key, value]) => route[key] !== value)) {
+    throw new Error('Selected release overrides the benchmark gateway or model');
+  }
   return { id, content: release.content, lockFingerprint: release.lockFingerprint, bindings, gateway: url.origin };
 }

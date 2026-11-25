@@ -6,11 +6,12 @@ import { accounting, requestBound } from '../benchmarks/heavy/accounting.mjs';
 import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/analysis.mjs';
 import { verifyRenderedModels } from '../benchmarks/heavy/model.mjs';
 import { makePlan } from '../benchmarks/heavy/plan.mjs';
-import { runSandbox } from '../benchmarks/heavy/sandbox.mjs';
+import { admitLocal, runPair, validatedScore } from '../benchmarks/heavy/run.mjs';
+import { runSandbox, withLocalRoute } from '../benchmarks/heavy/sandbox.mjs';
 import { benchmarkCard, taskToPatch } from '../benchmarks/heavy/task.mjs';
 import { parseTask, renderSkeleton } from '../components/backlog/lib/format.mjs';
 import { releasePath } from '../src/project.mjs';
-import { treeHash, writeJson } from '../src/util.mjs';
+import { sha256, treeHash, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ids = ['a__a-100', 'a__a-101', 'b__b-102'];
@@ -121,6 +122,90 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
   assert.doesNotMatch(written, /private text/);
   assert.throws(() => saveComparison(root, 'fixture', plan, results), /EEXIST/);
   assert.deepEqual(readdirSync(join(root, releaseId, content)), ['heavy-fixture.json']);
+
+  const base = 'd'.repeat(40);
+  const image = `sha256:${'e'.repeat(64)}`;
+  const snapshot = { dataset: plan.dataset.name, revision: config.dataset.revision, adapter: 'harbor-swebench-v0.27.0', instances: {} };
+  for (const id of ids) {
+    const dir = join(dataset, id);
+    mkdirSync(join(dir, 'environment'));
+    mkdirSync(join(dir, 'tests'));
+    writeFileSync(join(dir, 'environment/Dockerfile'), 'FROM staged\n');
+    writeFileSync(join(dir, 'tests/test.sh'), '#!/bin/bash\n');
+    writeJson(join(dir, 'tests/config.json'), {
+      instance_id: id, base_commit: base, repo: 'example/project', problem_statement: id, FAIL_TO_PASS: ['test'], PASS_TO_PASS: [],
+    });
+    snapshot.instances[id] = Object.fromEntries(
+      ['task.toml', 'instruction.md', 'environment/Dockerfile', 'tests/test.sh', 'tests/config.json']
+        .map(path => [path, sha256(readFileSync(join(dir, path)))]),
+    );
+  }
+  const filePath = join(TEST_TMP, 'snapshot.json');
+  writeJson(filePath, snapshot);
+  const local = {
+    ...config, gateway: 'http://benchmark-gateway:8000', authorizationSeconds: 120, solverImage: image,
+    gatewayService: { image, argv: ['local-server'], cpus: 1, memoryMb: 1024 },
+    dataset: { ...config.dataset, snapshot: filePath, snapshotSha256: sha256(readFileSync(filePath)) },
+    sources: Object.fromEntries(ids.map(id => [id, { path: '/fixture/source', verifierImage: image, verifierSeconds: 120 }])),
+  };
+  const admission = admitLocal(TEST_TMP, local);
+  assert.deepEqual(admission.instances.map(({ id, base, instruction }) => [id, base, instruction]), plan.ids.map(id => [id, base, id]));
+  assert.equal(admission.plan.dataset.snapshotSha256, local.dataset.snapshotSha256);
+  assert.throws(() => admitLocal(TEST_TMP, { ...local, dataset: { ...local.dataset, revision: 'f'.repeat(40) } }), /snapshot identity/);
+  writeFileSync(join(dataset, plan.ids[0], 'instruction.md'), 'Changed issue');
+  assert.throws(() => admitLocal(TEST_TMP, local), /export digest mismatch/);
+});
+
+const reportTests = { FAIL_TO_PASS: ['test'], PASS_TO_PASS: [] };
+function verifierReport(id, resolved) {
+  const report = {
+    [id]: {
+      patch_is_None: false, patch_exists: true, patch_successfully_applied: true, resolved,
+      tests_status: { FAIL_TO_PASS: { success: resolved ? ['test'] : [], failure: resolved ? [] : ['test'] },
+        PASS_TO_PASS: { success: [], failure: [] } },
+    },
+  };
+  return { status: 'exited', stdout: `${Number(!resolved)}\n${Number(resolved)}\n${JSON.stringify(report)}` };
+}
+
+test('waits for actual operator authorization before either timer and grades both arms for the selected instance', async () => {
+  const [id, other] = ids;
+  const steps = [];
+  let permit;
+  const settings = {
+    withSolver: async use => use({}),
+    prepare(container, arm) {
+      steps.push(`prepare ${arm}`);
+      return { start: () => steps.push(`timer ${arm}`) };
+    },
+    authorize: async () => new Promise(resolve => { permit = resolve; }),
+    probe: () => steps.push('probe'),
+    solve(project, arm) { steps.push(`solve ${arm}`); return { patch: arm, inputTokens: 4 }; },
+    grade: patch => validatedScore(id, verifierReport(id, patch === 'harness'), reportTests),
+    now: () => 0,
+  };
+  const waiting = runPair(settings);
+  assert.deepEqual(steps, ['prepare harness']);
+  permit();
+  const result = await waiting;
+  assert.deepEqual(steps, ['prepare harness', 'probe', 'timer harness', 'solve harness',
+    'prepare plain', 'probe', 'timer plain', 'solve plain']);
+  assert.equal(result.attempts.harness.success, true);
+  assert.equal(result.attempts.plain.success, false);
+  assert.equal(result.attempts.plain.inputTokens, 4);
+  assert.match(result.evidence.plain, /^[a-f0-9]{64}$/);
+  const excluded = comparePairs([id], { [id]: {
+    harness: validatedScore(id, { status: 'agent-failure' }, reportTests),
+    plain: validatedScore(id, verifierReport(other, false), reportTests),
+  } }, seed, { plumbing: true });
+  assert.deepEqual(excluded.excluded, [{ id, plain: 'verifier-report', harness: 'verifier-setup' }]);
+  assert.equal(excluded.potentialBias, true);
+  assert.equal(excluded.inconclusive, true);
+  assert.deepEqual(validatedScore(id, { status: 'exited', stdout: '1\n0\n' }, reportTests),
+    { status: 'infrastructure-failure', reason: 'verifier-report' });
+  steps.length = 0;
+  await assert.rejects(runPair({ ...settings, authorize: () => { throw new Error('operator declined'); } }), /operator declined/);
+  assert.deepEqual(steps, ['prepare harness']);
 });
 
 const usage = (nanoUsd, tokens) => ({ nanoUsd, tokens });
@@ -177,11 +262,12 @@ test('task card preserves the benchmark text as data and applies the normal gate
   const receiptPath = `receipts/${id}/build.json`;
   const calls = [];
   const plan = {
-    id, operator: 'human:operator', releaseId: 'bench-1', coordinator: actor, po: actor, implementer: actor, channel: 'Authorized fixture delegation',
+    id, operator: 'human:operator', releaseId: 'bench-1', expectedBaseline: baseline,
+    coordinator: actor, po: actor, implementer: actor, channel: 'Authorized fixture delegation',
     hb(...args) {
       calls.push(args);
       if (args[1] === 'show') {
-        const role = { holder: 'human:operator', via: { [actor]: delegated ? 'receipt.json' : null }, actors: [actor] };
+        const role = { holder: 'human:operator', via: { [actor]: delegated ? '123-delegation-abc.json' : null }, actors: [actor] };
         return { roles: { coordinator: role, po: role, owner: role, implementer: { holder: actor } } };
       }
       if (args[1] === 'status') return { ledger: 'c'.repeat(40), claim: { baseline, branch, actor: { id: actor } }, ignored: [] };
@@ -225,11 +311,8 @@ test('task card preserves the benchmark text as data and applies the normal gate
   assert.equal(calls.some(args => args[0] === 'run'), false);
 });
 
-test('sandbox refuses writable mounts or missing inspect evidence and cleans up every created container', () => {
-  const image = `sha256:${'a'.repeat(64)}`;
-  const id = 'c'.repeat(64);
-  const opts = { image, argv: ['node', 'attempt.mjs'], cpus: 1, memoryMb: 256, seconds: 2, input: 'fixture' };
-  const config = {
+function sandboxInfo() {
+  return {
     Config: { User: '1000:1000' }, Mounts: [],
     HostConfig: {
       ReadonlyRootfs: true, Privileged: false, NetworkMode: 'none', IpcMode: 'private', CgroupnsMode: 'private',
@@ -238,6 +321,13 @@ test('sandbox refuses writable mounts or missing inspect evidence and cleans up 
       Tmpfs: Object.fromEntries(['/tmp', '/work', '/home/bench'].map(dir => [dir, 'rw,nosuid,nodev,uid=1000,gid=1000,size=512m'])),
     },
   };
+}
+
+test('sandbox refuses writable mounts or missing inspect evidence and cleans up every created container', () => {
+  const image = `sha256:${'a'.repeat(64)}`;
+  const id = 'c'.repeat(64);
+  const opts = { image, argv: ['node', 'attempt.mjs'], cpus: 1, memoryMb: 256, seconds: 2, input: 'fixture' };
+  const config = sandboxInfo();
   const calls = [];
   let inspectResult = { code: 0, stdout: JSON.stringify([config]) };
   let result = { code: 0, stdout: 'patch' };
@@ -274,4 +364,71 @@ test('sandbox refuses writable mounts or missing inspect evidence and cleans up 
   inspectResult = { code: 1 };
   assert.throws(() => runSandbox(opts, docker), /isolation could not be verified/);
   assert.deepEqual(calls.map(args => args[0]), ['create', 'inspect', 'rm']);
+});
+
+test('local route admits one solver beside the gateway and cleans both up on isolation refusal', async () => {
+  const image = `sha256:${'a'.repeat(64)}`;
+  const gatewayId = 'b'.repeat(64);
+  const solverId = 'c'.repeat(64);
+  const args = { image, argv: ['serve'], cpus: 1, memoryMb: 256, seconds: 2 };
+  const services = { gateway: args, solver: args };
+  let network;
+  let badBridge = false;
+  let extraEndpoint = false;
+  const active = new Set();
+  const removed = [];
+  const ok = (stdout = '') => ({ code: 0, stdout });
+  const docker = argv => {
+    if (argv[0] === 'network') {
+      if (argv[1] === 'create') {
+        assert.ok(argv.includes('--internal'));
+        assert.ok(argv.includes('--ipv6=false'));
+        network = argv.at(-1);
+        return ok();
+      }
+      if (argv[1] === 'rm') {
+        assert.equal(active.size, 0);
+        removed.push('network');
+        return ok();
+      }
+      const members = [...active];
+      if (extraEndpoint && members.includes(solverId)) members.push('unknown');
+      return ok(JSON.stringify([{ Driver: 'bridge', Scope: 'local', Internal: !badBridge, EnableIPv6: false,
+        Options: { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' },
+        Containers: Object.fromEntries(members.map(id => [id, {}])),
+      }]));
+    }
+    if (argv[0] === 'create') {
+      assert.ok(argv.includes(`--network=${network}`));
+      assert.ok(argv.includes('192.0.2.1'));
+      return ok(argv.includes('benchmark-gateway') ? gatewayId : solverId);
+    }
+    if (argv[0] === 'inspect') {
+      const info = sandboxInfo();
+      Object.assign(info.HostConfig, { NetworkMode: network, Dns: ['192.0.2.1'] });
+      return ok(JSON.stringify([{ ...info, Image: image, NetworkSettings: { Networks: { [network]: {} } } }]));
+    }
+    if (argv[0] === 'start') active.add(argv.at(-1));
+    if (argv[0] === 'rm') {
+      removed.push(argv.at(-1));
+      active.delete(argv.at(-1));
+    }
+    return ok();
+  };
+  await withLocalRoute(services, async (gateway, withSolver) => {
+    assert.equal(gateway.id, gatewayId);
+    await withSolver(async solver => {
+      await Promise.resolve();
+      assert.equal(solver.id, solverId);
+      assert.deepEqual([...active], [gatewayId, solverId]);
+    });
+    assert.deepEqual([...active], [gatewayId]);
+  }, docker);
+  assert.deepEqual(removed.splice(0), [solverId, gatewayId, 'network']);
+  extraEndpoint = true;
+  await assert.rejects(withLocalRoute(services, (gateway, withSolver) => withSolver(assert.fail), docker), /Solver network containment/);
+  assert.deepEqual(removed.splice(0), [solverId, gatewayId, 'network']);
+  badBridge = true;
+  await assert.rejects(withLocalRoute(services, assert.fail, docker), /isolated bridge/);
+  assert.deepEqual(removed, ['network']);
 });

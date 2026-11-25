@@ -63,7 +63,8 @@ export function comparePairs(ids, attempts, seed, { plumbing = false } = {}) {
 }
 
 const statuses = ['scored', 'agent-failure', 'gate-failure', 'timeout', 'infrastructure-failure'];
-const reasons = ['accounting', 'isolation', 'launch', 'groom', 'READY', 'claim', 'build', 'patch', 'verifier', 'cleanup'];
+const reasons = ['accounting', 'isolation', 'launch', 'groom', 'READY', 'claim', 'build', 'patch', 'verifier',
+  'verifier-setup', 'verifier-report', 'cleanup'];
 
 function reportAttempt(attempt) {
   if (!attempt || !statuses.includes(attempt.status)) throw new Error('Invalid benchmark attempt status');

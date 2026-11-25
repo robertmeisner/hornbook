@@ -29,7 +29,8 @@ export function operatorAuthorization({ hb, id, operator, po, coordinator, imple
   for (const [role, actor] of Object.entries({ po, coordinator })) {
     const binding = task.roles?.[role];
     const receipt = binding?.via?.[actor];
-    if (!receipt?.endsWith('.json') || !binding.actors?.includes(actor) || binding.holder !== operator || actor === operator) return null;
+    if (typeof receipt !== 'string' || !/-delegation-[\w-]+\.json$/.test(receipt) ||
+        !binding.actors?.includes(actor) || binding.holder !== operator || actor === operator) return null;
     delegations[role] = receipt;
   }
   if (task.roles?.implementer?.holder !== implementer || task.roles?.owner?.holder !== operator) return null;
@@ -37,7 +38,8 @@ export function operatorAuthorization({ hb, id, operator, po, coordinator, imple
 }
 
 // hb and git invoke the real commands within the disposable attempt.
-export function taskToPatch({ hb, git, id, operator, coordinator, po, implementer, channel, releaseId, onRun = () => {}, onReceipt = () => {} }) {
+export function taskToPatch({ hb, git, id, operator, coordinator, po, implementer, channel, releaseId, expectedBaseline,
+  onRun = () => {}, onReceipt = () => {} }) {
   const gate = (stage, operation) => {
     try { return operation(); }
     catch (cause) { throw Object.assign(new Error(`Benchmark task failed at ${stage}`, { cause }), { stage }); }
@@ -60,7 +62,8 @@ export function taskToPatch({ hb, git, id, operator, coordinator, po, implemente
   const { branch, baseline } = gate('claim', () => {
     hb('task', 'claim', id, '--as', implementer);
     const claim = hb('task', 'status', id, '--json').claim;
-    if (claim?.branch !== `hb/task/${id}` || !sha.test(claim.baseline ?? '') || claim.actor?.id !== implementer) {
+    if (claim?.branch !== `hb/task/${id}` || !sha.test(claim.baseline ?? '') ||
+        claim.baseline !== expectedBaseline || claim.actor?.id !== implementer) {
       throw new Error('No valid claim baseline or task branch');
     }
     return claim;

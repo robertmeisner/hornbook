@@ -78,11 +78,11 @@ After the rename, use `git remote -v` in affected checkouts to find local `origi
 
 Use `git remote get-url --push --all origin` to confirm every expected push destination is present, including the unchanged ones, and that none points into the old store. Run `git ls-remote origin` to verify the fetch destination and `git ls-remote "<new-bare-path>"` to check the expected refs at each moved push destination without pushing. In each affected project, use the current builder to run `hb sync` and refresh managed Codex RTK hooks, then run `hb doctor`. Update any user-owned hooks that still point to the old store, including absolute RTK paths in Claude settings, and rerun `hb doctor` to check the result. If Codex prompts for approval, approve the refreshed hooks with `/hooks` before resuming work.
 
-#The [heavy benchmark planner](benchmarks/heavy/README.md) previews a reproducible Harbor sample and its budget without starting a run.
-
-## Setup, checks and limits
+### Setup, checks and limits
 
 `hb init` creates `hornbook.json` with $10 per run, $5 per step and $25 per day USD limits; it leaves an existing manifest unchanged. Existing projects retain their configured limits; this repository sets `runUsd` $50, `stepUsd` $15 and `dayTokens` 4,000,000,000, and defaults for its other keys. Each Claude step's in-step cap follows what that step has measured in the project's newest passed runs and in any run the cap stopped, kept under `stepUsd`, and `hb run` prints the caps in one `caps:` line before and after a run. `hb run --preflight` warns when an included AI step has no in-step dollar cap (Claude steps on `deepseek-*` models are excluded): spend limits count provider-reported cost, Codex reports tokens only, and Pi reports cost from its price list or $0 without prices. The limits are not a guaranteed ceiling. See [spend limits](docs/guide/models.md#spend-limits) and [preflight](docs/guide/runs.md#checking-a-runs-requirements-before-starting-it) for details, and for a repeatable cost-and-quality comparison across releases, [the benchmark command](docs/guide/benchmark.md#the-command).
+
+The [heavy benchmark planner](benchmarks/heavy/README.md) previews a reproducible Harbor sample and its budget without starting a run.
 
 `hb doctor` shows the last recorded Archon and Jev probes, and DeepSeek too unless a nonempty model mapping excludes it. With no mapping, DeepSeek remains visible; its reminder appears when no successful observation is recorded or the last one is over seven days old. Doctor makes no service call. See [Behaviour probes](docs/guide/updating.md#behaviour-probes).
 

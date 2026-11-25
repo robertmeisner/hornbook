@@ -236,6 +236,45 @@ test('--changed selects the exact union for adds, deletes and both sides of a re
   check({ HB_FULL_PASS_HEAD: pass }, readers.slice(1));
 });
 
+test('--changed selects each reviewed reader from its input alone (DH-1070)', () => {
+  const cases = [
+    ['components/workflows/hornbook-task/hornbook-task.yaml', 'check-tiers implement-complete run-suggestions'],
+    ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'check-tiers groom-baseline groom-facts'],
+    ['components/policy/policy.md', 'dh-776-node-policy'],
+    ['bin/hb.mjs', 'delivery-entry dh-455-cli-identity'],
+    ['docs/guide/runs.md', 'step-cap'],
+    ['AGENTS.md', 'dh-837-integration-main groom-facts'],
+    ['docs/designs/DH-2-backlog.md', 'guide-links', 'delete'],
+    ['docs/guide/draft.txt', 'guide-links'],
+  ];
+  const readers = new Set(cases.flatMap(([, names]) => names.split(' ')));
+  const dir = fixture(Object.fromEntries([...readers].map((name) => [`test/${name}.test.mjs`, true])));
+  const write = (file, text) => {
+    const dest = path.join(dir, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, text);
+  };
+  git(dir, 'init', '-q');
+  write('docs/designs/DH-2-backlog.md', 'Linked from the guide\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'base');
+  const missing = [];
+  for (const [file, names, action] of cases) {
+    const base = git(dir, 'rev-parse', 'HEAD');
+    if (action === 'delete') git(dir, 'rm', '-q', '--', file);
+    else {
+      write(file, 'Changed input\n');
+      git(dir, 'add', '--', file);
+    }
+    git(dir, 'commit', '-qm', file);
+    const selected = changedTests(base, dir);
+    for (const name of names.split(' ')) {
+      if (!selected.includes(`test/${name}.test.mjs`)) missing.push([file, name]);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
 // What a model step is told the gate runs after it: the check actually performed, and where the whole suite is still owed.
 test('the refusal for a model step names the afterFix tier, the claim baseline and the whole suite landing runs (DH-969)', () => {
   assert.match(REFUSAL, /afterFix tier \(npm run test:changed\) the quick tier plus changed test files and affected text readers, using the last proven whole-suite head or the claim baseline, else the whole suite, which landing runs again on the integrated result/);

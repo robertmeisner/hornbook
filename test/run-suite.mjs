@@ -123,8 +123,14 @@ const TEXT_READERS = [
     'guide-architecture guide-links guide-text model-sets models next-step no-harness-guidance platform-support shipped-pins spend-limits suggestions uninstall-records'],
   // guide-architecture also compares the diagram with the component and workflow directory names.
   [/^components\/(?!\.)(?!workflows\/\.)[^/]+\//, 'guide-architecture'],
-  // guide-links enumerates the README and top-level Markdown, checks guide topics above and reads the linked costs heading.
+  // guide-links reads the README and top-level Markdown and checks every entry in the guide directory.
   [/^(?:README|docs\/[^/]+)\.md$/, 'guide-links'],
+  [/^docs\/guide(?:\/|$)/, 'guide-links'],
+  // Relative link destinations outside the pages enumerated above.
+  [/^(?:AGENTS\.md|LICENSE|docs\/designs\/DH-2-backlog\.md|docs\/incidents\/2026-11-08-builds-stopped-finishing\.md)$/, 'guide-links'],
+  [/^docs\/assets\/(?:hero\.png|logo\.png|prompts\.md|readme-architecture\.svg|readme-workflow\.svg|social-preview\.png)$/, 'guide-links'],
+  [/^components\/delivery\/skills\/(?:hb-delivery\/(?:backlog|board|coordinator-playbook)\.md|hb-testing\/SKILL\.md)$/, 'guide-links'],
+  [/^fixtures\/(?:go-checks|python-checks)(?:\/|$)/, 'guide-links'],
   // hornbook-text checks the legacy state/store spelling in these docs and in shipped text families.
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
   [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
@@ -132,22 +138,23 @@ const TEXT_READERS = [
   ['README.md', 'groom-criteria-rule model-sets platform-support readme-quickstart step-cap trial-fixture uninstall-records'],
   ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
     'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning groom-criteria-rule groom-rounds ' +
-    'model-sets models next-step no-harness-guidance shipped-pins spend-limits suggestions uninstall-records'],
-  ['docs/workflows.md', 'check-setup dh-787-required-fields dh-996-backlog-thinning groom-criteria-rule groom-rounds integrate-runs model-sets models suggestions'],
-  ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support spend-limits'],
+    'model-sets models next-step no-harness-guidance shipped-pins spend-limits step-cap suggestions uninstall-records'],
+  ['docs/workflows.md', 'check-setup dh-787-required-fields dh-996-backlog-thinning groom-criteria-rule groom-rounds integrate-runs model-sets models step-cap suggestions'],
+  ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support spend-limits step-cap'],
   ['docs/agent-guide.md', 'dh-29-guide next-step'],
   ['docs/cold-start.md', 'next-step'],
   ['docs/costs.md', 'run-preflight-readiness'],
   ['docs/findings.md', 'probe'],
   ['docs/goals.md', 'dh-1019-policy-vision'],
-  ['docs/guide/models.md', 'dh-965-personal-instructions'],
+  ['docs/guide/models.md', 'dh-965-personal-instructions step-cap'],
+  ['docs/guide/runs.md', 'step-cap'],
   ['docs/guide/tasks.md', 'groom-criteria-rule'],
   ['SECURITY.md', 'dh-1029-security-md'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
-  ['AGENTS.md', 'dh-996-backlog-thinning'],
-  ['bin/hb.mjs', 'dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
+  ['AGENTS.md', 'dh-837-integration-main dh-996-backlog-thinning groom-facts'],
+  ['bin/hb.mjs', 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
   ['components/backlog/task.mjs', 'backlog-landed backlog-run backlog-settings-owner next-step'],
-  ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-51-brief dh-777-session-start-size dh-996-backlog-thinning orientation report'],
+  ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-51-brief dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
   ['components/delivery/skills/hb-batch/SKILL.md', 'backlog-settings-owner'],
   ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning next-step start-changes'],
@@ -158,10 +165,12 @@ const TEXT_READERS = [
   [/^components\/delivery\/skills\/hb-(?:implementer|po)\/SKILL\.md$/, 'next-step'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],
   ['components/workflows/.shared/task-fields.md', 'groom-criteria-rule groom-rounds run-suggestions'],
-  ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'backlog-builder dh-996-backlog-thinning groom-criteria-rule groom-rounds round-wiring task-size workflow-plugins'],
+  ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'backlog-builder check-tiers dh-996-backlog-thinning groom-baseline groom-criteria-rule ' +
+    'groom-facts groom-restart groom-rounds groom-settle round-wiring task-size workflow-plugins'],
   ['components/workflows/hornbook-integrate/hornbook-integrate.yaml', 'integrate-workflow'],
   ['components/workflows/hornbook-recheck/hornbook-recheck.yaml', 'recheck'],
-  ['components/workflows/hornbook-task/hornbook-task.yaml', 'backlog-builder check-reuse implement-exhaustion round-wiring task-size'],
+  ['components/workflows/hornbook-task/hornbook-task.yaml', 'backlog-builder check-reuse check-setup check-tiers implement-complete ' +
+    'implement-exhaustion retrospect round-wiring run-suggestions task-size'],
 ];
 
 // The changed suite files and affected text readers (DH-931, DH-1070). null runs the whole suite when the base or diff is unusable.

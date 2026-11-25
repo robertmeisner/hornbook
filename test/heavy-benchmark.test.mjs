@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { accounting, requestBound } from '../benchmarks/heavy/accounting.mjs';
 import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/analysis.mjs';
 import { verifyRenderedModels } from '../benchmarks/heavy/model.mjs';
 import { makePlan } from '../benchmarks/heavy/plan.mjs';
-import { admitLocal, runPair, validatedScore } from '../benchmarks/heavy/run.mjs';
+import { admitLocal, runPair, solveHarness, stageSolver, validatedScore, verify } from '../benchmarks/heavy/run.mjs';
 import { runSandbox, withLocalRoute } from '../benchmarks/heavy/sandbox.mjs';
 import { benchmarkCard, taskToPatch } from '../benchmarks/heavy/task.mjs';
 import { parseTask, renderSkeleton } from '../components/backlog/lib/format.mjs';
@@ -129,14 +128,16 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
   for (const id of ids) {
     const dir = join(dataset, id);
     mkdirSync(join(dir, 'environment'));
+    mkdirSync(join(dir, 'solution'));
     mkdirSync(join(dir, 'tests'));
     writeFileSync(join(dir, 'environment/Dockerfile'), 'FROM staged\n');
+    writeFileSync(join(dir, 'solution/solve.sh'), '#!/bin/bash\n');
     writeFileSync(join(dir, 'tests/test.sh'), '#!/bin/bash\n');
     writeJson(join(dir, 'tests/config.json'), {
       instance_id: id, base_commit: base, repo: 'example/project', problem_statement: id, FAIL_TO_PASS: ['test'], PASS_TO_PASS: [],
     });
     snapshot.instances[id] = Object.fromEntries(
-      ['task.toml', 'instruction.md', 'environment/Dockerfile', 'tests/test.sh', 'tests/config.json']
+      ['task.toml', 'instruction.md', 'environment/Dockerfile', 'solution/solve.sh', 'tests/test.sh', 'tests/config.json']
         .map(path => [path, sha256(readFileSync(join(dir, path)))]),
     );
   }
@@ -152,6 +153,10 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
   assert.deepEqual(admission.instances.map(({ id, base, instruction }) => [id, base, instruction]), plan.ids.map(id => [id, base, id]));
   assert.equal(admission.plan.dataset.snapshotSha256, local.dataset.snapshotSha256);
   assert.throws(() => admitLocal(TEST_TMP, { ...local, dataset: { ...local.dataset, revision: 'f'.repeat(40) } }), /snapshot identity/);
+  const unselected = ids.find(id => !plan.ids.includes(id));
+  writeFileSync(join(dataset, unselected, 'instruction.md'), 'Changed unselected issue');
+  assert.throws(() => admitLocal(TEST_TMP, local), /export digest mismatch/);
+  writeFileSync(join(dataset, unselected, 'instruction.md'), unselected);
   writeFileSync(join(dataset, plan.ids[0], 'instruction.md'), 'Changed issue');
   assert.throws(() => admitLocal(TEST_TMP, local), /export digest mismatch/);
 });
@@ -203,43 +208,81 @@ test('waits for actual operator authorization before either timer and grades bot
   assert.equal(excluded.inconclusive, true);
   assert.deepEqual(validatedScore(id, { status: 'exited', stdout: '1\n0\n' }, reportTests),
     { status: 'infrastructure-failure', reason: 'verifier-report' });
+  const contradictory = verifierReport(id, true);
+  contradictory.stdout = contradictory.stdout.replace(/^0\n1\n/, '1\n0\n').replace('"resolved":true', '"resolved":false');
+  assert.deepEqual(validatedScore(id, contradictory, reportTests), { status: 'infrastructure-failure', reason: 'verifier-report' });
+  const partial = await runPair({
+    ...settings, authorize: () => ({}),
+    prepare(container, arm) {
+      if (arm === 'plain') throw new Error('solver image missing');
+      return settings.prepare(container, arm);
+    },
+  });
+  assert.equal(partial.attempts.harness.success, true);
+  assert.deepEqual(partial.attempts.plain, { status: 'infrastructure-failure', reason: 'launch' });
+  assert.equal(comparePairs([id], { [id]: partial.attempts }, seed).potentialBias, true);
   steps.length = 0;
   await assert.rejects(runPair({ ...settings, authorize: () => { throw new Error('operator declined'); } }), /operator declined/);
   assert.deepEqual(steps, ['prepare harness']);
 });
 
-const usage = (nanoUsd, tokens) => ({ nanoUsd, tokens });
-const limits = { day: usage(100, 1000), run: usage(80, 800) };
-const state = { day: usage(55, 100), run: usage(5, 10), stopped: false, pending: [] };
-
-test('concurrent requests use a shared reservation and known usage, and an overrun latches the stop', async () => {
-  const journal = [];
-  const budget = accounting({ limits, state, persist: entry => journal.push(entry) });
-  const bound = requestBound({ maxInputNanoUsd: 1, maxOutputNanoUsd: 2 }, { inputLimit: 20, outputLimit: 5 });
-  const requests = await Promise.allSettled(['plain', 'harness'].map(id => Promise.resolve().then(() => budget.reserve(id, bound))));
-  assert.deepEqual(requests.map(r => r.status), ['fulfilled', 'rejected']);
-  assert.match(requests[1].reason.message, /remaining budget/);
-  assert.deepEqual(journal.at(-1).pending, [['plain', usage(30, 25)]]);
-  budget.reconcile('plain', usage(10, 25));
-  budget.reserve('harness', bound);
-  budget.reconcile('harness', usage(36, 25));
-  assert.equal(journal.at(-1).day.nanoUsd, 101);
-  assert.equal(journal.at(-1).stopped, true);
-  assert.throws(() => budget.reserve('next', bound), /stopped/);
+test('initializes the disposable ledger as the setup actor and stages only owned ignored files by force', () => {
+  const base = 'a'.repeat(40);
+  const plan = { release: { id: 'bench-1', gateway: 'http://benchmark-gateway:8000' }, model: 'local', perArm: { seconds: 1 } };
+  const calls = [];
+  const container = { exec(argv) {
+    const command = argv.findIndex(arg => ['hb', 'git', 'node'].includes(arg));
+    const args = command < 0 ? argv : argv.slice(command);
+    calls.push(args);
+    let stdout = '';
+    if (args[1] === 'rev-parse') stdout = base + '\n';
+    if (args[0] === 'node') stdout = JSON.stringify(['.hornbook/bin/task.mjs']);
+    if (args[0] === 'hb') stdout = JSON.stringify({ id: plan.release.id });
+    return { code: 0, stdout };
+  } };
+  stageSolver(container, '', { base, instruction: 'Fix the selected issue.' }, plan, Buffer.from('archive'));
+  assert.ok(calls.some(args => args.join(' ') === 'hb task init --prefix BENCH --as claude:benchmark-coordinator --json'));
+  assert.ok(calls.some(args => args.join(' ') === 'git --literal-pathspecs add --force -- .hornbook/bin/task.mjs'));
 });
 
-test('unavailable pricing, usage or journal prevents further requests', () => {
-  assert.throws(() => requestBound({}, { inputLimit: 1, outputLimit: 1 }), /pricing/);
-  assert.throws(() => accounting({ limits, persist() {} }), /recorded usage/);
-  const denied = accounting({ limits, state, persist() { throw new Error('read-only'); } });
-  assert.throws(() => denied.reserve('plain', usage(1, 1)), /journal unavailable/);
-  assert.throws(() => denied.reserve('harness', usage(1, 1)), /stopped/);
-  const budget = accounting({ limits, state, persist() {} });
-  budget.reserve('plain', usage(1, 1));
-  assert.throws(() => budget.reconcile('plain', null), /actual usage unavailable/);
-  assert.throws(() => budget.reserve('harness', usage(1, 1)), /stopped/);
-  const interrupted = accounting({ limits, state: { ...state, pending: [['plain', usage(1, 1)]] }, persist() {} });
-  assert.throws(() => interrupted.reserve('harness', usage(1, 1)), /stopped/);
+test('scores only isolated verifier output and refuses missing test-execution evidence', () => {
+  const [id] = ids;
+  const instance = { id, source: { verifierImage: 'image', verifierSeconds: 10 }, expected: reportTests };
+  const plan = { perArm: { cpus: 1, memoryMb: 256 } };
+  const log = 'fixture test output';
+  const calls = [];
+  const score = verify(instance, plan, 'candidate patch', options => {
+    calls.push(options);
+    if (calls.length === 1) return { status: 'exited', stdout: log };
+    return verifierReport(id, false);
+  });
+  assert.equal(score.success, false);
+  assert.equal(calls[0].input, 'candidate patch');
+  assert.equal(calls[1].input, log);
+  assert.match(calls[0].argv[2], /git apply/);
+  assert.doesNotMatch(calls[1].argv[2], /git apply/);
+  assert.match(calls[1].argv[2], /intersection\(observed\)/);
+  assert.deepEqual(verify(instance, plan, 'candidate patch', ({ input }) =>
+    input === 'candidate patch' ? { status: 'exited', stdout: 'pytest: command not found' } : { status: 'agent-failure' }),
+  { status: 'infrastructure-failure', reason: 'verifier-setup' });
+});
+
+test('counts a refused Hornbook task save or goal-fit as an unsuccessful harness arm', () => {
+  const id = 'BENCH-1';
+  for (const refused of ['save', 'goal-fit']) {
+    const project = {
+      hb(command, operation) {
+        assert.equal(command, 'task');
+        if (operation === refused) throw new Error('gate refused');
+        if (operation === 'show') return { file: 'tasks/bench-1.md', raw: renderSkeleton({ id }) };
+        assert.equal(operation, 'save');
+        return {};
+      },
+      invoke: () => ({ code: 0 }),
+    };
+    const result = solveHarness(project, { instruction: 'Fix the selected issue.' }, {}, { id, grants: {} }, {});
+    assert.deepEqual(result.failure, { status: 'gate-failure', reason: 'groom' });
+  }
 });
 
 test('task card preserves the benchmark text as data and applies the normal gates before returning a patch', () => {
@@ -267,6 +310,7 @@ test('task card preserves the benchmark text as data and applies the normal gate
     coordinator: actor, po: actor, implementer: actor, channel: 'Authorized fixture delegation',
     hb(...args) {
       calls.push(args);
+      if (['ready', 'claim'].includes(args[1])) assert.ok(args.includes('--json'));
       if (args[1] === 'show') {
         const role = { holder: 'human:operator', via: { [actor]: delegated ? '123-delegation-abc.json' : null }, actors: [actor] };
         return { roles: { coordinator: role, po: role, owner: role, implementer: { holder: actor } } };

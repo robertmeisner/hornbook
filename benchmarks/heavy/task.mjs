@@ -59,9 +59,9 @@ export function taskToPatch({ hb, git, id, operator, coordinator, po, implemente
     }
   });
   gate('groom', () => run('hornbook-groom', coordinator));
-  gate('READY', () => hb('task', 'ready', id, '--channel', channel, '--as', po));
+  gate('READY', () => hb('task', 'ready', id, '--channel', channel, '--as', po, '--json'));
   const { branch, baseline } = gate('claim', () => {
-    hb('task', 'claim', id, '--as', implementer);
+    hb('task', 'claim', id, '--as', implementer, '--json');
     const claim = hb('task', 'status', id, '--json').claim;
     if (claim?.branch !== `hb/task/${id}` || !sha.test(claim.baseline ?? '') ||
         claim.baseline !== expectedBaseline || claim.actor?.id !== implementer) {

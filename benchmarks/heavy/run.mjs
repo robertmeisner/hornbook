@@ -16,7 +16,8 @@ import { benchmarkCard, instructionPath, operatorAuthorization, taskToPatch } fr
 
 const datasetName = 'swe-bench/swe-bench-verified';
 const adapter = 'harbor-swebench-v0.27.0';
-const exported = ['task.toml', 'instruction.md', 'environment/Dockerfile', 'tests/test.sh', 'tests/config.json'];
+const exportFiles = ['environment/Dockerfile', 'instruction.md', 'solution/solve.sh', 'task.toml', 'tests/config.json', 'tests/test.sh'];
+const exportEntries = [...exportFiles, 'environment', 'solution', 'tests'].sort();
 const commit = /^[a-f0-9]{40}$/;
 const hash = /^[a-f0-9]{64}$/;
 const imageId = /^sha256:[a-f0-9]{64}$/;
@@ -63,12 +64,21 @@ export function admitLocal(project, config) {
   const plan = makePlan(project, config);
   if (plan.perArm.seconds > 86_400 || !Number.isSafeInteger(plan.perArm.cpus * 1e9) ||
       !Number.isSafeInteger(plan.perArm.memoryMb * 1024 * 1024)) throw new Error('Invalid solver resource limits');
-  const instances = plan.ids.map(id => {
+  const selected = new Map();
+  for (const id of ids) {
     const root = join(dataset.path, id);
-    const files = Object.fromEntries(exported.map(path => [path, trustedFile(root, path)]));
-    if (exported.some(path => sha256(files[path]) !== snapshot.instances[id]?.[path])) {
+    if (readdirSync(root, { recursive: true }).sort().join('\0') !== exportEntries.join('\0') ||
+        Object.keys(snapshot.instances[id] ?? {}).sort().join('\0') !== exportFiles.join('\0')) {
+      throw new Error(`Staged export files do not match the snapshot for ${id}`);
+    }
+    const files = Object.fromEntries(exportFiles.map(path => [path, trustedFile(root, path)]));
+    if (exportFiles.some(path => sha256(files[path]) !== snapshot.instances[id][path])) {
       throw new Error(`Staged export digest mismatch for ${id}`);
     }
+    if (plan.ids.includes(id)) selected.set(id, files);
+  }
+  const instances = plan.ids.map(id => {
+    const files = selected.get(id);
     const row = JSON.parse(files['tests/config.json']);
     const expected = { FAIL_TO_PASS: row.FAIL_TO_PASS, PASS_TO_PASS: row.PASS_TO_PASS };
     const instruction = new TextDecoder('utf-8', { fatal: true }).decode(files['instruction.md']);
@@ -169,7 +179,7 @@ async function routeProbe(container, canary, signal, { gateway = '', model = '' 
   throw new Error('Credential-free local model route probe failed');
 }
 
-function stageSolver(container, objects, instance, plan, releaseTar) {
+export function stageSolver(container, objects, instance, plan, releaseTar) {
   checked(container.exec(['mkdir', workdir]), 'Project creation');
   const { exec } = container;
   const inside = (argv, opts = {}) => exec(argv, { ...opts, cwd: workdir });
@@ -208,11 +218,21 @@ function stageSolver(container, objects, instance, plan, releaseTar) {
     checked(exec(['cp', '-R', '/opt/benchmark/tools/.', '/home/bench/.hornbook/tools/'], { timeout: 60_000 }), 'Tool staging');
     hb('tools', '--json');
     git('diff', '--quiet', instance.base, '--');
+    const files = JSON.parse(checked(inside(['node', '-e', `
+      const fs = require('node:fs');
+      const ledgers = ['.hornbook/ledger.json', '.harness/ledger.json']
+        .filter(file => fs.existsSync(file)).map(file => JSON.parse(fs.readFileSync(file, 'utf8')))
+        .filter(ledger => ledger.release === process.argv[1]);
+      if (ledgers.length !== 1) process.exit(1);
+      console.log(JSON.stringify(Object.keys(ledgers[0].files)));
+    `, plan.release.id]), 'Release file inventory'));
+    if (!files.length) throw new Error('Installed release records no owned files');
     git('add', '--all');
+    git('--literal-pathspecs', 'add', '--force', '--', ...files);
     git('commit', '-m', 'Activate benchmark Hornbook release');
     baseline = git('rev-parse', 'HEAD').trim();
     git('push', '-u', 'origin', 'main');
-    hb('task', 'init', '--prefix', 'BENCH', '--json');
+    hb('task', 'init', '--prefix', 'BENCH', '--as', roles.coordinator, '--json');
   }
   return { hb, baseline, invoke, timedGit: (...args) => checked(invoke(['git', ...args]), 'Attempt Git'),
     start: () => { deadline = performance.now() + plan.perArm.seconds * 1000; } };
@@ -248,7 +268,7 @@ async function authorize(container, project, instance, seconds, signal) {
   throw new Error('Operator authorization ended before either arm started');
 }
 
-const verifyScript = String.raw`
+const verifierSetup = String.raw`
 set -eu
 base="$1"
 test_hash="$2"
@@ -260,15 +280,49 @@ test ! -w /tests
 test ! -w /tests/test.sh
 test ! -w /tests/config.json
 printf '%s  /tests/test.sh\n%s  /tests/config.json\n' "$test_hash" "$config_hash" | sha256sum -c >/tmp/check.log
-test ! -e /logs/verifier/report.json
-test ! -e /logs/verifier/reward.txt
+test "$(grep -Fxc 'cat > parser.py <<EOF' /tests/test.sh)" = 1
+`;
+
+// Execute the pinned adapter's two shell sections verbatim. Only test log bytes cross the container boundary.
+const verifierTests = verifierSetup + String.raw`
 cat >/tmp/candidate.diff
 if test -s /tmp/candidate.diff; then
   git apply --whitespace=nowarn /tmp/candidate.diff
 fi
+sed '/^cat > parser.py <<EOF$/,$d' /tests/test.sh >/tmp/harbor-tests.sh
+. /tmp/harbor-tests.sh >/tmp/harbor-run.log 2>&1
+wait
+cat -- "$LOG_FILE"
+`;
+
+const verifierScore = verifierSetup + String.raw`
+test ! -e /logs/verifier/report.json
+test ! -e /logs/verifier/reward.txt
+export LOG_FILE=/tmp/harbor-tests.log
+cat >"$LOG_FILE"
+sed -n '/^cat > parser.py <<EOF$/,$p' /tests/test.sh >/tmp/harbor-score.sh
+cd /
+export UV_OFFLINE=1 UV_CACHE_DIR=/opt/benchmark/uv-cache
 status=0
-UV_OFFLINE=1 UV_CACHE_DIR=/opt/benchmark/uv-cache /bin/bash /tests/test.sh >/tmp/verifier.log 2>&1 || status=$?
+/bin/bash -euo pipefail /tmp/harbor-score.sh >/tmp/verifier.log 2>&1 || status=$?
 test "$status" = 0 || test "$status" = 1
+if test -f /logs/verifier/report.json; then
+  # Harbor counts absent tests as failures, even when the test executable never ran.
+  sed -n '1,4p' /parser.py >/tmp/observed.py
+  cat >>/tmp/observed.py <<'PY'
+import json
+import os
+from swebench.harness.grading import get_logs_eval
+from swebench.harness.test_spec.test_spec import make_test_spec
+
+with open("/tests/config.json") as config:
+    spec = make_test_spec(json.load(config))
+observed, found = get_logs_eval(spec, os.environ["LOG_FILE"])
+if not found or not set(spec.FAIL_TO_PASS + spec.PASS_TO_PASS).intersection(observed):
+    raise SystemExit(1)
+PY
+  uv run /tmp/observed.py >/tmp/observed.log 2>&1
+fi
 printf '%s\n' "$status"
 if test -f /logs/verifier/reward.txt && test -f /logs/verifier/report.json; then
   cat /logs/verifier/reward.txt /logs/verifier/report.json
@@ -290,27 +344,36 @@ export function validatedScore(id, result, expected) {
         typeof row.resolved !== 'boolean' || Number(row.resolved) !== Number(reward) ||
         Number(row.resolved) !== 1 - Number(exit)) return failure;
     const groups = ['FAIL_TO_PASS', 'PASS_TO_PASS'];
+    let fullyResolved = true;
     for (const name of groups) {
       const group = row.tests_status?.[name];
       if (!Array.isArray(group?.success) || !Array.isArray(group.failure)) return failure;
       const represented = [...group.success, ...group.failure];
       const wanted = expected[name];
       if ((name === 'FAIL_TO_PASS' && !represented.length) || represented.some(item => !wanted.includes(item)) ||
-          (row.resolved && group.failure.length) ||
-          (row.resolved && wanted.some(item => !group.success.includes(item)))) return failure;
+          new Set(represented).size !== represented.length) return failure;
+      fullyResolved &&= !group.failure.length && wanted.every(item => group.success.includes(item));
     }
+    if (row.resolved !== fullyResolved) return failure;
     return { status: 'scored', success: row.resolved, reportSha256: sha256(raw) };
   } catch {
     return failure;
   }
 }
 
-function verify(instance, plan, patch) {
-  return validatedScore(instance.id, runSandbox({
+export function verify(instance, plan, patch, sandbox = runSandbox) {
+  const start = performance.now();
+  const run = (script, input, seconds) => sandbox({
     image: instance.source.verifierImage, cpus: plan.perArm.cpus, memoryMb: plan.perArm.memoryMb,
-    seconds: instance.source.verifierSeconds, writable: true, input: patch,
-    argv: ['/bin/bash', '-c', verifyScript, 'verify', instance.base, instance.testSha256, instance.configSha256],
-  }), instance.expected);
+    seconds, writable: true, input,
+    argv: ['/bin/bash', '-c', script, 'verify', instance.base, instance.testSha256, instance.configSha256],
+  });
+  const tests = run(verifierTests, patch, instance.source.verifierSeconds);
+  const seconds = instance.source.verifierSeconds - Math.floor((performance.now() - start) / 1000);
+  if (tests.status !== 'exited' || !tests.stdout?.trim() || seconds < 1) {
+    return { status: 'infrastructure-failure', reason: 'verifier-setup' };
+  }
+  return validatedScore(instance.id, run(verifierScore, tests.stdout, seconds), instance.expected);
 }
 
 function usageOf(values) {
@@ -319,7 +382,7 @@ function usageOf(values) {
   return { inputTokens: sum('input'), outputTokens: sum('output') };
 }
 
-function solveHarness(project, instance, plan, auth, evidence) {
+export function solveHarness(project, instance, plan, auth, evidence) {
   const { hb } = project;
   const { id, grants } = auth;
   evidence.delegations = grants;
@@ -327,13 +390,13 @@ function solveHarness(project, instance, plan, auth, evidence) {
   if (!/^tasks\/[\w .-]+\.md$/.test(task.file)) throw new Error('Invalid benchmark task-card path');
   const card = benchmarkCard(task.raw, instance.instruction, ['.']);
   checked(project.invoke(['tee', `backlog/${task.file}`], { input: card }), 'Task card staging');
-  hb('task', 'save', id, '--as', roles.coordinator, '--json');
-  hb('task', 'goal-fit', id, 'yes', 'Evaluate the selected public issue under standard Hornbook gates.',
-    '--as', roles.coordinator, '--json');
   const usage = [];
   let patch;
   let failure;
   try {
+    hb('task', 'save', id, '--as', roles.coordinator, '--json');
+    hb('task', 'goal-fit', id, 'yes', 'Evaluate the selected public issue under standard Hornbook gates.',
+      '--as', roles.coordinator, '--json');
     patch = taskToPatch({
       ...auth, git: project.timedGit, releaseId: plan.release.id, expectedBaseline: project.baseline,
       channel: 'Benchmark READY decision under the recorded PO delegation',
@@ -350,8 +413,9 @@ function solveHarness(project, instance, plan, auth, evidence) {
       onReceipt(receipt) { evidence.buildReceipt = receipt; },
     });
   } catch (error) {
-    const status = error.cause?.timeout ? 'timeout' : error.cause?.unavailable ? 'infrastructure-failure' : 'gate-failure';
-    failure = { status, reason: { 'patch extraction': 'patch', 'actor delegation': 'build' }[error.stage] ?? error.stage };
+    const cause = error.cause ?? error;
+    const status = cause.timeout ? 'timeout' : cause.unavailable ? 'infrastructure-failure' : 'gate-failure';
+    failure = { status, reason: { 'patch extraction': 'patch', 'actor delegation': 'build' }[error.stage] ?? error.stage ?? 'groom' };
   }
   return { patch, failure, ...usageOf(usage) };
 }
@@ -380,19 +444,30 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
   const attempts = {};
   const evidence = {};
   for (const arm of ['harness', 'plain']) {
-    const result = await withSolver(async container => {
-      const project = prepare(container, arm);
-      const auth = arm === 'harness' ? await authorize(container, project) : undefined;
-      await probe(container);
-      const started = now();
-      project.start();
-      let result;
-      try { result = solve(project, arm, auth); }
-      catch (error) {
-        result = { failure: { status: error.timeout ? 'timeout' : 'infrastructure-failure', reason: 'launch' } };
-      }
-      return { ...result, wallMs: Math.max(0, Math.round(now() - started)) };
-    });
+    let phase = 'launch';
+    let result;
+    try {
+      result = await withSolver(async container => {
+        const project = prepare(container, arm);
+        phase = 'authorization';
+        const auth = arm === 'harness' ? await authorize(container, project) : undefined;
+        phase = 'isolation';
+        await probe(container);
+        phase = 'launch';
+        const started = now();
+        project.start();
+        let result;
+        try { result = solve(project, arm, auth); }
+        catch (error) {
+          result = { failure: { status: error.timeout ? 'timeout' : 'infrastructure-failure', reason: 'launch' } };
+        }
+        return { ...result, wallMs: Math.max(0, Math.round(now() - started)) };
+      });
+    } catch (error) {
+      if (error.cleanup || phase === 'authorization') throw error;
+      attempts[arm] = { status: 'infrastructure-failure', reason: phase };
+      break;
+    }
     const { patch, failure, ...metrics } = result;
     let score = failure;
     if (!score) {

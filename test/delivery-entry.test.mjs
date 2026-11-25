@@ -2073,12 +2073,12 @@ test('a REVIEW task with an unsettled source attempt directs recovery and sugges
 
 const startOver = 'hb run hornbook-task --task DH-1 --as codex:worker';
 
-function releaseRecoveryFixture({ stage, receiptRelease, stopped, resume } = {}) {
+function releaseRecoveryFixture({ stage, receiptRelease, stopped, attempt, priorReceipts = [], resume } = {}) {
   const active = [];
-  const receipt = 'receipts/DH-1/run/conflicting.json';
+  const receipts = [...priorReceipts, ...(receiptRelease ? [{ release: receiptRelease, stopped, attempt }] : [])]
+    .map((entry, index) => [`receipts/DH-1/run/${index}.json`, { run: 'old-build', delivery: { outcome: 'refused' }, ...entry }]);
   const f = fixture({ stage, status: stage === 'REVIEW' ? reviewStatus() : {}, active, resume,
-    history: receiptRelease ? [{ type: 'run', receipt }] : [],
-    receipts: receiptRelease ? { [receipt]: { run: 'old-build', release: receiptRelease, stopped, delivery: { outcome: 'refused' } } } : {} });
+    history: receipts.map(([receipt]) => ({ type: 'run', receipt })), receipts: Object.fromEntries(receipts) });
   const git = (...args) => {
     const result = spawnSync('git', args, { cwd: f.project, encoding: 'utf8', windowsHide: true });
     assert.equal(result.status, 0, result.stderr);
@@ -2380,6 +2380,33 @@ test('REVIEW cannot treat a stale build with conflicting spend-stop evidence as 
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.match(result.reason, /unresolved source attempt old-build.*hb run --check/);
   assert.notEqual(result.nextAction, startOver);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.resumed, []);
+});
+
+test('REVIEW compares spend-stop evidence within each attempt of a proofless stale build', async () => {
+  const run = 'old-build', workflow = 'hornbook-task', stopped = 'cost limit 5 USD reached';
+  const f = releaseRecoveryFixture({ stage: 'REVIEW', receiptRelease: 'r1', stopped, attempt: 1,
+    priorReceipts: [{ release: 'r1', stopped: null }] });
+  const artifacts = f.addRun(run);
+  const provenance = JSON.parse(fs.readFileSync(path.join(artifacts, 'provenance.json'), 'utf8'));
+  writeDeliveryLine(f.project, { run, workflow, artifacts, verdict: 'blocked', stopped: null });
+  writeDeliveryLine(f.project, { run, workflow, recovery: 'resume', attempt: 1, state: 'started' });
+  writeDeliveryLine(f.project, { run, workflow, stopped });
+  writeDeliveryLine(f.project, { run, workflow, artifacts, verdict: 'blocked', attempt: 1, stopped });
+  const record = { run, provenance, status: 'failed', attempt: 1, stopped };
+  const recordPath = path.join(artifacts, 'run-record.json');
+  fs.writeFileSync(recordPath, JSON.stringify(record));
+
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.equal(result.nextAction, startOver, result.reason);
+  assert.match(result.reason, /stale source history: old-build started on release r1/);
+
+  fs.writeFileSync(recordPath, JSON.stringify({ ...record, stopped: null }));
+  const conflict = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.match(conflict.reason, /no managed host launch proof/);
+  assert.notEqual(conflict.nextAction, startOver);
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.resumed, []);
 });

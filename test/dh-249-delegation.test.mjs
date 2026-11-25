@@ -189,7 +189,7 @@ test('unsupported hosts refuse before writing an allowance or dispatching', asyn
   await fs.mkdir(home);
   const setup = tty + "Object.defineProperty(process, 'platform', { value: 'win32' });";
   for (const argv of [approve, read, write]) {
-    const result = invoke(argv, { extraEnv: { HB_HOME: home }, setup });
+    const result = invoke(argv, { extraEnv: { HB_HOME: argv === approve ? home : TEST_TMP }, setup });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /requires verifiable POSIX ownership and permissions/);
   }

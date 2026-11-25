@@ -71,7 +71,7 @@ Blocking fact: `claude auth status` reports `loggedIn: false`. This desktop sess
 
 ## Interim inspiration monitoring (DH-249)
 
-Monitor `spotify/portal-ai-plugins`, path `plugins/shunt`, licensed Apache-2.0, at commit `aa252eb21df5bbf32b0beb45f84a2c03341ccad8` for developments in delegated reading and writing. Hornbook replaces the disabled pin with its own `hb-delegate` commands. The live comparison of delegated and direct token use remains deferred until both routes can be metered against the approved allowance.
+The retired Shunt pin was commit `aa252eb21df5bbf32b0beb45f84a2c03341ccad8` of `spotify/portal-ai-plugins`, path `plugins/shunt`, under Apache-2.0. Monitor the upstream project for developments in delegated reading and writing. Hornbook replaces the disabled pin with its own `hb-delegate` commands. The live comparison of delegated and direct token use remains deferred until both routes can be metered against the approved allowance.
 
 ## Proposed changes
 

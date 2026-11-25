@@ -63,17 +63,21 @@ Blocking fact: `claude auth status` reports `loggedIn: false`. This desktop sess
 | Ponytail v5.3.3 | Single source of the lean-code rules. Claude plugin with hooks; a manifest overlay removes the `band` mod, which writes to `~/.config`. Codex and workflows use the skill. | read `plugin.json`, hooks |
 | Elephant-Goldfish v0.1.0 | Claude skills-dir plugin (upstream forbids skill-only install). Workflow review nodes apply its persona files in `context: fresh`, `mutates_checkout: false` nodes on any provider. | read persona files |
 | deepseek-stack @`d4f1ebe` | Allowlist: `ds-principles`, `ds-blueprint`, `ds-blast-radius`, `ds-explain`, `ds-plan-loop`, `ds-verify-loop`, `ds-tdd`, `ds-unstick`, `ds-sharpen`, `ds-ledger`, `ds-lessons`, `ds-unslop`. Workflows may reference only the first four, which have no internal loops; `hb build` rejects others. Reuse the user copy when content is identical. `ds-ship`, `ds-ready`, `ds-watch-pr`, `ds-swarm`, `ds-best-of-n`, `ds-jury`, `ds-review-loop`, `ds-adopt`, `ds-context-reset` are excluded as orchestrators or session spawners. `ds-mode` is excluded because Ponytail plus the policy replaces it. | tested: identical to `~/.agents/skills`; read |
-| Shunt @`aa252eb` | Locked, disabled, reported `blocked`. Requires Portal CLI plus an AiKA instance, and `jq`. | read `hooks/`, `README.md` |
+| Shunt @`aa252eb` | Pin removed; monitor as an inspiration below. Requires Portal CLI plus an AiKA instance, and `jq`. | read `hooks/`, `README.md` |
 | `read-guard` (ours, inspired by Shunt) | Separate local component requested by the user, not a Shunt install. Claude only. Hook denies unbounded reads above a threshold; a `bulk-reader` subagent on a cheap model does the reading. Saving is unmeasured; it is small and easy to disable. | Same two-layer idea, no Portal dependency |
 | `shell-guard` (ours) | A local Claude Code plugin shaped like `read-guard`: one `PreToolUse` Bash hook refuses the clearest unsafe commands and names the safer call. Off by default, enabled per project, so an ordinary release does not turn it on. | 2026-11-10 PO direction after guard-only probes found quoted-mention false positives |
 
 **Own tools rule.** Build our own only when upstream cannot run here or the need is thin glue. Label it as inspired, never as the original. Where upstream works, use it.
 
+## Interim inspiration monitoring (DH-249)
+
+The retired Shunt pin was commit `aa252eb21df5bbf32b0beb45f84a2c03341ccad8` of `spotify/portal-ai-plugins`, path `plugins/shunt`, under Apache-2.0. Monitor the upstream project for developments in delegated reading and writing. Hornbook replaces the disabled pin with its own `hb-delegate` commands. The live comparison of delegated and direct token use remains deferred until both routes can be metered against the approved allowance.
+
 ## Proposed changes
 
 | Problem | Change | Evidence and benefit | Trade-offs | Action |
 |---|---|---|---|---|
-| Shunt is unusable without Spotify Portal | `read-guard` local adapter; Shunt stays locked and disabled | Hook and subagent need no external service | Saves less than a cheap external model; Claude only | Implement now |
+| Shunt is unusable without Spotify Portal | Remove the pin and ship `hb-delegate` | Named inputs and offline checks | Live token savings pending | DH-249 |
 | Plugins cover Claude only; Codex plugins are global | Per-agent adapters from one manifest | `codex plugin` has no project scope | EGM on Codex limited to persona prompts in workflows | Implement now |
 | Claude provider cannot authenticate headless | Default workflows to Codex; generate the Claude variant | `claude auth status` | Claude workflow path unverified until `claude auth login` | Implement; report blocked |
 | Archon worktrees need a git remote | `hb init --local-remote` creates a bare repo under `~/.dev-harness/remotes` | tested | Not a backup; replace with a real remote | Implement now |

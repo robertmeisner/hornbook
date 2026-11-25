@@ -134,7 +134,7 @@ Your own skills, rules and instructions keep working as they are, so anything in
 hb component add my-rules skills --local ./harness/my-skills
 hb component add their-plugin plugin --git owner/repo
 hb component disable read-guard
-hb component remove shunt
+hb component remove shell-guard
 hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5.3.3"}'
 ```
 

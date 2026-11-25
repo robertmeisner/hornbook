@@ -34,6 +34,10 @@ On first or repeated setup, `hb init` warns on stderr if an existing `origin` co
 
 If Hornbook makes your project delivery faster, give the repo a star: it helps other teams find it.
 
+## Delegate a large read or routine code write
+
+In interactive Claude Code on Linux or macOS, use `hb-delegate` to read selected files or generate a file from named references. Configure DeepSeek and record a per-request allowance within the owner’s approved recipient and spend limits. The workflow fallback is a bounded read or search. [Setup, commands and refusal conditions](docs/guide/customising.md#delegating-named-files)
+
 ## Next reads
 
 - [AGENTS.md](AGENTS.md) — this repository's rules, read before working here.

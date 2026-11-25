@@ -16,7 +16,8 @@ import { guideText } from './guide-text.mjs';
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const SHIPPED = path.join(repoRoot, 'profiles/default/hornbook.json');
 const SHIPPED_LOCK = lockPath(repoRoot);
-const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm', 'shunt'];
+const examplePin = { kind: 'skills', enabled: false, source: { type: 'git', repo: 'fixture/example', commit: 'a'.repeat(40) } };
+const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm'];
 const originalFetch = globalThis.fetch;
 let tmp;
 let base;
@@ -181,16 +182,17 @@ test('checkShippedPins passes the shipped profile and refuses each unpinned shap
   const cases = [
     ['a range on a release', (c) => { c.archon.source.constraint = '0.13'; }, /profiles\/default\/hornbook\.json: archon: constraint "0\.13" is not one exact version; set source\.constraint to one exact version x\.y\.z$/],
     ['a range on a git source', (c) => { c.egm.source.constraint = '0'; }, /egm: constraint "0" is not one exact version/],
-    ['no pin on a git source', (c) => { delete c.shunt.source.commit; }, /shunt: has no pin; set source\.constraint to one exact version x\.y\.z, or source\.commit to a full commit id/],
+    ['no pin on a git source', (c) => { delete c.example.source.commit; }, /example: has no pin; set source\.constraint to one exact version x\.y\.z, or source\.commit to a full commit id/],
     ['no pin on a release', (c) => { delete c.rtk.source.constraint; }, /rtk: has no pin; set source\.constraint to one exact version x\.y\.z$/],
-    ['an upper-case commit', (c) => { c.shunt.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /shunt: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
-    ['a short commit', (c) => { c.shunt.source.commit = 'd4f1ebe72e83'; }, /shunt: commit "d4f1ebe72e83" is not 40 lowercase hex characters/],
-    ['a version and a commit on one source', (c) => { c.shunt.source.constraint = '1.0.0'; }, /shunt: constraint "1\.0\.0" and commit "aa252eb21df5bbf32b0beb45f84a2c03341ccad8" both pin this source/],
+    ['an upper-case commit', (c) => { c.example.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /example: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
+    ['a short commit', (c) => { c.example.source.commit = 'd4f1ebe72e83'; }, /example: commit "d4f1ebe72e83" is not 40 lowercase hex characters/],
+    ['a version and a commit on one source', (c) => { c.example.source.constraint = '1.0.0'; }, /example: constraint "1\.0\.0" and commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" both pin this source/],
     ['a commit on a release source', (c) => { c.archon.source.commit = 'b8d01782fac602231a95685dabf42cc0edb0f1c1'; }, /archon: commit "b8d01782fac602231a95685dabf42cc0edb0f1c1" is for a git source/],
-    ['a range on a disabled component', (c) => { c.shunt.source.constraint = '1'; delete c.shunt.source.commit; }, /shunt: constraint "1" is not one exact version/],
+    ['a range on a disabled component', (c) => { c.example.source.constraint = '1'; delete c.example.source.commit; }, /example: constraint "1" is not one exact version/],
   ];
   for (const [label, edit, pattern] of cases) {
     const components = structuredClone(shipped.components);
+    components.example = structuredClone(examplePin);
     edit(components);
     assert.throws(() => checkShippedPins(SHIPPED, components), pattern, label);
   }
@@ -223,10 +225,7 @@ test('each shipped pin equals the release or commit locked in the project lock',
   const lock = readJson(SHIPPED_LOCK).components;
   for (const id of OUTSIDE) assert.deepEqual(lock[id].source, profile[id].source, id);
   for (const id of ['archon', 'rtk', 'ponytail', 'egm']) assert.equal(lock[id].version, profile[id].source.constraint, id);
-  for (const id of ['shunt']) {
-    assert.equal(lock[id].commit, profile[id].source.commit, id);
-    assert.equal(lock[id].version, profile[id].source.commit.slice(0, 12), id);
-  }
+  assert.equal(profile.shunt, undefined);
 });
 
 test('an exact git source and an exact tool resolve to the pinned version and stay there under refresh', async () => {
@@ -394,15 +393,18 @@ test('a commit pin resolves to its commit, records 12 characters, and stays put 
 
 const refusals = [
   ['a range', (p) => { p.components.archon.source.constraint = '0.13'; }, /archon: constraint "0\.13" is not one exact version/],
-  ['a missing pin', (p) => { delete p.components.shunt.source.commit; }, /shunt: has no pin/],
-  ['a malformed commit', (p) => { p.components.shunt.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /shunt: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
-  ['a version and a commit', (p) => { p.components.shunt.source.constraint = '1.0.0'; }, /shunt: constraint "1\.0\.0" and commit .* both pin this source/],
+  ['a missing pin', (p) => { delete p.components.example.source.commit; }, /example: has no pin/],
+  ['a malformed commit', (p) => { p.components.example.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /example: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
+  ['a version and a commit', (p) => { p.components.example.source.constraint = '1.0.0'; }, /example: constraint "1\.0\.0" and commit .* both pin this source/],
   ['a commit on a release', (p) => { p.components.archon.source.commit = 'b8d01782fac602231a95685dabf42cc0edb0f1c1'; }, /archon: commit "b8d01782fac602231a95685dabf42cc0edb0f1c1" is for a git source/],
 ];
 
 test('hb build, build --bump, update and upgrade refuse each bad shipped pin, name it, and change no file', () => {
   refusals.forEach(([label, edit, pattern], i) => {
-    const copy = builderCopy(`refuse-${i}`, edit);
+    const copy = builderCopy(`refuse-${i}`, (profile) => {
+      profile.components.example = structuredClone(examplePin);
+      edit(profile);
+    });
     const dir = project(`refuse-${i}`, {}, { extends: 'hb:default' });
     writeFile(path.join(dir, 'harness.lock.json'), 'sentinel\n');
     const before = bytes(dir);

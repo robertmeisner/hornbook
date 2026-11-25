@@ -116,6 +116,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/customising.md`](guide/customising.md): your own workflows and skills, guards, Archon projects and domain harnesses.
   - [Making it yours](guide/customising.md#making-it-yours)
     - [Your own version of a workflow skill](guide/customising.md#your-own-version-of-a-workflow-skill)
+    - [Delegating named files](guide/customising.md#delegating-named-files) in interactive Claude Code with DeepSeek and a person-recorded allowance. Workflow steps use bounded reads or search.
     - [Guards in workflow steps](guide/customising.md#guards-in-workflow-steps)
     - [Archon projects and probes](guide/customising.md#archon-projects-and-probes)
     - [Archon worktree entries in your Git settings](guide/customising.md#archon-worktree-entries-in-your-git-settings)

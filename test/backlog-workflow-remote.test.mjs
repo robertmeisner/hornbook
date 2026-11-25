@@ -324,7 +324,7 @@ test('a separate Git directory preserves the verified primary route and refuses 
   git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
   const evidence = trace(root, 'separate.trace');
   const host = (cwd) => spawnSync(process.execPath, [hb, 'apply', '--project', cwd], {
-      cwd, encoding: 'utf8', env: { ...process.env, ...evidence.env, HB_ACTOR: undefined }, windowsHide: true,
+    cwd, encoding: 'utf8', env: { ...process.env, ...evidence.env, HB_ACTOR: undefined }, windowsHide: true,
   });
   const fromPrimary = host(project);
   assert.equal(fromPrimary.status, 1, fromPrimary.stderr);

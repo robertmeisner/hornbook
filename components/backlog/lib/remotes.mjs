@@ -67,7 +67,9 @@ function primaryCheckout(dir, ancestors, git, options) {
   });
   const candidates = [...new Set([...ancestors, ...parents(shared), ...ledgerParents].map(real))]
     .filter((candidate) => candidate && pointsToPrimary(candidate));
-  if (candidates.length !== 1) throw unidentified();
+  if (candidates.length !== 1) {
+    throw refuse('the primary checkout could not be identified from this linked worktree of a --separate-git-dir repository.\nRun hb from the primary checkout.');
+  }
   return candidates[0];
 }
 

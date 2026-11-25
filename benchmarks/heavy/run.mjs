@@ -448,7 +448,7 @@ export function solveHarness(project, instance, plan, auth, evidence) {
   return { patch, failure, ...usageOf(usage) };
 }
 
-function solvePlain(project, instance, plan) {
+export function solvePlain(project, instance, plan) {
   const { timedGit } = project;
   const result = project.invoke(['claude', '-p', '--model', plan.model, '--output-format', 'json',
     '--permission-mode', 'bypassPermissions', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'], {
@@ -459,8 +459,10 @@ function solvePlain(project, instance, plan) {
   const usage = answer?.usage;
   const input = Number.isSafeInteger(usage?.input_tokens) ? usage.input_tokens
     + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) : null;
+  const launchFailed = result.code === null || (answer?.type !== 'result' &&
+    ([125, 126, 127].includes(result.code) || result.stderr?.startsWith('Error response from daemon:')));
   const failure = result.timeout ? { status: 'timeout' }
-    : result.code === null ? { status: 'infrastructure-failure', reason: 'launch' }
+    : launchFailed ? { status: 'infrastructure-failure', reason: 'launch' }
     : result.code !== 0 || answer?.is_error || answer?.type !== 'result' ? { status: 'agent-failure' } : null;
   if (failure) return { failure, ...usageOf([{ input, output: usage?.output_tokens }]) };
   timedGit('add', '--all');
@@ -472,11 +474,12 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
   const attempts = {};
   const evidence = {};
   for (const arm of ['harness', 'plain']) {
-    const failedCleanup = (error, metrics = {}) => {
-      attempts[arm] = { ...metrics, status: 'infrastructure-failure', reason: 'cleanup' };
-      return { attempts, evidence, cleanupError: error };
-    };
     let phase = 'launch';
+    let metrics;
+    const failedCleanup = error => {
+      attempts[arm] = { ...metrics, status: 'infrastructure-failure', reason: 'cleanup' };
+      return { attempts, evidence, cleanupError: error, ...(phase === 'authorization' && { stopped: true }) };
+    };
     let result;
     try {
       result = await withSolver(async container => {
@@ -488,12 +491,14 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
         phase = 'launch';
         const started = now();
         project.start();
-        let result;
-        try { result = solve(project, arm, auth); }
+        let outcome;
+        try { outcome = solve(project, arm, auth); }
         catch (error) {
-          result = { failure: { status: error.timeout ? 'timeout' : 'infrastructure-failure', reason: 'launch' } };
+          outcome = { failure: { status: error.timeout ? 'timeout' : 'infrastructure-failure', reason: 'launch' } };
         }
-        return { ...result, wallMs: Math.max(0, Math.round(now() - started)) };
+        const { patch, failure, inputTokens, outputTokens } = outcome;
+        metrics = { wallMs: Math.max(0, Math.round(now() - started)), inputTokens, outputTokens, nanoUsd: 0 };
+        return { patch, failure };
       });
     } catch (error) {
       if (error.cleanup) return failedCleanup(error);
@@ -501,55 +506,65 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
       if (phase === 'authorization') return { attempts, evidence, stopped: true };
       break;
     }
-    const { patch, failure, ...metrics } = result;
+    const { patch, failure } = result;
     let score = failure;
     if (!score) {
       try { score = grade(patch); }
       catch (error) {
-        if (error.cleanup) return failedCleanup(error, { ...metrics, nanoUsd: 0 });
+        if (error.cleanup) return failedCleanup(error);
         score = { status: 'infrastructure-failure', reason: 'verifier-setup' };
       }
     }
     if (score.reportSha256) evidence[arm] = score.reportSha256;
-    attempts[arm] = { ...score, ...metrics, nanoUsd: 0 };
+    attempts[arm] = { ...score, ...metrics };
   }
   return { attempts, evidence };
 }
 
-export async function runBatch(scorecards, plan, instances, run) {
+export async function runBatch(scorecards, plan, instances, run, { route = use => use(), signal } = {}) {
   const attempts = {};
   plan.evidence = {};
   let stopped;
-  let cleanupError;
-  for (const instance of instances) {
-    const evidence = plan.evidence[instance.id] = {};
-    let pair;
-    try { pair = await run(instance, evidence); }
-    catch (error) {
-      if (!error.cleanup) throw error;
-      const failure = { status: 'infrastructure-failure', reason: 'cleanup' };
-      pair = { attempts: { plain: failure, harness: failure }, cleanupError: error };
-    }
-    if (pair.evidence) evidence.reports = pair.evidence;
-    attempts[instance.id] = pair.attempts;
-    if (pair.cleanupError) {
-      cleanupError = pair.cleanupError;
-      break;
-    }
-    if (pair.stopped) {
-      stopped = instance.id;
-      break;
-    }
-  }
   let file;
-  try { file = saveComparison(scorecards, randomUUID(), plan, attempts); }
-  catch (error) {
-    if (!cleanupError) throw error;
-    throw Object.assign(new AggregateError([cleanupError, error],
-      `${cleanupError.message}\nPartial score card could not be written: ${error.message}`), { cleanup: true });
+  let failure;
+  let saveError;
+  try {
+    await route(async withSolver => {
+      for (const instance of instances) {
+        const pairSignal = AbortSignal.any(signal ? [signal] : []);
+        pairSignal.throwIfAborted();
+        const evidence = plan.evidence[instance.id] = {};
+        let pair;
+        try { pair = await run(instance, evidence, pairSignal, withSolver); }
+        catch (error) {
+          if (!error.cleanup) throw error;
+          const excluded = { status: 'infrastructure-failure', reason: 'cleanup' };
+          pair = { attempts: { plain: excluded, harness: excluded }, cleanupError: error };
+        }
+        if (pair.evidence) evidence.reports = pair.evidence;
+        attempts[instance.id] = pair.attempts;
+        if (pair.stopped) stopped = instance.id;
+        if (pair.cleanupError) throw pair.cleanupError;
+        pairSignal.throwIfAborted();
+        if (stopped) break;
+      }
+    });
+    signal?.throwIfAborted();
+  } catch (error) {
+    failure = error;
+  } finally {
+    try { file = saveComparison(scorecards, randomUUID(), plan, attempts); }
+    catch (error) { saveError = error; }
   }
-  if (cleanupError) throw Object.assign(new Error(`${cleanupError.message}\nPartial score card: ${file}`,
-    { cause: cleanupError }), { cleanup: true });
+  if (failure || saveError) {
+    const message = [
+      failure?.message,
+      stopped && `Operator authorization stopped at ${stopped}.`,
+      saveError ? `Partial score card could not be written: ${saveError.message}` : `Partial score card: ${file}`,
+    ].filter(Boolean).join('\n');
+    const cause = failure && saveError ? new AggregateError([failure, saveError]) : failure ?? saveError;
+    throw Object.assign(new Error(message, { cause }), { cleanup: failure?.cleanup === true });
+  }
   return { file, stopped };
 }
 
@@ -571,14 +586,14 @@ async function execute(project, config, scorecards, probeOnly, signal) {
       solver: { ...plan.perArm, image: config.solverImage },
     };
     const route = { gateway: plan.release.gateway, model: plan.model };
-    results = await withLocalRoute(services, async (gateway, withSolver) => {
+    const withVerifiedRoute = use => withLocalRoute(services, async (gateway, withSolver) => {
       await routeProbe(gateway, canary, signal);
-      if (probeOnly) {
-        await withSolver(container => routeProbe(container, canary, signal, route));
-        return;
-      }
-      return runBatch(scorecards, plan, instances, async (instance, harness) => {
-        signal.throwIfAborted();
+      return use(withSolver);
+    });
+    if (probeOnly) {
+      await withVerifiedRoute(withSolver => withSolver(container => routeProbe(container, canary, signal, route)));
+    } else {
+      results = await runBatch(scorecards, plan, instances, async (instance, harness, pairSignal, withSolver) => {
         let baseline;
         try { baseline = verify(instance, plan, ''); }
         catch (error) {
@@ -594,14 +609,14 @@ async function execute(project, config, scorecards, probeOnly, signal) {
           withSolver,
           prepare: (container, arm) => stageSolver(container, objects.get(instance.id), instance, plan,
             arm === 'harness' ? releaseTar : null),
-          authorize: (container, project) => authorize(container, project, instance, config.authorizationSeconds, signal),
-          probe: container => routeProbe(container, canary, signal, route),
+          authorize: (container, project) => authorize(container, project, instance, config.authorizationSeconds, pairSignal),
+          probe: container => routeProbe(container, canary, pairSignal, route),
           solve: (project, arm, auth) => arm === 'plain' ? solvePlain(project, instance, plan)
             : solveHarness(project, instance, plan, auth, harness),
           grade: patch => verify(instance, plan, patch),
         });
-      });
-    });
+      }, { route: withVerifiedRoute, signal });
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

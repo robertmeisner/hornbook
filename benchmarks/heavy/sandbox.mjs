@@ -53,7 +53,6 @@ function remove(call, kind, name, id = name) {
 function cleanupAfterError(error, cleanup) {
   try { cleanup(); }
   catch (failure) {
-    if (!error.cleanup) throw failure;
     throw Object.assign(new AggregateError([error, failure], `${error.message}\n${failure.message}`), { cleanup: true });
   }
   throw error;

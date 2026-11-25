@@ -298,6 +298,41 @@ test('keeps completed pairs in a score card when the next authorization stops', 
   assert.equal(card.plan.evidence[ids[0]].reports.harness, 'b'.repeat(64));
 });
 
+test('saves completed pairs and stops before the next pair when a route probe is interrupted', async () => {
+  const plan = { ids, seed, mode: 'local', release: { id: 'interrupted', content: 'a'.repeat(64) } };
+  const root = join(TEST_TMP, 'interrupted-pairs');
+  const controller = new AbortController();
+  const interruption = new Error('Benchmark interrupted');
+  const signals = [];
+  const solved = [];
+  await assert.rejects(runner.runBatch(root, plan, ids.map(id => ({ id })), ({ id }, _, signal) => {
+    signals.push(signal);
+    return runPair({
+      withSolver: use => use({}),
+      prepare: () => ({ start() {} }),
+      authorize() {},
+      async probe() {
+        if (id !== ids[1]) return;
+        await Promise.resolve();
+        controller.abort(interruption);
+        (signal ?? controller.signal).throwIfAborted();
+      },
+      solve: (_, arm) => { solved.push([id, arm]); return { patch: arm }; },
+      grade: patch => ({ ...scored(patch === 'harness'), reportSha256: 'b'.repeat(64) }),
+    });
+  }, { signal: controller.signal }), /Benchmark interrupted.*Partial score card:/s);
+  assert.equal(signals.length, 2);
+  assert.ok(signals.every(signal => signal instanceof AbortSignal && signal !== controller.signal));
+  assert.notEqual(signals[0], signals[1]);
+  assert.deepEqual(solved, [[ids[0], 'harness'], [ids[0], 'plain']]);
+  const dir = join(root, plan.release.id, plan.release.content);
+  const [file] = readdirSync(dir);
+  const card = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+  assert.equal(card.analysis.completed, 1);
+  assert.equal(card.plan.evidence[ids[0]].reports.harness, 'b'.repeat(64));
+  assert.equal(card.attempts[ids[1]].harness.reason, 'isolation');
+});
+
 test('writes a partial score card and still reports a cleanup failure in a later pair', async () => {
   const plan = { ids, seed, mode: 'local', release: { id: 'cleanup', content: 'a'.repeat(64) } };
   const root = join(TEST_TMP, 'cleanup-pairs');
@@ -331,6 +366,76 @@ test('writes a partial score card and still reports a cleanup failure in a later
     wallMs: 50, inputTokens: 12, outputTokens: 3, nanoUsd: 0,
   });
   assert.equal(card.analysis.excluded[0].plain, 'cleanup');
+});
+
+test('keeps known solver metrics when removing its container fails', async () => {
+  const cleanupError = Object.assign(new Error('Container cleanup could not be verified'), { cleanup: true });
+  let tick = 0;
+  const pair = await runPair({
+    withSolver: async use => { await use({}); throw cleanupError; },
+    prepare: () => ({ start() {} }),
+    authorize() {},
+    probe() {},
+    solve: () => ({ patch: 'candidate', inputTokens: 12, outputTokens: 3 }),
+    now: () => 50 * tick++,
+    grade: assert.fail,
+  });
+  assert.equal(pair.cleanupError, cleanupError);
+  assert.deepEqual(pair.attempts, { harness: {
+    status: 'infrastructure-failure', reason: 'cleanup', wallMs: 50, inputTokens: 12, outputTokens: 3, nanoUsd: 0,
+  } });
+});
+
+test('reports the saved card and authorization stop even when route teardown fails', async () => {
+  const [id] = ids;
+  const plan = { ids: [id], seed, mode: 'local', release: { id: 'route-cleanup', content: 'a'.repeat(64) } };
+  const root = join(TEST_TMP, 'route-cleanup');
+  const cleanupError = Object.assign(new Error('Docker network cleanup could not be verified'), { cleanup: true });
+  await assert.rejects(runner.runBatch(root, plan, [{ id }], () => runPair({
+    withSolver: use => use({}),
+    prepare: () => ({ start: assert.fail }),
+    authorize: () => { throw new Error('operator declined'); },
+    probe: assert.fail, solve: assert.fail, grade: assert.fail,
+  }), {
+    async route(use) {
+      await use();
+      throw cleanupError;
+    },
+  }), error => {
+    assert.equal(error.cleanup, true);
+    assert.match(error.message, /Docker network cleanup could not be verified/);
+    assert.ok(error.message.includes(`Operator authorization stopped at ${id}`));
+    const file = error.message.match(/Partial score card: (.+)/)[1];
+    const card = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(card.attempts[id].harness.reason, 'authorization');
+    return true;
+  });
+});
+
+test('excludes a Docker exec launch failure and counts a failure from a started Claude session', async () => {
+  const [id] = ids;
+  let execution = { code: 126, stdout: '' };
+  const settings = {
+    withSolver: use => use({}),
+    prepare: () => ({ start() {}, invoke: () => execution, timedGit: assert.fail }),
+    authorize() {},
+    probe() {},
+    solve: (project, arm) => arm === 'harness' ? { patch: 'candidate' }
+      : runner.solvePlain(project, { instruction: 'Fix the issue' }, { model: 'fixture-model' }),
+    grade: () => scored(true),
+  };
+  let pair = await runPair(settings);
+  let comparison = comparePairs([id], { [id]: pair.attempts }, seed);
+  assert.equal(comparison.completed, 0);
+  assert.deepEqual(comparison.excluded, [{ id, plain: 'launch' }]);
+  execution = { code: 1, stdout: '', stderr: 'Error response from daemon: No such container' };
+  pair = await runPair(settings);
+  assert.equal(pair.attempts.plain.status, 'infrastructure-failure');
+  execution = { code: 1, stdout: JSON.stringify({ type: 'result', is_error: true }) };
+  pair = await runPair(settings);
+  comparison = comparePairs([id], { [id]: pair.attempts }, seed);
+  assert.equal(pair.attempts.plain.status, 'agent-failure');
+  assert.equal(comparison.completed, 1);
 });
 
 test('initializes the disposable ledger as the setup actor and stages only owned ignored files by force', () => {
@@ -602,7 +707,7 @@ test('sandbox refuses writable mounts or missing inspect evidence and cleans up 
       assert.ok(args.includes('--pull=never'));
       assert.ok(args.includes('--network=none'));
       assert.ok(args.includes('--read-only'));
-      assert.ok(args.includes('-i'));
+      assert.ok(args.slice(0, args.indexOf(image)).includes('--interactive'));
       assert.equal(args.includes('--mount'), false);
       return { code: 0, stdout: id };
     }
@@ -611,6 +716,7 @@ test('sandbox refuses writable mounts or missing inspect evidence and cleans up 
       assert.equal(args.at(-1), id);
       return { code: 0 };
     }
+    assert.deepEqual(args, ['start', '--attach', '--interactive', id]);
     assert.deepEqual(options, { timeout: 2000, killSignal: 'SIGKILL', input: 'fixture' });
     return result;
   };
@@ -639,6 +745,7 @@ test('local route admits one solver beside the gateway and cleans both up on iso
   const services = { gateway: args, solver: args };
   let network;
   let badBridge = false;
+  let networkCleanupFails = false;
   let noToolExec = false;
   let extraEndpoint = false;
   const active = new Set();
@@ -655,7 +762,7 @@ test('local route admits one solver beside the gateway and cleans both up on iso
       if (argv[1] === 'rm') {
         assert.equal(active.size, 0);
         removed.push('network');
-        return ok();
+        return { code: networkCleanupFails ? 1 : 0 };
       }
       const members = [...active];
       if (extraEndpoint && members.includes(solverId)) members.push('unknown');
@@ -704,5 +811,10 @@ test('local route admits one solver beside the gateway and cleans both up on iso
   assert.deepEqual(removed.splice(0), [solverId, gatewayId, 'network']);
   badBridge = true;
   await assert.rejects(withLocalRoute(services, assert.fail, docker), /isolated bridge/);
-  assert.deepEqual(removed, ['network']);
+  assert.deepEqual(removed.splice(0), ['network']);
+  badBridge = false;
+  networkCleanupFails = true;
+  await assert.rejects(withLocalRoute(services, () => { throw new Error('Benchmark interrupted'); }, docker),
+    /Benchmark interrupted.*Docker network.*cleanup could not be verified/s);
+  assert.deepEqual(removed, [gatewayId, 'network']);
 });

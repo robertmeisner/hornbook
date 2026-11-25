@@ -1650,12 +1650,16 @@ export function protectedAdmission(project, env = process.env) {
     refuseUnsaved(project, 'HEAD');
     const status = git(project, 'status', '--porcelain');
     if (!status.ok || status.stdout.trim() || surfaceDrift(project).length) return unavailable('the trusted launch checkout must be clean and hold the active release', decision.providers);
+    const baseline = git(project, 'rev-parse', '--verify', 'HEAD^{commit}').stdout.trim();
+    if (!/^[a-f0-9]{40,64}$/.test(baseline)) return unavailable('the trusted launch checkout has no exact HEAD', decision.providers);
+    const dotenv = git(project, 'ls-tree', '--name-only', baseline, '--', '.env*', '.archon/.env*');
+    if (!dotenv.ok || dotenv.stdout.trim()) return unavailable('the trusted launch checkout must be free of committed dotenv input', decision.providers);
     const source = workflowFile(project, RECHECK, 'installed');
     if (hashFile(source) !== hashFile(workflowFile(dir, RECHECK)) ||
         hashFile(sharedWorkflowFile(project, 'gate.mjs', 'installed')) !== hashFile(sharedWorkflowFile(dir, 'gate.mjs'))) {
       return unavailable('the review workflow differs from the installed release', decision.providers);
     }
-    return { ...decision, release, dir };
+    return { ...decision, release, dir, baseline };
   } catch (error) { return unavailable(error.message); }
 }
 
@@ -1670,7 +1674,7 @@ function prepareProtectedRun(project, workflow, options) {
   validateProtectedForm(workflow, options);
   const decision = protectedAdmission(project);
   if (!decision.available) throw new Error(boundaryLine(decision));
-  const { release, dir, approved } = decision;
+  const { release, dir, approved, baseline } = decision;
   const selection = protectedSelection(project, options.task, options.head);
   if (selection.condition === 'PAUSED') throw new Error(`${options.task} is paused; nothing to recheck`);
   if (!selection.work) return { noWork: { status: 'no-work', verdict: 'no-work', problems: [], recorded: null,
@@ -1679,7 +1683,6 @@ function prepareProtectedRun(project, workflow, options) {
   const dayBefore = todaySpend(project);
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
-  const baseline = git(project, 'rev-parse', 'HEAD').stdout.trim();
   const boundary = stageBoundary(project, options.launchId, approved, selection, baseline);
   const message = `${selection.id} code ${selection.head}`;
   const control = { ...boundary, release: release.id, lockFingerprint: release.lockFingerprint,
@@ -2528,19 +2531,27 @@ function checkProtectedRun(project, run, launch, actor, digest) {
     const detail = boundaryStatus(boundary, run, '--verbose');
     result.status = detail?.status === 'completed' ? 'completed' : 'failed';
     const gates = ['provenance', 'load', 'review', 'save-proposal', 'final-gate'];
+    const reviewer = detail?.nodes?.find((node) => node.nodeId === 'review')?.execution?.binding;
     if (detail?.status !== 'completed' || detail.user_message !== boundary.message || detail.working_path !== '/work' ||
+        reviewer?.provider !== boundary.provider || reviewer.model?.requested !== boundary.model ||
         !gates.every((id) => detail.nodes?.some((node) => node.nodeId === id && node.state === 'completed'))) {
       throw new Error('protected workflow did not complete its pinned gates');
     }
-    const clean = boundaryExec(root, ['/usr/bin/git', 'status', '--porcelain', '--untracked-files=all'], 30000, state);
-    const head = boundaryExec(root, ['/usr/bin/git', 'rev-parse', 'HEAD'], 30000, state);
+    const git = (...args) => boundaryExec(root, ['/usr/bin/env', 'GIT_OBJECT_DIRECTORY=/work/.git/objects',
+      'GIT_ALTERNATE_OBJECT_DIRECTORIES=', '/usr/bin/git', ...args], 30000, state);
+    const clean = git('status', '--porcelain', '--untracked-files=all');
+    const head = git('rev-parse', 'HEAD');
     if (clean.status !== 0 || clean.stdout || head.status !== 0 || head.stdout.trim() !== boundary.baseline) {
       throw new Error('protected review checkout changed or could not be verified');
     }
     const identities = [];
     const file = (name) => safeBoundaryFile(root, [...boundary.artifacts, name], 1024 * 1024, identities);
-    const context = JSON.parse(file('provenance.json'));
-    const loaded = JSON.parse(file('selection.json'));
+    const json = (name) => {
+      const bytes = file(name);
+      try { return JSON.parse(bytes); } catch { throw new Error(`protected artifact ${name} is not JSON`); }
+    };
+    const context = json('provenance.json');
+    const loaded = json('selection.json');
     if (context.run !== run || context.release !== release || context.lockFingerprint !== boundary.lockFingerprint || context.workflow !== RECHECK ||
         context.baseline !== boundary.baseline || context.task !== boundary.message || JSON.stringify(loaded) !== JSON.stringify(selection)) {
       throw new Error('protected artifact provenance or selection differs from trusted launch evidence');

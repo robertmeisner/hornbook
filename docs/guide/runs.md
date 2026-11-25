@@ -135,6 +135,29 @@ Pass the task ID with `--task` for `hornbook-task`, `hornbook-integrate`, `hornb
 
 It exits 0 only when every check passes and every sign-in or key is present, and 1 otherwise. It starts no Archon process, writes no run record and makes no model call. For example, `hb run hornbook-recheck --preflight --task APP-1 --subject task` checks a task recheck, and `hb run hornbook-recheck --preflight --task APP-1 --subject code --head <sha>` checks a code recheck. The head is optional for code and must be a full commit ID; it is not allowed for task. Preflight checks the target against locally available refs and commits; its normal backlog refresh may fetch. Launch fetches current refs and may therefore see a different target.
 
+### Protected code rechecks
+
+Use a clean, trusted launch checkout with the active Hornbook release committed. This route requires Linux x64, the installed Archon 0.14.0 executable and matching Codex provider, and working user, mount, PID and IPC namespaces. The host verifies that it can mount a private filesystem and enforce read-only paths before starting Archon. The installed `hornbook-recheck.review` binding must be Codex without an environment key.
+
+Provision a separate Codex sign-in outside the checkout. Use a trusted standalone Codex executable. For an npm installation, select the native executable.
+
+```sh
+CODEX_HOME=/absolute/path/to/review-profile /absolute/path/to/codex login
+export HB_STEP_BOUNDARY_CODEX_HOME=/absolute/path/to/review-profile
+export HB_STEP_BOUNDARY_CODEX_BIN=/absolute/path/to/codex
+hb doctor
+hb run hornbook-recheck --task APP-7 --subject code --require-step-boundary --preflight
+hb run hornbook-recheck --task APP-7 --subject code --require-step-boundary --as human:maintainer
+```
+
+The host copies only `auth.json` from that profile and removes the runtime profile when the supervisor finishes. The selected sign-in and approved review inputs are readable by the reviewer. Provider traffic is allowed and there is no network-destination filter. Use a sign-in you are willing to make available to this review. Host homes, credential stores and sibling runs stay outside the filesystem view. Arbitrarily named ambient variables, Git credential helpers and agent sockets are omitted. Committed dotenv input in the trusted checkout causes a refusal.
+
+The reviewer sees a fresh worktree cut from the trusted launch commit, the selected head and its Git history, and the captured ledger and source receipts. The host fetches remote refs with its usual credentials. The confined run uses private Git objects and read-only Git metadata. Writes are confined to the worktree and allocated artifacts and runtime directories. The installed workflow, task scripts, tools and system runtime files are read-only. Checkout cleanliness is required for a passing result.
+
+Inspect with `hb run --check <run-id> --as human:maintainer` or `hb run --wait <run-id> --as human:maintainer`. The host checks a bounded artifact snapshot against the launch selection and fetches the authoritative ledger before it shows a proposal digest. Confirm with `hb run --check <run-id> --as human:maintainer --digest <sha256>`. Changed artifacts or a stale selection require another inspection or a fresh protected review, as the refusal directs. The receipt transaction checks freshness again.
+
+`hb run --cancel <run-id>` uses the supervisor to terminate the run's PID namespace and mark the run cancelled. Resume and adoption are unavailable. Fix the reason shown by launch, preflight or `hb doctor`, then start a fresh protected run with the flag. Unsupported providers, hosts and launch forms or a failed enforcement check refuse before any workflow step starts. Ordinary launches, including console starts, run outside this boundary.
+
 ### Long run messages and the message file
 
 A workflow whose installed release reads the run message from a file receives every message that way, whatever its length. hb writes the full UTF-8 message to a fresh folder under the OS temp folder and passes Archon exactly two lines: the message's first line cut to 200 characters (a `Backlog task <id>` first line keeps its id, so the host still knows which task to deliver), then `Run message: sha256 <64 lowercase hex> at <absolute path with forward slashes>`. Archon's recorded message therefore names the file and its sha256, and the rest of the message never travels on a command line. The workflow's `gate.mjs run-message` node, which runs after `gate.mjs provenance`, reads the named file, checks its raw bytes against the sha256 and writes `<artifacts>/message.md`; the run's prompts and checks then read all of `message.md`, and the prompts say to continue in consecutive line ranges when one read is refused, cut short or shortened. A workflow whose installed release lacks the node, including `hornbook-groom`, `hornbook-adjudicate` and every release built before this change, keeps the command-line route.

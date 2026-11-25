@@ -92,6 +92,10 @@ Claude Code plugin manifest (`claude plugin validate`); Claude Code and Codex ho
   - *Status:* the route is settled. The RTK row shows `1.1.0` after the next release is activated and a passed run is read; that run's output is recorded in the task notes.
 - **Open Question 2, Codex steps: answer (a)**: Codex steps run without RTK, and `hb doctor` reports them as `not measured`. Recorded the same way.
 
+## Protected code review
+
+DH-793 applies a Linux namespace boundary before a fresh Codex code recheck starts. The host stages the Git range and ledger in a private view and owns launch and receipt confirmation. The reviewer gets the dedicated sign-in and selected inputs. The host's ordinary authentication and unrelated run state stay outside the review filesystem. This keeps the first enforced route independently checkable while broader per-step permissions remain parked under DH-42. [Protected code rechecks](guide/runs.md#protected-code-rechecks), [DH-264 evidence](upstream/DH-264/evidence.md)
+
 ## Non-goals
 
 No GUI, no registry, no global agent settings changes, no identical model output across runs.

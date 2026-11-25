@@ -111,6 +111,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   } catch (e) {
     removeMessageFile(prep.messageFile?.dir);
     removeTempDir(prep.workflowSourceDir);
+    if (prep.boundary) finishBoundary(prep.boundary, { code: 1, status: null });
     throw e;
   }
   let exit = null;
@@ -122,6 +123,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     if (owned) return;
     removeMessageFile(prep.messageFile?.dir);
     removeTempDir(prep.workflowSourceDir);
+    if (prep.boundary) finishBoundary(prep.boundary, { code: 1, status: null });
   };
   child.on('exit', (code, signal) => { exit = { code, signal }; removeUnowned(); });
   child.on('error', (e) => { exit = { error: e.message }; removeUnowned(); });
@@ -406,7 +408,7 @@ export async function supervise() {
   const nameRun = (id) => {
     if (boundary) {
       const detail = boundaryStatus(boundary, id);
-      if (!detail || detail.user_message !== boundary.message) return;
+      if (!detail || detail.user_message !== boundary.message || detail.working_path !== '/work') return;
       const parts = boundaryArtifactParts(detail, id);
       if (!parts) return;
       startBoundary(boundary, id, parts);

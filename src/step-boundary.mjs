@@ -22,8 +22,8 @@ const cleanEnv = {
 };
 const runEnv = {
   ...cleanEnv, PATH: '/tools:/usr/bin:/bin', HOME: '/home', CODEX_HOME: '/home/codex',
-  ARCHON_HOME: '/archon', ARCHON_WORKSPACE_PATH: '/workspace', TMPDIR: '/tmp',
-  CODEX_BIN_PATH: '/tools/codex', HB_STEP_BOUNDARY_SELECTION: '/input/selection.json',
+  ARCHON_HOME: '/archon', TMPDIR: '/tmp',
+  CODEX_BIN_PATH: '/tools/codex', HB_STEP_BOUNDARY_SELECTION: '/input/selection.json', HB_READONLY: '1',
   GIT_OPTIONAL_LOCKS: '0', GIT_OBJECT_DIRECTORY: '/tmp/objects', GIT_ALTERNATE_OBJECT_DIRECTORIES: '/work/.git/objects',
 };
 
@@ -46,7 +46,7 @@ done
 for device in null urandom zero; do
   /usr/bin/mount --bind "/dev/$device" "$root/dev/$device"
 done
-for writable in work home archon workspace tmp; do
+for writable in work home archon tmp; do
   /usr/bin/mount --bind "$root/$writable" "$root/$writable"
   /usr/bin/mount -o remount,bind,nosuid,nodev "$root/$writable"
 done
@@ -63,11 +63,13 @@ exec /usr/sbin/chroot "$root" /usr/bin/setpriv --no-new-privs --bounding-set=-al
 
 function rootLayout(root) {
   for (const dir of ['usr/bin', 'usr/lib/x86_64-linux-gnu', 'usr/lib/git-core', 'usr/lib64', 'usr/share/git-core',
-    'proc', 'dev', 'etc', 'tools', 'input', 'work/.git', 'home/codex', 'archon/plugins', 'workspace', 'tmp']) {
+    'proc', 'dev', 'etc', 'tools', 'input', 'work/.git', 'home/codex', 'archon/plugins', 'tmp']) {
     fs.mkdirSync(path.join(root, dir), { recursive: true });
   }
   for (const dir of ['bin', 'lib', 'lib64']) fs.symlinkSync(`usr/${dir}`, path.join(root, dir));
   for (const name of ['null', 'urandom', 'zero']) fs.writeFileSync(path.join(root, 'dev', name), '');
+  fs.writeFileSync(path.join(root, 'etc/passwd'), 'hb-review:x:0:0:Review runtime:/home:/bin/sh\n');
+  fs.writeFileSync(path.join(root, 'etc/group'), 'hb-review:x:0:\n');
   fs.writeFileSync(path.join(root, 'archon/.env'), '');
   for (const name of ['resolv.conf', 'hosts', 'ssl/certs/ca-certificates.crt']) {
     if (fs.existsSync(`/etc/${name}`)) copy(`/etc/${name}`, path.join(root, 'etc', name));
@@ -81,7 +83,7 @@ function copy(from, to) {
 
 export function boundaryCommand(root, args, state = '') {
   // Mountpoint paths are fixed and cannot be renamed from the running namespace.
-  for (const name of ['', 'work', 'work/.git', 'archon', 'archon/plugins', 'usr', 'proc', 'dev', 'home', 'workspace', 'tmp',
+  for (const name of ['', 'work', 'work/.git', 'archon', 'archon/plugins', 'usr', 'proc', 'dev', 'home', 'tmp',
     ...(state ? [`work/${state}`, 'work/.archon'] : [])]) {
     if (!fs.lstatSync(path.join(root, name)).isDirectory()) throw new Error('protected runtime mountpoint changed');
   }
@@ -100,7 +102,7 @@ export function boundaryExec(root, args, timeout = 30000, state) {
 }
 
 export function probeBoundary() {
-  const root = fs.mkdtempSync('/tmp/hb-step-boundary-probe-');
+  const root = fs.mkdtempSync(path.join(process.env.HB_TEST_TMP || '/tmp', 'hb-step-boundary-probe-'));
   try {
     rootLayout(root);
     const marker = path.join(root, 'outside');
@@ -113,7 +115,7 @@ export function probeBoundary() {
       test ! -e "$1"
       ! (echo changed > /work/link)
       ! (echo changed > /work/.git/ref)
-      touch /work/ok /workspace/ok /home/ok /archon/ok /tmp/ok
+      touch /work/ok /home/ok /archon/ok /tmp/ok
     `, 'hb', marker], 10000);
     if (check.status !== 0) throw new Error(`Linux boundary probe failed: ${check.error?.code || check.stderr.trim() || 'namespace verification failed'}`);
     return fs.readFileSync(marker, 'utf8') === 'original';
@@ -134,6 +136,7 @@ function authFile(env) {
   try {
     const dedicated = requireFile(auth);
     if (dedicated.size === 0 || dedicated.size > 1024 * 1024) throw new Error();
+    fs.accessSync(auth, fs.constants.R_OK);
     for (const home of [env.CODEX_HOME, env.HOME && path.join(env.HOME, '.codex'), path.join(os.homedir(), '.codex')].filter(Boolean)) {
       const ordinary = fs.statSync(path.join(home, 'auth.json'), { throwIfNoEntry: false });
       if (ordinary?.dev === dedicated.dev && ordinary.ino === dedicated.ino) throw new Error();
@@ -167,7 +170,10 @@ function inputs({ release, releaseDir, env }) {
   }
   const codex = env.HB_STEP_BOUNDARY_CODEX_BIN;
   if (!codex || !path.isAbsolute(codex)) throw new Error('set HB_STEP_BOUNDARY_CODEX_BIN to a trusted absolute Codex executable');
-  fs.accessSync(codex, fs.constants.X_OK);
+  try {
+    if (!fs.statSync(codex).isFile()) throw new Error();
+    fs.accessSync(codex, fs.constants.X_OK);
+  } catch { throw new Error('HB_STEP_BOUNDARY_CODEX_BIN must name a readable executable file'); }
   return { auth, bin, codex, pluginBin, receipt };
 }
 
@@ -218,14 +224,15 @@ export function stageBoundary(project, launch, approved, selection, baseline) {
   copy(approved.pluginBin, path.join(plugins, plugin));
   fs.chmodSync(path.join(plugins, plugin), 0o500);
   copy(approved.receipt, path.join(plugins, 'installed', provider, 'receipt.json'));
-  const auth = path.join(root, 'home/codex/auth.json');
-  fs.writeFileSync(auth, safeBoundaryFile(path.dirname(approved.auth), ['auth.json']), { mode: 0o600 });
-  fs.chmodSync(auth, 0o600);
+  if (sha256(fs.readFileSync(path.join(root, 'tools/archon'))) !== archonHash ||
+      sha256(fs.readFileSync(path.join(plugins, plugin))) !== providerHash) throw new Error('the Archon pin changed during staging');
   writeJsonAtomic(path.join(root, 'input/selection.json'), selection);
   fs.mkdirSync(path.join(root, 'tmp/objects'));
   const state = stateRel(project, '');
   const verified = boundaryExec(root, ['/tools/node', '--version'], 30000, state);
   if (verified.status !== 0) throw new Error('the private Node runtime could not start inside the boundary');
+  const auth = path.join(root, 'home/codex/auth.json');
+  fs.writeFileSync(auth, safeBoundaryFile(path.dirname(approved.auth), ['auth.json']), { mode: 0o600 });
   return { dir, root, baseline, state, selection };
 }
 
@@ -251,7 +258,8 @@ export function startBoundary(boundary, run, artifacts) {
 
 export function finishBoundary(boundary, outcome) {
   // The provider copy is disposable, including any refreshed credentials it wrote.
-  const erased = boundaryExec(boundary.root, ['/usr/bin/rm', '-rf', '/home/codex'], 30000, boundary.state);
+  const erased = boundaryExec(boundary.root, ['/usr/bin/find', '/home', '-mindepth', '1', '-maxdepth', '1',
+    '-exec', '/usr/bin/rm', '-rf', '--', '{}', '+'], 30000, boundary.state);
   writeJsonAtomic(path.join(boundary.dir, 'outcome.json'), { ...outcome, authErased: erased.status === 0 });
 }
 

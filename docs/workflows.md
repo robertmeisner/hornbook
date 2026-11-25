@@ -529,6 +529,8 @@ Estimates from the 6 adjudicate runs in [docs/costs.md](costs.md), collected on 
 
 ## `hornbook-recheck`: Recheck a repaired task version or a code head
 
+A host operator can require the boundary for a fresh Codex code recheck. In that route the host fetches and captures the ledger selection before launch. `load` and `final-gate` use the captured local view inside confinement. The host checks authoritative freshness before displaying a digest and again in the receipt transaction. [Protected code rechecks](guide/runs.md#protected-code-rechecks)
+
 ### What it is for
 
 A repaired task version or code commit needs an independent recheck before the task can move on. This workflow runs that recheck as one fresh, read-only reviewer, so its provider, model and effort come from the same model file or model set as every other step. The reviewer reads the whole captured target and each finding that is still open, and proposes one recheck: for each selected finding, whether it remains unresolved, plus any new blocker or should finding with an id and severity. The proposal is not recorded until the coordinator inspects it and confirms its sha256. Run it after a coordinator repair of the task (subject `task`), after a code repair or a conflict resolution (subject `code`), and for the integration recheck the VERIFY gate asks for. It never edits the task, the code or the ledger.

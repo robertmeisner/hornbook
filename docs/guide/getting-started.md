@@ -199,6 +199,8 @@ Commit the project manifest (`hornbook.json` for a fresh project) and `hornbook.
 
 ### Reading hb doctor
 
+The `step boundary` row reports whether the installed release, Linux host and dedicated Codex profile can run a protected code recheck. A maintainer selects it explicitly on a fresh recheck. Ordinary launches and console starts use their usual provider access. [Protected code rechecks](runs.md#protected-code-rechecks)
+
 Run `hb doctor` after the push. The header lines in the test copy:
 
 ```

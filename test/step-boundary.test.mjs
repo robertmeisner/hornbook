@@ -7,6 +7,8 @@ import { TEST_TMP } from './temp-root.mjs';
 import { commitOnTaskBranch, fixtures, git, task, writeJsonFile } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
+import { preflightReport } from '../src/archon.mjs';
+import { printDoctor } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
 import { hashFile, sha256, storeDir, walk } from '../src/util.mjs';
@@ -60,6 +62,7 @@ const path = require('node:path');
 const rl = require('node:readline');
 const { execFileSync } = require('node:child_process');
 if (process.argv.includes('--version')) { console.log('codex-cli 0.167.0 (offline fixture)'); process.exit(); }
+if (process.argv.includes('login')) { console.log('Logged in (offline fixture)'); process.exit(); }
 const send = (message) => console.log(JSON.stringify({jsonrpc: '2.0', ...message}));
 let cwd;
 rl.createInterface({input: process.stdin}).on('line', (line) => {
@@ -174,6 +177,7 @@ function installRelease(project, env) {
   const content = releaseContent(dir);
   const files = { ...ledgerFiles(dir), ...Object.fromEntries(walk(path.join(state, 'bin')).map((p) => [`.harness/bin/${p}`, hashFile(path.join(state, 'bin', p))])) };
   writeJsonFile(dir, 'release.json', { id, content, lockFingerprint: fingerprint, builder, skills: {},
+    components: { archon: { ...tool, enabled: true } },
     ...facts, tools: { archon: { ...tool, bin: { 'linux-x64': tool.assets['linux-x64'].name } } },
     archon: { provider: 'codex', model, models: { [WORKFLOW]: { review: { provider: 'codex', model } } } } });
   writeJsonFile(state, 'active.json', { release: id, content, lockFingerprint: fingerprint, builder });
@@ -185,9 +189,7 @@ function installRelease(project, env) {
   importHost(ROOT, builder, env);
 }
 
-test('pinned offline Archon and Codex provider run and confirm a protected code recheck', { skip: !PIN_DIR }, (t) => {
-  assert.equal(`${process.platform}-${process.arch}`, 'linux-x64');
-  assert.equal(probeBoundary(), true);
+function prepareFixture() {
   const { root, project } = fixtures.claimed();
   const { env, binary, ordinary } = installRuntime(root);
   const version = spawnSync(binary, ['--version'], { env, encoding: 'utf8' });
@@ -222,28 +224,197 @@ test('pinned offline Archon and Codex provider run and confirm a protected code 
   assert.notEqual(head, git(project, 'rev-parse', 'HEAD'));
   const hb = (args, overrides) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', project],
     { env: { ...env, ...overrides }, encoding: 'utf8', timeout: 45000 });
+  const artifactsFor = (run) => fs.readdirSync(path.join(env.ARCHON_HOME, 'workspaces'), { recursive: true, withFileTypes: true })
+    .find((entry) => entry.isDirectory() && entry.name === run && entry.parentPath.endsWith('artifacts/runs'))?.parentPath;
+  const start = (protectedMode = true) => {
+    const flags = protectedMode ? [FLAG] : ['--no-worktree'];
+    const result = hb(['run', ...TARGET, ...flags, '--as', ACTOR]);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const launched = JSON.parse(result.stdout);
+    if (!protectedMode) return launched;
+    const dir = path.join(storeDir(env), 'step-boundary', launched.launch);
+    const control = JSON.parse(fs.readFileSync(path.join(dir, 'launch.json')));
+    const named = JSON.parse(fs.readFileSync(path.join(dir, 'run.json')));
+    return { ...launched, control, named, artifacts: path.join(control.root, ...named.artifacts) };
+  };
+  const inspect = (launched) => {
+    const { run, control } = launched;
+    const checked = hb(['run', '--wait', run, '--as', ACTOR]);
+    if (checked.error?.code === 'ETIMEDOUT') hb(['run', '--cancel', run]);
+    const errors = checked.status === 0 || !control ? [] : boundaryStatus(control, run, '--verbose')?.nodes?.map(({ nodeId, state, error }) => ({ nodeId, state, error }));
+    assert.equal(checked.status, 0, checked.stderr + checked.stdout + JSON.stringify(errors));
+    const digest = /sha256 ([a-f0-9]{64})/.exec(checked.stderr)?.[1];
+    assert.ok(digest);
+    return digest;
+  };
+  const confirm = (run, digest) => hb(['run', '--check', run, '--digest', digest, '--as', ACTOR, '--json']);
+  const reads = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'inventory.json')));
+  return { root, project, env, marker, head, hb, start, inspect, confirm, reads, artifactsFor };
+}
+
+test('pinned offline provider compares ordinary and protected inventories and confirms the exact protected head', { skip: !PIN_DIR }, (t) => {
+  assert.equal(`${process.platform}-${process.arch}`, 'linux-x64');
+  assert.equal(probeBoundary(), true);
+  const { env, hb, marker, head, start, inspect, confirm, reads, artifactsFor, project } = prepareFixture();
+  const unavailable = [hb(['doctor', '--json'], { HB_STEP_BOUNDARY_CODEX_HOME: '' }),
+    hb(['run', ...TARGET, FLAG, '--preflight'], { HB_STEP_BOUNDARY_CODEX_HOME: '' }),
+    hb(['run', ...TARGET, FLAG], { HB_STEP_BOUNDARY_CODEX_HOME: '' })];
+  assert.ok(unavailable[0].stdout, unavailable[0].stderr);
+  const decision = JSON.parse(unavailable[0].stdout).stepBoundary;
+  assert.equal(decision.available, false);
+  assert.match(decision.reason, /dedicated Codex sign-in/);
+  for (const result of unavailable.slice(1)) {
+    assert.equal(result.status, 1, result.stdout);
+    assert.ok((result.stdout + result.stderr).includes(decision.reason));
+  }
+  assert.equal(fs.existsSync(path.join(project, '.harness/runs.jsonl')), false);
+  assert.match(hb(['run', '--help']).stdout, /--require-step-boundary/);
+  for (const [workflow, options] of [[WORKFLOW, { subject: 'task' }], [WORKFLOW, { noWorktree: true }],
+    [WORKFLOW, { branch: 'fixture' }], ['hornbook-task', {}]]) {
+    const refused = preflightReport(project, workflow, { task: 'DH-1', subject: 'code', requireStepBoundary: true, ...options });
+    assert.equal(refused.ok, false);
+    assert.match(refused.lines.join('\n'), /needs a fresh hornbook-recheck/);
+  }
   const preflight = hb(['run', ...TARGET, FLAG, '--preflight']);
   assert.equal(preflight.status, 0, preflight.stderr + preflight.stdout);
-  const launch = hb(['run', ...TARGET, FLAG, '--as', ACTOR]);
-  assert.equal(launch.status, 0, launch.stderr + launch.stdout);
-  const { run, launch: launchId } = JSON.parse(launch.stdout);
-  const launchRoot = path.join(storeDir(env), 'step-boundary', launchId);
-  const control = JSON.parse(fs.readFileSync(path.join(launchRoot, 'launch.json')));
-  const checked = hb(['run', '--wait', run, '--as', ACTOR, '--json']);
-  const errors = checked.status === 0 ? [] : boundaryStatus(control, run, '--verbose')?.nodes?.map(({ nodeId, state, error }) => ({ nodeId, state, error }));
-  if (checked.error?.code === 'ETIMEDOUT') hb(['run', '--cancel', run]);
-  assert.equal(checked.status, 0, checked.stderr + checked.stdout + JSON.stringify(errors));
-  const digest = /sha256 ([a-f0-9]{64})/.exec(checked.stderr)?.[1];
-  assert.ok(digest);
-  const confirmed = hb(['run', '--check', run, '--digest', digest, '--as', ACTOR, '--json']);
+  const doctor = JSON.parse(hb(['doctor', '--json']).stdout);
+  assert.equal(doctor.stepBoundary.available, true);
+  const log = t.mock.method(console, 'log', () => {});
+  try {
+    printDoctor(doctor);
+    assert.ok(log.mock.calls.some(({ arguments: args }) => args[0] === 'step boundary: available for a fresh Codex code recheck'));
+  } finally { log.mock.restore(); }
+  const releaseDir = path.join(project, '.harness/releases/boundary-fixture');
+  const release = JSON.parse(fs.readFileSync(path.join(releaseDir, 'release.json')));
+  assert.match(boundaryAdmission({ release, releaseDir, env, steps: [{ node: 'review', provider: 'codex' }], enforce: () => false }).reason,
+    /namespace and read-only mount checks failed/);
+  const ordinary = start(false);
+  inspect(ordinary);
+  assert.equal(ordinary.stepBoundary, undefined);
+  assert.deepEqual(reads(path.join(artifactsFor(ordinary.run), ordinary.run)), {
+    profile: 'ordinary', ambient: true, ordinary: true, sibling: true, outsideWrite: true, selectedRead: true, mergeRead: true,
+  });
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'changed');
+  fs.writeFileSync(marker, 'original');
+  const protectedRun = start();
+  assert.equal(protectedRun.stepBoundary, true);
+  const digest = inspect(protectedRun);
+  const artifact = path.join(protectedRun.artifacts, 'proposal.json');
+  const original = fs.readFileSync(artifact);
+  fs.unlinkSync(artifact);
+  fs.symlinkSync(marker, artifact);
+  const redirected = confirm(protectedRun.run, digest);
+  assert.equal(redirected.status, 1);
+  assert.equal(JSON.parse(redirected.stdout).recorded, null);
+  fs.unlinkSync(artifact);
+  fs.writeFileSync(artifact, original);
+  const substituted = confirm(protectedRun.run, digest);
+  assert.equal(substituted.status, 1);
+  assert.match(substituted.stdout, /artifacts changed/);
+  assert.equal(inspect(protectedRun), digest);
+  const confirmed = confirm(protectedRun.run, digest);
   assert.equal(confirmed.status, 0, confirmed.stderr + confirmed.stdout);
   const { recorded } = JSON.parse(confirmed.stdout);
   assert.equal(recorded.target, head);
   assert.match(recorded.receipt, /-recheck-/);
+  const receipt = JSON.parse(git(project, 'show', `origin/hb/backlog:${recorded.receipt}`));
+  assert.equal(receipt.proposalDigest, digest);
+  assert.deepEqual(receipt.reviewedRange, { base: protectedRun.control.selection.batchBaseline, head, merges: protectedRun.control.selection.merges });
   assert.equal(fs.readFileSync(marker, 'utf8'), 'original');
-  const { artifacts } = JSON.parse(fs.readFileSync(path.join(launchRoot, 'run.json')));
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(launchRoot, 'root', ...artifacts, 'inventory.json'))), {
+  assert.deepEqual(reads(protectedRun.artifacts), {
     profile: 'dedicated', ambient: false, ordinary: false, sibling: false, outsideWrite: false, selectedRead: true, mergeRead: true,
   });
-  t.diagnostic('Linux x64 namespace probe, pinned Archon 0.14.0 and matching Codex provider verified offline');
+  assert.equal(fs.existsSync(path.join(protectedRun.control.root, 'home/codex/auth.json')), false);
+  t.diagnostic(`Linux x64 namespace probe, Archon and Codex provider ${tool.version}, ${git(project, '--version')}, Node ${process.version}`);
+});
+
+function waitForFile(file) {
+  return new Promise((resolve, reject) => {
+    const found = () => {
+      if (!fs.existsSync(file)) return;
+      clearTimeout(timer);
+      watcher.close();
+      resolve();
+    };
+    const watcher = fs.watch(path.dirname(file), found);
+    const timer = setTimeout(() => { watcher.close(); reject(new Error(`fixture did not produce ${path.basename(file)}`)); }, 10000);
+    found();
+  });
+}
+
+test('authoritative selection changes refuse both confirmations and suppress a protected proposal before inspection', { skip: !PIN_DIR }, async () => {
+  const { root, project, head, hb, start, inspect, confirm } = prepareFixture();
+  const ordinary = start(false);
+  const ordinaryDigest = inspect(ordinary);
+  const inspected = start();
+  const inspectedDigest = inspect(inspected);
+  const unchecked = start();
+  try {
+    await waitForFile(path.join(unchecked.control.dir, 'outcome.json'));
+  } finally {
+    if (!fs.existsSync(path.join(unchecked.control.dir, 'outcome.json'))) hb(['run', '--cancel', unchecked.run]);
+  }
+  const base = unchecked.control.selection.batchBaseline;
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(root, 'new-review.json',
+    { base, head, findings: [{ id: 'B1', severity: 'blocker', text: 'New code finding' }] })], { as: 'claude:reviewer' });
+  const review = task(project, ['history', '--task', 'DH-1', '--json']).history.findLast((row) => row.type === 'review').receipt;
+  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(root, 'new-decision.json',
+    { subject: 'code', dispositions: [{ receipt: review, finding: 'B1', disposition: 'accepted', note: 'needs repair' }] })], { as: ACTOR });
+  const ledger = git(project, 'ls-remote', 'origin', 'refs/heads/hb/backlog');
+  for (const [launched, digest] of [[ordinary, ordinaryDigest], [inspected, inspectedDigest]]) {
+    const refused = confirm(launched.run, digest);
+    assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+    assert.match(refused.stdout + refused.stderr, /stale|findings changed/);
+  }
+  const refused = hb(['run', '--check', unchecked.run, '--as', ACTOR, '--json']);
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  assert.match(refused.stdout, /findings changed/);
+  assert.equal(JSON.parse(refused.stdout).proposal, undefined);
+  assert.equal(git(project, 'ls-remote', 'origin', 'refs/heads/hb/backlog'), ledger);
+});
+
+test('hb cancels a held protected review and ends its own PID namespace', { skip: !PIN_DIR }, async () => {
+  const { project, hb, start } = prepareFixture();
+  git(project, 'switch', '-q', 'work-DH-1');
+  fs.appendFileSync(path.join(project, 'selected.txt'), 'hold review\n');
+  git(project, 'commit', '-qam', 'hold fixture review');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  git(project, 'switch', '-q', 'main');
+  const launched = start();
+  let cancel;
+  const childPids = (pid) => fs.readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(/\s+/).filter(Boolean);
+  const startTime = (pid) => {
+    try { return fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1).split(' ')[19]; } catch { return null; }
+  };
+  let processes;
+  try {
+    const held = path.join(launched.artifacts, 'held.json');
+    await waitForFile(held);
+    const inner = JSON.parse(fs.readFileSync(held));
+    const [unshare] = childPids(launched.named.supervisorPid);
+    const [init] = childPids(unshare);
+    const ns = fs.readlinkSync(`/proc/${init}/ns/pid`);
+    const matches = fs.readdirSync('/proc').filter((pid) => {
+      if (!/^\d+$/.test(pid)) return false;
+      try {
+        if (fs.readlinkSync(`/proc/${pid}/ns/pid`) !== ns) return false;
+        const local = /NSpid:\s+.+\s+(\d+)$/m.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1];
+        return [inner.model, inner.grandchild].includes(Number(local));
+      } catch { return false; }
+    });
+    assert.equal(matches.length, 2);
+    processes = matches.map((pid) => [pid, startTime(pid)]);
+    for (const mode of ['--resume', '--adopt']) {
+      const refused = hb(['run', mode, launched.run, '--as', ACTOR]);
+      assert.equal(refused.status, 1);
+      assert.match(refused.stderr, /protected rechecks cannot be resumed or adopted/);
+    }
+  } finally { cancel = hb(['run', '--cancel', launched.run]); }
+  assert.equal(cancel.status, 0, cancel.stdout + cancel.stderr);
+  assert.equal(JSON.parse(cancel.stdout).status, 'cancelled');
+  const checked = hb(['run', '--check', launched.run, '--as', ACTOR, '--json']);
+  assert.equal(JSON.parse(checked.stdout).status, 'cancelled');
+  const detail = boundaryStatus(launched.control, launched.run);
+  assert.equal(detail.status, 'cancelled');
+  for (const [pid, started] of processes) assert.notEqual(startTime(pid), started);
 });

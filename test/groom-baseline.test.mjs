@@ -149,6 +149,14 @@ test('missing baseline blocks and no checks is explicit', () => {
   const empty = run({}); assert.equal(empty.proc.status, 0, empty.proc.stderr); assert.match(empty.proc.stderr, /no configured checks/);
 });
 
+test('groom resolves a commit-message search as written', () => {
+  const ref = ':/^baseline';
+  assert.equal(git('rev-parse', '--verify', ref), baseline);
+  const result = run({}, { ref });
+  assert.equal(result.proc.status, 0, result.proc.stderr);
+  assert.equal(result.result.contract.baseline, baseline);
+});
+
 test('only host-bound passing evidence is reused; altered logs and contracts cause fresh checks', () => {
   const first = run({ check: command }); assert.equal(first.proc.status, 0, first.proc.stderr); assert.ok(record(first));
   const before = count();

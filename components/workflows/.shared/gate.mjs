@@ -695,10 +695,17 @@ async function groomBaseline(outDir) {
   const task = readJson(path.join(root, 'task.json'));
   const ref = task.meta?.baseline;
   if (typeof ref !== 'string' || !ref.trim()) die('groom baseline is missing');
-  let resolved = git('rev-parse', '--verify', `refs/remotes/origin/${ref}^{commit}`);
-  if (resolved.status !== 0) resolved = git('rev-parse', '--verify', `${ref}^{commit}`);
-  if (resolved.status !== 0) die(`groom baseline ${ref} is unavailable`);
-  const baseline = resolved.stdout.trim();
+  let baseline;
+  for (const revision of [`refs/remotes/origin/${ref}`, ref, `refs/heads/${ref}`]) {
+    const resolved = git('rev-parse', '--verify', '--end-of-options', revision);
+    if (resolved.status !== 0) continue;
+    // Peel the object ID so Git cannot read the suffix as part of a path or commit-message search.
+    const commit = git('rev-parse', '--verify', `${resolved.stdout.trim()}^{commit}`);
+    if (commit.status !== 0) continue;
+    baseline = commit.stdout.trim();
+    break;
+  }
+  if (!baseline) die(`groom baseline ${ref} is unavailable`);
   // A tiered project grooms on its quick tier (DH-721); a host pass is a full-tier pass, its contract below.
   const tiers = tierConfig(), config = tiers ? tiers.quick : selectedChecks(tiers, 'full');
   const budget = fs.existsSync(`${SHARED}/test-budget.json`) ? readJson(`${SHARED}/test-budget.json`) : {};

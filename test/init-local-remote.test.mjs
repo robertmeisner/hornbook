@@ -4,11 +4,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { localRemotePath } from '../src/edit.mjs';
+import { hasUnmanagedOriginPushTarget, localRemotePath } from '../src/edit.mjs';
 import { manifestPath } from '../src/names.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
@@ -136,6 +137,58 @@ test('DH-1072: init uses applicable Git URL rewrites for the push destination', 
   sh(dir, 'config', '--unset', `url.${hosted}.insteadOf`);
   sh(dir, 'config', `url.${bare}.insteadOf`, 'alias:');
   assert.doesNotMatch(initStderr(), publicOrigin);
+});
+
+function managedOrigin() {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  const bare = localRemotePath(dir);
+  sh(TEST_TMP, 'init', '-q', '--bare', bare);
+  sh(dir, 'remote', 'add', 'origin', bare);
+  return { dir, bare };
+}
+
+test('DH-1072 F1: init warns when a transport helper handles the managed-looking origin', () => {
+  const { dir } = managedOrigin();
+  sh(dir, 'config', 'remote.origin.vcs', 'fixture-helper');
+  for (const manifest of ['created', 'exists']) {
+    const r = setup(dir, 'init');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).manifest, manifest);
+    assert.match(r.stderr, publicOrigin);
+  }
+});
+
+test('DH-1072 F2: a trailing carriage return in the push URL names another repository', { skip: process.platform === 'win32' }, () => {
+  const { dir, bare } = managedOrigin();
+  const other = `${bare}\r`;
+  sh(TEST_TMP, 'init', '-q', '--bare', other);
+  sh(dir, 'config', 'remote.origin.pushurl', other);
+  assert.equal(hasUnmanagedOriginPushTarget(dir), true);
+});
+
+test('DH-1072 F2: line breaks inside a push URL do not count as separate managed destinations', () => {
+  const { dir, bare } = managedOrigin();
+  sh(dir, 'config', 'remote.origin.pushurl', `${bare}\n${bare}`);
+  assert.equal(hasUnmanagedOriginPushTarget(dir), true);
+});
+
+test('DH-1072 F3: Git can reach the managed bare through a home-relative path', () => {
+  const { dir, bare } = managedOrigin();
+  sh(dir, 'config', 'remote.origin.pushurl', `~/${path.relative(os.homedir(), bare)}`);
+  assert.equal(hasUnmanagedOriginPushTarget(dir), false);
+});
+
+test('DH-1072 F3: Git can reach the managed bare through a path without the .git suffix', () => {
+  const { dir, bare } = managedOrigin();
+  sh(dir, 'config', 'remote.origin.pushurl', bare.slice(0, -4));
+  assert.equal(hasUnmanagedOriginPushTarget(dir), false);
+});
+
+test('DH-1072 F3: Git picks a nested .git repository ahead of the managed bare', () => {
+  const { dir, bare } = managedOrigin();
+  sh(TEST_TMP, 'init', '-q', '--bare', path.join(bare, '.git'));
+  assert.equal(hasUnmanagedOriginPushTarget(dir), true);
 });
 
 test('an --as records the actor without --local-remote, and an existing manifest is left unchanged', () => {

@@ -60,8 +60,6 @@ nodes:
 
         The policy rules that bind this step follow; they are part of this prompt on every try, so no file read is needed.
 
-        The stateless DeepSeek route works with plugins off. Run `node .claude/skills/hb-read-guard/skills/hb-delegate/delegate.mjs` on Claude or `node .agents/skills/hb-delegate/delegate.mjs` on Codex. Follow policy on launch approval.
-
         {{policy-core}}
 
         {{skill-rules:ponytail}}

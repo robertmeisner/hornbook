@@ -472,8 +472,8 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
   const attempts = {};
   const evidence = {};
   for (const arm of ['harness', 'plain']) {
-    const failedCleanup = error => {
-      attempts[arm] = { status: 'infrastructure-failure', reason: 'cleanup' };
+    const failedCleanup = (error, metrics = {}) => {
+      attempts[arm] = { ...metrics, status: 'infrastructure-failure', reason: 'cleanup' };
       return { attempts, evidence, cleanupError: error };
     };
     let phase = 'launch';
@@ -506,7 +506,7 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
     if (!score) {
       try { score = grade(patch); }
       catch (error) {
-        if (error.cleanup) return failedCleanup(error);
+        if (error.cleanup) return failedCleanup(error, { ...metrics, nanoUsd: 0 });
         score = { status: 'infrastructure-failure', reason: 'verifier-setup' };
       }
     }

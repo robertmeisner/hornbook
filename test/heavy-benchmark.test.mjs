@@ -305,12 +305,14 @@ test('writes a partial score card and still reports a cleanup failure in a later
   const visited = [];
   await assert.rejects(runner.runBatch(root, plan, ids.map(id => ({ id })), ({ id }) => {
     visited.push(id);
+    let tick = 0;
     return runPair({
       withSolver: use => use({}),
       prepare: () => ({ start() {} }),
       authorize() {},
       probe() {},
-      solve: (_, arm) => ({ patch: arm }),
+      solve: (_, arm) => ({ patch: arm, inputTokens: 12, outputTokens: 3 }),
+      now: () => 50 * tick++,
       grade: patch => {
         if (id === ids[1] && patch === 'plain') throw failure;
         return scored(patch === 'harness');
@@ -324,7 +326,10 @@ test('writes a partial score card and still reports a cleanup failure in a later
   assert.equal(card.analysis.completed, 1);
   assert.equal(card.analysis.potentialBias, true);
   assert.equal(card.attempts[ids[1]].harness.success, true);
-  assert.equal(card.attempts[ids[1]].plain.reason, 'cleanup');
+  assert.deepEqual(card.attempts[ids[1]].plain, {
+    status: 'infrastructure-failure', reason: 'cleanup',
+    wallMs: 50, inputTokens: 12, outputTokens: 3, nanoUsd: 0,
+  });
   assert.equal(card.analysis.excluded[0].plain, 'cleanup');
 });
 

@@ -16,6 +16,7 @@ import { changesText, countLine, hbId, projectsList, projectsText, readingList, 
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
+import { protectedControl, protectedLaunchOf } from '../src/archon.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
 import { promote } from '../src/promote.mjs';
@@ -147,6 +148,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     propose dispositions without recording them
   run hornbook-recheck --task ID --subject task|code [--head SHA] --as host:name
     propose a recheck without recording it. --head applies only to code
+  run hornbook-recheck --task ID --subject code --require-step-boundary
+    require the Linux x64 Codex boundary for a fresh code recheck
   run --check <run-id> --as host:name [--digest sha256]
     adjudication or recheck: print the proposal; with --digest, confirm it
   run --recover-launch <launch-id> --as host:name
@@ -394,7 +397,7 @@ try {
       locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
       detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
-      preflight: { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
+      preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
       'give-up': { type: 'string' },
       limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
@@ -426,6 +429,7 @@ const retryArgs = () => [
 let fileMessage;
 function readMessageFile() {
   if (opts['message-file'] === undefined) return;
+  if (opts['require-step-boundary']) throw new Error('--require-step-boundary does not take --message-file');
   if (opts.check !== undefined) throw new Error('--message-file goes with a new run; --check reads the message Archon recorded');
   if (args.length > 1) throw new Error('give the message as words or with --message-file, not both');
   if (['wait', 'cancel', 'resume', 'adopt', 'recover-launch', 'retire'].some((k) => opts[k] !== undefined)) throw new Error('--message-file goes with a new run; it does not go with reading or continuing a run');
@@ -522,6 +526,11 @@ function isoTime(flag, value) {
 
 function hostForRun(id) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('invalid run id; no host selected');
+  const launch = protectedLaunchOf(project, id);
+  if (launch) {
+    const provenance = protectedControl(launch, id);
+    return { bound: hostRelease(project, { baseline: provenance.baseline, provenance }), provenance };
+  }
   // Use the committed baseline's verified engine to discover the run, independent of the active release. The strict
   // recovery binding is built only for the ordinary terminal failed-run recovery; every other older run keeps the
   // historical route: the host recorded for its own release.
@@ -905,6 +914,10 @@ const commands = {
   async run() {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
+    const requireStepBoundary = opts['require-step-boundary'];
+    if (requireStepBoundary && ['cancel', 'retire', 'resume', 'adopt', 'check', 'wait', 'recover-launch', 'message-file'].some(given)) {
+      throw new Error('--require-step-boundary applies only to fresh protected code rechecks and their preflight');
+    }
     if (opts.cancel !== undefined) {
       if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'reason'].some(given)) throw new Error('--cancel takes only a run id');
       return show(await cancelDetached(project, opts.cancel));
@@ -956,15 +969,15 @@ const commands = {
       if (!args.length) throw Object.assign(new Error('usage: hb run <workflow> --preflight [--task ID --as host:name]'), { exitCode: 2 });
       await recoverRelease(project);
       const report = preflightReport(project, args[0], {
-        task: opts.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: fileMessage ?? args.slice(1).join(' '), noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth,
+        task: opts.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: fileMessage ?? args.slice(1).join(' '), noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary,
       });
       for (const line of report.lines) console.log(line);
       if (!report.ok) process.exitCode = 1;
       return;
     }
-    await recoverRelease(project);
+    if (!protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
-      const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed });
+      const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary });
       if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return opts.json ? show(d.noWork) : console.log(d.noWork.message);
       const { supervisorPid, ...started } = d.started;
@@ -993,6 +1006,7 @@ const commands = {
               : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
       const summary = { run: r.run, status: r.status, verdict: r.verdict, ...recordNotes(r), problems: r.problems, failedChecks: r.failedChecks, baselineFailures: r.baselineFailures, gates: r.gates,
         ...(r.claudeConfig && { claudeConfig: r.claudeConfig }),
+        ...(r.stepBoundary && { stepBoundary: true, release: r.release }),
         ...(r.tokens && { tokens: { total: r.tokens.total, run: r.tokens.run } }),
         ...(r.spend !== undefined && { spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens } }),
         stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
@@ -1007,7 +1021,7 @@ const commands = {
       const caps = capsLine(r.workflow, r.limits?.stepCaps);
       if (caps) console.error(caps);
       if (r.readOnly) return console.error(STORED_VERDICT(r.run));
-      if (r.verdict !== 'running' && r.tokens) {
+      if (r.verdict !== 'running' && r.tokens && !r.stepBoundary) {
         console.error(stepTable(r.tokens));
         if (r.retrospective?.line) console.error(r.retrospective.line);
         const c = recoveryCosts ?? updateCostRecord(project);
@@ -1048,6 +1062,7 @@ const commands = {
     };
     // The step table and the cost-record outcome go to stderr after the summary; neither changes the exit code.
     const costs = () => {
+      if (r.stepBoundary) return;
       // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
       const caps = capsLine(r.workflow, r.limits?.stepCaps);
       if (caps) console.error(caps);
@@ -1210,6 +1225,7 @@ if (asked) {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
+    if (opts['require-step-boundary'] && cmd !== 'run') throw new Error('--require-step-boundary applies only to hb run');
     const dispatchRun = handler === commands.run;
     let positionalHint;
     // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.
@@ -1227,6 +1243,10 @@ if (asked) {
       if (!opts.preflight) throw new Error(positionalHint);
       console.log(`preflight ${args[0]}\nunmet: ${positionalHint}`);
       process.exitCode = 1;
+    } else if (dispatchRun && (opts.check || opts.wait) && protectedLaunchOf(project, opts.check ?? opts.wait)) {
+      const snapshot = await selectedHost(opts.check ?? opts.wait);
+      if (fs.realpathSync(builderRoot) === fs.realpathSync(snapshot)) await handler();
+      else process.exitCode = await runHost(snapshot);
     } else if (cmd === 'deliver' || cmd === 'lane' || (dispatchRun && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.

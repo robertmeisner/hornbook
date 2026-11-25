@@ -82,5 +82,5 @@ nodes:
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
-      node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

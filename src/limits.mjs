@@ -159,6 +159,7 @@ export function spendStop({ workflow, detail, dayBefore, limits, final = false }
 
 // Why no new run may start today, or null.
 export function dayRefusal(day, limits) {
+  if (day.unavailable) return `daily spend unavailable: ${day.unavailable}`;
   if (day.usd < limits.dayUsd && day.tokens < limits.dayTokens) return null;
   return `daily limit reached: today's spend for this project is ${usd(day.usd)} of ${usd(limits.dayUsd)} and ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, across ${day.runs} runs. `
     + 'New runs start again after local midnight. To allow more today, raise limits.dayUsd or limits.dayTokens in the manifest, then run hb build --bump patch and hb apply';

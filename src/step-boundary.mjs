@@ -3,14 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { statePath, sharedWorkflowFile } from './names.mjs';
+import { stateRel, sharedWorkflowFile } from './names.mjs';
 import { toolPath } from './tools.mjs';
-import { readJson, writeJsonAtomic } from './util.mjs';
+import { readJson, storeDir, writeJsonAtomic } from './util.mjs';
 
 export const BOUNDARY_WORKFLOW = 'hornbook-recheck';
 const provider = 'coleam00/Archon/plugins/provider-codex';
 const plugin = 'archon-provider-codex';
 const archonCommit = '8def159a6b2c23e832a5283b4131cfffd9af9344';
+const archonHash = '996d9989933bd7214645840723c48a803e781256435a0f0d22eb4fe645985bab';
 const providerHash = '40813c6ba7d8960f9dd9e8a5d0b38467aff789497f4090071817a94f4b661adb';
 const pin = '0.14.0';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -23,14 +24,15 @@ const runEnv = {
   ...cleanEnv, PATH: '/tools:/usr/bin:/bin', HOME: '/home', CODEX_HOME: '/home/codex',
   ARCHON_HOME: '/archon', ARCHON_WORKSPACE_PATH: '/workspace', TMPDIR: '/tmp',
   CODEX_BIN_PATH: '/tools/codex', HB_STEP_BOUNDARY_SELECTION: '/input/selection.json',
-  GIT_OPTIONAL_LOCKS: '0',
+  GIT_OPTIONAL_LOCKS: '0', GIT_OBJECT_DIRECTORY: '/tmp/objects', GIT_ALTERNATE_OBJECT_DIRECTORIES: '/work/.git/objects',
 };
 
 // The shell and all its operands are host-selected. It runs before any run-owned command.
 // The PID namespace is also the cleanup boundary, including descendants that changed process groups.
 const mountScript = `
 root=$1
-shift
+state=$2
+shift 2
 cd /
 ro() {
   /usr/bin/mount --bind "$1" "$2"
@@ -50,6 +52,11 @@ for writable in work home archon workspace tmp; do
 done
 ro "$root/work/.git" "$root/work/.git"
 ro "$root/archon/plugins" "$root/archon/plugins"
+ro "$root/archon/.env" "$root/archon/.env"
+if [ -n "$state" ]; then
+  ro "$root/work/$state" "$root/work/$state"
+  ro "$root/work/.archon" "$root/work/.archon"
+fi
 /usr/bin/mount -o remount,bind,ro,nosuid,nodev "$root"
 exec /usr/sbin/chroot "$root" /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all /usr/bin/sh -ec 'cd /work; exec "$@"' hb "$@"
 `;
@@ -61,6 +68,7 @@ function rootLayout(root) {
   }
   for (const dir of ['bin', 'lib', 'lib64']) fs.symlinkSync(`usr/${dir}`, path.join(root, dir));
   for (const name of ['null', 'urandom', 'zero']) fs.writeFileSync(path.join(root, 'dev', name), '');
+  fs.writeFileSync(path.join(root, 'archon/.env'), '');
   for (const name of ['resolv.conf', 'hosts', 'ssl/certs/ca-certificates.crt']) {
     if (fs.existsSync(`/etc/${name}`)) copy(`/etc/${name}`, path.join(root, 'etc', name));
   }
@@ -71,21 +79,23 @@ function copy(from, to) {
   fs.copyFileSync(from, to, fs.constants.COPYFILE_FICLONE);
 }
 
-export function boundaryCommand(root, args) {
+export function boundaryCommand(root, args, state = '') {
   // Mountpoint paths are fixed and cannot be renamed from the running namespace.
-  for (const name of ['', 'work', 'work/.git', 'archon', 'archon/plugins', 'usr', 'proc', 'dev', 'home', 'workspace', 'tmp']) {
+  for (const name of ['', 'work', 'work/.git', 'archon', 'archon/plugins', 'usr', 'proc', 'dev', 'home', 'workspace', 'tmp',
+    ...(state ? [`work/${state}`, 'work/.archon'] : [])]) {
     if (!fs.lstatSync(path.join(root, name)).isDirectory()) throw new Error('protected runtime mountpoint changed');
   }
+  requireFile(path.join(root, 'archon/.env'));
   return {
     bin: '/usr/bin/unshare',
     args: ['--user', '--map-root-user', '--mount', '--pid', '--ipc', '--fork', '--kill-child=SIGKILL', '--propagation', 'private',
-      '/usr/bin/sh', '-ec', mountScript, 'hb', root, ...args],
+      '/usr/bin/sh', '-ec', mountScript, 'hb', root, state, ...args],
     env: runEnv,
   };
 }
 
-export function boundaryExec(root, args, timeout = 30000) {
-  const cmd = boundaryCommand(root, args);
+export function boundaryExec(root, args, timeout = 30000, state) {
+  const cmd = boundaryCommand(root, args, state);
   return spawnSync(cmd.bin, cmd.args, { env: cmd.env, timeout, killSignal: 'SIGKILL', encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
 }
 
@@ -146,12 +156,15 @@ function inputs({ release, releaseDir, env }) {
   const pluginBin = path.join(archonHome, 'plugins', plugin);
   let pinned;
   try { pinned = readJson(receipt); } catch { /* reported below */ }
-  if (pinned?.tag !== `v${pin}` || pinned.commit !== archonCommit || pinned.descriptor?.id !== 'codex' ||
+  if (pinned?.tag !== `v${pin}` || pinned.commit !== archonCommit || pinned.id !== provider || pinned.manifest?.executable !== plugin ||
+      pinned.descriptor?.id !== 'codex' || pinned.descriptor.version !== pin ||
       !pinned.files?.some((f) => f.path === plugin && f.sha256 === providerHash) ||
       !fs.existsSync(pluginBin) || sha256(fs.readFileSync(pluginBin)) !== providerHash) {
     throw new Error(`the matching installed Archon ${pin} Codex provider is required`);
   }
-  if (!fs.existsSync(bin) || sha256(fs.readFileSync(bin)) !== tool.assets['linux-x64']?.sha256) throw new Error(`the pinned Archon ${pin} executable is required`);
+  if (tool.assets['linux-x64']?.sha256 !== archonHash || !fs.existsSync(bin) || sha256(fs.readFileSync(bin)) !== archonHash) {
+    throw new Error(`the pinned Archon ${pin} executable is required`);
+  }
   const codex = env.HB_STEP_BOUNDARY_CODEX_BIN;
   if (!codex || !path.isAbsolute(codex)) throw new Error('set HB_STEP_BOUNDARY_CODEX_BIN to a trusted absolute Codex executable');
   fs.accessSync(codex, fs.constants.X_OK);
@@ -177,7 +190,8 @@ export function boundaryAdmission({ release, releaseDir, steps, env = process.en
 }
 
 export function stageBoundary(project, launch, approved, selection, baseline) {
-  const dir = statePath(project, 'step-boundary', launch);
+  if (![baseline, selection.head, selection.ledger].every((ref) => /^[a-f0-9]{40,64}$/.test(ref))) throw new Error('protected recheck has no exact Git selection');
+  const dir = path.join(storeDir(), 'step-boundary', launch);
   fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
   fs.mkdirSync(dir, { mode: 0o700 });
   const root = path.join(dir, 'root');
@@ -185,15 +199,15 @@ export function stageBoundary(project, launch, approved, selection, baseline) {
   const work = path.join(root, 'work');
   const git = (...args) => {
     const res = spawnSync('/usr/bin/git', ['-C', work, ...args], { env: cleanEnv, encoding: 'utf8', timeout: 120000 });
-    if (res.status !== 0) throw new Error(`cannot stage private Git view: git ${args[0]} failed`);
+    if (res.status !== 0) throw new Error(`cannot stage private Git view: git ${args[0]} failed (${res.stderr?.trim() || res.error?.code || res.status})`);
     return res.stdout.trim();
   };
   git('init', '--quiet', '--template=', '--initial-branch=hb-protected');
-  git('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', project, `+${baseline}:refs/heads/hb-protected`,
+  git('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', project, `+${baseline}:refs/hb-boundary/launch`,
     `+${selection.head}:refs/hb-boundary/selected`, `+${selection.ledger}:refs/remotes/origin/hb/backlog`);
   git('reset', '--quiet', '--hard', baseline);
   if (git('status', '--porcelain')) throw new Error('the staged review checkout is dirty');
-  if (['.env', '.env.local', '.archon/.env', '.archon/.env.local'].some((name) => fs.lstatSync(path.join(work, name), { throwIfNoEntry: false }))) {
+  if (['', '.archon'].some((folder) => fs.readdirSync(path.join(work, folder)).some((name) => /^\.env(?:\.|$)/.test(name)))) {
     throw new Error('the launch checkout contains dotenv input; use a trusted checkout without dotenv files');
   }
   for (const [src, name] of [[process.execPath, 'node'], [approved.bin, 'archon'], [approved.codex, 'codex']]) {
@@ -205,17 +219,19 @@ export function stageBoundary(project, launch, approved, selection, baseline) {
   fs.chmodSync(path.join(plugins, plugin), 0o500);
   copy(approved.receipt, path.join(plugins, 'installed', provider, 'receipt.json'));
   const auth = path.join(root, 'home/codex/auth.json');
-  copy(approved.auth, auth);
+  fs.writeFileSync(auth, safeBoundaryFile(path.dirname(approved.auth), ['auth.json']), { mode: 0o600 });
   fs.chmodSync(auth, 0o600);
   writeJsonAtomic(path.join(root, 'input/selection.json'), selection);
-  const verified = boundaryExec(root, ['/tools/node', '--version']);
+  fs.mkdirSync(path.join(root, 'tmp/objects'));
+  const state = stateRel(project, '');
+  const verified = boundaryExec(root, ['/tools/node', '--version'], 30000, state);
   if (verified.status !== 0) throw new Error('the private Node runtime could not start inside the boundary');
-  return { dir, root, baseline };
+  return { dir, root, baseline, state, selection };
 }
 
 export function boundaryStatus(boundary, run, ...args) {
   if (!uuid.test(run)) throw new Error('invalid protected run ID');
-  const result = boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'get', run, ...args, '--json']);
+  const result = boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'get', run, ...args, '--json'], 30000, boundary.state);
   if (result.status !== 0) return null;
   try {
     const detail = JSON.parse(result.stdout);
@@ -223,7 +239,23 @@ export function boundaryStatus(boundary, run, ...args) {
   } catch { return null; }
 }
 
-export function safeBoundaryFile(root, parts, limit = 1024 * 1024) {
+export function boundaryArtifactParts(detail, run) {
+  const parts = ['archon', 'workspaces', '_folder', 'work'];
+  if (!uuid.test(run) || detail.transcript_path !== `/${parts.join('/')}/logs/${run}.jsonl`) return null;
+  return [...parts, 'artifacts', 'runs', run];
+}
+
+export function startBoundary(boundary, run, artifacts) {
+  writeJsonAtomic(path.join(boundary.dir, 'run.json'), { run, artifacts, supervisorPid: process.pid });
+}
+
+export function finishBoundary(boundary, outcome) {
+  // The provider copy is disposable, including any refreshed credentials it wrote.
+  const erased = boundaryExec(boundary.root, ['/usr/bin/rm', '-rf', '/home/codex'], 30000, boundary.state);
+  writeJsonAtomic(path.join(boundary.dir, 'outcome.json'), { ...outcome, authErased: erased.status === 0 });
+}
+
+export function safeBoundaryFile(root, parts, limit = 1024 * 1024, identities) {
   if (parts.some((p) => !p || p === '.' || p === '..' || p.includes('/'))) throw new Error('invalid protected artifact path');
   const { O_RDONLY, O_NOFOLLOW, O_DIRECTORY, O_NONBLOCK } = fs.constants;
   const dirs = [];
@@ -241,6 +273,7 @@ export function safeBoundaryFile(root, parts, limit = 1024 * 1024) {
       if (count !== Number(before.size) || ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs', 'nlink'].some((k) => before[k] !== after[k])) {
         throw new Error('protected artifact was substituted or changed while reading');
       }
+      identities?.push([before.dev, before.ino, before.ctimeNs].map(String));
       return bytes.subarray(0, count);
     } finally { fs.closeSync(fd); }
   } finally { for (const fd of dirs.reverse()) fs.closeSync(fd); }

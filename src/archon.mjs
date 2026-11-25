@@ -26,6 +26,8 @@ import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
+import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
+import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -1431,7 +1433,19 @@ export function preflightReport(project, workflow, options) {
   return withProgress(() => preflightReportBody(project, workflow, options));
 }
 
-function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
+function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}), requireStepBoundary } = {}) {
+  if (requireStepBoundary) {
+    const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
+    try {
+      validateProtectedForm(workflow, { task, subject, head, branch, claimed, message, noWorktree });
+      const decision = protectedAdmission(project, env);
+      lines.push(boundaryLine(decision));
+      if (!decision.available) return { ok: false, lines };
+      selectRecheckTarget(project, task, subject, head);
+      lines.push('recheck target: checked against local refs; launch fetches current refs');
+      return { ok: true, lines };
+    } catch (error) { return { ok: false, lines: [...lines, `unmet: ${error.message}`] }; }
+  }
   const kind = currentWorkflow(workflow);
   const release = activeRelease(project);
   refuseObsoleteWorkflow(project, workflow);
@@ -1614,11 +1628,72 @@ function selectRecheckTarget(project, task, subject, head) {
   return sel;
 }
 
+function validateProtectedForm(workflow, { task, subject, head, branch, claimed, message, noWorktree }) {
+  if (workflow !== RECHECK || subject !== 'code' || !task || branch !== undefined || claimed || message || noWorktree) {
+    throw new Error('--require-step-boundary needs a fresh hornbook-recheck --task ID --subject code in a private worktree');
+  }
+  validateRunTargetOptions(workflow, { task, subject, head });
+}
+
+export function protectedAdmission(project, env = process.env) {
+  const unavailable = (reason, providers = {}) => ({ available: false, reason, providers: {
+    claude: { available: false, reason: 'only Codex is supported' },
+    pi: { available: false, reason: 'only Codex is supported' },
+    ...providers, codex: { available: false, reason },
+  } });
+  try {
+    const { id } = activeRelease(project);
+    const { release, dir } = readRelease(project, id);
+    if (!release) return unavailable('the installed release could not be verified');
+    const decision = boundaryAdmission({ release, releaseDir: dir, steps: workflowSteps(project, RECHECK, release), env });
+    if (!decision.available) return decision;
+    refuseUnsaved(project, 'HEAD');
+    const status = git(project, 'status', '--porcelain');
+    if (!status.ok || status.stdout.trim() || surfaceDrift(project).length) return unavailable('the trusted launch checkout must be clean and hold the active release', decision.providers);
+    const source = workflowFile(project, RECHECK, 'installed');
+    if (hashFile(source) !== hashFile(workflowFile(dir, RECHECK)) ||
+        hashFile(sharedWorkflowFile(project, 'gate.mjs', 'installed')) !== hashFile(sharedWorkflowFile(dir, 'gate.mjs'))) {
+      return unavailable('the review workflow differs from the installed release', decision.providers);
+    }
+    return { ...decision, release, dir };
+  } catch (error) { return unavailable(error.message); }
+}
+
+function protectedSelection(project, task, head, covered) {
+  const fetched = git(project, 'fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*');
+  if (!fetched.ok) throw new Error('cannot fetch authoritative refs for the protected recheck');
+  return taskScript(project, ['recheck-target', task, '--subject', 'code', '--ref', 'origin/hb/backlog',
+    ...(head !== undefined ? ['--head', head] : []), ...(covered ? ['--covered', covered] : []), '--json']);
+}
+
+function prepareProtectedRun(project, workflow, options) {
+  validateProtectedForm(workflow, options);
+  const decision = protectedAdmission(project);
+  if (!decision.available) throw new Error(boundaryLine(decision));
+  const { release, dir, approved } = decision;
+  const selection = protectedSelection(project, options.task, options.head);
+  if (selection.condition === 'PAUSED') throw new Error(`${options.task} is paused; nothing to recheck`);
+  if (!selection.work) return { noWork: { status: 'no-work', verdict: 'no-work', problems: [], recorded: null,
+    message: `${options.task} has no selected finding and no uncovered code target; nothing to recheck (${selection.reason})` } };
+  const limits = releaseLimits(dir);
+  const dayBefore = todaySpend(project);
+  const refusal = dayRefusal(dayBefore, limits);
+  if (refusal) throw new Error(refusal);
+  const baseline = git(project, 'rev-parse', 'HEAD').stdout.trim();
+  const boundary = stageBoundary(project, options.launchId, approved, selection, baseline);
+  const message = `${selection.id} code ${selection.head}`;
+  const control = { ...boundary, release: release.id, lockFingerprint: release.lockFingerprint,
+    ...workflowSteps(project, workflow, release)[0], workflow, message };
+  writeJsonAtomic(path.join(boundary.dir, 'launch.json'), control);
+  return { boundary: control, limits, dayBefore, message, ledgerBefore: selection.ledger };
+}
+
 export function prepareRun(project, workflow, message, options) {
   return withProgress(() => prepareRunBody(project, workflow, message, options));
 }
 
-function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs } = {}) {
+function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId } = {}) {
+  if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId });
   const kind = currentWorkflow(workflow);
   refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
@@ -1925,6 +2000,7 @@ const recoveryRefused = (message) => new Error(`${message}; nothing launched`);
 // Everything a continuation needs, read before anything is written or started. Every refusal names the route that
 // remains. The caller runs this again under the run lock, so a state that moved while it waited is refused there.
 export function prepareRecovery(project, { mode, runId, actor } = {}) {
+  if (protectedLaunchOf(project, runId)) throw recoveryRefused('protected rechecks cannot be resumed or adopted; start a fresh recheck with --require-step-boundary');
   if (!RECOVERY_MODES.includes(mode)) throw new Error(`recovery mode must be resume or adopt, not ${mode}`);
   if (!RUN_UUID.test(String(runId ?? ''))) throw recoveryRefused(`recovery needs the full run id (8-4-4-4-12 hex digits), not ${JSON.stringify(runId ?? '')}`);
   if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw recoveryRefused(`recovery records its actor; pass --as <host>:<name> (or set HB_ACTOR), not ${JSON.stringify(actor ?? '')}`);
@@ -2363,6 +2439,11 @@ export async function checkRun(project, runId, actor, options) {
 }
 
 async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
+  const protectedRun = protectedLaunchOf(project, runId);
+  if (protectedRun) {
+    if (recovery || reconcile || close) throw new Error('protected rechecks cannot use recovery, reconciliation or closing');
+    return withRecordLock(project, runId, () => checkProtectedRun(project, runId, protectedRun, actor, digest), lock);
+  }
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   recovery?.verify();
   const settled = await withRecordLock(project, runId, async () => {
@@ -2414,6 +2495,85 @@ export function launchLine(project, match) {
     try { const r = JSON.parse(l); if (r?.launch && match(r)) found = r; } catch { /* a blank or partial line */ }
   }
   return found;
+}
+
+export const protectedLaunchOf = (project, run) => launchLine(project, (row) => row.run === run && row.stepBoundary);
+
+function protectedControl(launch, run) {
+  const dir = launch.stepBoundary;
+  const control = readJson(path.join(dir, 'launch.json'));
+  const named = readJson(path.join(dir, 'run.json'));
+  if (control.dir !== dir || control.root !== path.join(dir, 'root') || named.run !== run ||
+      control.workflow !== RECHECK || control.provider !== 'codex' || control.selection.ledger !== launch.ledger) {
+    throw new Error('protected recheck host launch evidence does not match the requested run');
+  }
+  return { ...control, ...named, outcome: readJson(path.join(dir, 'outcome.json'), null) };
+}
+
+function checkProtectedRun(project, run, launch, actor, digest) {
+  const boundary = protectedControl(launch, run);
+  const { selection, root, state, dir, outcome, release } = boundary;
+  const result = { run, workflow: RECHECK, status: 'running', verdict: 'running', stepBoundary: true, release,
+    problems: [], gates: {}, recorded: null, tokens: { total: 0, run: 0 } };
+  if (!outcome) {
+    if (gone(boundary.supervisorPid)) throw new Error('protected recheck supervisor ended without a trusted terminal record');
+    if (digest !== undefined) throw new Error('a protected recheck can be confirmed only after it completes');
+    return result;
+  }
+  if (outcome.status === 'cancelled') {
+    return { ...result, status: 'cancelled', verdict: 'cancelled', exitCode: 1, message: `hb: protected run ${run} cancelled` };
+  }
+  try {
+    if (outcome.code !== 0 || outcome.stopped || !outcome.authErased) throw new Error('the supervised protected recheck failed or did not finish cleanly');
+    const detail = boundaryStatus(boundary, run, '--verbose');
+    result.status = detail?.status === 'completed' ? 'completed' : 'failed';
+    const gates = ['provenance', 'load', 'review', 'save-proposal', 'final-gate'];
+    if (detail?.status !== 'completed' || detail.user_message !== boundary.message || detail.working_path !== '/work' ||
+        !gates.every((id) => detail.nodes?.some((node) => node.nodeId === id && node.state === 'completed'))) {
+      throw new Error('protected workflow did not complete its pinned gates');
+    }
+    const clean = boundaryExec(root, ['/usr/bin/git', 'status', '--porcelain', '--untracked-files=all'], 30000, state);
+    const head = boundaryExec(root, ['/usr/bin/git', 'rev-parse', 'HEAD'], 30000, state);
+    if (clean.status !== 0 || clean.stdout || head.status !== 0 || head.stdout.trim() !== boundary.baseline) {
+      throw new Error('protected review checkout changed or could not be verified');
+    }
+    const identities = [];
+    const file = (name) => safeBoundaryFile(root, [...boundary.artifacts, name], 1024 * 1024, identities);
+    const context = JSON.parse(file('provenance.json'));
+    const loaded = JSON.parse(file('selection.json'));
+    if (context.run !== run || context.release !== release || context.lockFingerprint !== boundary.lockFingerprint || context.workflow !== RECHECK ||
+        context.baseline !== boundary.baseline || context.task !== boundary.message || JSON.stringify(loaded) !== JSON.stringify(selection)) {
+      throw new Error('protected artifact provenance or selection differs from trusted launch evidence');
+    }
+    const bytes = file('proposal.json');
+    const proposal = checkRecheckProposal(bytes, { run, task: selection.id, subject: 'code', head: selection.head, selection: selection.findings });
+    if (proposal.problems.length) throw new Error(`protected proposal refused: ${proposal.problems.join('; ')}`);
+    const current = protectedSelection(project, selection.id, selection.head, selection.covered?.receipt);
+    const stale = freshnessProblems(selection, current);
+    if (current.condition === 'PAUSED' || stale.length) throw new Error(`stale protected recheck: ${stale.join('; ') || 'task is paused'}`);
+    const snapshot = { digest: proposal.digest, identities, gates, run, checkout: boundary.baseline };
+    const recordFile = path.join(dir, 'inspection.json');
+    const artifacts = path.join(dir, 'snapshot');
+    const saved = path.join(artifacts, 'proposal.json');
+    if (digest !== undefined) {
+      const inspected = readJson(recordFile, null);
+      if (digest !== proposal.digest || JSON.stringify(inspected) !== JSON.stringify(snapshot)) {
+        throw new Error('protected proposal was not inspected or its artifacts changed; inspect it again');
+      }
+    }
+    fs.mkdirSync(artifacts, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(saved, bytes);
+    writeJsonAtomic(path.join(artifacts, 'selection.json'), selection);
+    writeJsonAtomic(recordFile, snapshot);
+    Object.assign(result, { verdict: 'passed', artifacts, gates: Object.fromEntries(gates.map((id) => [id, 'completed'])),
+      provenance: { provider: boundary.provider, requestedModel: boundary.model } });
+    if (digest !== undefined) result.recorded = confirmRecheck(project, result, { user_message: boundary.message }, actor, digest);
+    else result.proposal = { file: saved, bytes, digest: proposal.digest };
+    return result;
+  } catch (error) {
+    return { ...result, status: result.status === 'running' ? 'failed' : result.status,
+      verdict: 'blocked', problems: [error.message], recorded: null };
+  }
 }
 
 // Every delivery launch line of a runs.jsonl for a task, oldest first: the run ids and branches a resumed delivery may
@@ -2678,6 +2838,15 @@ export function staleReport(project, runId, detail, { bin = archonBin(project), 
   return appendAdvice(`run ${runId} (${detail.workflow_name}) is marked ${detail.status} but its owner, process ${owner.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${runId}`, text);
 }
 export async function waitRun(project, runId, actor, { signals = process, readMs = 30000, lineMs = LINE_MS, onPause = () => {}, lock, say = (m) => console.error(m) } = {}) {
+  const launch = protectedLaunchOf(project, runId);
+  if (launch) {
+    while (!protectedControl(launch, runId).outcome) {
+      const state = await checkRun(project, runId, actor, { lock });
+      if (state.verdict !== 'running') return state;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(lineMs, 250)));
+    }
+    return checkRun(project, runId, actor, { lock });
+  }
   const bin = archonBin(project);
   const plain = archonEnv();
   let stop = null;

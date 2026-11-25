@@ -7,7 +7,7 @@ import { toolInstalled, toolPath } from './tools.mjs';
 import { sha256, storeDir } from './util.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
-const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+export const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
 
 // A folder that holds hb: this installation's CLI, run with the Node that started the run. It goes first on a step's PATH,
 // so `hb task show` works in a step's shell whatever that shell's own PATH holds, and it is always the installation that
@@ -16,7 +16,7 @@ const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH'
 // still finds the pinned one. The folder is named by what its files hold, so two installations never share one, and its
 // name covers the pinned file's path only when hb-rtk is written, so a missing pin uses the plain folder, which holds none.
 // It lies under the home of the environment it is given (HB_HOME there, else the user's home), never another one.
-export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk } = {}) {
+export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk, preview } = {}) {
   const rtkFile = rtk && toolInstalled('rtk', rtk, env) ? toolPath('rtk', rtk, env) : null;
   const dir = path.join(storeDir(env), 'run-bin', sha256(`${node}\0${cli}${rtkFile ? `\0${rtkFile}` : ''}`).slice(0, 16));
   const sh = (p) => `'${p.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`;
@@ -25,10 +25,21 @@ export function hbShimDir(env = process.env, { cli = CLI, node = process.execPat
     hb: `#!/bin/sh\nexec ${sh(node)} ${sh(cli)} "$@"\n`, ...(win && { 'hb.cmd': `@"${node}" "${cli}" %*\r\n` }),
     ...(rtkFile && { 'hb-rtk': `#!/bin/sh\nexec ${sh(rtkFile)} "$@"\n`, ...(win && { 'hb-rtk.cmd': `@"${rtkFile}" %*\r\n` }) }),
   };
-  fs.mkdirSync(dir, { recursive: true });
+  if (!preview) fs.mkdirSync(dir, { recursive: true });
   for (const [name, text] of Object.entries(files)) {
     const file = path.join(dir, name);
     if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text) continue;
+    if (preview) {
+      // A read-only preview can detect definite setup failures. Launch still checks the actual writes.
+      let parent = dir;
+      while (!fs.statSync(parent, { throwIfNoEntry: false })) {
+        if (fs.lstatSync(parent, { throwIfNoEntry: false })) throw new Error(`ENOENT: shim directory path ${parent} is a dangling symlink`);
+        parent = path.dirname(parent);
+      }
+      if (!fs.statSync(parent).isDirectory()) throw new Error(`ENOTDIR: ${parent}`);
+      fs.accessSync(parent, fs.constants.W_OK | fs.constants.X_OK);
+      continue;
+    }
     // Written beside the target and renamed over it, so a step that starts now never reads half a file.
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, text, { mode: 0o755 });
@@ -37,24 +48,25 @@ export function hbShimDir(env = process.env, { cli = CLI, node = process.execPat
   return dir;
 }
 
-// The environment of a run's steps: hb (and the pinned RTK as hb-rtk) first on PATH, and the agent CLI's self-update off.
-// DISABLE_AUTOUPDATER reaches only the processes of this run, so a step never starts an update of the CLI it runs from and
-// cannot leave it half updated when the step's process tree ends; the person's own update setting is not touched. A folder
-// that cannot be written never stops a run: the step still has HB_CLI. A pinned RTK that is not installed adds no hb-rtk
-// and one warning line.
-export function stepEnv(env, opts) {
-  const out = { ...env, DISABLE_AUTOUPDATER: '1' };
-  const rtk = opts?.rtk;
-  if (rtk && !toolInstalled('rtk', rtk, env)) {
+// A preview checks the step PATH without creating shims. A launch that cannot write shims keeps its PATH and HB_CLI.
+export function stepPath(env, opts) {
+  const { rtk, preview } = opts ?? {};
+  if (!preview && rtk && !toolInstalled('rtk', rtk, env)) {
     console.error(`hb: warning: the pinned rtk ${rtk.version} is not installed, so hb-rtk is not on the PATH of this run's steps and they run their commands as written; install it with: hb tools`);
   }
   try {
-    const key = pathKey(out);
-    out[key] = [hbShimDir(env, opts), out[key]].filter(Boolean).join(path.delimiter);
+    const key = pathKey(env);
+    return { [key]: [hbShimDir(env, opts), env[key]].filter(Boolean).join(path.delimiter) };
   } catch (e) {
+    if (preview) throw e;
     console.error(`hb: warning: hb was not put on the PATH of this run's steps (${e.message}); a step can still run: node "$HB_CLI" <command>`);
+    return {};
   }
-  return out;
+}
+
+export function stepEnv(env, opts, preparedPath = stepPath(env, opts)) {
+  // A step cannot leave its agent CLI half updated if the step's process tree ends.
+  return { ...env, ...preparedPath, DISABLE_AUTOUPDATER: '1' };
 }
 
 // Why the Claude Code CLI cannot start a step, or null. Asked before a run starts when one of its steps runs on Claude

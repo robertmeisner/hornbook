@@ -1,19 +1,30 @@
 import path from 'node:path';
 import { claudeConfig, claudeEnv, namedFolder, shellFolder } from './claude-config.mjs';
+import { pathKey } from './node-env.mjs';
 import { git, run } from './util.mjs';
 
 // A Claude CLI that never answers must not hold a run or a preflight; run() ends the process tree at the limit.
 const LIST_TIMEOUT_MS = 30000;
 const listPlugins = (cwd, env, timeout) => run('claude', ['plugin', 'list', '--json'], { cwd, env, timeout, allowFail: true });
 
+export function requiredWorkflowPlugins(release, steps) {
+  const ids = release.archon?.workflowPlugins;
+  if (!Array.isArray(ids) || !ids.length) return [];
+  const declared = new Set(steps.filter((step) => step.provider === 'claude' && !step.loop).flatMap((step) => step.plugins ?? []));
+  return ids.map((id) => release.plugins?.find((plugin) => plugin.id === id))
+    .filter((plugin) => plugin?.name && declared.has(plugin.name + '@skills-dir'));
+}
+
 // One offline list in the main checkout, under the same configuration the run hands to Archon.
 // Report every unmet plugin and the first known failing name for the refusal reproduction.
-export function workflowPluginsProblem(project, release, steps, { base, noWorktree, env = process.env, timeoutMs = LIST_TIMEOUT_MS, list = (cwd, chosenEnv) => listPlugins(cwd, chosenEnv, timeoutMs) } = {}) {
-  const ids = release.archon?.workflowPlugins;
-  if (!Array.isArray(ids) || !ids.length || !steps.some((step) => step.provider === 'claude')) return null;
+export function workflowPluginsProblem(project, release, plugins, { base, noWorktree, env = process.env, timeoutMs = LIST_TIMEOUT_MS, list = (cwd, chosenEnv) => listPlugins(cwd, chosenEnv, timeoutMs) } = {}) {
+  if (!plugins.length) return null;
   const config = claudeConfig(release.archon, env);
-  // The environment the run gets, unchanged: claudeEnv sets CLAUDE_CONFIG_DIR only for a folder hb chose, and an ambient or default folder stays as it is.
+  // Resolve relative step PATH entries from the project, even though Claude lists from the main checkout.
   const chosen = claudeEnv(config, env).env;
+  const key = pathKey(chosen);
+  const lookup = chosen[key]?.split(path.delimiter).map((dir) =>
+    path.isAbsolute(dir) ? dir : path.resolve(project) + path.sep + dir).join(path.delimiter);
   const named = namedFolder(config);
   const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const checkout = common.ok ? path.dirname(common.stdout.trim()) : project;
@@ -21,7 +32,7 @@ export function workflowPluginsProblem(project, release, steps, { base, noWorktr
   let pluginName;
   let rows;
   try {
-    const result = list(checkout, chosen);
+    const result = list(checkout, lookup === undefined ? chosen : { ...chosen, [key]: lookup });
     if (result.error?.code === 'ETIMEDOUT') throw new Error('timed out after ' + timeoutMs / 1000 + ' s');
     if (!result.ok) throw new Error(result.error?.message || result.stderr?.trim() || 'command exited ' + result.status);
     try { rows = JSON.parse(result.stdout); } catch { throw new Error('output is not JSON'); }
@@ -30,14 +41,14 @@ export function workflowPluginsProblem(project, release, steps, { base, noWorktr
     rows = undefined;
     problems.push('claude plugin list --json is unreadable: ' + err.message);
   }
-  for (const id of ids) {
-    const plugin = release.plugins?.find((entry) => entry.id === id);
-    if (!plugin?.name || !plugin?.dir) { problems.push(id + ': release plugin name or folder is missing'); continue; }
+  for (const plugin of plugins) {
+    const { id } = plugin;
     const name = plugin.name + '@skills-dir';
     const fail = (message) => {
       problems.push(id + ' (' + name + ')' + message);
       pluginName ??= plugin.name;
     };
+    if (!plugin.dir) { fail(': release plugin folder is missing'); continue; }
     const entry = rows?.find((row) => row?.id === name);
     if (!entry || entry.enabled !== true || entry.errors?.length) fail(' is missing, disabled or reports errors');
     if (!noWorktree) {
@@ -47,7 +58,7 @@ export function workflowPluginsProblem(project, release, steps, { base, noWorktr
     }
   }
   if (!problems.length) return null;
-  const folders = ids.map((id) => release.plugins?.find((entry) => entry.id === id)?.dir).filter(Boolean);
+  const folders = plugins.map((plugin) => plugin.dir).filter(Boolean);
   const message = 'Workflow plugins are not ready: ' + problems.join('; ') + '. Claude config folder: ' + (config?.dir ?? 'default') + '. '
     + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(checkout) + ' under this folder: start '
     + (named ? 'CLAUDE_CONFIG_DIR=' + shellFolder(named) + ' ' : '') + 'claude there and accept its trust dialog. '

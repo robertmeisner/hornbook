@@ -27,12 +27,54 @@ const runEnv = {
   GIT_OPTIONAL_LOCKS: '0', GIT_OBJECT_DIRECTORY: '/tmp/objects', GIT_ALTERNATE_OBJECT_DIRECTORIES: '/work/.git/objects',
 };
 
+// Landlock ABI 6 scopes host abstract sockets without restricting IP traffic.
+const scope = `
+import ctypes as c
+import os
+import sys
+
+libc = c.CDLL(None, use_errno=True)
+def syscall(number, *args):
+    result = libc.syscall(number, *args)
+    if result < 0:
+        raise OSError(c.get_errno(), "Landlock boundary could not be applied")
+    return result
+
+class Rules(c.Structure):
+    _fields_ = [(field, c.c_uint64) for field in ("fs", "net", "scope")]
+
+class Path(c.Structure):
+    _pack_ = 1
+    _fields_ = [("access", c.c_uint64), ("fd", c.c_int)]
+
+mode, *argv = sys.argv[1:]
+if syscall(444, 0, 0, 1) < 6:
+    raise RuntimeError("Landlock ABI 6 is required")
+write = (1 << 1) | sum(1 << n for n in range(4, 15))
+read = (1 << 2) | (1 << 3)
+rules = Rules(write | read if mode == "review" else 0, 0, 2 if mode == "review" else 1)
+ruleset = syscall(444, c.byref(rules), c.sizeof(rules), 0)
+if mode == "review":
+    writable = ("/work", "/home", "/tmp", "/archon/workspaces/_folder/work/artifacts")
+    for parent in ("/archon", "/dev", "/etc", "/input", "/tools", "/usr") + writable:
+        fd = os.open(parent, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+        syscall(445, ruleset, 1, c.byref(Path(read | (write if parent in writable else 0), fd)), 0)
+        os.close(fd)
+    fd = os.open("/dev/null", os.O_PATH)
+    syscall(445, ruleset, 1, c.byref(Path(1 << 1, fd)), 0)
+    os.close(fd)
+syscall(446, ruleset, 0)
+os.close(ruleset)
+os.execv(argv[0], argv)
+`;
+
 // The shell and all its operands are host-selected. It runs before any run-owned command.
 // The PID namespace is also the cleanup boundary, including descendants that changed process groups.
 const mountScript = `
 root=$1
 state=$2
-shift 2
+python=$3
+shift 3
 cd /
 ro() {
   /usr/bin/mount --bind "$1" "$2"
@@ -42,6 +84,7 @@ ro() {
 for system in bin lib/x86_64-linux-gnu lib/git-core lib64 share/git-core; do
   ro "/usr/$system" "$root/usr/$system"
 done
+ro "$python" "$root$python"
 /usr/bin/mount -t proc -o ro,nosuid,nodev,noexec proc "$root/proc"
 for device in null urandom zero; do
   /usr/bin/mount --bind "/dev/$device" "$root/dev/$device"
@@ -58,12 +101,19 @@ if [ -n "$state" ]; then
   ro "$root/work/.archon" "$root/work/.archon"
 fi
 /usr/bin/mount -o remount,bind,ro,nosuid,nodev "$root"
-exec /usr/sbin/chroot "$root" /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all /usr/bin/sh -ec 'cd /work; exec "$@"' hb "$@"
+exec /usr/sbin/chroot "$root" /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all /usr/bin/sh -ec 'cd /work; exec /usr/bin/python3 -I -S /tools/scope.py launch "$@"' hb "$@"
 `;
+
+const pythonLib = () => {
+  const version = path.basename(fs.realpathSync('/usr/bin/python3'));
+  if (!/^python3\.\d+$/.test(version)) throw new Error('a system Python 3 runtime is required');
+  return '/usr/lib/' + version;
+};
 
 function rootLayout(root) {
   for (const dir of ['usr/bin', 'usr/lib/x86_64-linux-gnu', 'usr/lib/git-core', 'usr/lib64', 'usr/share/git-core',
-    'proc', 'dev', 'etc', 'tools', 'input', 'work/.git', 'home/codex', 'archon/plugins', 'tmp']) {
+    pythonLib().slice(1), 'proc', 'dev', 'etc', 'tools', 'input', 'work/.git', 'home/codex',
+    'archon/plugins', 'archon/workspaces/_folder/work/artifacts', 'tmp']) {
     fs.mkdirSync(path.join(root, dir), { recursive: true });
   }
   for (const dir of ['bin', 'lib', 'lib64']) fs.symlinkSync(`usr/${dir}`, path.join(root, dir));
@@ -71,6 +121,7 @@ function rootLayout(root) {
   fs.writeFileSync(path.join(root, 'etc/passwd'), 'hb-review:x:0:0:Review runtime:/home:/bin/sh\n');
   fs.writeFileSync(path.join(root, 'etc/group'), 'hb-review:x:0:\n');
   fs.writeFileSync(path.join(root, 'archon/.env'), '');
+  fs.writeFileSync(path.join(root, 'tools/scope.py'), scope);
   for (const name of ['resolv.conf', 'hosts', 'ssl/certs/ca-certificates.crt']) {
     if (fs.existsSync(`/etc/${name}`)) copy(`/etc/${name}`, path.join(root, 'etc', name));
   }
@@ -91,7 +142,7 @@ export function boundaryCommand(root, args, state = '') {
   return {
     bin: '/usr/bin/unshare',
     args: ['--user', '--map-root-user', '--mount', '--pid', '--ipc', '--fork', '--kill-child=SIGKILL', '--propagation', 'private',
-      '/usr/bin/sh', '-ec', mountScript, 'hb', root, state, ...args],
+      '/usr/bin/sh', '-ec', mountScript, 'hb', root, state, pythonLib(), ...args],
     env: runEnv,
   };
 }
@@ -110,12 +161,13 @@ export function probeBoundary() {
     fs.symlinkSync('/outside', path.join(root, 'work/link'));
     const check = boundaryExec(root, ['/bin/sh', '-ec', `
       test "$$" = 1
-      /usr/bin/grep -Eq '^CapEff:[[:space:]]*0+$' /proc/self/status
-      /usr/bin/grep -Eq '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
       test ! -e "$1"
-      ! (echo changed > /work/link)
-      ! (echo changed > /work/.git/ref)
+      if (echo changed > /work/link) || (echo changed > /work/.git/ref); then exit 1; fi
       touch /work/ok /home/ok /archon/ok /tmp/ok
+      /usr/bin/python3 -I -S /tools/scope.py review /bin/sh -ec '
+        if (: </proc/self/net/unix) || (echo changed > /archon/ok); then exit 1; fi
+        touch /archon/workspaces/_folder/work/artifacts/ok
+      '
     `, 'hb', marker], 10000);
     if (check.status !== 0) throw new Error(`Linux boundary probe failed: ${check.error?.code || check.stderr.trim() || 'namespace verification failed'}`);
     return fs.readFileSync(marker, 'utf8') === 'original';
@@ -129,6 +181,15 @@ function requireFile(file) {
 }
 
 // A separate sign-in is supplied by the launch operator. Only auth.json enters the run.
+function credentials(bytes) {
+  const auth = JSON.parse(bytes);
+  const nonempty = (value) => typeof value === 'string' && value.trim().length > 0;
+  const tokens = [auth?.tokens?.access_token, auth?.tokens?.refresh_token, auth?.tokens?.id_token];
+  if (tokens.every(nonempty)) return tokens;
+  if (nonempty(auth?.OPENAI_API_KEY)) return [auth.OPENAI_API_KEY];
+  return [];
+}
+
 function authFile(env) {
   const dir = env.HB_STEP_BOUNDARY_CODEX_HOME;
   if (!dir || !path.isAbsolute(dir)) throw new Error('set HB_STEP_BOUNDARY_CODEX_HOME to an absolute directory with a dedicated Codex sign-in');
@@ -136,13 +197,22 @@ function authFile(env) {
   try {
     const dedicated = requireFile(auth);
     if (dedicated.size === 0 || dedicated.size > 1024 * 1024) throw new Error();
-    fs.accessSync(auth, fs.constants.R_OK);
+    const bytes = safeBoundaryFile(dir, ['auth.json']);
+    const selected = credentials(bytes);
     for (const home of [env.CODEX_HOME, env.HOME && path.join(env.HOME, '.codex'), path.join(os.homedir(), '.codex')].filter(Boolean)) {
-      const ordinary = fs.statSync(path.join(home, 'auth.json'), { throwIfNoEntry: false });
+      const file = path.join(home, 'auth.json');
+      const ordinary = fs.statSync(file, { throwIfNoEntry: false });
       if (ordinary?.dev === dedicated.dev && ordinary.ino === dedicated.ino) throw new Error();
+      if (!ordinary) continue;
+      if (!ordinary.isFile() || ordinary.size > 1024 * 1024) throw new Error();
+      const other = fs.readFileSync(file);
+      let previous = [];
+      try { previous = credentials(other); } catch { /* The ordinary profile may itself be malformed. */ }
+      if (bytes.equals(other) || selected.some((token) => previous.includes(token))) throw new Error();
     }
+    if (!selected.length) throw new Error();
+    return { file: auth, digest: sha256(bytes) };
   } catch { throw new Error('HB_STEP_BOUNDARY_CODEX_HOME needs a readable dedicated auth.json distinct from the ordinary Codex profile'); }
-  return auth;
 }
 
 export const boundaryLine = ({ available, reason }) => `step boundary: ${available ? 'available for a fresh Codex code recheck' : `unavailable (${reason})`}`;
@@ -196,7 +266,7 @@ export function boundaryAdmission({ release, releaseDir, steps, env = process.en
 }
 
 export function stageBoundary(project, launch, approved, selection, baseline) {
-  if (![baseline, selection.head, selection.ledger].every((ref) => /^[a-f0-9]{40,64}$/.test(ref))) throw new Error('protected recheck has no exact Git selection');
+  if (![baseline, selection.batchBaseline, selection.head, selection.ledger].every((ref) => /^[a-f0-9]{40,64}$/.test(ref))) throw new Error('protected recheck has no exact Git selection');
   const dir = path.join(storeDir(), 'step-boundary', launch);
   fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
   fs.mkdirSync(dir, { mode: 0o700 });
@@ -210,16 +280,18 @@ export function stageBoundary(project, launch, approved, selection, baseline) {
   };
   git('init', '--quiet', '--template=', '--initial-branch=hb-protected');
   git('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', project, `+${baseline}:refs/hb-boundary/launch`,
-    `+${selection.head}:refs/hb-boundary/selected`, `+${selection.ledger}:refs/remotes/origin/hb/backlog`);
+    `+${selection.batchBaseline}:refs/hb-boundary/base`, `+${selection.head}:refs/hb-boundary/selected`, `+${selection.ledger}:refs/remotes/origin/hb/backlog`);
+  for (const commit of [selection.batchBaseline, selection.head]) git('cat-file', '-e', commit + '^{commit}');
   git('reset', '--quiet', '--hard', baseline);
   if (git('status', '--porcelain')) throw new Error('the staged review checkout is dirty');
   if (['', '.archon'].some((folder) => fs.readdirSync(path.join(work, folder)).some((name) => /^\.env(?:\.|$)/.test(name)))) {
     throw new Error('the launch checkout contains dotenv input; use a trusted checkout without dotenv files');
   }
-  for (const [src, name] of [[process.execPath, 'node'], [approved.bin, 'archon'], [approved.codex, 'codex']]) {
+  for (const [src, name] of [[process.execPath, 'node'], [approved.bin, 'archon'], [approved.codex, 'codex-real']]) {
     copy(src, path.join(root, 'tools', name));
     fs.chmodSync(path.join(root, 'tools', name), 0o500);
   }
+  fs.writeFileSync(path.join(root, 'tools/codex'), '#!/bin/sh\nexec /usr/bin/python3 -I -S /tools/scope.py review /tools/codex-real "$@"\n', { mode: 0o500 });
   const plugins = path.join(root, 'archon/plugins');
   copy(approved.pluginBin, path.join(plugins, plugin));
   fs.chmodSync(path.join(plugins, plugin), 0o500);
@@ -227,12 +299,15 @@ export function stageBoundary(project, launch, approved, selection, baseline) {
   if (sha256(fs.readFileSync(path.join(root, 'tools/archon'))) !== archonHash ||
       sha256(fs.readFileSync(path.join(plugins, plugin))) !== providerHash) throw new Error('the Archon pin changed during staging');
   writeJsonAtomic(path.join(root, 'input/selection.json'), selection);
+  copy(approved.workflowFile, path.join(root, 'input/.archon/workflows/hornbook/hornbook-recheck/hornbook-recheck.yaml'));
   fs.mkdirSync(path.join(root, 'tmp/objects'));
   const state = stateRel(project, '');
   const verified = boundaryExec(root, ['/tools/node', '--version'], 30000, state);
   if (verified.status !== 0) throw new Error('the private Node runtime could not start inside the boundary');
   const auth = path.join(root, 'home/codex/auth.json');
-  fs.writeFileSync(auth, safeBoundaryFile(path.dirname(approved.auth), ['auth.json']), { mode: 0o600 });
+  const signIn = safeBoundaryFile(path.dirname(approved.auth.file), ['auth.json']);
+  if (sha256(signIn) !== approved.auth.digest) throw new Error('the dedicated sign-in changed during staging');
+  fs.writeFileSync(auth, signIn, { mode: 0o600 });
   return { dir, root, baseline, state, selection };
 }
 
@@ -258,9 +333,14 @@ export function startBoundary(boundary, run, artifacts) {
 
 export function finishBoundary(boundary, outcome) {
   // The provider copy is disposable, including any refreshed credentials it wrote.
-  const erased = boundaryExec(boundary.root, ['/usr/bin/find', '/home', '-mindepth', '1', '-maxdepth', '1',
-    '-exec', '/usr/bin/rm', '-rf', '--', '{}', '+'], 30000, boundary.state);
-  writeJsonAtomic(path.join(boundary.dir, 'outcome.json'), { ...outcome, authErased: erased.status === 0 });
+  let authErased = false;
+  try {
+    const erased = boundaryExec(boundary.root, ['/usr/bin/find', '/home', '-mindepth', '1', '-maxdepth', '1',
+      '-exec', '/usr/bin/rm', '-rf', '--', '{}', '+'], 30000, boundary.state);
+    authErased = erased.status === 0 && fs.readdirSync(path.join(boundary.root, 'home')).length === 0;
+  } catch { /* The terminal record must retain a cleanup failure. */ }
+  writeJsonAtomic(path.join(boundary.dir, 'outcome.json'), { ...outcome, authErased });
+  return authErased;
 }
 
 export function safeBoundaryFile(root, parts, limit = 1024 * 1024, identities) {

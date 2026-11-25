@@ -13,6 +13,8 @@ import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, can
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { statePath } from './names.mjs';
+import { runSpend, spendStop } from './limits.mjs';
+import { accounting } from './costs.mjs';
 import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
@@ -394,7 +396,7 @@ export async function supervise() {
   out(`supervisor-pid ${process.pid}\n`);
   beat();
   const beatTimer = setInterval(beat, timing.heartbeatMs);
-  const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', boundary.message], boundary.state)
+  const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env };
   const child = spawn(command.bin, command.args, { cwd: project, env: command.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
   const end = () => {
@@ -477,7 +479,16 @@ export async function supervise() {
         }
         cleanup = 'process cleanup confirmed: the run PID namespace ended';
       }
-      finishBoundary(boundary, { code, status, stopped: limited });
+      const detail = runId && boundaryStatus(boundary, runId, '--verbose');
+      const stopped = limited ?? (detail && spendStop({ workflow, detail, limits, final: true }));
+      // Codex descendants cannot write Archon's state. Bind its terminal facts before releasing the supervisor.
+      const bound = detail?.user_message === boundary.message && detail.working_path === '/work' ? detail : null;
+      const binding = bound?.nodes?.find((node) => node.nodeId === 'review')?.execution?.binding;
+      const authErased = finishBoundary(boundary, { code, status, stopped, spend: runSpend(detail), tokens: accounting(detail),
+        workflowStatus: bound?.status, reviewer: { provider: binding?.provider, model: binding?.model?.requested },
+        gates: Object.fromEntries((bound?.nodes ?? []).map(({ nodeId, state }) => [nodeId, state])),
+      });
+      if (!authErased && cleanup) cleanup += '; staged sign-in cleanup failed';
     } else if ((limited || clients.length) && runId) {
       ({ status, text } = cancelRun(bin, project, runId, plain, timing.readMs));
       if (status !== null) cleanup = cleanupResult(bin, project, runId, plain, timing.readMs);

@@ -845,9 +845,11 @@ export function latestAttemptOf(project, runId) {
   return latest;
 }
 
-export const taskScript = (project, args, { exec = run, ...opts } = {}) => {
+export const taskScript = (project, args, { exec = run, script, ...opts } = {}) => {
   stillWorking(`task ${args[0]}`);
-  const res = exec(process.execPath, [statePath(project, 'bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
+  const res = exec(process.execPath, [script ?? statePath(project, 'bin/task.mjs'), ...args], {
+    cwd: project, allowFail: true, ...opts, ...(script && { env: { ...(opts.env ?? process.env), HB_PROJECT: project } }),
+  });
   if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
   return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
 };
@@ -1539,7 +1541,8 @@ function taskSizeClass(project, task) {
 // variable can never be redirected to another CLI. An inherited HB_INTEGRATION_BRANCH is kept when hb run knows no
 // task integration branch, so a --task-less run can be pointed at one; `plain` stays for hb's own queries.
 export function runChildEnv(env, origin, integration) {
-  return { ...env, HB_READONLY: origin, HB_CLI: fileURLToPath(new URL('../bin/hb.mjs', import.meta.url)), ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
+  const { HB_STEP_BOUNDARY_SELECTION: _protectedInput, ...ordinary } = env;
+  return { ...ordinary, HB_READONLY: origin, HB_CLI: fileURLToPath(new URL('../bin/hb.mjs', import.meta.url)), ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
 }
 
 // Launch checks, in order, before any Archon process starts: the subject rule, the adjudication pre-checks and findings
@@ -1654,6 +1657,8 @@ export function protectedAdmission(project, env = process.env) {
     if (!/^[a-f0-9]{40,64}$/.test(baseline)) return unavailable('the trusted launch checkout has no exact HEAD', decision.providers);
     const dotenv = git(project, 'ls-tree', '--name-only', baseline, '--', '.env*', '.archon/.env*');
     if (!dotenv.ok || dotenv.stdout.trim()) return unavailable('the trusted launch checkout must be free of committed dotenv input', decision.providers);
+    const configs = git(project, 'ls-tree', '--name-only', baseline, '--', '.archon/config.yaml', '.archon/config.yml');
+    if (!configs.ok || configs.stdout.trim()) return unavailable('the protected route requires the default Archon project configuration', decision.providers);
     const source = workflowFile(project, RECHECK, 'installed');
     if (hashFile(source) !== hashFile(workflowFile(dir, RECHECK)) ||
         hashFile(sharedWorkflowFile(project, 'gate.mjs', 'installed')) !== hashFile(sharedWorkflowFile(dir, 'gate.mjs'))) {
@@ -1663,11 +1668,11 @@ export function protectedAdmission(project, env = process.env) {
   } catch (error) { return unavailable(error.message); }
 }
 
-function protectedSelection(project, task, head, covered) {
+function protectedSelection(project, task, head, covered, script) {
   const fetched = git(project, 'fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*');
   if (!fetched.ok) throw new Error('cannot fetch authoritative refs for the protected recheck');
   return taskScript(project, ['recheck-target', task, '--subject', 'code', '--ref', 'origin/hb/backlog',
-    ...(head !== undefined ? ['--head', head] : []), ...(covered ? ['--covered', covered] : []), '--json']);
+    ...(head !== undefined ? ['--head', head] : []), ...(covered ? ['--covered', covered] : []), '--json'], { script });
 }
 
 function prepareProtectedRun(project, workflow, options) {
@@ -1683,9 +1688,9 @@ function prepareProtectedRun(project, workflow, options) {
   const dayBefore = todaySpend(project);
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
-  const boundary = stageBoundary(project, options.launchId, approved, selection, baseline);
-  const message = `${selection.id} code ${selection.head}`;
-  const control = { ...boundary, release: release.id, lockFingerprint: release.lockFingerprint,
+  const boundary = stageBoundary(project, options.launchId, { ...approved, workflowFile: workflowFile(dir, workflow) }, selection, baseline);
+  const message = `${selection.id} code ${selection.head} --hb-protected-recheck`;
+  const control = { ...boundary, release: release.id, lockFingerprint: release.lockFingerprint, builder: release.builder,
     ...workflowSteps(project, workflow, release)[0], workflow, message };
   writeJsonAtomic(path.join(boundary.dir, 'launch.json'), control);
   return { boundary: control, limits, dayBefore, message, ledgerBefore: selection.ledger };
@@ -1762,7 +1767,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const before = new Set(baselineRuns.map((r) => r.id));
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, release.id));
-  const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, release));
+  const dayBefore = withProtectedSpend(project, daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, release)));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
   const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
@@ -2131,7 +2136,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const bin = archonBin(project);
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
   const limits = releaseLimits(releasePath(project, current.id));
-  const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
+  const dayBefore = withProtectedSpend(project, daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose'])));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw recoveryRefused(refusal);
   const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
@@ -2420,7 +2425,20 @@ function finishRecord(project, { result, record, retro, stepsError, suggestions,
 export function todaySpend(project) {
   const limits = releaseLimits(releasePath(project, activeRelease(project).id));
   const day = daySpend(archonJson(project, ['workflow', 'runs', '--limit', '1000']), (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
-  return { ...day, dayUsd: limits.dayUsd, dayTokens: limits.dayTokens };
+  return { ...withProtectedSpend(project, day), dayUsd: limits.dayUsd, dayTokens: limits.dayTokens };
+}
+
+export function withProtectedSpend(project, day, now = new Date()) {
+  const today = now.toDateString();
+  const launches = new Map(journalLines(project).filter((row) => row.stepBoundary && new Date(row.at).toDateString() === today).map((row) => [row.run, row]));
+  for (const [id, launch] of launches) {
+    const control = protectedControl(launch, id);
+    const spend = control.outcome?.spend ?? runSpend(boundaryStatus(control, id, '--verbose'));
+    day.usd += spend.usd;
+    day.tokens += spend.tokens;
+    day.runs += 1;
+  }
+  return day;
 }
 
 // The CLI can exit before the run's final status is written; wait briefly for a settled status.
@@ -2502,7 +2520,7 @@ export function launchLine(project, match) {
 
 export const protectedLaunchOf = (project, run) => launchLine(project, (row) => row.run === run && row.stepBoundary);
 
-function protectedControl(launch, run) {
+export function protectedControl(launch, run) {
   const dir = launch.stepBoundary;
   const control = readJson(path.join(dir, 'launch.json'));
   const named = readJson(path.join(dir, 'run.json'));
@@ -2524,17 +2542,19 @@ function checkProtectedRun(project, run, launch, actor, digest) {
     return result;
   }
   if (outcome.status === 'cancelled') {
-    return { ...result, status: 'cancelled', verdict: 'cancelled', exitCode: 1, message: `hb: protected run ${run} cancelled` };
+    return { ...result, status: 'cancelled', verdict: 'cancelled', exitCode: 1,
+      problems: outcome.authErased ? [] : ['staged sign-in cleanup failed'],
+      message: `hb: protected run ${run} cancelled${outcome.authErased ? '' : '; staged sign-in cleanup failed'}` };
   }
   try {
-    if (outcome.code !== 0 || outcome.stopped || !outcome.authErased) throw new Error('the supervised protected recheck failed or did not finish cleanly');
-    const detail = boundaryStatus(boundary, run, '--verbose');
-    result.status = detail?.status === 'completed' ? 'completed' : 'failed';
+    if (outcome.stopped) throw new Error(`spend limit: ${outcome.stopped}`);
+    if (outcome.code !== 0 || !outcome.authErased) throw new Error('the supervised protected recheck failed or did not finish cleanly');
+    result.tokens = outcome.tokens;
+    result.spend = outcome.spend;
+    result.status = outcome.workflowStatus === 'completed' ? 'completed' : 'failed';
     const gates = ['provenance', 'load', 'review', 'save-proposal', 'final-gate'];
-    const reviewer = detail?.nodes?.find((node) => node.nodeId === 'review')?.execution?.binding;
-    if (detail?.status !== 'completed' || detail.user_message !== boundary.message || detail.working_path !== '/work' ||
-        reviewer?.provider !== boundary.provider || reviewer.model?.requested !== boundary.model ||
-        !gates.every((id) => detail.nodes?.some((node) => node.nodeId === id && node.state === 'completed'))) {
+    if (result.status !== 'completed' || outcome.reviewer?.provider !== boundary.provider || outcome.reviewer.model !== boundary.model ||
+        !gates.every((id) => outcome.gates?.[id] === 'completed')) {
       throw new Error('protected workflow did not complete its pinned gates');
     }
     const git = (...args) => boundaryExec(root, ['/usr/bin/env', 'GIT_OBJECT_DIRECTORY=/work/.git/objects',
@@ -2559,7 +2579,8 @@ function checkProtectedRun(project, run, launch, actor, digest) {
     const bytes = file('proposal.json');
     const proposal = checkRecheckProposal(bytes, { run, task: selection.id, subject: 'code', head: selection.head, selection: selection.findings });
     if (proposal.problems.length) throw new Error(`protected proposal refused: ${proposal.problems.join('; ')}`);
-    const current = protectedSelection(project, selection.id, selection.head, selection.covered?.receipt);
+    const script = path.join(releasePath(project, release), 'bin/task.mjs');
+    const current = protectedSelection(project, selection.id, selection.head, selection.covered?.receipt, script);
     const stale = freshnessProblems(selection, current);
     if (current.condition === 'PAUSED' || stale.length) throw new Error(`stale protected recheck: ${stale.join('; ') || 'task is paused'}`);
     const snapshot = { digest: proposal.digest, identities, gates, run, checkout: boundary.baseline };
@@ -2578,7 +2599,7 @@ function checkProtectedRun(project, run, launch, actor, digest) {
     writeJsonAtomic(recordFile, snapshot);
     Object.assign(result, { verdict: 'passed', artifacts, gates: Object.fromEntries(gates.map((id) => [id, 'completed'])),
       provenance: { provider: boundary.provider, requestedModel: boundary.model } });
-    if (digest !== undefined) result.recorded = confirmRecheck(project, result, { user_message: boundary.message }, actor, digest);
+    if (digest !== undefined) result.recorded = confirmRecheck(project, result, { user_message: `${selection.id} code ${selection.head}` }, actor, digest, script);
     else result.proposal = { file: saved, bytes, digest: proposal.digest };
     return result;
   } catch (error) {
@@ -2979,7 +3000,7 @@ function confirmAdjudication(project, record, detail, actor, digest) {
 
 // A recheck records the reviewer node as its actor and the coordinator who confirmed the digest as confirmedBy.
 // The task, subject and captured target come from Archon's record of the run message, not from a file inside it.
-function confirmRecheck(project, record, detail, actor, digest) {
+function confirmRecheck(project, record, detail, actor, digest, script) {
   if (!actor) throw new Error('name the coordinator with --as');
   if (record.status !== 'completed' || record.verdict !== 'passed') throw new Error(`run ${record.run} is ${record.status}, verdict ${record.verdict}${record.problems.length ? ` (${record.problems.join('; ')})` : ''}; only a completed passing run can be confirmed; nothing recorded`);
   if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('--digest must be the 64-character lowercase sha256 shown by inspection; nothing recorded');
@@ -2990,7 +3011,7 @@ function confirmRecheck(project, record, detail, actor, digest) {
   git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
   const node = 'review';
   const reviewer = nodeActor(record, node);
-  const out = taskScript(project, ['confirm-recheck', m[1], '--run', record.run, '--subject', m[2], '--target', m[3], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--node', node, '--node-host', reviewer.host, '--node-model', reviewer.model, '--json']);
+  const out = taskScript(project, ['confirm-recheck', m[1], '--run', record.run, '--subject', m[2], '--target', m[3], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--node', node, '--node-host', reviewer.host, '--node-model', reviewer.model, '--json'], { script });
   return { task: m[1], subject: m[2], target: m[3], receipt: out.receipt, unchanged: out.unchanged };
 }
 

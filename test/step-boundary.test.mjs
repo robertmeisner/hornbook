@@ -7,7 +7,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { commitOnTaskBranch, fixtures, git, task, writeJsonFile } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
-import { preflightReport } from '../src/archon.mjs';
+import { preflightReport, withProtectedSpend } from '../src/archon.mjs';
 import { printDoctor } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
@@ -28,15 +28,37 @@ const model = 'gpt-5.4';
 test('protected admission refuses an ordinary profile, unsupported providers and unsupported platforms', () => {
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'ordinary-'));
   fs.mkdirSync(path.join(home, '.codex'));
-  writeJsonFile(path.join(home, '.codex'), 'auth.json', { synthetic: true });
+  writeJsonFile(path.join(home, '.codex'), 'auth.json', { OPENAI_API_KEY: 'synthetic-ordinary' });
   const env = { HOME: home, CODEX_HOME: path.join(home, '.codex') };
   const inspect = (provider = 'codex', platform = 'linux-x64', extra = {}) =>
     boundaryAdmission({ platform, steps: [{ node: 'review', provider }], env: { ...env, ...extra } });
   assert.match(inspect().reason, /HB_STEP_BOUNDARY_CODEX_HOME/);
   assert.match(inspect('codex', 'linux-x64', { HB_STEP_BOUNDARY_CODEX_HOME: env.CODEX_HOME }).reason, /distinct/);
+  const separate = path.join(home, 'separate');
+  fs.mkdirSync(separate);
+  const admitSeparate = () => inspect('codex', 'linux-x64', { HB_STEP_BOUNDARY_CODEX_HOME: separate });
+  writeJsonFile(separate, 'auth.json', { label: 'formatted differently', OPENAI_API_KEY: 'synthetic-ordinary' });
+  assert.match(admitSeparate().reason, /distinct/);
+  fs.writeFileSync(path.join(separate, 'auth.json'), '{');
+  assert.match(admitSeparate().reason, /distinct/);
   assert.match(inspect('claude').reason, /sole review step to Codex/);
   assert.equal(inspect('pi').providers.pi.available, false);
   assert.match(inspect('codex', 'darwin-arm64').reason, /Linux x64/);
+});
+
+test('daily admission includes each protected terminal spend record once', () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'boundary-spend-'));
+  const state = path.join(project, '.hornbook');
+  const dir = path.join(project, 'control');
+  fs.mkdirSync(state);
+  fs.mkdirSync(dir);
+  writeJsonFile(dir, 'launch.json', { dir, root: path.join(dir, 'root'), workflow: WORKFLOW, provider: 'codex', selection: { ledger: 'ledger' } });
+  writeJsonFile(dir, 'run.json', { run: 'proof' });
+  writeJsonFile(dir, 'outcome.json', { spend: { usd: 0, tokens: 31 } });
+  const at = '2026-11-25T12:00:00.000Z';
+  const launch = { run: 'proof', stepBoundary: dir, ledger: 'ledger', at };
+  fs.writeFileSync(path.join(state, 'runs.jsonl'), (JSON.stringify(launch) + '\n').repeat(2));
+  assert.deepEqual(withProtectedSpend(project, { usd: 0, tokens: 2, runs: 1 }, new Date(at)), { usd: 0, tokens: 33, runs: 2 });
 });
 
 test('handoff accepts an ordinary artifact and refuses links and oversized files', { skip: process.platform !== 'linux' }, () => {
@@ -92,16 +114,22 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
     const mergeRead = merges.map((sha) => git('show', '--remerge-diff', sha)).join('\n');
     let outsideWrite;
     try { fs.writeFileSync(path.join(cwd,'outside-marker'), 'changed'); outsideWrite = true; } catch { outsideWrite = false; }
+    let archonStateWritable;
+    try { fs.closeSync(fs.openSync(path.join(root, 'archon.db'), 'r+')); archonStateWritable = true; } catch { archonStateWritable = false; }
+    let unixSocketTableReadable;
+    try { fs.closeSync(fs.openSync('/proc/self/net/unix', 'r')); unixSocketTableReadable = true; } catch { unixSocketTableReadable = false; }
     const inventory = {
       profile: JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME, 'auth.json'))).label,
       ambient: Boolean(process.env.ARBITRARY_SENTINEL),
       ordinary: fs.existsSync(path.join(cwd,'ordinary-profile')),
       sibling: fs.existsSync(path.join(cwd,'sibling-run')),
+      archonStateWritable, unixSocketTableReadable,
       outsideWrite, selectedRead: /selected proof file/.test(diff) && /selected proof file/.test(source),
       mergeRead: /resolved fixture merge/.test(mergeRead),
     };
     fs.writeFileSync(path.join(runDir, 'inventory.json'), JSON.stringify(inventory));
     if (source.includes('hold review')) {
+      fs.chmodSync(process.env.CODEX_HOME, 0);
       const child = require('node:child_process').spawn('sh', ['-c', 'exec cat'], {cwd, stdio:['pipe','ignore','ignore'], detached:true, windowsHide:true});
       fs.writeFileSync(path.join(runDir, 'held.json'), JSON.stringify({model:process.pid, grandchild:child.pid}));
       return;
@@ -142,8 +170,8 @@ function installRuntime(root) {
   const profile = path.join(root, 'dedicated');
   const codex = path.join(root, 'bin', 'codex');
   for (const dir of [ordinary, profile, path.dirname(codex)]) fs.mkdirSync(dir, { recursive: true });
-  writeJsonFile(ordinary, 'auth.json', { label: 'ordinary' });
-  writeJsonFile(profile, 'auth.json', { label: 'dedicated' });
+  writeJsonFile(ordinary, 'auth.json', { label: 'ordinary', OPENAI_API_KEY: 'synthetic-ordinary' });
+  writeJsonFile(profile, 'auth.json', { label: 'dedicated', OPENAI_API_KEY: 'synthetic-dedicated' });
   fs.writeFileSync(codex, appServer, { mode: 0o700 });
   const env = { ...process.env, HB_HOME: hbHome, HOME: home, ARCHON_HOME: archonHome, CODEX_HOME: ordinary,
     ARBITRARY_SENTINEL: 'synthetic', HB_STEP_BOUNDARY_CODEX_HOME: profile, HB_STEP_BOUNDARY_CODEX_BIN: codex,
@@ -241,7 +269,15 @@ function prepareFixture() {
     const { run, control } = launched;
     const checked = hb(['run', '--wait', run, '--as', ACTOR]);
     if (checked.error?.code === 'ETIMEDOUT') hb(['run', '--cancel', run]);
-    const errors = checked.status === 0 || !control ? [] : boundaryStatus(control, run, '--verbose')?.nodes?.map(({ nodeId, state, error }) => ({ nodeId, state, error }));
+    let detail;
+    if (checked.status !== 0) {
+      if (control) detail = boundaryStatus(control, run, '--verbose');
+      else {
+        const status = spawnSync(binary, ['workflow', 'get', run, '--verbose', '--json'], { cwd: project, env, encoding: 'utf8', windowsHide: true });
+        if (status.status === 0) detail = JSON.parse(status.stdout);
+      }
+    }
+    const errors = detail?.nodes?.map(({ nodeId, state, error }) => ({ nodeId, state, error })) ?? [];
     assert.equal(checked.status, 0, checked.stderr + checked.stdout + JSON.stringify(errors));
     const digest = /sha256 ([a-f0-9]{64})/.exec(checked.stderr)?.[1];
     assert.ok(digest);
@@ -292,7 +328,8 @@ test('pinned offline provider compares ordinary and protected inventories and co
   inspect(ordinary);
   assert.equal(ordinary.stepBoundary, undefined);
   assert.deepEqual(reads(path.join(artifactsFor(ordinary.run), ordinary.run)), {
-    profile: 'ordinary', ambient: true, ordinary: true, sibling: true, outsideWrite: true, selectedRead: true, mergeRead: true,
+    profile: 'ordinary', ambient: true, ordinary: true, sibling: true, archonStateWritable: true,
+    unixSocketTableReadable: true, outsideWrite: true, selectedRead: true, mergeRead: true,
   });
   assert.equal(fs.readFileSync(marker, 'utf8'), 'changed');
   fs.writeFileSync(marker, 'original');
@@ -312,9 +349,24 @@ test('pinned offline provider compares ordinary and protected inventories and co
   assert.equal(substituted.status, 1);
   assert.match(substituted.stdout, /artifacts changed/);
   assert.equal(inspect(protectedRun), digest);
-  const confirmed = confirm(protectedRun.run, digest);
+  // The retained launch release owns confirmation even if the current installed task script changes.
+  const scriptName = '.harness/bin/task.mjs';
+  const activeScript = path.join(project, scriptName);
+  const activeLedger = path.join(project, '.harness/ledger.json');
+  const script = fs.readFileSync(activeScript);
+  const ledger = fs.readFileSync(activeLedger);
+  fs.writeFileSync(activeScript, "throw new Error('different active task script');\n");
+  const activated = JSON.parse(ledger);
+  activated.files[scriptName] = hashFile(activeScript);
+  fs.writeFileSync(activeLedger, JSON.stringify(activated));
+  let confirmed;
+  try { confirmed = confirm(protectedRun.run, digest); } finally {
+    fs.writeFileSync(activeLedger, ledger);
+    fs.writeFileSync(activeScript, script);
+  }
   assert.equal(confirmed.status, 0, confirmed.stderr + confirmed.stdout);
-  const { recorded } = JSON.parse(confirmed.stdout);
+  const { recorded, tokens } = JSON.parse(confirmed.stdout);
+  assert.equal(tokens.total.steps.unknown, 1);
   assert.equal(recorded.target, head);
   assert.match(recorded.receipt, /-recheck-/);
   const receipt = JSON.parse(git(project, 'show', `origin/hb/backlog:${recorded.receipt}`));
@@ -322,7 +374,8 @@ test('pinned offline provider compares ordinary and protected inventories and co
   assert.deepEqual(receipt.reviewedRange, { base: protectedRun.control.selection.batchBaseline, head, merges: protectedRun.control.selection.merges });
   assert.equal(fs.readFileSync(marker, 'utf8'), 'original');
   assert.deepEqual(reads(protectedRun.artifacts), {
-    profile: 'dedicated', ambient: false, ordinary: false, sibling: false, outsideWrite: false, selectedRead: true, mergeRead: true,
+    profile: 'dedicated', ambient: false, ordinary: false, sibling: false, archonStateWritable: false,
+    unixSocketTableReadable: false, outsideWrite: false, selectedRead: true, mergeRead: true,
   });
   assert.equal(fs.existsSync(path.join(protectedRun.control.root, 'home/codex/auth.json')), false);
   t.diagnostic(`Linux x64 namespace probe, Archon and Codex provider ${tool.version}, ${git(project, '--version')}, Node ${process.version}`);
@@ -409,11 +462,17 @@ test('hb cancels a held protected review and ends its own PID namespace', { skip
       assert.equal(refused.status, 1);
       assert.match(refused.stderr, /protected rechecks cannot be resumed or adopted/);
     }
-  } finally { cancel = hb(['run', '--cancel', launched.run]); }
+  } finally {
+    cancel = hb(['run', '--cancel', launched.run]);
+    const home = path.join(launched.control.root, 'home/codex');
+    if (fs.existsSync(home)) fs.chmodSync(home, 0o700);
+  }
   assert.equal(cancel.status, 0, cancel.stdout + cancel.stderr);
   assert.equal(JSON.parse(cancel.stdout).status, 'cancelled');
+  assert.match(JSON.parse(cancel.stdout).cleanup, /staged sign-in cleanup failed/);
   const checked = hb(['run', '--check', launched.run, '--as', ACTOR, '--json']);
   assert.equal(JSON.parse(checked.stdout).status, 'cancelled');
+  assert.deepEqual(JSON.parse(checked.stdout).problems, ['staged sign-in cleanup failed']);
   const detail = boundaryStatus(launched.control, launched.run);
   assert.equal(detail.status, 'cancelled');
   for (const [pid, started] of processes) assert.notEqual(startTime(pid), started);

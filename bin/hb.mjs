@@ -16,7 +16,7 @@ import { changesText, countLine, hbId, projectsList, projectsText, readingList, 
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
-import { protectedLaunchOf } from '../src/archon.mjs';
+import { protectedControl, protectedLaunchOf } from '../src/archon.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
 import { promote } from '../src/promote.mjs';
@@ -526,6 +526,11 @@ function isoTime(flag, value) {
 
 function hostForRun(id) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('invalid run id; no host selected');
+  const launch = protectedLaunchOf(project, id);
+  if (launch) {
+    const provenance = protectedControl(launch, id);
+    return { bound: hostRelease(project, { baseline: provenance.baseline, provenance }), provenance };
+  }
   // Use the committed baseline's verified engine to discover the run, independent of the active release. The strict
   // recovery binding is built only for the ordinary terminal failed-run recovery; every other older run keeps the
   // historical route: the host recorded for its own release.
@@ -1236,7 +1241,9 @@ if (asked) {
       console.log(`preflight ${args[0]}\nunmet: ${positionalHint}`);
       process.exitCode = 1;
     } else if (dispatchRun && (opts.check || opts.wait) && protectedLaunchOf(project, opts.check ?? opts.wait)) {
-      await handler();
+      const snapshot = await selectedHost(opts.check ?? opts.wait);
+      if (fs.realpathSync(builderRoot) === fs.realpathSync(snapshot)) await handler();
+      else process.exitCode = await runHost(snapshot);
     } else if (cmd === 'deliver' || cmd === 'lane' || (dispatchRun && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.

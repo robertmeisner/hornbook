@@ -2494,10 +2494,11 @@ const recheck = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/
 // The current recheck target for "<id> <subject> <version|commit>": a fresh ledger fetch, then the task script's
 // own selection and coverage. For a task the captured version must still be current; a code commit never changes.
 // A code run that captured a proof of a full read names it, so it is revalidated and never replaced by a newer one (DH-985).
-async function currentRecheck(id, subject, target, covered) {
+async function currentRecheck(id, subject, target, covered, protectedRun) {
   // Protected runs have only a private Git view. The host checks authoritative freshness
   // before showing a digest and again in the receipt transaction.
-  if (process.env.HB_STEP_BOUNDARY_SELECTION === '/input/selection.json') {
+  if (protectedRun) {
+    if (process.env.HB_STEP_BOUNDARY_SELECTION !== '/input/selection.json') die('protected recheck has no boundary input');
     const selection = readJson('/input/selection.json');
     if (subject !== 'code' || selection.id !== id || selection.subject !== subject || selection.head !== target
         || (covered && selection.covered?.receipt !== covered)) die('protected recheck selection does not match its launch');
@@ -2513,10 +2514,10 @@ async function currentRecheck(id, subject, target, covered) {
 
 // Snapshots the captured recheck target and copies each selected source receipt, checking its hash.
 async function loadRecheck(outDir, args) {
-  const [id, subject, target] = String(args).trim().split(/\s+/);
+  const [id, subject, target, mode] = String(args).trim().split(/\s+/);
   if (!id || !['task', 'code'].includes(subject) || !target) die('message must be "<task id> <task|code> <version|commit>"');
   fs.mkdirSync(path.join(outDir, 'evidence'), { recursive: true });
-  const selection = await currentRecheck(id, subject, target);
+  const selection = await currentRecheck(id, subject, target, undefined, mode === '--hb-protected-recheck');
   if (selection.condition === 'PAUSED') die(`${id} is paused`);
   if (!selection.findings.length && !selection.uncovered) die(`${id} has no selected finding and no uncovered ${subject} target; nothing to recheck`);
   for (const receipt of new Set(selection.findings.map((f) => f.receipt))) {
@@ -2565,7 +2566,7 @@ async function saveRecheck(outDir) {
 
 // The final gate reloads the captured target and refuses a run whose task version or selected findings changed
 // while it reviewed. A code commit never changes, so a moved branch does not fail this gate.
-async function finalRecheck(outDir) {
+async function finalRecheck(outDir, message = '') {
   const { freshnessProblems } = await recheck();
   const file = path.join(outDir, 'proposal.json');
   if (!fs.existsSync(file)) die('no proposal.json');
@@ -2576,8 +2577,9 @@ async function finalRecheck(outDir) {
       || (loaded.subject === 'task' ? typeof loaded.taskVersion !== 'string' : typeof loaded.head !== 'string')) throw new Error('missing the task, subject or target');
   } catch (e) { die(`cannot read selection.json: ${e.message}`); }
   const digest = await checkRecheck(outDir, fs.readFileSync(file));
-  const current = await currentRecheck(loaded.id, loaded.subject, loaded.subject === 'task' ? loaded.taskVersion : loaded.head, loaded.covered?.receipt);
-  if (process.env.HB_STEP_BOUNDARY_SELECTION === '/input/selection.json' && JSON.stringify(loaded) !== JSON.stringify(current)) {
+  const protectedRun = message.trim().split(/\s+/)[3] === '--hb-protected-recheck';
+  const current = await currentRecheck(loaded.id, loaded.subject, loaded.subject === 'task' ? loaded.taskVersion : loaded.head, loaded.covered?.receipt, protectedRun);
+  if (protectedRun && JSON.stringify(loaded) !== JSON.stringify(current)) {
     die('protected recheck selection changed during review');
   }
   if (current.condition === 'PAUSED') die(`${loaded.id} is paused; nothing was recorded. Resume the task and run hornbook-recheck again`);

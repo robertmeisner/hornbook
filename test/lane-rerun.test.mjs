@@ -228,7 +228,11 @@ test('unusable guard attribution keeps the original check failed (DH-1079)', () 
     ['outside owner with another failure', leaking([outside], ordinary), [ordinary]],
     ['unlisted owner', { ...failing(LEAK_GUARD), leaks: [{ id: FLAKY }] }, []],
     ['owner is a helper', leaking([{ id: 'test/other-helper.mjs' }]), []],
-    ['only a standalone error line', { ...leaking([]), extraOutput: `  Error: leaked child process from ${FLAKY} (pid 123)` }, []],
+    ['only a standalone error line', {
+      ...failing(LEAK_GUARD, FLAKY),
+      extraOutput: `  Error: leaked child process from ${FLAKY} (pid 123)`,
+    }, [FLAKY]],
+    ['valid hook and outside owner', leaking([{ id: FLAKY }, outside]), [FLAKY]],
     ['separate after-suite descendant leak', { ...leaking([{ id: FLAKY }]), descendant: FLAKY }, []],
     ['more than 20 distinct owners', leaking(many), []],
   ];

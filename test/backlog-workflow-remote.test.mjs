@@ -287,6 +287,8 @@ test('staged host and unsupported task commands refuse before contacting either 
   writeJsonFile(project, 'hornbook.json', defaultManifest);
   const { ledger } = init(project);
   assert.equal(task(linked, ['list', '--json']).ledger, ledger);
+  git(linked, 'config', '--worktree', '--unset', 'core.worktree');
+  assert.equal(task(linked, ['list', '--json']).ledger, ledger);
 });
 
 test('staged dispatch refuses Git environment overrides before contacting either endpoint', () => {
@@ -321,18 +323,26 @@ test('a separate Git directory preserves the verified primary route and refuses 
   const linked = path.join(root, 'linked');
   git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
   const evidence = trace(root, 'separate.trace');
-  for (const cwd of [project, linked]) {
-    const result = spawnSync(process.execPath, [hb, 'apply', '--project', cwd], {
+  const host = (cwd) => spawnSync(process.execPath, [hb, 'apply', '--project', cwd], {
       cwd, encoding: 'utf8', env: { ...process.env, ...evidence.env, HB_ACTOR: undefined }, windowsHide: true,
-    });
+  });
+  const fromPrimary = host(project);
+  assert.equal(fromPrimary.status, 1, fromPrimary.stderr);
+  assert.match(fromPrimary.stderr, /workflowRemote routing refused: hb apply is unavailable/);
+  const assertUnknownRoute = (result) => {
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /workflowRemote routing refused/);
-  }
-  assert.deepEqual(evidence.contacts(), []);
+    assert.match(result.stderr, /workflowRemote routing refused: .*linked worktree.*--separate-git-dir/);
+    assert.match(result.stderr, /^Run hb from the primary checkout\.$/m);
+  };
+  assertUnknownRoute(host(linked));
+  assertUnknownRoute(run(linked, ['list'], { env: evidence.env }));
 
   const { workflowRemote, ...defaultManifest } = manifest;
   writeJsonFile(project, 'hornbook.json', defaultManifest);
   writeJsonFile(linked, 'hornbook.json', manifest);
+  assertUnknownRoute(run(linked, ['list'], { env: evidence.env }));
+  assert.deepEqual(evidence.contacts(), []);
+
   const created = init(clone(root, publicRepo, 'donor'));
   const nested = path.join(project, 'nested');
   git(project, 'worktree', 'add', '-q', '--detach', nested, 'HEAD');

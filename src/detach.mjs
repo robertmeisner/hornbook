@@ -480,11 +480,12 @@ export async function supervise() {
         cleanup = 'process cleanup confirmed: the run PID namespace ended';
       }
       const detail = runId && boundaryStatus(boundary, runId, '--verbose');
-      const stopped = limited ?? (detail && spendStop({ workflow, detail, limits, final: true }));
       // Codex descendants cannot write Archon's state. Bind its terminal facts before releasing the supervisor.
-      const bound = detail?.user_message === boundary.message && detail.working_path === '/work' ? detail : null;
+      const bound = detail?.user_message === boundary.message && detail.working_path === '/work' &&
+        ['completed', 'failed', 'cancelled'].includes(detail.status) ? detail : null;
+      const stopped = limited ?? (bound && spendStop({ workflow, detail: bound, limits, dayBefore, final: true }));
       const binding = bound?.nodes?.find((node) => node.nodeId === 'review')?.execution?.binding;
-      const authErased = finishBoundary(boundary, { code, status, stopped, spend: runSpend(detail), tokens: accounting(detail),
+      const authErased = finishBoundary(boundary, { code, status, stopped, spend: bound ? runSpend(bound) : null, tokens: accounting(bound),
         workflowStatus: bound?.status, reviewer: { provider: binding?.provider, model: binding?.model?.requested },
         gates: Object.fromEntries((bound?.nodes ?? []).map(({ nodeId, state }) => [nodeId, state])),
       });

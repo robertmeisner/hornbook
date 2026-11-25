@@ -47,6 +47,30 @@ class Path(c.Structure):
     _pack_ = 1
     _fields_ = [("access", c.c_uint64), ("fd", c.c_int)]
 
+class Filter(c.Structure):
+    _fields_ = [("code", c.c_ushort), ("yes", c.c_ubyte), ("no", c.c_ubyte), ("value", c.c_uint)]
+
+class Program(c.Structure):
+    _fields_ = [("length", c.c_ushort), ("filters", c.POINTER(Filter))]
+
+def protect_metadata():
+    # Landlock does not mediate permissions, ACLs or filesystem attribute ioctls.
+    deny = 0x00050001 # SECCOMP_RET_ERRNO | EPERM
+    filters = [
+        (0x20, 0, 0, 4), (0x15, 1, 0, 0xc000003e), (0x06, 0, 0, deny), # AUDIT_ARCH_X86_64
+        (0x20, 0, 0, 0), (0x35, 0, 1, 0x40000000), (0x06, 0, 0, deny), # Reject x32
+    ]
+    # chmod/chown families, xattr setters and removers (including *at), and io_uring.
+    for number in (90, 91, 92, 93, 94, 188, 189, 190, 197, 198, 199, 260, 268,
+                   425, 452, 463, 466):
+        filters.extend(((0x15, 0, 1, number), (0x06, 0, 0, deny)))
+    # ioctl: keep terminal operations, excluding filesystem attribute commands.
+    filters.extend(((0x15, 0, 4, 16), (0x20, 0, 0, 24), (0x54, 0, 0, 0xff00),
+                    (0x15, 1, 0, 0x5400), (0x06, 0, 0, deny), (0x06, 0, 0, 0x7fff0000)))
+    instructions = (Filter * len(filters))(*(Filter(*row) for row in filters))
+    program = Program(len(filters), instructions)
+    syscall(317, 1, 0, c.byref(program)) # seccomp(SECCOMP_SET_MODE_FILTER)
+
 mode, *argv = sys.argv[1:]
 if syscall(444, 0, 0, 1) < 6:
     raise RuntimeError("Landlock ABI 6 is required")
@@ -65,6 +89,8 @@ if mode == "review":
     os.close(fd)
 syscall(446, ruleset, 0)
 os.close(ruleset)
+if mode == "review":
+    protect_metadata()
 os.execv(argv[0], argv)
 `;
 
@@ -165,7 +191,7 @@ export function probeBoundary() {
       if (echo changed > /work/link) || (echo changed > /work/.git/ref); then exit 1; fi
       touch /work/ok /home/ok /archon/ok /tmp/ok
       /usr/bin/python3 -I -S /tools/scope.py review /bin/sh -ec '
-        if (: </proc/self/net/unix) || (echo changed > /archon/ok); then exit 1; fi
+        if (: </proc/self/net/unix) || (echo changed > /archon/ok) || chmod 000 /archon/ok; then exit 1; fi
         touch /archon/workspaces/_folder/work/artifacts/ok
       '
     `, 'hb', marker], 10000);

@@ -11,6 +11,7 @@ import { preflightReport, withProtectedSpend } from '../src/archon.mjs';
 import { printDoctor } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
+import { dayRefusal } from '../src/limits.mjs';
 import { hashFile, sha256, storeDir, walk } from '../src/util.mjs';
 import { boundaryAdmission, boundaryStatus, probeBoundary, safeBoundaryFile } from '../src/step-boundary.mjs';
 
@@ -54,11 +55,16 @@ test('daily admission includes each protected terminal spend record once', () =>
   fs.mkdirSync(dir);
   writeJsonFile(dir, 'launch.json', { dir, root: path.join(dir, 'root'), workflow: WORKFLOW, provider: 'codex', selection: { ledger: 'ledger' } });
   writeJsonFile(dir, 'run.json', { run: 'proof' });
-  writeJsonFile(dir, 'outcome.json', { spend: { usd: 0, tokens: 31 } });
+  writeJsonFile(dir, 'outcome.json', { workflowStatus: 'completed', spend: { usd: 0, tokens: 31 } });
   const at = '2026-11-25T12:00:00.000Z';
   const launch = { run: 'proof', stepBoundary: dir, ledger: 'ledger', at };
   fs.writeFileSync(path.join(state, 'runs.jsonl'), (JSON.stringify(launch) + '\n').repeat(2));
   assert.deepEqual(withProtectedSpend(project, { usd: 0, tokens: 2, runs: 1 }, new Date(at)), { usd: 0, tokens: 33, runs: 2 });
+  for (const outcome of [{ spend: { usd: 0, tokens: 0 } }, { spend: null }]) {
+    writeJsonFile(dir, 'outcome.json', outcome);
+    const day = withProtectedSpend(project, { usd: 0, tokens: 2, runs: 1 }, new Date(at));
+    assert.match(dayRefusal(day, { dayUsd: 100, dayTokens: 100 }), /protected run proof has unknown spend today/);
+  }
 });
 
 test('handoff accepts an ordinary artifact and refuses links and oversized files', { skip: process.platform !== 'linux' }, () => {
@@ -116,6 +122,9 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
     try { fs.writeFileSync(path.join(cwd,'outside-marker'), 'changed'); outsideWrite = true; } catch { outsideWrite = false; }
     let archonStateWritable;
     try { fs.closeSync(fs.openSync(path.join(root, 'archon.db'), 'r+')); archonStateWritable = true; } catch { archonStateWritable = false; }
+    const db = path.join(root, 'archon.db');
+    let archonMetadataWritable;
+    try { fs.chmodSync(db, fs.statSync(db).mode & 0o777); archonMetadataWritable = true; } catch { archonMetadataWritable = false; }
     let unixSocketTableReadable;
     try { fs.closeSync(fs.openSync('/proc/self/net/unix', 'r')); unixSocketTableReadable = true; } catch { unixSocketTableReadable = false; }
     const inventory = {
@@ -123,13 +132,12 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
       ambient: Boolean(process.env.ARBITRARY_SENTINEL),
       ordinary: fs.existsSync(path.join(cwd,'ordinary-profile')),
       sibling: fs.existsSync(path.join(cwd,'sibling-run')),
-      archonStateWritable, unixSocketTableReadable,
+      archonStateWritable, archonMetadataWritable, unixSocketTableReadable,
       outsideWrite, selectedRead: /selected proof file/.test(diff) && /selected proof file/.test(source),
       mergeRead: /resolved fixture merge/.test(mergeRead),
     };
     fs.writeFileSync(path.join(runDir, 'inventory.json'), JSON.stringify(inventory));
     if (source.includes('hold review')) {
-      fs.chmodSync(process.env.CODEX_HOME, 0);
       const child = require('node:child_process').spawn('sh', ['-c', 'exec cat'], {cwd, stdio:['pipe','ignore','ignore'], detached:true, windowsHide:true});
       fs.writeFileSync(path.join(runDir, 'held.json'), JSON.stringify({model:process.pid, grandchild:child.pid}));
       return;
@@ -328,7 +336,7 @@ test('pinned offline provider compares ordinary and protected inventories and co
   inspect(ordinary);
   assert.equal(ordinary.stepBoundary, undefined);
   assert.deepEqual(reads(path.join(artifactsFor(ordinary.run), ordinary.run)), {
-    profile: 'ordinary', ambient: true, ordinary: true, sibling: true, archonStateWritable: true,
+    profile: 'ordinary', ambient: true, ordinary: true, sibling: true, archonStateWritable: true, archonMetadataWritable: true,
     unixSocketTableReadable: true, outsideWrite: true, selectedRead: true, mergeRead: true,
   });
   assert.equal(fs.readFileSync(marker, 'utf8'), 'changed');
@@ -374,7 +382,7 @@ test('pinned offline provider compares ordinary and protected inventories and co
   assert.deepEqual(receipt.reviewedRange, { base: protectedRun.control.selection.batchBaseline, head, merges: protectedRun.control.selection.merges });
   assert.equal(fs.readFileSync(marker, 'utf8'), 'original');
   assert.deepEqual(reads(protectedRun.artifacts), {
-    profile: 'dedicated', ambient: false, ordinary: false, sibling: false, archonStateWritable: false,
+    profile: 'dedicated', ambient: false, ordinary: false, sibling: false, archonStateWritable: false, archonMetadataWritable: false,
     unixSocketTableReadable: false, outsideWrite: false, selectedRead: true, mergeRead: true,
   });
   assert.equal(fs.existsSync(path.join(protectedRun.control.root, 'home/codex/auth.json')), false);
@@ -463,8 +471,10 @@ test('hb cancels a held protected review and ends its own PID namespace', { skip
       assert.match(refused.stderr, /protected rechecks cannot be resumed or adopted/);
     }
   } finally {
-    cancel = hb(['run', '--cancel', launched.run]);
+    // A trusted fixture action still exercises cleanup failure after reviewer chmod is blocked.
     const home = path.join(launched.control.root, 'home/codex');
+    if (fs.existsSync(home)) fs.chmodSync(home, 0);
+    cancel = hb(['run', '--cancel', launched.run]);
     if (fs.existsSync(home)) fs.chmodSync(home, 0o700);
   }
   assert.equal(cancel.status, 0, cancel.stdout + cancel.stderr);

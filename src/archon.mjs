@@ -2433,7 +2433,13 @@ export function withProtectedSpend(project, day, now = new Date()) {
   const launches = new Map(journalLines(project).filter((row) => row.stepBoundary && new Date(row.at).toDateString() === today).map((row) => [row.run, row]));
   for (const [id, launch] of launches) {
     const control = protectedControl(launch, id);
-    const spend = control.outcome?.spend ?? runSpend(boundaryStatus(control, id, '--verbose'));
+    const detail = control.outcome ? null : boundaryStatus(control, id, '--verbose');
+    const spend = control.outcome
+      ? (['completed', 'failed', 'cancelled'].includes(control.outcome.workflowStatus) ? control.outcome.spend : null)
+      : detail && runSpend(detail);
+    if (!spend || ![spend.usd, spend.tokens].every((value) => Number.isFinite(value) && value >= 0)) {
+      return { ...day, unavailable: `protected run ${id} has unknown spend today` };
+    }
     day.usd += spend.usd;
     day.tokens += spend.tokens;
     day.runs += 1;

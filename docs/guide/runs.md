@@ -137,7 +137,7 @@ It exits 0 only when every check passes and every sign-in or key is present, and
 
 ### Protected code rechecks
 
-Use a clean, trusted launch checkout with the active Hornbook release committed. This route requires Linux x64, system Python 3, Landlock ABI 6 or later, the installed Archon 0.14.0 executable and matching Codex provider, and working user, mount, PID and IPC namespaces. The host checks filesystem confinement and the reviewer's restricted access to runtime state before starting Archon. The installed `hornbook-recheck.review` binding must be Codex without an environment key.
+Use a clean, trusted launch checkout with the active Hornbook release committed. This route requires Linux x64, system Python 3, Landlock ABI 6 or later, seccomp filtering, the installed Archon 0.14.0 executable and matching Codex provider, and working user, mount, PID and IPC namespaces. The host checks filesystem confinement and the reviewer's restricted access to runtime state before starting Archon. The installed `hornbook-recheck.review` binding must be Codex without an environment key.
 
 Provision a separate Codex sign-in outside the checkout. Use a trusted standalone Codex executable. For an npm installation, select the native executable.
 
@@ -156,7 +156,7 @@ The reviewer sees a fresh worktree cut from the trusted launch commit, the selec
 
 Inspect with `hb run --check <run-id> --as human:maintainer` or `hb run --wait <run-id> --as human:maintainer`. The host checks a bounded artifact snapshot against the launch selection and fetches the authoritative ledger before it shows a proposal digest. Confirm with `hb run --check <run-id> --as human:maintainer --digest <sha256>`. Changed artifacts or a stale selection require another inspection or a fresh protected review, as the refusal directs. The receipt transaction checks freshness again.
 
-`hb run --cancel <run-id>` uses the supervisor to terminate the run's PID namespace and mark the run cancelled. Resume and adoption are unavailable. Fix the reason shown by launch, preflight or `hb doctor`, then start a fresh protected run with the flag. Unsupported providers, hosts and launch forms or a failed enforcement check refuse before any workflow step starts. Ordinary launches, including console starts, run outside this boundary.
+`hb run --cancel <run-id>` uses the supervisor to terminate the run's PID namespace and mark the run cancelled. The reviewer cannot change file permissions or ACLs. When a protected run's final usage cannot be read, daily spend is unavailable and new launches are refused for that day. Resume and adoption are unavailable. Fix the reason shown by launch, preflight or `hb doctor`, then start a fresh protected run with the flag. Unsupported providers, hosts and launch forms or a failed enforcement check refuse before any workflow step starts. Ordinary launches, including console starts, run outside this boundary.
 
 ### Long run messages and the message file
 

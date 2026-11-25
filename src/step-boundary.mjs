@@ -53,20 +53,24 @@ class Filter(c.Structure):
 class Program(c.Structure):
     _fields_ = [("length", c.c_ushort), ("filters", c.POINTER(Filter))]
 
-def protect_metadata():
-    # Landlock does not mediate permissions, ACLs or filesystem attribute ioctls.
+def protect_syscalls(review):
     deny = 0x00050001 # SECCOMP_RET_ERRNO | EPERM
     filters = [
         (0x20, 0, 0, 4), (0x15, 1, 0, 0xc000003e), (0x06, 0, 0, deny), # AUDIT_ARCH_X86_64
         (0x20, 0, 0, 0), (0x35, 0, 1, 0x40000000), (0x06, 0, 0, deny), # Reject x32
     ]
-    # chmod/chown families, xattr setters and removers (including *at), and io_uring.
-    for number in (90, 91, 92, 93, 94, 188, 189, 190, 197, 198, 199, 260, 268,
-                   425, 452, 463, 466):
+    # Block add_key, request_key and keyctl even in the inherited session keyring.
+    blocked = (248, 249, 250, 425) # io_uring must not bypass the syscall filter
+    if review:
+        # Landlock does not mediate permissions, ACLs or filesystem attribute ioctls.
+        blocked += (90, 91, 92, 93, 94, 188, 189, 190, 197, 198, 199, 260, 268, 452, 463, 466)
+    for number in blocked:
         filters.extend(((0x15, 0, 1, number), (0x06, 0, 0, deny)))
-    # ioctl: keep terminal operations, excluding filesystem attribute commands.
-    filters.extend(((0x15, 0, 4, 16), (0x20, 0, 0, 24), (0x54, 0, 0, 0xff00),
-                    (0x15, 1, 0, 0x5400), (0x06, 0, 0, deny), (0x06, 0, 0, 0x7fff0000)))
+    if review:
+        # ioctl: keep terminal operations, excluding filesystem attribute commands.
+        filters.extend(((0x15, 0, 4, 16), (0x20, 0, 0, 24), (0x54, 0, 0, 0xff00),
+                        (0x15, 1, 0, 0x5400), (0x06, 0, 0, deny)))
+    filters.append((0x06, 0, 0, 0x7fff0000))
     instructions = (Filter * len(filters))(*(Filter(*row) for row in filters))
     program = Program(len(filters), instructions)
     syscall(317, 1, 0, c.byref(program)) # seccomp(SECCOMP_SET_MODE_FILTER)
@@ -89,8 +93,7 @@ if mode == "review":
     os.close(fd)
 syscall(446, ruleset, 0)
 os.close(ruleset)
-if mode == "review":
-    protect_metadata()
+protect_syscalls(mode == "review")
 os.execv(argv[0], argv)
 `;
 

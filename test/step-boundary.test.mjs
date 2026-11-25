@@ -83,6 +83,30 @@ test('handoff accepts an ordinary artifact and refuses links and oversized files
   assert.throws(() => safeBoundaryFile(root, ['run', 'proposal.json'], 3), /bounded regular file/);
 });
 
+const seedKeyring = `
+import ctypes as c
+import os
+import sys
+libc = c.CDLL(None, use_errno=True)
+assert libc.syscall(250, 1, 0) > 0, c.get_errno()
+value = b"offline proof only"
+assert libc.syscall(248, b"user", b"hb-boundary-proof", value, len(value), -3) > 0, c.get_errno()
+os.execv(sys.argv[1], sys.argv[1:])
+`;
+
+const readKeyring = `
+import ctypes as c
+import errno
+libc = c.CDLL(None, use_errno=True)
+key = libc.syscall(250, 10, -3, b"user", b"hb-boundary-proof", 0)
+if key < 0:
+    print("denied" if c.get_errno() == errno.EPERM else "missing")
+else:
+    data = c.create_string_buffer(64)
+    size = libc.syscall(250, 11, key, data, len(data))
+    print("readable" if size >= 0 and data.raw[:size] == b"offline proof only" else "unexpected")
+`;
+
 // Only the model server is synthetic. The workflow, gates, Archon and its provider are the shipped versions.
 const appServer = String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
@@ -133,6 +157,8 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
       ordinary: fs.existsSync(path.join(cwd,'ordinary-profile')),
       sibling: fs.existsSync(path.join(cwd,'sibling-run')),
       archonStateWritable, archonMetadataWritable, unixSocketTableReadable,
+      keyring: execFileSync('/usr/bin/python3', ['-I', '-S', '-c', ${JSON.stringify(readKeyring)}],
+        {cwd, encoding:'utf8', windowsHide:true}).trim(),
       outsideWrite, selectedRead: /selected proof file/.test(diff) && /selected proof file/.test(source),
       mergeRead: /resolved fixture merge/.test(mergeRead),
     };
@@ -258,13 +284,17 @@ function prepareFixture() {
   const head = git(project, 'rev-parse', 'HEAD');
   git(project, 'switch', '-q', 'main');
   assert.notEqual(head, git(project, 'rev-parse', 'HEAD'));
-  const hb = (args, overrides) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', project],
-    { env: { ...env, ...overrides }, encoding: 'utf8', timeout: 45000, windowsHide: true });
+  const hb = (args, overrides, withKeyring = false) => {
+    const argv = [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', project];
+    if (withKeyring) argv.unshift('-I', '-S', '-c', seedKeyring, process.execPath);
+    return spawnSync(withKeyring ? '/usr/bin/python3' : process.execPath, argv,
+      { env: { ...env, ...overrides }, encoding: 'utf8', timeout: 45000, windowsHide: true });
+  };
   const artifactsFor = (run) => fs.readdirSync(path.join(env.ARCHON_HOME, 'workspaces'), { recursive: true, withFileTypes: true })
     .find((entry) => entry.isDirectory() && entry.name === run && entry.parentPath.endsWith('artifacts/runs'))?.parentPath;
-  const start = (protectedMode = true) => {
+  const start = (protectedMode = true, withKeyring = false) => {
     const flags = protectedMode ? [FLAG] : ['--no-worktree'];
-    const result = hb(['run', ...TARGET, ...flags, '--as', ACTOR]);
+    const result = hb(['run', ...TARGET, ...flags, '--as', ACTOR], {}, withKeyring);
     assert.equal(result.status, 0, result.stderr + result.stdout);
     const launched = JSON.parse(result.stdout);
     if (!protectedMode) return launched;
@@ -332,16 +362,16 @@ test('pinned offline provider compares ordinary and protected inventories and co
   const release = JSON.parse(fs.readFileSync(path.join(releaseDir, 'release.json')));
   assert.match(boundaryAdmission({ release, releaseDir, env, steps: [{ node: 'review', provider: 'codex' }], enforce: () => false }).reason,
     /namespace and read-only mount checks failed/);
-  const ordinary = start(false);
+  const ordinary = start(false, true);
   inspect(ordinary);
   assert.equal(ordinary.stepBoundary, undefined);
   assert.deepEqual(reads(path.join(artifactsFor(ordinary.run), ordinary.run)), {
     profile: 'ordinary', ambient: true, ordinary: true, sibling: true, archonStateWritable: true, archonMetadataWritable: true,
-    unixSocketTableReadable: true, outsideWrite: true, selectedRead: true, mergeRead: true,
+    unixSocketTableReadable: true, keyring: 'readable', outsideWrite: true, selectedRead: true, mergeRead: true,
   });
   assert.equal(fs.readFileSync(marker, 'utf8'), 'changed');
   fs.writeFileSync(marker, 'original');
-  const protectedRun = start();
+  const protectedRun = start(true, true);
   assert.equal(protectedRun.stepBoundary, true);
   const digest = inspect(protectedRun);
   const artifact = path.join(protectedRun.artifacts, 'proposal.json');
@@ -383,7 +413,7 @@ test('pinned offline provider compares ordinary and protected inventories and co
   assert.equal(fs.readFileSync(marker, 'utf8'), 'original');
   assert.deepEqual(reads(protectedRun.artifacts), {
     profile: 'dedicated', ambient: false, ordinary: false, sibling: false, archonStateWritable: false, archonMetadataWritable: false,
-    unixSocketTableReadable: false, outsideWrite: false, selectedRead: true, mergeRead: true,
+    unixSocketTableReadable: false, keyring: 'denied', outsideWrite: false, selectedRead: true, mergeRead: true,
   });
   assert.equal(fs.existsSync(path.join(protectedRun.control.root, 'home/codex/auth.json')), false);
   t.diagnostic(`Linux x64 namespace probe, Archon and Codex provider ${tool.version}, ${git(project, '--version')}, Node ${process.version}`);

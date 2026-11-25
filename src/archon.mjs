@@ -13,16 +13,16 @@ import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/proce
 import { capsLine, capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
-import { workflowPluginsProblem } from './workflow-plugins.mjs';
+import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, removedNote } from './claude-config.mjs';
-import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, onDeepseek, parseNodes } from './models.mjs';
+import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes } from './models.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, settleLaunch } from './integrate.mjs';
 import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
-import { agentCliProblem, stepEnv } from './node-env.mjs';
+import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
@@ -210,8 +210,8 @@ export function uiLine(ui) {
 }
 
 // Runs Archon shows as running whose owner process on this machine no longer exists, as after a forced kill of hb run.
-export function staleRuns(project, { timeout = 60000, env } = {}) {
-  const runs = archonTry(archonBin(project), project, ['workflow', 'status', '--json'], timeout, env)?.runs;
+export function staleRuns(project, { timeout = 60000, env, bin = archonBin(project) } = {}) {
+  const runs = archonTry(bin, project, ['workflow', 'status', '--json'], timeout, env)?.runs;
   if (!Array.isArray(runs)) return [];
   return runs.filter((r) => r?.status === 'running' && r.metadata?.execution_owner?.host === os.hostname() && gone(r.metadata.execution_owner.pid))
     .map((r) => ({ id: r.id, workflow: r.workflow_name, pid: r.metadata.execution_owner.pid }));
@@ -1145,7 +1145,7 @@ function refuseUnsaved(project, ref) {
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every hornbook-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false } = {}) {
   const kind = currentWorkflow(workflow);
   if (task && kind !== ADJUDICATE && kind !== RECHECK && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
@@ -1238,14 +1238,22 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   }
   else if (task && kind !== ADJUDICATE && kind !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
-  let release, steps = [];
+  let release, preparedPath;
   try { release = activeRelease(project); } catch { /* older callers can preflight without an installed release */ }
   if (release?.archon?.workflowPlugins?.length) {
+    let steps = [];
     try { steps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
-    const problem = workflowPluginsProblem(project, release, steps, { base, noWorktree, env, list: pluginList });
-    if (problem) throw Object.assign(refused(problem.message, 'workflow-plugins'), { workflowPluginName: problem.pluginName });
+    const plugins = requiredWorkflowPlugins(release, steps);
+    if (plugins.length) {
+      try { preparedPath = stepPath(env, { rtk: pinnedRtk(release), preview: !prepareSteps }); }
+      catch (err) { throw refused(`Cannot determine the step PATH for the workflow plugin check: ${err.message}. Nothing launched.`, 'workflow-plugins'); }
+      const problem = workflowPluginsProblem(project, release, plugins, { base, noWorktree, env: { ...env, ...preparedPath }, list: pluginList });
+      if (problem) throw Object.assign(refused(problem.message, 'workflow-plugins'), { workflowPluginName: problem.pluginName });
+    }
   }
-  return { message, base, integration, sourceFacts, warnings, ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }) };
+  return { message, base, integration, sourceFacts, warnings,
+    ...(prepareSteps && preparedPath && { preparedPath, stepRelease: release.id }),
+    ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }) };
 }
 
 // The line every preflight refusal ends with: where a session reads the state that explains the refusal.
@@ -1270,8 +1278,8 @@ const minutesText = (seconds) => {
 
 const scalar = (text) => {
   const value = String(text ?? '').trim();
-  const quoted = /^(['"])(.*)\1$/.exec(value);
-  return quoted ? quoted[2] : value;
+  const match = /^(?:"([^"]*)"|'([^']*)'|(.*?))(?:\s+#.*)?$/.exec(value);
+  return match ? (match[1] ?? match[2] ?? match[3]) : value;
 };
 
 // The AI steps of a rendered workflow file. A mapped release writes provider/model next to each AI node; an unmapped one
@@ -1279,24 +1287,27 @@ const scalar = (text) => {
 // exactly as Archon reads it. `capped` is true for a Claude step that is not a loop and carries its own maxBudgetUsd:
 // the only step Archon stops inside the step at a dollar cap.
 export function renderedSteps(text) {
-  const { lines, nodes } = parseNodes(text);
+  const parsed = parseNodes(text);
+  const { lines, nodes } = parsed;
   const top = {};
   for (const line of lines) {
-    const m = /^(provider|model|effort):\s*(.*)$/.exec(line);
-    if (m) top[m[1]] = scalar(m[2]);
+    const m = /^(["']?)(provider|model|effort)\1:\s*(.*)$/.exec(line);
+    if (m) top[m[2]] = scalar(m[3]);
   }
   const own = (node, name) => {
-    const key = node.keys.find((k) => k.name === name);
+    const key = node.keys.find((k) => k.name === name && !k.claudeOnly);
     return key ? scalar((lines[key.line].match(/:\s*(.*)$/) ?? [])[1]) : undefined;
   };
   return nodes.filter((n) => n.ai).map((node) => {
     const provider = own(node, 'provider') ?? top.provider ?? 'unknown';
+    const plugins = provider === 'claude' && !node.loop ? nodePlugins(parsed, node) : [];
     return {
       node: node.id,
       provider,
       model: own(node, 'model') ?? top.model ?? 'unknown',
       loop: node.loop,
       capped: provider === 'claude' && !node.loop && node.keys.some((k) => k.name === 'maxBudgetUsd' && !k.claudeOnly),
+      ...(plugins.length && { plugins }),
     };
   });
 }
@@ -1577,6 +1588,15 @@ export function refuseObsoleteWorkflow(project, workflow) {
   ].join('\n'));
 }
 
+const leadingTaskId = (message) => String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null;
+
+export function positionalTaskHint(workflow, message) {
+  const kind = currentWorkflow(workflow);
+  if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK].includes(kind)) return null;
+  const id = leadingTaskId(message);
+  return id ? `Found a positional task ID for ${workflow}. Pass --task ${id}.` : null;
+}
+
 function validateRunTargetOptions(workflow, { task, subject, head }) {
   const kind = currentWorkflow(workflow);
   if (subject !== undefined && kind !== ADJUDICATE && kind !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
@@ -1623,7 +1643,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     precheck(personalFiles(process.env));
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
-    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env });
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true });
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -1635,33 +1655,39 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (pre.recovery?.action === 'resume') throw new Error('this release reports a cross-run implement resume mechanism, but this hb has no launch wiring for it; nothing launched');
   const plain = archonEnv();
   const release = activeRelease(project);
+  const checkStepRelease = (id) => {
+    if (pre.stepRelease && pre.stepRelease !== id) {
+      throw new Error(`The active release changed from ${pre.stepRelease} to ${id ?? '(none)'} during run preparation. Nothing launched. Retry on the active release.`);
+    }
+  };
+  checkStepRelease(release.id);
   // The effort this task's implementation run applies: the card's level, else the release's manifest level.
   const effort = kind === 'hornbook-task' && task ? runEffort(release, task, pre.effortCard) : null;
   const { env, claude } = launchEnv(release, plain, launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length);
-  const bin = archonBin(project);
+  const bin = archonBinFor(release);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
   try { aiSteps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
-  for (const s of staleRuns(project, { timeout: queryTimeout, env: plain })) {
+  for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin })) {
     const { text } = abandonAdvice(bin, project, s.id, plain, queryTimeout);
     console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`, text));
   }
   if (kind === 'hornbook-task') {
-    const file = path.join(releasePath(project, activeRelease(project).id), 'task-run-limit.json');
-    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)]));
+    const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
+    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
     if (warning) console.error(warning);
   }
-  const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
-  const baselineRuns = namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout), listing) : listing.runs;
+  const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000'], undefined, release);
+  const baselineRuns = namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout, release), listing) : listing.runs;
   const before = new Set(baselineRuns.map((r) => r.id));
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
-  const limits = releaseLimits(releasePath(project, activeRelease(project).id));
-  const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
+  const limits = releaseLimits(releasePath(project, release.id));
+  const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, release));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
-  const estimateLines = launchEstimateLines(project, activeRelease(project), workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
+  const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
@@ -1680,7 +1706,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     const baseline = resolved.ok ? resolved.stdout.trim() : null;
     deliveryLaunch = { ...deliveryLaunch, actor, version: pre.sourceFacts?.version ?? null,
       claimBaseline: pre.sourceFacts?.claimBaseline ?? null, claimReceipt: pre.sourceFacts?.claimReceipt ?? null,
-      baseline, release: readActive(project).release ?? null,
+      baseline, release: release.id,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
   // A task whose card names an effort runs the release's hornbook-task workflow from a temporary workflow source carrying
@@ -1691,9 +1717,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     // After the branch and base, so the managed delivery launch keeps reading its branch from where[1].
     where.push('--workflow-source', workflowSourceDir);
   }
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration), { rtk: pinnedRtk(release) }), gitConfig,
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration), { rtk: pinnedRtk(release) }, pre.preparedPath), gitConfig,
     limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
+  if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
   if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
@@ -3231,7 +3258,7 @@ export function groomIdentity(record, artifacts, id) {
 const CLAIMED_LINE = 'Claimed groom:';
 const batchTask = (workflow, message) => currentWorkflow(workflow) === 'hornbook-task'
   ? String(message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null
-  : currentWorkflow(workflow) === 'hornbook-groom' ? String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null : null;
+  : currentWorkflow(workflow) === 'hornbook-groom' ? leadingTaskId(message) : null;
 
 // The owner questions of the settling round (rounds/<n>/questions.json, written by the gate) as Open Questions lines. The
 // proposal's own bytes and hash stay as the round recorded them: the lines go only into the content the ledger saves, and

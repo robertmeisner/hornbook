@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, preflightReport, refuseObsoleteWorkflow, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, positionalTaskHint, preflightReport, refuseObsoleteWorkflow, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
@@ -122,11 +122,14 @@ const USAGE = `hb <command> [--project dir] [--help]
   pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]  keep build and groom places full
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
+    pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate and hornbook-recheck
+    hornbook-groom also accepts a positional task ID (hb run hornbook-groom APP-3)
   run <workflow> --message-file <path> [same options]  message from a UTF-8 file, not words
   run hornbook-groom --task ID --as host:name --claimed
     groom a claimed task; only its coordinator or PO may, and the result is noted on the task
   run <workflow> --preflight [--task ID --as host:name]
     report requirements, estimate and worktree; starts nothing
+    reports a misplaced positional task ID as unmet and shows the --task ID correction
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --retire <run-id> --as host:name --reason "<why>"
     retire a settled run whose artifacts are gone, so the brief stops asking for its check
@@ -140,8 +143,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     reports its continuation; for an eligible recorded pass whose worktree is gone,
     the verdict is not reverified or re-recorded; the check may note a pending or changed build record on the task;
     --reverify verifies it again
-  run hornbook-adjudicate|hornbook-recheck --task ID [--subject task|code] [--head SHA] --as host:name
-    propose dispositions or a recheck; records nothing
+  run hornbook-adjudicate --task ID [--subject task|code] --as host:name
+    propose dispositions without recording them
+  run hornbook-recheck --task ID --subject task|code [--head SHA] --as host:name
+    propose a recheck without recording it. --head applies only to code
   run --check <run-id> --as host:name [--digest sha256]
     adjudication or recheck: print the proposal; with --digest, confirm it
   run --recover-launch <launch-id> --as host:name
@@ -1202,14 +1207,24 @@ if (asked) {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
+    const dispatchRun = handler === commands.run;
+    let positionalHint;
     // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.
-    if (cmd === 'run') {
+    if (dispatchRun) {
       readMessageFile();
       if (args[0] && opts.check === undefined && opts.wait === undefined) refuseObsoleteWorkflow(project, args[0]);
+      // Check command-line words before delegating to a retained host that may predate this check.
+      if (args.length > 1 && ['task', 'check', 'wait', 'cancel', 'recover-launch', 'resume', 'adopt', 'retire'].every((key) => opts[key] === undefined)) {
+        positionalHint = positionalTaskHint(args[0], args.slice(1).join(' '));
+      }
     }
     // The run guard itself is in activate() (src/project.mjs), which every activating command ends in.
     if (unreadOk && !['apply', 'upgrade', 'install', 'activate', 'rollback'].includes(cmd)) throw new Error('--ignore-unreadable-runs applies only to hb apply, upgrade, install, activate and rollback');
-    if (cmd === 'deliver' || cmd === 'lane' || (cmd === 'run' && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined)) {
+    if (positionalHint) {
+      if (!opts.preflight) throw new Error(positionalHint);
+      console.log(`preflight ${args[0]}\nunmet: ${positionalHint}`);
+      process.exitCode = 1;
+    } else if (cmd === 'deliver' || cmd === 'lane' || (dispatchRun && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
       await recoverRelease(project);

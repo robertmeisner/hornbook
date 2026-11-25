@@ -12,7 +12,7 @@ import { readJson, writeJson } from '../src/util.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const local = (name) => path.join(root, 'components', name);
 
-const pin = readJson(path.join(root, 'harness.lock.json')).components.archon;
+const pin = readJson(path.join(root, 'hornbook.lock.json')).components.archon;
 const bin = path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', pin.version, pin.assets[`${process.platform}-${process.arch}`].name);
 
 function parseWorkflow(yaml) {
@@ -53,7 +53,7 @@ test('candidate workflows validate with pinned Archon and all review properties 
   const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
   fs.mkdirSync(path.dirname(receipt), { recursive: true });
   const provider = readJson(path.join(root, 'test/fixtures/archon/provider-claude/receipt.json'));
-  provider.descriptor.version = readJson(path.join(root, 'harness.lock.json')).components.archon.version;
+  provider.descriptor.version = readJson(path.join(root, 'hornbook.lock.json')).components.archon.version;
   fs.writeFileSync(receipt, JSON.stringify(provider));
   const task = path.join(workflows, 'hornbook-task/hornbook-task.yaml');
   const yaml = fs.readFileSync(task, 'utf8');

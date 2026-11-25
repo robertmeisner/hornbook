@@ -1,5 +1,5 @@
 // DH-1019: the project goal and the weighing rule reach every workflow step and session as the two policy.append lines
-// in harness.json, which the builder composes into the policy core as it already does. Offline: the real manifest, goals
+// in hornbook.json, which the builder composes into the policy core as it already does. Offline: the real manifest, goals
 // file and policy component are built into a temporary folder.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +14,7 @@ const read = (file) => fs.readFileSync(file, 'utf8');
 const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'dh1019-'));
 process.env.HB_HOME = path.join(tmp, 'home');
 
-const APPEND = readJson(path.join(ROOT, 'harness.json')).policy.append;
+const APPEND = readJson(path.join(ROOT, 'hornbook.json')).policy.append;
 const GOALS = read(path.join(ROOT, 'docs/goals.md'));
 const GOAL_NAMES = ['G1 Speed', 'G2 Quality that holds', 'G3 No stops', 'G4 Cheap', 'G5 Visible'];
 const POLICY = read(path.join(ROOT, 'components/policy/policy.md'));
@@ -30,8 +30,8 @@ const release = await buildRelease(project);
 const core = read(path.join(release.dir, 'claude/hb-core/policy-core.md'));
 const plan = readJson(path.join(release.dir, 'claude/hb-core', POLICY_PARTS_FILE));
 
-test('criterion 1: harness.json carries exactly two nonempty policy.append lines under 600 bytes', () => {
-  assert.ok(Array.isArray(APPEND), 'harness.json policy.append is an array');
+test('criterion 1: hornbook.json carries exactly two nonempty policy.append lines under 600 bytes', () => {
+  assert.ok(Array.isArray(APPEND), 'hornbook.json policy.append is an array');
   assert.equal(APPEND.length, 2);
   for (const line of APPEND) {
     assert.equal(typeof line, 'string');

@@ -189,7 +189,7 @@ process.exit(check.status === 0 ? 0 : 1);
   assert.ok(rejectedYaml.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejectedYaml.results));
   assert.ok(rejectedShell.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejectedShell.results));
   assert.deepEqual(validation.results.filter(r => r.name.startsWith('archon validate')), [{ name: 'archon validate echo', ok: true, detail: '' }]);
-  const lock = JSON.parse(fs.readFileSync('harness.lock.json', 'utf8')).components.archon;
+  const lock = JSON.parse(fs.readFileSync('hornbook.lock.json', 'utf8')).components.archon;
   const archon = path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', lock.version, lock.assets[`${process.platform}-${process.arch}`]?.name ?? '');
   if (fs.existsSync(archon) && fs.statSync(archon).isFile()) {
     const project = path.join(dir, 'project'); fs.mkdirSync(project);

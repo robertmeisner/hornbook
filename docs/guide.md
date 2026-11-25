@@ -3,13 +3,15 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.237.
+Applies to builder 0.12.240.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
 For large reads or routine code generation, [delegate selected files](guide/customising.md#delegating-named-files) from the project root. The default Codex worker requires a supported Linux sandbox, OpenAI sign-in, interactive approval and a redirect-refusing transport.
 
 ## Moving from legacy names
+
+In the Hornbook source checkout, Git marks release files under `.hornbook/releases/` as generated and suppresses their diffs.
 
 The project-root moves are `harness.json` → `hornbook.json`, `harness.lock.json` → `hornbook.lock.json` and `.harness/` → `.hornbook/`. From the project root, use a current `hb` and run `hb version` for the notice. Pause admissions and settle runs and launches before moving project state. Check that both ends of a state move are separate from the user store, including through links. Record the active release from `hb doctor` before you move anything. Until you move them, use the existing manifest and state folder for maintenance. Follow the notice for the entries still using legacy names. It gives `git mv` for tracked paths and `mv` for untracked ones after checking that the destination is vacant, including dangling links. Fix or park a conflicting entry as directed before retrying.
 
@@ -24,6 +26,8 @@ After the rename, use `git remote -v` in affected checkouts to find local `origi
 Use `git remote get-url --push --all origin` to confirm every expected push destination is present, including the unchanged ones, and that none points into the old store. Run `git ls-remote origin` to verify the fetch destination and `git ls-remote "<new-bare-path>"` to check the expected refs at each moved push destination without pushing. In each affected project, use the current builder to run `hb sync` and refresh managed Codex RTK hooks, then run `hb doctor`. Update any user-owned hooks that still point to the old store, including absolute RTK paths in Claude settings, and rerun `hb doctor` to check the result. If Codex prompts for approval, approve the refreshed hooks with `/hooks` before resuming work.
 
 ## Topics
+
+For task, integrate, adjudicate and recheck workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
 
 The guide is this index and the topic files under `guide/`. Each topic file holds whole sections, and each section title below links to its section.
 
@@ -56,7 +60,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Check setup](guide/checks.md#check-setup)
   - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
 - [`guide/tasks.md`](guide/tasks.md): the fields of a task, its stages from idea to done, closing and splitting.
-  - [Everyday use](guide/tasks.md#everyday-use)
+  - [Everyday use](guide/tasks.md#everyday-use) covers target validation at save, READY approval, source copy and fresh claim. Use a literal branch name or locally resolvable commit revision for `baseline` and a literal branch on the project's `origin` for `integration`. Omit `--source-task` to use ledger defaults when a source field is invalid. Correct an approved card through the [target correction procedure](guide/landing.md#correcting-a-tasks-integration-target).
     - [The fields of a task](guide/tasks.md#the-fields-of-a-task)
     - [Handing existing tasks to another agent](guide/tasks.md#handing-existing-tasks-to-another-agent)
     - [A task from idea to done](guide/tasks.md#a-task-from-idea-to-done)
@@ -66,7 +70,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Viewing the backlog on a scratch board](guide/tasks.md#viewing-the-backlog-on-a-scratch-board)
 - [`guide/landing.md`](guide/landing.md): the integration target, work delivered outside the workflows and protected branches.
   - [Correcting a task's integration target](guide/landing.md#correcting-a-tasks-integration-target)
-  - [Delivered outside the workflows](guide/landing.md#delivered-outside-the-workflows)
+  - [Delivered outside the workflows](guide/landing.md#delivered-outside-the-workflows), including exact-range review coverage for earlier code findings.
   - [Recording a later landing](guide/landing.md#recording-a-later-landing)
   - [Landing on a protected branch](guide/landing.md#landing-on-a-protected-branch)
 - [`guide/findings.md`](guide/findings.md): weighing, rechecking, recording coverage and answering review findings.
@@ -134,6 +138,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
     - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)
     - [Trial driver](guide/maintainers.md#trial-driver)
+      - [Recovering from stale source runs](guide/maintainers.md#recovering-from-stale-source-runs). For an ended task build missing launch proof, the run's provenance and Archon's checkout ledger must agree on a different release from the active one, with no conflicting receipt. If only stale attempts remain, delivery prints `hb run hornbook-task --task <id> --as <actor>`.
       - [Delivery lock recovery](guide/maintainers.md#delivery-lock-recovery)
     - [Agent guidance after an update](guide/maintainers.md#agent-guidance-after-an-update)
     - [Yielded commands](guide/maintainers.md#yielded-commands)
@@ -143,7 +148,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 
 - **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.
 - **Workflows never approve for you.** Archon cannot tell who clicked a button, so approvals come from you directly.
-- **Supported platforms are `win32-x64`, `linux-x64` and `darwin-arm64`, and macOS is untested.** These are the platforms the pinned tools (Archon, RTK) have a download for. Windows and Linux x64 have been tested; `darwin-arm64` has pinned assets but nothing has run on it. On any other platform (`darwin-x64`, `linux-arm64`, `win32-arm64`) `hb init` refuses before it writes `hornbook.json` or adds a remote, giving the list in its error; `hb apply` refuses after the build and before the release is activated (the build has already written `hornbook.lock.json`, `.hornbook/.gitignore` and the build folder); `hb doctor` prints a platform line, warns and gives one next step in place of the `hb tools` steps. On a supported platform, successful `hb init` prints the list on stderr and includes it as `platforms` in its JSON result. Each refusal names this platform, the list and the options: use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for the platform to be pinned. The [support matrix](capabilities.md#supported-platforms) has the evidence per platform. One known Windows gap: the Claude plugin preflight with an npm-installed Claude Code cannot start the npm `claude.cmd` shim and refuses before any model call; the [support matrix](capabilities.md#support-matrix) has the row and the [DH-951 evidence](evidence.md#dh-951-windows-npm-installed-claudecmd-in-the-plugin-preflight) has the probe.
+- **Supported platforms are `win32-x64`, `linux-x64` and `darwin-arm64`, and macOS is untested.** These are the platforms the pinned tools (Archon, RTK) have a download for. Windows and Linux x64 have been tested; `darwin-arm64` has pinned assets but nothing has run on it. On any other platform (`darwin-x64`, `linux-arm64`, `win32-arm64`) `hb init` refuses before it writes `hornbook.json` or adds a remote, giving the list in its error; `hb apply` refuses after the build and before the release is activated (the build has already written `hornbook.lock.json`, `.hornbook/.gitignore` and the build folder); `hb doctor` prints a platform line, warns and gives one next step in place of the `hb tools` steps. On a supported platform, successful `hb init` prints the list on stderr and includes it as `platforms` in its JSON result. Each refusal names this platform, the list and the options: use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for the platform to be pinned. The [support matrix](capabilities.md#supported-platforms) has the evidence per platform. One known Windows gap: when an installed workflow’s Claude prompt step declares an active release plugin, the plugin preflight searches the run’s step PATH. It cannot start the npm-installed `claude.cmd` shim and refuses before any model call; the [support matrix](capabilities.md#support-matrix) has the row and the [DH-951 evidence](evidence.md#dh-951-windows-npm-installed-claudecmd-in-the-plugin-preflight) has the probe.
 - **Detached runs survive the command, not a machine restart.** A run whose supervisor stopped is reported as unsupervised, and nothing cancels it. A supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
 - **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed; its caller refuses after 60 seconds, records nothing and says so. Nothing else is locked: a run that is not waited for or checked is not recorded at all.
 - **Same commands, not yet identical protections.** Some protections, such as the large-file read guard, run only in Claude Code today. `docs/capabilities.md` lists, per tool, what is enforced, what is only guidance, and what is unavailable.
@@ -158,6 +163,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [docs/decision-record.md](decision-record.md): why it is built this way.
 - [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
 - [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs the files named `*.test.mjs` under `test/`, and `npm test -- <file>...` only the existing `*.test.mjs` files it names, wherever they are; helpers and fixtures may live there too. Each test may run for at most 30 minutes; a test that does not settle by then fails, and its file's other tests still run.
+- This repository’s [changed tier](testing.md#the-changed-tier) runs the quick tier, changed test files and mapped documentation, help and shipped-text readers. It uses a committed diff and falls back to the whole suite when the base or diff is unusable. The lane check covers dependencies outside the map.
 - [Python and Go fixture checks](guide/getting-started.md#python-and-go-fixture-checks) exercise native test commands through installed Hornbook check gates.
 - This repository's `npm test -- test/<file>.test.mjs` runs only the files it names, and the whole suite runs its quick source scans first and stops when one fails. A launch is confirmed within 5 minutes and a status read is given 60 seconds, because the machine is busy as a rule; [docs/testing.md](testing.md#time-limits-on-a-busy-machine) gives the rules for time limits.
 - The tool itself explains what is missing: run `hb task status <id>`, `hb doctor`, or `hb` with no arguments.

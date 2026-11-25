@@ -2,6 +2,7 @@
 // approving review of that head already on the ledger by someone else, and passed checks; it skips the groom, the
 // separate READY approval, the claim and the run, and nothing else. Every gap is named and nothing is written.
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -271,6 +272,84 @@ test('direct refuses an accepted code finding with no repair evidence and a depe
   assert.equal(stageOf(p.project, 'DH-2'), 'REFINING');
 });
 
+function twoHeadFinding(p, severity, modern = {}) {
+  p.review('DH-1', 1, REVIEWER, { verdict: 'request changes', findings: [{ id: 'F1', severity, text: 'breaks' }], ...modern });
+  return task(p.project, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'review').receipt;
+}
+
+test('direct records exact-range review coverage of an unadjudicated legacy should', () => {
+  const p = project(2);
+  const receipt = twoHeadFinding(p, 'should');
+  p.review('DH-1', 2, REVIEWER, { base: p.commits[0], coverage: [{ receipt, finding: 'F1', result: 'resolved' }] });
+  const result = direct(p, ['DH-1', ...range(p, 2, 0)]);
+  assert.equal(result.status, 0, result.stderr);
+  const status = task(p.project, ['status', 'DH-1', '--json']);
+  assert.deepEqual([status.stage, status.direct.range], ['ACCEPTANCE', { base: p.commits[0], head: p.commits[2] }]);
+});
+
+test('direct counts reviewedRange coverage from a confirmed code recheck of an unadjudicated blocker', () => {
+  const p = project(2);
+  const [base, , head] = p.commits;
+  const receipt = twoHeadFinding(p, 'blocker', { policy: 'defects-only-v1', advice: [] });
+  const source = git(p.project, 'show', 'origin/hb/backlog:' + receipt);
+  const run = 'recheck-run', node = 'review';
+  // Replay a confirmed receipt on the fixture ledger. The live recheck selector only offers accepted findings.
+  const recheck = {
+    type: 'recheck', task: 'DH-1', role: 'reviewer', run, node, subject: 'code', head, findings: [],
+    actor: { kind: 'workflow-node', id: `archon:${run}:${node}`, host: 'codex', model: 'test', session: `${run}:${node}` },
+    reviewedRange: { base, head, merges: [] }, proposalDigest: 'a'.repeat(64), confirmedBy: 'claude:coord',
+    sources: [{ receipt, hash: createHash('sha256').update(source + '\n').digest('hex') }],
+    coverage: [{ receipt, finding: 'F1', result: 'resolved' }],
+  };
+  task(p.project, ['record-batch', '--file', p.json('recheck-batch.json', { receipts: [recheck] })], { as: 'claude:coord' });
+  p.review('DH-1', 2, REVIEWER, { base });
+  const result = direct(p, ['DH-1', ...range(p, 2, 0)]);
+  assert.equal(result.status, 0, result.stderr);
+  const status = task(p.project, ['status', 'DH-1', '--json']);
+  assert.deepEqual([status.stage, status.direct.range], ['ACCEPTANCE', { base, head }]);
+});
+
+test('direct refuses open or deferred code findings despite an exact-range approval', () => {
+  const p = project(3);
+  const [base, , head] = p.commits;
+  const receipt = twoHeadFinding(p, 'blocker', { policy: 'defects-only-v1', advice: [] });
+  const coverage = (result = 'resolved') => [{ receipt, finding: 'F1', result }];
+  const review = (options, as = REVIEWER, i = 2) => p.review('DH-1', i, as, { base, ...options });
+  const refused = (reason, deferred = false) => {
+    const before = git(p.project, 'rev-parse', 'origin/hb/backlog');
+    const result = direct(p, ['DH-1', ...range(p, 2, 0)]);
+    assert.equal(result.status, 1, reason);
+    assert.ok(result.stderr.includes(`unadjudicated material findings ${receipt}#F1${deferred ? ' (deferred)' : ''}`), result.stderr);
+    assert.doesNotMatch(result.stderr, /no approving review/);
+    git(p.project, 'fetch', '-q', 'origin');
+    assert.equal(git(p.project, 'rev-parse', 'origin/hb/backlog'), before, reason);
+  };
+  review({});
+  refused('no coverage');
+  review({ base: p.commits[1], coverage: coverage() });
+  refused('wrong base');
+  review({ coverage: coverage() }, REVIEWER, 3);
+  refused('wrong head');
+  task(p.project, ['record', 'DH-1', 'recheck', '--file', p.json('head-only.json', { subject: 'code', head, findings: [], coverage: coverage() })], { as: REVIEWER });
+  refused('head-only recheck');
+  task(p.project, ['record', 'DH-1', 'recheck', '--file', p.json('mismatched-range.json', {
+    subject: 'code', head, reviewedRange: { base, head: p.commits[1], merges: [] }, findings: [], coverage: coverage(),
+  })], { as: REVIEWER });
+  refused('recheck reviewedRange has a different head');
+  review({ coverage: coverage() }, BUILDER);
+  refused('named implementer');
+  review({ coverage: coverage() }, 'claude:impl');
+  task(p.project, ['record', 'DH-1', 'run', '--file', p.json('implementer.json', { run: 'build-run', head, verdict: 'pass', implementers: ['claude:impl'] })], { as: 'claude:coord' });
+  refused('ledger-recorded implementer');
+  review({ coverage: coverage() });
+  review({ coverage: coverage('unresolved') });
+  refused('latest coverage is unresolved');
+  review({ coverage: coverage() });
+  task(p.project, ['record', 'DH-1', 'adjudication', '--file', p.json('deferred.json', {
+    subject: 'code', dispositions: [{ receipt, finding: 'F1', disposition: 'deferred', note: 'wait' }],
+  })], { as: 'claude:coord' });
+  refused('deferred despite coverage', true);
+});
 
 test('direct honors the answer to an old task finding through approval, review and finished release', () => {
   const p = project(1);

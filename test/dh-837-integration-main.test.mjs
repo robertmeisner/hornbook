@@ -1,4 +1,4 @@
-// DH-837: harness.json lets the coordinators integrate into main, and AGENTS.md states the legacy retirement rule (DH-185).
+// DH-837: hornbook.json lets the coordinators integrate into main, and AGENTS.md states the legacy retirement rule (DH-185).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -8,7 +8,7 @@ import { permission } from '../src/integrate.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const harnessText = fs.readFileSync(path.join(root, 'harness.json'), 'utf8');
+const harnessText = fs.readFileSync(path.join(root, 'hornbook.json'), 'utf8');
 const allow = JSON.parse(harnessText).integration.allow;
 const entriesFor = (target) => allow.filter((e) => e.target === target);
 const COORDINATORS = entriesFor('hb/task/DH-2')[0]?.actors ?? [];

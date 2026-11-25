@@ -2,7 +2,7 @@
 // `advisory` (text a model may ignore), `absent`, `partial` (some workflow nodes only) or `unmeasured`. Pure: hb doctor reads
 // the machine and the installed workflow files and passes the facts in, so the answer is the same in a test and in doctor.
 import { NODE_CORE_MARK } from './build.mjs';
-import { parseNodes } from './models.mjs';
+import { nodePlugins, parseNodes } from './models.mjs';
 import { pinnedRtk } from './tools.mjs';
 
 // What each Archon version's Codex provider does with a node's `systemPrompt`, from a static reading of the provider, not a run
@@ -17,9 +17,6 @@ export const CONTEXTS = { claudeSession: 'claude session', codexSession: 'codex 
 export const STATES = ['enforced', 'advisory', 'absent', 'partial', 'unmeasured'];
 
 const cell = (state, reason, without) => ({ state, reason, ...(without && { without }) });
-
-// The entries of a `plugins:` value in inline or block form: quoted or bare scalars, with comments and list dashes dropped.
-const pluginEntries = (text) => [...text.replace(/^\s*plugins:/, '').matchAll(/"([^"\n]*)"|'([^'\n]*)'|(?<!\S)#[^\n]*|(?<!\S)-(?!\S)|([^\s,[\]"']+)/g)].map((m) => m[1] ?? m[2] ?? m[3]).filter((e) => e !== undefined);
 
 // The line numbers of a workflow file that are YAML comments (DH-936): `#` first on the line, outside a block scalar's content
 // (every line indented deeper than the `key: |` or `key: >` line above it, where a `#` line is prompt text), and not a
@@ -41,7 +38,8 @@ function commentLines(lines) {
 // file's), the entries of its own `plugins:` list, whether it carries the policy or Ponytail's rules in its text, and the
 // node it resumes.
 function aiNodes(workflow, text) {
-  const { lines, nodes, owner } = parseNodes(text);
+  const parsed = parseNodes(text);
+  const { lines, nodes, owner } = parsed;
   const comments = commentLines(lines);
   const fileProvider = /^provider:[ \t]*["']?([\w-]+)/m.exec(text)?.[1] ?? null;
   // The lines of a key, up to the next key of the node: its value and any block under it.
@@ -62,7 +60,7 @@ function aiNodes(workflow, text) {
       workflow, id: node.id, loop: node.loop,
       provider: /provider:[ \t]*["']?([\w-]+)/.exec(read('provider'))?.[1] ?? fileProvider,
       resume: /resume:[ \t]*["']?([\w-]+)/.exec(read('context'))?.[1] ?? null,
-      plugins: pluginEntries(read('plugins')),
+      plugins: nodePlugins(parsed, node),
       // Archon ignores `systemPrompt` on a loop node, which reads .shared/policy.md instead (docs/evidence.md). The implement and
       // fix prompts carry the node core as text, which ends in a closing line holding NODE_CORE_MARK (DH-776).
       // shortcut: a base policy without a `## Further rules` line has no closing line, so its whole text inlined in a prompt is not recognised; its build warns, and a base pin with the line fixes it.

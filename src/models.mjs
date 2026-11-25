@@ -129,7 +129,7 @@ export function parseNodes(text) {
   const owner = [];
   let open = [];
   lines.forEach((l, i) => {
-    if (l.trim()) {
+    if (l.trim() && (!l.trimStart().startsWith('#') || l.trimStart().startsWith('#hb-claude '))) {
       const indent = l.match(/^ */)[0].length;
       open = open.filter((n) => indent > n.indent);
       const id = l.match(/^( {2}| {8})- id: ([\w-]+)/);
@@ -139,8 +139,8 @@ export function parseNodes(text) {
         open.push(node);
       } else {
         const node = open.at(-1);
-        const key = node && l.match(new RegExp(`^ {${node.keyIndent}}(#hb-claude )?([A-Za-z_][\\w-]*):`));
-        if (key) node.keys.push({ name: key[2], line: i, claudeOnly: Boolean(key[1]) });
+        const key = node && l.match(new RegExp(`^ {${node.keyIndent}}(#hb-claude )?(["']?)([A-Za-z_][\\w-]*)\\2[ \\t]*:`));
+        if (key) node.keys.push({ name: key[3], line: i, claudeOnly: Boolean(key[1]) });
       }
     }
     owner[i] = open.at(-1) ?? null;
@@ -151,6 +151,30 @@ export function parseNodes(text) {
     n.ai = n.loop || plain.includes('prompt');
   }
   return { lines, nodes, owner };
+}
+
+// Inline or block plugin lists in installed workflows. The owning key bounds the list, so prompt text cannot add entries.
+export function nodePlugins({ lines, owner }, node) {
+  const at = node.keys.findIndex((key) => key.name === 'plugins' && !key.claudeOnly);
+  if (at < 0) return [];
+  const from = node.keys[at].line;
+  let to = from + 1;
+  while (to < (node.keys[at + 1]?.line ?? lines.length) && owner[to] === node) to++;
+  const value = lines.slice(from, to).join('\n').replace(/^[^:]*:/, '').trim();
+  const items = [];
+  if (value.startsWith('[')) {
+    // A quote opens a scalar only at the start of an entry, and a plain scalar can span lines.
+    const entry = /(?:\s|#[^\n]*\n)*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^"'\s,\[\]#](?:(?!\s#)[^,\]])*)(?:\s|#[^\n]*\n)*([,\]])/gy;
+    entry.lastIndex = 1;
+    for (let match; (match = entry.exec(value));) {
+      items.push(match[1]);
+      if (match[2] === ']') break;
+    }
+  } else {
+    const entries = /^[ \t]*-[ \t]+("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|.*?)(?:[ \t]+#.*)?$/gm;
+    for (const match of value.matchAll(entries)) items.push(match[1]);
+  }
+  return items.map((item) => item.trim().replace(/^(["'])(.*)\1$/, '$2')).filter(Boolean);
 }
 
 // Workflow-qualified keys outrank unqualified ones, which outrank default; within a level an exact key outranks wildcards.

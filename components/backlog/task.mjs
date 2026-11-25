@@ -605,10 +605,44 @@ const linkText = (d) => [
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.direct ? ' (direct)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
 
 const defaultBranch = (model) => model.hb.integration ?? 'main';
+const TARGET_FIELDS = ['baseline', 'integration'];
+const blankTaskTarget = (value) => value == null || (typeof value === 'string' && !value.trim());
+
+function fullObjectId(value) {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value)) return false;
+  const format = git(call.project, ['rev-parse', '--show-object-format']).out;
+  return value.length === (format === 'sha256' ? 64 : 40);
+}
+
+function localCommitRevision(ref) {
+  // The protocol restriction also prevents transfers on Git versions without GIT_NO_LAZY_FETCH.
+  const options = { allowFail: true, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } };
+  const resolved = git(call.project, ['rev-parse', '--verify', '--end-of-options', ref], options);
+  // Peel the resolved object ID so the commit suffix cannot alter a path or commit-message search.
+  return resolved.ok && git(call.project, ['cat-file', '-e', `${resolved.out}^{commit}`], options).ok;
+}
+
+function assertTaskTarget(id, field, value, recovery = '') {
+  if (typeof value === 'string' && value && !value.includes('\0')) {
+    // Match run preflight's literal ref rule without expanding branch shorthands such as @{-1}.
+    const branch = !value.startsWith('-') && git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok;
+    // A full object ID also passes check-ref-format. Require a local commit or a known branch with that exact name.
+    if (branch && (field === 'integration' || !fullObjectId(value))) return;
+    if (field === 'baseline') {
+      const revisions = [`refs/remotes/origin/${value}`, value];
+      if (branch) revisions.push(`refs/heads/${value}`);
+      if (revisions.some(localCommitRevision)) return;
+    }
+  }
+  const forms = field === 'baseline' ? 'a literal Git branch name or a revision that resolves locally to a commit' : 'a literal Git branch name on origin';
+  throw refuse(`${id} ${field} has invalid value ${JSON.stringify(value ?? '')}. Use ${forms}. ${recovery}`.trimEnd());
+}
+
 function creationBranches(model, source) {
   if (source === undefined) return { baseline: defaultBranch(model), integration: defaultBranch(model) };
   const t = task(model, source);
-  for (const field of ['baseline', 'integration']) if (typeof t.meta[field] !== 'string' || !t.meta[field].trim()) throw new Error(`source task ${source} is missing ${field}`);
+  for (const field of TARGET_FIELDS) if (blankTaskTarget(t.meta[field])) throw new Error(`source task ${source} is missing ${field}`);
+  for (const field of TARGET_FIELDS) assertTaskTarget(`source task ${t.id}`, field, t.meta[field], 'Create the new task without --source-task to use the ledger defaults.');
   return { baseline: t.meta.baseline, integration: t.meta.integration };
 }
 function branchMismatches(model, t) {
@@ -1890,6 +1924,11 @@ const commands = {
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
       const parsed = parseTask(content);
+      for (const field of TARGET_FIELDS) {
+        const value = parsed.meta[field];
+        if (blankTaskTarget(value)) continue;
+        if (canonical(value) !== canonical(current?.meta[field])) assertTaskTarget(id, field, value);
+      }
       // The card's optional effort names a thinking level (DH-1032); an empty value reads as absent. It stays outside the
       // versioned fields, so setting it keeps the version, grill, reviews and READY approval as they are.
       const effort = parsed.meta.effort === undefined || parsed.meta.effort === null ? '' : String(parsed.meta.effort).trim();
@@ -2466,6 +2505,7 @@ const commands = {
         const reasons = gate.ok ? [] : [...gate.reasons];
         if (listed.length && !reasons.some((r) => r.startsWith('unadjudicated material findings'))) reasons.push(`unadjudicated material findings: ${listed.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ')}`);
         if (reasons.length) throw refuse(notReady(id, reasons));
+        for (const field of TARGET_FIELDS) assertTaskTarget(id, field, t.meta[field]);
       };
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
@@ -2849,7 +2889,7 @@ const commands = {
 
   // Tasks delivered outside the workflows, on the owner's explicit instruction or in an emergency repair; never a way
   // past a failing gate. It skips the groom, the separate READY approval, the claim and the run, and nothing else: each
-  // task needs a Description, a decision on every material finding, its own range ending on its integration branch, an
+  // task needs a Description, settled material findings, its own range ending on its integration branch, an
   // approving review of that head on the ledger by someone other than the actor and its implementers, and passed checks
   // on that head or on an integration commit that contains it. One ledger write records them all, marked direct, and
   // each task goes to ACCEPTANCE for its owner. The tasks of unfinished runs come only from hb, in-process (call.live).
@@ -2907,7 +2947,6 @@ const commands = {
         if (call.live.includes(id)) no('it is in a run that has not ended; let the run end or cancel it first');
         const named = [...new Set(built.split(','))];
         const implementers = new Set([...named, ...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id), ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
-        for (const gap of directGaps(t, valid, implementers)) no(gap);
         const integration = t.meta.integration || defaultBranch(model);
         if (!fetched.has(integration)) {
           const f = lockRetry(() => git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${integration}:refs/remotes/origin/${integration}`], { allowFail: true }));
@@ -2916,6 +2955,7 @@ const commands = {
         }
         const tip = `refs/remotes/origin/${integration}`;
         const [base, head, checked] = [sha(baseRev), sha(headRev), sha(ran.commit)];
+        for (const gap of directGaps(t, valid, implementers, base && head ? { base, head } : undefined)) no(gap);
         if (!base || !head) { no(`${!base ? baseRev : headRev} is not a commit in this repository`); continue; }
         if (!ancestor(head, tip)) no(`its head ${head.slice(0, 12)} is not on origin/${integration}, its integration branch`);
         if (base === head || !ancestor(base, head)) no(`its range ${base.slice(0, 12)}..${head.slice(0, 12)} is empty, or its base is not an ancestor of its head`);
@@ -3755,12 +3795,14 @@ function claimPlan(model, id, actor, settings) {
   const list = model.receipts.get(id) ?? [];
   const priorClaims = list.filter((r) => r.type === 'claim');
   let baseline, extraRefs = [], leases = [], restart;
+  const base = t.meta.integration || 'main';
+  if (!current) assertTaskTarget(id, 'integration', base,
+    `Have the PO or recorded delegate run hb task scope-change ${id} --reason "<reason>" --regrill --as <po-or-delegate>, then edit integration and any malformed baseline and run hb task save ${id} --as <po-or-delegate>. Re-groom the task and obtain READY approval again before claiming.`);
   if (current) baseline = current.baseline;
   else if (remoteBranch) {
     // A released claim can leave the task branch on an older integration head. Read both heads, then move the
     // branch only when it has no commit of its own. A missing origin/<base> fails here, as it does on a first
     // claim, rather than reusing the old baseline.
-    const base = t.meta.integration || 'main';
     const args = ['fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`, `+refs/heads/${base}:refs/remotes/origin/${base}`];
     const fetched = lockRetry(() => git(call.project, args, { allowFail: true }));
     if (!fetched.ok) throw new Error(fetchFailure(`${branch} and ${base}`, fetched.err));
@@ -3782,7 +3824,6 @@ function claimPlan(model, id, actor, settings) {
       baseline = priorClaims[0].baseline;
     }
   } else {
-    const base = t.meta.integration || 'main';
     const args = ['fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`];
     const fetched = lockRetry(() => git(call.project, args, { allowFail: true }));
     if (!fetched.ok) throw new Error(isLockRace(fetched.err) ? fetchFailure(base, fetched.err) : `git ${args.join(' ')}: ${fetched.err}`);

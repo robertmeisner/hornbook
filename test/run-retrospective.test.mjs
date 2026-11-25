@@ -391,7 +391,8 @@ function unlockedHb() {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-unlocked-'));
   const repo = path.resolve(import.meta.dirname, '..');
   for (const d of ['bin', 'src', 'components', 'profiles', 'model-sets']) fs.cpSync(path.join(repo, d), path.join(root, d), { recursive: true });
-  for (const f of ['package.json', 'harness.json']) fs.copyFileSync(path.join(repo, f), path.join(root, f));
+  fs.copyFileSync(path.join(repo, 'package.json'), path.join(root, 'package.json'));
+  fs.copyFileSync(path.join(repo, 'hornbook.json'), path.join(root, 'harness.json'));
   const file = path.join(root, 'src/archon.mjs');
   const src = fs.readFileSync(file, 'utf8');
   const head = 'export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollMs = 250, say = (m) => console.error(m) } = {}) {\n';

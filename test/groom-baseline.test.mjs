@@ -149,6 +149,35 @@ test('missing baseline blocks and no checks is explicit', () => {
   const empty = run({}); assert.equal(empty.proc.status, 0, empty.proc.stderr); assert.match(empty.proc.stderr, /no configured checks/);
 });
 
+test('groom resolves a commit-message search as written', () => {
+  const ref = ':/^baseline';
+  assert.equal(git('rev-parse', '--verify', ref), baseline);
+  const result = run({}, { ref });
+  assert.equal(result.proc.status, 0, result.proc.stderr);
+  assert.equal(result.result.contract.baseline, baseline);
+});
+
+test('groom resolves a commit abbreviation shared with a blob', () => {
+  const cwd = path.join(tmp, 'ambiguous-baseline');
+  git('init', '-q', '--object-format=sha1', '-b', 'main', cwd);
+  const object = (type, input) => execFileSync('git', ['hash-object', '-w', '-t', type, '--stdin'], { cwd, input, encoding: 'utf8', windowsHide: true }).trim();
+  // Fixed object bytes produce the same four-digit prefix under SHA-1.
+  const identity = 'Test <test@example.test> 1700000000 +0000';
+  const commit = object('commit', `tree ${object('tree', '')}\nauthor ${identity}\ncommitter ${identity}\n\nAbbreviated baseline\n`);
+  const ref = commit.slice(0, 4);
+  const blob = object('blob', 'Collision 108696');
+  assert.equal(blob.slice(0, 4), ref);
+  assert.notEqual(gitTry('-C', cwd, 'rev-parse', '--verify', ref).status, 0);
+  const options = { cwd, sharedDir: path.join(cwd, sharedRel) };
+  const result = run({}, { ...options, ref });
+  assert.equal(result.proc.status, 0, result.proc.stderr);
+  assert.equal(result.result.contract.baseline, commit);
+
+  const nonCommit = run({}, { ...options, ref: blob });
+  assert.equal(nonCommit.proc.status, 1, nonCommit.proc.stderr);
+  assert.match(nonCommit.proc.stderr, new RegExp(`groom baseline ${blob} is unavailable`));
+});
+
 test('only host-bound passing evidence is reused; altered logs and contracts cause fresh checks', () => {
   const first = run({ check: command }); assert.equal(first.proc.status, 0, first.proc.stderr); assert.ok(record(first));
   const before = count();

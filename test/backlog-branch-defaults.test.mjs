@@ -1,12 +1,204 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTask } from '../components/backlog/lib/format.mjs';
-import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
+import { parseTask, setField } from '../components/backlog/lib/format.mjs';
+import { fixtures, git, importCommits, ledgerTip, run, snapshot, task, taskFile, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 
 const actor = { as: 'human:robert' };
 const meta = (project, id) => parseTask(fs.readFileSync(taskPath(project, id), 'utf8')).meta;
+const badTarget = 'cori-schema main';
+const targets = ['baseline', 'integration'];
+const ready = (id) => ['ready', id, '--channel', 'approved in fixture'];
+const worker = { as: 'codex:w1' };
+
+function editTarget(project, id, field, value) {
+  const file = taskPath(project, id);
+  fs.writeFileSync(file, setField(fs.readFileSync(file, 'utf8'), field, value));
+}
+
+function targetRefusal({ project, remote }, args, as, id, field, value = badTarget) {
+  const before = ledgerTip(remote);
+  const result = run(project, args, as);
+  assert.equal(result.status, 1, result.stderr || result.stdout);
+  assert.ok(result.stderr.includes(`${id} ${field}`), result.stderr);
+  assert.ok(result.stderr.includes(JSON.stringify(value)), result.stderr);
+  assert.match(result.stderr, /literal Git branch name/);
+  assert.match(result.stderr, field === 'baseline' ? /revision that resolves locally to a commit/ : /on origin/);
+  assert.equal(ledgerTip(remote), before);
+  return result.stderr;
+}
+
+const legacyTargets = () => snapshot('legacy targets', () => {
+  const p = fixtures.tasks(0);
+  const specs = [
+    ['REFINING', { baseline: badTarget }],
+    ['REFINING', { integration: badTarget }],
+    ['READY', { integration: badTarget }],
+    ['REFINING', { baseline: badTarget, integration: badTarget, dependencies: ['DH-3'] }],
+    ['READY', {}],
+  ];
+  const tasks = specs.map(([legacyStage, fields], i) => {
+    const { meta, sections } = parseTask(taskFile(`DH-${i + 1}`)[1]);
+    delete meta.status;
+    return { meta: { ...meta, ...fields, ordinal: i + 1 }, sections, legacyStage, history: 'legacy fixture' };
+  });
+  task(p.project, ['migrate', '--manifest', writeJsonFile(p.root, 'legacy.json', { schema: 1, tasks })], { as: 'claude:coord' });
+  return p;
+});
+
+function grill(project, root, id) {
+  task(project, ['record', id, 'grill', '--file', writeJsonFile(root, 'empty-grill.json', { findings: [] })], { as: 'claude:reviewer' });
+}
+
+function seedLegacyBaseline({ project, remote }, yaml) {
+  const file = taskPath(project, 'DH-1');
+  const rel = path.relative(path.join(project, 'backlog'), file).split(path.sep).join('/');
+  const ref = 'refs/heads/hb/backlog';
+  const raw = git(remote, 'show', `${ref}:${rel}`);
+  importCommits(remote, ref, [{ files: { [rel]: raw.replace(/^baseline:.*$/m, `baseline: ${yaml}`) + '\n' } }]);
+  git(project, 'fetch', '-q', 'origin', `${ref}:refs/remotes/origin/hb/backlog`);
+}
+
+test('baseline validation does not retrieve an object from a promisor remote', () => {
+  const p = fixtures.tasks(1);
+  const { project, remote } = p;
+  const tree = git(remote, 'rev-parse', 'main^{tree}');
+  const baseline = git(remote, '-c', 'user.name=fixture', '-c', 'user.email=f@example.com', 'commit-tree', tree, '-m', 'Promised baseline');
+  git(remote, 'update-ref', 'refs/heads/promised', baseline);
+  git(remote, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+  git(project, 'config', 'remote.origin.promisor', 'true');
+  const locallyAvailable = () => spawnSync('git', ['cat-file', '-e', baseline], {
+    cwd: project, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' }, windowsHide: true,
+  }).status === 0;
+  assert.equal(locallyAvailable(), false);
+  editTarget(project, 'DH-1', 'baseline', baseline);
+  targetRefusal(p, ['save', 'DH-1'], actor, 'DH-1', 'baseline', baseline);
+  assert.equal(locallyAvailable(), false);
+  seedLegacyBaseline(p, JSON.stringify(baseline));
+  targetRefusal(p, ['new', 'Copy a promised baseline', '--source-task', 'DH-1', '--no-fetch'], actor, 'DH-1', 'baseline', baseline);
+  assert.equal(locallyAvailable(), false);
+});
+
+test('baseline validation refuses a path to a blob even when a suffixed path exists', () => {
+  const p = fixtures.tasks(1);
+  const { project } = p;
+  fs.writeFileSync(path.join(project, 'app.txt^{commit}'), 'another blob\n');
+  git(project, 'add', '--', 'app.txt^{commit}');
+  git(project, 'commit', '-qm', 'Commit the suffixed path');
+  editTarget(project, 'DH-1', 'baseline', 'HEAD:app.txt');
+  targetRefusal(p, ['save', 'DH-1'], actor, 'DH-1', 'baseline', 'HEAD:app.txt');
+});
+
+test('baseline validation accepts a commit-message search unchanged', () => {
+  const { project } = fixtures.tasks(1);
+  git(project, 'commit', '--allow-empty', '-qm', 'Record baseline for probe');
+  const baseline = ':/Record baseline for probe';
+  editTarget(project, 'DH-1', 'baseline', baseline);
+  task(project, ['save', 'DH-1'], actor);
+  assert.equal(meta(project, 'DH-1').baseline, baseline);
+});
+
+test('hex branch names of a different object-ID length need no local tracking ref', () => {
+  const { project, remote } = fixtures.tasks(1);
+  const head = git(project, 'rev-parse', 'HEAD');
+  const branch = 'b'.repeat(head.length === 40 ? 64 : 40);
+  git(remote, 'update-ref', `refs/heads/${branch}`, head);
+  assert.equal(git(project, 'for-each-ref', '--format=%(refname)', `refs/remotes/origin/${branch}`), '');
+  editTarget(project, 'DH-1', 'baseline', branch);
+  task(project, ['save', 'DH-1'], actor);
+  assert.equal(meta(project, 'DH-1').baseline, branch);
+});
+
+test('source copy reports a legacy list-valued baseline as invalid', () => {
+  const p = fixtures.tasks(1);
+  seedLegacyBaseline(p, '[main]');
+  for (const flags of [[], ['--no-fetch']]) {
+    const error = targetRefusal(p, ['new', 'Copy a list target', '--source-task', 'DH-1', ...flags], actor, 'DH-1', 'baseline', ['main']);
+    assert.match(error, /without --source-task/);
+  }
+});
+
+test('save refuses a changed malformed target without writing the ledger', () => {
+  const p = fixtures.tasks(1);
+  const original = fs.readFileSync(taskPath(p.project, 'DH-1'), 'utf8');
+  for (const field of targets) {
+    fs.writeFileSync(taskPath(p.project, 'DH-1'), setField(original, field, badTarget));
+    targetRefusal(p, ['save', 'DH-1'], actor, 'DH-1', field);
+  }
+});
+
+test('save refuses a full commit ID that resolves to neither a local commit nor a known branch', () => {
+  const p = fixtures.tasks(1);
+  const missingCommit = 'f'.repeat(git(p.project, 'rev-parse', 'HEAD').length);
+  editTarget(p.project, 'DH-1', 'baseline', missingCommit);
+  targetRefusal(p, ['save', 'DH-1'], actor, 'DH-1', 'baseline', missingCommit);
+});
+
+test('a legacy draft can save a target correction one field at a time', () => {
+  const { project } = legacyTargets();
+  editTarget(project, 'DH-4', 'baseline', 'main');
+  task(project, ['save', 'DH-4'], actor);
+  assert.equal(meta(project, 'DH-4').baseline, 'main');
+  assert.equal(meta(project, 'DH-4').integration, badTarget);
+});
+
+test('ready refuses malformed targets on otherwise approvable legacy drafts', () => {
+  const p = legacyTargets();
+  for (const [i, field] of targets.entries()) {
+    const id = `DH-${i + 1}`;
+    grill(p.project, p.root, id);
+    targetRefusal(p, ready(id), actor, id, field);
+  }
+  task(p.project, [...ready('DH-1'), '--decline'], actor);
+});
+
+test('source copy validates both fields with or without fetching', () => {
+  const p = legacyTargets();
+  for (const [i, field] of targets.entries()) {
+    const id = `DH-${i + 1}`;
+    for (const flags of [[], ['--no-fetch']]) {
+      const error = targetRefusal(p, ['new', 'Copy legacy targets', '--source-task', id, ...flags], actor, id, field);
+      assert.match(error, /without --source-task/);
+    }
+  }
+});
+
+test('legacy claim refuses a malformed integration before creating a branch', () => {
+  const p = legacyTargets();
+  const id = 'DH-3';
+  const error = targetRefusal(p, ['claim', id], worker, id, 'integration');
+  assert.match(error, /PO or recorded delegate.*scope-change .*--regrill.*edit.*save.*Re-groom.*READY/);
+  assert.equal(git(p.remote, 'for-each-ref', '--format=%(refname)', `refs/heads/hb/task/${id}`), '');
+  assert.equal(task(p.project, ['status', id, '--json']).claim, null);
+});
+
+test('next skips the malformed legacy integration and claims the next READY task', () => {
+  const { project } = legacyTargets();
+  assert.equal(task(project, ['next', '--json'], worker).id, 'DH-5');
+});
+
+test('ready accepts a local commit baseline and claim starts from the slash branch on origin', () => {
+  const p = fixtures.tasks(1);
+  const { project, remote, root } = p;
+  const baseline = git(project, 'rev-parse', 'HEAD');
+  assert.equal(git(project, 'for-each-ref', '--format=%(refname)', `refs/heads/${baseline}`), '');
+  git(project, 'commit', '-qm', 'Release tip', '--allow-empty');
+  const head = git(project, 'rev-parse', 'HEAD');
+  assert.notEqual(baseline, head);
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/release/next');
+  editTarget(project, 'DH-1', 'baseline', 'release/next~1');
+  task(project, ['save', 'DH-1'], actor);
+  editTarget(project, 'DH-1', 'baseline', baseline);
+  editTarget(project, 'DH-1', 'integration', 'release/next');
+  task(project, ['save', 'DH-1'], actor);
+  grill(project, root, 'DH-1');
+  task(project, ready('DH-1'), actor);
+  task(project, ['claim', 'DH-1'], worker);
+  assert.equal(task(project, ['status', 'DH-1', '--json']).claim.baseline, head);
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/hb/task/DH-1'), head);
+});
 
 test('branch configuration, creation and source failures', () => {
   const p = fixtures.tasks(1), { project } = p;

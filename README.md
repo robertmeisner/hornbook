@@ -100,7 +100,9 @@ The repository's [Python and Go fixture checks](docs/guide/getting-started.md#py
 
 Some projects are graded by a benchmark runner or an outside evaluator, not by tests the harness can run. Such a project declares the exact string `"checks": "none"` in its manifest: `hb build` and `hb apply` accept it, each check gate records `not-applicable` with the declaring manifest file and line instead of a pass, `hb doctor` names the declaration, and `hb runs report` counts those builds in their own column. An empty `checks` map with no declaration is still refused, and on such a release a task cannot record check evidence or select the fast lane. See [checks judged outside the harness](docs/guide/checks.md#checks-judged-outside-the-harness).
 
-If creation with `--source-task` finds that source's integration branch missing on origin, restore the exact named local branch under existing push authority or create the new task without `--source-task` to use the ledger defaults. The refusal gives push advice as prose and leaves the source task's DONE state and claim unchanged. See [task branches](docs/guide/tasks.md#a-task-from-idea-to-done).
+A task's `baseline` is a literal Git branch name or a revision that resolves locally to a commit. Its `integration` is a literal branch name on the project's `origin`, such as `release/next`. Save checks changed nonblank values, READY approval and `--source-task` copies check both fields, and a fresh claim checks integration before fetching it. Correct a draft and save it again. For an approved card, follow the [authorized target correction](docs/guide/landing.md#correcting-a-tasks-integration-target).
+
+If a source task has an invalid target value, omit `--source-task` to use the ledger defaults. If creation finds that the source's integration branch is missing on origin, you can also restore that exact local branch under existing push authority. See [task branches](docs/guide/tasks.md#everyday-use).
 
 If doctor cannot choose among fetched branches, it names the ledger integration branch and the command to set the local origin default; if the ledger is unavailable, inspect it before choosing a branch.
 

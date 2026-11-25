@@ -325,13 +325,15 @@ test('streams test output without rereading the writable log and rejects an inte
   const fixture = join(TEST_TMP, 'harbor-tests.sh');
   writeFileSync(fixture, String.raw`
 set -uo pipefail -x
-LOG_FILE="$2"
+[[ "$#" = 0 ]] || exit 3
+[[ -d "$TMPDIR" && "$TMPDIR" == "$FIXTURE_LOG_ROOT"/pip.* ]] || exit 3
+LOG_FILE="$FIXTURE_LOG"
 export LOG_FILE
 exec 3>&1 4>&2
 exec > >(tee "$LOG_FILE") 2>&1
 set +x
 bash -c 'test "$PIP_NO_INDEX" = 1 && test "$PIP_FIND_LINKS" = /opt/benchmark/wheels' || exit 3
-bash -c 'printf "forged file" >"$LOG_FILE"; printf "actual output\n"; exit "$1"' fixture "$3" || true
+bash -c 'printf "forged file" >"$LOG_FILE"; printf "actual output\n"; exit "$1"' fixture "$FIXTURE_STATUS" || true
 exec 1>&3 2>&4
 exec 1>&3 2>&4
 `);
@@ -343,9 +345,13 @@ exec 1>&3 2>&4
     const script = options.argv[2];
     const capture = script.indexOf('exec 5>&1');
     assert.notEqual(capture, -1);
-    const wrapper = script.slice(capture).replace('/tests/test.sh', '"$1"');
-    const result = spawnSync('bash', ['-eu', '-c', wrapper,
-      'fixture', fixture, join(TEST_TMP, 'candidate.log'), String(status)], { encoding: 'utf8', windowsHide: true });
+    const wrapper = script.slice(capture).replace('/tests/test.sh', '"$FIXTURE_SCRIPT"')
+      .replace('/logs/verifier/', '"$FIXTURE_LOG_ROOT"/');
+    const result = spawnSync('bash', ['-eu', '-c', wrapper, 'fixture', 'base', 'test-sha', 'config-sha'], {
+      encoding: 'utf8', windowsHide: true,
+      env: { PATH: process.env.PATH, FIXTURE_SCRIPT: fixture, FIXTURE_LOG_ROOT: TEST_TMP,
+        FIXTURE_LOG: join(TEST_TMP, 'candidate.log'), FIXTURE_STATUS: String(status) },
+    });
     return { status: result.status === 0 ? 'exited' : 'agent-failure', stdout: result.stdout };
   });
   assert.equal(run(0).success, true);

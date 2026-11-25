@@ -292,6 +292,9 @@ fi
 exec 5>&1
 exec 6>/dev/null
 BASH_XTRACEFD=6
+# Pip's isolated Python build loads shared libraries, so its temp files cannot live on Docker's noexec tmpfs.
+TMPDIR=$(mktemp -d /logs/verifier/pip.XXXXXX)
+export TMPDIR
 export PIP_CONFIG_FILE=/dev/null PIP_NO_INDEX=1 PIP_FIND_LINKS=/opt/benchmark/wheels
 # Keep the adapter's test stream outside the candidate's writable filesystem.
 tee() {
@@ -308,6 +311,7 @@ observe_status() {
       if [[ "$in_test" = 1 ]]; then test_status="$1"; in_test=0; fi ;;
   esac
 }
+set -- # Conda's sourced activation script inherits the caller's positional arguments.
 # Capture the test status before the pinned script's "|| true" can discard it.
 set -T
 trap 'observe_status "$?" "$BASH_COMMAND"' DEBUG

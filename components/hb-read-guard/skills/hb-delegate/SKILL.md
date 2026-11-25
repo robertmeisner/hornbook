@@ -5,7 +5,7 @@ description: Send named project files to DeepSeek for an interactive bulk read o
 
 # Delegate named files
 
-Use in an interactive Claude Code project from its root on Linux or macOS. Set `"delegation": { "provider": "deepseek" }` in `hornbook.json` or the sole legacy `harness.json`. The optional `delegation.model` defaults to `deepseek-flash`. Keep `DEEPSEEK_API_KEY` in the authorized operator's interactive environment and use only the owner's existing approved recipient and spend limits.
+Use in an interactive Claude Code project from its root on Linux or macOS. Set `"delegation": { "provider": "deepseek" }` in `hornbook.json` or the project's sole legacy manifest. The optional `delegation.model` defaults to `deepseek-flash`. Keep `DEEPSEEK_API_KEY` in the authorized operator's interactive environment and use only the owner's existing approved recipient and spend limits.
 
 An authorized person sets `approved_usd` to the approved per-request amount in US dollars and runs the approval command in an interactive terminal.
 

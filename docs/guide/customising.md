@@ -38,7 +38,7 @@ A skill that is not in `archon.workflowSkills`, and a path inside a plugin folde
 
 ### Delegating named files
 
-In an interactive Claude Code project with the read guard installed, set `"delegation": { "provider": "deepseek" }` in `hornbook.json` or the sole legacy `harness.json`. The optional `delegation.model` defaults to `deepseek-flash`. Keep `DEEPSEEK_API_KEY` in the authorized operator's interactive environment. Use only the owner's existing approved recipient and spend limits.
+In an interactive Claude Code project with the read guard installed, set `"delegation": { "provider": "deepseek" }` in `hornbook.json` or the project's sole legacy manifest. The optional `delegation.model` defaults to `deepseek-flash`. Keep `DEEPSEEK_API_KEY` in the authorized operator's interactive environment. Use only the owner's existing approved recipient and spend limits.
 
 From the project root on Linux or macOS, an authorized person sets `approved_usd` to the approved per-request amount in US dollars and records it in an interactive terminal.
 

@@ -179,12 +179,13 @@ test('updating refuses a lone dangling pin before creating its target or another
 });
 
 // The standalone session-start hook checks the pairs before it can call even an older installed task script.
+// The installed delegation helper checks project manifests independently of the harness CLI.
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
-test('the copies of names.mjs are identical and only the standalone hook also names legacy settings', () => {
+test('the copies of names.mjs are identical and legacy settings literals are confined to the standalone entry points', () => {
   const copies = ['src/names.mjs', 'components/backlog/lib/names.mjs', 'components/workflows/.shared/names.mjs'];
   const scripts = ['src', 'bin', 'components'].flatMap((d) => walk(path.join(root, d))).filter((f) => f.endsWith('.mjs')).map((f) => path.relative(root, f).split(path.sep).join('/'));
   const literal = /\bharness(?:\.lock)?\.json\b/;
-  const allowed = [...copies, 'components/core/hooks/session-start.mjs'];
+  const allowed = [...copies, 'components/core/hooks/session-start.mjs', 'components/hb-read-guard/skills/hb-delegate/delegate.mjs'];
   const found = scripts.filter((f) => !allowed.includes(f) && fs.readFileSync(path.join(root, f), 'utf8').split('\n').some((l) => !/^\s*\/\//.test(l) && literal.test(l)));
   assert.deepEqual(found, []);
   const [first, ...rest] = copies.map((f) => fs.readFileSync(path.join(root, f)));

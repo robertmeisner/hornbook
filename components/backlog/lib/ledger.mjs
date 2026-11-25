@@ -5,12 +5,9 @@ import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask } from './format.mjs';
 import { originRoute } from './remotes.mjs';
-import { fetchFailure as originFetchFailure, isLockRace, lockRetry, LOCK_ATTEMPTS } from './ref-lock.mjs';
+import { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
 
-export { isLockRace, lockRetry } from './ref-lock.mjs';
-export const fetchFailure = (what, err, route = originRoute) => route.key
-  ? `cannot fetch ${what} from ${route.alias}${isLockRace(err) ? ` after ${LOCK_ATTEMPTS} attempts` : ''}: ${route.detail(err)}`
-  : originFetchFailure(what, err);
+export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
 
 export const BRANCH = 'hb/backlog';
 export const REMOTE_REF = `refs/remotes/origin/${BRANCH}`;

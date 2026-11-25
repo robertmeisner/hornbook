@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireHeavyCheckSync, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
@@ -634,6 +636,8 @@ function pushProofOf(j, candidate, runId, nonce, text) {
 // Runs this run's push of the candidate, with its output written to the attempt's own file. `j` gives the integration
 // branch and the pinned target; a lane passes its own.
 export function push(project, j, candidate, runId, nonce, fence, ledger) {
+  try { guardWorkflowWrite(workflowConfig(project, routeGit)); }
+  catch (e) { return { error: e.message }; }
   const dst = `refs/heads/${j.integration}`;
   const file = attemptFile(project, nonce);
   fs.mkdirSync(path.dirname(file), { recursive: true });

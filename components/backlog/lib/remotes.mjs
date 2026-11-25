@@ -73,14 +73,19 @@ function primaryCheckout(dir, ancestors, git, options) {
   return candidates[0];
 }
 
-function manifestAlias(primary) {
-  const file = path.join(primary, manifestName(primary));
+function manifestRoute(dir) {
+  const name = manifestName(dir);
   let manifest;
-  try { manifest = JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch (e) { if (e.code === 'ENOENT') return 'origin'; throw refuse('the primary project manifest could not be read as JSON'); }
+  try { manifest = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); }
+  catch (e) {
+    if (e.code === 'ENOENT') return { alias: 'origin' };
+    // JSON.parse can quote the manifest in its error message.
+    const issue = e instanceof SyntaxError ? 'invalid JSON' : `could not be read (${e.code ?? e.name})`;
+    return { alias: 'origin', manifestError: refuse(`${name}: ${issue}; fix the project manifest before writing Hornbook refs`) };
+  }
   const alias = Object.hasOwn(manifest ?? {}, 'workflowRemote') ? manifest.workflowRemote : 'origin';
   if (typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(alias)) throw refuse('set workflowRemote to a configured Git remote alias');
-  return alias;
+  return { alias };
 }
 
 // Linked worktrees share the primary checkout's manifest. Their own manifest can be part of a proposed change.
@@ -98,13 +103,17 @@ export function workflowConfig(project, git) {
   // The host can use a manifest below the worktree root. It cannot safely stage a separately routed project there.
   const shared = nearestGit && dir !== primary && real(commonDir(primary));
   const worktree = shared && ancestors.find((candidate) => real(commonDir(candidate)) === shared);
+  let nestedError;
   if (worktree && dir !== worktree) {
     const primaryDir = path.join(primary, path.relative(worktree, dir));
-    if (manifestAlias(dir) !== 'origin' || (primaryDir !== dir && manifestAlias(primaryDir) !== 'origin')) {
+    const nested = manifestRoute(dir);
+    const primaryNested = primaryDir === dir ? nested : manifestRoute(primaryDir);
+    if (nested.alias !== 'origin' || primaryNested.alias !== 'origin') {
       throw refuse('a nested project configures a private route; set workflowRemote in the primary checkout root');
     }
+    nestedError = nested.manifestError ?? primaryNested.manifestError;
   }
-  const alias = manifestAlias(primary);
+  const { alias, manifestError } = manifestRoute(primary);
   if (alias !== 'origin') {
     const gitCommonDir = (cwd) => {
       const result = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'], options);
@@ -116,7 +125,11 @@ export function workflowConfig(project, git) {
     if (!invokedCommon || !checkoutCommon) throw refuse(`the common Git directory could not be identified (${locations})`);
     if (invokedCommon !== checkoutCommon) throw refuse(`the checkout root belongs to a different Git repository (${locations})`);
   }
-  return { primary, checkout, alias };
+  return { primary, checkout, alias, manifestError: manifestError ?? nestedError };
+}
+
+export function guardWorkflowWrite({ manifestError }) {
+  if (manifestError) throw manifestError;
 }
 
 export function guardWorkflowRemote(alias, command, supported = false) {

@@ -256,10 +256,17 @@ test('an unreadable route manifest allows ledger reads and dry runs but refuses 
   task(project, ['new', 'Dry-run task', '--dry-run'], COORD);
 
   const evidence = trace(root, 'unreadable-manifest.trace');
-  const result = run(project, ['new', 'Refused task'], { ...COORD, env: evidence.env });
-  assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /workflowRemote routing refused.*hornbook\.json.*invalid JSON/);
-  assert.doesNotMatch(result.stderr, /secret-fixture/);
+  for (const args of [['new', 'Refused task'], ['refresh', 'DH-1']]) {
+    const result = run(project, args, { ...COORD, env: evidence.env });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /workflowRemote routing refused.*hornbook\.json.*invalid JSON/);
+    assert.doesNotMatch(result.stderr, /secret-fixture/);
+  }
+  const landing = spawnSync(process.execPath, [hb, 'lane', 'land'], {
+    cwd: project, encoding: 'utf8', env: { ...process.env, ...evidence.env }, windowsHide: true,
+  });
+  assert.equal(landing.status, 1, landing.stderr);
+  assert.match(landing.stderr, /workflowRemote routing refused.*hornbook\.json.*invalid JSON/);
   assert.deepEqual(evidence.contacts(), []);
   assert.equal(git(remote, 'rev-parse', LEDGER), before);
 });

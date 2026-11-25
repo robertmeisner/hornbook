@@ -17,4 +17,5 @@ export function lockRetry(attempt) {
   }
   return res;
 }
-export const fetchFailure = (what, err) => `cannot fetch ${what} from origin${isLockRace(err) ? ` after ${LOCK_ATTEMPTS} attempts` : ''}: ${err}`;
+export const fetchFailure = (what, err, route) =>
+  `cannot fetch ${what} from ${route?.alias ?? 'origin'}${isLockRace(err) ? ` after ${LOCK_ATTEMPTS} attempts` : ''}: ${route?.key ? route.detail(err) : err}`;

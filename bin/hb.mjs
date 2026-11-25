@@ -48,7 +48,8 @@ import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardWorkflowGitContext, guardWorkflowRemote, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { taskWritesWorkflowRefs } from '../components/backlog/task.mjs';
 
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
@@ -254,10 +255,12 @@ function guardProject(project, required = true, inspectStore = false) {
   } catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 
-function guardStagedWorkflow(project, command) {
+function guardStagedWorkflow(project, command, writesRefs = false) {
   try {
     guardWorkflowGitContext(process.env);
-    guardWorkflowRemote(workflowConfig(project, routeGit).alias, command);
+    const config = workflowConfig(project, routeGit);
+    if (writesRefs) guardWorkflowWrite(config);
+    guardWorkflowRemote(config.alias, command);
   }
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
@@ -271,7 +274,9 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
   if (flag > taskAt) process.argv.splice(flag, 2);
   guardProject(projectDir);
-  if (!['help', '--help'].includes(process.argv[taskAt + 1])) guardStagedWorkflow(projectDir, 'task');
+  if (!['help', '--help'].includes(process.argv[taskAt + 1])) {
+    guardStagedWorkflow(projectDir, 'task', taskWritesWorkflowRefs(process.argv.slice(taskAt + 1)));
+  }
   const script = statePath(projectDir, 'bin/task.mjs');
   orientationGate(projectDir, 'task', [], {}, called, true);
   if (!exists(script)) {
@@ -432,7 +437,8 @@ if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') &
 if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 if (!globalCommand && !opts.help) {
   const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
-  for (const dir of projects) guardStagedWorkflow(dir, cmd);
+  const writesRefs = (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
+  for (const dir of projects) guardStagedWorkflow(dir, cmd, writesRefs);
 }
 const retryArgs = () => [
   ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),

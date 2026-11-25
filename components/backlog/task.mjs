@@ -24,7 +24,7 @@ import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.m
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { guardWorkflowGitContext, guardWorkflowRemote, originRoute, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
+import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, originRoute, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -404,6 +404,7 @@ function guardWrite() {
 // Every attempt compares the derived stages before and after the write and refuses one that moves a task back without
 // an explicit reopen. With --dry-run the attempt runs once, its report is printed and nothing is written.
 function write(opts, actor, prepare, saved) {
+  if (!opts.dryRun) guardWorkflowWrite(call);
   guardWrite();
   let last = null;
   const attempt = (base) => {
@@ -2799,7 +2800,10 @@ const commands = {
     if (!id) throw new Error('usage: refresh <id> [--no-push] --as <actor>');
     if (opts.dryRun) throw new Error('refresh writes no ledger; use --no-push to merge without pushing');
     if (opts.ref) throw new Error('refresh reads the current backlog and the active release; --ref is not allowed');
-    if (!opts.noPush) guardReadOnly();
+    if (!opts.noPush) {
+      guardWorkflowWrite(call);
+      guardReadOnly();
+    }
     const actor = makeActor(opts, call.env);
     const model = load(opts);
     const t = task(model, id);
@@ -4063,6 +4067,26 @@ function helpOf(sub) {
 
 // --- calls ---
 
+const REF_READS = new Set([
+  'brief', 'findings', 'groom', 'history', 'integration-check', 'integration-fence', 'jev-check',
+  'list', 'next-step', 'path-ownership', 'recheck-target', 'report', 'show', 'sizes', 'start', 'status', 'verify', 'who',
+]);
+
+// The host may invoke an older pinned task script, so check its arguments before handing over a write.
+export function taskWritesWorkflowRefs(args) {
+  let opts;
+  try { opts = parseArgs(args); } catch { return false; }
+  const [cmd, sub] = opts._;
+  if (!Object.hasOwn(commands, cmd) || opts.help || opts.dryRun || REF_READS.has(cmd)) return false;
+  if (cmd === 'init') return !opts.adopt || opts.prefix !== undefined;
+  if (cmd === 'refresh') return !opts.noPush;
+  if (cmd === 'next') return opts.parallel === undefined;
+  if (cmd === 'record') return opts.example === undefined;
+  if (cmd === 'optimise') return sub === 'add' || sub === 'confirm' || sub === 'archive';
+  if (cmd === 'decision') return sub === 'record';
+  return true;
+}
+
 // Starts a call: options give the project, the environment, the working directory and optional writers.
 // live: the tasks of the project's runs that have not ended, which hb passes in-process for direct; never read from the environment.
 function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live } = {}) {
@@ -4091,6 +4115,7 @@ function prepare(args, sync) {
   // A project holding both names of its settings or pin file is refused before any command runs.
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
   const config = workflowConfig(call.project, git);
+  call.manifestError = config.manifestError;
   // Clean reads a pinned origin snapshot with GIT_DIR from the installed script directory to avoid disk cache writes.
   const pinnedSnapshot = config.alias === 'origin' && cmd === 'list' && opts.ref && !commonDir(call.project);
   if (!pinnedSnapshot) guardWorkflowGitContext(call.env);

@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { gone, installTools as installPinnedTools } from './archon.mjs';
 import { buildRelease, releaseId } from './build.mjs';
 import { ownCheckout, refuseShared, releaseFailure, saveReleaseFiles } from './source-release.mjs';
-import { assertCheckoutFree } from '../components/backlog/lib/ledger.mjs';
+import { assertCheckoutFree, git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject, newProjectLimitsLine } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
@@ -266,6 +267,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
   // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.
   const creating = createsLedger(project);
+  if (creating) guardWorkflowWrite(workflowConfig(project, routeGit));
   if (unnamed && creating) throw noName();
   // --force replaces harness files edited after activation (docs/guide.md, "drift modified"); without it apply refuses.
   const modified = verify(project).filter((p) => p.startsWith('modified:'));

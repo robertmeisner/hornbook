@@ -134,6 +134,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
     - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)
     - [Trial driver](guide/maintainers.md#trial-driver)
+      - [Recovering from stale source runs](guide/maintainers.md#recovering-from-stale-source-runs). For an ended task build missing launch proof, the run's provenance and Archon's checkout ledger must agree on a different release from the active one, with no conflicting receipt. If only stale attempts remain, delivery prints `hb run hornbook-task --task <id> --as <actor>`.
       - [Delivery lock recovery](guide/maintainers.md#delivery-lock-recovery)
     - [Agent guidance after an update](guide/maintainers.md#agent-guidance-after-an-update)
     - [Yielded commands](guide/maintainers.md#yielded-commands)

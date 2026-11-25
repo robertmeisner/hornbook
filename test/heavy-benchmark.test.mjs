@@ -297,7 +297,7 @@ exec 1>&3 2>&4
     assert.notEqual(capture, -1);
     const wrapper = script.slice(capture).replace('/tests/test.sh', '"$1"');
     const result = spawnSync('bash', ['-eu', '-c', wrapper,
-      'fixture', fixture, join(TEST_TMP, 'candidate.log'), String(status)], { encoding: 'utf8' });
+      'fixture', fixture, join(TEST_TMP, 'candidate.log'), String(status)], { encoding: 'utf8', windowsHide: true });
     return { status: result.status === 0 ? 'exited' : 'agent-failure', stdout: result.stdout };
   });
   assert.equal(run(0).success, true);

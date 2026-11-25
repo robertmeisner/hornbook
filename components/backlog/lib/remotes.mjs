@@ -10,6 +10,12 @@ const hash = (value) => createHash('sha256').update(value).digest('hex');
 export const quietRouteTrace = { GIT_TRACE2: '0', GIT_TRACE2_EVENT: '0', GIT_TRACE2_PERF: '0' };
 export const quietHostedTrace = { ...quietRouteTrace, GIT_TRACE: '0', GIT_TRACE_CURL: '0', GIT_CURL_VERBOSE: undefined };
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
+const gitContext = { GIT_DIR: undefined, GIT_COMMON_DIR: undefined, GIT_WORK_TREE: undefined };
+
+export function guardWorkflowGitContext(env) {
+  const override = Object.keys(gitContext).find((key) => env[key] !== undefined);
+  if (override) throw refuse(`unset ${override} and select the project checkout directly`);
+}
 
 function* parents(dir) {
   while (path.dirname(dir) !== dir) {
@@ -20,7 +26,7 @@ function* parents(dir) {
 
 // Linked worktrees share the primary checkout's manifest. Their own manifest can be part of a proposed change.
 export function workflowConfig(project, git) {
-  const options = { allowFail: true, env: { ...quietRouteTrace, GIT_DIR: undefined, GIT_COMMON_DIR: undefined, GIT_WORK_TREE: undefined } };
+  const options = { allowFail: true, env: { ...quietRouteTrace, ...gitContext } };
   const dir = real(project) ?? path.resolve(project);
   if ([dir, ...parents(dir)].some((candidate) => fs.existsSync(path.join(candidate, '.git')))) {
     // A .git entry alone does not identify a worktree. Git can skip an empty intermediate directory.
@@ -76,7 +82,7 @@ export function workflowConfig(project, git) {
             if (path.basename(checkout) !== 'backlog' || !fields.some((field) => /^branch refs\/heads\/hb\/(?:backlog|ledger\/[a-f0-9]{64})$/.test(field))) return [];
             return [path.dirname(checkout)];
           });
-          const candidates = [...new Set([...parents(real(project) ?? project), ...ledgerParents].map(real))]
+          const candidates = [...new Set([...parents(project), ...parents(shared), ...ledgerParents].map(real))]
             .filter((dir) => dir && pointsToPrimary(dir));
           if (candidates.length !== 1) throw unidentified();
           [root] = candidates;
@@ -89,10 +95,10 @@ export function workflowConfig(project, git) {
   const file = path.join(primary, manifestName(primary));
   let manifest;
   try { manifest = JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch (e) { if (e.code === 'ENOENT') return { primary, alias: 'origin' }; throw refuse('the primary project manifest could not be read as JSON'); }
+  catch (e) { if (e.code === 'ENOENT') return { primary, checkout: project, alias: 'origin' }; throw refuse('the primary project manifest could not be read as JSON'); }
   const alias = Object.hasOwn(manifest ?? {}, 'workflowRemote') ? manifest.workflowRemote : 'origin';
   if (typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(alias)) throw refuse('set workflowRemote to a configured Git remote alias');
-  return { primary, alias };
+  return { primary, checkout: project, alias };
 }
 
 export function guardWorkflowRemote(alias, command, supported = false) {

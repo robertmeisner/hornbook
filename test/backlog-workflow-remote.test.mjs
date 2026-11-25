@@ -284,6 +284,32 @@ test('staged host and unsupported task commands refuse before contacting either 
   absent(privateRepo, LEDGER);
 });
 
+test('staged dispatch refuses Git environment overrides before contacting either endpoint', () => {
+  const { root, project, publicRepo } = fixture();
+  const ordinary = clone(root, publicRepo, 'ordinary');
+  const evidence = trace(root, 'git-context.trace');
+  for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE']) {
+    const env = { ...process.env, HB_ACTOR: undefined, ...evidence.env, [key]: path.join(project, key === 'GIT_WORK_TREE' ? '' : '.git') };
+    const host = spawnSync(process.execPath, [hb, 'clean', '--project', ordinary], {
+      cwd: ordinary, env, encoding: 'utf8', windowsHide: true,
+    });
+    for (const result of [host, run(ordinary, ['list'], { env })]) {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /workflowRemote routing refused/);
+      assert.ok(result.stderr.includes(key), result.stderr);
+    }
+  }
+  assert.deepEqual(evidence.contacts(), []);
+});
+
+test('private task verification uses the worktree root from a subdirectory', () => {
+  const { project } = fixture();
+  init(project);
+  const nested = path.join(project, 'nested');
+  fs.mkdirSync(nested);
+  assert.deepEqual(task(nested, ['verify', '--json']), task(project, ['verify', '--json']));
+});
+
 test('a separate Git directory preserves the verified primary route and refuses an unknown route', () => {
   const { root, project, publicRepo } = fixture();
   git(project, 'init', '-q', '--separate-git-dir', path.join(root, 'git-data'));
@@ -322,6 +348,18 @@ test('a separate Git directory preserves the verified primary route and refuses 
 
   git(project, 'config', '--local', 'core.worktree', linked);
   assert.match(run(linked, ['list']).stderr, /the primary checkout could not be identified/);
+});
+
+test('a sibling worktree finds the primary checkout enclosing its separate Git directory', () => {
+  const { root, project, publicRepo } = fixture();
+  const { workflowRemote, ...defaultManifest } = manifest;
+  writeJsonFile(project, 'hornbook.json', defaultManifest);
+  git(project, 'init', '-q', '--separate-git-dir', path.join(project, 'git-data'));
+  const linked = path.join(root, 'linked');
+  git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  const { ledger } = init(clone(root, publicRepo, 'donor'));
+  assert.equal(task(linked, ['list', '--json']).ledger, ledger);
+  assert.equal(fs.existsSync(path.join(project, 'backlog')), false);
 });
 
 test('SSH dot segments are refused before invoking the transport', () => {

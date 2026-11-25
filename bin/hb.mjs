@@ -47,7 +47,7 @@ import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardWorkflowRemote, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { guardWorkflowGitContext, guardWorkflowRemote, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
@@ -252,7 +252,10 @@ function guardProject(project, required = true, inspectStore = false) {
 }
 
 function guardStagedWorkflow(project, command) {
-  try { guardWorkflowRemote(workflowConfig(project, routeGit).alias, command); }
+  try {
+    guardWorkflowGitContext(process.env);
+    guardWorkflowRemote(workflowConfig(project, routeGit).alias, command);
+  }
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 

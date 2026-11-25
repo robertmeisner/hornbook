@@ -24,7 +24,7 @@ import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.m
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { guardWorkflowRemote, originRoute, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
+import { guardWorkflowGitContext, guardWorkflowRemote, originRoute, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -4090,10 +4090,17 @@ function prepare(args, sync) {
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   // A project holding both names of its settings or pin file is refused before any command runs.
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
+  const config = workflowConfig(call.project, git);
+  // Clean reads a pinned origin snapshot with GIT_DIR from the installed script directory to avoid disk cache writes.
+  const pinnedSnapshot = config.alias === 'origin' && cmd === 'list' && opts.ref && !commonDir(call.project);
+  if (!pinnedSnapshot) guardWorkflowGitContext(call.env);
+  if (config.alias !== 'origin') {
+    if (call.project !== config.checkout) assertStoreSeparate(config.checkout, call.env.HB_HOME ?? os.homedir());
+    call.project = config.checkout;
+    setGitEnv({ ...call.env, ...quietRouteTrace });
+  }
   manifestName(call.project); lockName(call.project); stateName(call.project);
   fetchWindow(call.env);
-  const config = workflowConfig(call.project, git);
-  if (config.alias !== 'origin') setGitEnv({ ...call.env, ...quietRouteTrace });
   guardWorkflowRemote(config.alias, `task ${cmd}`, !['direct', 'integration-fence'].includes(cmd));
   call.route = resolveWorkflowRoute(call.project, config, git);
   return () => commands[cmd](opts);

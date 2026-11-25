@@ -4,6 +4,7 @@ import { isId } from './cache.mjs';
 import { HANDOVER_ROLES, handoverProblems } from './handover.mjs';
 import { git } from './ledger.mjs';
 import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
+import { workflowRef } from './remotes.mjs';
 
 export const STAGE = Object.fromEntries(STATUSES.map((s, i) => [s, i]));
 // CLOSED is a terminal stage outside the flow: the PO closes a task with a reason and may reopen it. It ranks after
@@ -883,7 +884,7 @@ function integrationSha(model, ask, branch) {
   const hb = model.hb ?? {};
   const retired = typeof hb.legacyRetiredHead === 'string' ? hb.legacyRetiredHead : null;
   const mapped = retired && hb.legacyIntegration === branch && typeof hb.integration === 'string' && hb.integration ? hb.integration : branch;
-  const tip = gitSha(model, `refs/remotes/origin/${mapped}`) ?? gitSha(model, `refs/heads/${mapped}`);
+  const tip = gitSha(model, workflowRef(model, mapped)) ?? (model.route?.key ? null : gitSha(model, `refs/heads/${mapped}`));
   return mapped !== branch && !(tip && ask().isAncestor(retired, tip)) ? null : tip;
 }
 
@@ -1188,7 +1189,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   // REVIEW
-  const branchRef = `refs/remotes/origin/hb/task/${id}`;
+  const branchRef = workflowRef(model, `hb/task/${id}`);
   const runHead = last(of('run'))?.head ?? null;
   const reviewedHeads = () => [...of('review'), ...of('recheck', (r) => r.subject === 'code')].sort((a, b) => a.order - b.order);
   const taskHead = ledgerOnly ? runHead ?? last(reviewedHeads())?.head ?? null : gitSha(model, branchRef) || runHead;

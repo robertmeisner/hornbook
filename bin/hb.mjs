@@ -46,6 +46,8 @@ import { exists, run, userHome } from '../src/util.mjs';
 import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { guardWorkflowRemote, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
@@ -249,6 +251,11 @@ function guardProject(project, required = true, inspectStore = false) {
   } catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 
+function guardStagedWorkflow(project, command) {
+  try { guardWorkflowRemote(workflowConfig(project, routeGit).alias, command); }
+  catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
+}
+
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 const taskAt = process.argv.indexOf('task');
 if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--project' || all[i - 1] === '--project')) {
@@ -256,8 +263,9 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const called = process.argv.slice(2);
   const flag = process.argv.indexOf('--project');
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
-  guardProject(projectDir);
   if (flag > taskAt) process.argv.splice(flag, 2);
+  if (!['help', '--help'].includes(process.argv[taskAt + 1])) guardStagedWorkflow(projectDir, 'task');
+  guardProject(projectDir);
   const script = statePath(projectDir, 'bin/task.mjs');
   orientationGate(projectDir, 'task', [], {}, called, true);
   if (!exists(script)) {
@@ -415,6 +423,7 @@ const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestio
 const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
 if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
+if (!globalCommand && !opts.help) guardStagedWorkflow(project, cmd);
 if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 const retryArgs = () => [
   ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),

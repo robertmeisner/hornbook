@@ -158,7 +158,8 @@ function stepFor(v) {
       }
       if (has('claimant') && v.lead) return mine(`hb deliver ${id} --as ${as}`);
       if (has('claimant')) return wait(`${id} needs an independent review (${v.reviewNeed ?? 'no review yet'}); a reviewer who did not build it records it, not you`);
-      return wait(`${id} needs an independent review (${v.reviewNeed ?? 'no review yet'}); a reviewer who did not build it reads git diff origin/${v.integration}...origin/hb/task/${id} and records: hb task record ${id} review --file <review.json> --as <reviewer>`);
+      const ref = (branch) => v.route?.key ? workflowRef(v, branch) : `origin/${branch}`;
+      return wait(`${id} needs an independent review (${v.reviewNeed ?? 'no review yet'}); a reviewer who did not build it reads git diff ${ref(v.integration)}...${ref(`hb/task/${id}`)} and records: hb task record ${id} review --file <review.json> --as <reviewer>`);
     case 'VERIFY':
       if (!has('coordinator', 'po')) return wait(`${id} waits for its coordinator (${v.coordinator || 'none'}) to integrate it`);
       if (!v.lead) return wait(leadOnly(v, 'integrate it'));
@@ -175,3 +176,4 @@ function stepFor(v) {
       return wait(`hb task status ${id} names what ${id} needs`);
   }
 }
+import { workflowRef } from './remotes.mjs';

@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
@@ -24,6 +24,7 @@ import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.m
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
+import { guardWorkflowRemote, originRoute, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -74,7 +75,10 @@ function parseArgs(argv) {
 
 // --- model access ---
 
-const cache = () => (call.store ??= openCache(commonDir(call.project), scriptHash()));
+const cache = () => (call.store ??= openCache(commonDir(call.project), scriptHash(), call.route.key));
+const routeRef = (branch) => call.route.ref(branch);
+const routeName = () => call.route.alias;
+const remoteGit = (args, refs, cwd = call.project, route = call.route) => route.run(git, cwd, args, refs);
 
 // Seconds a read reuses this repository's last ledger fetch; writes always fetch.
 function fetchWindow(env) {
@@ -88,9 +92,16 @@ const ledgerFiles = (snap) => [new Map(snap.files.map(([p, , c]) => [p, c])), ne
 
 function load(opts) {
   // The wall clock, not --now; a time in the future (the clock moved back) does not count as recent.
-  const recent = () => { const age = Date.now() - (lastFetch(commonDir(call.project)) ?? -Infinity); return age >= 0 && age < fetchWindow(call.env) * 1000 && !!tip(call.project); };
-  const commit = opts.ref ? git(call.project, ['rev-parse', `${opts.ref}^{commit}`]).out : opts.noFetch || recent() ? tip(call.project) : fetchLedger(call.project);
-  if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
+  const recent = () => { const age = Date.now() - (lastFetch(commonDir(call.project), call.route.key) ?? -Infinity); return age >= 0 && age < fetchWindow(call.env) * 1000 && !!tip(call.project, call.route); };
+  const latest = () => opts.noFetch || recent() ? tip(call.project, call.route) : fetchLedger(call.project, call.route);
+  const commit = opts.ref ? git(call.project, ['rev-parse', '--verify', '--end-of-options', `${opts.ref}^{commit}`]).out : latest();
+  if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
+  if (opts.ref && call.route.key) {
+    const head = latest();
+    if (!head || !git(call.project, ['merge-base', '--is-ancestor', commit, head], { allowFail: true }).ok) {
+      throw new Error(`the requested ledger snapshot is outside the history of ${routeName()}/${BRANCH}`);
+    }
+  }
   const [files, order] = ledgerFiles(readLedger(call.project, commit, cache()));
   const model = buildModel(files, order);
   if (['list', 'status', 'next', 'claim'].includes(call.cmd) && model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
@@ -102,7 +113,8 @@ function wrap(model, commit, opts) {
   const now = opts.now ?? new Date().toISOString();
   model.commit = commit;
   model.now = now;
-  model.refs = refs(call.project);
+  model.route = call.route;
+  model.refs = refs(call.project, call.route);
   // A read-only load keeps no cache file: its answers live in memory for this call only.
   model.ask = asker(call.project, opts.readOnly ? undefined : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
@@ -124,8 +136,8 @@ const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
 
 // The last fetched ledger, read without a fetch, a ref update or any cache file: the repository does not change.
 function loadLocal(opts) {
-  const commit = tip(call.project);
-  if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
+  const commit = tip(call.project, call.route);
+  if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
   return wrap(buildModel(...ledgerFiles(readLedger(call.project, commit, null))), commit, { ...opts, readOnly: true });
 }
 
@@ -244,24 +256,24 @@ function callerGroups(model) {
   return { recorded, unrecorded, mismatches };
 }
 
-// Whether origin's task branch or its integration branch holds `head`; a lane candidate dropped before it landed is held by neither.
-function originHolds(model, id, head) {
+// Whether the workflow remote's task branch or its integration branch holds `head`; a lane candidate dropped before it landed is held by neither.
+function workflowHolds(model, id, head) {
   const integration = task(model, id).meta.integration || model.hb?.integration || 'main';
-  return [`hb/task/${id}`, integration].some((b) => { const tip = model.refs.get(`refs/remotes/origin/${b}`); return tip && git(call.project, ['merge-base', '--is-ancestor', head, tip], { allowFail: true }).ok; });
+  return [`hb/task/${id}`, integration].some((b) => { const tip = model.refs.get(workflowRef(model, b)); return tip && git(call.project, ['merge-base', '--is-ancestor', head, tip], { allowFail: true }).ok; });
 }
 
 // Whether `head` proves a repair of a finding raised at `source`: a strict descendant of it. A lane candidate that never
-// reached origin (a merge of the lane base and the task's reviewed head, left only in the local object store by `hb lane drop`)
+// reached the workflow remote (a merge of the lane base and the task's reviewed head, left only in the local object store by `hb lane drop`)
 // has no descendant, so its finding is repaired by a proper descendant of the merge's second parent, the reviewed head that
-// origin's task branch holds (DH-883). The caller has already refused an equal or unstored head.
+// the workflow remote's task branch holds (DH-883). The caller has already refused an equal or unstored head.
 function repairsFrom(model, id, source, head) {
   const ancestor = (a, b) => git(call.project, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
   if (ancestor(source, head)) return true;
   const parents = git(call.project, ['log', '-1', '--format=%P', source], { allowFail: true }).out.split(' ').filter(Boolean);
-  const origin = (branch) => model.refs.get(`refs/remotes/origin/${branch}`);
-  if (parents.length !== 2 || originHolds(model, id, source)) return false;
+  const remoteHead = (branch) => model.refs.get(workflowRef(model, branch));
+  if (parents.length !== 2 || workflowHolds(model, id, source)) return false;
   const reviewed = parents[1];
-  return head !== reviewed && !!origin(`hb/task/${id}`) && ancestor(reviewed, origin(`hb/task/${id}`)) && ancestor(reviewed, head);
+  return head !== reviewed && !!remoteHead(`hb/task/${id}`) && ancestor(reviewed, remoteHead(`hb/task/${id}`)) && ancestor(reviewed, head);
 }
 
 // An exact joined `<receipt>#<finding>` reference names the same coverage entry as its receipt and finding fields apart.
@@ -284,7 +296,7 @@ function normalizeCoverage(c) {
 function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
   if (type === 'recheck' && fields.subject === 'code') {
     const { branch: _branch, ...rest } = fields;
-    const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
+    const branchHead = model.refs.get(workflowRef(model, `hb/task/${id}`));
     const head = fields.head;
     const known = typeof head === 'string' && /^[0-9a-f]{40,64}$/.test(head) && branchHead && git(call.project, ['rev-parse', '--verify', `${head}^{commit}`], { allowFail: true }).out === head;
     const ancestry = known && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true });
@@ -334,10 +346,10 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
     // At the finding's own head only record evidence proves a repair (DH-884); any other head needs a proven descendant.
     const sameHead = source.head === head;
     const accepted = sameHead && valid.filter((r) => r.type === 'adjudication' && r.subject === 'code').flatMap((a) => (a.dispositions ?? []).filter((d) => d.receipt === source.file && d.finding === c.finding).map((d) => ({ ...d, order: a.order }))).at(-1);
-    const lane = sameHead && source.type === 'recheck' && !originHolds(model, id, head);
+    const lane = sameHead && source.type === 'recheck' && !workflowHolds(model, id, head);
     const missing = sameHead && (type !== 'recheck' ? 'only a code recheck may record it' : lane ? 'its head is a dropped lane candidate, repaired only by a descendant of its reviewed head' : recordEvidenceProblem(valid, c.evidence, accepted?.disposition === 'accepted' ? accepted.order : undefined));
     if (!full(source.head) || !full(head) || (sameHead ? missing : !repairsFrom(model, id, source.head, head))) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}${missing ? `; coverage at its own head needs a code recheck naming record evidence: ${missing}` : ''}`);
-    const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
+    const branchHead = model.refs.get(workflowRef(model, `hb/task/${id}`));
     const branch = branchHead && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true }).ok;
     return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(sameHead && { evidence: { path: c.evidence.path, sha256: c.evidence.sha256 } }), ...(branch && { branch: true }) };
   });
@@ -359,17 +371,23 @@ function recheckCoverage(model, id, findings, selected, head) {
 }
 
 // Workflow runs read only; a script that differs from the active release must not write receipts.
-function guardWrite() {
+function guardReadOnly() {
   // HB_READONLY names the ledger a workflow run must not write: its project's remote. Tests inside the run
   // use their own throwaway remotes, so they still work; "1" makes every ledger read-only.
   const readonly = call.env.HB_READONLY;
   if (readonly) {
-    const origin = git(call.project, ['remote', 'get-url', 'origin'], { allowFail: true }).out;
     const same = (a, b) => path.resolve(call.project, a).toLowerCase() === path.resolve(call.project, b).toLowerCase();
-    if (readonly === '1' || (origin && (origin === readonly || (!/^[a-z+]+:\/\//i.test(origin) && same(origin, readonly))))) {
+    const origin = git(call.project, ['remote', 'get-url', 'origin'], { allowFail: true }).out;
+    if (readonly === '1' || call.route.matchesReadOnly?.(call.project, readonly)
+      || (origin && (origin === readonly || (!/^[a-z+]+:\/\//i.test(origin) && same(origin, readonly))))) {
       throw new Error('this process may only read the backlog (HB_READONLY is set, as in workflow runs)');
     }
   }
+}
+
+function guardWrite() {
+  guardReadOnly();
+  if (call.route.key) assertCheckoutFree(call.project, call.route);
   const file = statePath(call.project, 'ledger.json');
   const bin = `${stateRel(call.project, 'bin')}/`;
   if (!fs.existsSync(file)) return;
@@ -446,20 +464,20 @@ function write(opts, actor, prepare, saved) {
   };
   const notes = () => { for (const c of last?.stages ?? []) if (c.reason) out('stderr', `note: ${c.task} moved from ${c.from} to ${c.to} (${c.reason})\n`); };
   if (opts.dryRun) {
-    const base = opts.noFetch ? tip(call.project) : fetchLedger(call.project);
+    const base = opts.noFetch ? tip(call.project, call.route) : fetchLedger(call.project, call.route);
     attempt(base);
     notes();
     print(opts, ...dryRunReport(base, last));
     throw Object.assign(new Error('dry run'), { dryRun: true });
   }
-  const res = casWrite(call.project, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash }, cache: cache() });
+  const res = casWrite(call.project, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash }, cache: cache(), route: call.route });
   if (!res.unchanged) notes();
-  if (res.trackingError) out('stderr', `note: wrote ${res.commit.slice(0, 12)} to ${BRANCH}, but could not update refs/remotes/origin/${BRANCH}: ${res.trackingError}; backlog/ moves to that commit and the next read fetches the ledger\n`);
-  const sync = syncCheckout(call.project, saved, { cache: cache(), ...(res.trackingError ? { target: res.commit } : {}) });
+  if (res.trackingError) out('stderr', `note: wrote ${res.commit.slice(0, 12)} to ${BRANCH}, but could not update ${routeRef(BRANCH)}: ${res.trackingError}; backlog/ moves to that commit and the next read fetches the ledger\n`);
+  const sync = syncCheckout(call.project, saved, { cache: cache(), route: call.route, ...(res.trackingError ? { target: res.commit } : {}) });
   if (sync.state === 'behind') {
     const head = git(path.join(call.project, 'backlog'), ['rev-parse', 'HEAD']).out.slice(0, 12);
     out('stderr', `${sync.conflicts.length
-      ? `note: backlog/ stays at ${head} because unsaved edits also changed on the ledger: ${sync.conflicts.join(', ')}. To update: ${sync.conflicts.map(RECOVERY).join('; ')}`
+      ? `note: backlog/ stays at ${head} because unsaved edits also changed on the ledger: ${sync.conflicts.join(', ')}. To update: ${sync.conflicts.map((file) => RECOVERY(file, call.route)).join('; ')}`
       : `note: backlog/ stays at ${head} because it cannot fast-forward to the ledger tip`}\n`);
   }
   res.checkout = sync.state;
@@ -629,12 +647,12 @@ function assertTaskTarget(id, field, value, recovery = '') {
     // A full object ID also passes check-ref-format. Require a local commit or a known branch with that exact name.
     if (branch && (field === 'integration' || !fullObjectId(value))) return;
     if (field === 'baseline') {
-      const revisions = [`refs/remotes/origin/${value}`, value];
+      const revisions = [routeRef(value), value];
       if (branch) revisions.push(`refs/heads/${value}`);
       if (revisions.some(localCommitRevision)) return;
     }
   }
-  const forms = field === 'baseline' ? 'a literal Git branch name or a revision that resolves locally to a commit' : 'a literal Git branch name on origin';
+  const forms = field === 'baseline' ? 'a literal Git branch name or a revision that resolves locally to a commit' : `a literal Git branch name on ${routeName()}`;
   throw refuse(`${id} ${field} has invalid value ${JSON.stringify(value ?? '')}. Use ${forms}. ${recovery}`.trimEnd());
 }
 
@@ -793,7 +811,7 @@ const activeEntry = (log, id) => {
 // One ledger commit that appends one event. build(log, today) returns the event, or throws to refuse.
 function logWrite(opts, actor, build) {
   return write(opts, actor, (model, files) => {
-    if (!model.commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
+    if (!model.commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
     const ev = build(replay(files.get(LOG_FILE) ?? ''), utcDay(model.now));
     return { message: `Optimisation ${ev.id}: ${ev.event}`, result: ev.id, changes: [[LOG_FILE, `${files.get(LOG_FILE) ?? ''}${JSON.stringify(ev)}\n`]] };
   });
@@ -1100,7 +1118,7 @@ function stepView(model, id, actor) {
     unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
-    goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, admission: admissionSetting(model).value, integration, version: d.version,
+    goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
     verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation') }) : null,
@@ -1430,44 +1448,49 @@ function checksNoneDeclaration() {
 }
 const checksNoneRefusal = (d) => `the active release declares checks: none in ${d.file} (${d.line}): the project's checks are judged outside the harness, so no check evidence can be recorded or claimed`;
 
-// Fetches origin's branch into its remote-tracking ref: { ref }, { missing } or { error }.
-function fetchBranch(branch) {
-  const listed = git(call.project, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`], { allowFail: true });
+// Read a literal branch into the tracking namespace of the selected route.
+function fetchBranch(branch, route = call.route) {
+  assertTaskTarget('task', 'integration', branch);
+  const listed = remoteGit(['ls-remote', '--exit-code'], [`refs/heads/${branch}`], call.project, route);
   if (listed.status === 2) return { missing: true };
-  if (!listed.ok) return { error: fetchFailure(branch, listed.err || `git exited ${listed.status}`) };
-  const ref = `refs/remotes/origin/${branch}`;
-  const res = lockRetry(() => git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`], { allowFail: true }));
-  if (!res.ok) return { error: fetchFailure(branch, res.err || `git exited ${res.status}`) };
+  const detail = (res) => call.route.key && !route.key ? call.route.detail(res.err) : res.err || `git exited ${res.status}`;
+  if (!listed.ok) return { error: fetchFailure(branch, detail(listed), route) };
+  const ref = route.ref(branch);
+  const res = lockRetry(() => remoteGit(['fetch', '-q'], [`+refs/heads/${branch}:${ref}`], call.project, route));
+  if (!res.ok) return { error: fetchFailure(branch, detail(res), route) };
   staleRefs(call.project);
   return { ref };
 }
 
-// The branch a new ledger lands tasks on: the one checked out, else the one origin's HEAD names, else main.
+// The branch a new ledger lands tasks on: the primary checkout's branch, else the default.
 function projectBranch() {
-  const current = git(call.project, ['branch', '--show-current'], { allowFail: true });
+  const current = git(call.route.primary ?? call.project, ['branch', '--show-current'], { allowFail: true });
   if (current.ok && current.out) return current.out;
+  if (call.route.key) return 'main';
   const head = git(call.project, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true });
   return head.ok && head.out.startsWith('origin/') ? head.out.slice('origin/'.length) : 'main';
 }
 
-// Only a branch confirmed missing refuses; an unreachable origin does not stop a person from writing an idea down.
-// For a --source-task the branch is that task's own integration, so the ledger default is not named as the fix.
-function assertOriginBranch(branch, source) {
-  // ls-remote only: a write's fetches are counted (backlog-fetch-race, backlog-fetch-window), and this one needs no ref.
-  if (git(call.project, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`], { allowFail: true }).status === 2) throw new Error(source
-    ? `origin has no ${branch}. It is the integration of source task ${source}. If the local branch ${JSON.stringify(branch)} exists, push that exact branch to origin under your existing authority. Or create the new task without --source-task to use the ledger defaults; leave source task ${source} unchanged.`
-    : `origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
+// In the default mode a confirmed missing branch stops creation, while an unreachable origin can still leave an idea.
+function assertRemoteBranch(branch, source) {
+  if (call.route.key) assertTaskTarget(source ?? 'task', 'integration', branch);
+  const found = remoteGit(['ls-remote', '--exit-code'], [`refs/heads/${branch}`]);
+  if (found.status === 2 || (call.route.key && found.ok && !found.out.split('\n').some((line) => line.split('\t')[1] === `refs/heads/${branch}`))) throw new Error(source
+    ? `${routeName()} has no ${branch}. It is the integration of source task ${source}. If the local branch ${JSON.stringify(branch)} exists, push that exact branch to ${routeName()} under your existing authority. Or create the new task without --source-task to use the ledger defaults; leave source task ${source} unchanged.`
+    : `${routeName()} has no ${branch}. If ${branch} exists locally, push it: git push ${routeName()} ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
+  if (call.route.key && !found.ok) throw new Error(fetchFailure(branch, found.err, call.route));
 }
 
-// The commands that redo a conflicted merge by hand, phrased as the preflight advice is.
-const refreshRoute = (id, integration, dir) => [
-  'git fetch origin',
-  `git worktree add --detach "${dir}" origin/hb/task/${id}`,
-  `git -C "${dir}" merge --no-edit origin/${integration}`,
-  'resolve the conflicting files, git add them and git commit --no-edit',
-  `git -C "${dir}" push origin HEAD:refs/heads/hb/task/${id}`,
-  `git worktree remove --force "${dir}"`,
-].join('\n');
+const refreshRoute = (id, integration, dir) => call.route.key
+  ? `Inspect the task and integration refs on ${routeName()}, resolve the merge under your existing authority, and verify the private destination before pushing.`
+  : [
+    'git fetch origin',
+    `git worktree add --detach "${dir}" origin/hb/task/${id}`,
+    `git -C "${dir}" merge --no-edit origin/${integration}`,
+    'resolve the conflicting files, git add them and git commit --no-edit',
+    `git -C "${dir}" push origin HEAD:refs/heads/hb/task/${id}`,
+    `git worktree remove --force "${dir}"`,
+  ].join('\n');
 
 const commands = {
   docs(opts) {
@@ -1483,13 +1506,13 @@ const commands = {
   },
   init(opts) {
     // Before the fetch, the write and the checkout: a refused init writes nothing anywhere.
-    assertCheckoutFree(call.project);
-    const base = fetchLedger(call.project);
+    assertCheckoutFree(call.project, call.route);
+    const base = fetchLedger(call.project, call.route);
     // A dry run on an existing ledger goes through write(), which reports it unchanged and creates no checkout.
     // So does a --prefix that differs from the ledger's: write() decides on a fresh read whether it still can apply.
     const differs = base && !opts.dryRun && opts.prefix !== undefined && (load({ ...opts, noFetch: true }).config.task_prefix ?? 'TASK') !== opts.prefix;
     if (!base || opts.dryRun || differs) {
-      if (opts.adopt && !base) return print(opts, { ledger: null }, 'no ledger on origin; nothing to adopt');
+      if (opts.adopt && !base) return print(opts, { ledger: null }, `no ledger on ${routeName()}; nothing to adopt`);
       const actor = makeActor(opts, call.env);
       let kept = null;
       write(opts, actor, (model, files) => {
@@ -1500,22 +1523,24 @@ const commands = {
           const config = files.get('config.yml') ?? '';
           return { message: `Set the task prefix to ${opts.prefix}`, changes: [['config.yml', /^task_prefix:.*$/m.test(config) ? config.replace(/^task_prefix:.*$/m, () => line) : `${line}\n${config}`]] };
         }
+        const integration = projectBranch();
+        if (call.route.key) assertRemoteBranch(integration);
         return {
           message: 'Create the backlog',
           changes: [
             ['config.yml', `${stringifyYaml({ task_prefix: opts.prefix ?? opts.initialPrefix ?? 'TASK' })}\nstatuses: [${[...STATUSES, CLOSED].join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
-            ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration: projectBranch() }, null, 2)}\n`],
+            ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration }, null, 2)}\n`],
             ['tasks/.keep', ''],
           ],
         };
       });
       if (kept) out('stderr', `note: the ledger already holds tasks, so its prefix stays ${kept}; --prefix ${opts.prefix} was not applied\n`);
     }
-    const checkout = ensureCheckout(call.project);
-    // The branch the ledger records as integration: where tasks land, and what hb run and hb task new check origin for.
+    const checkout = ensureCheckout(call.project, call.route);
+    // The branch the ledger records as integration: where tasks land and what task creation checks.
     let integration = null;
     try { integration = defaultBranch(load({ ...opts, noFetch: true })); } catch { /* no readable ledger: nothing to name */ }
-    print(opts, { ledger: tip(call.project), checkout, integration }, (d) => `ledger ${d.ledger?.slice(0, 12)}; checkout ${d.checkout}${d.integration ? `\nintegration branch recorded: ${d.integration}; change it with hb task set integration <branch>` : ''}`);
+    print(opts, { ledger: tip(call.project, call.route), checkout, integration }, (d) => `ledger ${d.ledger?.slice(0, 12)}; checkout ${d.checkout}${d.integration ? `\nintegration branch recorded: ${d.integration}; change it with hb task set integration <branch>` : ''}`);
     // The roles come next: a person names them; hb start shows the table and the commands that record them. A ledger
     // whose roles are set already (an adopted one) needs no question.
     if (!opts.json && !opts.out) {
@@ -1605,7 +1630,7 @@ const commands = {
         const ordinal = Math.max(0, ...ordinals) + 1;
         const prefix = model.config.task_prefix ?? 'TASK';
         const result = entries.map((_, i) => `${prefix}-${first + i}`);
-        assertOriginBranch(creationBranches(model).integration);
+        assertRemoteBranch(creationBranches(model).integration);
         const changes = entries.map((entry, i) => {
           const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: defaults.po ?? '', owner: defaults.owner ?? '', coordinator: defaults.coordinator ?? '', implementer: defaults.implementer ?? '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
           return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, entry.description)];
@@ -1636,7 +1661,7 @@ const commands = {
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? defaults.po ?? '', owner: opts.owner ?? defaults.owner ?? '', coordinator: opts.coordinator ?? defaults.coordinator ?? '', implementer: opts.implementer ?? defaults.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
-      if (!opts.noFetch) assertOriginBranch(meta.integration, opts.sourceTask);
+      if (!opts.noFetch) assertRemoteBranch(meta.integration, opts.sourceTask);
       if (opts.priority !== undefined) meta.priority = opts.priority;
       return { message: `New ${id}${words}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
@@ -1911,7 +1936,7 @@ const commands = {
       const copy = !current ? '' : snap ? snap.files.find(([p]) => p === current.file)?.[2] ?? ''
         : git(call.project, ['show', `${head}:${current.file}`], { allowFail: true }).out;
       const seen = copy.replace(/\r\n/g, '\n');
-      if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel)}`);
+      if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel, call.route)}`);
       if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) {
         // An unchanged file gets only the copies the ledger does not hold yet: its status, and its ticks and record where
         // the receipts differ (an older release may have left them). The view runs in write(), so a changed tick is noted.
@@ -2627,13 +2652,13 @@ const commands = {
         if (malformed) throw refuse(`${malformed} must name one branch; make the ledger setting name one branch and retry`);
         if (!integration || !legacy) throw refuse('set distinct integration and legacyIntegration branches before recording legacyRetiredHead');
         if (`refs/heads/${integration}` === `refs/heads/${legacy}`) throw refuse(`integration and legacyIntegration name the same branch ${integration}; set distinct branches before recording legacyRetiredHead`);
-        const remote = git(call.project, ['ls-remote', '--heads', 'origin', `refs/heads/${integration}`, `refs/heads/${legacy}`], { allowFail: true });
-        if (!remote.ok) throw refuse(`integration comparison unavailable: cannot read origin; restore access to origin (${remote.err || 'Git returned no heads'})`);
+        const remote = remoteGit(['ls-remote', '--heads'], [`refs/heads/${integration}`, `refs/heads/${legacy}`]);
+        if (!remote.ok) throw refuse(`integration comparison unavailable: cannot read ${routeName()}; restore access to ${routeName()} (${call.route.detail(remote.err) || 'Git returned no heads'})`);
         const heads = new Map(remote.out.split(/\r?\n/).map((line) => line.split(/\s+/)).filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
         for (const branch of [integration, legacy]) {
           const head = heads.get(`refs/heads/${branch}`);
-          if (!head) throw refuse(`origin has no ${branch}; restore the branch before retirement`);
-          if (head !== value) throw refuse(`origin ${branch} is at ${head}, not ${value}; make both heads equal to the recorded head before retirement`);
+          if (!head) throw refuse(`${routeName()} has no ${branch}; restore the branch before retirement`);
+          if (head !== value) throw refuse(`${routeName()} ${branch} is at ${head}, not ${value}; make both heads equal to the recorded head before retirement`);
         }
         const taskErrors = [...model.taskErrors, ...model.errors.filter((error) => error.startsWith('duplicate id '))];
         for (const t of model.tasks.values()) for (const field of ['baseline', 'integration']) {
@@ -2652,7 +2677,7 @@ const commands = {
         // A shallow ledger history hides commits before its boundary, so the writer scan cannot see an older writer.
         const shallow = git(call.project, ['rev-parse', '--is-shallow-repository'], { allowFail: true });
         if (!shallow.ok) throw refuse(`cannot read whether the ledger history is shallow; ${shallow.err || 'Git returned no answer'}; retry when it is readable`);
-        if (shallow.out === 'true') throw refuse('the ledger history is shallow, so an older incompatible writer can be hidden; deepen it with git fetch --unshallow origin and retry');
+        if (shallow.out === 'true') throw refuse(`the ledger history is shallow, so an older incompatible writer can be hidden; deepen it with git fetch --unshallow ${routeName()} and retry`);
         const log = git(call.project, ['-c', 'trailer.separators=:', 'log', '--reverse', '--format=%(trailers:unfold)%x00', model.commit], { allowFail: true });
         if (!log.ok) throw refuse('cannot read ledger writer history; restore access to the ledger and retry');
         let anchored = false;
@@ -2681,14 +2706,15 @@ const commands = {
         const legacy = model.hb.legacyIntegration;
         if (value === legacy) throw refuse(`${value} is retired; integration must differ from legacyIntegration`);
         // Read inside every CAS attempt, before the same-value shortcut: a rival may have moved either branch.
-        const remote = git(call.project, ['ls-remote', '--heads', 'origin', `refs/heads/${value}`, `refs/heads/${legacy}`], { allowFail: true });
-        if (!remote.ok) throw refuse(`integration comparison unavailable: cannot read origin; ${remote.err || 'Git returned no heads'}`);
+        const remote = remoteGit(['ls-remote', '--heads'], [`refs/heads/${value}`, `refs/heads/${legacy}`]);
+        if (!remote.ok) throw refuse(`integration comparison unavailable: cannot read ${routeName()}; ${call.route.detail(remote.err) || 'Git returned no heads'}`);
         const heads = new Map(remote.out.split(/\r?\n/).map((line) => line.split(/\s+/)).filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
-        for (const branch of [value, legacy]) if (!heads.has(`refs/heads/${branch}`)) throw refuse(`origin has no ${branch}; integration was not changed`);
+        for (const branch of [value, legacy]) if (!heads.has(`refs/heads/${branch}`)) throw refuse(`${routeName()} has no ${branch}; integration was not changed`);
         const targetHead = heads.get(`refs/heads/${value}`), legacyHead = heads.get(`refs/heads/${legacy}`);
-        if (targetHead !== legacyHead) throw refuse(`integration heads differ: ${value} ${targetHead.slice(0, 12)}; ${legacy} ${legacyHead.slice(0, 12)}; make origin's heads equal before changing integration`);
+        if (targetHead !== legacyHead) throw refuse(`integration heads differ: ${value} ${targetHead.slice(0, 12)}; ${legacy} ${legacyHead.slice(0, 12)}; make ${routeName()}'s heads equal before changing integration`);
       }
       if (['integration', 'legacyIntegration', 'goalFit', 'admission'].includes(key)) {
+        if (call.route.key && ['integration', 'legacyIntegration'].includes(key)) assertRemoteBranch(value);
         if (model.hb[key] === value) return null;
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
       }
@@ -2761,13 +2787,14 @@ const commands = {
     printNext(opts, [id], actor, res.after);
   },
 
-  // Brings a stale task branch up to origin's task-specific integration target after a release: a merge in a temporary
+  // Brings a stale task branch up to the workflow remote's task-specific integration target after a release: a merge in a temporary
   // worktree, pushed without force by the claimant, coordinator or PO. --no-push keeps the merge and prints the push.
   refresh(opts) {
     const id = opts._[0];
     if (!id) throw new Error('usage: refresh <id> [--no-push] --as <actor>');
     if (opts.dryRun) throw new Error('refresh writes no ledger; use --no-push to merge without pushing');
     if (opts.ref) throw new Error('refresh reads the current backlog and the active release; --ref is not allowed');
+    if (!opts.noPush) guardReadOnly();
     const actor = makeActor(opts, call.env);
     const model = load(opts);
     const t = task(model, id);
@@ -2785,7 +2812,7 @@ const commands = {
     if (!active) throw new Error(`cannot read the active release from ${stateRel(call.project, 'active.json')}; nothing was merged. Run hb doctor, activate a release, then run this command again.`);
 
     const remote = fetchBranch(branch);
-    if (remote.missing) throw new Error(`origin has no ${branch}; nothing was merged. Claim ${id} with hb task claim ${id} --as ${actor.id}, then run this command again.`);
+    if (remote.missing) throw new Error(`${routeName()} has no ${branch}; nothing was merged. Claim ${id} with hb task claim ${id} --as ${actor.id}, then run this command again.`);
     if (remote.error) throw new Error(`${remote.error}; nothing was merged.`);
     const head = git(call.project, ['rev-parse', remote.ref]).out;
     const branchRelease = releaseAt(remote.ref);
@@ -2799,15 +2826,15 @@ const commands = {
     if (!opts.noPush && !mayPush) throw refuse(`${actor.id} may not push ${branch}: ${who}. Run hb task refresh ${id} --no-push to inspect the merge without pushing it; nothing was merged.`);
 
     const target = fetchBranch(integration);
-    if (target.missing) throw new Error(`origin has no ${integration}; nothing was merged. Push that branch or correct ${id}'s integration field, then run this command again.`);
+    if (target.missing) throw new Error(`${routeName()} has no ${integration}; nothing was merged. Push that branch or correct ${id}'s integration field, then run this command again.`);
     if (target.error) throw new Error(`${target.error}; nothing was merged.`);
     const targetRelease = releaseAt(target.ref);
     if (targetRelease !== active) {
-      throw refuse(`${branch} names harness ${branchRelease}, and the active release is ${active}, but origin/${integration} names ${targetRelease ?? 'no harness release'}, so merging it would not bring the branch up to date; nothing was merged. Push the activation of ${active} to ${integration}, then run hb task refresh ${id} again.`);
+      throw refuse(`${branch} names harness ${branchRelease}, and the active release is ${active}, but ${routeName()}/${integration} names ${targetRelease ?? 'no harness release'}, so merging it would not bring the branch up to date; nothing was merged. Push the activation of ${active} to ${integration}, then run hb task refresh ${id} again.`);
     }
     // Merging would change nothing here, but the branch's ledger would stay stale: report it rather than push a no-op.
     if (git(call.project, ['merge-base', '--is-ancestor', target.ref, remote.ref], { allowFail: true }).ok) {
-      throw new Error(`${branch} already contains origin/${integration}, but its ledger names ${branchRelease} rather than the active ${active}; nothing was merged or pushed. Move the branch to the active release, or claim ${id} again.`);
+      throw new Error(`${branch} already contains ${routeName()}/${integration}, but its ledger names ${branchRelease} rather than the active ${active}; nothing was merged or pushed. Move the branch to the active release, or claim ${id} again.`);
     }
 
     const dir = path.join(os.tmpdir(), `hb-refresh-${id}-${process.pid}-${randomBytes(3).toString('hex')}`);
@@ -2822,27 +2849,28 @@ const commands = {
       const files = git(dir, ['diff', '--name-only', '--diff-filter=U'], { allowFail: true }).out.split('\n').filter(Boolean);
       drop();
       // hb pump matches the words "conflicts in" to skip this one task: keep them.
-      if (files.length) throw new Error(`merging origin/${integration} into ${branch} conflicts in ${files.join(', ')}; nothing was pushed and ${branch} is unchanged. Resolve it by hand:\n${refreshRoute(id, integration, dir)}`);
-      throw new Error(`merging origin/${integration} into ${branch} failed: ${merged.err || `git exited ${merged.status}`}; nothing was pushed and ${branch} is unchanged.`);
+      if (files.length) throw new Error(`merging ${routeName()}/${integration} into ${branch} conflicts in ${files.join(', ')}; nothing was pushed and ${branch} is unchanged. Resolve it by hand:\n${refreshRoute(id, integration, dir)}`);
+      throw new Error(`merging ${routeName()}/${integration} into ${branch} failed: ${merged.err || `git exited ${merged.status}`}; nothing was pushed and ${branch} is unchanged.`);
     }
     const to = git(dir, ['rev-parse', 'HEAD']).out;
     const mergedRelease = releaseAt('HEAD', dir);
     if (mergedRelease !== active) {
-      throw new Error(`merged origin/${integration} into ${branch} in ${dir}, but the result names harness ${mergedRelease ?? 'none'} rather than the active ${active}; nothing was pushed. Inspect ${dir}, or claim ${id} again.`);
+      throw new Error(`merged ${routeName()}/${integration} into ${branch} in ${dir}, but the result names harness ${mergedRelease ?? 'none'} rather than the active ${active}; nothing was pushed. Inspect ${dir}, or claim ${id} again.`);
     }
-    const pushCommand = `git -C "${dir}" push origin HEAD:refs/heads/${branch}`;
+    const pushCommand = call.route.key ? `verify the private destination ${routeName()} from ${dir} before pushing HEAD to refs/heads/${branch}`
+      : `git -C "${dir}" push origin HEAD:refs/heads/${branch}`;
     const pushNote = mayPush ? '' : `\nOnly the claimant, coordinator or PO may push it (${allowed.join(', ') || 'none recorded'}); ${actor.id} may not.`;
     const removeCommand = `git worktree remove --force "${dir}"`;
-    if (opts.noPush) return reply('no-push', { release: { from: branchRelease, to: active }, from: head, to, worktree: dir }, `${id} refreshed in ${dir}: merged origin/${integration} into ${branch} (${branchRelease} -> ${active}); nothing was pushed.${pushNote}\nInspect it with: git -C "${dir}" log --oneline -3\nPush it with: ${pushCommand}\nRemove it with: ${removeCommand}`);
-    const pushed = lockRetry(() => git(dir, ['push', 'origin', `HEAD:refs/heads/${branch}`], { allowFail: true }));
+    if (opts.noPush) return reply('no-push', { release: { from: branchRelease, to: active }, from: head, to, worktree: dir }, `${id} refreshed in ${dir}: merged ${routeName()}/${integration} into ${branch} (${branchRelease} -> ${active}); nothing was pushed.${pushNote}\nInspect it with: git -C "${dir}" log --oneline -3\nPush it with: ${pushCommand}\nRemove it with: ${removeCommand}`);
+    const pushed = lockRetry(() => remoteGit(['push'], [`HEAD:refs/heads/${branch}`], dir));
     if (!pushed.ok) {
-      throw new Error(`pushed nothing: git could not push ${to.slice(0, 12)} to ${branch}: ${pushed.err || `git exited ${pushed.status}`}; origin/${branch} is unchanged and the merged result is kept at ${dir}. Fix the cause, then push it with: ${pushCommand}\nThen remove it with: ${removeCommand}. Rerunning hb task refresh ${id} instead merges again from the branch's unchanged head.`);
+      throw new Error(`pushed nothing: git could not push ${to.slice(0, 12)} to ${branch}: ${call.route.detail(pushed.err) || `git exited ${pushed.status}`}; ${routeName()}/${branch} is unchanged and the merged result is kept at ${dir}. Fix the cause, then push it with: ${pushCommand}\nThen remove it with: ${removeCommand}. Rerunning hb task refresh ${id} instead merges again from the branch's unchanged head.`);
     }
     // The branch moved: update the local copy so a later read in this checkout sees the new head.
     const updated = fetchBranch(branch);
-    if (!updated.ref) out('stderr', `note: pushed ${branch}, but its local copy could not be updated: ${updated.error ?? 'the branch is missing from origin'}\n`);
+    if (!updated.ref) out('stderr', `note: pushed ${branch}, but its local copy could not be updated: ${updated.error ?? `the branch is missing from ${routeName()}`}\n`);
     drop();
-    return reply('pushed', { release: { from: branchRelease, to: active }, from: head, to }, `${id} refreshed: merged origin/${integration} into ${branch} (${branchRelease} -> ${active}) and pushed ${head.slice(0, 12)} -> ${to.slice(0, 12)} without force.`);
+    return reply('pushed', { release: { from: branchRelease, to: active }, from: head, to }, `${id} refreshed: merged ${routeName()}/${integration} into ${branch} (${branchRelease} -> ${active}) and pushed ${head.slice(0, 12)} -> ${to.slice(0, 12)} without force.`);
   },
 
   // The PO closes one task or several for good, with one kind and one reason, in one ledger write: the tasks leave
@@ -2998,7 +3026,7 @@ const commands = {
     // A read-only process is refused before the fetch moves a remote-tracking ref.
     guardWrite();
     // The proof is origin's branch as just fetched, never a local copy of it.
-    const remote = fetchBranch(branch);
+    const remote = fetchBranch(branch, originRoute);
     if (remote.error) throw new Error(`${remote.error}; nothing recorded`);
     const cause = remote.missing ? [`origin has no ${branch}`]
       : git(call.project, ['merge-base', '--is-ancestor', commit, remote.ref], { allowFail: true }).ok ? [] : [`${commit} is not on origin/${branch} after a fetch`];
@@ -3376,7 +3404,7 @@ const commands = {
     });
     if (keys.some((p) => p && (p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.split('/').some((part) => !part || part === '.' || part === '..')))) throw new Error(message);
     if (process.platform === 'win32' && keys.some((p) => p.split('/').some((part) => /[:]|[ .]$/.test(part)))) throw new Error('path-ownership cannot resolve ambiguous Windows file names');
-    const commit = fetchLedger(call.project);
+    const commit = fetchLedger(call.project, call.route);
     if (!commit) throw new Error('path-ownership cannot read the current ledger');
     const model = load({ ...opts, ref: commit });
     if (model.errors.length) throw new Error(`path-ownership cannot determine all claims: ${model.errors.join('; ')}`);
@@ -3552,7 +3580,7 @@ const commands = {
     if (git(call.project, ['rev-list', '--merges', '--count', commit]).out !== '0') problems.push('ledger has merge commits');
     const changed = git(call.project, ['log', '--format=', '--name-status', '--diff-filter=MDR', commit, '--', 'receipts', 'versions']).out;
     if (changed) problems.push(`receipts or versions were modified or deleted:\n${changed}`);
-    const known = knownScripts();
+    const known = knownScripts(model.hb?.integration || 'main');
     if (!known.scripts.size) warnings.push('no release history with script hashes is available; script hashes were not checked');
     const dates = new Map();
     for (const block of git(call.project, ['log', '--format=%H%x01%cI%x01%B%x02', commit]).out.split('\x02').filter((b) => b.trim())) {
@@ -3580,7 +3608,7 @@ const commands = {
     }
     for (const line of rewrites()) problems.push(`ledger history was rewritten: ${line}`);
     if (!opts.ref) {
-      const seen = checkLastSeen(call.project, commit);
+      const seen = checkLastSeen(call.project, commit, call.route);
       if (!seen.ok) problems.push(`ledger was force-pushed: last seen ${seen.seen.slice(0, 12)} is not an ancestor of ${commit.slice(0, 12)}`);
     }
     for (const id of [...model.tasks.keys()].sort()) {
@@ -3791,7 +3819,7 @@ function claimPlan(model, id, actor, settings) {
   const current = d.claim;
   const paths = t.meta.paths ?? [];
   const branch = `hb/task/${id}`;
-  const remoteBranch = model.refs.get(`refs/remotes/origin/${branch}`) ?? null;
+  const remoteBranch = model.refs.get(workflowRef(model, branch)) ?? null;
   const list = model.receipts.get(id) ?? [];
   const priorClaims = list.filter((r) => r.type === 'claim');
   let baseline, extraRefs = [], leases = [], restart;
@@ -3803,15 +3831,15 @@ function claimPlan(model, id, actor, settings) {
     // A released claim can leave the task branch on an older integration head. Read both heads, then move the
     // branch only when it has no commit of its own. A missing origin/<base> fails here, as it does on a first
     // claim, rather than reusing the old baseline.
-    const args = ['fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`, `+refs/heads/${base}:refs/remotes/origin/${base}`];
-    const fetched = lockRetry(() => git(call.project, args, { allowFail: true }));
-    if (!fetched.ok) throw new Error(fetchFailure(`${branch} and ${base}`, fetched.err));
+    const specs = [`+refs/heads/${branch}:${routeRef(branch)}`, `+refs/heads/${base}:${routeRef(base)}`];
+    const fetched = lockRetry(() => remoteGit(['fetch', '-q'], specs));
+    if (!fetched.ok) throw new Error(fetchFailure(`${branch} and ${base}`, fetched.err, call.route));
     staleRefs(call.project);
-    const taskSha = git(call.project, ['rev-parse', `refs/remotes/origin/${branch}`]).out;
-    const baseSha = git(call.project, ['rev-parse', `refs/remotes/origin/${base}`]).out;
+    const taskSha = git(call.project, ['rev-parse', routeRef(branch)]).out;
+    const baseSha = git(call.project, ['rev-parse', routeRef(base)]).out;
     // Contained means the branch has no commit the integration branch lacks: it can fast-forward to that head.
     const anc = taskSha === baseSha ? { status: 0 } : git(call.project, ['merge-base', '--is-ancestor', taskSha, baseSha], { allowFail: true });
-    if (anc.status !== 0 && anc.status !== 1) throw new Error(`cannot compare ${taskSha.slice(0, 12)} with origin/${base}: ${anc.err || `git exited ${anc.status}`}`);
+    if (anc.status !== 0 && anc.status !== 1) throw new Error(`cannot compare ${taskSha.slice(0, 12)} with ${routeName()}/${base}: ${anc.err || `git exited ${anc.status}`}`);
     if (anc.status === 0) {
       baseline = baseSha;
       restart = { from: taskSha, to: baseSha, base };
@@ -3820,15 +3848,15 @@ function claimPlan(model, id, actor, settings) {
         leases = [`refs/heads/${branch}:${taskSha}`];      // lease on the head just read
       }
     } else {
-      if (!priorClaims.length) throw refuse(`${branch} exists on origin but ${id} has no claim history; the coordinator resolves it`);
+      if (!priorClaims.length) throw refuse(`${branch} exists on ${routeName()} but ${id} has no claim history; the coordinator resolves it`);
       baseline = priorClaims[0].baseline;
     }
   } else {
-    const args = ['fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`];
-    const fetched = lockRetry(() => git(call.project, args, { allowFail: true }));
-    if (!fetched.ok) throw new Error(isLockRace(fetched.err) ? fetchFailure(base, fetched.err) : `git ${args.join(' ')}: ${fetched.err}`);
+    const specs = [`+refs/heads/${base}:${routeRef(base)}`];
+    const fetched = lockRetry(() => remoteGit(['fetch', '-q'], specs));
+    if (!fetched.ok) throw new Error(call.route.key || isLockRace(fetched.err) ? fetchFailure(base, fetched.err, call.route) : `git fetch -q origin ${specs.join(' ')}: ${fetched.err}`);
     staleRefs(call.project);
-    baseline = git(call.project, ['rev-parse', `refs/remotes/origin/${base}`]).out;
+    baseline = git(call.project, ['rev-parse', routeRef(base)]).out;
     extraRefs = [`${baseline}:refs/heads/${branch}`];
     leases = [`refs/heads/${branch}:`];
   }
@@ -3836,8 +3864,8 @@ function claimPlan(model, id, actor, settings) {
 }
 
 // Script hashes from the activation histories on origin/<base> and in this checkout.
-function knownScripts() {
-  const base = git(call.project, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true }).out || 'origin/main';
+function knownScripts(integration) {
+  const base = call.route.key ? routeRef(integration) : git(call.project, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true }).out || 'origin/main';
   const histories = [];
   const remote = showState((spec) => git(call.project, ['show', spec], { allowFail: true }), base, 'active.json');
   if (remote.ok) histories.push(JSON.parse(remote.out).history ?? []);
@@ -3853,7 +3881,7 @@ const compareReleases = (a, b) => { const [x, y] = [releaseVersion(a), releaseVe
 const newerRelease = (release, newest) => !!release && !!newest && releaseVersion(release).length === 3 && compareReleases(release, newest) > 0;
 
 function rewrites() {
-  const file = gitPath(call.project, 'hb/ledger-rewrites');
+  const file = ledgerPath(call.project, 'ledger-rewrites', call.route);
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
 }
 
@@ -4051,6 +4079,9 @@ function prepare(args, sync) {
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
   manifestName(call.project); lockName(call.project); stateName(call.project);
   fetchWindow(call.env);
+  const config = workflowConfig(call.project, git);
+  guardWorkflowRemote(config.alias, `task ${cmd}`, !['direct', 'integration-fence'].includes(cmd));
+  call.route = resolveWorkflowRoute(call.project, config, git);
   return () => commands[cmd](opts);
 }
 

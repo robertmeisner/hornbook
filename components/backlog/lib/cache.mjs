@@ -35,9 +35,10 @@ const mtime = (file) => attempt(() => fs.statSync(file).mtimeMs, 0);
 const touch = (file) => attempt(() => { const now = new Date(); fs.utimesSync(file, now, now); });
 
 // Time of this repository's last successful ledger fetch, in epoch milliseconds, or null.
-export const lastFetch = (common) => attempt(() => { const n = Number(fs.readFileSync(path.join(common, 'hb/last-fetch'), 'utf8')); return Number.isFinite(n) ? n : null; });
-export const recordFetch = (common) => { if (common) writeFile(path.join(common, 'hb/last-fetch'), `${Date.now()}\n`); };
-export const forgetFetch = (common) => { if (common) attempt(() => fs.rmSync(path.join(common, 'hb/last-fetch'), { force: true })); };
+const fetchFile = (common, route) => path.join(common, route ? `hb/workflow/${route}/last-fetch` : 'hb/last-fetch');
+export const lastFetch = (common, route) => attempt(() => { const n = Number(fs.readFileSync(fetchFile(common, route), 'utf8')); return Number.isFinite(n) ? n : null; });
+export const recordFetch = (common, route) => { if (common) writeFile(fetchFile(common, route), `${Date.now()}\n`); };
+export const forgetFetch = (common, route) => { if (common) attempt(() => fs.rmSync(fetchFile(common, route), { force: true })); };
 
 // Snapshot: { commit, files: [[path, blob, content]], order: [[path, index, commit]] }, in readTree/addedOrder order.
 const validSnapshot = (s, commit) => !!s && s.commit === commit && Array.isArray(s.files) && Array.isArray(s.order)
@@ -50,8 +51,8 @@ const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolea
 const validAnswer = (k, v) => ANSWER[k.split(':')[0]]?.(v) ?? false;
 
 // Without a common dir the cache keeps everything in memory for this command only.
-export function openCache(common, scriptHash) {
-  const root = common && path.join(common, 'hb/cache');
+export function openCache(common, scriptHash, route) {
+  const root = common && path.join(common, route ? `hb/workflow/${route}/cache` : 'hb/cache');
   const dir = root && path.join(root, scriptHash);
   if (dir && !fs.existsSync(dir)) {
     attempt(() => fs.mkdirSync(dir, { recursive: true }));

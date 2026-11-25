@@ -7,6 +7,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { commitOnTaskBranch, fixtures, git, task, writeJsonFile } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
+import { runsHolding } from '../src/activation.mjs';
 import { preflightReport, withProtectedSpend } from '../src/archon.mjs';
 import { printDoctor } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
@@ -55,16 +56,21 @@ test('daily admission includes each protected terminal spend record once', () =>
   fs.mkdirSync(dir);
   writeJsonFile(dir, 'launch.json', { dir, root: path.join(dir, 'root'), workflow: WORKFLOW, provider: 'codex', selection: { ledger: 'ledger' } });
   writeJsonFile(dir, 'run.json', { run: 'proof' });
-  writeJsonFile(dir, 'outcome.json', { workflowStatus: 'completed', spend: { usd: 0, tokens: 31 } });
+  const usage = { nodes: [{ node: 'review', use: 'reported' }] };
+  writeJsonFile(dir, 'outcome.json', { workflowStatus: 'completed', spend: { usd: 0, tokens: 31 }, tokens: usage });
   const at = '2026-11-25T12:00:00.000Z';
   const launch = { run: 'proof', stepBoundary: dir, ledger: 'ledger', at };
   fs.writeFileSync(path.join(state, 'runs.jsonl'), (JSON.stringify(launch) + '\n').repeat(2));
   assert.deepEqual(withProtectedSpend(project, { usd: 0, tokens: 2, runs: 1 }, new Date(at)), { usd: 0, tokens: 33, runs: 2 });
-  for (const outcome of [{ spend: { usd: 0, tokens: 0 } }, { spend: null }]) {
-    writeJsonFile(dir, 'outcome.json', outcome);
+  for (const spend of [{ usd: 0, tokens: 0, unmetered: ['review'] }, { usd: 1, tokens: 0 }, null]) {
+    writeJsonFile(dir, 'outcome.json', { workflowStatus: 'completed', spend, tokens: { nodes: [{ node: 'review', use: 'unknown' }] } });
     const day = withProtectedSpend(project, { usd: 0, tokens: 2, runs: 1 }, new Date(at));
     assert.match(dayRefusal(day, { dayUsd: 100, dayTokens: 100 }), /protected run proof has unknown spend today/);
   }
+  const list = () => ({ runs: [], total: 0 });
+  assert.deepEqual(runsHolding(project, { list }), { ids: [], unreadable: null });
+  fs.unlinkSync(path.join(dir, 'outcome.json'));
+  assert.deepEqual(runsHolding(project, { list }), { ids: ['proof'], unreadable: null });
 });
 
 test('handoff accepts an ordinary artifact and refuses links and oversized files', { skip: process.platform !== 'linux' }, () => {
@@ -124,7 +130,7 @@ else:
 `;
 
 // Only the model server is synthetic. The workflow, gates, Archon and its provider are the shipped versions.
-const appServer = String.raw`#!/usr/bin/env node
+const appServer = (metered) => String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const rl = require('node:readline');
@@ -189,6 +195,11 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
       newFindings: [], wholeChangeRead: inventory.selectedRead && inventory.mergeRead
     });
     const scope = {threadId:'offline-thread', turnId:turn.id, itemId:'offline-message'};
+    if (${metered}) {
+      const usage = {totalTokens:32, inputTokens:25, cachedInputTokens:0, cacheWriteInputTokens:0, outputTokens:7, reasoningOutputTokens:0};
+      send({method:'thread/tokenUsage/updated', params:{threadId:scope.threadId, turnId:scope.turnId,
+        tokenUsage:{total:usage, last:usage, modelContextWindow:1000}}});
+    }
     send({method:'item/agentMessage/delta', params:{...scope, delta:text}});
     send({method:'item/completed', params:{...scope, item:{type:'agentMessage', id:scope.itemId, text}}});
     send({method:'turn/completed', params:{threadId:scope.threadId, turn:{...turn, status:'completed'}}});
@@ -196,7 +207,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
 });
 `;
 
-function installRuntime(root) {
+function installRuntime(root, metered) {
   const archonHome = path.join(root, 'archon');
   const hbHome = path.join(root, 'hb-home');
   const binary = path.join(hbHome, '.hornbook/tools/archon', tool.version, tool.assets['linux-x64'].name);
@@ -222,7 +233,7 @@ function installRuntime(root) {
   for (const dir of [ordinary, profile, path.dirname(codex)]) fs.mkdirSync(dir, { recursive: true });
   writeJsonFile(ordinary, 'auth.json', { label: 'ordinary', OPENAI_API_KEY: 'synthetic-ordinary' });
   writeJsonFile(profile, 'auth.json', { label: 'dedicated', OPENAI_API_KEY: 'synthetic-dedicated' });
-  fs.writeFileSync(codex, appServer, { mode: 0o700 });
+  fs.writeFileSync(codex, appServer(metered), { mode: 0o700 });
   const env = { ...process.env, HB_HOME: hbHome, HOME: home, ARCHON_HOME: archonHome, CODEX_HOME: ordinary,
     ARBITRARY_SENTINEL: 'synthetic', HB_STEP_BOUNDARY_CODEX_HOME: profile, HB_STEP_BOUNDARY_CODEX_BIN: codex,
     PATH: `${path.dirname(codex)}:${process.env.PATH}` };
@@ -267,9 +278,9 @@ function installRelease(project, env) {
   importHost(ROOT, builder, env);
 }
 
-function prepareFixture() {
+function prepareFixture({ metered = true } = {}) {
   const { root, project } = fixtures.claimed();
-  const { env, binary, ordinary } = installRuntime(root);
+  const { env, binary, ordinary } = installRuntime(root, metered);
   const version = spawnSync(binary, ['--version'], { env, encoding: 'utf8', windowsHide: true });
   assert.match(version.stdout, /0\.14\.0/);
   const marker = path.join(root, 'marker');
@@ -345,7 +356,7 @@ function prepareFixture() {
 test('pinned offline provider compares ordinary and protected inventories and confirms the exact protected head', { skip: !PIN_DIR }, (t) => {
   assert.equal(`${process.platform}-${process.arch}`, 'linux-x64');
   assert.equal(probeBoundary(), true);
-  const { env, hb, marker, head, start, inspect, confirm, reads, artifactsFor, project } = prepareFixture();
+  const { root, env, hb, marker, head, start, inspect, confirm, reads, artifactsFor, project } = prepareFixture({ metered: false });
   const unavailable = [hb(['doctor', '--json'], { HB_STEP_BOUNDARY_CODEX_HOME: '' }),
     hb(['run', ...TARGET, FLAG, '--preflight'], { HB_STEP_BOUNDARY_CODEX_HOME: '' }),
     hb(['run', ...TARGET, FLAG], { HB_STEP_BOUNDARY_CODEX_HOME: '' })];
@@ -358,6 +369,20 @@ test('pinned offline provider compares ordinary and protected inventories and co
     assert.ok((result.stdout + result.stderr).includes(decision.reason));
   }
   assert.equal(fs.existsSync(path.join(project, '.harness/runs.jsonl')), false);
+  for (const file of ['.env', '.archon/.env.local']) {
+    fs.writeFileSync(path.join(project, file), '# synthetic dotenv input\n');
+    git(project, 'add', '-f', '--', file);
+  }
+  git(project, 'commit', '-qm', 'commit synthetic dotenv input');
+  const dotenv = JSON.parse(hb(['doctor', '--json']).stdout).stepBoundary;
+  assert.equal(dotenv.available, false);
+  assert.match(dotenv.reason, /committed dotenv input/);
+  for (const flags of [['--preflight'], []]) {
+    const refused = hb(['run', ...TARGET, FLAG, ...flags]);
+    assert.equal(refused.status, 1);
+    assert.ok((refused.stdout + refused.stderr).includes(dotenv.reason));
+  }
+  git(project, 'revert', '--no-edit', 'HEAD');
   const deniedDoctor = JSON.parse(hb(['doctor', '--json'], {}, denyKeyctl).stdout).stepBoundary;
   assert.equal(deniedDoctor.available, false);
   assert.match(deniedDoctor.reason, /anonymous session keyring/);
@@ -396,8 +421,11 @@ test('pinned offline provider compares ordinary and protected inventories and co
   });
   assert.equal(fs.readFileSync(marker, 'utf8'), 'changed');
   fs.writeFileSync(marker, 'original');
+  const base = task(project, ['recheck-target', 'DH-1', '--subject', 'code', '--json']).batchBaseline;
+  acceptFinding(root, project, base, git(project, 'rev-parse', `${head}^1`));
   const protectedRun = start(true, seedKeyring);
   assert.equal(protectedRun.stepBoundary, true);
+  assert.equal(protectedRun.control.selection.findings.length, 1);
   const digest = inspect(protectedRun);
   const artifact = path.join(protectedRun.artifacts, 'proposal.json');
   const original = fs.readFileSync(artifact);
@@ -434,6 +462,14 @@ test('pinned offline provider compares ordinary and protected inventories and co
   assert.match(recorded.receipt, /-recheck-/);
   const receipt = JSON.parse(git(project, 'show', `origin/hb/backlog:${recorded.receipt}`));
   assert.equal(receipt.proposalDigest, digest);
+  assert.equal(receipt.sources.length, 1);
+  assert.equal(task(project, ['recheck-target', 'DH-1', '--subject', 'code', '--json']).findings.length, 0);
+  const retried = confirm(protectedRun.run, digest);
+  assert.equal(retried.status, 0, retried.stdout + retried.stderr);
+  assert.deepEqual(JSON.parse(retried.stdout).recorded, { ...recorded, unchanged: true });
+  const refusedSpend = hb(['run', ...TARGET, FLAG, '--as', ACTOR, '--head', base]);
+  assert.equal(refusedSpend.status, 1, refusedSpend.stdout + refusedSpend.stderr);
+  assert.match(refusedSpend.stderr, /unknown spend today/);
   assert.deepEqual(receipt.reviewedRange, { base: protectedRun.control.selection.batchBaseline, head, merges: protectedRun.control.selection.merges });
   assert.equal(fs.readFileSync(marker, 'utf8'), 'original');
   assert.deepEqual(reads(protectedRun.artifacts), {
@@ -443,6 +479,14 @@ test('pinned offline provider compares ordinary and protected inventories and co
   assert.equal(fs.existsSync(path.join(protectedRun.control.root, 'home/codex/auth.json')), false);
   t.diagnostic(`Linux x64 namespace probe, Archon and Codex provider ${tool.version}, ${git(project, '--version')}, Node ${process.version}`);
 });
+
+function acceptFinding(root, project, base, head) {
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(root, 'new-review.json',
+    { base, head, findings: [{ id: 'B1', severity: 'blocker', text: 'New code finding' }] })], { as: 'claude:reviewer' });
+  const review = task(project, ['history', '--task', 'DH-1', '--json']).history.findLast((row) => row.type === 'review').receipt;
+  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(root, 'new-decision.json',
+    { subject: 'code', dispositions: [{ receipt: review, finding: 'B1', disposition: 'accepted', note: 'needs repair' }] })], { as: ACTOR });
+}
 
 function waitForFile(file) {
   return new Promise((resolve, reject) => {
@@ -471,11 +515,17 @@ test('authoritative selection changes refuse both confirmations and suppress a p
     if (!fs.existsSync(path.join(unchecked.control.dir, 'outcome.json'))) hb(['run', '--cancel', unchecked.run]);
   }
   const base = unchecked.control.selection.batchBaseline;
-  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(root, 'new-review.json',
-    { base, head, findings: [{ id: 'B1', severity: 'blocker', text: 'New code finding' }] })], { as: 'claude:reviewer' });
-  const review = task(project, ['history', '--task', 'DH-1', '--json']).history.findLast((row) => row.type === 'review').receipt;
-  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(root, 'new-decision.json',
-    { subject: 'code', dispositions: [{ receipt: review, finding: 'B1', disposition: 'accepted', note: 'needs repair' }] })], { as: ACTOR });
+  const prior = git(project, 'rev-parse', 'refs/remotes/origin/hb/backlog');
+  git(project, 'push', '-q', 'origin', ':refs/heads/hb/backlog');
+  try {
+    const missing = hb(['run', '--check', unchecked.run, '--as', ACTOR, '--json']);
+    assert.equal(missing.status, 1, missing.stdout + missing.stderr);
+    assert.match(missing.stdout, /authoritative ledger branch is missing/);
+    assert.equal(JSON.parse(missing.stdout).proposal, undefined);
+  } finally {
+    git(project, 'push', '-q', 'origin', `${prior}:refs/heads/hb/backlog`);
+  }
+  acceptFinding(root, project, base, head);
   const ledger = git(project, 'ls-remote', 'origin', 'refs/heads/hb/backlog');
   for (const [launched, digest] of [[ordinary, ordinaryDigest], [inspected, inspectedDigest]]) {
     const refused = confirm(launched.run, digest);

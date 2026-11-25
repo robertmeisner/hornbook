@@ -8,6 +8,7 @@ import { toolPath } from './tools.mjs';
 import { readJson, storeDir, writeJsonAtomic } from './util.mjs';
 
 export const BOUNDARY_WORKFLOW = 'hornbook-recheck';
+export const boundaryDotenv = (name) => /^\.env(?:\.|$)/.test(name);
 const provider = 'coleam00/Archon/plugins/provider-codex';
 const plugin = 'archon-provider-codex';
 const archonCommit = '8def159a6b2c23e832a5283b4131cfffd9af9344';
@@ -315,7 +316,7 @@ export function stageBoundary(project, launch, approved, selection, baseline) {
   for (const commit of [selection.batchBaseline, selection.head]) git('cat-file', '-e', commit + '^{commit}');
   git('reset', '--quiet', '--hard', baseline);
   if (git('status', '--porcelain')) throw new Error('the staged review checkout is dirty');
-  if (['', '.archon'].some((folder) => fs.readdirSync(path.join(work, folder)).some((name) => /^\.env(?:\.|$)/.test(name)))) {
+  if (['', '.archon'].some((folder) => fs.readdirSync(path.join(work, folder)).some(boundaryDotenv))) {
     throw new Error('the launch checkout contains dotenv input; use a trusted checkout without dotenv files');
   }
   for (const [src, name] of [[process.execPath, 'node'], [approved.bin, 'archon'], [approved.codex, 'codex-real']]) {

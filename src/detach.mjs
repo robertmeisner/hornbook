@@ -106,6 +106,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   try {
     const fd = fs.openSync(log, 'a');
     try {
+      if (prep.boundary) fs.writeSync(fd, 'protected launch\n');
       // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
       const env = prep.boundary ? {} : { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig };
       child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
@@ -368,6 +369,7 @@ export async function supervise() {
   // A resume works a run id that is known before Archon starts, so it writes no new launch line; a recovery of either mode
   // still names its mode and attempt on any line it writes.
   let runId = expectedRun ?? null;
+  let candidateId = null;
   let limited = null;
   let ending = null;
   let finishing = false;
@@ -405,16 +407,21 @@ export async function supervise() {
     child.kill('SIGKILL');
     return new Promise((resolve) => child.once('exit', resolve));
   };
+  const namingTimer = boundary && setTimeout(() => {
+    if (runId || child.exitCode !== null || child.signalCode !== null) return;
+    out('hb: protected run identity could not be verified; ending its PID namespace\n');
+    ending ??= end();
+  }, timing.confirmMs);
   // The run's launch line, written once its id is known by whichever route finds it, so the folder it carries is recorded
   // for a run found from the run list as for one Archon names.
   const nameRun = (id) => {
     if (boundary) {
-      const detail = boundaryStatus(boundary, id);
+      let detail;
+      try { detail = boundaryStatus(boundary, id); } catch { return; }
       if (!detail || detail.user_message !== boundary.message || detail.working_path !== '/work') return;
       const parts = boundaryArtifactParts(detail, id);
       if (!parts) return;
       startBoundary(boundary, id, parts);
-      out(`protected run ${id}\n`);
     }
     runId = id;
     appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
@@ -422,18 +429,26 @@ export async function supervise() {
       ...(boundary && { stepBoundary: boundary.dir }),
       ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
       at: new Date().toISOString() });
+    if (boundary) out(`protected run ${id}\n`);
   };
   const onData = (d) => {
     if (!boundary) out(d);
-    if (runId) return;
+    if (runId || candidateId) return;
     const seen = carry + d.toString();
     carry = seen.slice(-120);
     const id = seen.match(RUN_ID)?.[1];
-    if (id) nameRun(id);
+    if (id) {
+      if (boundary) candidateId = id;
+      nameRun(id);
+    }
   };
   // When Archon prints no id, the run is the one its list shows owned by this Archon process (as in the foreground run).
   const findRun = async () => {
-    if (runId || boundary) return;
+    if (runId) return;
+    if (boundary) {
+      if (candidateId) nameRun(candidateId);
+      return;
+    }
     const runs = (await readAsync(bin, ['workflow', 'runs', '--json'], plain, timing.readMs))?.runs;
     const mine = Array.isArray(runs) ? runs.filter((r) => r?.metadata?.execution_owner?.host === os.hostname() && r.metadata.execution_owner.pid === child.pid) : [];
     if (!runId && mine.length === 1) nameRun(mine[0].id);
@@ -461,6 +476,7 @@ export async function supervise() {
   const finish = async (code) => {
     if (finishing) return;
     finishing = true;
+    clearTimeout(namingTimer);
     clearInterval(beatTimer);
     clearInterval(spendTimer);
     for (const c of reads) endTree(c, { graceMs: 0 });

@@ -1,6 +1,7 @@
 import { parseTask, renderTask } from '../../components/backlog/lib/format.mjs';
 
 const sha = /^[0-9a-f]{40}$/;
+export const instructionPath = '/work/instruction.md';
 
 export function benchmarkCard(skeleton, instruction, paths) {
   const { meta, sections } = parseTask(skeleton);
@@ -16,7 +17,7 @@ export function benchmarkCard(skeleton, instruction, paths) {
   }, {
     ...sections,
     description,
-    scope: 'Implement the change described in the benchmark instruction in the supplied repository.',
+    scope: `Implement the change in the supplied repository. The exact benchmark instruction is at ${instructionPath}.`,
     excluded: 'Changes to the evaluator, solution data, benchmark runner or harness configuration.',
     acceptance: [{ checked: false, text: 'The patch implements the behavior in the benchmark instruction and preserves existing behavior outside that scope.' }],
     dod: [{ checked: false, text: 'Commit the patch and report the closest available checks. Harbor runs the external evaluator after the attempt.' }],

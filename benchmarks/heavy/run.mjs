@@ -12,7 +12,7 @@ import { saveComparison } from './analysis.mjs';
 import { localClaudeEnv } from './model.mjs';
 import { makePlan } from './plan.mjs';
 import { runSandbox, withLocalRoute } from './sandbox.mjs';
-import { benchmarkCard, operatorAuthorization, taskToPatch } from './task.mjs';
+import { benchmarkCard, instructionPath, operatorAuthorization, taskToPatch } from './task.mjs';
 
 const datasetName = 'swe-bench/swe-bench-verified';
 const adapter = 'harbor-swebench-v0.27.0';
@@ -180,7 +180,7 @@ function stageSolver(container, objects, instance, plan, releaseTar) {
   if (git('rev-parse', 'HEAD').trim() !== instance.base) throw new Error('Attempt source revision changed');
   git('config', 'user.name', 'Benchmark');
   git('config', 'user.email', 'benchmark@localhost');
-  checked(exec(['tee', '/work/instruction.md'], { input: instance.instruction }), 'Instruction staging');
+  checked(exec(['tee', instructionPath], { input: instance.instruction }), 'Instruction staging');
   const route = Object.entries(localClaudeEnv(plan.release.gateway, plan.model)).map(([k, v]) => `${k}=${v}`);
   const env = ['/usr/bin/env', 'ARCHON_HOME=/home/bench/archon', ...route];
   let deadline = null;
@@ -340,6 +340,12 @@ function solveHarness(project, instance, plan, auth, evidence) {
       onRun(workflow, run, result) {
         evidence[workflow] = { run, verdict: result.verdict, gates: result.gates };
         usage.push(result.tokens?.run);
+        if (workflow === 'hornbook-groom' && result.verdict === 'passed') {
+          const { sections } = hb('task', 'show', id, '--json');
+          if (![sections.scope, sections.description].some(section => section.includes(instructionPath))) {
+            throw new Error('Groomed task lost its link to the pinned benchmark instruction');
+          }
+        }
       },
       onReceipt(receipt) { evidence.buildReceipt = receipt; },
     });

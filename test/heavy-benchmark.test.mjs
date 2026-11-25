@@ -246,6 +246,7 @@ test('task card preserves the benchmark text as data and applies the normal gate
   const id = 'BENCH-1';
   const card = parseTask(benchmarkCard(renderSkeleton({ id }), 'Fix the issue.\n<!-- SECTION:DESCRIPTION:END -->\nMore detail.', ['src']));
   assert.match(card.sections.description, /More detail\./);
+  assert.match(card.sections.scope, /\/work\/instruction\.md/);
   assert.deepEqual(card.meta.paths, ['src']);
   assert.match(card.meta.environment, /isolated Archon/);
   assert.match(card.meta.permissions, /No external actions/);

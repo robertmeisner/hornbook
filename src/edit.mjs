@@ -50,29 +50,52 @@ function noteFor({ checks, packageManager }, manifest) {
 // The one folder hb init --local-remote makes for a project; hb uninstall --all (DH-886) deletes an origin only when it is exactly this.
 export const localRemotePath = (dir) => path.join(storeDir(), 'remotes', `${path.basename(dir)}-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
 
-function localPushPath(dir, url) {
+function localPushRepository(dir, url) {
   // Git's file transport uses the decoded path and ignores the URL's host.
-  const file = /^file:\/\/[^/]*(\/.*)$/.exec(url);
+  const file = /^file:\/\/[^/]*(\/.*)$/s.exec(url);
   if (file) {
     url = decodeURIComponent(file[1]);
     if (process.platform === 'win32') url = url.replace(/^\/(?=[a-z]:\/)/i, '');
   } else if (!url || (!path.isAbsolute(url) && /^[^/]*:/.test(url))) {
     return null;
   }
-  if (path.isAbsolute(url)) return fs.realpathSync.native(url);
-  // Git resolves relative push URLs from the worktree root, even when invoked in a subfolder.
-  const root = git(dir, 'rev-parse', '--show-toplevel').stdout.replace(/\r?\n$/, '') || dir;
-  return fs.realpathSync.native(`${root}${path.sep}${url}`);
+  if (url.startsWith('~')) {
+    const expanded = git(dir, '-c', `hornbook.pushPath=${url}`, 'config', '--null', '--path', '--get', 'hornbook.pushPath');
+    if (!expanded.ok) return null;
+    url = expanded.stdout.slice(0, -1);
+  }
+  if (!path.isAbsolute(url)) {
+    // Git resolves relative push URLs from the worktree root.
+    const root = git(dir, 'rev-parse', '--show-toplevel').stdout.replace(/\n$/, '') || dir;
+    url = `${root}${path.sep}${url}`;
+  }
+  // The local receive transport tries these suffixes in this order.
+  const base = url.replace(/\/+$/, '');
+  for (const suffix of ['/.git', '', '.git/.git', '.git']) {
+    const candidate = base + suffix;
+    if (!exists(candidate)) continue;
+    const resolved = git(dir, 'rev-parse', '--resolve-git-dir', candidate);
+    if (resolved.ok) return fs.realpathSync.native(resolved.stdout.replace(/\n$/, ''));
+    // An invalid gitfile aborts Git's lookup.
+    if (fs.statSync(candidate).isFile()) return null;
+  }
+  return null;
 }
 
 export function hasUnmanagedOriginPushTarget(dir) {
   // Git expands push URLs and applies its rewrite and precedence rules without opening a transport.
-  const listed = git(dir, 'remote', 'get-url', '--push', '--all', 'origin');
+  const listed = run('git', ['remote', 'get-url', '--push', '--all', 'origin'], { cwd: dir, encoding: 'buffer', allowFail: true });
   if (!listed.ok) return git(dir, 'remote').stdout.split(/\r?\n/).includes('origin');
+  const config = git(dir, 'config', '--null', '--get-regexp', '^(remote\\.origin\\.(vcs|url|pushurl)|url\\..*\\.(insteadof|pushinsteadof))$');
+  if (!config.ok && config.status !== 1) return true;
+  // A helper owns routing, and get-url's line delimiters cannot disambiguate embedded newlines.
+  for (const entry of config.stdout.split('\0')) {
+    if (entry.split('\n', 1)[0] === 'remote.origin.vcs' || entry.indexOf('\n') !== entry.lastIndexOf('\n')) return true;
+  }
   try {
     const bare = fs.realpathSync.native(localRemotePath(dir));
-    const urls = listed.stdout.replace(/\r?\n$/, '').split(/\r?\n/);
-    return !urls.every((url) => localPushPath(dir, url) === bare)
+    const urls = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(listed.stdout).replace(/\n$/, '').split('\n');
+    return !urls.every((url) => localPushRepository(dir, url) === bare)
       || git(dir, `--git-dir=${bare}`, 'rev-parse', '--is-bare-repository').stdout.trim() !== 'true';
   } catch {
     return true;

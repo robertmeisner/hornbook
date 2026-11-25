@@ -11,23 +11,34 @@ import { COORD, fixture, originMain, receipts, message, untouched, checksRun } f
 
 const node = process.execPath.replaceAll('\\', '/');
 const FLAKY = 'test/flaky.test.mjs';
+const LEAK_GUARD = 'test/process-leaks.mjs';
 
 // The suite writes FAKE_SUITE's results list (none when it names none) and exits with its code; singleTest writes the
 // entry FAKE_ALONE names for the id it is given (passed by default, none with status null) and exits with its code.
 // Both log where they ran and which results file they were given.
 function release(p, { tiers = true } = {}) {
   const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/hornbook/.shared');
-  fs.writeFileSync(path.join(rel, 'suite.cjs'), `const fs = require('fs');
+  fs.writeFileSync(path.join(rel, 'suite.cjs'), `const fs = require('fs'), path = require('node:path');
 fs.appendFileSync(process.env.LANE_CHECK_COUNTER, 'x');
 fs.appendFileSync(process.env.FAKE_SUITE_LOG, JSON.stringify({ cwd: process.cwd(), results: process.env.HB_TEST_RESULTS }) + '\\n');
-const { exit = 0, results } = JSON.parse(process.env.FAKE_SUITE || '{}');
+const { exit = 0, results, leaks = [], descendant, extraOutput } = JSON.parse(process.env.FAKE_SUITE || '{}');
 if (results !== undefined) fs.writeFileSync(process.env.HB_TEST_RESULTS, typeof results === 'string' ? results : JSON.stringify(results));
 console.log('suite output');
+for (const { id, relative } of leaks) {
+  console.log('test at ${LEAK_GUARD}:63:5');
+  console.log('✖ ' + path.resolve('${LEAK_GUARD}') + ' (6.475465ms)');
+  console.log('  Error: leaked child process from ' + (relative ? id : path.resolve(id)) + ' (pid 123, 456)');
+  console.log('      at TestContext.<anonymous> (file://' + path.resolve('${LEAK_GUARD}') + ':78:13)');
+  console.log('');
+}
+if (descendant) console.error('leaked Node process from ' + path.resolve(descendant) + ' (pid 789, could not stop safely)');
+if (extraOutput) console.log(extraOutput);
 process.exit(exit);
 `);
   fs.writeFileSync(path.join(rel, 'alone.cjs'), `const fs = require('fs');
 const id = process.argv[2], plan = { status: 'passed', ...JSON.parse(process.env.FAKE_ALONE || '{}')[id] };
 fs.appendFileSync(process.env.FAKE_ALONE_LOG, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), results: process.env.HB_TEST_RESULTS }) + '\\n');
+if (!id.endsWith('.test.mjs')) process.exit(2);
 if (plan.status) fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id, status: plan.status }]));
 console.log('alone output ' + id);
 process.exit(plan.exit || 0);
@@ -47,6 +58,12 @@ function check(p, suite, plan = {}) {
   try { return laneCheck(p.project); } finally { delete process.env.FAKE_SUITE; delete process.env.FAKE_ALONE; }
 }
 const failing = (...ids) => ({ exit: 1, results: ids.map((id) => ({ id, status: 'failed' })) });
+function leaking(leaks, ...failed) {
+  const suite = failing(LEAK_GUARD, ...failed);
+  suite.results.push(...leaks.filter(({ id }) => !failed.includes(id)).map(({ id }) => ({ id, status: 'passed' })));
+  return { ...suite, leaks };
+}
+const rerunIds = () => alone().map((x) => x.argv[0]);
 // The prepared lane of a fixture whose release is the fake one.
 function prepared(opts) {
   const p = fixture(opts);
@@ -170,4 +187,71 @@ test('a singleTest that is not an argv array with exactly one whole-argument {te
   release(p);
   const valid = check(p, failing(FLAKY));
   assert.deepEqual([valid.ok, alone().map((x) => x.argv)], [true, [[FLAKY]]]);
+});
+
+test('the direct-child guard failure reruns its absolute-path owner and retains suite evidence (DH-1079)', () => {
+  const { p, prep } = prepared();
+  const checked = check(p, leaking([{ id: FLAKY }]));
+  assert.equal(checked.ok, true, checked.lines.join('\n'));
+  const [record] = checked.checks;
+  assert.deepEqual([record.exitCode, record.suiteExitCode, record.loadSensitive.map((x) => x.id), rerunIds()], [0, 1, [FLAKY], [FLAKY]]);
+  const kept = fs.readFileSync(path.join(p.project, record.output), 'utf8');
+  assert.ok(kept.includes('Error: leaked child process from ' + path.resolve(logOf('FAKE_SUITE_LOG')[0].cwd, FLAKY)));
+  assert.equal(record.outputSha256, sha256(kept));
+  assert.deepEqual(records(p, prep.lane), [record]);
+});
+
+test('distinct guard owners and ordinary failures each rerun once (DH-1079)', () => {
+  const { p } = prepared();
+  const other = 'test/other owner.test.mjs', ordinary = 'test/ordinary.test.mjs';
+  const checked = check(p, leaking([{ id: FLAKY }, { id: other, relative: true }], FLAKY, ordinary));
+  assert.equal(checked.ok, true, checked.lines.join('\n'));
+  const expected = [FLAKY, other, ordinary];
+  assert.deepEqual(alone().map((x) => x.argv), expected.map((id) => [id]));
+  assert.deepEqual(checked.checks[0].loadSensitive.map((x) => x.id), expected);
+});
+
+test('an owner that exits nonzero alone leaves the check failed (DH-1079)', () => {
+  const { p } = prepared();
+  const checked = check(p, leaking([{ id: FLAKY }]), { [FLAKY]: { exit: 1 } });
+  const [record] = checked.checks;
+  assert.deepEqual([checked.ok, record.exitCode, 'loadSensitive' in record, rerunIds()], [false, 1, false, [FLAKY]]);
+});
+
+test('unusable guard attribution keeps the original check failed (DH-1079)', () => {
+  const { p } = prepared();
+  const outside = { id: '../outside.test.mjs' };
+  const ordinary = 'test/ordinary.test.mjs';
+  const many = Array.from({ length: 21 }, (_, i) => ({ id: `test/owner-${i}.test.mjs` }));
+  const cases = [
+    ['outside owner', leaking([outside]), []],
+    ['outside owner with another failure', leaking([outside], ordinary), [ordinary]],
+    ['unlisted owner', { ...failing(LEAK_GUARD), leaks: [{ id: FLAKY }] }, []],
+    ['owner is a helper', leaking([{ id: 'test/other-helper.mjs' }]), []],
+    ['only a standalone error line', { ...leaking([]), extraOutput: `  Error: leaked child process from ${FLAKY} (pid 123)` }, []],
+    ['separate after-suite descendant leak', { ...leaking([{ id: FLAKY }]), descendant: FLAKY }, []],
+    ['more than 20 distinct owners', leaking(many), []],
+  ];
+  for (const [what, suite, ran] of cases) {
+    fs.rmSync(process.env.FAKE_ALONE_LOG, { force: true });
+    const checked = check(p, suite);
+    const [record] = checked.checks;
+    assert.deepEqual([checked.ok, record.exitCode, 'loadSensitive' in record, rerunIds()], [false, 1, false, ran], what);
+  }
+});
+
+test('an unreadable suite log retains the failed record and starts no reruns (DH-1079)', (t) => {
+  const { p, prep } = prepared();
+  const actualRead = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (typeof file === 'string' && path.dirname(file) === hostChecks(p, prep.lane) && file.endsWith('.log')) {
+      throw Object.assign(new Error('mock log read error'), { code: 'EACCES' });
+    }
+    return actualRead(file, ...args);
+  });
+  const checked = check(p, leaking([{ id: FLAKY }], 'test/ordinary.test.mjs'));
+  assert.deepEqual([checked.ok, checked.checks[0].exitCode, rerunIds()], [false, 1, []]);
+  assert.ok(checked.lines.some((line) => line.includes('cannot read') && line.includes(checked.checks[0].output)));
+  assert.deepEqual(records(p, prep.lane), checked.checks);
+  assert.equal(laneStatus(p.project).checks, 'failed');
 });

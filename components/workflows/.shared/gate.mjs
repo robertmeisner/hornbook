@@ -2495,6 +2495,14 @@ const recheck = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/
 // own selection and coverage. For a task the captured version must still be current; a code commit never changes.
 // A code run that captured a proof of a full read names it, so it is revalidated and never replaced by a newer one (DH-985).
 async function currentRecheck(id, subject, target, covered) {
+  // Protected runs have only a private Git view. The host checks authoritative freshness
+  // before showing a digest and again in the receipt transaction.
+  if (process.env.HB_STEP_BOUNDARY_SELECTION === '/input/selection.json') {
+    const selection = readJson('/input/selection.json');
+    if (subject !== 'code' || selection.id !== id || selection.subject !== subject || selection.head !== target
+        || (covered && selection.covered?.receipt !== covered)) die('protected recheck selection does not match its launch');
+    return selection;
+  }
   await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
   const args = ['recheck-target', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json',
     ...(subject === 'task' ? ['--expect-version', target] : ['--head', target, ...(covered ? ['--covered', covered] : [])])];
@@ -2569,6 +2577,9 @@ async function finalRecheck(outDir) {
   } catch (e) { die(`cannot read selection.json: ${e.message}`); }
   const digest = await checkRecheck(outDir, fs.readFileSync(file));
   const current = await currentRecheck(loaded.id, loaded.subject, loaded.subject === 'task' ? loaded.taskVersion : loaded.head, loaded.covered?.receipt);
+  if (process.env.HB_STEP_BOUNDARY_SELECTION === '/input/selection.json' && JSON.stringify(loaded) !== JSON.stringify(current)) {
+    die('protected recheck selection changed during review');
+  }
   if (current.condition === 'PAUSED') die(`${loaded.id} is paused; nothing was recorded. Resume the task and run hornbook-recheck again`);
   const stale = freshnessProblems(loaded, current);
   if (stale.length) die(`${stale.join('; ')}; run hornbook-recheck again and confirm the new proposal`);

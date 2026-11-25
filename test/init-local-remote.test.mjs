@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { localRemotePath } from '../src/edit.mjs';
 import { manifestPath } from '../src/names.mjs';
@@ -126,7 +127,8 @@ test('DH-1072: init uses applicable Git URL rewrites for the push destination', 
   sh(dir, 'config', `url.${hosted}.pushInsteadOf`, bare);
   assert.match(initStderr(), publicOrigin);
   // An explicit push URL takes precedence over pushInsteadOf, but insteadOf still applies.
-  sh(dir, 'remote', 'set-url', '--push', 'origin', bare);
+  sh(dir, 'remote', 'set-url', '--push', 'origin', pathToFileURL(bare).href);
+  sh(dir, 'remote', 'set-url', '--add', '--push', 'origin', path.relative(dir, bare));
   assert.doesNotMatch(initStderr(), publicOrigin);
   sh(dir, 'config', `url.${hosted}.insteadOf`, 'alias:');
   sh(dir, 'remote', 'set-url', '--push', 'origin', 'alias:');

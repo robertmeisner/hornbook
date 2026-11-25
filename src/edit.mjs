@@ -50,6 +50,35 @@ function noteFor({ checks, packageManager }, manifest) {
 // The one folder hb init --local-remote makes for a project; hb uninstall --all (DH-886) deletes an origin only when it is exactly this.
 export const localRemotePath = (dir) => path.join(storeDir(), 'remotes', `${path.basename(dir)}-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
 
+function localPushPath(dir, url) {
+  // Git's file transport uses the decoded path and ignores the URL's host.
+  const file = /^file:\/\/[^/]*(\/.*)$/.exec(url);
+  if (file) {
+    url = decodeURIComponent(file[1]);
+    if (process.platform === 'win32') url = url.replace(/^\/(?=[a-z]:\/)/i, '');
+  } else if (!url || (!path.isAbsolute(url) && /^[^/]*:/.test(url))) {
+    return null;
+  }
+  if (path.isAbsolute(url)) return fs.realpathSync.native(url);
+  // Git resolves relative push URLs from the worktree root, even when invoked in a subfolder.
+  const root = git(dir, 'rev-parse', '--show-toplevel').stdout.replace(/\r?\n$/, '') || dir;
+  return fs.realpathSync.native(`${root}${path.sep}${url}`);
+}
+
+export function hasUnmanagedOriginPushTarget(dir) {
+  // Git expands push URLs and applies its rewrite and precedence rules without opening a transport.
+  const listed = git(dir, 'remote', 'get-url', '--push', '--all', 'origin');
+  if (!listed.ok) return git(dir, 'remote').stdout.split(/\r?\n/).includes('origin');
+  try {
+    const bare = fs.realpathSync.native(localRemotePath(dir));
+    const urls = listed.stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+    return !urls.every((url) => localPushPath(dir, url) === bare)
+      || git(dir, `--git-dir=${bare}`, 'rev-parse', '--is-bare-repository').stdout.trim() !== 'true';
+  } catch {
+    return true;
+  }
+}
+
 function addLocalRemote(dir) {
   // Refuse before any folder is made, with the sentence hb apply uses.
   const workTree = git(dir, 'rev-parse', '--is-inside-work-tree');

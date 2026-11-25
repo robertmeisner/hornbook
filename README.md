@@ -22,12 +22,15 @@ git clone <hornbook-url> hornbook
 cd your-project
 node ../hornbook/bin/hb.mjs init --local-remote --as codex:builder
 # Review checks and modelSet in hornbook.json.
+# Check who can access origin's push destinations before applying.
 node ../hornbook/bin/hb.mjs apply --as codex:builder
 node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor
 ```
 
 `init --local-remote --as <host>:<name>` creates a local bare origin with `main` as its default branch, publishes the current commit as `main`, tracks `origin/main`, and records that actor in `integration.allow` for `main`, so the first integration does not refuse. `hb apply` installs the release-pinned skills, hooks, workflows and `AGENTS.md` pointers into the project, refusing before activation when a check's runner is missing and printing the exact command that accepts the Claude workspace trust when the plugin list for the config folder in force lacks `hb-core@skills-dir`; verify the result with `hb doctor`, mark the session with `hb start`, and read the project's next step from `hb brief`.
+
+On first or repeated setup, `hb init` warns on stderr if an existing `origin` could expose the `hb/backlog` ledger or `hb/task/*` branches. It uses Git's configured push destinations. If you go straight to `hb apply`, check who can access those destinations before ledger setup.
 
 If Hornbook makes your project delivery faster, give the repo a star: it helps other teams find it.
 

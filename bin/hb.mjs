@@ -24,7 +24,7 @@ import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { platformLine } from '../src/tools.mjs';
-import { addComponent, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
+import { addComponent, hasUnmanagedOriginPushTarget, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { capsLine, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
@@ -655,6 +655,9 @@ const commands = {
     const result = initProject(project, { localRemote: opts['local-remote'], as: opts.as });
     const { items, note } = nextSteps(project, { manifestOnly: true });
     show({ ...result, nextSteps: items, nextStepsNote: note });
+    if (!result.remote && hasUnmanagedOriginPushTarget(project)) {
+      toStderr('warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup.');
+    }
     if (typeof result.checksNote === 'string') toStderr(result.checksNote);
     toStderr(platformLine(result.platforms));
     if (result.models) toStderr(`models: ${result.models.set ? `modelSet "${result.models.set}"` : 'the default Codex gpt-6.1-terra'} (${result.models.reason}); to change it, edit "modelSet" in ${manifestName(project)}, then run hb build --bump patch and hb apply`);

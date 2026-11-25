@@ -294,22 +294,35 @@ const loadSensitiveLine = (ids) => `load-sensitive: ${ids.join(' ')} failed in t
 const MAX_ALONE = 20;
 const LEAK_GUARD = 'test/process-leaks.mjs';
 
-function directLeakOwners(log, cwd, results) {
+function realpathOrNull(file) {
+  try { return fs.realpathSync.native(file); } catch { return null; }
+}
+
+function directLeakOwners(summary, cwd, results) {
+  const root = realpathOrNull(cwd);
   const listed = new Set(results.map(({ id }) => id));
   const owners = new Set();
+  const rejected = new Set();
   let complete = true;
   // The spec reporter names the guard's hook before its error. A standalone message is not hook evidence.
   const hooks = /^test at test[\\/]process-leaks\.mjs:\d+:\d+(?=\r?$)(?:\r?\n✖ [^\r\n]+\r?\n([^\r\n]*))?/gm;
-  for (const [, error] of log.matchAll(hooks)) {
+  for (const [, error] of summary.matchAll(hooks)) {
     const owner = error?.match(/^  Error: leaked child process from (.+) \(pid \d+(?:, \d+)*\)$/)?.[1];
-    const id = owner && path.relative(cwd, path.resolve(cwd, owner)).split(path.sep).join('/');
-    if (!id?.endsWith('.test.mjs') || unrunnable(id) || !listed.has(id)) {
+    const absolute = owner && path.resolve(cwd, owner);
+    let id = absolute && path.relative(cwd, absolute);
+    if (absolute && root && id && unrunnable(id)) id = path.relative(root, absolute);
+    id = id?.split(path.sep).join('/');
+    const target = root && id?.endsWith('.test.mjs') && !unrunnable(id) && listed.has(id)
+      && realpathOrNull(path.resolve(root, id));
+    const relative = target && path.relative(root, target);
+    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+      if (listed.has(id)) rejected.add(id);
       complete = false;
       continue;
     }
     owners.add(id);
   }
-  return { owners: [...owners], complete: complete && owners.size > 0 };
+  return { owners: [...owners], rejected, complete: complete && owners.size > 0 };
 }
 
 // Each selected file runs alone through singleTest in the check's worktree, with its own results file and the check's
@@ -322,14 +335,18 @@ function rerunAlone(project, run, record, { results, singleTest, cwd, execution,
   let complete = true;
   if (failed.includes(LEAK_GUARD)) {
     const plain = stripVTControlCharacters(log);
-    if (/^leaked Node process from /m.test(plain)) {
+    // The outer spec reporter writes its failure summary after forwarding nested test output.
+    const summaries = plain.split(/^✖ failing tests:\r?$/m);
+    const summary = summaries.length > 1 ? summaries.at(-1) : '';
+    if (/^leaked Node process from /m.test(summary || plain)) {
       notes.push('  an after-suite descendant leak keeps this check failed');
       return record;
     }
-    const attribution = directLeakOwners(plain, cwd, list);
+    const attribution = directLeakOwners(summary, cwd, list);
     complete = attribution.complete;
     if (!complete) notes.push('  direct-child leak attribution is incomplete; this check stays failed');
-    failed = [...new Set(failed.flatMap((id) => id === LEAK_GUARD ? attribution.owners : [id]))];
+    failed = [...new Set(failed.flatMap((id) => id === LEAK_GUARD ? attribution.owners : [id]))]
+      .filter((id) => !attribution.rejected.has(id));
   }
   if (!failed.length || failed.length > MAX_ALONE || failed.some(unrunnable)) return record;
   const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(execution.limitSeconds * 1000)));

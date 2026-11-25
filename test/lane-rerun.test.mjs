@@ -61,6 +61,9 @@ process.exit(plan.exit || 0);
   const full = { test: `"${node}" "${path.join(rel, 'suite.cjs').replaceAll('\\', '/')}"` };
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   if (tiers) fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: full, full, singleTest: [process.execPath, path.join(rel, 'alone.cjs'), '{test}'] }));
+  const proc = path.join(p.root, 'empty-proc');
+  fs.mkdirSync(proc, { recursive: true });
+  process.env.HB_TEST_PROC_ROOT = proc;
   for (const k of ['FAKE_SUITE_LOG', 'FAKE_ALONE_LOG']) process.env[k] = path.join(p.root, `${k}.jsonl`);
   return shared;
 }
@@ -238,8 +241,9 @@ test('the lane refuses a listed leak owner reached through a link outside its wo
   const outsideDir = path.join(p.root, 'outside');
   fs.mkdirSync(outsideDir);
   fs.writeFileSync(path.join(outsideDir, 'flaky.test.mjs'), '');
-  const checked = check(p, { ...leaking([{ id: 'test/escape/flaky.test.mjs' }]), outsideDir });
-  assert.deepEqual([checked.ok, checked.checks[0].exitCode, rerunIds()], [false, 1, []]);
+  const id = 'test/escape/flaky.test.mjs', ordinary = 'test/ordinary.test.mjs';
+  const checked = check(p, { ...leaking([{ id }], id, ordinary), outsideDir });
+  assert.deepEqual([checked.ok, checked.checks[0].exitCode, 'loadSensitive' in checked.checks[0], rerunIds()], [false, 1, false, [ordinary]]);
 });
 
 test('the lane uses the outer summary when a fixture prints its own leak summary (DH-1079 B2)', () => {

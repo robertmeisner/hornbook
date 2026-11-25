@@ -82,6 +82,18 @@ test('local aliases of origin and multiple push URLs are refused before any tran
   assert.deepEqual(evidence.contacts(), []);
 });
 
+test('a public linked worktree administrative directory is an alias of origin', () => {
+  const { root, project, publicRepo } = fixture();
+  const linked = path.join(root, 'public-worktree');
+  git(publicRepo, 'worktree', 'add', '-q', '--detach', linked, 'main');
+  git(project, 'remote', 'set-url', REMOTE, git(linked, 'rev-parse', '--absolute-git-dir'));
+  const evidence = trace(root, 'public-worktree.trace');
+  const result = run(project, ['list'], { env: evidence.env });
+  assert.match(result.stderr, /routing refused.*distinct from origin/);
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(evidence.contacts(), []);
+});
+
 test('two clones adopt the same private ledger and keep public refs and snapshots separate', () => {
   const { root, project, privateRepo, publicRepo } = fixture();
   init(project);
@@ -305,6 +317,40 @@ test('staged dispatch refuses Git environment overrides before contacting either
       assert.match(result.stderr, /workflowRemote routing refused/);
       assert.ok(result.stderr.includes(key), result.stderr);
     }
+  }
+  assert.deepEqual(evidence.contacts(), []);
+});
+
+test('task routing validates worktree settings before switching to a reported checkout', () => {
+  const { root, project, publicRepo } = fixture();
+  const linked = path.join(root, 'linked');
+  git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  git(project, 'config', 'extensions.worktreeConfig', 'true');
+  git(linked, 'config', '--worktree', 'core.worktree', project);
+  git(linked, 'config', '--worktree', `remote.${REMOTE}.pushurl`, publicRepo);
+  assert.equal(fs.realpathSync(git(linked, 'rev-parse', '--show-toplevel')), fs.realpathSync(project));
+  assert.equal(git(linked, 'remote', 'get-url', '--push', REMOTE), publicRepo);
+  const evidence = trace(root, 'initiating-worktree.trace');
+  const result = run(linked, ['init', '--prefix', 'DH', '--dry-run'], { ...COORD, env: evidence.env });
+  assert.match(result.stderr, /routing refused.*same repository/);
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(evidence.contacts(), []);
+});
+
+test('an explicitly selected nested project with a private route refuses before dispatch', () => {
+  const { root, project } = fixture();
+  const { workflowRemote, ...defaultManifest } = manifest;
+  writeJsonFile(project, 'hornbook.json', defaultManifest);
+  const nested = path.join(project, 'nested');
+  fs.mkdirSync(nested);
+  writeJsonFile(nested, 'hornbook.json', manifest);
+  const evidence = trace(root, 'nested-project.trace');
+  const host = spawnSync(process.execPath, [hb, 'apply', '--project', nested], {
+    cwd: project, encoding: 'utf8', env: { ...process.env, ...evidence.env, HB_ACTOR: undefined }, windowsHide: true,
+  });
+  for (const result of [host, run(nested, ['list'], { env: evidence.env })]) {
+    assert.match(result.stderr, /workflowRemote routing refused:.*nested project/);
+    assert.equal(result.status, 1, result.stderr);
   }
   assert.deepEqual(evidence.contacts(), []);
 });

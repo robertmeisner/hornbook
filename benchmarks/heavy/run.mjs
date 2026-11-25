@@ -289,10 +289,31 @@ cat >/tmp/candidate.diff
 if test -s /tmp/candidate.diff; then
   git apply --whitespace=nowarn /tmp/candidate.diff
 fi
-sed '/^cat > parser.py <<EOF$/,$d' /tests/test.sh >/tmp/harbor-tests.sh
-. /tmp/harbor-tests.sh >/tmp/harbor-run.log 2>&1
-wait
-cat -- "$LOG_FILE"
+exec 5>&1
+exec 6>/dev/null
+BASH_XTRACEFD=6
+# Keep the adapter's test stream outside the candidate's writable filesystem.
+tee() {
+  if [[ "$#" = 1 && -v LOG_FILE && "$1" = "$LOG_FILE" ]]; then /bin/cat >&5
+  else command tee "$@"
+  fi
+}
+test_status=
+in_test=0
+observe_status() {
+  case "$2" in
+    'set +x') if [[ -v LOG_FILE ]]; then in_test=1; fi ;;
+    'true'|'exec 1>&3 2>&4')
+      if [[ "$in_test" = 1 ]]; then test_status="$1"; in_test=0; fi ;;
+  esac
+}
+# Capture the test status before the pinned script's "|| true" can discard it.
+set -T
+trap 'observe_status "$?" "$BASH_COMMAND"' DEBUG
+. <(sed '/^cat > parser.py <<EOF$/,$d' /tests/test.sh) >/dev/null 2>&1
+trap - DEBUG
+wait "$!"
+[[ "$test_status" = 0 || "$test_status" = 1 ]]
 `;
 
 const verifierScore = verifierSetup + String.raw`
@@ -307,7 +328,7 @@ status=0
 /bin/bash -euo pipefail /tmp/harbor-score.sh >/tmp/verifier.log 2>&1 || status=$?
 test "$status" = 0 || test "$status" = 1
 if test -f /logs/verifier/report.json; then
-  # Harbor counts absent tests as failures, even when the test executable never ran.
+  # Harbor can report failures for tests the process never reached.
   sed -n '1,4p' /parser.py >/tmp/observed.py
   cat >>/tmp/observed.py <<'PY'
 import json
@@ -318,7 +339,7 @@ from swebench.harness.test_spec.test_spec import make_test_spec
 with open("/tests/config.json") as config:
     spec = make_test_spec(json.load(config))
 observed, found = get_logs_eval(spec, os.environ["LOG_FILE"])
-if not found or not set(spec.FAIL_TO_PASS + spec.PASS_TO_PASS).intersection(observed):
+if not found or not set(spec.FAIL_TO_PASS + spec.PASS_TO_PASS).issubset(observed):
     raise SystemExit(1)
 PY
   uv run /tmp/observed.py >/tmp/observed.log 2>&1
@@ -351,8 +372,9 @@ export function validatedScore(id, result, expected) {
       const represented = [...group.success, ...group.failure];
       const wanted = expected[name];
       if ((name === 'FAIL_TO_PASS' && !represented.length) || represented.some(item => !wanted.includes(item)) ||
+          wanted.some(item => !represented.includes(item)) ||
           new Set(represented).size !== represented.length) return failure;
-      fullyResolved &&= !group.failure.length && wanted.every(item => group.success.includes(item));
+      fullyResolved &&= !group.failure.length;
     }
     if (row.resolved !== fullyResolved) return failure;
     return { status: 'scored', success: row.resolved, reportSha256: sha256(raw) };

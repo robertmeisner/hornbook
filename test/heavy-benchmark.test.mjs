@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -211,6 +212,10 @@ test('waits for actual operator authorization before either timer and grades bot
   const contradictory = verifierReport(id, true);
   contradictory.stdout = contradictory.stdout.replace(/^0\n1\n/, '1\n0\n').replace('"resolved":true', '"resolved":false');
   assert.deepEqual(validatedScore(id, contradictory, reportTests), { status: 'infrastructure-failure', reason: 'verifier-report' });
+  assert.deepEqual(validatedScore(id, contradictory, { ...reportTests, PASS_TO_PASS: ['omitted'] }),
+    { status: 'infrastructure-failure', reason: 'verifier-report' });
+  assert.deepEqual(validatedScore(id, verifierReport(id, false), { ...reportTests, FAIL_TO_PASS: ['test', 'omitted'] }),
+    { status: 'infrastructure-failure', reason: 'verifier-report' });
   const partial = await runPair({
     ...settings, authorize: () => ({}),
     prepare(container, arm) {
@@ -261,10 +266,44 @@ test('scores only isolated verifier output and refuses missing test-execution ev
   assert.equal(calls[1].input, log);
   assert.match(calls[0].argv[2], /git apply/);
   assert.doesNotMatch(calls[1].argv[2], /git apply/);
-  assert.match(calls[1].argv[2], /intersection\(observed\)/);
+  assert.match(calls[1].argv[2], /issubset\(observed\)/);
   assert.deepEqual(verify(instance, plan, 'candidate patch', ({ input }) =>
     input === 'candidate patch' ? { status: 'exited', stdout: 'pytest: command not found' } : { status: 'agent-failure' }),
   { status: 'infrastructure-failure', reason: 'verifier-setup' });
+});
+
+test('streams test output without rereading the writable log and rejects an interrupted test command', () => {
+  const [id] = ids;
+  const instance = { id, source: { verifierImage: 'image', verifierSeconds: 10 }, expected: reportTests };
+  const fixture = join(TEST_TMP, 'harbor-tests.sh');
+  writeFileSync(fixture, String.raw`
+set -uo pipefail -x
+LOG_FILE="$2"
+export LOG_FILE
+exec 3>&1 4>&2
+exec > >(tee "$LOG_FILE") 2>&1
+set +x
+bash -c 'printf "forged file" >"$LOG_FILE"; printf "actual output\n"; exit "$1"' fixture "$3" || true
+exec 1>&3 2>&4
+exec 1>&3 2>&4
+`);
+  const run = status => verify(instance, { perArm: { cpus: 1, memoryMb: 256 } }, 'patch', options => {
+    if (options.input !== 'patch') {
+      assert.equal(options.input, 'actual output\n');
+      return verifierReport(id, status === 0);
+    }
+    const script = options.argv[2];
+    const capture = script.indexOf('exec 5>&1');
+    assert.notEqual(capture, -1);
+    const wrapper = script.slice(capture).replace('/tests/test.sh', '"$1"');
+    const result = spawnSync('bash', ['-eu', '-c', wrapper,
+      'fixture', fixture, join(TEST_TMP, 'candidate.log'), String(status)], { encoding: 'utf8' });
+    return { status: result.status === 0 ? 'exited' : 'agent-failure', stdout: result.stdout };
+  });
+  assert.equal(run(0).success, true);
+  assert.equal(run(1).success, false);
+  assert.deepEqual(run(2), { status: 'infrastructure-failure', reason: 'verifier-setup' });
+  assert.deepEqual(run(143), { status: 'infrastructure-failure', reason: 'verifier-setup' });
 });
 
 test('counts a refused Hornbook task save or goal-fit as an unsuccessful harness arm', () => {

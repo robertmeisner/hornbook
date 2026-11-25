@@ -245,6 +245,25 @@ test('refresh rechecks the merge worktree and review selects the private task he
   assert.match(task(project, ['landed', 'DH-1', '--on', INTEGRATION, '--commit', integration, '--channel', 'fixture', '--dry-run'], { as: COORD.as, fail: true }), /not on origin/);
 });
 
+test('an unreadable route manifest allows ledger reads and dry runs but refuses ref writes', () => {
+  const { root, project, remote } = makeProject();
+  init(project);
+  addTask(project);
+  const before = git(remote, 'rev-parse', LEDGER);
+  fs.writeFileSync(path.join(project, 'hornbook.json'), '{"workflowRemote": "secret-fixture"');
+
+  assert.match(task(project, ['show', 'DH-1']), /Private task/);
+  task(project, ['new', 'Dry-run task', '--dry-run'], COORD);
+
+  const evidence = trace(root, 'unreadable-manifest.trace');
+  const result = run(project, ['new', 'Refused task'], { ...COORD, env: evidence.env });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /workflowRemote routing refused.*hornbook\.json.*invalid JSON/);
+  assert.doesNotMatch(result.stderr, /secret-fixture/);
+  assert.deepEqual(evidence.contacts(), []);
+  assert.equal(git(remote, 'rev-parse', LEDGER), before);
+});
+
 test('staged host and unsupported task commands refuse before contacting either endpoint', () => {
   const { root, project, publicRepo, privateRepo } = fixture();
   const evidence = trace(root, 'staged.trace');

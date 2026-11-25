@@ -171,29 +171,50 @@ test('task card preserves the benchmark text as data and applies the normal gate
   const branch = `hb/task/${id}`;
   let delegated = true;
   let verdict = 'passed';
+  const head = 'b'.repeat(40);
+  let fetched = head;
+  let delivery = 'pushed';
+  const receiptPath = `receipts/${id}/build.json`;
   const calls = [];
   const plan = {
-    id, coordinator: actor, po: actor, implementer: actor, channel: 'Authorized fixture delegation',
+    id, operator: 'human:operator', releaseId: 'bench-1', coordinator: actor, po: actor, implementer: actor, channel: 'Authorized fixture delegation',
     hb(...args) {
       calls.push(args);
       if (args[1] === 'show') {
-        const role = { holder: 'human:operator', via: { [actor]: delegated ? 'receipt' : null }, actors: [actor] };
-        return { roles: { coordinator: role, po: role, implementer: { holder: actor } } };
+        const role = { holder: 'human:operator', via: { [actor]: delegated ? 'receipt.json' : null }, actors: [actor] };
+        return { roles: { coordinator: role, po: role, owner: role, implementer: { holder: actor } } };
       }
-      if (args[1] === 'status') return { claim: { baseline, branch } };
-      if (args[1] === '--wait') return { verdict: args[2] === 'build-run' ? verdict : 'passed' };
+      if (args[1] === 'status') return { ledger: 'c'.repeat(40), claim: { baseline, branch, actor: { id: actor } }, ignored: [] };
+      if (args[1] === 'history') return { ledger: 'c'.repeat(40), history: [{ type: 'run', receipt: receiptPath }] };
+      if (args[1] === '--wait') return args[2] === 'build-run'
+        ? { verdict, recorded: { task: id, delivery: { outcome: delivery, to: head } } }
+        : { verdict: 'passed' };
       if (args[1] === 'hornbook-groom') return { run: 'groom-run' };
       if (args[1] === 'hornbook-task') return { run: 'build-run' };
       return {};
     },
-    git(...args) { calls.push(args); return 'diff --git a/src/x b/src/x'; },
+    git(...args) {
+      calls.push(args);
+      if (args[0] === 'show') return JSON.stringify({
+        type: 'run', node: 'run', run: 'build-run', task: id, claimant: actor, checkout_baseline: baseline,
+        release: 'bench-1', head, verdict, delivery: { outcome: delivery, to: head },
+      });
+      if (args[0] === 'rev-parse') return fetched;
+      return 'diff --git a/src/x b/src/x';
+    },
   };
   assert.match(taskToPatch(plan), /^diff --git/);
   assert.deepEqual(calls.map(args => args[0] === 'run' ? `${args[1]} ${args[2]}` : args[1]), [
     'show', 'hornbook-groom --task', '--wait groom-run', 'ready', 'claim', 'status', 'hornbook-task --task',
-    '--wait build-run', '--no-tags', '--is-ancestor', '--binary',
+    '--wait build-run', 'history', 'status', `${'c'.repeat(40)}:${receiptPath}`, '--no-tags', '--verify', '--is-ancestor', '--binary',
   ]);
-  assert.deepEqual(calls.at(-1).slice(-3), [baseline, 'FETCH_HEAD', '--']);
+  assert.deepEqual(calls.at(-1).slice(-3), [baseline, head, '--']);
+  fetched = 'd'.repeat(40);
+  assert.throws(() => taskToPatch(plan), /failed at patch extraction/);
+  fetched = head;
+  delivery = 'refused';
+  assert.throws(() => taskToPatch(plan), /failed at build/);
+  delivery = 'pushed';
   calls.length = 0;
   verdict = 'blocked';
   assert.throws(() => taskToPatch(plan), /failed at build/);

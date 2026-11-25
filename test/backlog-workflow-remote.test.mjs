@@ -263,11 +263,21 @@ test('staged host and unsupported task commands refuse before contacting either 
   git(project, 'config', 'extensions.worktreeConfig', 'true');
   git(linked, 'config', '--worktree', 'core.worktree', other);
   assert.equal(fs.realpathSync(git(linked, 'rev-parse', '--show-toplevel')), fs.realpathSync(other));
+  const common = (cwd) => fs.realpathSync(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
+  const invokedCommon = common(linked);
+  const checkoutCommon = common(other);
+  assert.equal(invokedCommon, common(project));
+  assert.notEqual(invokedCommon, checkoutCommon);
   const foreignRoot = host('apply', '--project', linked);
   assert.deepEqual(evidence.contacts(), []);
   assert.equal(foreignRoot.status, 1, foreignRoot.stderr);
-  assert.match(foreignRoot.stderr, /workflowRemote routing refused: the checkout root belongs to a different Git repository/);
-  assert.match(run(linked, ['list'], { env: evidence.env }).stderr, /workflowRemote routing refused: the checkout root belongs to a different Git repository/);
+  const foreignTask = run(linked, ['list'], { env: evidence.env });
+  assert.equal(foreignTask.status, 1, foreignTask.stderr);
+  for (const { stderr } of [foreignRoot, foreignTask]) {
+    assert.match(stderr, /workflowRemote routing refused: the checkout root belongs to a different Git repository/);
+    assert.ok(stderr.includes(JSON.stringify(invokedCommon)), stderr);
+    assert.ok(stderr.includes(JSON.stringify(checkoutCommon)), stderr);
+  }
   assert.match(run(project, ['direct'], { env: evidence.env }).stderr, /hb task direct is unavailable/);
   assert.deepEqual(evidence.contacts(), []);
   absent(publicRepo, LEDGER);

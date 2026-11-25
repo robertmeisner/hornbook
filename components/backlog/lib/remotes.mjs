@@ -26,11 +26,16 @@ export function workflowConfig(project, git) {
     // A .git entry alone does not identify a worktree. Git can skip an empty intermediate directory.
     const top = git(dir, ['rev-parse', '--show-toplevel'], { ...options, raw: true });
     const checkout = top.ok && real(top.out.replace(/\r?\n$/, ''));
-    const checkoutCommon = checkout && real(commonDir(checkout));
-    if (!checkoutCommon) throw refuse('the checkout root could not be identified');
-    const invokedCommon = git(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { ...options, raw: true });
-    if (!invokedCommon.ok || real(invokedCommon.out.replace(/\r?\n$/, '')) !== checkoutCommon) {
-      throw refuse('the checkout root belongs to a different Git repository');
+    if (!checkout || !commonDir(checkout)) throw refuse('the checkout root could not be identified');
+    const gitCommonDir = (cwd) => {
+      const result = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { ...options, raw: true });
+      return result.ok && real(result.out.replace(/\r?\n$/, ''));
+    };
+    const invokedCommon = gitCommonDir(dir);
+    const checkoutCommon = gitCommonDir(checkout);
+    if (!invokedCommon || !checkoutCommon) throw refuse('the common Git directory could not be identified');
+    if (invokedCommon !== checkoutCommon) {
+      throw refuse(`the checkout root belongs to a different Git repository (invocation: ${JSON.stringify(invokedCommon)}, checkout: ${JSON.stringify(checkoutCommon)})`);
     }
     project = checkout;
   }

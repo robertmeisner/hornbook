@@ -1,31 +1,96 @@
-# Heavy benchmark planning
+# Heavy benchmark local trial
 
-The offline planner selects a seeded subset of a local Harbor SWE-bench Verified export, checks the rendered model bindings of an installed release, and prints the cost ceiling implied by the input caps. It makes no provider calls. The paired Harbor launcher and provider transport are still pending, so planning does not produce an evaluation result.
+Run a seeded SWE-bench Verified sample with plain Claude Code and with Hornbook on the same credential-free local model. The score card records whether Harbor resolved each instance. A local trial is always inconclusive as evidence of a gain. The [offline planner](plan.mjs) can preview selection and the supplied resource settings. See [the short benchmark command](../../docs/guide/benchmark.md) and [externally judged projects](../../docs/guide/checks.md) for the regular Hornbook options.
 
-```sh
-node benchmarks/heavy/plan.mjs /path/to/project /path/to/plan.json
+## Prepare trusted inputs
+
+Use Linux, Node 22+, Git, tar, and a local Docker Engine that supports the isolated IPv4 gateway mode for internal bridges. The runner uses the local Unix Docker socket and refuses an unverifiable bridge. Prepare these inputs before starting, in a trusted environment with no solver running.
+
+1. For the one-pair proof, use `astropy__astropy-12907` from [SWE-bench Verified revision `78f471b`](https://huggingface.co/datasets/SWE-bench/SWE-bench_Verified/tree/78f471bf655a3137b2e8a75af1501690ec009ec3). Generate a Harbor export with [the v0.27.0 SWE-bench adapter](https://github.com/harbor-framework/harbor/tree/v0.27.0/adapters/swebench). Supply the pinned `test` split to the adapter's loader. Its default `load_dataset` call follows a moving dataset name, so simply pinning the adapter is insufficient. Keep the repository for this instance locally available with base `d16bfe05a744909de4b27f5875fe0d4ed41ce607`; the runner stages a depth-one copy by exact commit. The pinned dataset tree ships no separate license file. The Harbor overview labels the benchmark and dataset Apache 2.0, and the SWE-bench tooling repository carries MIT. Astropy's source at this instance's base carries BSD-3-Clause terms. Keep rows, source, reference solutions and patches within the private trial, with upstream notices intact. [Dataset tree](https://huggingface.co/datasets/SWE-bench/SWE-bench_Verified/tree/78f471bf655a3137b2e8a75af1501690ec009ec3) · [Harbor overview](https://github.com/harbor-framework/harbor/blob/v0.27.0/adapters/swebench/README.md) · [SWE-bench license](https://github.com/SWE-bench/SWE-bench/blob/main/LICENSE) · [Astropy base license](https://github.com/astropy/astropy/blob/d16bfe05a744909de4b27f5875fe0d4ed41ce607/LICENSE.rst)
+2. Record the exact export during trusted setup as a separate JSON snapshot. It has `dataset` set to `swe-bench/swe-bench-verified`, `adapter` set to `harbor-swebench-v0.27.0`, the full `revision`, and an `instances` object keyed by the exported IDs. Each entry maps `instruction.md`, `task.toml`, `environment/Dockerfile`, `tests/test.sh` and `tests/config.json` to the lowercase SHA-256 of their bytes. Record the snapshot file's SHA-256 in the config during setup. A one-directory export gives one pair, and a larger staged export uses SHA-256 rank of the seed and ID. The runner matches the staged IDs, hashes the selected files and checks their instruction and instance data before creating any container.
+3. Prepare an installed Hornbook release in the supplied project with every rendered AI node bound to `claude` and the exact local model, including groom and build. Declare `checks: none` for the externally judged project and pre-stage the release using the ordinary build and install commands. The solver image needs Node, Git, tar, a compatible `hb`, Claude Code, and installed release tool directories under `/opt/benchmark/tools` as produced by `hb tools`. Include any local developer tooling the benchmark repository needs. Use the same solver image for both arms, with no credential or evaluation files. The runner copies the selected release into the harness arm, installs it there, stages the tools, and registers Claude in a fresh `ARCHON_HOME`.
+4. Prepare a local gateway image with a local model, Node 22+, and an Anthropic-compatible server that can listen on the internal network. Its command must serve the specified model from local weights, respond to credential-free `/v1/messages` with the exact model and token usage, and support Claude Code's streaming and tool protocol. Stage any runtime, weights and configuration into the image during trusted setup. Run the image as UID/GID 1000 with a read-only root. The runner allows only this image and one solver on the internal bridge. Docker DNS resolves the gateway alias and receives an unreachable upstream address. Claude Code gets a literal placeholder for its key variable, which the gateway treats as a noncredential. Use the same gateway and model for both arms.
+5. Starting from the adapter's `environment/Dockerfile` and a pinned digest of its SWE-bench instance image, stage a verifier image per task. Keep `/testbed` clean and detached at the instance base with its Conda `testbed` environment. Copy the exact `tests/test.sh` and `tests/config.json` into root-owned, nonwritable `/tests`; keep the solution directory out. Give UID/GID 1000 write access to `/testbed`, `/logs/verifier`, a precreated `/parser.py`, and `/opt/benchmark/uv-cache`. Ensure `uv` is on PATH outside root's home and a compatible Python 3.11+ interpreter is present. Populate that cache by running the original test script on the base image with `UV_CACHE_DIR=/opt/benchmark/uv-cache`, including the inline parser dependencies `swebench==4.0.3`, `datasets==2.16.1` and `fastcore<1.11`. Then return `/testbed` to the clean base and remove the generated reward and report before pinning the final image. Run it with `UV_OFFLINE=1` at evaluation time. The runner overrides the adapter's public network mode with Docker `none`, proves the pristine base yields a valid failed report, and runs the same unmodified script in new offline containers for the candidate patches. [Adapter inputs and templates](https://github.com/harbor-framework/harbor/tree/v0.27.0/adapters/swebench/src/swebench_adapter/task-template)
+
+For the sample export, the following runs with the adapter's dependencies in the trusted setup environment and `PYTHONPATH` pointing to `adapters/swebench/src` in the v0.27.0 checkout.
+
+```python
+from datasets import load_dataset
+from pathlib import Path
+from swebench_adapter import adapter
+
+snapshot = load_dataset("SWE-bench/SWE-bench_Verified", revision="78f471bf655a3137b2e8a75af1501690ec009ec3")
+adapter.load_dataset = lambda _: snapshot
+adapter.SWEBenchAdapter(
+    Path("/staging/verified"), instance_id="astropy__astropy-12907"
+).run()
 ```
+
+Use local image IDs from `docker image inspect --format '{{.Id}}' IMAGE` in the config. Each placeholder digest below stands for the exact value recorded during trusted setup.
 
 ```json
 {
   "dataset": {
-    "path": "/path/to/datasets/swebench-verified",
-    "revision": "78f471bf655a3137b2e8a75af1501690ec009ec3"
+    "path": "/staging/verified",
+    "revision": "78f471bf655a3137b2e8a75af1501690ec009ec3",
+    "snapshot": "/staging/snapshot.json",
+    "snapshotSha256": "<64 hex digits>"
+  },
+  "sources": {
+    "astropy__astropy-12907": {
+      "path": "/staging/astropy",
+      "verifierImage": "sha256:<verifier image ID>",
+      "verifierSeconds": 900
+    }
   },
   "releaseId": "benchmark-0.1.0",
   "provider": "claude",
   "model": "local-model",
   "gateway": "http://benchmark-gateway:8000",
-  "count": 2,
+  "gatewayService": {
+    "image": "sha256:<gateway image ID>",
+    "argv": ["/opt/benchmark/serve"],
+    "cpus": 4,
+    "memoryMb": 8192
+  },
+  "solverImage": "sha256:<solver image ID>",
+  "authorizationSeconds": 900,
+  "count": 1,
   "seed": "pilot-1",
   "mode": "local",
   "perArm": { "nanoUsd": 0, "tokens": 2000000, "seconds": 3600, "cpus": 2, "memoryMb": 4096 }
 }
 ```
 
-Use the revision of the data used to generate the export. The planner records that operator-supplied revision and selects by SHA-256 rank of seed and task ID, independent of directory order. The estimate is the number of selected pairs times two arms times the supplied per-arm cap. `comparison` and `production` accept positive caps. Paid execution requires the recorded owner authorization.
+The per-arm time, CPU and memory settings are enforced. Token settings from the planner are for planning and reporting; the staged Hornbook release can also carry its own normal run limits. The runner records reported token totals when available.
 
-A saved score card is named `<scorecards>/<release-id>/<release-content>/heavy-<run-id>.json`. It retains per-arm status, time, tokens and cost when known. Agent errors, gate failures and timeouts count as unsuccessful attempts. Missing and infrastructure-failed attempts exclude that pair and flag potential bias. The report gives the mean harness-minus-plain binary difference and a seeded 95% percentile interval from 10,000 resampled pairs. Fewer than two complete pairs, any excluded pair, or an interval containing zero makes the comparison inconclusive. Local-model runs exercise the plumbing and are always inconclusive as evidence of gain.
+## Run the probe and one public pair
+
+The operator runs these commands outside workflow nodes. Run the actual-route probe first. It checks the bridge and container metadata, tests for a host canary and forbidden files and environment, attempts direct TCP to an off-bridge TEST-NET address from both containers, and requires a credential-free message from the selected model. The public run repeats the checks with its own fresh resources.
+
+```sh
+node benchmarks/heavy/run.mjs /path/to/project /path/to/config.json --probe
+node benchmarks/heavy/run.mjs /path/to/project /path/to/config.json /path/to/scorecards
+```
+
+For each pair, the runner creates the fresh project, bare local origin and disposable ledger, then prints an exact `docker exec` command for a second terminal. In that terminal, the operator acts as the named human role holder. Use your own explanations for the two delegation channels.
+
+```sh
+hb task new "Implement the selected benchmark issue" \
+  --owner human:benchmark-operator --po human:benchmark-operator \
+  --coordinator human:benchmark-operator --implementer claude:benchmark-implementer \
+  --as human:benchmark-operator
+hb task delegate BENCH-1 --role po --delegate claude:benchmark-po \
+  --channel "I authorize the PO for this disposable benchmark task" --as human:benchmark-operator
+hb task delegate BENCH-1 --role coordinator --delegate claude:benchmark-coordinator \
+  --channel "I authorize the coordinator for this disposable benchmark task" --as human:benchmark-operator
+```
+
+Press Enter in the runner after both delegations report effective. The runner reads the ledger before continuing the same attempt. The waiting period is outside both arm timers. It saves the task card with the identical issue and runs groom, READY, claim and build through Hornbook. It grades the claim-to-head patch only when the counted build receipt and the fetched delivered head agree. The plain arm plans and implements in one Claude Code session.
+
+Score cards are written to `<scorecards>/<release-id>/<release-content>/heavy-<run-id>.json`. They include inputs, settings, gate and delegation references, report hashes, wall time, known token totals, and zero model charge. A verifier outcome requires a report for the selected instance with consistent reward, exit status, and test results. Agent, gate and time failures count as unsuccessful. Missing arms and infrastructure failures exclude the pair with a reason and a possible bias flag. The mean harness-minus-plain binary difference uses a seeded 95% interval from 10,000 resampled pairs when two or more complete pairs exist. An excluded pair or an interval that includes zero also makes the result inconclusive.
+
+Give the coordinator the commands, config and release identities, score card, ledger and gate references from the card, and cleanup evidence. Use `docker ps -a --filter name=hb-heavy-` and `docker network ls --filter name=hb-heavy-` before and after the successful pair and after a refused run, for example with a deliberately mismatched model or by closing the authorization prompt before authorizing. Record a blocked proof when any prerequisite is missing.
 
 ## Dataset assessment
 
@@ -42,11 +107,3 @@ Cost figures are planning scenarios for **one pair**, excluding local compute, s
 | WorkBuddy-Bench Code | 80 Python repository tasks. Custom Tencent terms contain a territorial limitation. [Benchmark](https://github.com/Tencent/workbuddy-bench) · [License](https://github.com/Tencent/workbuddy-bench/blob/main/LICENSE) | Excluded. The published Harness² integration uses a patched Harbor runtime. Its sandbox and credential setup is unsuitable here. [Integration](https://github.com/google-research/harness2/blob/main/docs/BENCHMARKS.md) | $6.75 longer-task scenario, excluding verifier cost |
 
 Harness² Table 1 reports Gemini 3.5 Flash Code baseline scores of 73.4 with OpenCode and 74.0 with Codex, with standard deviations of 3.6 and 1.7 respectively. It used 40 held-out Code tasks and benchmark-specific scores. The dataset, metric, runtime and evaluation protocol differ from the proposed SWE-bench binary comparison. [Harness² evaluation and dataset split](https://arxiv.org/html/2610.14224v1#S3)
-
-## Model and isolation checks
-
-Claude Code supports routing through `ANTHROPIC_BASE_URL`. A local endpoint still needs the Claude Code-compatible protocol, tool use, and verifiable usage. The planner checks the route Hornbook would pass to Archon in a clean environment and refuses releases that change it. Hornbook's DeepSeek-only configuration hardcodes the upstream endpoint, so it cannot use this gateway route as currently shipped. [Claude Code LLM gateway](https://code.claude.com/docs/en/llm-gateway)
-
-Codex supports a custom user-level provider using the Responses protocol. The mapping audit reads actual rendered workflows, but the planner refuses a Codex run until the Archon-to-Codex local route can be verified. An OpenAI-compatible Chat Completions URL alone does not establish Responses compatibility. [Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)
-
-The offline Docker probe uses a local image, a read-only root, private namespaces, no host mounts, no network, a clean child environment and automatic container removal. Isolation with Harbor scoring and a provider transport still needs verification on the chosen image and installed release. No end-to-end local-model or paid comparison has been recorded here.

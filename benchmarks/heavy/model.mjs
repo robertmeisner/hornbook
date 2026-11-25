@@ -26,24 +26,45 @@ export function localClaudeEnv(gateway, model) {
 export function verifyRenderedModels(workflows, { provider, model }) {
   const bindings = {};
   for (const [name, source] of Object.entries(workflows)) {
-    const { lines, nodes, owner } = parseNodes(source);
-    if (lines.some(line => /^(fallbackModel|providerConfig|env):/.test(line))) {
-      throw new Error(`Cannot verify a single model and route for ${name}`);
+    const refuse = step => { throw new Error(`Cannot verify a single model and route for ${step}`); };
+    // shortcut: releases use block node lists with simple IDs; refuse other YAML shapes until a full parser is needed.
+    const { lines, nodes, owner } = parseNodes(source.replaceAll(
+      /^(  - id: )(['"])([\w-]+)\2(?=[ \t]*(?:#.*)?\r?$)/gm, '$1$3'));
+    const defaults = {};
+    const headers = new Set();
+    let inNodes = false;
+    for (const [i, line] of lines.entries()) {
+      if (!line.trim() || line.trimStart().startsWith('#')) continue;
+      if (/^\S/.test(line)) {
+        const key = /^(['"]?)([\w-]+)\1[ \t]*:[ \t]*(.*)$/.exec(line);
+        if (!key || headers.has(key[2]) || routeField.test(key[2])) refuse(name);
+        headers.add(key[2]);
+        inNodes = key[2] === 'nodes';
+        if (inNodes && !/^(?:#.*)?$/.test(key[3].trim())) refuse(name);
+        if (key[2] === 'provider' || key[2] === 'model') defaults[key[2]] = scalar(key[3]);
+      } else if (inNodes && /^ {2}\S/.test(line)) {
+        if (!/^ {2}- id: [\w-]+[ \t]*(?:#.*)?\r?$/.test(line) || owner[i]?.line !== i) refuse(name);
+      } else if (inNodes && /^ {4}\S/.test(line)) {
+        if (!owner[i]?.keys.some(key => key.line === i)) refuse(name);
+      } else if (inNodes && /^ (?:\S| {2}\S)|^\t/.test(line)) {
+        refuse(name);
+      }
     }
-    const defaults = Object.fromEntries(lines.flatMap(line => {
-      const match = /^(provider|model):\s+(.+)$/.exec(line);
-      return match ? [[match[1], scalar(match[2])]] : [];
-    }));
-    for (const node of nodes.filter(node => node.ai)) {
+    if (!headers.has('nodes')) refuse(name);
+    const ids = new Set();
+    for (const node of nodes) {
+      const step = `${name}.${node.id}`;
+      const keys = node.keys.map(key => key.name);
+      if (ids.has(node.id) || new Set(keys).size !== keys.length || keys.includes('hb_rounds') ||
+          keys.includes('workflow') || keys.includes('uses')) refuse(step);
+      ids.add(node.id);
+      if (!node.ai) continue;
       const field = (key) => {
         const entry = node.keys.find(entry => entry.name === key);
         return entry && scalar(lines[entry.line].slice(lines[entry.line].indexOf(':') + 1));
       };
-      const step = `${name}.${node.id}`;
-      if (node.keys.some(key => routeField.test(key.name))
-          || lines.some((line, i) => owner[i] === node && /^ {8}(model|provider|fallbackModel|env):/.test(line))) {
-        throw new Error(`Cannot verify a single model and route for ${step}`);
-      }
+      if (keys.some(key => routeField.test(key)) ||
+          lines.some((line, i) => owner[i] === node && /^ {6,8}(['"]?)(model|provider|fallbackModel|providerConfig|env)\1[ \t]*:/.test(line))) refuse(step);
       if ((field('provider') ?? defaults.provider) !== provider || (field('model') ?? defaults.model) !== model) {
         throw new Error(`Model mismatch at ${step}`);
       }

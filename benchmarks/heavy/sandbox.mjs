@@ -23,12 +23,13 @@ export function sandboxPolicy(info, { cpus, memoryMb, network = 'none', writable
     scratch.every(dir => host.Tmpfs?.[dir] === scratchOptions);
 }
 
-function docker(args, { timeout = 15_000, input } = {}) {
+function docker(args, { timeout = 15_000, input, killSignal = 'SIGKILL' } = {}) {
   const result = spawnSync('docker', ['--host', sockets, ...args], {
-    env: { PATH: process.env.PATH }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout, input,
+    env: { PATH: process.env.PATH }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+    timeout, killSignal, input, windowsHide: true,
   });
   if (result.error?.code === 'ETIMEDOUT') return { timeout: true, code: null };
-  return { code: result.status, stdout: result.stdout };
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
 const cleanEnv = ['/usr/bin/env', '-i', 'HOME=/home/bench', 'PATH=/usr/local/bin:/usr/bin:/bin'];
@@ -36,7 +37,26 @@ const inspect = (call, args) => {
   const result = call(args);
   return result.code === 0 ? JSON.parse(result.stdout)[0] : null;
 };
-const cleanupError = resource => Object.assign(new Error(`Docker ${resource} cleanup failed`), { cleanup: true });
+
+function remove(call, kind, name, id = name) {
+  const args = kind === 'container' ? ['rm', '--force', '--volumes'] : ['network', 'rm'];
+  if (call([...args, id]).code === 0) return;
+  const result = call([kind, 'inspect', name]);
+  const absent = kind === 'container' ? ['No such container', 'No such object'] : ['No such network'];
+  const message = result.stderr?.trim().replace(/^Error response from daemon: /, '');
+  if (result.code === 1 && (absent.some(prefix => message === `${prefix}: ${name}`) ||
+      (kind === 'network' && message === `network ${name} not found`))) return;
+  throw Object.assign(new Error(`Docker ${kind} ${name} cleanup could not be verified`), { cleanup: true });
+}
+
+function cleanupAfterError(error, cleanup) {
+  try { cleanup(); }
+  catch (failure) {
+    if (!error.cleanup) throw failure;
+    throw Object.assign(new AggregateError([error, failure], `${error.message}\n${failure.message}`), { cleanup: true });
+  }
+  throw error;
+}
 
 function withContainer({ image, argv, cpus, memoryMb, seconds, network = 'none', alias, writable = false }, call, use) {
   if (!digest.test(image) || !Array.isArray(argv) || !argv.length || argv.some(arg => typeof arg !== 'string') ||
@@ -56,14 +76,10 @@ function withContainer({ image, argv, cpus, memoryMb, seconds, network = 'none',
     image, ...cleanEnv.slice(1), ...argv]);
   const id = launch.stdout?.trim();
   if (launch.code !== 0 || !idPattern.test(id)) {
-    if (inspect(call, ['container', 'inspect', name]) && call(['rm', '--force', '--volumes', name]).code !== 0) {
-      throw cleanupError('sandbox');
-    }
+    remove(call, 'container', name);
     throw new Error('Docker sandbox unavailable');
   }
-  const cleanup = () => {
-    if (call(['rm', '--force', '--volumes', id]).code !== 0) throw cleanupError('sandbox');
-  };
+  const cleanup = () => remove(call, 'container', name, id);
   let result;
   try {
     const info = inspect(call, ['inspect', id]);
@@ -74,10 +90,12 @@ function withContainer({ image, argv, cpus, memoryMb, seconds, network = 'none',
     }
     result = use(id);
   } catch (error) {
-    cleanup();
-    throw error;
+    cleanupAfterError(error, cleanup);
   }
-  if (result instanceof Promise) return result.finally(cleanup);
+  if (result instanceof Promise) return result.then(value => {
+    cleanup();
+    return value;
+  }, error => cleanupAfterError(error, cleanup));
   cleanup();
   return result;
 }
@@ -86,7 +104,10 @@ function withContainer({ image, argv, cpus, memoryMb, seconds, network = 'none',
 export function runSandbox({ input, ...options }, call = docker) {
   if (options.network && options.network !== 'none') throw new Error('Scoring requires an offline sandbox');
   return withContainer(options, call, id => {
-    const result = call(['start', '--attach', '--interactive', id], { timeout: options.seconds * 1000, input });
+    // Docker forwards SIGTERM to PID 1. Kill the attached client so forced removal can always run.
+    const result = call(['start', '--attach', '--interactive', id], {
+      timeout: options.seconds * 1000, killSignal: 'SIGKILL', input,
+    });
     if (result.timeout) return { status: 'timeout' };
     if (result.code === null) throw new Error('Docker sandbox execution unavailable');
     return result.code === 0 ? { status: 'exited', stdout: result.stdout } : { status: 'agent-failure' };
@@ -110,21 +131,24 @@ const isolated = (info, ids) => info?.Driver === 'bridge' && info.Scope === 'loc
 export async function withLocalRoute(services, use, call = docker) {
   const network = `hb-heavy-${randomUUID()}`;
   const read = () => inspect(call, ['network', 'inspect', network]);
-  let created = false;
+  const cleanup = () => remove(call, 'network', network);
+  let result;
   try {
-    created = call(['network', 'create', '--driver', 'bridge', '--internal', '--ipv6=false',
+    const created = call(['network', 'create', '--driver', 'bridge', '--internal', '--ipv6=false',
       '--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated', network]).code === 0;
     if (!created || !isolated(read(), [])) throw new Error('Docker internal isolated bridge could not be verified');
-    await routedContainer({ ...services.gateway, network, alias: 'benchmark-gateway' }, call, async gateway => {
+    result = await routedContainer({ ...services.gateway, network, alias: 'benchmark-gateway' }, call, async gateway => {
       if (!isolated(read(), [gateway.id])) throw new Error('Gateway network containment could not be verified');
-      await use(gateway, solver => routedContainer({
+      return use(gateway, solver => routedContainer({
         ...services.solver, network, argv: ['/bin/sleep', 'infinity'],
       }, call, async container => {
         if (!isolated(read(), [gateway.id, container.id])) throw new Error('Solver network containment could not be verified');
         return solver(container);
       }));
     });
-  } finally {
-    if ((created || read()) && call(['network', 'rm', network]).code !== 0) throw cleanupError('network');
+  } catch (error) {
+    cleanupAfterError(error, cleanup);
   }
+  cleanup();
+  return result;
 }

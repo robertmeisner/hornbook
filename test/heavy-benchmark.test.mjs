@@ -7,6 +7,7 @@ import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/a
 import { verifyRenderedModels } from '../benchmarks/heavy/model.mjs';
 import { makePlan } from '../benchmarks/heavy/plan.mjs';
 import { admitLocal, runPair, solveHarness, stageSolver, validatedScore, verify } from '../benchmarks/heavy/run.mjs';
+import * as runner from '../benchmarks/heavy/run.mjs';
 import { runSandbox, withLocalRoute } from '../benchmarks/heavy/sandbox.mjs';
 import { benchmarkCard, taskToPatch } from '../benchmarks/heavy/task.mjs';
 import { parseTask, renderSkeleton } from '../components/backlog/lib/format.mjs';
@@ -71,6 +72,21 @@ test('checks the rendered nodes including an explicit override and refuses a fal
   assert.throws(() => verifyRenderedModels({ task: source.replace('model: "local-model"', 'model: other') }, choice),
     /Model mismatch at task.review/);
   assert.throws(() => verifyRenderedModels({ task: source.replace('model: "local-model"', 'fallbackModel: other') }, choice),
+    /single model and route/);
+});
+
+test('verifies singly and doubly quoted node IDs, including their model and route', () => {
+  const choice = { provider: 'claude', model: 'local-model' };
+  const source = workflow(choice.model).replace('id: review', 'id: "review"')
+    .replace('id: build', "id: 'build'");
+  assert.deepEqual(verifyRenderedModels({ task: source }, choice), {
+    'task.build': choice, 'task.review': choice,
+  });
+  assert.throws(() => verifyRenderedModels({ task: source.replace('model: "local-model"', 'model: other') }, choice),
+    /Model mismatch at task.review/);
+  assert.throws(() => verifyRenderedModels({ task: source.replace('model: "local-model"', "'env': { ANTHROPIC_BASE_URL: http://other }") }, choice),
+    /single model and route/);
+  assert.throws(() => verifyRenderedModels({ task: source.replace('id: "review"', "id: &id review") }, choice),
     /single model and route/);
 });
 
@@ -227,8 +243,39 @@ test('waits for actual operator authorization before either timer and grades bot
   assert.deepEqual(partial.attempts.plain, { status: 'infrastructure-failure', reason: 'launch' });
   assert.equal(comparePairs([id], { [id]: partial.attempts }, seed).potentialBias, true);
   steps.length = 0;
-  await assert.rejects(runPair({ ...settings, authorize: () => { throw new Error('operator declined'); } }), /operator declined/);
+  assert.deepEqual(await runPair({ ...settings, authorize: () => { throw new Error('operator declined'); } }), {
+    stopped: true, evidence: {}, attempts: { harness: { status: 'infrastructure-failure', reason: 'authorization' } },
+  });
   assert.deepEqual(steps, ['prepare harness']);
+});
+
+test('keeps completed pairs in a score card when the next authorization stops', async () => {
+  const plan = { ids, seed, mode: 'local', release: { id: 'authorization', content: 'a'.repeat(64) } };
+  const visited = [];
+  const launched = [];
+  const { file, stopped } = await runner.runBatch(join(TEST_TMP, 'stopped-pairs'), plan, ids.map(id => ({ id })), ({ id }) => {
+    visited.push(id);
+    return runPair({
+      withSolver: use => use({}),
+      prepare: () => ({ start() {} }),
+      authorize: () => { if (id === ids[1]) throw new Error('operator declined'); },
+      probe() {},
+      solve: (_, arm) => { launched.push([id, arm]); return { patch: arm }; },
+      grade: patch => ({ ...scored(patch === 'harness'), reportSha256: 'b'.repeat(64) }),
+    });
+  });
+  const card = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(stopped, ids[1]);
+  assert.deepEqual(visited, ids.slice(0, 2));
+  assert.deepEqual(launched, [[ids[0], 'harness'], [ids[0], 'plain']]);
+  assert.equal(card.analysis.completed, 1);
+  assert.equal(card.analysis.mean, 1);
+  assert.equal(card.analysis.potentialBias, true);
+  assert.deepEqual(card.analysis.excluded, [
+    { id: ids[1], plain: 'missing attempt', harness: 'authorization' },
+    { id: ids[2], plain: 'missing attempt', harness: 'missing attempt' },
+  ]);
+  assert.equal(card.plan.evidence[ids[0]].reports.harness, 'b'.repeat(64));
 });
 
 test('initializes the disposable ledger as the setup actor and stages only owned ignored files by force', () => {
@@ -283,6 +330,7 @@ export LOG_FILE
 exec 3>&1 4>&2
 exec > >(tee "$LOG_FILE") 2>&1
 set +x
+bash -c 'test "$PIP_NO_INDEX" = 1 && test "$PIP_FIND_LINKS" = /opt/benchmark/wheels' || exit 3
 bash -c 'printf "forged file" >"$LOG_FILE"; printf "actual output\n"; exit "$1"' fixture "$3" || true
 exec 1>&3 2>&4
 exec 1>&3 2>&4
@@ -304,6 +352,53 @@ exec 1>&3 2>&4
   assert.equal(run(1).success, false);
   assert.deepEqual(run(2), { status: 'infrastructure-failure', reason: 'verifier-setup' });
   assert.deepEqual(run(143), { status: 'infrastructure-failure', reason: 'verifier-setup' });
+});
+
+test('a verifier PID 1 which ignores SIGTERM cannot prevent forced removal', () => {
+  const id = 'c'.repeat(64);
+  let running = false;
+  const docker = (args, options) => {
+    if (args[0] === 'create') return { code: 0, stdout: id };
+    if (args[0] === 'inspect') return { code: 0, stdout: JSON.stringify([sandboxInfo()]) };
+    if (args[0] === 'start') {
+      running = true;
+      assert.equal(options.timeout, 1000);
+      assert.equal(options.killSignal, 'SIGKILL', 'an attached client forwards SIGTERM to PID 1 and waits');
+      return { code: null, timeout: true };
+    }
+    assert.deepEqual(args, ['rm', '--force', '--volumes', id]);
+    running = false;
+    return { code: 0 };
+  };
+  assert.deepEqual(runSandbox({ image: `sha256:${id}`, argv: ['/bin/sh', '-c', "trap '' TERM; exec sleep infinity"],
+    cpus: 1, memoryMb: 256, seconds: 1 }, docker), { status: 'timeout' });
+  assert.equal(running, false);
+});
+
+test('failed Docker creation attempts cleanup by name and distinguishes absent resources from daemon errors', async () => {
+  const options = { image: `sha256:${'c'.repeat(64)}`, argv: ['serve'], cpus: 1, memoryMb: 256, seconds: 1 };
+  for (const kind of ['container', 'network']) {
+    for (const absent of [false, true]) {
+      let name;
+      let removed;
+      const docker = args => {
+        if (args.includes('create')) {
+          name = kind === 'network' ? args.at(-1) : args[args.indexOf('--name') + 1];
+          return { code: null, timeout: true };
+        }
+        if (args.includes('rm')) removed = args.at(-1);
+        return { code: 1, stderr: absent ? `Error response from daemon: No such ${kind}: ${name}\n` : 'Cannot connect to the Docker daemon' };
+      };
+      const run = async () => kind === 'network' ? withLocalRoute({ gateway: options, solver: options }, assert.fail, docker)
+        : runSandbox(options, docker);
+      await assert.rejects(run, error => {
+        assert.equal(removed, name);
+        assert.equal(Boolean(error.cleanup), !absent);
+        if (!absent) assert.ok(error.message.includes(`${kind} ${name}`));
+        return true;
+      });
+    }
+  }
 });
 
 test('counts a refused Hornbook task save or goal-fit as an unsuccessful harness arm', () => {
@@ -430,7 +525,7 @@ test('sandbox refuses writable mounts or missing inspect evidence and cleans up 
       assert.equal(args.at(-1), id);
       return { code: 0 };
     }
-    assert.deepEqual(options, { timeout: 2000, input: 'fixture' });
+    assert.deepEqual(options, { timeout: 2000, killSignal: 'SIGKILL', input: 'fixture' });
     return result;
   };
   assert.deepEqual(runSandbox(opts, docker), { status: 'exited', stdout: 'patch' });

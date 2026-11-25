@@ -292,6 +292,7 @@ fi
 exec 5>&1
 exec 6>/dev/null
 BASH_XTRACEFD=6
+export PIP_CONFIG_FILE=/dev/null PIP_NO_INDEX=1 PIP_FIND_LINKS=/opt/benchmark/wheels
 # Keep the adapter's test stream outside the candidate's writable filesystem.
 tee() {
   if [[ "$#" = 1 && -v LOG_FILE && "$1" = "$LOG_FILE" ]]; then /bin/cat >&5
@@ -486,8 +487,9 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
         return { ...result, wallMs: Math.max(0, Math.round(now() - started)) };
       });
     } catch (error) {
-      if (error.cleanup || phase === 'authorization') throw error;
+      if (error.cleanup) throw error;
       attempts[arm] = { status: 'infrastructure-failure', reason: phase };
+      if (phase === 'authorization') return { attempts, evidence, stopped: true };
       break;
     }
     const { patch, failure, ...metrics } = result;
@@ -503,6 +505,23 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
     attempts[arm] = { ...score, ...metrics, nanoUsd: 0 };
   }
   return { attempts, evidence };
+}
+
+export async function runBatch(scorecards, plan, instances, run) {
+  const attempts = {};
+  plan.evidence = {};
+  let stopped;
+  for (const instance of instances) {
+    const evidence = plan.evidence[instance.id] = {};
+    const pair = await run(instance, evidence);
+    if (pair.evidence) evidence.reports = pair.evidence;
+    attempts[instance.id] = pair.attempts;
+    if (pair.stopped) {
+      stopped = instance.id;
+      break;
+    }
+  }
+  return { file: saveComparison(scorecards, randomUUID(), plan, attempts), stopped };
 }
 
 async function execute(project, config, scorecards, probeOnly, signal) {
@@ -523,18 +542,14 @@ async function execute(project, config, scorecards, probeOnly, signal) {
       solver: { ...plan.perArm, image: config.solverImage },
     };
     const route = { gateway: plan.release.gateway, model: plan.model };
-    const attempts = {};
-    const evidence = {};
-    await withLocalRoute(services, async (gateway, withSolver) => {
+    results = await withLocalRoute(services, async (gateway, withSolver) => {
       await routeProbe(gateway, canary, signal);
       if (probeOnly) {
         await withSolver(container => routeProbe(container, canary, signal, route));
         return;
       }
-      for (const instance of instances) {
+      return runBatch(scorecards, plan, instances, async (instance, harness) => {
         signal.throwIfAborted();
-        evidence[instance.id] = {};
-        const harness = evidence[instance.id];
         let baseline;
         try { baseline = verify(instance, plan, ''); }
         catch (error) {
@@ -543,13 +558,10 @@ async function execute(project, config, scorecards, probeOnly, signal) {
         }
         if (baseline.status !== 'scored' || baseline.success) {
           const failure = { status: 'infrastructure-failure', reason: baseline.reason ?? 'verifier-setup' };
-          attempts[instance.id] = {
-            plain: failure, harness: failure,
-          };
-          continue;
+          return { attempts: { plain: failure, harness: failure } };
         }
         harness.baselineReport = baseline.reportSha256;
-        const pair = await runPair({
+        return runPair({
           withSolver,
           prepare: (container, arm) => stageSolver(container, objects.get(instance.id), instance, plan,
             arm === 'harness' ? releaseTar : null),
@@ -559,17 +571,14 @@ async function execute(project, config, scorecards, probeOnly, signal) {
             : solveHarness(project, instance, plan, auth, harness),
           grade: patch => verify(instance, plan, patch),
         });
-        harness.reports = pair.evidence;
-        attempts[instance.id] = pair.attempts;
-      }
+      });
     });
-    results = { attempts, evidence };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
   if (probeOnly) return 'Local model route and container isolation probe passed. Attempt resources removed.';
-  plan.evidence = results.evidence;
-  return saveComparison(scorecards, randomUUID(), plan, results.attempts);
+  if (results.stopped) throw new Error(`Operator authorization stopped at ${results.stopped}. Partial score card: ${results.file}`);
+  return results.file;
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

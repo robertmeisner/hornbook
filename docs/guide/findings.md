@@ -29,6 +29,8 @@ hb run hornbook-adjudicate --task APP-1 --as claude:me
 
 Before IMPLEMENTING, the run picks the task's findings, and from then on its code findings; `--subject task` or `--subject code` chooses explicitly. [What the run does](../workflows.md#hornbook-adjudicate-weigh-open-findings), and every way it can end, is on the workflows page.
 
+For direct delivery, eligible independent code review or recheck coverage can settle a material code finding with no disposition, including a legacy `should`. The latest applicable entry must explicitly resolve that receipt and finding ID for the exact delivery range. Findings still open at direct delivery need adjudication or eligible resolving coverage. Deferred findings need a later disposition, and accepted code findings still need independent repair evidence. See [direct delivery requirements](landing.md#delivered-outside-the-workflows).
+
 An accepted code finding whose repair is evidence and not code (for example a request to run the configured checks) is not stuck: while it has no repair evidence it is offered to adjudication again and `hb task findings --subject code --json` lists it with `"accepted": true`. Run `hb run hornbook-adjudicate --task APP-1 --subject code --as claude:me`; the last counted disposition controls, so a confirmed `rejected` disposition with evidence closes it and the task moves on with no new commit. Accepting it again leaves it owed, and a deferred finding still blocks as before. The refusal `accepted findings need independent repair evidence` and the next action of `hb task status` name this route.
 
 At the end, the run only shows the proposal. To see it again:

@@ -110,24 +110,98 @@ export function durationsFile({ env, args, root, now, pid }) {
 const FORM = 'npm test -- test/<file>.test.mjs';
 const QUICK_OPTION = '--quick';
 const CHANGED_OPTION = '--changed';
-const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: 'the quick tier and the changed test files' };
+const CHANGED_FILES = 'changed test files and affected text readers';
+const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick tier plus ${CHANGED_FILES}` };
 
-// The test files the whole suite runs (PATTERN, none in a hidden folder or with a hidden name) that changed between base and HEAD,
-// for npm run test:changed (DH-931). null, which runs the whole suite, when base is not a commit or git cannot list the change.
+// Repository-relative inputs for text assertions outside QUICK. Directory rules mirror a reader's walk, not import dependencies.
+const TEXT_READERS = [
+  // hornbook-workflow-names scans active source and docs; its history exclusions also apply to removed and moved paths.
+  [/^(?!.*\/(?:\.git|node_modules)\/)(?!(?:src\/groom-proof-command\.mjs|docs\/guide\/updating\.md|docs\/(?:costs|evidence|optimisation-review|decision-record)\.md)$|docs\/(?:designs|incidents|investigations|upstream)\/)(?:README\.md$|(?:src|bin|scripts|components|model-sets|profiles|\.github|fixtures\/shop-api|docs)\/)/, 'hornbook-workflow-names'],
+  // guideText reads the index and every linked topic and checks for missing or unlinked topics. dh-29-guide also checks installed copies.
+  [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton check-setup deepseek dh-29-guide ' +
+    'dh-509-workflow-skill-component dh-51-brief dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning groom-rounds ' +
+    'guide-architecture guide-links guide-text model-sets models next-step no-harness-guidance platform-support shipped-pins spend-limits suggestions uninstall-records'],
+  // guide-architecture also compares the diagram with the component and workflow directory names.
+  [/^components\/(?!\.)(?!workflows\/\.)[^/]+\//, 'guide-architecture'],
+  // guide-links reads the README and top-level Markdown and checks every entry in the guide directory.
+  [/^(?:README|docs\/[^/]+)\.md$/, 'guide-links'],
+  [/^docs\/guide(?:\/|$)/, 'guide-links'],
+  // Relative link destinations outside the pages enumerated above.
+  [/^(?:AGENTS\.md|LICENSE|docs\/designs\/DH-2-backlog\.md|docs\/incidents\/2026-11-08-builds-stopped-finishing\.md)$/, 'guide-links'],
+  [/^docs\/assets\/(?:hero\.png|logo\.png|prompts\.md|readme-architecture\.svg|readme-workflow\.svg|social-preview\.png)$/, 'guide-links'],
+  [/^components\/delivery\/skills\/(?:hb-delivery\/(?:backlog|board|coordinator-playbook)\.md|hb-testing\/SKILL\.md)$/, 'guide-links'],
+  [/^fixtures\/(?:go-checks|python-checks)(?:\/|$)/, 'guide-links'],
+  // hornbook-text checks the legacy state/store spelling in these docs and in shipped text families.
+  [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
+  [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
+  [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-schema-validation'],
+  ['README.md', 'groom-criteria-rule model-sets platform-support readme-quickstart step-cap trial-fixture uninstall-records'],
+  ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
+    'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning groom-criteria-rule groom-rounds ' +
+    'model-sets models next-step no-harness-guidance shipped-pins spend-limits step-cap suggestions uninstall-records'],
+  ['docs/workflows.md', 'check-setup dh-787-required-fields dh-996-backlog-thinning groom-criteria-rule groom-rounds integrate-runs model-sets models step-cap suggestions'],
+  ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support spend-limits step-cap'],
+  ['docs/agent-guide.md', 'dh-29-guide next-step'],
+  ['docs/cold-start.md', 'next-step'],
+  ['docs/costs.md', 'run-preflight-readiness'],
+  ['docs/findings.md', 'probe'],
+  ['docs/goals.md', 'dh-1019-policy-vision'],
+  ['docs/guide/models.md', 'dh-965-personal-instructions step-cap'],
+  ['docs/guide/runs.md', 'step-cap'],
+  ['docs/guide/tasks.md', 'groom-criteria-rule'],
+  ['SECURITY.md', 'dh-1029-security-md'],
+  [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
+  ['AGENTS.md', 'dh-837-integration-main dh-996-backlog-thinning groom-facts'],
+  ['bin/hb.mjs', 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
+  ['components/backlog/task.mjs', 'backlog-landed backlog-run backlog-settings-owner next-step'],
+  ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-51-brief dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
+  [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
+  ['components/delivery/skills/hb-batch/SKILL.md', 'backlog-settings-owner'],
+  ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning next-step start-changes'],
+  ['components/delivery/skills/hb-delivery/SKILL.md', 'backlog-settings-owner backlog-skeleton check-reuse dh-51-brief next-step'],
+  ['components/delivery/skills/hb-delivery/backlog.md', 'backlog-settings-owner dh-996-backlog-thinning'],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-skeleton check-reuse dh-51-brief dh-996-backlog-thinning next-step'],
+  ['components/delivery/skills/hb-owner/SKILL.md', 'backlog-settings-owner next-step'],
+  [/^components\/delivery\/skills\/hb-(?:implementer|po)\/SKILL\.md$/, 'next-step'],
+  ['components/delivery/skills/hb-report/SKILL.md', 'report'],
+  ['components/workflows/.shared/task-fields.md', 'groom-criteria-rule groom-rounds run-suggestions'],
+  ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'backlog-builder check-tiers dh-996-backlog-thinning groom-baseline groom-criteria-rule ' +
+    'groom-facts groom-restart groom-rounds groom-settle round-wiring task-size workflow-plugins'],
+  ['components/workflows/hornbook-integrate/hornbook-integrate.yaml', 'integrate-workflow'],
+  ['components/workflows/hornbook-recheck/hornbook-recheck.yaml', 'recheck'],
+  ['components/workflows/hornbook-task/hornbook-task.yaml', 'backlog-builder check-reuse check-setup check-tiers implement-complete ' +
+    'implement-exhaustion retrospect round-wiring run-suggestions task-size'],
+];
+
+// The changed suite files and affected text readers (DH-931, DH-1070). null runs the whole suite when the base or diff is unusable.
 // The base is the gate's HB_FULL_PASS_HEAD (the head of a proven whole-suite pass of the run), else its HB_CHANGED_BASE (the claim
 // baseline the gate checked against the host's launch record, DH-969): a base is never the run's start, which a resumed build is past.
-// Not every .test.mjs file: this repository keeps some outside test/ that the whole suite never runs.
 export function changedTests(base, cwd = process.cwd()) {
   const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
-  if (!base || git('rev-parse', '--verify', '--quiet', `${base}^{commit}`).status !== 0) return null;
-  const diff = git('diff', '--name-only', '-z', '--diff-filter=ACMR', base, 'HEAD', '--');
+  if (!base) return null;
+  const commit = git('rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`);
+  if (commit.status !== 0) return null;
+  // Treat a move as a deletion and an addition so both names can select readers, regardless of Git's rename settings.
+  const diff = git('diff', '--name-status', '-z', '--no-renames', '--no-ext-diff', '--diff-filter=ADMT', commit.stdout.trim(), 'HEAD', '--');
   if (diff.status !== 0) return null;
-  return diff.stdout.split('\0').filter((f) => f.startsWith('test/') && f.endsWith('.test.mjs') && !f.split('/').some((x) => x.startsWith('.')) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile());
+  const fields = diff.stdout.split('\0');
+  const selected = new Set();
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const status = fields[i];
+    const file = fields[i + 1];
+    if (status !== 'D') selected.add(file);
+    for (const [input, names] of TEXT_READERS) {
+      if (typeof input === 'string' ? input === file : input.test(file)) {
+        for (const name of names.split(' ')) selected.add(`test/${name}.test.mjs`);
+      }
+    }
+  }
+  return [...selected].filter((f) => f.startsWith('test/') && f.endsWith('.test.mjs') && !f.split('/').some((x) => x.startsWith('.')) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
 }
 
 // The most test files a model step may name in one run: naming every file one by one is the whole suite again.
 export const MAX_NAMED = 12;
-export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the project's checks once after your step, in a shared check slot, and names each failing test to you: with the project's afterFix tier (npm run test:changed) the quick tier and the test files changed since the claim baseline, else the whole suite, which landing runs again on the integrated result.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
+export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the project's checks once after your step, in a shared check slot, and names each failing test to you: with this repository's afterFix tier (npm run test:changed) the quick tier plus ${CHANGED_FILES}, using the last proven whole-suite head or the claim baseline, else the whole suite, which landing runs again on the integrated result.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
 
 // Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only:
 // an option, a pattern, a folder or another file could start the whole suite again, so none of them reaches node --test.
@@ -256,10 +330,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
   const args = process.argv.slice(2);
   const quick = args[0] === QUICK_OPTION;
-  // --changed: the quick tier plus the changed test files in one run, or the whole suite (no files) when no base is usable.
+  // --changed: the quick tier, changed test files and mapped text readers, or the whole suite when the base or diff is unusable.
   const base = process.env.HB_FULL_PASS_HEAD || process.env.HB_CHANGED_BASE;
   const changed = args.length === 1 && args[0] === CHANGED_OPTION ? changedTests(base) : undefined;
-  if (changed !== undefined) console.log(changed ? `${CHANGED_OPTION}: the quick tier and ${changed.length} test file(s) changed since ${base}` : `${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
+  if (changed !== undefined) console.log(changed ? `${CHANGED_OPTION}: the quick tier plus ${changed.length} selected test file(s) (${CHANGED_FILES}) since ${base}` : `${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
   const files = quick ? QUICK : changed === undefined ? args : changed ? [...new Set([...QUICK, ...changed])] : [];
   const problem = argumentProblem(args);
   if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {

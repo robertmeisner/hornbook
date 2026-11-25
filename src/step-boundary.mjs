@@ -98,7 +98,7 @@ export function boundaryCommand(root, args, state = '') {
 
 export function boundaryExec(root, args, timeout = 30000, state) {
   const cmd = boundaryCommand(root, args, state);
-  return spawnSync(cmd.bin, cmd.args, { env: cmd.env, timeout, killSignal: 'SIGKILL', encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+  return spawnSync(cmd.bin, cmd.args, { env: cmd.env, timeout, killSignal: 'SIGKILL', encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true });
 }
 
 export function probeBoundary() {
@@ -204,7 +204,7 @@ export function stageBoundary(project, launch, approved, selection, baseline) {
   rootLayout(root);
   const work = path.join(root, 'work');
   const git = (...args) => {
-    const res = spawnSync('/usr/bin/git', ['-C', work, ...args], { env: cleanEnv, encoding: 'utf8', timeout: 120000 });
+    const res = spawnSync('/usr/bin/git', ['-C', work, ...args], { env: cleanEnv, encoding: 'utf8', timeout: 120000, windowsHide: true });
     if (res.status !== 0) throw new Error(`cannot stage private Git view: git ${args[0]} failed (${res.stderr?.trim() || res.error?.code || res.status})`);
     return res.stdout.trim();
   };

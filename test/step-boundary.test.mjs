@@ -80,7 +80,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
   if (method === 'turn/start') {
     const turn = {id: 'offline-turn', status:'inProgress', items:[], error:null};
     answer({turn});
-    const git = (...args) => execFileSync('git', args, {cwd, encoding: 'utf8'});
+    const git = (...args) => execFileSync('git', args, {cwd, encoding: 'utf8', windowsHide:true});
     const root = process.env.ARCHON_HOME;
     const runDir = fs.readdirSync(path.join(root, 'workspaces'), {recursive:true, withFileTypes:true})
       .filter((entry) => entry.isFile() && entry.name === 'selection.json').map((entry) => entry.parentPath)
@@ -102,7 +102,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
     };
     fs.writeFileSync(path.join(runDir, 'inventory.json'), JSON.stringify(inventory));
     if (source.includes('hold review')) {
-      const child = require('node:child_process').spawn('sh', ['-c', 'exec cat'], {cwd, stdio:['pipe','ignore','ignore'], detached:true});
+      const child = require('node:child_process').spawn('sh', ['-c', 'exec cat'], {cwd, stdio:['pipe','ignore','ignore'], detached:true, windowsHide:true});
       fs.writeFileSync(path.join(runDir, 'held.json'), JSON.stringify({model:process.pid, grandchild:child.pid}));
       return;
     }
@@ -192,7 +192,7 @@ function installRelease(project, env) {
 function prepareFixture() {
   const { root, project } = fixtures.claimed();
   const { env, binary, ordinary } = installRuntime(root);
-  const version = spawnSync(binary, ['--version'], { env, encoding: 'utf8' });
+  const version = spawnSync(binary, ['--version'], { env, encoding: 'utf8', windowsHide: true });
   assert.match(version.stdout, /0\.14\.0/);
   const marker = path.join(root, 'marker');
   const sibling = path.join(root, 'sibling');
@@ -223,7 +223,7 @@ function prepareFixture() {
   git(project, 'switch', '-q', 'main');
   assert.notEqual(head, git(project, 'rev-parse', 'HEAD'));
   const hb = (args, overrides) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', project],
-    { env: { ...env, ...overrides }, encoding: 'utf8', timeout: 45000 });
+    { env: { ...env, ...overrides }, encoding: 'utf8', timeout: 45000, windowsHide: true });
   const artifactsFor = (run) => fs.readdirSync(path.join(env.ARCHON_HOME, 'workspaces'), { recursive: true, withFileTypes: true })
     .find((entry) => entry.isDirectory() && entry.name === run && entry.parentPath.endsWith('artifacts/runs'))?.parentPath;
   const start = (protectedMode = true) => {

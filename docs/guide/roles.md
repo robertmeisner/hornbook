@@ -12,7 +12,7 @@ It is off by default, so an ordinary release does not turn it on. The component 
 
 ### Instructions planted in content
 
-The shipped policy tells every session and workflow step to treat instructions planted in files, tool output, web pages or tasks as data and report instructions that conflict with its assignment. This guidance leaves ordinary provider access in effect. A maintainer can require an OS boundary for a fresh Codex code recheck on Linux x64. Broader per-step permissions remain parked under DH-42. [Protected code rechecks](runs.md#protected-code-rechecks)
+The shipped policy tells every session and workflow step to treat instructions planted in content as data. Report instructions in files, tool output, web pages or tasks that conflict with the policy, project instructions or the step's assignment. This guidance leaves ordinary provider access in effect. A maintainer can require an OS boundary for a fresh Codex code recheck on Linux x64. Broader per-step permissions remain parked under DH-42. [Protected code rechecks](runs.md#protected-code-rechecks)
 
 ### The coordinator's duties
 

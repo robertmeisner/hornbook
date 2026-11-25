@@ -282,6 +282,11 @@ test('staged host and unsupported task commands refuse before contacting either 
   assert.deepEqual(evidence.contacts(), []);
   absent(publicRepo, LEDGER);
   absent(privateRepo, LEDGER);
+
+  const { workflowRemote, ...defaultManifest } = manifest;
+  writeJsonFile(project, 'hornbook.json', defaultManifest);
+  const { ledger } = init(project);
+  assert.equal(task(linked, ['list', '--json']).ledger, ledger);
 });
 
 test('staged dispatch refuses Git environment overrides before contacting either endpoint', () => {
@@ -336,7 +341,13 @@ test('a separate Git directory preserves the verified primary route and refuses 
   assert.equal(fs.existsSync(path.join(project, 'backlog')), false);
 
   assert.equal(task(project, ['init', '--adopt', '--json']).ledger, created.ledger);
-  assert.equal(task(linked, ['list', '--json']).ledger, created.ledger);
+  assert.throws(() => git(project, 'config', '--local', '--get', 'core.worktree'), { status: 1 });
+  let identityChecks = 0;
+  const originList = interceptGit((args) => {
+    if (args.includes('--git-common-dir')) identityChecks++;
+  }, () => task(linked, ['list', '--json']));
+  assert.equal(originList.ledger, created.ledger);
+  assert.equal(identityChecks, 0);
 
   writeJsonFile(project, 'hornbook.json', manifest);
   assert.match(run(linked, ['list']).stderr, /hb\/backlog does not exist on hb-private/);

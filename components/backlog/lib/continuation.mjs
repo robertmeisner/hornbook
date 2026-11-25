@@ -31,7 +31,11 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     let record;
     try { record = read(path.join(row.artifacts, 'run-record.json')); }
     catch { /* an unproven run cannot be attributed to this task without its record */ }
-    if (record?.provenance?.criteriaSnapshot?.id !== id) continue;
+    const provenance = record?.provenance;
+    const legacy = inspectProofless && row.run && record?.run === row.run
+      && currentWorkflow(provenance?.workflow) === 'hornbook-task' && provenance.criteriaSnapshot === undefined
+      && typeof provenance.task === 'string' && provenance.task.startsWith(`Backlog task ${id} `);
+    if (provenance?.criteriaSnapshot?.id !== id && !legacy) continue;
     const recovery = inspectProofless?.(row);
     if (recovery?.action === 'stale') continue;
     return recovery || blocked('a task run has no managed host launch proof; restore its evidence before retrying', row.run);

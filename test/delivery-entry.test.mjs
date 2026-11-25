@@ -2100,13 +2100,14 @@ function releaseRecoveryFixture({ stage, receiptRelease, stopped, resume } = {})
   f.deps.runs = (_project, args) => args[1] === 'get' ? active.find((r) => r.id === args[2]) : { runs: active, total: active.length };
   f.addRun = (run, { release = 'r1', checkoutRelease = release, status = 'failed', workflow = 'hornbook-task', legacy = false,
     journaled = false, bound = false, proofVersion, question, task = 'DH-1' } = {}) => {
-    const message = `Backlog task ${task} (version v): task`;
+    const version = proofVersion ?? 'v';
+    const message = `Backlog task ${task} (version ${version}): task`;
     const baseline = commits.get(checkoutRelease);
     const artifacts = path.join(f.project, 'artifacts', 'runs', run);
     fs.mkdirSync(artifacts, { recursive: true });
     active.push({ id: run, status, workflow_name: workflow, user_message: message, checkout_baseline: { commit: baseline },
       transcript_path: path.join(f.project, 'logs', `${run}.jsonl`) });
-    const provenance = { run, workflow, task: message, baseline, release, ...(!legacy && { criteriaSnapshot: { id: task, version: 'v' } }) };
+    const provenance = { run, workflow, task: message, baseline, release, ...(!legacy && { criteriaSnapshot: { id: task, version } }) };
     write(artifacts, 'provenance.json', provenance);
     if (bound) writeDeliveryLine(f.project, { run, workflow, artifacts, deliveryLaunch: { task, branch: `hb/${run}`, version: proofVersion } });
     if (journaled) {
@@ -2115,7 +2116,7 @@ function releaseRecoveryFixture({ stage, receiptRelease, stopped, resume } = {})
     }
     write(artifacts, 'implement-diagnostic.json', { blocked: !!question, checks: 'failed', ...(question && { coordinatorItems: [question] }) });
     if (question) {
-      write(artifacts, 'task-context.json', { id: task, version: 'v' });
+      write(artifacts, 'task-context.json', { id: task, version });
       write(artifacts, 'implement-stop.json', { remaining: [question], coordinatorItems: [question] });
     }
     return artifacts;

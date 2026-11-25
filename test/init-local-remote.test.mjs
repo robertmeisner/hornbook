@@ -131,7 +131,7 @@ test('DH-1072: init uses applicable Git URL rewrites for the push destination', 
   sh(dir, 'remote', 'set-url', '--add', '--push', 'origin', path.relative(dir, bare));
   assert.doesNotMatch(initStderr(), publicOrigin);
   sh(dir, 'config', `url.${hosted}.insteadOf`, 'alias:');
-  sh(dir, 'remote', 'set-url', '--push', 'origin', 'alias:');
+  sh(dir, 'config', '--replace-all', 'remote.origin.pushurl', 'alias:');
   assert.match(initStderr(), publicOrigin);
   sh(dir, 'config', '--unset', `url.${hosted}.insteadOf`);
   sh(dir, 'config', `url.${bare}.insteadOf`, 'alias:');

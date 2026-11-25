@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ACTIVE, RUN_ID, archonBin, archonTry, gone } from './archon.mjs';
+import { ACTIVE, RUN_ID, archonBin, archonTry, gone, journalLines, protectedControl } from './archon.mjs';
 import { INTEGRATE } from './integrate.mjs';
 import { git } from './util.mjs';
 import { currentWorkflow, statePath, stateRel } from './names.mjs';
@@ -29,7 +29,7 @@ const LAUNCH_LOG = /^last-run-(?:\d+-)?(\d+)(?:-[0-9a-f]+)?\.log$/;
 // An unnamed log holds while the process that launches it is alive, however long that takes: the supervisor once it
 // has written its pid, before that the hb process in the log's name. A log whose process is gone belongs to a launch
 // that has ended; a run it started is in Archon's list.
-export function launchesInProgress(project) {
+export function launchesInProgress(project, { protectedOnly = false } = {}) {
   const dir = statePath(project);
   let names;
   try { names = fs.readdirSync(dir).filter((n) => LAUNCH_LOG.test(n)); } catch { return []; }
@@ -47,6 +47,7 @@ export function launchesInProgress(project) {
       const fd = fs.openSync(path.join(dir, name), 'r');
       let text;
       try { const buf = Buffer.alloc(262144); text = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)); } finally { fs.closeSync(fd); }
+      if (protectedOnly && !/^protected launch$/m.test(text)) continue;
       if (RUN_ID.test(text)) continue;
       const pid = Number(text.match(/^supervisor-pid (\d+)$/m)?.[1] ?? name.match(LAUNCH_LOG)[1]);
       if (!gone(pid)) found.push({ name, pid });
@@ -75,6 +76,17 @@ export function runsInProgress(project, { list } = {}) {
 // refuses while any run of this project is running or paused). With no active release or no installed Archon there is no run.
 export function runsHolding(project, { list } = {}) {
   const { ids, unreadable } = scanRuns(project, { list });
+  try {
+    const unnamed = launchesInProgress(project, { protectedOnly: true });
+    const protectedRuns = new Map(journalLines(project).filter((row) => row.stepBoundary).map((row) => [row.run, row]));
+    for (const [run, launch] of protectedRuns) {
+      const { outcome } = protectedControl(launch, run);
+      if (!outcome && !ids.includes(run)) ids.push(run);
+    }
+    if (unnamed.length) return { ids, unreadable: 'a protected review launch has not been named yet' };
+  } catch {
+    return { ids, unreadable: 'the protected run journal or supervisor records could not be read' };
+  }
   return { ids, unreadable };
 }
 

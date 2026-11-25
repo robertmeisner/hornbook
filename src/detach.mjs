@@ -13,6 +13,9 @@ import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, can
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { statePath } from './names.mjs';
+import { runSpend, spendStop } from './limits.mjs';
+import { accounting } from './costs.mjs';
+import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -84,14 +87,15 @@ function idInLog(log) {
 // run's id. The spawn environment carries the provider token; the spec does not.
 export async function launchDetached(project, workflow, message, opts = {}) {
   const timing = { ...TIMING, ...opts.timing };
-  const prep = prepareRun(project, workflow, message, opts);
-  if (prep.noWork) return { noWork: prep.noWork };
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
+  const prep = prepareRun(project, workflow, message, { ...opts, launchId: launch });
+  if (prep.noWork) return { noWork: prep.noWork };
   const token = randomBytes(12).toString('hex');
   const log = statePath(project, `last-run-${launch}.log`);
   const spec = {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
-    launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, args: [...prep.where, prep.message],
+    launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task,
+    ...(prep.boundary ? { boundary: prep.boundary } : { args: [...prep.where, prep.message] }),
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, log, timing,
     // The supervisor owns the run message folder and the per-run workflow source once it starts; it removes them when
     // Archon exits.
@@ -102,12 +106,15 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   try {
     const fd = fs.openSync(log, 'a');
     try {
+      if (prep.boundary) fs.writeSync(fd, 'protected launch\n');
       // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
-      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+      const env = prep.boundary ? {} : { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig };
+      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(prep.messageFile?.dir);
     removeTempDir(prep.workflowSourceDir);
+    if (prep.boundary) finishBoundary(prep.boundary, { code: 1, status: null });
     throw e;
   }
   let exit = null;
@@ -119,6 +126,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     if (owned) return;
     removeMessageFile(prep.messageFile?.dir);
     removeTempDir(prep.workflowSourceDir);
+    if (prep.boundary) finishBoundary(prep.boundary, { code: 1, status: null });
   };
   child.on('exit', (code, signal) => { exit = { code, signal }; removeUnowned(); });
   child.on('error', (e) => { exit = { error: e.message }; removeUnowned(); });
@@ -145,13 +153,14 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     const remaining = deadline - performance.now();
     const timeout = Math.floor(Math.min(timing.readMs, remaining));
     if (timeout < 1) return fail(`no confirmation within 5 minutes: run ${line.run} was named but its status was not read in time`, line.run);
-    const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], timeout, prep.plain);
+    const detail = prep.boundary ? boundaryStatus(prep.boundary, line.run) : archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], timeout, prep.plain);
     if (detail) {
       if (detail.workflow_name !== workflow) return fail(`the run named is a different workflow (${detail.workflow_name}, not ${workflow})`, line.run);
       if (prep.launch && detail.user_message !== prep.message) return fail('the integration run does not carry the pinned launch message', line.run);
       if (!namesTask(detail, opts.task)) return fail(`the run named does not carry task ${opts.task}`, line.run);
       if (prep.launch) settleLaunch(project, prep.launch, line.run);
-      return { started: { run: line.run, workflow, status: detail.status, launch, log, wait: `hb run --wait ${line.run} --as ${opts.actor ?? '<you>'}` }, supervisorPid: child.pid };
+      return { started: { run: line.run, workflow, status: detail.status, launch, log, ...(prep.boundary && { stepBoundary: true }),
+        wait: `hb run --wait ${line.run} --as ${opts.actor ?? '<you>'}` }, supervisorPid: child.pid };
     }
     await sleep(Math.min(1000, Math.max(0, deadline - performance.now())));
   }
@@ -348,7 +357,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, workflowSourceDir, timing } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, workflowSourceDir, timing, boundary } = spec;
   // The detached launcher created the run message folder and the per-run workflow source and hands them to this supervisor,
   // which removes them after Archon has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -356,10 +365,11 @@ export async function supervise() {
   const out = (text) => fs.writeSync(1, text);
   const env = runEnvOf(process.env);
   delete process.env.HB_RUN_GIT_CONFIG_GLOBAL;
-  const plain = archonEnv();
+  const plain = boundary ? null : archonEnv();
   // A resume works a run id that is known before Archon starts, so it writes no new launch line; a recovery of either mode
   // still names its mode and attempt on any line it writes.
   let runId = expectedRun ?? null;
+  let candidateId = null;
   let limited = null;
   let ending = null;
   let finishing = false;
@@ -379,7 +389,7 @@ export async function supervise() {
         socket.removeAllListeners('data');
         socket.setTimeout(0);
         clients.push({ socket, challenge: request.challenge });
-        ending ??= endTree(child);
+        ending ??= end();
       } catch { socket.destroy(); }
     });
   });
@@ -388,27 +398,57 @@ export async function supervise() {
   out(`supervisor-pid ${process.pid}\n`);
   beat();
   const beatTimer = setInterval(beat, timing.heartbeatMs);
-  const child = spawn(bin, argv ?? ['workflow', 'run', workflow, ...args], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
+  const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
+    : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env };
+  const child = spawn(command.bin, command.args, { cwd: project, env: command.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
+  const end = () => {
+    if (!boundary) return endTree(child);
+    // unshare relays its death to namespace PID 1, whose death ends every member.
+    child.kill('SIGKILL');
+    return new Promise((resolve) => child.once('exit', resolve));
+  };
+  const namingTimer = boundary && setTimeout(() => {
+    if (runId || child.exitCode !== null || child.signalCode !== null) return;
+    out('hb: protected run identity could not be verified; ending its PID namespace\n');
+    ending ??= end();
+  }, timing.confirmMs);
   // The run's launch line, written once its id is known by whichever route finds it, so the folder it carries is recorded
   // for a run found from the run list as for one Archon names.
   const nameRun = (id) => {
+    if (boundary) {
+      let detail;
+      try { detail = boundaryStatus(boundary, id); } catch { return; }
+      if (!detail || detail.user_message !== boundary.message || detail.working_path !== '/work') return;
+      const parts = boundaryArtifactParts(detail, id);
+      if (!parts) return;
+      startBoundary(boundary, id, parts);
+    }
     runId = id;
     appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
       ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }),
+      ...(boundary && { stepBoundary: boundary.dir }),
       ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
       at: new Date().toISOString() });
+    if (boundary) out(`protected run ${id}\n`);
   };
   const onData = (d) => {
-    out(d);
-    if (runId) return;
+    if (!boundary) out(d);
+    if (runId || candidateId) return;
     const seen = carry + d.toString();
     carry = seen.slice(-120);
     const id = seen.match(RUN_ID)?.[1];
-    if (id) nameRun(id);
+    if (id) {
+      if (boundary) candidateId = id;
+      nameRun(id);
+    }
   };
   // When Archon prints no id, the run is the one its list shows owned by this Archon process (as in the foreground run).
   const findRun = async () => {
     if (runId) return;
+    if (boundary) {
+      if (candidateId) nameRun(candidateId);
+      return;
+    }
     const runs = (await readAsync(bin, ['workflow', 'runs', '--json'], plain, timing.readMs))?.runs;
     const mine = Array.isArray(runs) ? runs.filter((r) => r?.metadata?.execution_owner?.host === os.hostname() && r.metadata.execution_owner.pid === child.pid) : [];
     if (!runId && mine.length === 1) nameRun(mine[0].id);
@@ -423,28 +463,55 @@ export async function supervise() {
     try {
       await findRun();
       if (!runId) return;
-      const detail = await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
+      const detail = boundary ? boundaryStatus(boundary, runId, '--verbose') : await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
       if (!detail) return;
       out(`spend ${token} ${new Date().toISOString()}\n`);
       if (!ACTIVE.includes(detail.status)) return;
       limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore });
       if (!limited) return;
       out(`hb: stopped: ${limited}\n`);
-      ending ??= endTree(child);
+      ending ??= end();
     } finally { reading = false; }
   }, timing.spendMs);
   const finish = async (code) => {
     if (finishing) return;
     finishing = true;
+    clearTimeout(namingTimer);
     clearInterval(beatTimer);
     clearInterval(spendTimer);
     for (const c of reads) endTree(c, { graceMs: 0 });
     // The run is cancelled once the Archon process tree has ended, so Archon never sees a live process of this run's.
     await ending;
-    const { status, text } = (limited || clients.length) && runId ? cancelRun(bin, project, runId, plain, timing.readMs) : { status: null, text: '' };
-    const cleanup = status !== null ? cleanupResult(bin, project, runId, plain, timing.readMs) : undefined;
+    let status = null;
+    let text = '';
+    let cleanup;
+    if (boundary) {
+      if ((limited || clients.length) && runId) {
+        boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'cancel', runId, '--json'], timing.readMs, boundary.state);
+        status = boundaryStatus(boundary, runId)?.status ?? null;
+        if (ACTIVE.includes(status)) {
+          boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'abandon', runId, '--json'], timing.readMs, boundary.state);
+          status = boundaryStatus(boundary, runId)?.status ?? null;
+        }
+        cleanup = 'process cleanup confirmed: the run PID namespace ended';
+      }
+      const detail = runId && boundaryStatus(boundary, runId, '--verbose');
+      // Codex descendants cannot write Archon's state. Bind its terminal facts before releasing the supervisor.
+      const bound = detail?.user_message === boundary.message && detail.working_path === '/work' &&
+        ['completed', 'failed', 'cancelled'].includes(detail.status) ? detail : null;
+      const stopped = limited ?? (bound && spendStop({ workflow, detail: bound, limits, dayBefore, final: true }));
+      const binding = bound?.nodes?.find((node) => node.nodeId === 'review')?.execution?.binding;
+      const authErased = finishBoundary(boundary, { code, status, stopped, spend: bound ? runSpend(bound) : null, tokens: accounting(bound),
+        workflowStatus: bound?.status, reviewer: { provider: binding?.provider, model: binding?.model?.requested },
+        gates: Object.fromEntries((bound?.nodes ?? []).map(({ nodeId, state }) => [nodeId, state])),
+      });
+      if (!authErased && cleanup) cleanup += '; staged sign-in cleanup failed';
+    } else if ((limited || clients.length) && runId) {
+      ({ status, text } = cancelRun(bin, project, runId, plain, timing.readMs));
+      if (status !== null) cleanup = cleanupResult(bin, project, runId, plain, timing.readMs);
+    }
     if (limited) out(`${appendAdvice(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}`, text)}\n`);
-    if (!limited && !clients.length && runId) {
+    if (!boundary && !limited && !clients.length && runId) {
       const detail = await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
       const check = `hb run --check ${runId} --as <you> to verify and record the result`;
       if (detail?.status === 'failed') {
@@ -462,7 +529,7 @@ export async function supervise() {
     process.exit(code ?? 1);
   };
   child.on('error', (e) => { out(`hb: cannot start Archon: ${e.message}\n`); finish(1); });
-  child.on('exit', (code) => setTimeout(async () => { await findRun().catch(() => {}); finish(code); }, 200));
+  child.on(boundary ? 'close' : 'exit', (code) => setTimeout(async () => { await findRun().catch(() => {}); finish(code); }, 200));
 }
 
 if (process.argv[2] === '--supervise' && path.resolve(process.argv[1] ?? '') === HERE) {

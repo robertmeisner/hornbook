@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "0077ac65f570e08908d84e14f750a22263eb9c71abe6e7ba7c86fab048f9dacd",
+  "fingerprint": "789f1c8f7887f45db9af7e397b530e032c6eb1b33375c66482a6d1cb0c655671",
   "components": {
     "archon": {
       "kind": "tool",
@@ -105,21 +105,6 @@
       "treeSha256": "967b4dd68830f8e0718ed260f55dfe99b6d4a001d6839a56dfdbdd8626f9f498",
       "license": "Apache-2.0"
     },
-    "shunt": {
-      "kind": "plugin",
-      "source": {
-        "type": "git",
-        "repo": "spotify/portal-ai-plugins",
-        "path": "plugins/shunt",
-        "commit": "aa252eb21df5bbf32b0beb45f84a2c03341ccad8"
-      },
-      "include": null,
-      "version": "aa252eb21df5",
-      "tag": null,
-      "commit": "aa252eb21df5bbf32b0beb45f84a2c03341ccad8",
-      "treeSha256": "b7a49b70b74573affebbcd7050f6aadd3f7b18fa014c9a91b04064d36ef0413f",
-      "license": "Apache-2.0"
-    },
     "core": {
       "kind": "plugin",
       "source": {
@@ -137,9 +122,9 @@
         "type": "local",
         "path": "../../components/hb-read-guard"
       },
-      "version": "local-93a49219f933",
+      "version": "local-f4018fb8f7e9",
       "snapshot": "content",
-      "treeSha256": "93a49219f933b5f1deb3c3e334d29557c0e2ab7f93f8361a64d10fd27c60efd1",
+      "treeSha256": "f4018fb8f7e91312d5dfc2be235f1cb698409c76292192fa529668d8be5e56e2",
       "license": "project"
     },
     "shell-guard": {
@@ -159,9 +144,9 @@
         "type": "local",
         "path": "../../components/policy"
       },
-      "version": "local-abf3147ff260",
+      "version": "local-ed113ec63cac",
       "snapshot": "content",
-      "treeSha256": "abf3147ff26068b6e0d117dfed4bee71743e01a7aefe259bae6173e6d0af2449",
+      "treeSha256": "ed113ec63cac5eefc52edb69034ef48a3272095f43fd7fb00bb55bd145d2295a",
       "license": "project"
     },
     "backlog": {
@@ -192,9 +177,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-8b7c45863be2",
+      "version": "local-1971140b6c7f",
       "snapshot": "content",
-      "treeSha256": "8b7c45863be20d5176887195756b8ebdda318d6c0cc5542f930d34884e584eaf",
+      "treeSha256": "1971140b6c7f3807525344049cf0e1d2ef2d1f4b930e99c7a0c89bc89dd46439",
       "license": "project"
     },
     "authoring": {

@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { actorOf, fetchBranch, taskScript } from './archon.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { checkExecution, checksOf, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, withLock } from './integrate.mjs';
@@ -291,14 +292,46 @@ const unrunnable = (id) => path.isAbsolute(id) || /^\.\.(?:[\\/]|$)/.test(path.n
 const loadSensitiveOf = (records) => (records ?? []).flatMap((c) => (c.loadSensitive ?? []).map((x) => x.id));
 const loadSensitiveLine = (ids) => `load-sensitive: ${ids.join(' ')} failed in the whole suite and passed alone; each is a flaky test to fix with a task of its own`;
 const MAX_ALONE = 20;
+const LEAK_GUARD = 'test/process-leaks.mjs';
 
-// DH-1000: a failed check whose results list names 1 to 20 failed test files is not final yet. Each file runs once, alone,
-// through the release's singleTest in the check's own worktree (no shell, no heavy-check slot, the check's time limit, its
-// own results file). When every one passes alone the suite failed on load, not on a test: the record gets exit code 0, the
-// suite's own code as suiteExitCode and the files as loadSensitive. Every other outcome returns the record as it is.
-function rerunAlone(project, run, record, { results, singleTest, cwd, execution, notes }) {
-  const failed = resultsList(results)?.filter((x) => x.status === 'failed').map((x) => x.id) ?? [];
-  if (!singleTest || !failed.length || failed.length > MAX_ALONE || failed.some(unrunnable)) return record;
+function directLeakOwners(log, cwd, results) {
+  const listed = new Set(results.map(({ id }) => id));
+  const owners = new Set();
+  let complete = true;
+  // The spec reporter names the guard's hook before its error. A standalone message is not hook evidence.
+  const hooks = /^test at test[\\/]process-leaks\.mjs:\d+:\d+(?=\r?$)(?:\r?\n✖ [^\r\n]+\r?\n([^\r\n]*))?/gm;
+  for (const [, error] of log.matchAll(hooks)) {
+    const owner = error?.match(/^  Error: leaked child process from (.+) \(pid \d+(?:, \d+)*\)$/)?.[1];
+    const id = owner && path.relative(cwd, path.resolve(cwd, owner)).split(path.sep).join('/');
+    if (!id?.endsWith('.test.mjs') || unrunnable(id) || !listed.has(id)) {
+      complete = false;
+      continue;
+    }
+    owners.add(id);
+  }
+  return { owners: [...owners], complete: complete && owners.size > 0 };
+}
+
+// Each selected file runs alone through singleTest in the check's worktree, with its own results file and the check's
+// time limit. Recovery requires every selected file to pass and every guard hook failure to have a usable owner.
+function rerunAlone(project, run, record, { results, singleTest, cwd, execution, notes, log }) {
+  if (!singleTest) return record;
+  const list = resultsList(results);
+  if (!list) return record;
+  let failed = list.filter((x) => x.status === 'failed').map((x) => x.id);
+  let complete = true;
+  if (failed.includes(LEAK_GUARD)) {
+    const plain = stripVTControlCharacters(log);
+    if (/^leaked Node process from /m.test(plain)) {
+      notes.push('  an after-suite descendant leak keeps this check failed');
+      return record;
+    }
+    const attribution = directLeakOwners(plain, cwd, list);
+    complete = attribution.complete;
+    if (!complete) notes.push('  direct-child leak attribution is incomplete; this check stays failed');
+    failed = [...new Set(failed.flatMap((id) => id === LEAK_GUARD ? attribution.owners : [id]))];
+  }
+  if (!failed.length || failed.length > MAX_ALONE || failed.some(unrunnable)) return record;
   const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(execution.limitSeconds * 1000)));
   const loadSensitive = [];
   for (const id of failed) {
@@ -312,7 +345,7 @@ function rerunAlone(project, run, record, { results, singleTest, cwd, execution,
     if (!passed) return record;
     loadSensitive.push({ id, durationMs, output, outputSha256: sha256(bytes) });
   }
-  return { ...record, exitCode: 0, suiteExitCode: record.exitCode, loadSensitive };
+  return complete ? { ...record, exitCode: 0, suiteExitCode: record.exitCode, loadSensitive } : record;
 }
 
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
@@ -368,11 +401,23 @@ export function laneCheck(project) {
         for (const [name, command] of failure === null ? list : []) {
           fs.mkdirSync(hostFolder, { recursive: true });
           const results = path.join(hostFolder, `results-${randomBytes(8).toString('hex')}.json`), notes = [];
-          const r = keptHostCheck(project, lane.id, { name, command, cwd: wt, candidate, execution, setup, env: { ...process.env, HB_TEST_RESULTS: results }, settle: (rec) => rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes }) });
+          let log = '';
+          const r = keptHostCheck(project, lane.id, {
+            name, command, cwd: wt, candidate, execution, setup, env: { ...process.env, HB_TEST_RESULTS: results },
+            settle: (rec) => {
+              try {
+                log = fs.readFileSync(path.join(project, rec.output), 'utf8');
+              } catch {
+                notes.push(`  cannot read retained check log ${rec.output}`);
+                return rec;
+              }
+              return rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log });
+            },
+          });
           records.push(r);
           lines.push(`${name}: exit ${r.suiteExitCode ?? r.exitCode} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`, ...notes);
           if (r.exitCode !== 0) {
-            failure = fs.readFileSync(path.join(project, r.output), 'utf8');
+            failure = log;
             lines.push(...failure.split('\n').filter((l) => /^\s*(✖|not ok|FAIL|Error)/.test(l)).slice(0, 15).map((l) => `  ${l.trim()}`));
             break;
           }

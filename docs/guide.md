@@ -91,7 +91,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)
   - [Working in parallel](guide/parallel.md#working-in-parallel)
-  - [Integrating several tasks in one batch](guide/parallel.md#integrating-several-tasks-in-one-batch)
+  - [Integrating several tasks in one batch](guide/parallel.md#integrating-several-tasks-in-one-batch) covers solo reruns of failed tests and the owning tests for reported direct-child process leaks, and explains when the lane stays failed.
   - [Keeping the places full](guide/parallel.md#keeping-the-places-full)
 - [`guide/roles.md`](guide/roles.md): guards, the coordinator and the role skills, goals and the optimisation log.
   - [Claude Code guard](guide/roles.md#claude-code-guard)

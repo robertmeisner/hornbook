@@ -1588,6 +1588,15 @@ export function refuseObsoleteWorkflow(project, workflow) {
   ].join('\n'));
 }
 
+const leadingTaskId = (message) => String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null;
+
+export function positionalTaskHint(workflow, message) {
+  const kind = currentWorkflow(workflow);
+  if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK].includes(kind)) return null;
+  const id = leadingTaskId(message);
+  return id ? `Found a positional task ID for ${workflow}. Pass --task ${id}.` : null;
+}
+
 function validateRunTargetOptions(workflow, { task, subject, head }) {
   const kind = currentWorkflow(workflow);
   if (subject !== undefined && kind !== ADJUDICATE && kind !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
@@ -3249,7 +3258,7 @@ export function groomIdentity(record, artifacts, id) {
 const CLAIMED_LINE = 'Claimed groom:';
 const batchTask = (workflow, message) => currentWorkflow(workflow) === 'hornbook-task'
   ? String(message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null
-  : currentWorkflow(workflow) === 'hornbook-groom' ? String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null : null;
+  : currentWorkflow(workflow) === 'hornbook-groom' ? leadingTaskId(message) : null;
 
 // The owner questions of the settling round (rounds/<n>/questions.json, written by the gate) as Open Questions lines. The
 // proposal's own bytes and hash stay as the round recorded them: the lines go only into the content the ledger saves, and

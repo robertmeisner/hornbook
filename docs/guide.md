@@ -25,6 +25,8 @@ Use `git remote get-url --push --all origin` to confirm every expected push dest
 
 ## Topics
 
+For task, integrate, adjudicate and recheck workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
+
 The guide is this index and the topic files under `guide/`. Each topic file holds whole sections, and each section title below links to its section.
 
 - [`guide/overview.md`](guide/overview.md): what Hornbook is, why it is worth having and how it works.

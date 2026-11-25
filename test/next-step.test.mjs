@@ -636,7 +636,14 @@ test('hb help <command> prints the usage and one example of every command, and h
   }
   // What only the usage text held: the integration, adjudication and recheck forms of run, and who may run them.
   const runHelp = hb('help', 'run').stdout;
-  for (const s of ['hornbook-integrate --task ID', 'hornbook-adjudicate|hornbook-recheck', '--recover-launch', '--reconcile | --close', "Only the\n    task's coordinator or PO may launch and finish it"]) assert.ok(runHelp.includes(s), s);
+  for (const s of [
+    'hornbook-integrate --task ID',
+    'run hornbook-adjudicate --task ID [--subject task|code] --as host:name',
+    'run hornbook-recheck --task ID --subject task|code [--head SHA] --as host:name',
+    '--recover-launch',
+    '--reconcile | --close',
+    "Only the\n    task's coordinator or PO may launch and finish it",
+  ]) assert.ok(runHelp.includes(s), s);
   assert.match(hb('help', 'lane').stdout, /Only the coordinator or PO of every task may land/);
   const { project } = fixtures.ready();
   const claim = spawnSync(process.execPath, [HB, 'help', 'task', 'claim', '--project', project], { encoding: 'utf8', windowsHide: true });

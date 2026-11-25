@@ -606,17 +606,32 @@ const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into
 
 const defaultBranch = (model) => model.hb.integration ?? 'main';
 const TARGET_FIELDS = ['baseline', 'integration'];
+const blankTaskTarget = (value) => value == null || (typeof value === 'string' && !value.trim());
+
+function fullObjectId(value) {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value)) return false;
+  const format = git(call.project, ['rev-parse', '--show-object-format']).out;
+  return value.length === (format === 'sha256' ? 64 : 40);
+}
+
+function localCommitRevision(ref) {
+  // The protocol restriction also prevents transfers on Git versions without GIT_NO_LAZY_FETCH.
+  const options = { allowFail: true, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } };
+  const resolved = git(call.project, ['rev-parse', '--verify', '--end-of-options', ref], options);
+  // Peel the resolved object ID so the commit suffix cannot alter a path or commit-message search.
+  return resolved.ok && git(call.project, ['cat-file', '-e', `${resolved.out}^{commit}`], options).ok;
+}
 
 function assertTaskTarget(id, field, value, recovery = '') {
   if (typeof value === 'string' && value && !value.includes('\0')) {
     // Match run preflight's literal ref rule without expanding branch shorthands such as @{-1}.
     const branch = !value.startsWith('-') && git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok;
     // A full object ID also passes check-ref-format. Require a local commit or a known branch with that exact name.
-    if (branch && (field === 'integration' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value))) return;
+    if (branch && (field === 'integration' || !fullObjectId(value))) return;
     if (field === 'baseline') {
       const revisions = [`refs/remotes/origin/${value}`, value];
       if (branch) revisions.push(`refs/heads/${value}`);
-      if (revisions.some((ref) => git(call.project, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], { allowFail: true }).ok)) return;
+      if (revisions.some(localCommitRevision)) return;
     }
   }
   const forms = field === 'baseline' ? 'a literal Git branch name or a revision that resolves locally to a commit' : 'a literal Git branch name on origin';
@@ -626,7 +641,7 @@ function assertTaskTarget(id, field, value, recovery = '') {
 function creationBranches(model, source) {
   if (source === undefined) return { baseline: defaultBranch(model), integration: defaultBranch(model) };
   const t = task(model, source);
-  for (const field of TARGET_FIELDS) if (typeof t.meta[field] !== 'string' || !t.meta[field].trim()) throw new Error(`source task ${source} is missing ${field}`);
+  for (const field of TARGET_FIELDS) if (blankTaskTarget(t.meta[field])) throw new Error(`source task ${source} is missing ${field}`);
   for (const field of TARGET_FIELDS) assertTaskTarget(`source task ${t.id}`, field, t.meta[field], 'Create the new task without --source-task to use the ledger defaults.');
   return { baseline: t.meta.baseline, integration: t.meta.integration };
 }
@@ -1911,7 +1926,7 @@ const commands = {
       const parsed = parseTask(content);
       for (const field of TARGET_FIELDS) {
         const value = parsed.meta[field];
-        if (value == null || (typeof value === 'string' && !value.trim())) continue;
+        if (blankTaskTarget(value)) continue;
         if (canonical(value) !== canonical(current?.meta[field])) assertTaskTarget(id, field, value);
       }
       // The card's optional effort names a thinking level (DH-1032); an empty value reads as absent. It stays outside the
@@ -3782,7 +3797,7 @@ function claimPlan(model, id, actor, settings) {
   let baseline, extraRefs = [], leases = [], restart;
   const base = t.meta.integration || 'main';
   if (!current) assertTaskTarget(id, 'integration', base,
-    `Have the PO or recorded delegate run hb task scope-change ${id} --reason "<reason>" --regrill --as <po-or-delegate>, then edit integration and run hb task save ${id} --as <po-or-delegate>. Re-groom the task and obtain READY approval again before claiming.`);
+    `Have the PO or recorded delegate run hb task scope-change ${id} --reason "<reason>" --regrill --as <po-or-delegate>, then edit integration and any malformed baseline and run hb task save ${id} --as <po-or-delegate>. Re-groom the task and obtain READY approval again before claiming.`);
   if (current) baseline = current.baseline;
   else if (remoteBranch) {
     // A released claim can leave the task branch on an older integration head. Read both heads, then move the

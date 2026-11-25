@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseTask, setField } from '../components/backlog/lib/format.mjs';
-import { fixtures, git, ledgerTip, run, snapshot, task, taskFile, taskPath, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, git, importCommits, ledgerTip, run, snapshot, task, taskFile, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 
 const actor = { as: 'human:robert' };
 const meta = (project, id) => parseTask(fs.readFileSync(taskPath(project, id), 'utf8')).meta;
@@ -50,6 +51,74 @@ const legacyTargets = () => snapshot('legacy targets', () => {
 function grill(project, root, id) {
   task(project, ['record', id, 'grill', '--file', writeJsonFile(root, 'empty-grill.json', { findings: [] })], { as: 'claude:reviewer' });
 }
+
+function seedLegacyBaseline({ project, remote }, yaml) {
+  const file = taskPath(project, 'DH-1');
+  const rel = path.relative(path.join(project, 'backlog'), file).split(path.sep).join('/');
+  const ref = 'refs/heads/hb/backlog';
+  const raw = git(remote, 'show', `${ref}:${rel}`);
+  importCommits(remote, ref, [{ files: { [rel]: raw.replace(/^baseline:.*$/m, `baseline: ${yaml}`) + '\n' } }]);
+  git(project, 'fetch', '-q', 'origin', `${ref}:refs/remotes/origin/hb/backlog`);
+}
+
+test('baseline validation does not retrieve an object from a promisor remote', () => {
+  const p = fixtures.tasks(1);
+  const { project, remote } = p;
+  const tree = git(remote, 'rev-parse', 'main^{tree}');
+  const baseline = git(remote, '-c', 'user.name=fixture', '-c', 'user.email=f@example.com', 'commit-tree', tree, '-m', 'Promised baseline');
+  git(remote, 'update-ref', 'refs/heads/promised', baseline);
+  git(remote, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+  git(project, 'config', 'remote.origin.promisor', 'true');
+  const locallyAvailable = () => spawnSync('git', ['cat-file', '-e', baseline], {
+    cwd: project, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' }, windowsHide: true,
+  }).status === 0;
+  assert.equal(locallyAvailable(), false);
+  editTarget(project, 'DH-1', 'baseline', baseline);
+  targetRefusal(p, ['save', 'DH-1'], actor, 'DH-1', 'baseline', baseline);
+  assert.equal(locallyAvailable(), false);
+  seedLegacyBaseline(p, JSON.stringify(baseline));
+  targetRefusal(p, ['new', 'Copy a promised baseline', '--source-task', 'DH-1', '--no-fetch'], actor, 'DH-1', 'baseline', baseline);
+  assert.equal(locallyAvailable(), false);
+});
+
+test('baseline validation refuses a path to a blob even when a suffixed path exists', () => {
+  const p = fixtures.tasks(1);
+  const { project } = p;
+  fs.writeFileSync(path.join(project, 'app.txt^{commit}'), 'another blob\n');
+  git(project, 'add', '--', 'app.txt^{commit}');
+  git(project, 'commit', '-qm', 'Commit the suffixed path');
+  editTarget(project, 'DH-1', 'baseline', 'HEAD:app.txt');
+  targetRefusal(p, ['save', 'DH-1'], actor, 'DH-1', 'baseline', 'HEAD:app.txt');
+});
+
+test('baseline validation accepts a commit-message search unchanged', () => {
+  const { project } = fixtures.tasks(1);
+  git(project, 'commit', '--allow-empty', '-qm', 'Record baseline for probe');
+  const baseline = ':/Record baseline for probe';
+  editTarget(project, 'DH-1', 'baseline', baseline);
+  task(project, ['save', 'DH-1'], actor);
+  assert.equal(meta(project, 'DH-1').baseline, baseline);
+});
+
+test('hex branch names of a different object-ID length need no local tracking ref', () => {
+  const { project, remote } = fixtures.tasks(1);
+  const head = git(project, 'rev-parse', 'HEAD');
+  const branch = 'b'.repeat(head.length === 40 ? 64 : 40);
+  git(remote, 'update-ref', `refs/heads/${branch}`, head);
+  assert.equal(git(project, 'for-each-ref', '--format=%(refname)', `refs/remotes/origin/${branch}`), '');
+  editTarget(project, 'DH-1', 'baseline', branch);
+  task(project, ['save', 'DH-1'], actor);
+  assert.equal(meta(project, 'DH-1').baseline, branch);
+});
+
+test('source copy reports a legacy list-valued baseline as invalid', () => {
+  const p = fixtures.tasks(1);
+  seedLegacyBaseline(p, '[main]');
+  for (const flags of [[], ['--no-fetch']]) {
+    const error = targetRefusal(p, ['new', 'Copy a list target', '--source-task', 'DH-1', ...flags], actor, 'DH-1', 'baseline', ['main']);
+    assert.match(error, /without --source-task/);
+  }
+});
 
 test('save refuses a changed malformed target without writing the ledger', () => {
   const p = fixtures.tasks(1);

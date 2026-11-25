@@ -28,8 +28,8 @@ export function verifyRenderedModels(workflows, { provider, model }) {
   for (const [name, source] of Object.entries(workflows)) {
     const refuse = step => { throw new Error(`Cannot verify a single model and route for ${step}`); };
     // shortcut: releases use block node lists with simple IDs; refuse other YAML shapes until a full parser is needed.
-    const { lines, nodes, owner } = parseNodes(source.replaceAll(
-      /^(  - id: )(['"])([\w-]+)\2(?=[ \t]*(?:#.*)?\r?$)/gm, '$1$3'));
+    const { lines, nodes, owner } = parseNodes(source.replaceAll('\r\n', '\n').replaceAll(
+      /^(  - id: )(['"])([\w-]+)\2(?=[ \t]*(?:[ \t]#.*)?$)/gm, '$1$3'));
     const defaults = {};
     const headers = new Set();
     let inNodes = false;
@@ -43,7 +43,7 @@ export function verifyRenderedModels(workflows, { provider, model }) {
         if (inNodes && !/^(?:#.*)?$/.test(key[3].trim())) refuse(name);
         if (key[2] === 'provider' || key[2] === 'model') defaults[key[2]] = scalar(key[3]);
       } else if (inNodes && /^ {2}\S/.test(line)) {
-        if (!/^ {2}- id: [\w-]+[ \t]*(?:#.*)?\r?$/.test(line) || owner[i]?.line !== i) refuse(name);
+        if (!/^ {2}- id: [\w-]+(?:[ \t]+#.*)?[ \t]*$/.test(line) || owner[i]?.line !== i) refuse(name);
       } else if (inNodes && /^ {4}\S/.test(line)) {
         if (!owner[i]?.keys.some(key => key.line === i)) refuse(name);
       } else if (inNodes && /^ (?:\S| {2}\S)|^\t/.test(line)) {

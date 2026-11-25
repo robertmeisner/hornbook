@@ -6,7 +6,6 @@ import test from 'node:test';
 import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/analysis.mjs';
 import { verifyRenderedModels } from '../benchmarks/heavy/model.mjs';
 import { makePlan } from '../benchmarks/heavy/plan.mjs';
-import { admitLocal, runPair, solveHarness, stageSolver, validatedScore, verify } from '../benchmarks/heavy/run.mjs';
 import * as runner from '../benchmarks/heavy/run.mjs';
 import { runSandbox, withLocalRoute } from '../benchmarks/heavy/sandbox.mjs';
 import { benchmarkCard, taskToPatch } from '../benchmarks/heavy/task.mjs';
@@ -15,6 +14,7 @@ import { releasePath } from '../src/project.mjs';
 import { sha256, treeHash, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
+const { admitLocal, runPair, solveHarness, stageSolver, validatedScore, verify } = runner;
 const ids = ['a__a-100', 'a__a-101', 'b__b-102'];
 const seed = 'repeatable';
 const scored = success => ({ status: 'scored', success });

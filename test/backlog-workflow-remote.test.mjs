@@ -260,6 +260,14 @@ test('staged host and unsupported task commands refuse before contacting either 
   assert.match(pastEmptyGit.stderr, /workflowRemote routing refused: hb apply is unavailable/);
   const other = clone(root, publicRepo, 'ordinary');
   assert.match(host('ui', '--project', project, '--project', other, '--port=65536').stderr, /hb ui is unavailable/);
+  git(project, 'config', 'extensions.worktreeConfig', 'true');
+  git(linked, 'config', '--worktree', 'core.worktree', other);
+  assert.equal(fs.realpathSync(git(linked, 'rev-parse', '--show-toplevel')), fs.realpathSync(other));
+  const foreignRoot = host('apply', '--project', linked);
+  assert.deepEqual(evidence.contacts(), []);
+  assert.equal(foreignRoot.status, 1, foreignRoot.stderr);
+  assert.match(foreignRoot.stderr, /workflowRemote routing refused: the checkout root belongs to a different Git repository/);
+  assert.match(run(linked, ['list'], { env: evidence.env }).stderr, /workflowRemote routing refused: the checkout root belongs to a different Git repository/);
   assert.match(run(project, ['direct'], { env: evidence.env }).stderr, /hb task direct is unavailable/);
   assert.deepEqual(evidence.contacts(), []);
   absent(publicRepo, LEDGER);

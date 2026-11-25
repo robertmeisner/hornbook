@@ -26,7 +26,12 @@ export function workflowConfig(project, git) {
     // A .git entry alone does not identify a worktree. Git can skip an empty intermediate directory.
     const top = git(dir, ['rev-parse', '--show-toplevel'], { ...options, raw: true });
     const checkout = top.ok && real(top.out.replace(/\r?\n$/, ''));
-    if (!checkout || !commonDir(checkout)) throw refuse('the checkout root could not be identified');
+    const checkoutCommon = checkout && real(commonDir(checkout));
+    if (!checkoutCommon) throw refuse('the checkout root could not be identified');
+    const invokedCommon = git(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { ...options, raw: true });
+    if (!invokedCommon.ok || real(invokedCommon.out.replace(/\r?\n$/, '')) !== checkoutCommon) {
+      throw refuse('the checkout root belongs to a different Git repository');
+    }
     project = checkout;
   }
   let primary = project;

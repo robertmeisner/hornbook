@@ -19,14 +19,25 @@ export function workflowConfig(project, git) {
     if (!local.ok) throw refuse('the checkout Git directory could not be identified');
     // A primary checkout can have a .git pointer too. Git may list its data directory as the main worktree.
     const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
-    if (!real(common)) throw refuse('the common Git directory could not be identified');
-    if (real(local.out) !== real(common)) {
+    const shared = real(common);
+    if (!shared) throw refuse('the common Git directory could not be identified');
+    if (real(local.out) !== shared) {
       const worktrees = git(project, ['worktree', 'list', '--porcelain', '-z'], options);
       const first = worktrees.out.split('\0');
-      const root = first[0]?.startsWith('worktree ') && first[0].slice(9);
-      if (!worktrees.ok || !root || first[1] === 'bare' || real(commonDir(root)) !== real(common)) {
-        throw refuse('the primary checkout could not be identified; run from the primary checkout');
+      let root = first[0]?.startsWith('worktree ') && first[0].slice(9);
+      const unidentified = () => refuse('the primary checkout could not be identified; run from the primary checkout');
+      if (!worktrees.ok || !root || first[1] === 'bare') throw unidentified();
+      if (real(root) === shared) {
+        // A separate Git directory has no backlink to its primary checkout. Use the shared config's explicit path.
+        const configured = git(project, ['config', '--file', path.join(shared, 'config'), '--no-includes', '--null', '--get-all', 'core.worktree'], { ...options, raw: true });
+        const [worktree, end, ...extra] = configured.out.split('\0');
+        if (!configured.ok || !worktree || end !== '' || extra.length) throw unidentified();
+        root = path.resolve(shared, worktree);
+        if (real(commonDir(root)) !== shared) throw unidentified();
+        const pointer = git(root, ['rev-parse', '--absolute-git-dir'], options);
+        if (!pointer.ok || real(pointer.out) !== shared) throw unidentified();
       }
+      if (real(commonDir(root)) !== shared) throw unidentified();
       primary = root;
     }
   }

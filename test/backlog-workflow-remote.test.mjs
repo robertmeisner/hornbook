@@ -251,7 +251,7 @@ test('staged host and unsupported task commands refuse before contacting either 
   absent(privateRepo, LEDGER);
 });
 
-test('a separate Git directory cannot hide the primary manifest from the host', () => {
+test('a separate Git directory preserves the verified primary route and refuses an unknown route', () => {
   const { root, project } = fixture();
   git(project, 'init', '-q', '--separate-git-dir', path.join(root, 'git-data'));
   const linked = path.join(root, 'linked');
@@ -265,6 +265,18 @@ test('a separate Git directory cannot hide the primary manifest from the host', 
     assert.match(result.stderr, /workflowRemote routing refused/);
   }
   assert.deepEqual(evidence.contacts(), []);
+
+  git(project, 'config', '--local', 'core.worktree', project);
+  const split = run(linked, ['list'], { env: evidence.env });
+  assert.match(split.stderr, /hb\/backlog does not exist on hb-private/);
+  const { workflowRemote, ...defaultManifest } = manifest;
+  writeJsonFile(project, 'hornbook.json', defaultManifest);
+  writeJsonFile(linked, 'hornbook.json', manifest);
+  const created = init(project);
+  assert.equal(task(linked, ['list', '--json']).ledger, created.ledger);
+
+  git(project, 'config', '--local', 'core.worktree', linked);
+  assert.match(run(linked, ['list']).stderr, /the primary checkout could not be identified/);
 });
 
 test('a local URL containing a parent segment cannot bypass repository identity checks', () => {

@@ -104,7 +104,7 @@ A task's `baseline` is a literal Git branch name or a revision that resolves loc
 
 If a source task has an invalid target value, omit `--source-task` to use the ledger defaults. If creation finds that the source's integration branch is missing on the workflow remote, you can also restore that exact local branch under existing push authority. See [task branches](docs/guide/tasks.md#everyday-use).
 
-Private workflow routing is staged. Wait for a release that explicitly enables it before setting `"workflowRemote": "hb-private"` in the primary project manifest. The task component uses that alias for the ledger, task branches and integration evidence. The alias must resolve to the same private repository for fetch and push in each clone. Check repository visibility and access with the host before use. [Private workflow remote requirements](docs/guide/tasks.md#private-workflow-remote)
+Private workflow routing is staged. Wait for a release that explicitly enables it before setting `"workflowRemote": "hb-private"` in the primary project manifest. The task component uses that alias for the ledger, task branches and integration evidence. The alias must resolve to the same private repository for fetch and push in each clone. Check repository visibility and access with the host before use. [Private workflow remote and linked worktree requirements](docs/guide/tasks.md#private-workflow-remote)
 
 If doctor cannot choose among fetched branches, it names the ledger integration branch and the command to set the local origin default; if the ledger is unavailable, inspect it before choosing a branch.
 

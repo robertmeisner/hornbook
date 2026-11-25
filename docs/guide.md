@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.240.
+Applies to builder 0.12.241.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -24,6 +24,8 @@ After the rename, use `git remote -v` in affected checkouts to find local `origi
 Use `git remote get-url --push --all origin` to confirm every expected push destination is present, including the unchanged ones, and that none points into the old store. Run `git ls-remote origin` to verify the fetch destination and `git ls-remote "<new-bare-path>"` to check the expected refs at each moved push destination without pushing. In each affected project, use the current builder to run `hb sync` and refresh managed Codex RTK hooks, then run `hb doctor`. Update any user-owned hooks that still point to the old store, including absolute RTK paths in Claude settings, and rerun `hb doctor` to check the result. If Codex prompts for approval, approve the refreshed hooks with `/hooks` before resuming work.
 
 ## Topics
+
+When setting up a project, `hb init` warns if an existing `origin` could expose the `hb/backlog` ledger or `hb/task/*` branches. Check who can access its push destinations before `hb apply` or ledger setup, including when you run `hb apply` directly. See [Install and initialise](guide/getting-started.md#install-and-initialise).
 
 For task, integrate, adjudicate and recheck workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
 
@@ -83,6 +85,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
+  - [Protected code rechecks](guide/runs.md#protected-code-rechecks) covers Linux confinement and session keyring requirements, cancellation, uninstall and daily admission when provider token usage is unknown.
   - [Long run messages and the message file](guide/runs.md#long-run-messages-and-the-message-file)
   - [Starting a run in the background, and waiting for it](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it)
   - [Continuing a stopped task run](guide/runs.md#continuing-a-stopped-task-run)
@@ -90,7 +93,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Several agents at once](guide/parallel.md#several-agents-at-once)
   - [Unsafe commands](guide/parallel.md#unsafe-commands)
   - [Working in parallel](guide/parallel.md#working-in-parallel)
-  - [Integrating several tasks in one batch](guide/parallel.md#integrating-several-tasks-in-one-batch)
+  - [Integrating several tasks in one batch](guide/parallel.md#integrating-several-tasks-in-one-batch) covers solo reruns of failed tests and the owning tests for direct-child process leaks reported in the suite's failure summary, and explains when the lane stays failed.
   - [Keeping the places full](guide/parallel.md#keeping-the-places-full)
 - [`guide/roles.md`](guide/roles.md): guards, the coordinator and the role skills, goals and the optimisation log.
   - [Claude Code guard](guide/roles.md#claude-code-guard)
@@ -115,6 +118,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/customising.md`](guide/customising.md): your own workflows and skills, guards, Archon projects and domain harnesses.
   - [Making it yours](guide/customising.md#making-it-yours)
     - [Your own version of a workflow skill](guide/customising.md#your-own-version-of-a-workflow-skill)
+    - [Delegating named files](guide/customising.md#delegating-named-files) in interactive Claude Code with DeepSeek and a person-recorded allowance. Workflow steps use bounded reads or search.
     - [Guards in workflow steps](guide/customising.md#guards-in-workflow-steps)
     - [Archon projects and probes](guide/customising.md#archon-projects-and-probes)
     - [Archon worktree entries in your Git settings](guide/customising.md#archon-worktree-entries-in-your-git-settings)
@@ -150,7 +154,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - **Supported platforms are `win32-x64`, `linux-x64` and `darwin-arm64`, and macOS is untested.** These are the platforms the pinned tools (Archon, RTK) have a download for. Windows and Linux x64 have been tested; `darwin-arm64` has pinned assets but nothing has run on it. On any other platform (`darwin-x64`, `linux-arm64`, `win32-arm64`) `hb init` refuses before it writes `hornbook.json` or adds a remote, giving the list in its error; `hb apply` refuses after the build and before the release is activated (the build has already written `hornbook.lock.json`, `.hornbook/.gitignore` and the build folder); `hb doctor` prints a platform line, warns and gives one next step in place of the `hb tools` steps. On a supported platform, successful `hb init` prints the list on stderr and includes it as `platforms` in its JSON result. Each refusal names this platform, the list and the options: use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for the platform to be pinned. The [support matrix](capabilities.md#supported-platforms) has the evidence per platform. One known Windows gap: when an installed workflow’s Claude prompt step declares an active release plugin, the plugin preflight searches the run’s step PATH. It cannot start the npm-installed `claude.cmd` shim and refuses before any model call; the [support matrix](capabilities.md#support-matrix) has the row and the [DH-951 evidence](evidence.md#dh-951-windows-npm-installed-claudecmd-in-the-plugin-preflight) has the probe.
 - **Detached runs survive the command, not a machine restart.** A run whose supervisor stopped is reported as unsupervised, and nothing cancels it. A supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
 - **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed; its caller refuses after 60 seconds, records nothing and says so. Nothing else is locked: a run that is not waited for or checked is not recorded at all.
-- **Same commands, not yet identical protections.** Some protections, such as the large-file read guard, run only in Claude Code today. `docs/capabilities.md` lists, per tool, what is enforced, what is only guidance, and what is unavailable.
+- **Protections vary by tool and launch form.** The large-file read guard runs in Claude Code. An opt-in fresh Codex code recheck on Linux x64 can use the host's filesystem and credential boundary. Ordinary workflow runs and console starts use their usual provider access. [Protected code rechecks](guide/runs.md#protected-code-rechecks), [capability matrix](capabilities.md)
 - **The Claude Code guard covers only its listed forms.** An unsafe command outside them runs unchecked.
 
 ## Where to read more

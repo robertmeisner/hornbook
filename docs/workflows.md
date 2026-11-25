@@ -16,6 +16,11 @@ Words used on this page:
 - **Coordinator**: the person or agent who runs the process for a task. They start runs, confirm decisions on findings, merge the work and record checks.
 - **PO** (product owner): the person who approves a task as ready to build. The **owner** accepts the finished work, and the **implementer** builds it.
 
+## Large file reads in steps
+
+Use bounded reads or search for large files in workflow steps. The [interactive Claude Code helper](guide/customising.md#delegating-named-files) refuses approval and transport when either Archon workflow marker is present. Where the Claude read guard is loaded in a workflow, its over-limit advice offers bounded reads and search.
+
+
 ## Overview: the path of a task
 
 A task passes through workflows and through steps that people or agents take between them. Each box below says who acts. The dashed lines are the ways back.
@@ -528,6 +533,8 @@ In the run's artifacts folder: `provenance.json`, `selection.json` (the findings
 Estimates from the 6 adjudicate runs in [docs/costs.md](costs.md), collected on 2026-11-04: about 1 minute, 0.14M to 0.20M input tokens and 2k to 4k output tokens, and $0.17 to $0.37 each.
 
 ## `hornbook-recheck`: Recheck a repaired task version or a code head
+
+A host operator can require the boundary for a fresh Codex code recheck. In that route the host fetches and captures the ledger selection before launch. `load` and `final-gate` use the captured local view inside confinement. The host checks authoritative freshness before displaying a digest and again in the receipt transaction. [Protected code rechecks](guide/runs.md#protected-code-rechecks)
 
 ### What it is for
 

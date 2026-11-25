@@ -4,10 +4,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { localRemotePath } from '../src/edit.mjs';
+import { hasUnmanagedOriginPushTarget, localRemotePath } from '../src/edit.mjs';
 import { manifestPath } from '../src/names.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
@@ -37,8 +39,10 @@ const commit = (dir) => {
   sh(dir, 'add', '-A');
   sh(dir, 'commit', '-q', '-m', 'first');
 };
-const setup = (dir, ...args) => spawnSync(process.execPath, [HB, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: home } });
+const setup = (dir, ...args) => spawnSync(process.execPath, [HB, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: home, GIT_ALLOW_PROTOCOL: 'file' } });
 const allowEntry = (actor) => ({ allow: [{ target: 'main', actors: [actor] }] });
+const publicOrigin = /^warn: origin could be public[.].*hb\/backlog.*hb\/task\/\*.*Check access.*before hb apply or ledger setup[.]$/m;
+const hosted = 'https://fixture-user:fixture-password@example.invalid/project.git';
 
 test('AC 1: a lone non-main branch becomes main, is published to a bare origin with main as its default, and --as records integration.allow', () => {
   const dir = project();
@@ -48,6 +52,7 @@ test('AC 1: a lone non-main branch becomes main, is published to a bare origin w
   const head = sh(dir, 'rev-parse', 'HEAD');
   const r = setup(dir, 'init', '--local-remote', '--as', 'claude:setup');
   assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, publicOrigin);
   const remote = sh(dir, 'remote', 'get-url', 'origin');
   assert.equal(sh(remote, 'rev-parse', '--is-bare-repository'), 'true');
   assert.equal(sh(remote, 'symbolic-ref', 'HEAD'), 'refs/heads/main');
@@ -63,6 +68,7 @@ test('a repository with no commit yet still gets a main bare origin and has its 
   sh(dir, 'init', '-q', '-b', 'trunk');
   const r = setup(dir, 'init', '--local-remote', '--as', 'claude:setup');
   assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, publicOrigin);
   assert.equal(sh(dir, 'branch', '--show-current'), 'main');
   const remote = sh(dir, 'remote', 'get-url', 'origin');
   assert.equal(sh(remote, 'symbolic-ref', 'HEAD'), 'refs/heads/main');
@@ -80,10 +86,115 @@ test('AC 1: an existing origin is neither re-created nor pushed to, and the crea
   const refsBefore = sh(origin, 'for-each-ref');
   const r = setup(dir, 'init', '--local-remote', '--as', 'claude:setup');
   assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, publicOrigin);
   assert.deepEqual(sh(dir, 'remote').split('\n'), ['origin']);
   assert.equal(sh(dir, 'remote', 'get-url', 'origin'), origin);
   assert.equal(sh(origin, 'for-each-ref'), refsBefore);
   assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry('claude:setup'));
+});
+
+test('DH-1072: a second, hosted push URL warns on both fresh and repeated init without exposing the URL', () => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  const bare = localRemotePath(dir);
+  sh(TEST_TMP, 'init', '-q', '--bare', bare);
+  sh(dir, 'remote', 'add', 'origin', bare);
+  sh(dir, 'remote', 'set-url', '--add', '--push', 'origin', bare);
+  sh(dir, 'remote', 'set-url', '--add', '--push', 'origin', hosted);
+
+  const fresh = setup(dir, 'init', '--local-remote');
+  const repeat = setup(dir, 'init');
+  for (const [r, manifest] of [[fresh, 'created'], [repeat, 'exists']]) {
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).manifest, manifest);
+    assert.match(r.stderr, publicOrigin);
+    assert.doesNotMatch(r.stdout + r.stderr, /fixture-user|fixture-password|example\.invalid/);
+  }
+  assert.equal(repeat.stderr.match(publicOrigin)[0], fresh.stderr.match(publicOrigin)[0]);
+});
+
+test('DH-1072: init uses applicable Git URL rewrites for the push destination', () => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  const bare = localRemotePath(dir);
+  sh(TEST_TMP, 'init', '-q', '--bare', bare);
+  sh(dir, 'remote', 'add', 'origin', bare);
+  const initStderr = () => {
+    const r = setup(dir, 'init');
+    assert.equal(r.status, 0, r.stderr);
+    return r.stderr;
+  };
+
+  sh(dir, 'config', `url.${hosted}.pushInsteadOf`, bare);
+  assert.match(initStderr(), publicOrigin);
+  // An explicit push URL takes precedence over pushInsteadOf, but insteadOf still applies.
+  sh(dir, 'remote', 'set-url', '--push', 'origin', pathToFileURL(bare).href);
+  sh(dir, 'remote', 'set-url', '--add', '--push', 'origin', path.relative(dir, bare));
+  assert.doesNotMatch(initStderr(), publicOrigin);
+  sh(dir, 'config', `url.${hosted}.insteadOf`, 'alias:');
+  sh(dir, 'config', '--replace-all', 'remote.origin.pushurl', 'alias:');
+  assert.match(initStderr(), publicOrigin);
+  sh(dir, 'config', '--unset', `url.${hosted}.insteadOf`);
+  sh(dir, 'config', `url.${bare}.insteadOf`, 'alias:');
+  assert.doesNotMatch(initStderr(), publicOrigin);
+});
+
+function managedOrigin() {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  const bare = localRemotePath(dir);
+  sh(TEST_TMP, 'init', '-q', '--bare', bare);
+  sh(dir, 'remote', 'add', 'origin', bare);
+  return { dir, bare };
+}
+
+test('DH-1072 F1: init warns when a transport helper handles the managed-looking origin', () => {
+  const { dir } = managedOrigin();
+  sh(dir, 'config', 'remote.origin.vcs', 'fixture-helper');
+  for (const manifest of ['created', 'exists']) {
+    const r = setup(dir, 'init');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).manifest, manifest);
+    assert.match(r.stderr, publicOrigin);
+  }
+});
+
+test('DH-1072 F2: a push URL with a trailing carriage return is not the managed repository', () => {
+  const { dir, bare } = managedOrigin();
+  const other = `${bare}\r`;
+  if (process.platform !== 'win32') sh(TEST_TMP, 'init', '-q', '--bare', other);
+  sh(dir, 'config', 'remote.origin.pushurl', other);
+  assert.equal(hasUnmanagedOriginPushTarget(dir), true);
+});
+
+test('DH-1072 F2: line breaks inside a push URL do not count as separate managed destinations', () => {
+  const { dir, bare } = managedOrigin();
+  sh(dir, 'config', 'remote.origin.pushurl', `${bare}\n${bare}`);
+  assert.equal(hasUnmanagedOriginPushTarget(dir), true);
+});
+
+test('DH-1072 F3: Git can reach the managed bare through a home-relative path', () => {
+  const { dir, bare } = managedOrigin();
+  sh(dir, 'config', 'remote.origin.pushurl', `~/${path.relative(os.homedir(), bare)}`);
+  assert.equal(hasUnmanagedOriginPushTarget(dir), false);
+});
+
+test('DH-1072 F3: Git can reach the managed bare through a path without the .git suffix', () => {
+  const { dir, bare } = managedOrigin();
+  sh(dir, 'config', 'remote.origin.pushurl', bare.slice(0, -4));
+  assert.equal(hasUnmanagedOriginPushTarget(dir), false);
+});
+
+test('DH-1072 F3: Git picks a nested .git repository ahead of the managed bare', () => {
+  const { dir, bare } = managedOrigin();
+  sh(TEST_TMP, 'init', '-q', '--bare', path.join(bare, '.git'));
+  assert.equal(hasUnmanagedOriginPushTarget(dir), true);
+});
+
+test('DH-1072 F3: an invalid nested gitfile stops Git before the managed bare', () => {
+  const { dir, bare } = managedOrigin();
+  fs.writeFileSync(path.join(bare, '.git'), 'invalid gitfile\n');
+  assert.equal(hasUnmanagedOriginPushTarget(dir), true);
 });
 
 test('an --as records the actor without --local-remote, and an existing manifest is left unchanged', () => {
@@ -91,12 +202,16 @@ test('an --as records the actor without --local-remote, and an existing manifest
   sh(dir, 'init', '-q', '-b', 'main');
   identify(dir);
   commit(dir);
-  assert.equal(setup(dir, 'init', '--as', 'claude:setup').status, 0);
+  const fresh = setup(dir, 'init', '--as', 'claude:setup');
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.doesNotMatch(fresh.stderr, publicOrigin);
   assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry('claude:setup'));
   // A second init writes nothing over the manifest it finds, whatever it now holds.
   const manifest = readJson(manifestPath(dir));
   writeJson(manifestPath(dir), { ...manifest, integration: { allow: [{ target: 'main', actors: ['human:pat'] }] } });
-  assert.equal(setup(dir, 'init', '--as', 'claude:other').status, 0);
+  const repeat = setup(dir, 'init', '--as', 'claude:other');
+  assert.equal(repeat.status, 0, repeat.stderr);
+  assert.doesNotMatch(repeat.stderr, publicOrigin);
   assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry('human:pat'));
 });
 

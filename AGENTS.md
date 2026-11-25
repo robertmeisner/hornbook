@@ -24,7 +24,7 @@ An existing parent claim or a missing child reference is resolved through the le
 
 ## Release and use
 
-A change to an outside component's pin (Archon, RTK, Ponytail, egm, ds or shunt, in `profiles/default/harness.json`) goes through a task, tracked by DH-151. The task records the old and new version or commit, the release notes read, and the check and run results. A pin is exact, and an exact pin whose release has moved is refused rather than taken; the upgrade order is in the guide's "Keeping the harness up to date" section.
+A change to an outside component's pin (Archon, RTK, Ponytail, egm or ds, in `profiles/default/hornbook.json`) goes through a task, tracked by DH-151. The task records the old and new version or commit, the release notes read, and the check and run results. A pin is exact, and an exact pin whose release has moved is refused rather than taken; the upgrade order is in the guide's "Keeping the harness up to date" section.
 
 At least once a week, and after each acceptance batch in which the `hb doctor` line names a newer release, the coordinator runs `hb outdated` and files one upgrade task per newer pinned component, with the old and new version and the release-notes link, unless one is already open (DH-151). Nothing is upgraded automatically.
 

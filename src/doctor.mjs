@@ -3,7 +3,8 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { archonProjects, todaySpend } from './archon.mjs';
+import { archonProjects, protectedAdmission, todaySpend } from './archon.mjs';
+import { boundaryLine } from './step-boundary.mjs';
 import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
 import { partsOf, versionsOf } from './changes.mjs';
@@ -653,6 +654,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const active = readActive(project);
   const ledger = readLedger(project);
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project) };
+  const { available, reason, providers } = protectedAdmission(project, env);
+  report.stepBoundary = { available, ...(reason && { reason }), providers };
   // The last attempt per service, from the local probe history only: doctor never calls a service or spends.
   report.probes = probeStatus(project);
   report.probeReminder = probeReminder(project, { now });
@@ -837,6 +840,7 @@ export function printDoctor(r) {
   console.log(`project ${r.project}\nactive  ${r.active ?? 'none'}  previous ${r.previous ?? 'none'}`);
   if (r.hb) console.log(originLine(r.hb));
   if (r.platform) console.log(`platform ${r.platform.platform}; supported ${r.platform.supported.join(', ') || 'any'}`);
+  if (r.stepBoundary) console.log(boundaryLine(r.stepBoundary));
   console.log(r.spend.unavailable ? `spend unavailable: ${r.spend.unavailable}` : spendLine(r.spend, r.spend));
   for (const [service, last] of Object.entries(r.probes ?? {})) {
     console.log(last ? `probe ${service} ${last.time} ${last.version ?? 'unknown'} ${last.result}` : `probe ${service} never`);

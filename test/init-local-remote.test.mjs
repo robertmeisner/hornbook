@@ -159,10 +159,10 @@ test('DH-1072 F1: init warns when a transport helper handles the managed-looking
   }
 });
 
-test('DH-1072 F2: a trailing carriage return in the push URL names another repository', { skip: process.platform === 'win32' }, () => {
+test('DH-1072 F2: a push URL with a trailing carriage return is not the managed repository', () => {
   const { dir, bare } = managedOrigin();
   const other = `${bare}\r`;
-  sh(TEST_TMP, 'init', '-q', '--bare', other);
+  if (process.platform !== 'win32') sh(TEST_TMP, 'init', '-q', '--bare', other);
   sh(dir, 'config', 'remote.origin.pushurl', other);
   assert.equal(hasUnmanagedOriginPushTarget(dir), true);
 });

@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { projectRuns, pump, pumpCycle, pumpLock, taskOf } from '../src/pump.mjs';
+import { launchingTasks, projectRuns, pump, pumpCycle, pumpLock, taskOf } from '../src/pump.mjs';
+import { statePath } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-11-11T12:00:00Z');
@@ -18,8 +19,9 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 });
 
 // The facts and actions of one project, as plain values; every action taken is kept in `calls`.
-// `running` is what hb's own run records list as running; null when they cannot be read.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [] } = {}) {
+// `running` is what hb's own run records list as running; null when they cannot be read. `launches` is what they show
+// being launched: { tasks, unnamed }, nothing by default; a test may change it between reads.
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {} } = {}) {
   const calls = [], lines = [];
   let n = 0;
   const io = {
@@ -56,11 +58,12 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
     refining: () => refining.map((t) => (typeof t === 'string' ? { id: t, condition: null } : t)),
     brief: () => ({ claims: [], decisions: [], next: [], ...brief }),
     running: () => running,
+    launches: () => ({ tasks: [...(launches.tasks ?? [])], unnamed: [...(launches.unnamed ?? [])] }),
     max: () => 3,
   };
   const memo = { said: new Set(), tried: new Set() };
   const cycle = (builds, grooms) => pumpCycle({ actor: ACTOR, builds, grooms, io, memo, now: NOW, say: (line) => lines.push(line) });
-  return { io, calls, lines, cycle, needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
+  return { io, calls, lines, cycle, launches, needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
 }
 
 test('a run message names its task in both forms hb writes, and nothing else does', () => {
@@ -555,4 +558,48 @@ test('hb pump names its usage, and refuses a count that is not a whole number', 
   const bad = hb('pump', '--as', ACTOR, '--builds', 'many');
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /^hb: --builds needs a whole number, not "many"\n$/);
+});
+
+test('a READY task whose launch proof appears while the pump claims it is not started, and the next one is', async () => {
+  const p = fake({ ready: ['DH-1', 'DH-2'] });
+  // The coordinator's hand launch of DH-1 writes its proof while the pump's claim of DH-1 runs.
+  const claim = p.io.claim;
+  p.io.claim = (id) => { claim(id); if (id === 'DH-1') p.launches.tasks = ['DH-1']; };
+  assert.deepEqual(await p.cycle(2, 0), { builds: 1, grooms: 0 });
+  assert.deepEqual(p.calls, ['claim DH-1', 'claim DH-2', 'start hornbook-task DH-2']);
+  assert.deepEqual(p.needs(), []);
+});
+
+test('a READY task that is being launched is neither claimed nor started, and is named once', async () => {
+  const p = fake({ ready: ['DH-1'], launches: { tasks: ['DH-1'] } });
+  await p.cycle(2, 0);
+  await p.cycle(2, 0);
+  assert.deepEqual(p.calls, []);
+  const named = p.lines.filter((l) => l.includes('DH-1'));
+  assert.equal(named.length, 1, p.lines.join('\n'));
+  assert.match(named[0], /^DH-1 is being launched .*; this pump starts no build of it now$/);
+  assert.deepEqual(p.needs(), []);
+});
+
+test('no groom starts while a launch Archon has not named yet is in progress', async () => {
+  const p = fake({ refining: ['DH-5'], launches: { unnamed: [{ name: 'last-run-1700000000000-4242-ab12.log', pid: 4242 }] } });
+  await p.cycle(0, 1);
+  assert.deepEqual(p.calls, []);
+  assert.deepEqual(p.lines, ['a launch Archon has not named yet is in progress (last-run-1700000000000-4242-ab12.log, process 4242); this pump starts no groom or adjudication until it is named']);
+  p.launches.unnamed = [];
+  await p.cycle(0, 1);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-5']);
+});
+
+test('the launch reader returns unbound build proofs and recent launch lines from runs.jsonl', () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'pump-launches-'));
+  try {
+    assert.deepEqual(launchingTasks(project, NOW - 5 * 60000), []);
+    const proof = (task) => ({ workflow: 'hornbook-task', deliveryLaunch: { task, branch: `hb/task/${task}` } });
+    const launch = (task, minutesAgo, extra = {}) => ({ launch: 'x', run: `run-${task}`, workflow: 'hornbook-task', task, at: at(minutesAgo), ...extra });
+    const lines = [proof('A'), proof('B'), launch('B', 10, { deliveryLaunch: proof('B').deliveryLaunch }), launch('C', 1), launch('D', 6)].map((r) => JSON.stringify(r));
+    fs.mkdirSync(statePath(project), { recursive: true });
+    fs.writeFileSync(statePath(project, 'runs.jsonl'), `${lines.join('\n')}\n{"run":"part`);
+    assert.deepEqual(launchingTasks(project, NOW - 5 * 60000).sort(), ['A', 'C']);
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
 });

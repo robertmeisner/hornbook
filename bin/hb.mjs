@@ -255,9 +255,13 @@ function guardProject(project, required = true, inspectStore = false) {
   } catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 
+function guardStagedGitContext() {
+  try { guardWorkflowGitContext(process.env); }
+  catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
+}
+
 function guardStagedWorkflow(project, command, writesRefs = false) {
   try {
-    guardWorkflowGitContext(process.env);
     const config = workflowConfig(project, routeGit);
     if (writesRefs) guardWorkflowWrite(config);
     guardWorkflowRemote(config.alias, command);
@@ -274,19 +278,22 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
   if (flag > taskAt) process.argv.splice(flag, 2);
   guardProject(projectDir);
-  if (!['help', '--help'].includes(process.argv[taskAt + 1])) {
-    guardStagedWorkflow(projectDir, 'task', taskWritesWorkflowRefs(process.argv.slice(taskAt + 1)));
-  }
+  const staged = !['help', '--help'].includes(process.argv[taskAt + 1]);
+  if (staged) guardStagedGitContext();
   const script = statePath(projectDir, 'bin/task.mjs');
   orientationGate(projectDir, 'task', [], {}, called, true);
-  if (!exists(script)) {
+  const hasScript = exists(script);
+  if (hasScript) {
+    // The release gate uses local evidence and can refuse without discovering a route.
+    const asAt = process.argv.findIndex((a) => a === '--as' || a.startsWith('--as='));
+    const asArg = asAt > 0 ? process.argv[asAt] : '';
+    orientationGate(projectDir, 'task', process.argv.slice(taskAt + 1), { help: process.argv.includes('--help'), as: asAt > 0 ? (asArg === '--as' ? process.argv[asAt + 1] : asArg.slice(5)) : undefined }, called);
+  }
+  if (staged) guardStagedWorkflow(projectDir, 'task', taskWritesWorkflowRefs(process.argv.slice(taskAt + 1)));
+  if (!hasScript) {
     if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
     console.error(`hb: this project has no backlog component; add it to ${manifestName(projectDir)} and activate`); process.exit(1);
   }
-  // The gates first: a project behind this hb is told so before any other check of its files.
-  const asAt = process.argv.findIndex((a) => a === '--as' || a.startsWith('--as='));
-  const asArg = asAt > 0 ? process.argv[asAt] : '';
-  orientationGate(projectDir, 'task', process.argv.slice(taskAt + 1), { help: process.argv.includes('--help'), as: asAt > 0 ? (asArg === '--as' ? process.argv[asAt + 1] : asArg.slice(5)) : undefined }, called);
   const drift = verify(projectDir).filter(inStateScripts);
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   // HB_PROJECT pins the script to the project whose release was just verified.
@@ -435,11 +442,7 @@ const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
 if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
 if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
-if (!globalCommand && !opts.help) {
-  const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
-  const writesRefs = (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
-  for (const dir of projects) guardStagedWorkflow(dir, cmd, writesRefs);
-}
+if (!globalCommand && !opts.help) guardStagedGitContext();
 const retryArgs = () => [
   ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),
   ...(args.length ? ['--', ...args] : []),
@@ -524,6 +527,11 @@ function afterActivation(write) {
 }
 
 const invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || cmd === 'trust' || noHarnessProject(project));
+if (!globalCommand && !opts.help) {
+  const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
+  const writesRefs = (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
+  for (const dir of projects) guardStagedWorkflow(dir, cmd, writesRefs);
+}
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;

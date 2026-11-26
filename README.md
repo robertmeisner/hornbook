@@ -113,7 +113,7 @@ If a source task has an invalid target value, omit `--source-task` to use the le
 
 Private workflow routing is staged. Wait for a release that explicitly enables it before setting `"workflowRemote": "hb-private"` in the root manifest of the primary Git checkout. That manifest governs the route from linked worktrees and their subdirectories. Hornbook refuses a private route set in a nested project's manifest. If Hornbook cannot find the primary checkout from a linked worktree of a `--separate-git-dir` repository, run `hb` from the primary checkout. For a private route, Hornbook checks that the worktree root belongs to the repository Git opened. Select the checkout directly and unset any Git repository overrides. The task component uses the alias for the ledger, task branches and integration evidence. The alias must resolve to the same private repository for fetch and push in each clone. Check repository visibility and access with the host before use. [Private workflow remote and linked worktree requirements](docs/guide/tasks.md#private-workflow-remote)
 
-An unreadable route manifest blocks ledger writes, task branch pushes and landings until repaired. Task reads and dry runs remain available.
+An unreadable route manifest blocks ledger writes, task branch pushes and landings until repaired. Task reads and dry runs remain available. If the installed release already blocks a command, Hornbook reports that refusal before checking the route.
 
 If doctor cannot choose among fetched branches, it names the ledger integration branch and the command to set the local origin default; if the ledger is unavailable, inspect it before choosing a branch.
 

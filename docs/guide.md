@@ -61,7 +61,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
 - [`guide/tasks.md`](guide/tasks.md): the fields of a task, its stages from idea to done, closing and splitting.
   - [Everyday use](guide/tasks.md#everyday-use) covers target validation at save, READY approval, source copy and fresh claim. Use a literal branch name or locally resolvable commit revision for `baseline` and a literal branch on the workflow remote for `integration`, with `origin` as the default. Omit `--source-task` to use ledger defaults when a source field is invalid. Correct an approved card through the [target correction procedure](guide/landing.md#correcting-a-tasks-integration-target).
-    - See the staged task route, release requirement, linked worktree requirements and unreadable manifest recovery in [Private workflow remote](guide/tasks.md#private-workflow-remote).
+    - The installed release gate can refuse a command before route discovery. See the staged task route, linked worktree requirements and unreadable manifest recovery in [Private workflow remote](guide/tasks.md#private-workflow-remote).
     - [The fields of a task](guide/tasks.md#the-fields-of-a-task)
     - [Handing existing tasks to another agent](guide/tasks.md#handing-existing-tasks-to-another-agent)
     - [A task from idea to done](guide/tasks.md#a-task-from-idea-to-done)

@@ -2485,8 +2485,7 @@ export async function checkRun(project, runId, actor, options) {
 export function storedRunVerdict(detail, runId, { reverify, digest, reconcile, close } = {}) {
   if (reverify || digest !== undefined || reconcile || close || ACTIVE.includes(detail.status) ||
       [INTEGRATE, ADJUDICATE, RECHECK].includes(currentWorkflow(detail.workflow_name))) return null;
-  const artifacts = runArtifactsOf(detail, runId);
-  const stored = artifacts && readJson(path.join(artifacts, 'run-record.json'), null);
+  const stored = readJson(path.join(runArtifacts(detail, runId), 'run-record.json'), null);
   return stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)
     ? { ...stored, recorded: null, readOnly: true } : null;
 }

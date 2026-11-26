@@ -659,6 +659,7 @@ async function runHost(snapshot) {
 
 async function runRetainedCheck(snapshot, detail) {
   const config = workflowConfig(project, routeGit);
+  guardWorkflowRemote(config.alias, 'run');
   if (config.manifestError) {
     if (detail) {
       const id = opts.check ?? opts.wait;

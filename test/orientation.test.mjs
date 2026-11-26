@@ -185,10 +185,12 @@ const GATES = /nothing runs until|refuse until the project is updated|has not re
 test('a project behind this hb: a ledger command and hb run refuse in three lines, at once, and write nothing; the way out runs', () => {
   const { project, remote } = releasedProject(OLD);
   const hb = hbIn(project, noAgent());
+  const trace = path.join(tmp('trace'), 'git.log');
+  const refused = hbIn(project, { ...noAgent(), GIT_TRACE: trace });
   const before = tipOf(remote);
   for (const args of [['task', 'record', 'DH-1', 'grill', '--as', 'claude:coord'], ['run', 'hornbook-task', '--task', 'DH-1', '--as', 'codex:w1']]) {
     const at = performance.now();
-    const res = hb(...args);
+    const res = refused(...args);
     const ms = performance.now() - at;
     assert.equal(res.status, 1, args.join(' '));
     assert.ok(ms < 3000, `a refusal took ${Math.round(ms)} ms`);
@@ -198,6 +200,7 @@ test('a project behind this hb: a ledger command and hb run refuse in three line
     assert.match(lines[1], /so new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions \(accept, reject, ready, .*, save, new\) still run; nothing was written\. The update: hb upgrade --bump patch \(it says itself when a run in progress holds it\)$/);
     assert.match(lines[2], /^hb: who: hb checks no role for it; by the shipped rules the project's coordinator \(claude:coord\) runs it\. If that is not you, tell them: ".*"\. Then hb start --as /);
   }
+  assert.doesNotMatch(fs.readFileSync(trace, 'utf8'), /rev-parse --show-toplevel/);
   assert.equal(tipOf(remote), before, 'the ledger is unchanged');
   assert.deepEqual(fs.readdirSync(path.join(project, '.harness')).filter((f) => f.startsWith('last-run')), [], 'no run was launched');
   // diff and validate look at release folders an update brings (here empty ones: each fails on its own terms).

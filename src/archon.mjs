@@ -1839,9 +1839,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // Keep Run input followed by Claim baseline as the terminal suffix parsed by the provenance gate.
   const launchMessage = deliveryLaunch ? pre.message.replace('\nRun input:', `\nHost launch branch: ${deliveryLaunch.branch}\nRun input:`) : pre.message;
   // The final message decides the route's limits; the file is written only after every refusal check passed.
-  const route = runMessageRoute(project, workflow);
-  checkRunMessage(workflow, route, launchMessage);
-  messageFile = route === 'file' ? prepareMessage(launchMessage) : null;
+  const messageRoute = runMessageRoute(project, workflow);
+  checkRunMessage(workflow, messageRoute, launchMessage);
+  messageFile = messageRoute === 'file' ? prepareMessage(launchMessage) : null;
   if (deliveryLaunch) {
     const resolved = git(project, 'rev-parse', '--verify', `${route.ref(pre.base)}^{commit}`);
     const baseline = pre.baseTip ?? (resolved.ok ? resolved.stdout.trim() : null);

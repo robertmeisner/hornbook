@@ -7,13 +7,19 @@ import { parseNodes } from '../../src/models.mjs';
 import { sharedWorkflowFile, stateRel, workflowLayout } from '../../src/names.mjs';
 import { readActive, readRelease } from '../../src/project.mjs';
 import { boundaryDotenv } from '../../src/step-boundary.mjs';
-import { run, sha256, walk } from '../../src/util.mjs';
+import { hostPlatform, toolPath } from '../../src/tools.mjs';
+import { bareFileName, run, sha256, walk } from '../../src/util.mjs';
 
 const routeField = /^(fallbackModel|providerConfig|env)$/;
 const composedNode = /^(hb_rounds|loop_group|include|workflow|uses)$/;
 const previewHeader = /^(name|description|provider|model|effort|nodes)$/;
 const previewNode = /^(provider|model|effort|bash|prompt|loop|depends_on|when|trigger_rule|mutates_checkout|output_format|systemPrompt|maxBudgetUsd|skills|context)$/;
-const previewEnv = /^(HOME|PATH|ARCHON_HOME|HB_HOME|TMPDIR|USER|LOGNAME|TERM|LANG|LC_ALL|PWD|OLDPWD|SHLVL|_|GIT_CONFIG_GLOBAL|GIT_CONFIG_NOSYSTEM|CLAUDE_BIN_PATH|CLAUDE_CONFIG_DIR|HB_CLAUDE_CONFIG_DIR|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC|CLAUDE_CODE_EFFORT_LEVEL)$/;
+const previewEnv = /^(HOME|PATH|ARCHON_HOME|HB_HOME|TMPDIR|USER|LOGNAME|TERM|LANG|LC_ALL|PWD|OLDPWD|SHLVL|_|GIT_CONFIG_GLOBAL|GIT_CONFIG_NOSYSTEM|DO_NOT_TRACK|CLAUDE_BIN_PATH|CLAUDE_CONFIG_DIR|HB_CLAUDE_CONFIG_DIR|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC|CLAUDE_CODE_EFFORT_LEVEL)$/;
+const archonVersion = '0.14.0';
+const archonCommit = '8def159a6b2c23e832a5283b4131cfffd9af9344';
+const providerId = 'coleam00/Archon/plugins/provider-claude';
+const providerExecutable = 'archon-provider-claude';
+const digest = /^[a-f0-9]{64}$/;
 const scalar = value => value?.trim().replace(/^(['"])([^'"]+)\1$/, '$2');
 export const subscriptionModel = 'claude-haiku-5-5';
 const subscriptionEffort = 'medium';
@@ -181,6 +187,45 @@ function checkWorkspace(project, releaseDir) {
   }
 }
 
+function executableMatches(file, hash) {
+  const stat = isAbsolute(file ?? '') && lstatSync(file, { throwIfNoEntry: false });
+  return stat && stat.isFile() && (process.platform === 'win32' || (stat.mode & 0o111)) &&
+    digest.test(hash ?? '') && sha256(readFileSync(file)) === hash;
+}
+
+function checkArchonTools(release, env, { archonSha256, providerReceiptSha256 }) {
+  const tool = release.tools?.archon;
+  const platform = hostPlatform();
+  const asset = tool?.assets?.[platform];
+  if (!isAbsolute(env.HB_HOME ?? '') || tool?.version !== archonVersion || tool.tag !== `v${archonVersion}` ||
+      tool.repo !== 'coleam00/Archon' ||
+      !bareFileName(asset?.name) || asset.name !== tool.bin?.[platform] || asset.sha256 !== archonSha256 ||
+      !executableMatches(toolPath('archon', tool, env), archonSha256)) {
+    throw new Error('Expected the pinned Archon executable in the staged HB_HOME');
+  }
+  const plugins = join(env.ARCHON_HOME, 'plugins');
+  const file = `installed/${providerId}/receipt.json`;
+  const binary = providerExecutable + (process.platform === 'win32' ? '.exe' : '');
+  const refuse = () => { throw new Error('Expected the pinned Archon Claude provider registration'); };
+  if (!lstatSync(plugins, { throwIfNoEntry: false })?.isDirectory() ||
+      !isDeepStrictEqual(walk(plugins, new Set()), [binary, file])) refuse();
+  const receiptPath = join(plugins, file);
+  if (!lstatSync(receiptPath).isFile() || !digest.test(providerReceiptSha256 ?? '')) refuse();
+  const raw = readFileSync(receiptPath);
+  if (sha256(raw) !== providerReceiptSha256) refuse();
+  let receipt;
+  try { receipt = JSON.parse(raw); } catch { refuse(); }
+  const payload = receipt?.files?.[0];
+  if (receipt?.schemaVersion !== 1 || receipt.id !== providerId || receipt.tag !== `v${archonVersion}` ||
+      receipt.commit !== archonCommit || receipt.manifest?.kind !== 'provider' ||
+      receipt.manifest.executable !== providerExecutable || receipt.descriptor?.id !== 'claude' ||
+      receipt.descriptor.version !== archonVersion || receipt.descriptor.protocol !== 3 ||
+      !Array.isArray(receipt.files) || receipt.files.length !== 1 || payload?.path !== binary ||
+      !executableMatches(join(plugins, binary), payload.sha256)) refuse();
+  return { version: archonVersion, commit: archonCommit, executableSha256: archonSha256,
+    provider: { id: providerId, receiptSha256: providerReceiptSha256, executableSha256: payload.sha256 } };
+}
+
 function checkArchon(project, env) {
   for (const root of [join(project, '.archon'), env.ARCHON_HOME]) {
     if (!isAbsolute(root ?? '') || !lstatSync(root, { throwIfNoEntry: false })?.isDirectory() ||
@@ -220,6 +265,27 @@ function checkArchon(project, env) {
   if (hasOverrides) throw new Error('Registered Archon project environment is not empty');
 }
 
+function previewGit(project, env, ...args) {
+  const result = run('git', ['--no-optional-locks', ...args], { cwd: project, env, allowFail: true });
+  if (!result.ok) throw new Error('Cannot verify the subscription launch checkout');
+  return result.stdout.trim();
+}
+
+function checkInheritedClaudeSettings(project, env) {
+  const prefix = 'worktree ';
+  const entry = previewGit(project, env, 'worktree', 'list', '--porcelain', '-z').split('\0')[0];
+  if (!entry.startsWith(prefix) || !isAbsolute(entry.slice(prefix.length))) {
+    throw new Error('Cannot verify the main checkout for Claude settings');
+  }
+  const main = realpathSync(entry.slice(prefix.length));
+  if (main === realpathSync(project)) return;
+  const folder = join(main, '.claude');
+  const stat = lstatSync(folder, { throwIfNoEntry: false });
+  if (stat && (!stat.isDirectory() || lstatSync(join(folder, 'settings.local.json'), { throwIfNoEntry: false }))) {
+    throw new Error('Unverified workspace Claude route in main-checkout local settings');
+  }
+}
+
 function checkLaunchCheckout(project, meta, derived, workflowFiles, env) {
   const taskBranch = `hb/task/${meta.id}`;
   const claim = derived?.claim;
@@ -227,11 +293,7 @@ function checkLaunchCheckout(project, meta, derived, workflowFiles, env) {
       (claim !== null && (claim?.branch !== taskBranch || !/^[a-f0-9]{40}$/.test(claim.baseline ?? '')))) {
     throw new Error('Expected benchmark task branch and claim information in the exported task card');
   }
-  const git = (...args) => {
-    const result = run('git', ['--no-optional-locks', ...args], { cwd: project, env, allowFail: true });
-    if (!result.ok) throw new Error('Cannot verify the subscription launch checkout');
-    return result.stdout.trim();
-  };
+  const git = (...args) => previewGit(project, env, ...args);
   if (!claim && git('branch', '--show-current') !== meta.integration) {
     throw new Error('Expected the groom launch checkout on main');
   }
@@ -282,28 +344,26 @@ export function previewSubscription(project, config, env) {
   for (const key of Object.keys(env)) {
     if (!previewEnv.test(key)) throw new Error(`Unverified subscription environment variable: ${key}`);
   }
-  if (env.CLAUDE_CODE_EFFORT_LEVEL !== undefined && env.CLAUDE_CODE_EFFORT_LEVEL !== subscriptionEffort) {
-    throw new Error('CLAUDE_CODE_EFFORT_LEVEL overrides the requested medium effort');
-  }
-  if (env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC !== '1' || !isAbsolute(env.HOME ?? '') ||
+  if (!isAbsolute(env.HOME ?? '') ||
       lstatSync(join(env.HOME, '.claude.json'), { throwIfNoEntry: false }) ||
       lstatSync(join(env.HOME, '.claude'), { throwIfNoEntry: false })) {
-    throw new Error('Expected an isolated home and disabled nonessential Claude traffic');
+    throw new Error('Expected an isolated home for the subscription preview');
   }
-  const client = env.CLAUDE_BIN_PATH;
-  const cli = isAbsolute(client ?? '') && lstatSync(client, { throwIfNoEntry: false });
-  if (!cli || !cli.isFile() || (process.platform !== 'win32' && !(cli.mode & 0o111)) ||
-      !/^[a-f0-9]{64}$/.test(subscription.clientSha256 ?? '') ||
-      sha256(readFileSync(client)) !== subscription.clientSha256) throw new Error('Expected the pinned Claude boundary executable');
-  const { env: harnessEnv, claude } = launchEnv(release, env);
+  if (!executableMatches(env.CLAUDE_BIN_PATH, subscription.clientSha256)) {
+    throw new Error('Expected the pinned Claude boundary executable');
+  }
+  const { env: harnessEnv, claude } = launchEnv(release, { ...env, DO_NOT_TRACK: '1' });
   if (claude.config?.source !== 'HB_CLAUDE_CONFIG_DIR') throw new Error('Expected HB_CLAUDE_CONFIG_DIR for the harness');
   const plain = freshConfig(env.CLAUDE_CONFIG_DIR), harness = freshConfig(harnessEnv.CLAUDE_CONFIG_DIR);
   if (plain.configSha256 === harness.configSha256) throw new Error('Expected separate Claude config folders');
   if (!isAbsolute(subscription.plainProject ?? '') || !lstatSync(subscription.plainProject, { throwIfNoEntry: false })?.isDirectory() ||
       realpathSync(subscription.plainProject) === realpathSync(project)) throw new Error('Expected a separate plain project');
   checkArchon(project, env);
+  const archon = checkArchonTools(release, env, subscription);
   checkWorkspace(subscription.plainProject);
+  checkInheritedClaudeSettings(subscription.plainProject, env);
   checkWorkspace(project, dir);
+  checkInheritedClaudeSettings(project, env);
 
   let raw, derived, meta;
   try {
@@ -322,18 +382,33 @@ export function previewSubscription(project, config, env) {
     throw new Error('Expected a groom prompt and the implement loop');
   }
   const checkout = checkLaunchCheckout(project, meta, derived, Object.keys(sources).map(file => `${installed}/${file}`), env);
+  const effective = (boundary, { model, effort }) => {
+    const effortOverride = boundary.CLAUDE_CODE_EFFORT_LEVEL ?? null;
+    return { model, effort: effortOverride ?? effort, effortOverride,
+      nonessentialTraffic: boundary.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? null,
+      doNotTrack: boundary.DO_NOT_TRACK ?? null };
+  };
+  // Archon 0.14.0 strips both CLAUDE_CODE_* overrides at startup. Dotenv and registered overrides are refused above.
+  const { CLAUDE_CODE_EFFORT_LEVEL: _effort, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: _traffic, ...harnessBoundary } = harnessEnv;
+  const plainLaunch = effective(env, choice);
+  const harnessLaunch = effective(harnessBoundary, bindings[`${taskWorkflow}.implement`]);
+  if (plainLaunch.model !== harnessLaunch.model || plainLaunch.effort !== harnessLaunch.effort) {
+    throw new Error('The subscription arms differ in model or effort (check CLAUDE_CODE_EFFORT_LEVEL)');
+  }
+  if (plainLaunch.nonessentialTraffic !== harnessLaunch.nonessentialTraffic || plainLaunch.doNotTrack !== harnessLaunch.doNotTrack) {
+    throw new Error('The subscription arms differ in traffic settings (check CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC and DO_NOT_TRACK)');
+  }
   return {
     release: pin,
     launch: {
       clientSha256: subscription.clientSha256,
-      plain: { ...plain, configSource: 'CLAUDE_CONFIG_DIR',
+      plain: { ...plain, configSource: 'CLAUDE_CONFIG_DIR', effective: plainLaunch,
         args: ['--print', '--output-format', 'stream-json', '--verbose', '--model', model, '--effort', subscriptionEffort] },
-      harness: { ...harness, configSource: claude.config.source, bindings,
+      harness: { ...harness, configSource: claude.config.source, effective: harnessLaunch, archon, bindings,
         checkout,
         groomWorkflowSha256: sha256(sources[groomWorkflow]),
         task: { id: meta.id, sha256: sha256(raw), effort: level || release.archon.effort,
           effortSource: level ? 'task' : 'manifest', workflowSha256: sha256(effectiveTask) } },
-      environment: { nonessentialTrafficDisabled: true, effortOverride: env.CLAUDE_CODE_EFFORT_LEVEL ?? null },
     },
   };
 }

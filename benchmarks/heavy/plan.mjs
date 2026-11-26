@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectTasks } from './analysis.mjs';
+import { datasetName, validateStagedInputs } from './dataset.mjs';
 import { inspectRelease, previewSubscription, subscriptionModel } from './model.mjs';
 
 export function makePlan(project, config, env = process.env) {
@@ -37,14 +38,19 @@ export function makePlan(project, config, env = process.env) {
   }
   const estimatedMaxNanoUsd = perArm.nanoUsd * ids.length * 2;
   if (!Number.isSafeInteger(estimatedMaxNanoUsd)) throw new Error('Benchmark estimate is out of range');
-  return {
-    dataset: { name: 'swe-bench/swe-bench-verified', revision: dataset.revision },
+  const plan = {
+    dataset: { name: datasetName, revision: dataset.revision },
     ...(subscription ? previewSubscription(project, config, env) :
       { release: inspectRelease(project, releaseId, { provider, model, gateway }) }),
     seed, ids, provider, model, mode,
     perArm: Object.fromEntries(['nanoUsd', 'tokens', 'seconds', 'cpus', 'memoryMb'].map(key => [key, perArm[key]])),
     estimatedMaxUsd: estimatedMaxNanoUsd / 1e9,
   };
+  if (subscription) {
+    plan.dataset.snapshotSha256 = dataset.snapshotSha256;
+    validateStagedInputs(config, plan);
+  }
+  return plan;
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

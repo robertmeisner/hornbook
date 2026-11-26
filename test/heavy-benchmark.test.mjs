@@ -11,6 +11,7 @@ import { runSandbox, withLocalRoute } from '../benchmarks/heavy/sandbox.mjs';
 import { benchmarkCard, taskToPatch } from '../benchmarks/heavy/task.mjs';
 import { parseTask, renderSkeleton } from '../components/backlog/lib/format.mjs';
 import { releasePath } from '../src/project.mjs';
+import { hostPlatform, toolPath } from '../src/tools.mjs';
 import { sha256, treeHash, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -76,11 +77,20 @@ test('checks the rendered nodes including an explicit override and refuses a fal
   await t.test('subscription preview refuses effective route drift', () => {
     const fixture = subscriptionFixture('drift');
     const { project, config, env, card, install, installed, harnessConfig } = fixture;
-    assert.equal(makePlan(project, config, env).launch.harness.task.effort, 'medium');
+    const { launch } = makePlan(project, config, env);
+    const effective = { model: config.model, effort: 'medium', effortOverride: null, nonessentialTraffic: null, doNotTrack: '1' };
+    assert.deepEqual(launch.plain.effective, effective);
+    assert.deepEqual(launch.harness.effective, effective);
+    assert.equal(launch.harness.task.effort, 'medium');
+    const explicitMedium = makePlan(project, config, { ...env, CLAUDE_CODE_EFFORT_LEVEL: 'medium' }).launch;
+    assert.equal(explicitMedium.plain.effective.effortOverride, 'medium');
+    assert.equal(explicitMedium.harness.effective.effortOverride, null);
     card('high');
     assert.throws(() => makePlan(project, config, env), /Effort mismatch.*implement/);
     card('medium');
     assert.throws(() => makePlan(project, config, { ...env, CLAUDE_CODE_EFFORT_LEVEL: 'high' }), /CLAUDE_CODE_EFFORT_LEVEL/);
+    assert.throws(() => makePlan(project, config, { ...env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' }), /arms differ in traffic/);
+    assert.throws(() => makePlan(project, config, { ...env, DO_NOT_TRACK: '0' }), /arms differ in traffic/);
     assert.throws(() => makePlan(project, config, { ...env, ANTHROPIC_MODEL: 'haiku' }), /ANTHROPIC_MODEL/);
     const archonConfig = join(env.ARCHON_HOME, 'config.yaml');
     writeFileSync(archonConfig, 'assistants: {claude: {model: haiku}}');
@@ -105,6 +115,37 @@ test('checks the rendered nodes including an explicit override and refuses a fal
     Object.assign(config.subscription.release, install('sub-2', '\n    plugins: [hb-read-guard@skills-dir]'));
     config.releaseId = 'sub-2';
     assert.throws(() => makePlan(project, config, env), /single model and route/);
+  });
+  await t.test('subscription preview authenticates the Archon executable and Claude provider', () => {
+    const { project, config, env, archonBin, providerBin, providerReceipt } = subscriptionFixture('tools');
+    const { archon } = makePlan(project, config, env).launch.harness;
+    assert.equal(archon.executableSha256, sha256(readFileSync(archonBin)));
+    assert.equal(archon.provider.receiptSha256, config.subscription.providerReceiptSha256);
+    assert.equal(archon.provider.executableSha256, sha256(readFileSync(providerBin)));
+    const executable = readFileSync(archonBin);
+    writeFileSync(archonBin, 'different Archon');
+    assert.throws(() => makePlan(project, config, env), /pinned Archon executable/);
+    writeFileSync(archonBin, executable);
+    const receipt = JSON.parse(readFileSync(providerReceipt, 'utf8'));
+    writeJson(providerReceipt, { ...receipt, tag: 'v0.13.2' });
+    assert.throws(() => makePlan(project, config, env), /pinned Archon Claude provider/);
+    config.subscription.providerReceiptSha256 = sha256(readFileSync(providerReceipt));
+    assert.throws(() => makePlan(project, config, env), /pinned Archon Claude provider/);
+    writeJson(providerReceipt, receipt);
+    config.subscription.providerReceiptSha256 = sha256(readFileSync(providerReceipt));
+    writeFileSync(providerBin, 'different provider');
+    assert.throws(() => makePlan(project, config, env), /pinned Archon Claude provider/);
+  });
+  await t.test('subscription preview rejects inherited Claude settings in the main checkout', () => {
+    const { project, config, env, git } = subscriptionFixture('linked');
+    const main = config.subscription.plainProject;
+    const linked = join(TEST_TMP, 'linked-plain-worktree');
+    git('-C', main, 'commit', '--allow-empty', '-m', 'Initialize plain fixture');
+    git('-C', main, 'worktree', 'add', '--detach', linked, 'HEAD');
+    config.subscription.plainProject = linked;
+    assert.doesNotThrow(() => makePlan(project, config, env));
+    writeJson(join(main, '.claude/settings.local.json'), { maxEffortLevel: 'low' });
+    assert.throws(() => makePlan(project, config, env), /main-checkout local settings/);
   });
   await t.test('subscription preview binds the local origin and rejects added workflows and registered environment', () => {
     const { project, config, env, card, git, baseline, installed } = subscriptionFixture('checkout');
@@ -187,21 +228,57 @@ test('verifies command nodes and refuses nested workflow composition', () => {
   }, choice), /single model and route for task.outer/);
 });
 
+function stageSnapshot(dataset, instances, revision, base, snapshot) {
+  const manifest = { dataset: 'swe-bench/swe-bench-verified', revision, adapter: 'harbor-swebench-v0.27.0', instances: {} };
+  for (const id of instances) {
+    const dir = join(dataset, id);
+    for (const folder of ['environment', 'solution', 'tests']) mkdirSync(join(dir, folder), { recursive: true });
+    writeFileSync(join(dir, 'task.toml'), '');
+    writeFileSync(join(dir, 'instruction.md'), id);
+    writeFileSync(join(dir, 'environment/Dockerfile'), 'FROM staged\n');
+    writeFileSync(join(dir, 'solution/solve.sh'), '#!/bin/bash\n');
+    writeFileSync(join(dir, 'tests/test.sh'), '#!/bin/bash\n');
+    writeJson(join(dir, 'tests/config.json'), {
+      instance_id: id, base_commit: base, repo: 'example/project', problem_statement: id, FAIL_TO_PASS: ['test'], PASS_TO_PASS: [],
+    });
+    manifest.instances[id] = Object.fromEntries(
+      ['task.toml', 'instruction.md', 'environment/Dockerfile', 'solution/solve.sh', 'tests/test.sh', 'tests/config.json']
+        .map(path => [path, sha256(readFileSync(join(dir, path)))]),
+    );
+  }
+  writeJson(snapshot, manifest);
+  return { path: dataset, revision, snapshot, snapshotSha256: sha256(readFileSync(snapshot)) };
+}
+
 function subscriptionFixture(name) {
   const project = join(TEST_TMP, name), plainProject = join(TEST_TMP, `${name}-plain`);
   const plainConfig = join(TEST_TMP, `${name}-plain-config`), harnessConfig = join(TEST_TMP, `${name}-hb-config`);
   const archonHome = join(TEST_TMP, `${name}-archon`);
   const client = join(TEST_TMP, `${name}-claude`);
-  const dataset = join(TEST_TMP, `${name}-dataset`);
   const id = 'astropy__astropy-12907', model = 'claude-haiku-5-5', effort = 'medium';
-  const data = join(dataset, id);
-  mkdirSync(data, { recursive: true });
-  writeFileSync(join(data, 'task.toml'), '');
-  writeFileSync(join(data, 'instruction.md'), id);
+  const dataset = stageSnapshot(join(TEST_TMP, `${name}-dataset`), [id],
+    '78f471bf655a3137b2e8a75af1501690ec009ec3', 'd16bfe05a744909de4b27f5875fe0d4ed41ce607',
+    join(TEST_TMP, `${name}-snapshot.json`));
   mkdirSync(plainProject);
   mkdirSync(archonHome);
   const executable = '#!/bin/sh\nexit 1\n';
   writeFileSync(client, executable, { mode: 0o700 });
+  const env = { HOME: TEST_TMP, HB_HOME: join(TEST_TMP, `${name}-tools`), PATH: process.env.PATH, ARCHON_HOME: archonHome,
+    CLAUDE_BIN_PATH: client, CLAUDE_CONFIG_DIR: plainConfig, HB_CLAUDE_CONFIG_DIR: harnessConfig, DO_NOT_TRACK: '1' };
+  const archonVersion = '0.14.0', archonCommit = '8def159a6b2c23e832a5283b4131cfffd9af9344';
+  const platform = hostPlatform(), binary = process.platform === 'win32' ? 'archon.exe' : 'archon';
+  const tool = { version: archonVersion, tag: `v${archonVersion}`, repo: 'coleam00/Archon', bin: { [platform]: binary },
+    assets: { [platform]: { name: binary, sha256: sha256(executable) } } };
+  const archonBin = toolPath('archon', tool, env);
+  mkdirSync(dirname(archonBin), { recursive: true });
+  writeFileSync(archonBin, executable, { mode: 0o700 });
+  const receipt = JSON.parse(readFileSync(new URL('./fixtures/archon/provider-claude/receipt.json', import.meta.url)));
+  const providerName = receipt.manifest.executable + (process.platform === 'win32' ? '.exe' : '');
+  const providerBin = join(archonHome, 'plugins', providerName);
+  const providerReceipt = join(archonHome, 'plugins/installed', receipt.id, 'receipt.json');
+  writeJson(providerReceipt, { ...receipt, tag: `v${archonVersion}`, commit: archonCommit,
+    descriptor: { ...receipt.descriptor, version: archonVersion }, files: [{ path: providerName, sha256: sha256(executable) }] });
+  writeFileSync(providerBin, executable, { mode: 0o700 });
   for (const folder of [plainConfig, harnessConfig]) {
     writeJson(join(folder, 'settings.json'), {
       availableModels: [model], permissions: { deny: ['Agent'] },
@@ -233,7 +310,8 @@ function subscriptionFixture(name) {
     writeJson(join(dir, 'archon/hornbook/.shared/identity.json'), { release: id, lockFingerprint, provider: 'claude', model, effort });
     const content = treeHash(dir);
     const pin = { id, content, lockFingerprint, builder };
-    writeJson(join(dir, 'release.json'), { ...pin, archon: { provider: 'claude', model, effort, workflowPlugins: [] } });
+    writeJson(join(dir, 'release.json'), { ...pin, tools: { archon: tool },
+      archon: { provider: 'claude', model, effort, workflowPlugins: [] } });
     writeJson(join(project, '.hornbook/active.json'), { ...pin, release: id });
     return pin;
   }
@@ -245,8 +323,11 @@ function subscriptionFixture(name) {
     return result.stdout.trim();
   };
   git('init', '-b', 'main', '--template=');
+  git('init', '-b', 'main', '--template=', plainProject);
   git('config', 'user.name', 'Benchmark Fixture');
   git('config', 'user.email', 'fixture@example.invalid');
+  git('-C', plainProject, 'config', 'user.name', 'Benchmark Fixture');
+  git('-C', plainProject, 'config', 'user.email', 'fixture@example.invalid');
   git('add', '.');
   git('commit', '-m', 'Activate fixture');
   const baseline = git('rev-parse', 'HEAD');
@@ -254,15 +335,14 @@ function subscriptionFixture(name) {
   git('remote', 'add', 'origin', origin);
   git('push', 'origin', 'main');
   const config = {
-    dataset: { path: dataset, revision: '78f471bf655a3137b2e8a75af1501690ec009ec3' },
+    dataset,
     releaseId: pin.id, provider: 'claude', model, mode: 'subscription-preview', count: 1, seed,
     perArm: { nanoUsd: 0, tokens: 2000, seconds: 60, cpus: 1, memoryMb: 2048 },
-    subscription: { release: pin, taskCard, plainProject, clientSha256: sha256(executable) },
+    subscription: { release: pin, taskCard, plainProject, clientSha256: sha256(executable), archonSha256: sha256(executable),
+      providerReceiptSha256: sha256(readFileSync(providerReceipt)) },
+    sources: { [id]: { path: '/fixture/source', verifierImage: `sha256:${'e'.repeat(64)}`, verifierSeconds: 120 } },
   };
-  const env = { HOME: TEST_TMP, PATH: process.env.PATH, ARCHON_HOME: archonHome,
-    CLAUDE_BIN_PATH: client, CLAUDE_CONFIG_DIR: plainConfig, HB_CLAUDE_CONFIG_DIR: harnessConfig,
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
-  return { project, config, env, card, pin, install, harnessConfig, git, baseline,
+  return { project, config, env, card, pin, install, harnessConfig, git, baseline, archonBin, providerBin, providerReceipt,
     installed: join(project, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml') };
 }
 
@@ -317,29 +397,10 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
 
   const base = 'd'.repeat(40);
   const image = `sha256:${'e'.repeat(64)}`;
-  const snapshot = { dataset: plan.dataset.name, revision: config.dataset.revision, adapter: 'harbor-swebench-v0.27.0', instances: {} };
-  for (const id of ids) {
-    const dir = join(dataset, id);
-    mkdirSync(join(dir, 'environment'));
-    mkdirSync(join(dir, 'solution'));
-    mkdirSync(join(dir, 'tests'));
-    writeFileSync(join(dir, 'environment/Dockerfile'), 'FROM staged\n');
-    writeFileSync(join(dir, 'solution/solve.sh'), '#!/bin/bash\n');
-    writeFileSync(join(dir, 'tests/test.sh'), '#!/bin/bash\n');
-    writeJson(join(dir, 'tests/config.json'), {
-      instance_id: id, base_commit: base, repo: 'example/project', problem_statement: id, FAIL_TO_PASS: ['test'], PASS_TO_PASS: [],
-    });
-    snapshot.instances[id] = Object.fromEntries(
-      ['task.toml', 'instruction.md', 'environment/Dockerfile', 'solution/solve.sh', 'tests/test.sh', 'tests/config.json']
-        .map(path => [path, sha256(readFileSync(join(dir, path)))]),
-    );
-  }
-  const filePath = join(TEST_TMP, 'snapshot.json');
-  writeJson(filePath, snapshot);
   const local = {
     ...config, gateway: 'http://benchmark-gateway:8000', authorizationSeconds: 120, solverImage: image,
     gatewayService: { image, argv: ['local-server'], cpus: 1, memoryMb: 1024 },
-    dataset: { ...config.dataset, snapshot: filePath, snapshotSha256: sha256(readFileSync(filePath)) },
+    dataset: stageSnapshot(dataset, ids, config.dataset.revision, base, join(TEST_TMP, 'snapshot.json')),
     sources: Object.fromEntries(ids.map(id => [id, { path: '/fixture/source', verifierImage: image, verifierSeconds: 120 }])),
   };
   const admission = admitLocal(TEST_TMP, local);
@@ -367,10 +428,27 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
     install('sub-2');
     assert.throws(() => makePlan(project, config, env), /pinned active release/);
   });
+  await t.test('subscription preview binds grading to authenticated snapshot content', () => {
+    const { project, config, env } = subscriptionFixture('snapshot');
+    const preview = makePlan(project, config, env);
+    assert.equal(preview.dataset.snapshotSha256, config.dataset.snapshotSha256);
+    assert.deepEqual(validateStagedInputs(config, preview).map(({ id }) => id), preview.ids);
+    const { snapshot, path } = config.dataset;
+    const changedSnapshot = readFileSync(snapshot, 'utf8') + '\n';
+    writeFileSync(snapshot, changedSnapshot);
+    assert.throws(() => makePlan(project, config, env), /Dataset snapshot digest mismatch/);
+    config.dataset.snapshotSha256 = sha256(changedSnapshot);
+    assert.throws(() => validateStagedInputs(config, preview), /Dataset snapshot digest differs from the subscription preview/);
+    const instruction = join(path, preview.ids[0], 'instruction.md');
+    writeFileSync(instruction, 'Changed issue');
+    assert.throws(() => makePlan(project, config, env), /Staged export digest mismatch/);
+  });
   await t.test('validates staged verifier inputs without solver admission', () => {
     writeFileSync(join(dataset, plan.ids[0], 'instruction.md'), plan.ids[0]);
     const verifierInputs = { dataset: local.dataset, sources: local.sources };
-    assert.deepEqual(validateStagedInputs(verifierInputs, { ...plan, mode: 'subscription-preview' }), admission.instances);
+    assert.deepEqual(validateStagedInputs(verifierInputs, {
+      ...plan, mode: 'subscription-preview', dataset: admission.plan.dataset,
+    }), admission.instances);
   });
 });
 

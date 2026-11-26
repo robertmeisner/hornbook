@@ -7,11 +7,11 @@ export function fastLaneSettings(hb = {}) {
   const value = hb.fastLane;
   if (value === undefined) return { enabled: false, reason: 'fast lane is not configured' };
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).some((key) => key !== 'enabled' && !(key in LIMITS))
+    || Object.keys(value).some((key) => key !== 'enabled' && !Object.hasOwn(LIMITS, key))
     || typeof value.enabled !== 'boolean') return { enabled: false, reason: 'invalid fast lane settings' };
   const limits = { ...LIMITS };
   for (const [key, max] of Object.entries(LIMITS)) {
-    const set = value[key] ?? max;
+    const set = Object.hasOwn(value, key) ? value[key] : max;
     if (!Number.isInteger(set) || set < 1 || set > max) return { enabled: false, reason: 'invalid fast lane limits' };
     limits[key] = set;
   }

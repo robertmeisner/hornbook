@@ -11,10 +11,10 @@ test('fast lane requires explicit valid settings and defaults to conservative li
   assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true } }), { enabled: true, maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 });
   assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, maxFiles: 1, maxLines: 25 } }), { enabled: true, maxFiles: 1, maxLines: 25, maxSupportFiles: 6, maxSupportLines: 600 });
   assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, maxSupportFiles: 2, maxSupportLines: 50 } }), { enabled: true, maxFiles: 3, maxLines: 300, maxSupportFiles: 2, maxSupportLines: 50 });
-  for (const fastLane of [{ enabled: true, maxFiles: 4 }, { enabled: true, maxLines: 301 }, { enabled: true, maxSupportFiles: 7 }, { enabled: true, maxSupportLines: 601 }, { enabled: true, maxFiles: 0 }, { enabled: true, maxSupportLines: 1.5 }]) {
+  for (const fastLane of [{ enabled: true, maxFiles: 4 }, { enabled: true, maxLines: 301 }, { enabled: true, maxSupportFiles: 7 }, { enabled: true, maxSupportLines: 601 }, { enabled: true, maxFiles: 0 }, { enabled: true, maxSupportLines: 1.5 }, { enabled: true, maxFiles: null }, { enabled: true, maxSupportLines: null }]) {
     assert.deepEqual(fastLaneSettings({ fastLane }), { enabled: false, reason: 'invalid fast lane limits' });
   }
-  for (const fastLane of [null, true, {}, { enabled: 'true' }, { enabled: true, extra: 1 }]) {
+  for (const fastLane of [null, true, {}, { enabled: 'true' }, { enabled: true, extra: 1 }, JSON.parse('{"enabled":true,"constructor":1}'), JSON.parse('{"enabled":true,"__proto__":1}')]) {
     const result = fastLaneSettings({ fastLane });
     assert.equal(result.enabled, false);
     assert.ok(result.reason);

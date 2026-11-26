@@ -104,6 +104,16 @@ Reads such as `list`, `status` and `who` reuse a fetch of the backlog made in th
 
 A malformed argument, for example `--as` with no value, prints `task: <message>` on stderr (here `task: --as needs a value`) and exits 1.
 
+### Runs on a private workflow remote
+
+These directions apply only in a release that supports them (DH-1074 and later); in an older release `hb run` refuses while private workflow routing is staged. When the primary checkout's manifest sets `workflowRemote` ([Private workflow remote](tasks.md#private-workflow-remote)), `hb run` is the one project command that already works on that route; `hb deliver`, landings, `hornbook-integrate` and the protected recheck still refuse there.
+
+- **Start.** A managed groom, task, adjudicate or recheck run reads its task, task branch and integration branch on the private remote, under `refs/hb/workflow/<key>/`, never under `refs/remotes/origin/`. Its worktree is cut at the exact tip its base has there, passed to Archon as `--from`. For that one Archon launch, a Git view local to the launch checkout's own Git directory makes Archon's `origin` the verified private remote; origin's configuration is not changed, the run's worktree still sees the public origin, and origin's tracking ref for the base, which Archon's fetch writes, is put back as soon as the worktree is cut. The view file holds the private URL and is removed with it.
+- **Inside the run.** Steps get `HB_WORKFLOW_REFS=refs/hb/workflow/<key>` and read the ledger, task and integration branches there; the review range in the run message names the same ref. A step's `HB_READONLY` is `hb-workflow:<key>`, an opaque identity with no URL or credential, and the task script refuses a step's write to that ledger.
+- **Binding.** The host launch proof records the route's key. `hb run --check`, `--wait`, `--resume` and `--adopt` compare it with the route the project resolves now and refuse, before any ref write, delivery or receipt, when the private remote was repointed at another repository or the proof names no route. Restore the remote the run was launched on and retry. Runs launched on `origin` before this release keep their old handling on an `origin` project.
+- **Delivery.** A passing or stopped managed task run is fast-forwarded to `hb/task/<ID>` on the private remote by the same claim and fast-forward checks as on origin; nothing goes to the public origin. Unclaimed, `--branch` and `--no-worktree` runs keep their existing refusal of delivery.
+- **Stale base.** When the task branch holds an older harness release, the refusal names the private remote and its refs: merge `refs/hb/workflow/<key>/<integration>` into the task branch in a temporary worktree and push it to the private remote, or release and claim again.
+
 ### Host snapshots and recovery
 
 A run uses the host recorded for its workflow release. `hb run`, `hb deliver`, and ordinary checks and waits select it from the activation or the run's own provenance and baseline, verify the installed release and ledger, and check the retained host before using it. A source checkout can advance without activating a new release; a matching version label is not compatibility evidence. Ordinary commands acquire a missing host from the local builder repository when the recorded revision is available.

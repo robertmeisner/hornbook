@@ -93,7 +93,7 @@ test('criterion 4: the draft prompt asks for one Backlog overlap line with its s
   const paragraph = overlapParagraph();
   present(paragraph, [
     'open tasks that overlap this one in purpose or in files', '`related` in task.json',
-    '`git grep -l -F <path> origin/hb/backlog -- tasks`', '`hb task list`',
+    '`git grep -l -F <path> <ledger> -- tasks` at the pinned ledger commit task.json names in its `ledger` field', '`hb task list`',
     'one line in Implementation Notes that starts with `Backlog overlap:`',
     'merge it into one of the two, only when it has the same outcome or the same change to the same code',
     'close it as a duplicate or as obsolete', 'keep both and say which lands first',

@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { checkRun, journalLines, lastAttemptOf } from '../src/archon.mjs';
+import { checkRun, journalLines, lastAttemptOf, runRoute } from '../src/archon.mjs';
 import { recoverRun } from '../src/detach.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -375,6 +375,41 @@ test('record-batch keeps each attempt of a run receipt and skips a repeated atte
   const repeated = task(p, ['record-batch', '--file', batch('c.json', [receipt(2, 'pass')]), '--as', 'codex:w1', '--json']);
   assert.equal(repeated.unchanged, true);
   assert.deepEqual(recorded().map((x) => x.attempt ?? 0), [0, 1, 2]);
+});
+
+// DH-1074: a launch on a private workflow route records the route's opaque key. A retry after the private remote was
+// repointed at another repository refuses: no continuation starts, and nothing is delivered or recorded.
+test('changed route on retry: a resume or check of a run bound to a private route refuses once its endpoint was repointed', async () => {
+  fresh();
+  const privateRepo = path.join(root, 'private.git');
+  const moved = path.join(root, 'moved.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', privateRepo);
+  git(p, 'fetch', '-q', 'origin');
+  // The private remote holds the same ledger and task branch; the project now routes to it.
+  git(p, 'remote', 'add', 'hb-private', privateRepo);
+  git(p, 'push', '-q', 'hb-private', 'refs/remotes/origin/main:refs/heads/main', 'refs/remotes/origin/hb/backlog:refs/heads/hb/backlog', 'refs/remotes/origin/hb/task/DH-1:refs/heads/hb/task/DH-1');
+  const manifest = writeJsonFile(p, 'hornbook.json', { name: 'routing-fixture', version: '1.0.0', checks: 'none', workflowRemote: 'hb-private' });
+  try {
+    const bound = runRoute(p).key;
+    assert.ok(bound);
+    const r = sourceRun({ proofOver: { route: bound } });
+    git(root, 'clone', '-q', '--bare', privateRepo, moved);
+    git(p, 'remote', 'set-url', 'hb-private', moved);
+    assert.notEqual(runRoute(p).key, bound, 'the repointed endpoint is another route');
+    const tips = () => [privateRepo, moved].map((repo) => git(repo, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'));
+    const before = { tips: tips(), journal: fs.readFileSync(journalFile, 'utf8'), wt: uncommitted(r.wt) };
+    await assert.rejects(recover('resume', r.run), /workflow route changed since the run was launched/);
+    await assert.rejects(recover('adopt', r.run), /workflow route changed since the run was launched/);
+    assert.equal(calls('resume').length + calls('run').length, 0, 'Archon was never started');
+    const check = await checkRun(p, r.run, 'claude:coord');
+    assert.match(check.recorded?.refused ?? '', /workflow route changed since the run was launched.*nothing was delivered or recorded/);
+    assert.equal(check.recorded.delivery, undefined);
+    assert.deepEqual({ tips: tips(), journal: fs.readFileSync(journalFile, 'utf8').split('\n').filter((l) => !l.includes('"verdict"')).join('\n'), wt: uncommitted(r.wt) },
+      { ...before, journal: before.journal.split('\n').filter((l) => !l.includes('"verdict"')).join('\n') }, 'no branch, ledger, attempt or worktree change');
+  } finally {
+    fs.rmSync(manifest);
+    git(p, 'remote', 'remove', 'hb-private');
+  }
 });
 
 test('a released claim cannot be continued, and recovery does not create one', async () => {

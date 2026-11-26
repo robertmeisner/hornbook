@@ -66,14 +66,17 @@ export function testChanges(diff) {
 }
 
 // node test-changes.mjs <artifacts dir>: writes test-changes.json there for the range the review reads, the merge base of
-// HEAD and origin/$HB_INTEGRATION_BRANCH to HEAD, and prints one line for each finding.
+// HEAD and origin/$HB_INTEGRATION_BRANCH (or $HB_WORKFLOW_REFS/$HB_INTEGRATION_BRANCH on a private route) to HEAD, and
+// prints one line for each finding.
 function main(outDir) {
   if (!outDir) { console.error('usage: node test-changes.mjs <artifacts dir>'); process.exit(2); }
   const git = (...args) => spawnSync('git', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true });
   const file = path.join(outDir, 'test-changes.json');
   fs.rmSync(file, { force: true });
   const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
-  const base = integration ? git('merge-base', 'HEAD', `origin/${integration}`) : null;
+  // A private workflow route's run reads its integration branch under HB_WORKFLOW_REFS (DH-1074).
+  const refs = process.env.HB_WORKFLOW_REFS;
+  const base = integration ? git('merge-base', 'HEAD', refs ? `${refs}/${integration}` : `origin/${integration}`) : null;
   const head = git('rev-parse', 'HEAD');
   const diff = base?.status === 0 ? git('diff', '--no-color', '--no-ext-diff', '-M', '-U0', base.stdout.trim(), 'HEAD') : null;
   if (diff?.status !== 0 || head.status !== 0) return console.log(`test changes: not read (${!integration ? 'HB_INTEGRATION_BRANCH is not set' : (base.status !== 0 ? base : diff).stderr.trim().split('\n')[0] || 'git failed'}); the reviewer reads the test diff unaided`);

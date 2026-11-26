@@ -52,8 +52,11 @@ import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 
-// The verified host snapshot binds this capability to its CLI and push implementation.
-const WORKFLOW_PUSH_GUARD = 1;
+// The verified host snapshot binds this capability to its CLI and push implementation. 2: hb run routes its launch,
+// continuation and delivery to the private workflow route (DH-1074); a host with an older marker is refused for writes.
+const WORKFLOW_PUSH_GUARD = 2;
+// hb run is the one command a private workflow route supports so far; the others stay staged (DH-1076).
+const ROUTED_COMMANDS = new Set(['run']);
 
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
@@ -282,7 +285,7 @@ function guardStagedWorkflow(project, command, writesRefs = false) {
   try {
     const config = workflowConfig(project, routeGit);
     if (writesRefs) guardWorkflowWrite(config);
-    guardWorkflowRemote(config.alias, command);
+    guardWorkflowRemote(config.alias, command, ROUTED_COMMANDS.has(command));
   }
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
@@ -672,7 +675,6 @@ async function runHost(snapshot) {
 
 async function runRetainedCheck(snapshot, detail) {
   const config = workflowConfig(project, routeGit);
-  guardWorkflowRemote(config.alias, 'run');
   if (config.manifestError || (config.alias !== 'origin' && !hasWorkflowPushGuard(snapshot))) {
     let readOnly;
     if (detail) {

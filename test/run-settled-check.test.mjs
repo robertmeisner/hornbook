@@ -67,11 +67,18 @@ test('a plain check without a build record leaves the passed verdict intact; --r
   assert.equal(report(s.p, { end: '2026-11-07' }).rows.find((r) => r.workflow === 'hornbook-selftest').passed, 1);
 });
 
-test('an invalid manifest blocks retained-host finalization and still shows a stored verdict', () => {
+test('an invalid manifest blocks retained-host ref writes and permits inspection and closing', () => {
   const oldHost = fs.mkdtempSync(path.join(TEST_TMP, 'retained-host-'));
   for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(oldHost, dir), { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(oldHost, 'package.json'));
-  fs.writeFileSync(path.join(oldHost, 'bin/hb.mjs'), "import { execFileSync } from 'node:child_process';\nexecFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD']);\n");
+  fs.writeFileSync(path.join(oldHost, 'bin/hb.mjs'), `
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+const { workflow_name } = JSON.parse(readFileSync(process.env.HB_TEST_DETAIL));
+if (process.argv.includes('--close')) console.log('closed locally');
+else if (['hornbook-recheck', 'hornbook-adjudicate'].includes(workflow_name) && !process.argv.includes('--digest')) console.log('proposal inspected');
+else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD']);
+`);
   const builder = { hostFingerprint: treeHash(oldHost, walk(oldHost)) };
   importHost(oldHost, builder, archon());
   const s = stage({ seed: false, builder, workflow: 'hornbook-integrate' });
@@ -82,8 +89,28 @@ test('an invalid manifest blocks retained-host finalization and still shows a st
     assert.match(result.stderr, /workflowRemote routing refused.*invalid JSON/);
     assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
   }
-  const detail = { ...JSON.parse(read(s.detail)), workflow_name: 'hornbook-task' };
+  const detail = { ...JSON.parse(read(s.detail)), id: RUN };
   writeJson(s.detail, detail);
+  const closed = hb(s, '--check', RUN, '--close');
+  assert.equal(closed.status, 0, closed.stderr);
+  assert.equal(closed.stdout.trim(), 'closed locally');
+
+  const provenanceFile = path.join(s.artifacts, 'provenance.json');
+  const provenance = JSON.parse(read(provenanceFile));
+  for (const workflow of ['hornbook-recheck', 'hornbook-adjudicate']) {
+    writeJson(s.detail, { ...detail, workflow_name: workflow });
+    writeJson(provenanceFile, { ...provenance, workflow });
+    const inspected = hb(s, '--check', RUN);
+    assert.equal(inspected.status, 0, inspected.stderr);
+    assert.equal(inspected.stdout.trim(), 'proposal inspected');
+    const confirmed = hb(s, '--check', RUN, '--digest', 'f'.repeat(64));
+    assert.equal(confirmed.status, 1, confirmed.stderr);
+    assert.match(confirmed.stderr, /workflowRemote routing refused.*invalid JSON/);
+    assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
+  }
+  detail.workflow_name = 'hornbook-task';
+  writeJson(s.detail, detail);
+  writeJson(provenanceFile, { ...provenance, workflow: detail.workflow_name });
   fs.rmSync(detail.working_path, { recursive: true, force: true });
   writeJson(path.join(s.artifacts, 'run-record.json'), { run: RUN, workflow: detail.workflow_name, status: 'completed', verdict: 'passed', workingPath: detail.working_path, problems: [] });
   const stored = hb(s, '--check', RUN, '--json');

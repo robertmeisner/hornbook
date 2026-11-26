@@ -83,6 +83,44 @@ test('local aliases of origin and multiple push URLs are refused before any tran
   assert.deepEqual(evidence.contacts(), []);
 });
 
+test('the route rejects a symlinked gitfile that Git resolves to the private repository', { skip: process.platform === 'win32' }, () => {
+  const { root, project, publicRepo, privateRepo } = fixture();
+  const aliasDir = path.join(root, 'alias');
+  const pointerDir = path.join(root, 'pointer');
+  fs.mkdirSync(aliasDir);
+  fs.mkdirSync(pointerDir);
+  const pointer = path.join(pointerDir, 'gitfile');
+  const alias = path.join(aliasDir, 'gitfile');
+  fs.writeFileSync(pointer, 'gitdir: target.git\n');
+  fs.symlinkSync(pointer, alias);
+  fs.symlinkSync(privateRepo, path.join(aliasDir, 'target.git'));
+  fs.symlinkSync(publicRepo, path.join(pointerDir, 'target.git'));
+  git(project, 'push', '-q', REMOTE, 'main:refs/heads/private-probe');
+  git(project, 'remote', 'set-url', 'origin', alias);
+  assert.match(git(project, 'ls-remote', '--heads', 'origin'), /refs\/heads\/private-probe/);
+
+  const evidence = trace(root, 'gitfile-alias.trace');
+  const result = run(project, ['init', '--prefix', 'DH'], { ...COORD, env: evidence.env });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /routing refused.*distinct from origin/);
+  assert.deepEqual(evidence.contacts(), []);
+  absent(publicRepo, LEDGER);
+  absent(privateRepo, LEDGER);
+});
+
+test('the route rejects explicit origin even when Git has different fetch and push endpoints', () => {
+  const { root, project, publicRepo, privateRepo } = fixture();
+  writeJsonFile(project, 'hornbook.json', { ...manifest, workflowRemote: 'origin' });
+  git(project, 'remote', 'set-url', '--push', 'origin', privateRepo);
+  const evidence = trace(root, 'explicit-origin.trace');
+  const result = run(project, ['init', '--prefix', 'DH'], { ...COORD, env: evidence.env });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /routing refused.*omit workflowRemote.*origin/);
+  assert.deepEqual(evidence.contacts(), []);
+  absent(publicRepo, LEDGER);
+  absent(privateRepo, LEDGER);
+});
+
 test('Git directory pointers preserve a trailing space when comparing local endpoints', { skip: process.platform === 'win32' }, () => {
   const { root, project, publicRepo, privateRepo } = fixture();
   const spaced = `${privateRepo} `;
@@ -662,6 +700,32 @@ test('ambiguous SSH paths are refused before invoking the transport', () => {
     }
   } finally { setGitSpawn(); }
 });
+
+for (const [label, scp, ssh] of [
+  ['expanded IPv6', 'git@[2001:0db8:1:2:3:4:5:6]:/repo.git', 'ssh://git@[2001:db8:1:2:3:4:5:6]/repo.git'],
+  ['compressed IPv6', 'git@[2001:db8::1]:/repo.git', 'ssh://git@[2001:db8::1]/repo.git'],
+  ['literal percent escape', 'git@fixture.invalid:/repo%2Fone.git', 'ssh://git@fixture.invalid/repo%252Fone.git'],
+]) {
+  test(`the route rejects equivalent SSH endpoints with ${label}`, () => {
+    const { project } = fixture();
+    git(project, 'remote', 'set-url', 'origin', ssh);
+    git(project, 'remote', 'set-url', REMOTE, scp);
+    let contacted = false;
+    setGitSpawn({ spawn(command, args, options) {
+      if (['fetch', 'push', 'ls-remote'].includes(args[0])) {
+        contacted = true;
+        return { status: 1, stdout: '', stderr: 'fixture stops before transport' };
+      }
+      return spawnSync(command, args, { ...options, windowsHide: true });
+    } });
+    try {
+      const result = run(project, ['init', '--prefix', 'DH'], COORD);
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /routing refused.*distinct from origin/);
+      assert.equal(contacted, false);
+    } finally { setGitSpawn(); }
+  });
+}
 
 test('landed suppresses URL tracing for both public reachability requests in split mode', () => {
   const { project } = fixture();

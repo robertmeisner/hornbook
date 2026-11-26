@@ -43,12 +43,15 @@ function primaryCheckout(dir, ancestors, shared, git, options) {
     const listing = git(dir, ['worktree', 'list', '--porcelain'], options);
     const [entry, head] = listing.out.split('\n');
     const candidate = entry.startsWith('worktree ') && !hasReplacement(entry) && real(entry.slice(9));
+    // Git reports a bare main explicitly: there is no primary checkout and so no hidden manifest.
+    if (listing.ok && head === 'bare' && candidate === shared) return null;
     if (!listing.ok || !candidate || !/^HEAD [0-9a-f]{40,64}$/.test(head)) throw unidentified();
     if (path.join(candidate, '.git') === shared) return candidate;
     if (candidate !== shared) throw unidentified();
   } else {
     const first = worktrees.out.split('\0');
     const root = first[0]?.startsWith('worktree ') && first[0].slice(9);
+    if (worktrees.ok && first[1] === 'bare' && real(root) === shared) return null;
     if (!worktrees.ok || !root || first[1] === 'bare') throw unidentified();
     if (real(root) !== shared) {
       if (!pointsToPrimary(root)) throw unidentified();
@@ -109,6 +112,7 @@ export function workflowConfig(project, git) {
   let checkout = project;
   let primary = project;
   let worktree;
+  let bare = false;
   if (nearestGit) {
     const paths = git(dir, ['rev-parse', '--show-toplevel', '--absolute-git-dir'], options);
     const [top, admin, end, ...extra] = paths.out.split(/\r?\n/);
@@ -123,7 +127,9 @@ export function workflowConfig(project, git) {
       const config = git(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'config'], options);
       const shared = config.ok && real(path.dirname(config.out.replace(/\r?\n$/, '')));
       if (!shared) throw refuse('the primary checkout could not be identified; run from the primary checkout');
-      primary = primaryCheckout(dir, ancestors, shared, git, options);
+      const found = primaryCheckout(dir, ancestors, shared, git, options);
+      bare = found === null;
+      primary = found ?? worktree;
     } else {
       primary = worktree;
     }
@@ -140,6 +146,8 @@ export function workflowConfig(project, git) {
     nestedError = nested.manifestError ?? primaryNested.manifestError;
   }
   const { alias, manifestError } = manifestRoute(primary);
+  // Branch content in a bare repository's worktree must not choose the destination; the default route stays.
+  if (bare && alias !== 'origin') throw refuse('a linked worktree of a bare repository has no primary checkout to set workflowRemote; remove it from the worktree manifest');
   if (alias !== 'origin') {
     const gitCommonDir = (cwd) => {
       const result = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'], options);

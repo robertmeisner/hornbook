@@ -443,6 +443,26 @@ test('a linked worktree routes correctly with Git before NUL-delimited worktree 
   });
 });
 
+test('a linked worktree of a bare repository keeps the default route and refuses a private one', () => {
+  const { root, remote: publicRepo } = makeProject();
+  const bare = path.join(root, 'main.git');
+  git(root, 'clone', '-q', '--bare', publicRepo, bare);
+  for (const [key, value] of [['user.name', 'tester'], ['user.email', 'tester@example.com'], ['core.autocrlf', 'false']]) git(bare, 'config', key, value);
+  const worktree = path.join(root, 'bare worktree');
+  git(bare, 'worktree', 'add', '-q', worktree, 'main');
+  const { ledger } = init(worktree);
+  assert.equal(addTask(worktree).id, 'DH-1');
+  assert.equal(ledgerTip(publicRepo), task(worktree, ['list', '--json']).ledger);
+  assert.notEqual(ledgerTip(publicRepo), ledger);
+  withLegacyWorktreeListing(() => assert.equal(task(worktree, ['list', '--json']).ledger, ledgerTip(publicRepo)));
+  // No primary checkout exists, so the worktree's own manifest cannot choose a private destination.
+  writeJsonFile(worktree, 'hornbook.json', manifest);
+  const tip = ledgerTip(publicRepo);
+  assert.match(task(worktree, ['new', 'Routed task'], { ...COORD, fail: true }), /routing refused: a linked worktree of a bare repository/);
+  withLegacyWorktreeListing(() => assert.match(task(worktree, ['list'], { fail: true }), /bare repository/));
+  assert.equal(ledgerTip(publicRepo), tip);
+});
+
 test('a CAS race cannot send its retry to a changed push URL', () => {
   const { root, project, privateRepo, publicRepo } = fixture();
   const { ledger: before } = init(project);

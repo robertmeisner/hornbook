@@ -8,9 +8,13 @@ import { fastLaneSettings, fastLaneDiff } from '../components/backlog/lib/fast-l
 
 test('fast lane requires explicit valid settings and defaults to conservative limits', () => {
   assert.equal(fastLaneSettings({}).enabled, false);
-  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true } }), { enabled: true, maxFiles: 2, maxLines: 200 });
-  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, maxFiles: 1, maxLines: 25 } }), { enabled: true, maxFiles: 1, maxLines: 25 });
-  for (const fastLane of [null, true, {}, { enabled: 'true' }, { enabled: true, maxFiles: 3 }, { enabled: true, maxLines: 201 }, { enabled: true, maxFiles: 0 }, { enabled: true, extra: 1 }]) {
+  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true } }), { enabled: true, maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 });
+  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, maxFiles: 1, maxLines: 25 } }), { enabled: true, maxFiles: 1, maxLines: 25, maxSupportFiles: 6, maxSupportLines: 600 });
+  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, maxSupportFiles: 2, maxSupportLines: 50 } }), { enabled: true, maxFiles: 3, maxLines: 300, maxSupportFiles: 2, maxSupportLines: 50 });
+  for (const fastLane of [{ enabled: true, maxFiles: 4 }, { enabled: true, maxLines: 301 }, { enabled: true, maxSupportFiles: 7 }, { enabled: true, maxSupportLines: 601 }, { enabled: true, maxFiles: 0 }, { enabled: true, maxSupportLines: 1.5 }, { enabled: true, maxFiles: null }, { enabled: true, maxSupportLines: null }]) {
+    assert.deepEqual(fastLaneSettings({ fastLane }), { enabled: false, reason: 'invalid fast lane limits' });
+  }
+  for (const fastLane of [null, true, {}, { enabled: 'true' }, { enabled: true, extra: 1 }, JSON.parse('{"enabled":true,"constructor":1}'), JSON.parse('{"enabled":true,"__proto__":1}')]) {
     const result = fastLaneSettings({ fastLane });
     assert.equal(result.enabled, false);
     assert.ok(result.reason);
@@ -40,7 +44,8 @@ test('a person can configure the lane and invalid limits are refused', () => {
   const { project } = fixtures.tasks(1);
   assert.match(task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'claude:coord', fail: true }), /claude:coord may not change fastLane/);
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-  assert.match(task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":3}'], { as: 'human:robert', fail: true }), /invalid fast lane limits/);
+  assert.match(task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":4}'], { as: 'human:robert', fail: true }), /invalid fast lane limits/);
+  assert.match(task(project, ['set', 'fastLane', '{"enabled":true,"maxSupportLines":601}'], { as: 'human:robert', fail: true }), /invalid fast lane limits/);
   assert.equal(task(project, ['set', 'fastLane', '{"enabled":true}', '--json'], { as: 'human:robert' }).unchanged, true);
 });
 
@@ -86,16 +91,55 @@ test('the active implementer cannot select the lane even when also coordinator',
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'codex:w1', fail: true }), /implementer/);
 });
 
+const fake = (stats, patch = 'patch') => (_repo, args) => args.includes('--numstat') ? stats : patch;
+const base = 'a'.repeat(40), head = 'b'.repeat(40);
+const numstat = (files) => files.map(([file, lines]) => `${lines}\t0\t${file}\0`).join('');
+const diff = (files, limits = fastLaneSettings({ fastLane: { enabled: true } })) => fastLaneDiff('repo', base, head, limits, fake(numstat(files)));
+
+test('diff evidence counts tests, docs, readmes and changelogs as support and other paths as source', () => {
+  for (const file of ['test/h.mjs', 'pkg/tests/test_b.py', 'src/c.test.js', 'docs/d.md', 'sub/README.md', 'CHANGELOG.md', 'changelog.d/e.md', '.changeset/f.md']) {
+    const result = diff([['src/a.mjs', 1], [file, 2]]);
+    assert.deepEqual({ source: result.source, support: result.support, files: result.files, lines: result.lines }, { source: { files: 1, lines: 1 }, support: { files: 1, lines: 2 }, files: 2, lines: 3 }, file);
+    assert.match(result.digest, /^[a-f0-9]{64}$/);
+  }
+  for (const file of ['testing/x.mjs', 'docsite/x.md', 'hornbook.json', 'sub/.claude/x.md']) {
+    assert.deepEqual(diff([['src/a.mjs', 1], [file, 2]]).source, { files: 2, lines: 3 }, file);
+  }
+});
+
+test('diff evidence applies the source and support caps separately', () => {
+  const sources = [['src/a.mjs', 100], ['src/b.mjs', 100], ['src/c.mjs', 100]];
+  const supports = Array.from({ length: 6 }, (_, i) => [`test/t${i}.mjs`, 100]);
+  const atCap = diff([...sources, ...supports]);
+  assert.equal(atCap.reason, undefined);
+  assert.match(atCap.digest, /^[a-f0-9]{64}$/);
+  assert.deepEqual({ source: atCap.source, support: atCap.support }, { source: { files: 3, lines: 300 }, support: { files: 6, lines: 600 } });
+  for (const [files, cap] of [
+    [[...sources, ['src/d.mjs', 1], ...supports], /source cap/],
+    [[...sources.slice(1), ['src/a.mjs', 101], ...supports], /source cap/],
+    [[...sources, ...supports, ['docs/x.md', 1]], /support cap/],
+    [[...sources, ...supports.slice(1), ['test/t0.mjs', 101]], /support cap/],
+  ]) assert.match(diff(files).reason, cap);
+  const strict = fastLaneSettings({ fastLane: { enabled: true, maxSupportFiles: 1 } });
+  assert.match(diff([['src/a.mjs', 1], ['test/a.mjs', 1], ['test/b.mjs', 1]], strict).reason, /support cap/);
+});
+
+test('diff evidence refuses a harness-managed path and names it', () => {
+  for (const file of ['.hornbook/bin/task.mjs', '.harness/x.json', '.agents/skills/a.md', '.claude/skills/b.md', '.archon/workflows/c.yaml', 'hornbook.lock.json', 'harness.lock.json']) {
+    const result = diff([['src/a.mjs', 1], [file, 1]]);
+    assert.equal(result.digest, undefined);
+    assert.ok(result.reason.includes(file), result.reason);
+  }
+});
+
 test('diff evidence refuses unreadable, binary and over-limit changes', () => {
-  const limits = { enabled: true, maxFiles: 2, maxLines: 200 };
-  const fake = (stats, patch = 'patch') => (_repo, args) => args.includes('--numstat') ? stats : patch;
-  const base = 'a'.repeat(40), head = 'b'.repeat(40);
+  const limits = fastLaneSettings({ fastLane: { enabled: true } });
   const one = fastLaneDiff('repo', base, head, limits, fake('1\t2\tfile\0'));
   assert.deepEqual({ files: one.files, lines: one.lines }, { files: 1, lines: 3 });
   assert.match(one.digest, /^[a-f0-9]{64}$/);
   assert.notEqual(one.digest, fastLaneDiff('repo', base, head, limits, fake('1\t2\tfile\0', 'changed')).digest);
   assert.match(fastLaneDiff('repo', base, head, limits, fake('-\t-\timage\0')).reason, /binary/);
-  assert.match(fastLaneDiff('repo', base, head, limits, fake('201\t0\tfile\0')).reason, /limit/);
+  assert.match(fastLaneDiff('repo', base, head, limits, fake('301\t0\tfile\0')).reason, /source cap/);
   assert.match(fastLaneDiff('repo', base, head, limits, () => { throw Error('bad'); }).reason, /read/);
 });
 

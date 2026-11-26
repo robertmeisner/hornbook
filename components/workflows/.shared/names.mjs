@@ -225,6 +225,8 @@ export const SETTINGS_FILES = Object.values(FILES).flatMap((f) => [f.current, f.
 
 // Both manifest names, the new one first: a base, a profile or a commit written by others can carry either.
 export const MANIFEST_NAMES = [FILES.manifest.current, FILES.manifest.old];
+// Both pin file names, the new one first.
+export const LOCK_NAMES = [FILES.lock.current, FILES.lock.old];
 export const baseManifestPath = (dir) => MANIFEST_NAMES.map((f) => path.join(dir, f)).find((f) => fs.existsSync(f)) ?? null;
 
 // The old files a project holds, each as its name; the lookup refuses a project that holds both of a pair.

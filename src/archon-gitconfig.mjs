@@ -4,6 +4,7 @@
 // apply, and Archon's new entries go to the harness. hb never writes the person's files; it only reads them.
 // Each personal configuration has a harness file of its own, so runs with different settings never change each other's.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { run, sha256, storeDir } from './util.mjs';
 
@@ -262,4 +263,45 @@ export function harnessGitConfig(env = process.env, clock = realClock) {
   } finally {
     if (held) fs.rmSync(lock, { force: true });
   }
+}
+
+// DH-1074: the pinned Archon fetches `origin <base>` and reads `origin/<base>` in the launch checkout before it cuts the
+// worktree at --from. On a private workflow route a Git view, local to the Archon process and to the launch checkout's own
+// Git directory (an env includeIf), makes origin's URL the verified private one. A run's worktree has another Git
+// directory, so its steps keep the shared configuration. Archon's fetch still writes origin's tracking ref for <base>, so
+// that ref's earlier value is kept here and restored by restoreBaseView once the worktree is cut.
+const GLOB = /[*?[\\]/;
+export function workflowBaseView(project, route, base, tip, env = process.env) {
+  const gitDir = run('git', ['rev-parse', '--absolute-git-dir'], { cwd: project, allowFail: true }).stdout.trim();
+  const origin = run('git', ['remote', 'get-url', 'origin'], { cwd: project, allowFail: true });
+  if (!gitDir || GLOB.test(gitDir)) throw new Error(`hb: the Git directory of ${project} cannot be named in a Git condition; nothing launched`);
+  if (!origin.ok || !origin.stdout.trim()) throw new Error('hb: Archon cuts a run from origin, and this checkout has no origin remote; nothing launched');
+  const ref = `refs/remotes/origin/${base}`;
+  const old = run('git', ['rev-parse', '-q', '--verify', ref], { cwd: project, allowFail: true }).stdout.trim() || null;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-view-'));
+  const file = path.join(dir, 'view.gitconfig');
+  // Origin follows no tags, prunes nothing and keeps its HEAD ref, so the fetch writes only the base's tracking ref.
+  for (const [key, value] of [[`url.${route.fetchUrl(project)}.insteadOf`, origin.stdout.trim()], ['remote.origin.tagOpt', '--no-tags'],
+    ['remote.origin.prune', 'false'], ['remote.origin.pruneTags', 'false'], ['remote.origin.followRemoteHEAD', 'never']]) {
+    const set = run('git', ['config', '--file', file, key, value], { allowFail: true });
+    if (!set.ok) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error(`hb: cannot write the run's Git view: ${set.stderr.trim()}`); }
+  }
+  fs.chmodSync(file, 0o600);
+  const count = Number(env.GIT_CONFIG_COUNT) || 0;
+  return { dir, ref, old, tip, env: { GIT_CONFIG_COUNT: String(count + 1), [`GIT_CONFIG_KEY_${count}`]: `includeIf.gitdir:${gitDir}.path`, [`GIT_CONFIG_VALUE_${count}`]: file } };
+}
+
+// Puts origin's tracking ref back to its value before the launch, unless something else moved it since Archon wrote it,
+// and removes the view. Waits while the run branch is not cut yet (Archon still reads the ref), unless `force`.
+export function restoreBaseView(project, view, runBranch, force = false) {
+  if (!view || view.restored) return;
+  const at = (...args) => run('git', args, { cwd: project, allowFail: true });
+  if (!force && runBranch && !at('rev-parse', '-q', '--verify', `refs/heads/${runBranch}`).ok) return;
+  const now = at('rev-parse', '-q', '--verify', view.ref).stdout.trim() || null;
+  if (now && now !== view.old) {
+    if (view.old) at('update-ref', '-m', 'hb: restore after the run view', view.ref, view.old, now);
+    else at('update-ref', '-d', view.ref, now);
+  }
+  fs.rmSync(view.dir, { recursive: true, force: true });
+  view.restored = true;
 }

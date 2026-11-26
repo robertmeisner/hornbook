@@ -8,9 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardWorkflowRemote, guardWorkflowWrite, pushWorkflowRefs, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
-import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
+import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { capsLine, capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
@@ -848,12 +848,9 @@ export function latestAttemptOf(project, runId) {
   return latest;
 }
 
+// hb run reads and records on the route the task script resolves itself; only a broken manifest stops its writes here.
 export const taskScript = (project, args, { exec = run, script, ...opts } = {}) => {
-  if (taskWritesWorkflowRefs(args)) {
-    const config = workflowConfig(project, routeGit);
-    guardWorkflowWrite(config);
-    guardWorkflowRemote(config.alias, 'task');
-  }
+  if (taskWritesWorkflowRefs(args)) guardWorkflowWrite(workflowConfig(project, routeGit));
   stillWorking(`task ${args[0]}`);
   const res = exec(process.execPath, [script ?? statePath(project, 'bin/task.mjs'), ...args], {
     cwd: project, allowFail: true, ...opts, ...(script && { env: { ...(opts.env ?? process.env), HB_PROJECT: project } }),
@@ -874,14 +871,34 @@ export function filingTimeout(env = process.env) {
 // exec is the process seam a test passes to stand in for the killed-or-finished result; production leaves it to run().
 const filer = (project, exec) => (args) => taskScript(project, args, { timeout: filingTimeout(), exec });
 
-// Ledger commits made while a run was going, with their recorded actors; other agents may write too.
-function ledgerTip(project) {
-  git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
-  return git(project, 'rev-parse', '-q', '--verify', 'refs/remotes/origin/hb/backlog').stdout.trim() || null;
+// The workflow route of a run (DH-1073): origin, or the verified private remote. Its key is opaque, a hash of the alias
+// and the endpoint identity, so launch evidence binds the destination without holding a URL or a credential.
+export const runRoute = (project) => resolveWorkflowRoute(project, workflowConfig(project, routeGit), routeGit);
+export const routeId = (route) => route.key ?? 'origin';
+// Why a launch's recorded route no longer applies, or null. An origin launch recorded before DH-1074 names no route and
+// stays valid on origin; a private route needs the binding and its exact identity.
+export function routeChange(route, proof) {
+  const recorded = proof?.route ?? null;
+  if (recorded === null) return route.key ? `the run's launch evidence names no workflow route, and this project now routes to ${route.alias}` : null;
+  if (recorded === routeId(route)) return null;
+  return `the workflow route changed since the run was launched (launched on ${recorded === 'origin' ? 'origin' : 'another private route'}, now ${route.key ? `${route.alias} at a different repository` : 'origin'})`;
+}
+// A transfer on the route, with the result in this file's git shape. Origin keeps its plain git call.
+function onRoute(project, route, args, refs) {
+  if (!route.key) return git(project, ...args, 'origin', ...refs);
+  const r = route.run(routeGit, project, args, refs);
+  return { ok: r.ok, status: r.status, stdout: r.out, stderr: r.err };
 }
 
-function ledgerChanges(project, before) {
-  const after = ledgerTip(project);
+// Ledger commits made while a run was going, with their recorded actors; other agents may write too.
+function ledgerTip(project, route = originRoute) {
+  if (!route.key) git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+  else onRoute(project, route, ['fetch', '-q'], [`+refs/heads/hb/backlog:${route.ref('hb/backlog')}`]);
+  return git(project, 'rev-parse', '-q', '--verify', route.ref('hb/backlog')).stdout.trim() || null;
+}
+
+function ledgerChanges(project, before, route) {
+  const after = ledgerTip(project, route);
   if (!after || after === before) return [];
   const range = before ? `${before}..${after}` : after;
   return git(project, 'log', '--format=%h %(trailers:key=Hb-Actor,valueonly,separator=) %s', range).stdout.trim().split(/\r?\n/).filter(Boolean);
@@ -892,22 +909,22 @@ function ledgerChanges(project, before) {
 // leading dash is refused explicitly because that rule accepts it (as doctor adds beside the same check) (DH-1041).
 // One network trip when the branch is there; only a failed fetch asks ls-remote, to tell a missing branch from an
 // unreachable origin (DH-995). git's own fetch text may be translated, so only ls-remote's status 2 says missing.
-export function fetchBranch(project, branch) {
+export function fetchBranch(project, branch, route = originRoute) {
   if (typeof branch !== 'string' || branch.startsWith('-') || !git(project, 'check-ref-format', `refs/heads/${branch}`).ok) return { invalid: branch };
-  const ref = `refs/remotes/origin/${branch}`;
-  stillWorking(`fetch ${branch} from origin`);
-  const fetched = git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`);
+  const ref = route.ref(branch);
+  stillWorking(`fetch ${branch} from ${route.alias}`);
+  const fetched = onRoute(project, route, ['fetch', '-q'], [`+refs/heads/${branch}:${ref}`]);
   if (fetched.ok) return { ref };
-  stillWorking(`ask origin whether ${branch} exists`);
-  const listed = git(project, 'ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`);
+  stillWorking(`ask ${route.alias} whether ${branch} exists`);
+  const listed = onRoute(project, route, ['ls-remote', '--exit-code'], [`refs/heads/${branch}`]);
   if (listed.status === 2) return { missing: true };
   const failed = listed.ok ? fetched : listed;
   return { error: failed.stderr.trim() || `git exited ${failed.status}` };
 }
 
 // Fetches origin's <branch> and reads the release its ledger names.
-function originRelease(project, branch) {
-  const fetched = fetchBranch(project, branch);
+function originRelease(project, branch, route) {
+  const fetched = fetchBranch(project, branch, route);
   if (!fetched.ref) return fetched;
   const { ref } = fetched;
   const shown = showState((spec) => git(project, 'show', spec), ref, 'ledger.json');
@@ -924,7 +941,7 @@ function ancestor(project, a, b) {
 
 // Hands a passing run's head to its task branch on origin: fast-forward only, never forced, never created.
 // All git runs in the project, which shares its object store with Archon's worktree. Refusals are returned, not thrown.
-function deliver(project, trustedId, provenanceId, status, head, runBranch, runId, cause) {
+function deliver(project, trustedId, provenanceId, status, head, runBranch, runId, cause, route = originRoute) {
   const id = trustedId ?? provenanceId;
   const branch = `hb/task/${id}`;
   const refuse = (reason, from = null) => ({ branch, from, to: null, outcome: 'refused', reason: `${runBranch ? `run branch ${runBranch}: ` : ''}${reason}; fix the cause and retry with hb run --check ${runId} --as <actor>` });
@@ -934,25 +951,26 @@ function deliver(project, trustedId, provenanceId, status, head, runBranch, runI
   // The id goes into a refspec; only a plain task id may reach git.
   if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) return refuse(`${id} is not a task id; not pushed`);
   if (!head) return refuse('the run has no head; not pushed');
-  const fetched = fetchBranch(project, branch);
+  const remote = route.alias;
+  const fetched = fetchBranch(project, branch, route);
   if (fetched.invalid) return refuse(`${branch} is not a valid refs/heads/ name; not pushed`);
-  if (fetched.missing) return refuse(`origin has no ${branch}; not pushed`);
-  if (fetched.error) return refuse(`cannot fetch ${branch} from origin: ${fetched.error}; not pushed`);
+  if (fetched.missing) return refuse(`${remote} has no ${branch}; not pushed`);
+  if (fetched.error) return refuse(`cannot fetch ${branch} from ${remote}: ${fetched.error}; not pushed`);
   const sha = git(project, 'rev-parse', fetched.ref).stdout.trim();
-  if (!/^[0-9a-f]{40,64}$/.test(sha)) return refuse(`cannot resolve origin ${branch}`);
+  if (!/^[0-9a-f]{40,64}$/.test(sha)) return refuse(`cannot resolve ${remote} ${branch}`);
   const contained = head === sha || ancestor(project, head, sha);
   if (contained.error) return refuse(`cannot compare run head ${head.slice(0, 12)} with ${branch}: ${contained.error}; not pushed`, sha);
   if (contained) return { branch, from: sha, to: sha, outcome: 'unchanged' };
   const forward = ancestor(project, sha, head);
   if (forward.error) return refuse(`cannot compare ${branch} with run head ${head.slice(0, 12)}: ${forward.error}; not pushed`, sha);
-  if (!forward) return refuse(`origin ${branch} is at ${sha.slice(0, 12)}, which is not an ancestor of run head ${head.slice(0, 12)}; not pushed`, sha);
+  if (!forward) return refuse(`${remote} ${branch} is at ${sha.slice(0, 12)}, which is not an ancestor of run head ${head.slice(0, 12)}; not pushed`, sha);
   if (status.claim?.branch !== branch) return refuse(`${id} has no active claim on ${branch}; not pushed`, sha);
   let pushed;
-  try { pushed = pushWorkflowRefs(project, routeGit, ['-q', `--force-with-lease=refs/heads/${branch}:${sha}`], [`${head}:refs/heads/${branch}`]); }
+  try { pushed = pushWorkflowRefs(project, routeGit, ['-q', `--force-with-lease=refs/heads/${branch}:${sha}`], [`${head}:refs/heads/${branch}`], { route: route.key ? route : undefined }); }
   catch (e) { return refuse(e.message, sha); }
   if (!pushed.ok) return refuse(`git push of ${head.slice(0, 12)} to ${branch} failed: ${pushed.err || `git exited ${pushed.status}`}; not pushed`, sha);
   // The branch has moved; a failed refresh of the local tracking ref does not undo that.
-  fetchBranch(project, branch);
+  fetchBranch(project, branch, route);
   return { branch, from: sha, to: head, outcome: 'pushed' };
 }
 
@@ -961,39 +979,42 @@ const refused = (msg, refusal) => Object.assign(new Error(msg), { refusal });
 
 // A task branch made with another harness release fails the run's provenance check; refuse before any paid work.
 // Throws the user-facing message with a fix route, or returns when the task branch holds the active release.
-export function checkTaskBranch(project, id, { integration = 'main', actor } = {}) {
+export function checkTaskBranch(project, id, { integration = 'main', actor, route = originRoute } = {}) {
   const active = readActive(project).release;
   if (!active) throw new Error('no active harness in this project');
   const branch = `hb/task/${id}`;
-  const task = originRelease(project, branch);
+  const remote = route.alias;
+  const task = originRelease(project, branch, route);
   if (task.invalid) throw new Error(`${branch} is not a valid refs/heads/ name; the run is cut from it, so correct the task id`);
-  if (task.missing) throw new Error(`origin has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
-  if (task.error) throw new Error(`cannot read ${branch} from origin: ${task.error}`);
+  if (task.missing) throw new Error(`${remote} has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
+  if (task.error) throw new Error(`cannot read ${branch} from ${remote}: ${task.error}`);
   if (!task.release) throw new Error(`${branch} has no readable ${stateRel(project, 'ledger.json')} with a release`);
   if (task.release === active) return { ref: task.ref, release: task.release };
   // Only this refusal is tagged for the retrospective; the four above are not a stale branch.
   const stale = (msg) => refused(msg, 'stale-task-branch');
-  const head = `origin's ${branch} holds harness ${task.release}, but this project's active harness is ${active}; the run's provenance check would fail.`;
-  const main = originRelease(project, integration);
+  const head = `${remote}'s ${branch} holds harness ${task.release}, but this project's active harness is ${active}; the run's provenance check would fail.`;
+  const main = originRelease(project, integration, route);
+  // The recovery names the ref and remote this route reads; a private route's tracking refs are hb's own namespace.
+  const shown = (b) => (route.key ? route.ref(b) : `origin/${b}`);
   if (main.release !== active) {
     const holds = main.invalid ? 'is not a valid refs/heads/ name' : main.missing ? 'does not exist' : main.error ? `cannot be read (${main.error})` : main.release ? `holds ${main.release}` : 'holds no readable ledger';
-    throw stale([head, `origin/${integration} ${holds}, so merging it would not help.`,
-      `Commit and push the activation of ${active} to ${integration}, or bring this checkout to the release origin/${integration} holds, then run again.`].join('\n'));
+    throw stale([head, `${remote}/${integration} ${holds}, so merging it would not help.`,
+      `Commit and push the activation of ${active} to ${integration}${route.key ? ` on ${remote}` : ''}, or bring this checkout to the release ${remote}/${integration} holds, then run again.`].join('\n'));
   }
   const tmp = `"${path.join(os.tmpdir(), `hb-fix-${id}`).replace(/\\/g, '/')}"`;
   const merge = ['Run these in this checkout; they merge in a temporary worktree and leave this checkout\'s branch and files unchanged:',
-    'git fetch origin', `git worktree add --detach ${tmp} origin/${branch}`, `git -C ${tmp} merge --no-edit origin/${integration}`,
-    `git -C ${tmp} push origin HEAD:${branch}`, `git worktree remove ${tmp}`,
+    route.key ? `hb task list --json (it fetches ${remote}'s branches into ${route.prefix}/)` : 'git fetch origin', `git worktree add --detach ${tmp} ${shown(branch)}`, `git -C ${tmp} merge --no-edit ${shown(integration)}`,
+    `git -C ${tmp} push ${remote} HEAD:${branch}`, `git worktree remove ${tmp}`,
     `If the merge stops on a conflict, resolve and commit it in ${tmp}, then continue with the push.`];
   // true: the branch has no commit that origin/<integration> lacks; false or an error keeps the merge-only route.
   if (ancestor(project, task.ref, main.ref) !== true) {
-    throw stale([head, `origin/${integration} holds ${active}. Merge it into the task branch and push.`, ...merge].join('\n'));
+    throw stale([head, `${remote}/${integration} holds ${active}. Merge it into the task branch and push.`, ...merge].join('\n'));
   }
   throw stale([head,
-    `${branch} has no commits of its own, so release it and claim again: the new claim moves it to origin/${integration} and starts its baseline there. A released task needs the PO's approval again, with hb task ready ${id} --channel "<the PO's words>", before the claim.`,
+    `${branch} has no commits of its own, so release it and claim again: the new claim moves it to ${remote}/${integration} and starts its baseline there. A released task needs the PO's approval again, with hb task ready ${id} --channel "<the PO's words>", before the claim.`,
     `hb task release ${id} --reason "stale harness branch" --as ${actor}`,
     `hb task claim ${id} --as ${actor}`,
-    `Or merge origin/${integration} into the task branch and push it. A merge keeps the old claim baseline; the commits which came in with the merge are left out of the review:`,
+    `Or merge ${remote}/${integration} into the task branch and push it. A merge keeps the old claim baseline; the commits which came in with the merge are left out of the review:`,
     ...merge].join('\n'));
 }
 
@@ -1138,14 +1159,14 @@ export function checkRunMessage(workflow, route, message) {
 
 // A task's integration is part of its approved text, so the fix for a wrong one is a scope change, not the ledger default.
 export const integrationFix = (id) => `If ${id}'s integration names the wrong branch, correct it: hb task scope-change ${id} --reason <reason> --regrill --as <po-or-delegate>. Only the task's PO or recorded delegate changes its target. Then edit the integration field in ${id}'s task file and save: hb task save ${id} --as <po-or-delegate>. Re-groom: hb run hornbook-groom --task ${id} --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then have the PO or delegate approve that exact new version: hb task ready ${id} --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim ${id} --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily.`;
-const originMissing = (branch, id) => `origin has no ${branch}. Branch (literal JSON data): ${JSON.stringify(branch)}. Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${branch}:refs/remotes/origin/${branch}`)}. Push that exact branch if it exists locally, only under existing authority. If it is restored remotely, fetch the exact refspec from origin to populate the tracking ref, including in single-branch clones. ${integrationFix(id)} Then retry the task run as its claimant.`;
+const originMissing = (branch, id, route = originRoute) => route.key ? `${route.alias} has no ${branch}. Branch (literal JSON data): ${JSON.stringify(branch)}. Push that exact branch to ${route.alias} if it exists locally, only under existing authority. ${integrationFix(id)} Then retry the task run as its claimant.` : `origin has no ${branch}. Branch (literal JSON data): ${JSON.stringify(branch)}. Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${branch}:refs/remotes/origin/${branch}`)}. Push that exact branch if it exists locally, only under existing authority. If it is restored remotely, fetch the exact refspec from origin to populate the tracking ref, including in single-branch clones. ${integrationFix(id)} Then retry the task run as its claimant.`;
 
 // The task's integration branch must exist on origin and not be declared protected there (integration.protected, read
 // at the ref the fetch just made), so both are refused before any paid step. An unreachable origin adds no refusal.
-function refuseOrigin(project, branch, id) {
-  const fetched = fetchBranch(project, branch);
+function refuseOrigin(project, branch, id, route) {
+  const fetched = fetchBranch(project, branch, route);
   if (fetched.invalid) throw new Error(`the integration branch ${JSON.stringify(branch)} is not a valid refs/heads/ name, so a run cannot be cut from it. ${integrationFix(id)}`);
-  if (fetched.missing) throw new Error(originMissing(branch, id));
+  if (fetched.missing) throw new Error(originMissing(branch, id, route));
   const guarded = fetched.ref ? protectedTarget(project, fetched.ref, branch, id) : { ok: true };
   if (!guarded.ok) throw refused(guarded.reason, 'protected-target');
 }
@@ -1169,6 +1190,8 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
+  // Every ref the run is cut from or compared with is read on its workflow route (DH-1074).
+  const route = runRoute(project);
   // A hornbook-task run checks the task branch it is cut from; any other worktree run is cut from this checkout's commit.
   if (!noWorktree && !(task && kind === 'hornbook-task')) refuseUnsaved(project, 'HEAD');
   let integration, sourceFacts, recovery, effortCard;
@@ -1187,12 +1210,12 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // The card's optional effort; a hand-edited value outside the levels is refused before any Archon process.
     effortCard = cardEffort(show);
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
-    refuseOrigin(project, integration, task);
+    refuseOrigin(project, integration, task, route);
     // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
     // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run hornbook-task --task ${task} --as ${actor}) to deliver.`);
     else {
-      const checked = checkTaskBranch(project, task, { integration, actor });
+      const checked = checkTaskBranch(project, task, { integration, actor, route });
       refuseUnsaved(project, checked.ref);
       if (!branch) warnings.push(...releaseSourceWarnings(project, checked.ref, checked.release));
     }
@@ -1215,8 +1238,8 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
     const rejectionNotes = status.rejection ? rejectionNote(status.rejection) : '';
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: undefined });
-    const runHead = noWorktree ? 'HEAD' : `origin/hb/task/${task}`;
-    const merges = status.batchBaseline && git(project, 'rev-list', '--merges', runHead, '--not', status.batchBaseline, `origin/${integration}`);
+    const runHead = noWorktree ? 'HEAD' : route.ref(`hb/task/${task}`);
+    const merges = status.batchBaseline && git(project, 'rev-list', '--merges', runHead, '--not', status.batchBaseline, route.ref(integration));
     message += `\nPrior task-branch merges (review walk): ${!merges || !merges.ok ? 'unavailable; comparison could not be read' : merges.stdout.trim() || 'none'}`;
     if (selectedDecisions.length) show.interpretations = selectedDecisions;
     else delete show.interpretations;
@@ -1239,7 +1262,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // The admission travels in the run message, which hb alone writes for a --task run; recording checks it again.
     // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
     const groomBranch = shown.meta?.integration || 'main';
-    refuseOrigin(project, groomBranch, task);
+    refuseOrigin(project, groomBranch, task, route);
     message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
   } else if (kind === 'hornbook-groom') {
     // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes
@@ -1252,6 +1275,14 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   }
   else if (task && kind !== ADJUDICATE && kind !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
+  // A private route cuts a worktree run at the exact tip its base has on the workflow remote, fetched here.
+  let baseTip = null;
+  if (route.key && !noWorktree) {
+    const fetched = task && kind === 'hornbook-task' ? { ref: route.ref(base) } : fetchBranch(project, base, route);
+    if (!fetched.ref) throw refused(`the run base ${JSON.stringify(base)} cannot be read on ${route.alias}${fetched.missing ? ': the branch does not exist there' : fetched.error ? `: ${fetched.error}` : ''}; push it to ${route.alias} under existing authority or run from a branch it has. Nothing launched.`, 'base-missing');
+    baseTip = git(project, 'rev-parse', '--verify', `${fetched.ref}^{commit}`).stdout.trim() || null;
+    if (!baseTip) throw refused(`cannot resolve ${fetched.ref}; nothing launched`, 'base-missing');
+  }
   let release, preparedPath;
   try { release = activeRelease(project); } catch { /* older callers can preflight without an installed release */ }
   if (release?.archon?.workflowPlugins?.length) {
@@ -1261,11 +1292,11 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (plugins.length) {
       try { preparedPath = stepPath(env, { rtk: pinnedRtk(release), preview: !prepareSteps }); }
       catch (err) { throw refused(`Cannot determine the step PATH for the workflow plugin check: ${err.message}. Nothing launched.`, 'workflow-plugins'); }
-      const problem = workflowPluginsProblem(project, release, plugins, { base, noWorktree, env: { ...env, ...preparedPath }, list: pluginList });
+      const problem = workflowPluginsProblem(project, release, plugins, { base, baseRef: base && route.ref(base), noWorktree, env: { ...env, ...preparedPath }, list: pluginList });
       if (problem) throw Object.assign(refused(problem.message, 'workflow-plugins'), { workflowPluginName: problem.pluginName });
     }
   }
-  return { message, base, integration, sourceFacts, warnings,
+  return { message, base, integration, sourceFacts, warnings, route, baseTip,
     ...(prepareSteps && preparedPath && { preparedPath, stepRelease: release.id }),
     ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }) };
 }
@@ -1550,10 +1581,16 @@ function taskSizeClass(project, task) {
 // run, so a node whose shell cannot find hb on PATH can run it with node; an inherited value is replaced, so the
 // variable can never be redirected to another CLI. An inherited HB_INTEGRATION_BRANCH is kept when hb run knows no
 // task integration branch, so a --task-less run can be pointed at one; `plain` stays for hb's own queries.
-export function runChildEnv(env, origin, integration) {
-  const { HB_STEP_BOUNDARY_SELECTION: _protectedInput, ...ordinary } = env;
-  return { ...ordinary, HB_READONLY: origin, HB_CLI: fileURLToPath(new URL('../bin/hb.mjs', import.meta.url)), ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
+// HB_WORKFLOW_REFS names the tracking-ref prefix of a private workflow route, where a step reads the ledger, task and
+// integration branches; it is never inherited, so a step on the origin route reads refs/remotes/origin as before.
+export function runChildEnv(env, origin, integration, refs) {
+  const { HB_STEP_BOUNDARY_SELECTION: _protectedInput, HB_WORKFLOW_REFS: _inherited, ...ordinary } = env;
+  return { ...ordinary, HB_READONLY: origin, HB_CLI: fileURLToPath(new URL('../bin/hb.mjs', import.meta.url)), ...(integration && { HB_INTEGRATION_BRANCH: integration }), ...(refs && { HB_WORKFLOW_REFS: refs }) };
 }
+
+// The HB_READONLY a run's steps get: origin's URL, or 1 without one; on a private route the route's opaque identity, which
+// the task script and the orientation gate match against the route they resolve themselves (no URL in the environment).
+export const readOnlyValue = (project, route) => route.key ? `hb-workflow:${route.key}` : git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
 
 // Launch checks, in order, before any Archon process starts: the subject rule, the adjudication pre-checks and findings
 // selection (where no work launches nothing), then the run's preflight, the daily spend limit and the provider environment.
@@ -1719,13 +1756,16 @@ export function prepareRun(project, workflow, message, options) {
 }
 
 function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId } = {}) {
-  if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId });
   const kind = currentWorkflow(workflow);
+  const route = runRoute(project);
+  // Landing and the protected recheck still read origin only; their private route belongs to a later slice (DH-1075).
+  if (route.key && (requireStepBoundary || kind === INTEGRATE)) throw new Error(`${requireStepBoundary ? 'a protected recheck' : INTEGRATE} is unavailable while private workflow routing is staged (DH-1075); nothing launched`);
+  if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId });
   refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
   if (kind === RECHECK) {
     // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
-    const fetched = git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+    const fetched = onRoute(project, route, ['fetch', '-q'], [`+refs/heads/hb/*:${route.ref('hb/*')}`]);
     if (!fetched.ok) throw new Error(`cannot fetch the ledger and task branches before the recheck: ${fetched.stderr.trim() || `git exited ${fetched.status}`}`);
     const sel = selectRecheckTarget(project, task, subject, head);
     if (!sel.work) return { noWork: { status: 'no-work', verdict: 'no-work', problems: [], recorded: null, message: `${task} has no selected ${sel.subject} finding and no uncovered ${sel.subject} target; nothing to recheck (${sel.reason})` } };
@@ -1739,7 +1779,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     // Both subjects run on the current branch: a code finding is read at its own head from the shared object store.
     message = `${task} ${sel.subject}`;
   }
-  let pre, launch, messageFile = null, workflowSourceDir = null;
+  let pre, launch, messageFile = null, workflowSourceDir = null, view = null;
   try {
     precheck(personalFiles(process.env));
     launch = kind === INTEGRATE
@@ -1790,10 +1830,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (refusal) throw new Error(refusal);
   const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
   const gitConfig = harnessGitConfig(process.env);
-  // Archon requires an origin base; the pinned local base is the cut point.
+  // Archon requires an origin base; the pinned local base is the cut point. A private route pins the base's private tip.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
-    : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? (kind === 'hornbook-task' && task ? `${branchName(workflow)}${randomBytes(8).readBigUInt64BE()}` : branchName(workflow)), '--base', pre.base];
-  const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
+    : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? (kind === 'hornbook-task' && task ? `${branchName(workflow)}${randomBytes(8).readBigUInt64BE()}` : branchName(workflow)), '--base', pre.base, ...(pre.baseTip ? ['--from', pre.baseTip] : [])];
+  const readonly = readOnlyValue(project, route);
   let deliveryLaunch = kind === 'hornbook-task' && task && !branch && !noWorktree
     ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }) } : null;
   // Keep Run input followed by Claim baseline as the terminal suffix parsed by the provenance gate.
@@ -1803,9 +1843,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   checkRunMessage(workflow, route, launchMessage);
   messageFile = route === 'file' ? prepareMessage(launchMessage) : null;
   if (deliveryLaunch) {
-    const resolved = git(project, 'rev-parse', '--verify', `refs/remotes/origin/${pre.base}^{commit}`);
-    const baseline = resolved.ok ? resolved.stdout.trim() : null;
-    deliveryLaunch = { ...deliveryLaunch, actor, version: pre.sourceFacts?.version ?? null,
+    const resolved = git(project, 'rev-parse', '--verify', `${route.ref(pre.base)}^{commit}`);
+    const baseline = pre.baseTip ?? (resolved.ok ? resolved.stdout.trim() : null);
+    // The route binds the launch to its destination; a later delivery, record or continuation checks it again.
+    deliveryLaunch = { ...deliveryLaunch, ...(route.key && { route: routeId(route) }), actor, version: pre.sourceFacts?.version ?? null,
       claimBaseline: pre.sourceFacts?.claimBaseline ?? null, claimReceipt: pre.sourceFacts?.claimReceipt ?? null,
       baseline, release: release.id,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
@@ -1818,8 +1859,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     // After the branch and base, so the managed delivery launch keeps reading its branch from where[1].
     where.push('--workflow-source', workflowSourceDir);
   }
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration), { rtk: pinnedRtk(release) }, pre.preparedPath), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
+  // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
+  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : null;
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix), { rtk: pinnedRtk(release) }, pre.preparedPath), gitConfig,
+    route, view, limits, dayBefore, where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
@@ -1835,6 +1878,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   } catch (error) {
     removeMessageFile(messageFile?.dir);
     removeTempDir(workflowSourceDir);
+    restoreBaseView(project, view, null, true);
     if (launch) settleFailedLaunch(project, { ...launch, started: false }, workflow, error);
     throw error;
   }
@@ -1864,6 +1908,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     // process has exited; the run settles above first.
     removeMessageFile(prep.messageFile?.dir);
     removeTempDir(prep.workflowSourceDir);
+    restoreBaseView(project, prep.view, null, true);
   }
   async function startRun() {
   const log = statePath(project, `last-run-${process.pid}.log`);
@@ -1897,12 +1942,13 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
     // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
     writeFoundRunLine(runId);
+    restoreBaseView(project, prep.view, where[1]);
     named(runId);
     console.error(`hb: run ${runId} started`);
   };
   try {
     code = await new Promise((resolve, reject) => {
-      const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env: { ...env, GIT_CONFIG_GLOBAL: gitConfig }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
+      const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
       const out = fs.createWriteStream(log);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {
@@ -2001,6 +2047,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     if (launch) cancelLaunch(project, launch, stop.id);
     return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: appendAdvice(`${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}`, stop.text) };
   }
+  // Archon has exited: its fetch is over, so origin's tracking ref goes back whether or not the worktree was cut.
+  restoreBaseView(project, prep.view, null, true);
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
   if (!runId && id) { writeFoundRunLine(id); named(id); }
@@ -2009,10 +2057,10 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);
   if (launch) {
-    const ledgerWrites = ledgerChanges(project, ledgerBefore);
+    const ledgerWrites = ledgerChanges(project, ledgerBefore, prep.route);
     return { ...finishIntegrate(project, id, actor), exitCode: code, ledgerWrites };
   }
-  const ledgerWrites = ledgerChanges(project, ledgerBefore);
+  const ledgerWrites = ledgerChanges(project, ledgerBefore, prep.route);
   const record = await verifyAndRecord(project, id, workflow, { actor, trustedId: task, message, records: !!task, lock });
   return { ...record, exitCode: code, ledgerWrites };
   }
@@ -2136,6 +2184,10 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   if (stopped) {
     throw recoveryRefused(`run ${runId} is spend-stopped: ${stopped}; a stopped run cannot be resumed or adopted and its limit record is kept; start over with hb run hornbook-task --task ${task} --as ${actor} after the limit is raised`);
   }
+  // A continuation runs on the route its launch was bound to, so a changed or unbound private route refuses here.
+  const route = runRoute(project);
+  const changed = routeChange(route, proof);
+  if (changed) throw recoveryRefused(`run ${runId}: ${changed}; nothing was continued, delivered or recorded; restore the workflow remote the run was launched on, then retry`);
   const workingPath = detail.working_path;
   if (typeof workingPath !== 'string' || !workingPath || !exists(workingPath)) {
     throw recoveryRefused(`run ${runId} has no worktree at ${workingPath || 'an unrecorded path'}; recovery uses the existing worktree, and a deleted one is not recoverable; start over with hb run hornbook-task --task ${task} --as ${actor}`);
@@ -2157,7 +2209,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const dayBefore = withProtectedSpend(project, daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose'])));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw recoveryRefused(refusal);
-  const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
+  const readonly = readOnlyValue(project, route);
   const recorded = String(detail.user_message ?? '');
   // A file-route run recorded only its pointer; the gate's message.md holds the full message. Rebuild it so the
   // continuation's own gates read the task, and hash the full text as the original launch proof did.
@@ -2173,7 +2225,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     }
   }
   const adoptProof = mode === 'adopt' ? {
-    task, branch: proof.branch, taskBranch: proof.taskBranch ?? `hb/task/${task}`, actor, originalActor: proof.actor,
+    task, branch: proof.branch, ...(proof.route && { route: proof.route }), taskBranch: proof.taskBranch ?? `hb/task/${task}`, actor, originalActor: proof.actor,
     version: proof.version, claimBaseline: proof.claimBaseline, claimReceipt: proof.claimReceipt,
     baseline: proof.baseline, release: proof.release, messageHash: createHash('sha256').update(messageText).digest('hex'),
     continuation: { mode: 'adopt', sourceRun: runId },
@@ -2182,8 +2234,8 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, claudeConfig: claude.config, claudeLine: claude.line,
-    envForRun: stepEnv(runChildEnv(env, origin, integration), { rtk: pinnedRtk(release) }), gitConfig: harnessGitConfig(process.env),
-    limits, dayBefore, ledgerBefore: ledgerTip(project),
+    envForRun: stepEnv(runChildEnv(env, readonly, integration, route.prefix), { rtk: pinnedRtk(release) }), gitConfig: harnessGitConfig(process.env),
+    limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,
       nodes: (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(','),
@@ -3029,7 +3081,9 @@ function confirmAdjudication(project, record, detail, actor, digest) {
   if (!m) throw new Error(`run ${record.run} has no "<task> <subject>" message; nothing recorded`);
   const file = path.join(record.artifacts, 'proposal.json');
   if (!exists(file) || sha256(fs.readFileSync(file)) !== digest) throw new Error(`the proposal of run ${record.run} no longer has sha256 ${digest}; inspect it again; nothing recorded`);
-  git(project, 'fetch', '-q', 'origin');
+  const route = runRoute(project);
+  if (route.key) onRoute(project, route, ['fetch', '-q'], [`+refs/heads/*:${route.ref('*')}`]);
+  else git(project, 'fetch', '-q', 'origin');
   const out = taskScript(project, ['adjudicate', m[1], '--run', record.run, '--subject', m[2], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--json']);
   return { task: m[1], subject: m[2], receipt: out.receipt, unchanged: out.unchanged };
 }
@@ -3045,7 +3099,7 @@ function confirmRecheck(project, record, detail, actor, digest, script) {
   const file = record.artifacts && path.join(record.artifacts, 'proposal.json');
   if (!file || !exists(file) || sha256(fs.readFileSync(file)) !== digest) throw new Error(`the proposal of run ${record.run} no longer has sha256 ${digest}; inspect it again; nothing recorded`);
   // The protected receipt transaction fetches the ledger and recognizes retries before checking freshness.
-  if (!script) git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+  if (!script) ledgerTip(project, runRoute(project));
   const node = 'review';
   const reviewer = nodeActor(record, node);
   const out = taskScript(project, ['confirm-recheck', m[1], '--run', record.run, '--subject', m[2], '--target', m[3], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--node', node, '--node-host', reviewer.host, '--node-model', reviewer.model, '--json'], { script });
@@ -3674,6 +3728,7 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   }
   const id = namedId;
   const status = taskScript(project, ['status', id, '--json']);
+  const route = runRoute(project);
   const provenanceId = String(record.provenance.task ?? '').match(/^Backlog task (\S+)/)?.[1] ?? String(record.provenance.task ?? '').trim().split(/\s+/)[0];
   const wt = record.workingPath;
   const reviews = readDir(path.join(record.artifacts, 'reviews'));
@@ -3683,9 +3738,6 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   let delivery, checkpoint;
   if (currentWorkflow(record.workflow) === 'hornbook-task' && (trustedId || record.verdict === 'passed')) {
     const runBranch = record.provenance.branch;
-    // Before the run head is read, so the delivered head holds the checkpoint.
-    recovery?.verify();
-    if (trustedId && record.verdict !== 'passed') checkpoint = checkpointWork(wt, record.run, runBranch, { problems: record.problems, paths: status.claim?.paths ?? [] });
     let proof = null;
     for (const line of (exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8').split('\n') : [])) {
       try { const row = JSON.parse(line); if (row.run === record.run && row.workflow === record.workflow && row.deliveryLaunch) proof = row.deliveryLaunch; } catch { /* partial journal line */ }
@@ -3693,13 +3745,20 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
     if (!proof && recoverSourceIntent(project, record, actor, message, status, recovery ? (limit) => recovery.read(['workflow', 'runs', '--limit', String(limit)]) : undefined, recovery?.verify)) {
       proof = deliveryLines(project, trustedId).find((r) => r.run === record.run)?.deliveryLaunch ?? null;
     }
+    // A launch bound to another route than the one this project resolves now is neither delivered nor recorded. A run
+    // with no launch proof (unmanaged) keeps its existing refusal of delivery.
+    const changed = proof && routeChange(route, proof);
+    if (changed) return { task: id, refused: `${changed}; nothing was delivered or recorded. Restore the workflow remote the run was launched on, then check it again: hb run --check ${record.run} --as <actor>` };
+    // Before the run head is read, so the delivered head holds the checkpoint.
+    recovery?.verify();
+    if (trustedId && record.verdict !== 'passed') checkpoint = checkpointWork(wt, record.run, runBranch, { problems: record.problems, paths: status.claim?.paths ?? [] });
     let cause = !runBranch ? 'provenance names no run branch' : !proof || proof.task !== trustedId || proof.branch !== runBranch || !managedBuildBranch(runBranch, record.workflow) ? 'missing or mismatched host launch proof' : null;
     const resolved = cause ? null : git(project, 'rev-parse', '--verify', `refs/heads/${runBranch}^{commit}`);
     if (!cause && !resolved.ok) cause = 'run branch is missing';
     head = cause ? null : resolved.stdout.trim();
     tree = head ? git(project, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
     recovery?.verify();
-    delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause);
+    delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause, route);
     if (delivery.outcome === 'refused') { head = null; tree = null; }
   }
   const { batch, refusal, questions = [] } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery, id });

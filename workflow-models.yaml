@@ -1,0 +1,11 @@
+# Owner request 2026-11-26 (human:robert: "yes comapre on sonnet or opus (opus might be better for comps with sol? you decide)").
+# Claude Opus 5.5 mirroring the codex-sol set's efforts, so first-pass rate, review rounds and time compare with O52.
+# Revert: delete this file and restore archon provider codex, model gpt-6.2-sol, effort high in hornbook.json.
+default: claude/claude-opus-5-5 high
+hornbook-groom.draft: claude/claude-opus-5-5 max
+hornbook-groom.grill-structure: claude/claude-opus-5-5 max
+hornbook-groom.grill-risk: claude/claude-opus-5-5 max
+hornbook-groom.synthesize: claude/claude-opus-5-5 max
+hornbook-task.review: claude/claude-opus-5-5 max
+hornbook-recheck.review: claude/claude-opus-5-5 max
+hornbook-adjudicate.propose: claude/claude-opus-5-5 max

@@ -30,7 +30,7 @@ export function makePlan(project, config, env = process.env) {
     }
   }
   const ids = selectTasks(candidates, count, seed);
-  if (subscription && (provider !== 'claude' || model !== subscriptionModel || gateway !== undefined ||
+  if (subscription && (provider !== 'claude' || model !== subscriptionModel || gateway !== undefined || config.providers !== undefined ||
       perArm.nanoUsd !== 0 || ids.length !== 1 || candidates.length !== 1 || ids[0] !== 'astropy__astropy-12907' ||
       dataset.revision !== '78f471bf655a3137b2e8a75af1501690ec009ec3')) {
     throw new Error('Expected the pinned offline Claude subscription profile and Astropy instance');

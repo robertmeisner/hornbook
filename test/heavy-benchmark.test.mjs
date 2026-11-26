@@ -14,7 +14,7 @@ import { releasePath } from '../src/project.mjs';
 import { sha256, treeHash, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
-const { admitLocal, runPair, solveHarness, stageSolver, validatedScore, verify } = runner;
+const { admitLocal, runPair, solveHarness, stageSolver, validateStagedInputs, validatedScore, verify } = runner;
 const ids = ['a__a-100', 'a__a-101', 'b__b-102'];
 const seed = 'repeatable';
 const scored = success => ({ status: 'scored', success });
@@ -82,6 +82,13 @@ test('checks the rendered nodes including an explicit override and refuses a fal
     card('medium');
     assert.throws(() => makePlan(project, config, { ...env, CLAUDE_CODE_EFFORT_LEVEL: 'high' }), /CLAUDE_CODE_EFFORT_LEVEL/);
     assert.throws(() => makePlan(project, config, { ...env, ANTHROPIC_MODEL: 'haiku' }), /ANTHROPIC_MODEL/);
+    const archonConfig = join(env.ARCHON_HOME, 'config.yaml');
+    writeFileSync(archonConfig, 'assistants: {claude: {model: haiku}}');
+    assert.throws(() => makePlan(project, config, env), /default Archon routing/);
+    writeFileSync(archonConfig, '{}\n');
+    assert.throws(() => makePlan(project, {
+      ...config, subscription: { ...config.subscription, clientSha256: 'a'.repeat(64) },
+    }, env), /pinned Claude boundary executable/);
     const settings = join(harnessConfig, 'settings.json');
     const original = readFileSync(settings);
     writeJson(settings, { ...JSON.parse(original), enabledPlugins: { 'hb-read-guard@skills-dir': true } });
@@ -140,6 +147,7 @@ function subscriptionFixture(name) {
   const project = join(TEST_TMP, name), plainProject = join(TEST_TMP, `${name}-plain`);
   const plainConfig = join(TEST_TMP, `${name}-plain-config`), harnessConfig = join(TEST_TMP, `${name}-hb-config`);
   const archonHome = join(TEST_TMP, `${name}-archon`);
+  const client = join(TEST_TMP, `${name}-claude`);
   const dataset = join(TEST_TMP, `${name}-dataset`);
   const id = 'astropy__astropy-12907', model = 'claude-haiku-5-5', effort = 'medium';
   const data = join(dataset, id);
@@ -148,6 +156,8 @@ function subscriptionFixture(name) {
   writeFileSync(join(data, 'instruction.md'), id);
   mkdirSync(plainProject);
   mkdirSync(archonHome);
+  const executable = '#!/bin/sh\nexit 1\n';
+  writeFileSync(client, executable, { mode: 0o700 });
   for (const folder of [plainConfig, harnessConfig]) {
     writeJson(join(folder, 'settings.json'), {
       availableModels: [model], permissions: { deny: ['Agent'] },
@@ -186,10 +196,10 @@ function subscriptionFixture(name) {
     dataset: { path: dataset, revision: '78f471bf655a3137b2e8a75af1501690ec009ec3' },
     releaseId: pin.id, provider: 'claude', model, mode: 'subscription-preview', count: 1, seed,
     perArm: { nanoUsd: 0, tokens: 2000, seconds: 60, cpus: 1, memoryMb: 2048 },
-    subscription: { release: pin, taskCard, plainProject },
+    subscription: { release: pin, taskCard, plainProject, clientSha256: sha256(executable) },
   };
   const env = { HOME: TEST_TMP, PATH: '/usr/bin', ARCHON_HOME: archonHome,
-    CLAUDE_CONFIG_DIR: plainConfig, HB_CLAUDE_CONFIG_DIR: harnessConfig,
+    CLAUDE_BIN_PATH: client, CLAUDE_CONFIG_DIR: plainConfig, HB_CLAUDE_CONFIG_DIR: harnessConfig,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
   return { project, config, env, card, pin, install, harnessConfig,
     installed: join(project, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml') };
@@ -295,6 +305,11 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
     assert.throws(() => admitLocal(project, { ...local, ...config }), /bounded local Claude Code/);
     install('sub-2');
     assert.throws(() => makePlan(project, config, env), /pinned active release/);
+  });
+  await t.test('validates staged verifier inputs without solver admission', () => {
+    writeFileSync(join(dataset, plan.ids[0], 'instruction.md'), plan.ids[0]);
+    const verifierInputs = { dataset: local.dataset, sources: local.sources };
+    assert.deepEqual(validateStagedInputs(verifierInputs, { ...plan, mode: 'subscription-preview' }), admission.instances);
   });
 });
 

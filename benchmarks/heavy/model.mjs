@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parseTask } from '../../components/backlog/lib/format.mjs';
 import { launchEnv, rewriteEffort, runEnv } from '../../src/archon.mjs';
@@ -12,8 +12,8 @@ import { sha256, walk } from '../../src/util.mjs';
 const routeField = /^(fallbackModel|providerConfig|env)$/;
 const composedNode = /^(hb_rounds|loop_group|include|workflow|uses)$/;
 const previewHeader = /^(name|description|provider|model|effort|nodes)$/;
-const previewNode = /^(provider|model|effort|bash|prompt|loop|depends_on|when|trigger_rule|mutates_checkout|output_format|systemPrompt|maxBudgetUsd|skills)$/;
-const previewEnv = /^(HOME|PATH|ARCHON_HOME|HB_HOME|TMPDIR|USER|LOGNAME|TERM|LANG|LC_ALL|PWD|OLDPWD|SHLVL|_|GIT_CONFIG_GLOBAL|GIT_CONFIG_NOSYSTEM|CLAUDE_CONFIG_DIR|HB_CLAUDE_CONFIG_DIR|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC|CLAUDE_CODE_EFFORT_LEVEL)$/;
+const previewNode = /^(provider|model|effort|bash|prompt|loop|depends_on|when|trigger_rule|mutates_checkout|output_format|systemPrompt|maxBudgetUsd|skills|context)$/;
+const previewEnv = /^(HOME|PATH|ARCHON_HOME|HB_HOME|TMPDIR|USER|LOGNAME|TERM|LANG|LC_ALL|PWD|OLDPWD|SHLVL|_|GIT_CONFIG_GLOBAL|GIT_CONFIG_NOSYSTEM|CLAUDE_BIN_PATH|CLAUDE_CONFIG_DIR|HB_CLAUDE_CONFIG_DIR|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC|CLAUDE_CODE_EFFORT_LEVEL)$/;
 const scalar = value => value?.trim().replace(/^(['"])([^'"]+)\1$/, '$2');
 export const subscriptionModel = 'claude-haiku-5-5';
 const subscriptionEffort = 'medium';
@@ -80,7 +80,11 @@ export function verifyRenderedModels(workflows, { provider, model, effort }) {
         throw new Error(`Model mismatch at ${step}`);
       }
       if (effort) {
+        const context = field('context');
+        const resumed = /^\{ resume: ([\w-]+) \}$/.exec(context ?? '')?.[1];
         if (defaults.provider !== provider || defaults.model !== model ||
+            (context !== undefined && context !== 'fresh' &&
+              !nodes.some(previous => previous.id === resumed && previous.ai && previous.line < node.line)) ||
             (field('skills') !== undefined && field('skills') !== '[hb-guide]')) refuse(step);
         if (node.loop && (field('effort') !== undefined ||
             lines.some((line, i) => owner[i] === node && /^ {6}\S/.test(line) &&
@@ -162,7 +166,7 @@ function checkWorkspace(project, releaseDir) {
   if (!stat.isDirectory()) throw new Error('Unverified workspace Claude route');
   for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
     const path = join(entry.parentPath, entry.name);
-    const rel = relative(root, path);
+    const rel = relative(root, path).split(sep).join('/');
     if (rel === 'skills' && entry.isDirectory()) continue;
     if (!releaseDir || !rel.startsWith('skills/') || /(?:read-guard|bulk-reader)/i.test(rel)) {
       throw new Error('Unverified workspace Claude route');
@@ -178,13 +182,20 @@ function checkWorkspace(project, releaseDir) {
 }
 
 function checkArchon(project, env) {
-  const unverified = name => boundaryDotenv(name) || /^config\.ya?ml$/.test(name);
   for (const root of [join(project, '.archon'), env.ARCHON_HOME]) {
     if (!isAbsolute(root ?? '') || !lstatSync(root, { throwIfNoEntry: false })?.isDirectory() ||
-        readdirSync(root).some(unverified)) throw new Error('Expected isolated Archon paths with default routing');
+        readdirSync(root).some(boundaryDotenv)) throw new Error('Expected isolated Archon paths with default routing');
+    for (const name of ['config.yaml', 'config.yml']) {
+      const file = join(root, name);
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (stat && (!stat.isFile() || !/^\s*\{\}\s*$/.test(readFileSync(file, 'utf8')))) {
+        throw new Error('Expected default Archon routing');
+      }
+    }
   }
   if (readdirSync(project).some(boundaryDotenv) ||
-      readdirSync(join(project, '.archon/workflows')).length !== 1) {
+      readdirSync(join(project, '.archon/workflows')).length !== 1 ||
+      readdirSync(env.ARCHON_HOME).some(name => ['workflows', 'commands', 'scripts'].includes(name))) {
     throw new Error('Unverified Archon project routing');
   }
 }
@@ -194,7 +205,8 @@ export function previewSubscription(project, config, env) {
   const pin = subscription?.release;
   const active = readActive(project);
   const tuple = ({ content, lockFingerprint, builder }) => ({ content, lockFingerprint, builder });
-  if (!pin?.builder?.revision || !pin.builder.fingerprint || active.release !== id ||
+  if (!/^[a-f0-9]{40}$/.test(pin?.builder?.revision ?? '') || !/^[a-f0-9]{64}$/.test(pin.builder.fingerprint ?? '') ||
+      active.release !== id ||
       !isDeepStrictEqual({ id, ...tuple(active) }, pin)) {
     throw new Error('Expected the independently pinned active release');
   }
@@ -219,6 +231,11 @@ export function previewSubscription(project, config, env) {
       lstatSync(join(env.HOME, '.claude'), { throwIfNoEntry: false })) {
     throw new Error('Expected an isolated home and disabled nonessential Claude traffic');
   }
+  const client = env.CLAUDE_BIN_PATH;
+  const cli = isAbsolute(client ?? '') && lstatSync(client, { throwIfNoEntry: false });
+  if (!cli || !cli.isFile() || (process.platform !== 'win32' && !(cli.mode & 0o111)) ||
+      !/^[a-f0-9]{64}$/.test(subscription.clientSha256 ?? '') ||
+      sha256(readFileSync(client)) !== subscription.clientSha256) throw new Error('Expected the pinned Claude boundary executable');
   const { env: harnessEnv, claude } = launchEnv(release, env);
   if (claude.config?.source !== 'HB_CLAUDE_CONFIG_DIR') throw new Error('Expected HB_CLAUDE_CONFIG_DIR for the harness');
   const plain = freshConfig(env.CLAUDE_CONFIG_DIR), harness = freshConfig(harnessEnv.CLAUDE_CONFIG_DIR);
@@ -238,16 +255,17 @@ export function previewSubscription(project, config, env) {
   const level = String(meta.effort ?? '').trim();
   const effectiveTask = level ? rewriteEffort(sources[taskWorkflow], { from: release.archon.effort, to: level }) : sources[taskWorkflow];
   const bindings = verifyRenderedModels({ ...sources, [taskWorkflow]: effectiveTask }, choice);
-  if (effectiveTask !== sources[taskWorkflow] || (level && level !== subscriptionEffort)) {
+  if (level && level !== subscriptionEffort) {
     throw new Error('Task card changes the pinned workflow effort');
   }
   if (!Object.hasOwn(bindings, `${taskWorkflow}.implement`) || !parseNodes(effectiveTask).nodes.some(n => n.id === 'implement' && n.loop) ||
-      !Object.keys(bindings).some(step => step.startsWith(`${groomWorkflow}.`))) {
+      !parseNodes(sources[groomWorkflow]).nodes.some(n => n.ai && !n.loop)) {
     throw new Error('Expected a groom prompt and the implement loop');
   }
   return {
     release: pin,
     launch: {
+      clientSha256: subscription.clientSha256,
       plain: { ...plain, configSource: 'CLAUDE_CONFIG_DIR',
         args: ['--print', '--output-format', 'stream-json', '--verbose', '--model', model, '--effort', subscriptionEffort] },
       harness: { ...harness, configSource: claude.config.source, bindings,

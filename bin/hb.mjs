@@ -101,7 +101,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     performs none of them
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
-  outdated [--json]                     check pinned components against newest upstream
+  outdated [--json]                     check pinned components and git bases against newest upstream
   bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | --sample <n>)
     [--work <dir>] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
     run each instance once by a plain Claude Code session and once through the harness, grade both patches with the

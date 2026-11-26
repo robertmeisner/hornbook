@@ -1,5 +1,5 @@
 // Explicit read-only update check. Git bases are loaded from their locked local snapshots.
-import { loadManifest } from './manifest.mjs';
+import { loadManifest, parseGitRef } from './manifest.mjs';
 import { EXACT, compareVersions, latestStable, repoUrl } from './resolve.mjs';
 import { run } from './util.mjs';
 
@@ -26,20 +26,26 @@ export const defaultLookups = {
   head: (url) => run('git', ['ls-remote', url, 'HEAD'], { timeout: 10000 }).stdout.split(/\s+/)[0],
 };
 
+// The GitHub repository a lookup of url reaches, or the reason it is not checked.
+// Git may rewrite the URL through its own configuration. Resolve without a network call,
+// validate that destination, then pass the original URL to avoid applying the rewrite twice.
+async function githubTarget(url, lookups) {
+  if (!githubRepo({ url })) return { reason: 'not checked: effective URL is not an unambiguous GitHub repository' };
+  let effective;
+  try { effective = lookups.effective ? await lookups.effective(url) : url; }
+  catch { return { reason: 'not checked: unable to resolve Git transport URL' }; }
+  const repo = githubRepo({ url: effective });
+  return repo ? { repo } : { reason: 'not checked: Git transport URL is not an unambiguous GitHub repository' };
+}
+
 // The row of one component: its pin, the newest upstream value, the state and a GitHub link where one applies.
 async function pinResult(id, source, lookups) {
   const { kind, pin } = pinOf(source);
   const row = (state, extra = {}) => ({ id, pin, newest: null, state, link: null, ...extra });
   const url = repoUrl(source);
-  if (!githubRepo(source)) return row('unknown', { reason: 'not checked: effective URL is not an unambiguous GitHub repository' });
   try {
-    // Git may rewrite the URL through its own configuration. Resolve without a network call,
-    // validate that destination, then pass the original URL to avoid applying the rewrite twice.
-    let effective;
-    try { effective = lookups.effective ? await lookups.effective(url) : url; }
-    catch { return row('unknown', { reason: 'not checked: unable to resolve Git transport URL' }); }
-    const repo = githubRepo({ url: effective });
-    if (!repo) return row('unknown', { reason: 'not checked: Git transport URL is not an unambiguous GitHub repository' });
+    const { repo, reason } = await githubTarget(url, lookups);
+    if (!repo) return row('unknown', { reason });
     if (kind === 'commit') {
       const head = String((await lookups.head(url)) ?? '').trim();
       if (!/^[0-9a-f]{40}$/.test(head)) return row('unknown', { reason: 'no default branch commit' });
@@ -68,21 +74,55 @@ async function pinResult(id, source, lookups) {
 }
 
 
+// The row of one pinned git base: its locked version, the newest stable tag inside its version prefix (what hb update
+// takes) and, as outside, a higher stable tag beyond that prefix that only an edit of extends takes.
+async function baseResult(ref, base, lookups) {
+  const pin = base.tag ? base.version : base.commit.slice(0, 12);
+  const row = (state, extra = {}) => ({ id: ref, pin, newest: null, state, link: null, ...extra });
+  if (!base.tag) return row('unknown', { reason: 'pinned to a commit' });
+  const { url, constraint } = parseGitRef(ref.slice('git:'.length));
+  try {
+    const { repo, reason } = await githubTarget(url, lookups);
+    if (!repo) return row('unknown', { reason });
+    const refs = await lookups.refs(url);
+    const stable = latestStable(refs, constraint);
+    if (!stable) return row('unknown', { reason: constraint ? `no stable release matches ${constraint}` : 'no stable tag' });
+    const above = latestStable(refs, null);
+    return row(compareVersions(stable.version, base.version) > 0 ? 'newer' : 'current', {
+      newest: stable.version, link: `${repo}/releases/tag/${stable.tag}`,
+      ...(compareVersions(above.version, stable.version) > 0 ? { outside: above.version } : {}),
+    });
+  } catch (e) {
+    return row('unknown', { reason: reasonOf(e) });
+  }
+}
+
 export async function outdatedReport(project, { env = process.env, lookups = defaultLookups } = {}) {
   const manifest = loadManifest(project, { offline: true });
+  const notChecked = (id, pin) => ({ id, pin, newest: null, state: 'unknown', reason: 'not checked: HB_NO_UPDATE_CHECK', link: null });
   const components = [];
   for (const [id, c] of Object.entries(manifest.components)) {
     if (!['git', 'github-release'].includes(c.source?.type)) continue;
-    components.push(env.HB_NO_UPDATE_CHECK
-      ? { id, pin: pinOf(c.source).pin, newest: null, state: 'unknown', reason: 'not checked: HB_NO_UPDATE_CHECK', link: null }
-      : await pinResult(id, c.source, lookups));
+    components.push(env.HB_NO_UPDATE_CHECK ? notChecked(id, pinOf(c.source).pin) : await pinResult(id, c.source, lookups));
   }
-  return { components };
+  const bases = [];
+  for (const [ref, base] of Object.entries(manifest.bases ?? {})) {
+    bases.push(env.HB_NO_UPDATE_CHECK ? notChecked(ref, base.tag ? base.version : base.commit.slice(0, 12)) : await baseResult(ref, base, lookups));
+  }
+  return { components, bases };
 }
 
-export function formatOutdated({ components }) {
-  const table = [['component', 'pin', 'newest', 'state', 'link'],
-    ...components.map((r) => [r.id, r.pin ?? '-', r.newest ?? '-', r.reason ? `${r.state} (${r.reason})` : r.state, r.link ?? 'no link'])];
-  const widths = table[0].map((_, i) => Math.max(...table.map((row) => row[i].length)));
-  return table.map((row) => row.map((cell, i) => i === row.length - 1 ? cell : cell.padEnd(widths[i])).join('  ')).join('\n');
+function table(rows) {
+  const widths = rows[0].map((_, i) => Math.max(...rows.map((row) => row[i].length)));
+  return rows.map((row) => row.map((cell, i) => i === row.length - 1 ? cell : cell.padEnd(widths[i])).join('  ')).join('\n');
+}
+
+const stateOf = (r) => r.reason ? `${r.state} (${r.reason})` : r.state;
+
+export function formatOutdated({ components, bases = [] }) {
+  const text = table([['component', 'pin', 'newest', 'state', 'link'],
+    ...components.map((r) => [r.id, r.pin ?? '-', r.newest ?? '-', stateOf(r), r.link ?? 'no link'])]);
+  if (!bases.length) return text;
+  return `${text}\n\n${table([['base', 'pin', 'newest', 'state', 'outside', 'link'],
+    ...bases.map((r) => [r.id, r.pin ?? '-', r.newest ?? '-', stateOf(r), r.outside ?? '-', r.link ?? 'no link'])])}`;
 }

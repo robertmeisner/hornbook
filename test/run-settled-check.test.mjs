@@ -83,6 +83,12 @@ else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { wind
   importHost(oldHost, builder, archon());
   const s = stage({ seed: false, builder, workflow: 'hornbook-integrate' });
   fs.writeFileSync(path.join(s.p, 'harness.json'), '{ invalid');
+  const delivered = spawnSync(process.execPath, [HB, 'deliver', 'DH-1', '--as', 'claude:tester'], {
+    cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail }, windowsHide: true,
+  });
+  assert.equal(delivered.status, 1, delivered.stderr);
+  assert.match(delivered.stderr, /workflowRemote routing refused.*invalid JSON/);
+  assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
   for (const flag of ['--check', '--wait']) {
     const result = hb(s, flag, RUN);
     assert.equal(result.status, 1, result.stderr);
@@ -100,9 +106,11 @@ else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { wind
   for (const workflow of ['hornbook-recheck', 'hornbook-adjudicate']) {
     writeJson(s.detail, { ...detail, workflow_name: workflow });
     writeJson(provenanceFile, { ...provenance, workflow });
-    const inspected = hb(s, '--check', RUN);
-    assert.equal(inspected.status, 0, inspected.stderr);
-    assert.equal(inspected.stdout.trim(), 'proposal inspected');
+    for (const flag of ['--check', '--wait']) {
+      const inspected = hb(s, flag, RUN);
+      assert.equal(inspected.status, 0, inspected.stderr);
+      assert.equal(inspected.stdout.trim(), 'proposal inspected');
+    }
     const confirmed = hb(s, '--check', RUN, '--digest', 'f'.repeat(64));
     assert.equal(confirmed.status, 1, confirmed.stderr);
     assert.match(confirmed.stderr, /workflowRemote routing refused.*invalid JSON/);

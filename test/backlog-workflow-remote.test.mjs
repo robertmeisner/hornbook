@@ -7,6 +7,7 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { clone, git, ledgerTip, makeProject, makeReady, refine, run, task, writeJsonFile } from './backlog-helpers.mjs';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { thisHb } from '../src/changes.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const REMOTE = 'hb-private';
@@ -119,6 +120,65 @@ test('a staged run never hydrates release blobs from a partial clone', () => {
   });
   assert.equal(result.status, 1, result.stderr);
   assert.deepEqual(evidence.contacts(), []);
+});
+
+test('a default-origin partial clone cannot land when newer activation evidence is missing', () => {
+  const { root, project, remote } = makeProject();
+  const active = { release: 'fixture-old', builder: { version: '0.0.1', fingerprint: 'a'.repeat(64) } };
+  writeJsonFile(path.join(project, '.harness'), 'active.json', active);
+  git(project, 'add', '-f', '.harness/active.json');
+  git(project, 'commit', '-qm', 'old release');
+  const older = git(project, 'rev-parse', 'HEAD');
+  writeJsonFile(path.join(project, '.harness'), 'active.json', { release: 'fixture-new', builder: thisHb() });
+  git(project, 'commit', '-qam', 'new release');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(remote, 'config', 'uploadpack.allowFilter', 'true');
+  const partial = path.join(root, 'partial');
+  git(root, 'clone', '-q', '--filter=blob:none', '--no-checkout', pathToFileURL(remote).href, partial);
+  git(partial, 'show', `${older}:.harness/active.json`);
+  git(partial, 'reset', '--soft', older);
+  writeJsonFile(path.join(partial, '.harness'), 'active.json', active);
+  const result = spawnSync(process.execPath, [hb, 'lane', 'land', '--as', COORD.as], {
+    cwd: partial, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /cannot read activation from origin\/main|project is at release fixture-new on origin\/main/);
+});
+
+test('a local transport uses the verified checkout path even if its common directory contains another repository', () => {
+  const { root, project, privateRepo } = fixture();
+  const checkout = path.join(root, 'private-worktree');
+  git(privateRepo, 'worktree', 'add', '-q', '--detach', checkout, 'main');
+  const nested = path.join(privateRepo, '.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', nested);
+  git(project, 'remote', 'set-url', 'origin', nested);
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'remote', 'set-url', REMOTE, checkout);
+  const { ledger } = init(project);
+  assert.equal(git(root, `--git-dir=${privateRepo}`, 'rev-parse', LEDGER), ledger);
+  absent(nested, LEDGER);
+});
+
+test('all project Git pushes use the workflow push guard', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const guarded = [];
+  const unguarded = [];
+  const disposable = new Set(['scripts/ci-smoke.mjs', 'src/bench.mjs', 'src/trial-sandbox.mjs']);
+  for (const directory of ['bin', 'components', 'scripts', 'src']) {
+    for (const entry of fs.readdirSync(path.join(root, directory), { recursive: true })) {
+      const file = `${directory}/${entry.split(path.sep).join('/')}`;
+      if (!file.endsWith('.mjs') || disposable.has(file) || file === 'components/backlog/lib/remotes.mjs') continue;
+      const source = fs.readFileSync(path.join(root, file), 'utf8');
+      for (const call of source.matchAll(/\bpushWorkflowRefs\(/g)) guarded.push(file);
+      // Cover Git helpers, subprocess argv, and calls that assemble the push arguments first.
+      if (/(?:\b(?:git|remoteGit)\(\s*(?:[^\n(),]+,\s*)?\[?\s*['"]push['"]|\b(?:run|spawnSync)\(\s*['"]git['"]\s*,\s*\[\s*['"]push['"]|\b(?:args|argv)\s*=\s*\[\s*['"]push['"])/.test(source)) unguarded.push(file);
+    }
+  }
+  assert.deepEqual(unguarded, []);
+  assert.deepEqual(guarded.sort(), [
+    'components/backlog/lib/ledger.mjs', 'components/backlog/task.mjs', 'scripts/sync-legacy-integration.mjs',
+    'src/archon.mjs', 'src/clean.mjs', 'src/edit.mjs', 'src/integrate.mjs', 'src/release.mjs', 'src/uninstall-all.mjs', 'src/upgrade.mjs',
+  ]);
 });
 
 test('a public linked worktree administrative directory is an alias of origin', () => {
@@ -420,12 +480,27 @@ test('an explicitly selected nested project with a private route refuses before 
   assert.deepEqual(evidence.contacts(), []);
 });
 
-test('private task verification uses the worktree root from a subdirectory', () => {
-  const { project } = fixture();
+test('private task verification resolves a relative remote from the worktree root', () => {
+  const { project, privateRepo } = fixture();
+  fs.renameSync(privateRepo, path.join(project, 'private.git'));
+  git(project, 'remote', 'set-url', REMOTE, './private.git');
   init(project);
   const nested = path.join(project, 'nested');
   fs.mkdirSync(nested);
   assert.deepEqual(task(nested, ['verify', '--json']), task(project, ['verify', '--json']));
+});
+
+test('missing integration recovery presents the literal branch as data', () => {
+  const { project, privateRepo } = fixture();
+  const branch = 'release/$branch';
+  git(project, 'branch', branch);
+  git(project, 'push', '-q', REMOTE, branch);
+  init(project);
+  task(project, ['set', 'integration', branch], COORD);
+  git(privateRepo, 'update-ref', '-d', `refs/heads/${branch}`);
+  const result = run(project, ['new', 'Missing integration'], COORD);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /local branch "release\/\$branch"/);
 });
 
 test('a separate Git directory preserves the verified primary route and refuses an unknown route', () => {

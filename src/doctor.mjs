@@ -787,7 +787,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     const row = { id, kind: c.kind, version: c.version, enabled: c.enabled, installed: 'n/a', authenticated: 'n/a', active: 'n/a', exercised: exercised.has(id) && ['plugin', 'skills'].includes(c.kind) ? 'workflow (codex)' : exercised.has(id) };
     if (c.kind === 'tool') {
       row.installed = probe.toolInstalled(id, release.tools[id]);
-      if (id === 'rtk') {
+      // A disabled tool is not downloaded or hooked, so its hooks are neither checked nor suggested.
+      if (c.enabled === false) row.active = 'disabled';
+      else if (id === 'rtk') {
         const hook = claude.error ? { active: 'claude: hook not read, the Claude config folder is unusable', warnings: [] } : rtkHookReport(probe.claudeHook(), release.tools?.rtk?.version, !refusal);
         row.active = hook.active;
         report.warnings.push(...hook.warnings);

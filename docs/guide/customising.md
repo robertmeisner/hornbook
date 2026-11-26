@@ -107,7 +107,7 @@ A domain harness is a repository of your own that builds on this builder for ano
 
 **Merge rules.** These are the rules `src/manifest.mjs` applies when a file extends a base:
 
-- A component merges by id, one level deep: a field you set replaces the base's field of the same name. `source` is one field, so a `source` you set replaces the base's whole source. `{ "enabled": false }` keeps everything else and disables the component; `null` removes it.
+- A component merges by id, one level deep: a field you set replaces the base's field of the same name. `source` is one field, so a `source` you set replaces the base's whole source. `{ "enabled": false }` keeps everything else and disables the component; `null` removes it. A disabled tool component, such as `"rtk": { "enabled": false }`, stays listed in the release but is not downloaded by `hb apply` or `hb tools`, gets no hook from hb (`hb apply` removes the Codex project hook entry it wrote earlier), and `hb doctor` shows its row as disabled without checking or suggesting its hooks.
 - `checks`, `archon`, `limits`, `testBudget` and `optimisation` merge key by key.
 - `policy.append` lines are the base's lines followed by yours.
 - Other top-level keys, such as `name`, `version`, `modelSet`, `jev` and `agents`, take the value the extending file sets, and the base's value otherwise.

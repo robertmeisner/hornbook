@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { git } from './ledger.mjs';
+import { LOCK_NAMES, STATE_DIRS } from './names.mjs';
 
 const LIMITS = { maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 };
 
@@ -21,7 +22,7 @@ export function fastLaneSettings(hb = {}) {
 
 // Classes come from the path alone; the coordinator still inspects the exact diff before attesting.
 export function fastLanePathClass(file) {
-  if (/^(\.hornbook|\.harness|\.agents|\.claude|\.archon)\//.test(file) || /^(hornbook|harness)\.lock\.json$/.test(file)) return 'harness';
+  if (LOCK_NAMES.includes(file) || [...STATE_DIRS, '.agents', '.claude', '.archon'].some((dir) => file.startsWith(`${dir}/`))) return 'harness';
   const parts = file.split('/'), name = parts.pop();
   if (parts.some((dir) => ['test', 'tests', 'docs', 'changelog.d', '.changeset'].includes(dir))
     || name.includes('.test.') || name === 'README.md' || name.startsWith('CHANGELOG')) return 'support';

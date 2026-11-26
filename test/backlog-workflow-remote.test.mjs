@@ -6,7 +6,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { clone, git, ledgerTip, makeProject, makeReady, refine, run, task, writeJsonFile } from './backlog-helpers.mjs';
-import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { fetchLedger, git as ledgerGit, refs, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { thisHb } from '../src/changes.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -136,6 +137,24 @@ test('Git directory pointers preserve a trailing space when comparing local endp
   assert.match(result.stderr, /routing refused.*distinct from origin/);
   assert.deepEqual(evidence.contacts(), []);
   absent(spaced, LEDGER);
+});
+
+test('a file URL with a trailing space refuses before pushing to the repository origin reaches', { skip: process.platform === 'win32' }, () => {
+  const { root, project, publicRepo, privateRepo } = fixture();
+  const spaced = `${privateRepo} `;
+  fs.renameSync(publicRepo, spaced);
+  git(spaced, 'update-ref', 'refs/heads/origin-probe', 'main');
+  git(project, 'remote', 'set-url', 'origin', `${pathToFileURL(privateRepo).href} `);
+  git(project, 'remote', 'set-url', REMOTE, spaced);
+  assert.match(git(project, 'ls-remote', '--heads', 'origin'), /refs\/heads\/origin-probe/);
+
+  const evidence = trace(root, 'file-url-space.trace');
+  const result = run(project, ['init', '--prefix', 'DH'], { ...COORD, env: evidence.env });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /routing refused.*local Git endpoint for origin/);
+  assert.deepEqual(evidence.contacts(), []);
+  absent(spaced, LEDGER);
+  absent(privateRepo, LEDGER);
 });
 
 test('a non-UTF-8 origin path cannot be mistaken for a distinct local repository', { skip: process.platform === 'win32' }, (t) => {
@@ -287,6 +306,19 @@ test('two clones adopt the same private ledger and keep public refs and snapshot
   assert.equal(git(other, 'rev-parse', 'refs/remotes/origin/hb/backlog'), publicLedger);
   absent(publicRepo, LEDGER);
   assert.match(run(other, ['list', '--no-fetch', '--ref', publicLedger]).stderr, /snapshot is outside the history/);
+});
+
+test('the ledger reads a packed private integration ref with a non-breaking space', () => {
+  const { project, privateRepo } = fixture();
+  const branch = 'release/stable\u00a0';
+  const route = resolveWorkflowRoute(project, workflowConfig(project, ledgerGit), ledgerGit);
+  const ref = route.ref(branch);
+  const head = git(privateRepo, 'rev-parse', 'main');
+  git(privateRepo, 'update-ref', `refs/heads/${branch}`, head);
+  fetchLedger(project, route);
+  git(project, 'pack-refs', '--all');
+  assert.equal(fs.existsSync(path.join(project, '.git', ref)), false);
+  assert.equal(refs(project, route).get(ref), head);
 });
 
 function ready({ seedPublic = false } = {}) {

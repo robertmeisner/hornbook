@@ -668,7 +668,13 @@ async function runRetainedCheck(snapshot, detail) {
       if (opts.check && ACTIVE.includes(detail.status) && !opts.close && !opts.reconcile && opts.digest === undefined) {
         return commands.run({ run: id, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null });
       }
-      guardWorkflowWrite(config);
+      const workflow = currentWorkflow(detail.workflow_name);
+      // The retained host still validates the proposal or checks that closing only changes its local journal.
+      const localClose = opts.close && workflow === 'hornbook-integrate';
+      const proposalRead = !opts.close && ['hornbook-adjudicate', 'hornbook-recheck'].includes(workflow);
+      if (!(opts.check && !opts.wait && detail.id === id && !opts.reconcile && opts.digest === undefined && (localClose || proposalRead))) {
+        guardWorkflowWrite(config);
+      }
     } else if (opts.digest !== undefined) {
       // A protected recheck can inspect a proposal without writing refs. Confirming it writes a receipt.
       guardWorkflowWrite(config);

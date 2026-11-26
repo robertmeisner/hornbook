@@ -126,7 +126,7 @@ export function refs(repo, route = originRoute) {
     let map = refFiles(commonDir(repo), prefixes);
     if (!map) {
       map = new Map();
-      for (const line of git(repo, ['for-each-ref', '--format=%(objectname) %(refname)', ...prefixes], { allowFail: true }).out.split('\n')) {
+      for (const line of git(repo, ['for-each-ref', '--format=%(objectname) %(refname)', ...prefixes], { allowFail: true, raw: true }).out.split('\n')) {
         const [sha, ref] = line.split(' ');
         if (ref) map.set(ref, sha);
       }

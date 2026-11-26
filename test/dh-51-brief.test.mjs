@@ -424,7 +424,7 @@ describe('hb brief: the whole project', () => {
     setActive(project);
     commitAll(project, 'activate rel-A');
     git(project, 'push', '-q', 'origin', 'main');
-    assert.deepEqual(releaseOf(project), { id: 'rel-A', committed: true, pushed: 'pushed', drift: 0 });
+    assert.deepEqual(releaseOf(project), { id: 'rel-A', committed: true, pushed: 'pushed', drift: 0, bases: [] });
     fs.appendFileSync(activeFile(project), ' ');
     assert.equal(releaseOf(project).committed, false);
     commitAll(project, 'touch the activation');
@@ -439,6 +439,24 @@ describe('hb brief: the whole project', () => {
     assert.match(briefText(unreadable), /drift: unavailable: .+/);
     fs.rmSync(activeFile(project));
     assert.deepEqual(releaseOf(project), { unavailable: 'no active harness in this project' });
+  });
+
+  test('DH-1091 AC 3: the release part names the git bases the active release pins, or none pinned', () => {
+    const { project } = releaseProject();
+    setActive(project);
+    const releaseRowsOf = () => {
+      const lines = briefText(brief(project, { fetch: false, now: NOW, archon: emptyArchon })).split('\n');
+      const start = lines.indexOf('release');
+      return lines.slice(start + 1, lines.findIndex((line, i) => i > start && !line.startsWith('  ')));
+    };
+    assert.ok(releaseRowsOf().includes('  bases: none pinned'));
+    const file = path.join(project, '.harness/releases/rel-A/bases.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ 'git:fake/domain@0.1': { version: '0.1.0', tag: 'v0.1.0', commit: 'd'.repeat(40) } }));
+    assert.ok(releaseRowsOf().includes('  bases: git:fake/domain@0.1 0.1.0'));
+    assert.deepEqual(releaseOf(project).bases, [{ id: 'git:fake/domain@0.1', version: '0.1.0' }]);
+    fs.writeFileSync(file, '{');
+    assert.match(releaseRowsOf().find((line) => line.startsWith('  bases:')), /^ {2}bases: unavailable: .+/);
   });
 
   test('runs in progress give the short id, workflow, task, status, step and elapsed time, and an unreadable list says so', () => {

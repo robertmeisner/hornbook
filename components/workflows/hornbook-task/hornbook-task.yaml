@@ -221,7 +221,7 @@ nodes:
 
             {{policy-core}}
 
-            Whether this session continues the implementer's or starts fresh, read `git log` and `git diff origin/<integration>...HEAD` before you edit, or the exact range the message's Review range line names on a private workflow route (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
+            Whether this session continues the implementer's or starts fresh, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. On a private workflow route, diff the exact range the message's Review range line names instead. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
             If .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once before your closest checks.
 

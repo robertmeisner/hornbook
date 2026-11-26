@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { sha256 } from '../../src/util.mjs';
 
 export const datasetName = 'swe-bench/swe-bench-verified';
@@ -24,7 +25,7 @@ function trustedFile(root, name) {
 }
 
 // Shared by the preview, local admission and the offline verifier handoff.
-export function validateStagedInputs(config, plan) {
+export function validateStagedInputs(config, plan, { initializePreview = false } = {}) {
   const { dataset } = config;
   if (!hash.test(dataset?.snapshotSha256 ?? '') || typeof dataset.snapshot !== 'string') {
     throw new Error('Expected an independently recorded dataset snapshot digest');
@@ -80,8 +81,12 @@ export function validateStagedInputs(config, plan) {
     return { id, repo: row.repo, base: row.base_commit, instruction, instructionSha256: sha256(files['instruction.md']),
       source, expected, testSha256: sha256(files['tests/test.sh']), configSha256: sha256(files['tests/config.json']) };
   });
-  Object.assign(plan.dataset, { adapter, snapshotSha256: dataset.snapshotSha256 });
-  plan.instances = Object.fromEntries(instances.map(({ id, repo, base, instructionSha256, source }) =>
+  const instancePins = Object.fromEntries(instances.map(({ id, repo, base, instructionSha256, source }) =>
     [id, { repo, base, instructionSha256, verifierImage: source.verifierImage, verifierSeconds: source.verifierSeconds }]));
+  if (plan.mode === 'subscription-preview' && !initializePreview && !isDeepStrictEqual(plan.instances, instancePins)) {
+    throw new Error('Verifier inputs differ from the subscription preview');
+  }
+  Object.assign(plan.dataset, { adapter, snapshotSha256: dataset.snapshotSha256 });
+  plan.instances = instancePins;
   return instances;
 }

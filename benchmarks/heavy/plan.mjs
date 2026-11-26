@@ -48,7 +48,7 @@ export function makePlan(project, config, env = process.env) {
   };
   if (subscription) {
     plan.dataset.snapshotSha256 = dataset.snapshotSha256;
-    validateStagedInputs(config, plan);
+    validateStagedInputs(config, plan, { initializePreview: true });
   }
   return plan;
 }

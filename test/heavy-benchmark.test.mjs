@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/analysis.mjs';
@@ -77,8 +77,12 @@ test('checks the rendered nodes including an explicit override and refuses a fal
   await t.test('subscription preview refuses effective route drift', () => {
     const fixture = subscriptionFixture('drift');
     const { project, config, env, card, install, installed, harnessConfig } = fixture;
+    const { DISABLE_AUTOUPDATER: _autoupdater, ...updatesDefault } = env;
+    assert.throws(() => makePlan(project, config, updatesDefault), /arms differ in traffic.*DISABLE_AUTOUPDATER/);
+    assert.throws(() => makePlan(project, config, { ...env, DISABLE_AUTOUPDATER: '0' }), /arms differ in traffic.*DISABLE_AUTOUPDATER/);
     const { launch } = makePlan(project, config, env);
-    const effective = { model: config.model, effort: 'medium', effortOverride: null, nonessentialTraffic: null, doNotTrack: '1' };
+    const effective = { model: config.model, effort: 'medium', effortOverride: null, nonessentialTraffic: null,
+      disableAutoupdater: '1', doNotTrack: '1' };
     assert.deepEqual(launch.plain.effective, effective);
     assert.deepEqual(launch.harness.effective, effective);
     assert.equal(launch.harness.task.effort, 'medium');
@@ -155,6 +159,10 @@ test('checks the rendered nodes including an explicit override and refuses a fal
     writeFileSync(duplicate, readFileSync(installed));
     assert.throws(() => makePlan(project, config, env), /Installed workflows differ/);
     rmSync(duplicate);
+    const alias = join(dirname(installed), '..', 'extra');
+    symlinkSync(dirname(installed), alias, 'junction');
+    assert.throws(() => makePlan(project, config, env), /Installed workflows differ/);
+    rmSync(alias);
 
     const databaseFile = join(env.ARCHON_HOME, 'archon.db');
     const sqlite = process.getBuiltinModule?.('node:sqlite');
@@ -264,7 +272,8 @@ function subscriptionFixture(name) {
   const executable = '#!/bin/sh\nexit 1\n';
   writeFileSync(client, executable, { mode: 0o700 });
   const env = { HOME: TEST_TMP, HB_HOME: join(TEST_TMP, `${name}-tools`), PATH: process.env.PATH, ARCHON_HOME: archonHome,
-    CLAUDE_BIN_PATH: client, CLAUDE_CONFIG_DIR: plainConfig, HB_CLAUDE_CONFIG_DIR: harnessConfig, DO_NOT_TRACK: '1' };
+    CLAUDE_BIN_PATH: client, CLAUDE_CONFIG_DIR: plainConfig, HB_CLAUDE_CONFIG_DIR: harnessConfig,
+    DO_NOT_TRACK: '1', DISABLE_AUTOUPDATER: '1' };
   const archonVersion = '0.14.0', archonCommit = '8def159a6b2c23e832a5283b4131cfffd9af9344';
   const platform = hostPlatform(), binary = process.platform === 'win32' ? 'archon.exe' : 'archon';
   const tool = { version: archonVersion, tag: `v${archonVersion}`, repo: 'coleam00/Archon', bin: { [platform]: binary },
@@ -304,7 +313,7 @@ function subscriptionFixture(name) {
         : rendered;
       for (const root of [join(dir, 'archon/hornbook'), join(project, '.archon/workflows/hornbook')]) {
         mkdirSync(join(root, name), { recursive: true });
-        writeFileSync(join(root, file), source);
+        writeFileSync(join(root, file), `name: ${name}\n${source}`);
       }
     }
     writeJson(join(dir, 'archon/hornbook/.shared/identity.json'), { release: id, lockFingerprint, provider: 'claude', model, effort });
@@ -433,6 +442,14 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
     const preview = makePlan(project, config, env);
     assert.equal(preview.dataset.snapshotSha256, config.dataset.snapshotSha256);
     assert.deepEqual(validateStagedInputs(config, preview).map(({ id }) => id), preview.ids);
+    const [id] = preview.ids;
+    const source = config.sources[id];
+    for (const change of [{ verifierImage: `sha256:${'f'.repeat(64)}` }, { verifierSeconds: source.verifierSeconds + 1 }]) {
+      const changed = { ...config, sources: { [id]: { ...source, ...change } } };
+      const pins = structuredClone(preview.instances);
+      assert.throws(() => validateStagedInputs(changed, preview), /Verifier inputs differ from the subscription preview/);
+      assert.deepEqual(preview.instances, pins);
+    }
     const { snapshot, path } = config.dataset;
     const changedSnapshot = readFileSync(snapshot, 'utf8') + '\n';
     writeFileSync(snapshot, changedSnapshot);
@@ -447,7 +464,7 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
     writeFileSync(join(dataset, plan.ids[0], 'instruction.md'), plan.ids[0]);
     const verifierInputs = { dataset: local.dataset, sources: local.sources };
     assert.deepEqual(validateStagedInputs(verifierInputs, {
-      ...plan, mode: 'subscription-preview', dataset: admission.plan.dataset,
+      ...plan, mode: 'subscription-preview', dataset: admission.plan.dataset, instances: admission.plan.instances,
     }), admission.instances);
   });
 });

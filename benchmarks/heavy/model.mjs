@@ -5,6 +5,7 @@ import { parseTask } from '../../components/backlog/lib/format.mjs';
 import { launchEnv, rewriteEffort, runEnv } from '../../src/archon.mjs';
 import { parseNodes } from '../../src/models.mjs';
 import { sharedWorkflowFile, stateRel, workflowLayout } from '../../src/names.mjs';
+import { stepEnv } from '../../src/node-env.mjs';
 import { readActive, readRelease } from '../../src/project.mjs';
 import { boundaryDotenv } from '../../src/step-boundary.mjs';
 import { hostPlatform, toolPath } from '../../src/tools.mjs';
@@ -14,7 +15,7 @@ const routeField = /^(fallbackModel|providerConfig|env)$/;
 const composedNode = /^(hb_rounds|loop_group|include|workflow|uses)$/;
 const previewHeader = /^(name|description|provider|model|effort|nodes)$/;
 const previewNode = /^(provider|model|effort|bash|prompt|loop|depends_on|when|trigger_rule|mutates_checkout|output_format|systemPrompt|maxBudgetUsd|skills|context)$/;
-const previewEnv = /^(HOME|PATH|ARCHON_HOME|HB_HOME|TMPDIR|USER|LOGNAME|TERM|LANG|LC_ALL|PWD|OLDPWD|SHLVL|_|GIT_CONFIG_GLOBAL|GIT_CONFIG_NOSYSTEM|DO_NOT_TRACK|CLAUDE_BIN_PATH|CLAUDE_CONFIG_DIR|HB_CLAUDE_CONFIG_DIR|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC|CLAUDE_CODE_EFFORT_LEVEL)$/;
+const previewEnv = /^(HOME|PATH|ARCHON_HOME|HB_HOME|TMPDIR|USER|LOGNAME|TERM|LANG|LC_ALL|PWD|OLDPWD|SHLVL|_|GIT_CONFIG_GLOBAL|GIT_CONFIG_NOSYSTEM|DO_NOT_TRACK|DISABLE_AUTOUPDATER|CLAUDE_BIN_PATH|CLAUDE_CONFIG_DIR|HB_CLAUDE_CONFIG_DIR|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC|CLAUDE_CODE_EFFORT_LEVEL)$/;
 const archonVersion = '0.14.0';
 const archonCommit = '8def159a6b2c23e832a5283b4131cfffd9af9344';
 const providerId = 'coleam00/Archon/plugins/provider-claude';
@@ -337,7 +338,11 @@ export function previewSubscription(project, config, env) {
       release.archon.workflowPlugins?.length || release.components?.['read-guard']?.enabled ||
       release.plugins?.some(plugin => /read-guard/.test(plugin.id))) throw new Error('Unverified release model, effort or plugin route');
   const installed = workflowLayout(project, 'installed').installed;
-  if (!isDeepStrictEqual(readWorkflows(join(project, installed), /\.ya?ml$/), sources)) {
+  const workflowRoot = join(project, installed);
+  // Archon dereferences links during source capture, so a link can add a second copy of a workflow.
+  if (!lstatSync(workflowRoot, { throwIfNoEntry: false })?.isDirectory() ||
+      readdirSync(workflowRoot, { recursive: true, withFileTypes: true }).some(entry => entry.isSymbolicLink()) ||
+      !isDeepStrictEqual(readWorkflows(workflowRoot, /\.ya?ml$/), sources)) {
     throw new Error('Installed workflows differ from the pinned release');
   }
 
@@ -386,17 +391,20 @@ export function previewSubscription(project, config, env) {
     const effortOverride = boundary.CLAUDE_CODE_EFFORT_LEVEL ?? null;
     return { model, effort: effortOverride ?? effort, effortOverride,
       nonessentialTraffic: boundary.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? null,
+      disableAutoupdater: boundary.DISABLE_AUTOUPDATER ?? null,
       doNotTrack: boundary.DO_NOT_TRACK ?? null };
   };
   // Archon 0.14.0 strips both CLAUDE_CODE_* overrides at startup. Dotenv and registered overrides are refused above.
-  const { CLAUDE_CODE_EFFORT_LEVEL: _effort, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: _traffic, ...harnessBoundary } = harnessEnv;
+  const { CLAUDE_CODE_EFFORT_LEVEL: _effort, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: _traffic, ...harnessBoundary } =
+    stepEnv(harnessEnv, undefined, {});
   const plainLaunch = effective(env, choice);
   const harnessLaunch = effective(harnessBoundary, bindings[`${taskWorkflow}.implement`]);
   if (plainLaunch.model !== harnessLaunch.model || plainLaunch.effort !== harnessLaunch.effort) {
     throw new Error('The subscription arms differ in model or effort (check CLAUDE_CODE_EFFORT_LEVEL)');
   }
-  if (plainLaunch.nonessentialTraffic !== harnessLaunch.nonessentialTraffic || plainLaunch.doNotTrack !== harnessLaunch.doNotTrack) {
-    throw new Error('The subscription arms differ in traffic settings (check CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC and DO_NOT_TRACK)');
+  if (plainLaunch.nonessentialTraffic !== harnessLaunch.nonessentialTraffic ||
+      plainLaunch.disableAutoupdater !== harnessLaunch.disableAutoupdater || plainLaunch.doNotTrack !== harnessLaunch.doNotTrack) {
+    throw new Error('The subscription arms differ in traffic settings (check CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, DISABLE_AUTOUPDATER and DO_NOT_TRACK)');
   }
   return {
     release: pin,

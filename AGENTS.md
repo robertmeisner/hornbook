@@ -8,6 +8,8 @@ Every task is refined with `hb run harness-groom --task <id>`, and every code ch
 
 Eligible tasks may use the owner-approved fast lane in place of the full groom; approval, independent review and owner acceptance remain required. All other tasks use the mandatory workflows above.
 
+Owner rule of 2026-11-26 (`human:robert`, in the coordinator session: "file the fast lane task and use it for small fixes - MAYBE LOOSEN UP SMALL TASK DEFNITION ?"): small fixes use the fast lane. Before the groom of a small fix, the coordinator considers the lane: when the fix fits the lane's caps, it writes the card with one to three observable acceptance criteria, records `hb task fast-lane <id> --attest observable`, and the PO approves READY without harness-groom. On any doubt the coordinator falls back with `hb task fast-lane <id> --full`, which sends the task to the ordinary groom route. The rule covers tasks not yet groomed only; a task that has been through harness-groom keeps the full route. Tracked by DH-1087.
+
 ## Workflow nodes are bounded
 
 Inside a workflow node an agent performs only that node's assignment, once. It does not start workflow runs, claims or backlog writes because of the rules in this file; these rules address the coordinator and interactive sessions, as the Orchestration line of the shipped policy says.

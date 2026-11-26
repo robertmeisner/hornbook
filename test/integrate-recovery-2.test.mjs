@@ -146,7 +146,7 @@ test('a route refusal keeps a checked integration eligible for local closing', a
   fs.writeFileSync(path.join(p.project, 'harness.json'), '{ invalid');
   await assert.rejects(check(p, run), /workflowRemote routing refused.*invalid JSON/);
   assert.equal(originMain(p), before);
-  assert.equal(journal(p, run).intent, undefined);
+  assert.equal(journal(p, run).intent, null);
   assert.equal(closeIntegrate(p.project, run, COORD).closedAt, 'checked');
   assert.equal(verifies(p).length, 0);
 });

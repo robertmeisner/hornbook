@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.244",
-  "content": "dba65b7d33b7b0ec8160f3f0bc08b547663f3905b86a35aefe4c1a9aa9e9cef7",
-  "lockFingerprint": "43e41227b4317c6fef0233f2f0fc070440331e261404aac920d05d2cca9a523b",
+  "release": "hornbook-0.12.245",
+  "content": "e63c10b0e47040b67109035beb02df6b01a25c59f00074823c8a752f57f4e5ee",
+  "lockFingerprint": "d9eb9cfd66993ecb49c823acd91e7d77f9d2edde97bdad46607a77de6e7d608a",
   "builder": {
-    "version": "0.12.244",
-    "fingerprint": "e606a41481982a8513ba11ab1ea7db6f6ca641290db148e16ea0a993f6692f42",
-    "hostFingerprint": "934cdb5eca4bf29938c6af15c57c4f6d2cf392da9f749f5edc5d5a981ab86f33",
+    "version": "0.12.245",
+    "fingerprint": "af6c583ccfe79e7c7d57b26791f55087e0df6cc95a6ed1f6de6b7ceff23cd10f",
+    "hostFingerprint": "40ad363683434ecb730236efb61db72c6eec9684e0689b7dcbf40f51972c6dcd",
     "revision": null,
-    "sourceContent": "30fc6aedc7b62d50d90e56a3571b3dc9aaa7ce3819595d9f8458bfce18ace8c8",
-    "source": "files:30fc6aedc7b62d50d90e56a3571b3dc9aaa7ce3819595d9f8458bfce18ace8c8"
+    "sourceContent": "96b779e60c679639f1339e2b3347e4980fafb7a9111145663a33e0d87157c897",
+    "source": "files:96b779e60c679639f1339e2b3347e4980fafb7a9111145663a33e0d87157c897"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -101,8 +101,8 @@
     "hornbook-selftest": {},
     "hornbook-task": {
       "review-r1": {
-        "usd": 15,
-        "samples": 0
+        "usd": 13.27,
+        "samples": 5
       },
       "fix-r1": {
         "usd": 15,
@@ -127,11 +127,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.244",
-    "fingerprint": "e606a41481982a8513ba11ab1ea7db6f6ca641290db148e16ea0a993f6692f42",
+    "version": "0.12.245",
+    "fingerprint": "af6c583ccfe79e7c7d57b26791f55087e0df6cc95a6ed1f6de6b7ceff23cd10f",
     "revision": null,
-    "source": "files:30fc6aedc7b62d50d90e56a3571b3dc9aaa7ce3819595d9f8458bfce18ace8c8",
-    "sourceContent": "30fc6aedc7b62d50d90e56a3571b3dc9aaa7ce3819595d9f8458bfce18ace8c8"
+    "source": "files:96b779e60c679639f1339e2b3347e4980fafb7a9111145663a33e0d87157c897",
+    "sourceContent": "96b779e60c679639f1339e2b3347e4980fafb7a9111145663a33e0d87157c897"
   },
   "previous": null,
   "history": []

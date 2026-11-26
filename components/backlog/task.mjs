@@ -25,7 +25,7 @@ import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId,
 import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 import { parseTaskArgs } from './lib/task-args.mjs';
-import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, originRoute, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
+import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -1467,7 +1467,7 @@ function assertRemoteBranch(branch, source) {
   const found = remoteGit(['ls-remote', '--exit-code'], [`refs/heads/${branch}`]);
   if (found.status === 2 || (call.route.key && found.ok && !found.out.split('\n').some((line) => line.split('\t')[1] === `refs/heads/${branch}`))) throw new Error(source
     ? `${routeName()} has no ${branch}. It is the integration of source task ${source}. If the local branch ${JSON.stringify(branch)} exists, push that exact branch to ${routeName()} under your existing authority. Or create the new task without --source-task to use the ledger defaults; leave source task ${source} unchanged.`
-    : `${routeName()} has no ${branch}. If ${branch} exists locally, push it: git push ${routeName()} ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
+    : `${routeName()} has no ${branch}. If the local branch ${JSON.stringify(branch)} exists, push that exact branch to ${routeName()} under your existing authority. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
   if (call.route.key && !found.ok) throw new Error(fetchFailure(branch, found.err, call.route));
 }
 
@@ -2858,7 +2858,9 @@ const commands = {
     const removeCommand = `git worktree remove --force "${dir}"`;
     if (opts.noPush) return reply('no-push', { release: { from: branchRelease, to: active }, from: head, to, worktree: dir }, `${id} refreshed in ${dir}: merged ${routeName()}/${integration} into ${branch} (${branchRelease} -> ${active}); nothing was pushed.${pushNote}\nInspect it with: git -C "${dir}" log --oneline -3\nPush it with: ${pushCommand}\nRemove it with: ${removeCommand}`);
     let pushed;
-    try { pushed = lockRetry(() => remoteGit(['push'], [`HEAD:refs/heads/${branch}`], dir)); }
+    try {
+      pushed = lockRetry(() => pushWorkflowRefs(call.project, git, [], [`HEAD:refs/heads/${branch}`], { cwd: dir, route: call.route, env: call.env }));
+    }
     catch (e) {
       if (!call.route.key) throw e;
       throw new Error(`${e.message}; the merged result is kept at ${dir}`);

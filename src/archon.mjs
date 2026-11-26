@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { guardWorkflowRemote, guardWorkflowWrite, pushWorkflowRefs, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
@@ -849,7 +849,11 @@ export function latestAttemptOf(project, runId) {
 }
 
 export const taskScript = (project, args, { exec = run, script, ...opts } = {}) => {
-  if (taskWritesWorkflowRefs(args)) guardWorkflowWrite(workflowConfig(project, routeGit));
+  if (taskWritesWorkflowRefs(args)) {
+    const config = workflowConfig(project, routeGit);
+    guardWorkflowWrite(config);
+    guardWorkflowRemote(config.alias, 'task');
+  }
   stillWorking(`task ${args[0]}`);
   const res = exec(process.execPath, [script ?? statePath(project, 'bin/task.mjs'), ...args], {
     cwd: project, allowFail: true, ...opts, ...(script && { env: { ...(opts.env ?? process.env), HB_PROJECT: project } }),
@@ -943,10 +947,10 @@ function deliver(project, trustedId, provenanceId, status, head, runBranch, runI
   if (forward.error) return refuse(`cannot compare ${branch} with run head ${head.slice(0, 12)}: ${forward.error}; not pushed`, sha);
   if (!forward) return refuse(`origin ${branch} is at ${sha.slice(0, 12)}, which is not an ancestor of run head ${head.slice(0, 12)}; not pushed`, sha);
   if (status.claim?.branch !== branch) return refuse(`${id} has no active claim on ${branch}; not pushed`, sha);
-  try { guardWorkflowWrite(workflowConfig(project, routeGit)); }
+  let pushed;
+  try { pushed = pushWorkflowRefs(project, routeGit, ['-q', `--force-with-lease=refs/heads/${branch}:${sha}`], [`${head}:refs/heads/${branch}`]); }
   catch (e) { return refuse(e.message, sha); }
-  const pushed = git(project, 'push', '-q', `--force-with-lease=refs/heads/${branch}:${sha}`, 'origin', `${head}:refs/heads/${branch}`);
-  if (!pushed.ok) return refuse(`git push of ${head.slice(0, 12)} to ${branch} failed: ${pushed.stderr.trim() || `git exited ${pushed.status}`}; not pushed`, sha);
+  if (!pushed.ok) return refuse(`git push of ${head.slice(0, 12)} to ${branch} failed: ${pushed.err || `git exited ${pushed.status}`}; not pushed`, sha);
   // The branch has moved; a failed refresh of the local tracking ref does not undo that.
   fetchBranch(project, branch);
   return { branch, from: sha, to: head, outcome: 'pushed' };

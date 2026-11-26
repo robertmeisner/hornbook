@@ -52,6 +52,9 @@ import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 
+// The verified host snapshot binds this capability to its CLI and push implementation.
+const WORKFLOW_PUSH_GUARD = 1;
+
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
   console.error(`hb: stdout: ${e.message.replace(/[\r\n]+/g, ' ')}`);
@@ -544,7 +547,7 @@ function afterActivation(write) {
 const invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || cmd === 'trust' || noHarnessProject(project));
 if (!globalCommand && !opts.help) {
   const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
-  const writesRefs = (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
+  const writesRefs = cmd === 'deliver' || (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
   for (const dir of projects) guardStagedWorkflow(dir, cmd, writesRefs);
 }
 
@@ -641,6 +644,14 @@ async function selectedHost(runId) {
   return verifiedHost(hostForRun(runId).bound);
 }
 
+function hasWorkflowPushGuard(snapshot) {
+  return fs.readFileSync(path.join(snapshot, 'bin/hb.mjs'), 'utf8').split(/\r?\n/).includes(`const WORKFLOW_PUSH_GUARD = ${WORKFLOW_PUSH_GUARD};`);
+}
+
+function requireWorkflowPushGuard(snapshot) {
+  if (!hasWorkflowPushGuard(snapshot)) throw new Error('workflowRemote routing refused: the retained host lacks the workflow push guard; use a current release for operations that write Hornbook refs');
+}
+
 async function runHost(snapshot) {
   const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true });
   const handlers = new Map();
@@ -660,7 +671,8 @@ async function runHost(snapshot) {
 async function runRetainedCheck(snapshot, detail) {
   const config = workflowConfig(project, routeGit);
   guardWorkflowRemote(config.alias, 'run');
-  if (config.manifestError) {
+  if (config.manifestError || !hasWorkflowPushGuard(snapshot)) {
+    let readOnly;
     if (detail) {
       const id = opts.check ?? opts.wait;
       const stored = storedRunVerdict(detail, id, opts);
@@ -670,14 +682,16 @@ async function runRetainedCheck(snapshot, detail) {
       }
       const workflow = currentWorkflow(detail.workflow_name);
       // The retained host still validates the proposal or checks that closing only changes its local journal.
-      const localClose = opts.close && workflow === 'hornbook-integrate';
+      const localClose = opts.check && !opts.wait && opts.close && workflow === 'hornbook-integrate';
       const proposalRead = !opts.close && ['hornbook-adjudicate', 'hornbook-recheck'].includes(workflow);
-      if (!(opts.check && !opts.wait && detail.id === id && !opts.reconcile && opts.digest === undefined && (localClose || proposalRead))) {
-        guardWorkflowWrite(config);
-      }
-    } else if (opts.digest !== undefined) {
-      // A protected recheck can inspect a proposal without writing refs. Confirming it writes a receipt.
+      readOnly = detail.id === id && !opts.reconcile && opts.digest === undefined && (localClose || proposalRead);
+    } else {
+      // A protected recheck without confirmation only inspects its proposal.
+      readOnly = opts.digest === undefined && !opts.reconcile && !opts.close;
+    }
+    if (!readOnly) {
       guardWorkflowWrite(config);
+      requireWorkflowPushGuard(snapshot);
     }
   }
   process.exitCode = await runHost(snapshot);
@@ -1388,6 +1402,7 @@ if (asked) {
           releaseFacts(bound.release, bound.dir, await hostParser(snapshot, bound.release.id));
         };
         await revalidate();
+        requireWorkflowPushGuard(snapshot);
         const lane = await import(pathToFileURL(path.join(snapshot, 'src/lane.mjs')).href);
         const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
         const installed = await import(pathToFileURL(path.join(snapshot, 'src/project.mjs')).href);
@@ -1398,7 +1413,10 @@ if (asked) {
         // A release built before hb lane existed has a host without it; that host would only print the usage text.
         if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');
         if (retainedDetail) await runRetainedCheck(snapshot, retainedDetail);
-        else process.exitCode = await runHost(snapshot);
+        else {
+          if (cmd !== 'lane' || args[0] === 'land') requireWorkflowPushGuard(snapshot);
+          process.exitCode = await runHost(snapshot);
+        }
       } else await handler();
     } else await handler();
   } catch (err) {

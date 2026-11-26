@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireHeavyCheckSync, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
@@ -636,16 +636,19 @@ function pushProofOf(j, candidate, runId, nonce, text) {
 // Runs this run's push of the candidate, with its output written to the attempt's own file. `j` gives the integration
 // branch and the pinned target; a lane passes its own.
 export function push(project, j, candidate, runId, nonce, fence, ledger) {
-  try { guardWorkflowWrite(workflowConfig(project, routeGit)); }
-  catch (e) { return { error: e.message }; }
   const dst = `refs/heads/${j.integration}`;
   const file = attemptFile(project, nonce);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const fd = fs.openSync(file, 'w');
+  const flags = ['--porcelain', '--atomic', `--force-with-lease=${dst}:${j.target}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`];
+  const refs = [`${candidate}:${dst}`, `${fence}:refs/heads/hb/backlog`];
   let res;
   try {
-    res = spawnSync('git', ['push', '--porcelain', '--atomic', 'origin', `--force-with-lease=${dst}:${j.target}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`, `${candidate}:${dst}`, `${fence}:refs/heads/hb/backlog`], { cwd: project, stdio: ['ignore', fd, fd], windowsHide: true });
-  } finally { fs.closeSync(fd); }
+    res = pushWorkflowRefs(project, routeGit, flags, refs, { run(cwd, args) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const fd = fs.openSync(file, 'w');
+      try { return spawnSync('git', args, { cwd, stdio: ['ignore', fd, fd], windowsHide: true }); }
+      finally { fs.closeSync(fd); }
+    } });
+  } catch (e) { return { error: e.message }; }
   const text = fs.readFileSync(file, 'utf8');
   const { proof, flag, out } = pushProofOf(j, candidate, runId, nonce, text);
   if (res.status === 0 && proof) return { proof };

@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { agentAuth } from './doctor.mjs';
 import { assertStoreSeparate, manifestName, manifestPath, statePath } from './names.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
@@ -138,7 +140,8 @@ function addLocalRemote(dir) {
   // A project without a commit has nothing to publish yet; otherwise the current commit lands on main, tracking it, and
   // Archon's origin/HEAD names it too.
   if (git(dir, 'rev-parse', '--verify', '--quiet', 'HEAD').ok) {
-    run('git', ['push', '-q', '-u', 'origin', `${branch}:main`], { cwd: dir });
+    const pushed = pushWorkflowRefs(dir, routeGit, ['-q', '-u'], [`${branch}:main`]);
+    if (!pushed.ok) throw new Error(`git push -q -u origin ${branch}:main exited ${pushed.status}: ${pushed.err.slice(-800)}`);
     run('git', ['remote', 'set-head', 'origin', 'main'], { cwd: dir });
   }
   return bare;

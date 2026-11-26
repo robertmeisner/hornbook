@@ -146,6 +146,15 @@ export const originRoute = {
 
 export const workflowRef = (model, branch) => (model.route ?? originRoute).ref(branch);
 
+export function pushWorkflowRefs(project, git, flags, refs, { cwd = project, route, run = git, env = process.env } = {}) {
+  guardWorkflowGitContext(env);
+  const config = workflowConfig(project, git);
+  guardWorkflowWrite(config);
+  if (route && config.alias !== route.alias) throw refuse('the workflow remote changed during the command; retry');
+  guardWorkflowRemote(config.alias, 'push', Boolean(route));
+  return (route ?? originRoute).run(run, cwd, ['push', ...flags], refs);
+}
+
 function endpoint(cwd, url, git) {
   if (!url || /[\r\n\0]/.test(url) || url.includes('::') && !url.includes('://')) throw refuse('a Git endpoint is ambiguous or unsupported');
   const scp = !url.includes('://') && !path.isAbsolute(url) && /^(?:([^@/:]+)@)?([^/:]+):(.+)$/.exec(url);
@@ -178,7 +187,13 @@ function endpoint(cwd, url, git) {
   try {
     // Git file transports differ in their handling of URL escaping. Accept a literal local path or an unescaped file URL.
     if (url.startsWith('~') || url.split(/[\\/]/).includes('..') || (/^file:\/\//i.test(url) && /[%?#]/.test(url))) throw new Error();
-    const local = fs.realpathSync(/^file:\/\//i.test(url) ? fileURLToPath(url) : path.resolve(cwd, url));
+    let target = /^file:\/\//i.test(url) ? fileURLToPath(url) : url;
+    if (!path.isAbsolute(target)) {
+      const top = git(cwd, ['rev-parse', '--show-toplevel'], { allowFail: true, raw: true });
+      if (!top.ok) throw new Error();
+      target = path.resolve(top.out.replace(/\r?\n$/, ''), target);
+    }
+    const local = fs.realpathSync(target);
     // A worktree path, its administrative directory and the common directory can all address the same refs.
     const dotGit = path.join(local, '.git');
     const resolved = git(cwd, ['--git-dir', fs.existsSync(dotGit) ? dotGit : local, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
@@ -186,10 +201,10 @@ function endpoint(cwd, url, git) {
     if (!resolved.ok) throw new Error();
     const gitdir = fs.realpathSync(resolved.out.replace(/\r?\n$/, ''));
     const stat = fs.statSync(gitdir, { bigint: true });
-    // A directory alone is insufficient: the transport can also try a sibling with a .git suffix.
     if (!stat.isDirectory()) throw new Error();
     const identity = `local:${stat.dev}:${stat.ino}`;
-    return { identity, repository: identity, url: gitdir };
+    // Git's transport tries a nested .git first. Keep the path we verified instead of replacing it with its common dir.
+    return { identity, repository: identity, url: local };
   } catch { throw refuse('a local Git endpoint could not be resolved to a Git repository'); }
 }
 
@@ -250,7 +265,7 @@ export function resolveWorkflowRoute(project, { primary, checkout, alias }, git)
     matchesReadOnly: (cwd, value) => {
       try { return endpoint(cwd, value, routeGit).repository === expected.repository; } catch { return false; }
     },
-    run(_git, cwd, args, refs) {
+    run(transfer, cwd, args, refs) {
       const actual = check(cwd);
       const selected = args[0] === 'push' ? actual.push : actual.fetch;
       // A one-use alias and explicit pushurl make Git's rewrite a single substitution. A change to the configured
@@ -270,8 +285,8 @@ export function resolveWorkflowRoute(project, { primary, checkout, alias }, git)
       try {
         const isolated = args[0] === 'push' ? ['--recurse-submodules=no', '--no-follow-tags']
           : args[0] === 'fetch' ? ['--recurse-submodules=no', '--no-tags', '--no-prune-tags'] : [];
-        const env = selected.hosted ? quietHostedTrace : undefined;
-        return routeGit(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings, env });
+        const env = selected.hosted ? quietHostedTrace : quietRouteTrace;
+        return transfer(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings, env });
       } catch { throw refuse(`Git could not run the bound request to ${this.alias}`); }
     },
   };

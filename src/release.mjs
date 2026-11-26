@@ -5,6 +5,8 @@
 // release.after commands run, then hb task refresh for each claimed task with no live run, one more line for each.
 import fs from 'node:fs';
 import path from 'node:path';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { applySetup, changedPaths } from './apply.mjs';
 import { taskScript } from './archon.mjs';
 import { blocking, journals, permission, targetLock, withLock } from './integrate.mjs';
@@ -140,8 +142,8 @@ function publish(project, branch) {
   return withLock(targetLock(project, branch), () => {
     const open = openWork(project, branch);
     if (open) throw new Error(open);
-    const pushed = git(project, 'push', 'origin', branch);
-    if (!pushed.ok) throw new Error(`git push origin ${branch} was refused: ${tail(pushed.stderr || pushed.stdout, 8)}`);
+    const pushed = pushWorkflowRefs(project, routeGit, [], [branch]);
+    if (!pushed.ok) throw new Error(`git push origin ${branch} was refused: ${tail(pushed.err || pushed.out, 8)}`);
   });
 }
 

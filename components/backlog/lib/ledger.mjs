@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask } from './format.mjs';
-import { originRoute } from './remotes.mjs';
+import { originRoute, pushWorkflowRefs } from './remotes.mjs';
 import { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
@@ -464,8 +464,8 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache, ro
     const body = Object.entries({ ...trailers, ...plan.trailers }).map(([k, v]) => `${k}: ${v}`).join('\n');
     const { commit, blobs } = buildCommit(repo, base, plan.changes, `${plan.message}\n\n${body}\n`);
     const leases = [...(plan.leases ?? []), ...(route.key ? [`refs/heads/${BRANCH}:${base ?? ''}`] : [])];
-    const args = ['push', '--porcelain', ...(plan.extraRefs?.length ? ['--atomic'] : []), ...leases.map((l) => `--force-with-lease=${l}`)];
-    const res = route.run(git, repo, args, [`${commit}:refs/heads/${BRANCH}`, ...(plan.extraRefs ?? [])]);
+    const flags = ['--porcelain', ...(plan.extraRefs?.length ? ['--atomic'] : []), ...leases.map((l) => `--force-with-lease=${l}`)];
+    const res = pushWorkflowRefs(repo, git, flags, [`${commit}:refs/heads/${BRANCH}`, ...(plan.extraRefs ?? [])], { route, env: callEnv });
     if (res.ok) {
       // With the default fetch refspec the push has already moved the remote-tracking ref. Otherwise it moves only
       // from base: a ref another process has moved since is left alone, so it never goes backwards.

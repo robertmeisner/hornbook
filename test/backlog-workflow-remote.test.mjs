@@ -322,6 +322,7 @@ test('the ledger reads a packed private integration ref with a non-breaking spac
   assert.equal(refs(project, route).get(ref), head);
 
   // A dangling tracking symref falls back to Git's listing, where the private ref now sorts last.
+  git(project, 'update-ref', '-d', 'refs/heads/main');
   git(project, 'update-ref', '-d', 'refs/remotes/origin/main');
   git(project, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   clearRefs();

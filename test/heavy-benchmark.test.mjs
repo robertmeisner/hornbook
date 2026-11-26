@@ -240,7 +240,7 @@ function subscriptionFixture(name) {
   const pin = install('sub-1');
   const origin = join(TEST_TMP, `${name}-origin.git`);
   const git = (...args) => {
-    const result = spawnSync('git', args, { cwd: project, encoding: 'utf8' });
+    const result = spawnSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };

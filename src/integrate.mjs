@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireHeavyCheckSync, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
+import { pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
@@ -769,6 +769,8 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
         if (!allowed.ok) fail('permission', allowed.reason);
         const nonce = randomBytes(8).toString('hex');
         const prepared = freshRead(project, ['integration-fence', '--base', range.ledger, '--attempt', nonce, '--json'], fail);
+        try { workflowPushRoute(project, routeGit); }
+        catch (e) { fail('push-failed', e.message); }
         progress('intent', { intent: { at: now(), from: j.target, to: candidate, attempt: nonce, ledger: range.ledger, fence: prepared.fence } });
         crash('before-push');
         const pushed = push(project, j, candidate, runId, nonce, prepared.fence, range.ledger);

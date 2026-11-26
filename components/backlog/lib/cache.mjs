@@ -15,11 +15,17 @@ export const isId = (s) => typeof s === 'string' && ID.test(s);
 export function commonDir(project) {
   try {
     const dot = path.join(project, '.git');
-    if (fs.statSync(dot).isDirectory()) return dot;
-    const line = fs.readFileSync(dot, 'utf8').match(/^gitdir:\s*(.+?)\s*$/m)?.[1];
-    if (!line) return null;
-    const gitdir = path.resolve(project, line);
-    try { return path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim()); } catch { return gitdir; }
+    const marker = fs.lstatSync(dot).isSymbolicLink() ? fs.realpathSync(dot) : dot;
+    let gitdir = marker;
+    if (!fs.statSync(marker).isDirectory()) {
+      const pointer = fs.readFileSync(marker, 'utf8').replace(/[\r\n]+$/, '');
+      if (!pointer.startsWith('gitdir: ') || pointer.length === 8) return null;
+      gitdir = path.resolve(project, pointer.slice(8));
+    }
+    try {
+      const shared = fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').replace(/[\r\n]+$/, '');
+      return path.resolve(fs.realpathSync(gitdir), shared);
+    } catch { return gitdir; }
   } catch { return null; }
 }
 

@@ -389,6 +389,9 @@ test('staged host and unsupported task commands refuse before contacting either 
   assert.deepEqual(evidence.contacts(), []);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /workflowRemote routing refused: hb apply is unavailable/);
+  const emptyMarker = path.join(project, 'empty-marker');
+  fs.mkdirSync(path.join(emptyMarker, '.git'), { recursive: true });
+  assert.match(host('apply', '--project', emptyMarker).stderr, /workflowRemote routing refused: hb apply is unavailable/);
   const linked = path.join(root, 'linked');
   git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
   const nested = path.join(linked, 'subdir');

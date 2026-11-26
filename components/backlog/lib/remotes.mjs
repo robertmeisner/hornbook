@@ -37,19 +37,23 @@ function primaryCheckout(dir, ancestors, shared, git, options) {
 
   // Use the invocation's repository even if core.worktree points Git's reported root at another clone.
   const worktrees = git(dir, ['worktree', 'list', '--porcelain', '-z'], options);
-  if (worktrees.status === 129) {
-    // Older Git writes unescaped paths. Accept only the standard checkout, independently tied to its .git directory.
-    const legacy = git(dir, ['worktree', 'list', '--porcelain'], options);
-    const [entry, head] = legacy.out.split('\n');
+  const legacy = worktrees.status === 129;
+  if (legacy) {
+    // Older Git writes unescaped paths. Use the first entry only after tying it to the shared Git directory.
+    const listing = git(dir, ['worktree', 'list', '--porcelain'], options);
+    const [entry, head] = listing.out.split('\n');
     const candidate = entry.startsWith('worktree ') && !hasReplacement(entry) && real(entry.slice(9));
-    if (legacy.ok && candidate && path.join(candidate, '.git') === shared && /^HEAD [0-9a-f]{40,64}$/.test(head)) return candidate;
-  }
-  const first = worktrees.out.split('\0');
-  const root = first[0]?.startsWith('worktree ') && first[0].slice(9);
-  if (!worktrees.ok || !root || first[1] === 'bare') throw unidentified();
-  if (real(root) !== shared) {
-    if (!pointsToPrimary(root)) throw unidentified();
-    return root;
+    if (!listing.ok || !candidate || !/^HEAD [0-9a-f]{40,64}$/.test(head)) throw unidentified();
+    if (path.join(candidate, '.git') === shared) return candidate;
+    if (candidate !== shared) throw unidentified();
+  } else {
+    const first = worktrees.out.split('\0');
+    const root = first[0]?.startsWith('worktree ') && first[0].slice(9);
+    if (!worktrees.ok || !root || first[1] === 'bare') throw unidentified();
+    if (real(root) !== shared) {
+      if (!pointsToPrimary(root)) throw unidentified();
+      return root;
+    }
   }
 
   // A separate Git directory has no backlink to its primary checkout.
@@ -61,7 +65,7 @@ function primaryCheckout(dir, ancestors, shared, git, options) {
     if (!pointsToPrimary(candidate)) throw unidentified();
     return candidate;
   }
-  if (configured.status !== 1 || configured.err) throw unidentified();
+  if (legacy || configured.status !== 1 || configured.err) throw unidentified();
   const ledgerParents = worktrees.out.split('\0\0').flatMap((record) => {
     const [entry, ...fields] = record.split('\0');
     if (!entry.startsWith('worktree ') || fields.some((field) => field === 'prunable' || field.startsWith('prunable '))) return [];

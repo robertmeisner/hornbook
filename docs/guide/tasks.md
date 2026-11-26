@@ -34,6 +34,8 @@ The primary manifest must be a readable JSON object before writing the ledger, p
 
 The task component creates or adopts `hb/backlog` on the selected route and keeps fetched refs and its ledger cache separate from origin. A new ledger uses the primary checkout's branch, or `main` if detached. Put the literal integration branch on the workflow remote before initializing the ledger or claiming a task. Claim records that branch's tip and updates the ledger and task branch in one transaction when both refs change. Task refresh and review use those same private branch tips. `hb task landed` checks public reachability on `origin`.
 
+In split mode, Hornbook refuses effective URLs or local endpoint paths that contain invalid UTF-8 or the Unicode replacement character (U+FFFD). The refusal names the remote whose identity could not be established. For independent review, `hb task next-step` shows the two private refs as literal names.
+
 Use a fresh checkout for a new private ledger. Moving a live ledger between remotes requires a separate migration procedure.
 
 ### The fields of a task

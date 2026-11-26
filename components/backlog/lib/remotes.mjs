@@ -172,7 +172,15 @@ export function pushWorkflowRefs(project, git, flags, refs, { cwd = project, rou
   return workflowPushRoute(project, git, { route, env }).run(run, cwd, ['push', ...flags], refs);
 }
 
-function endpoint(cwd, url, git) {
+const hasReplacement = (text) => text.includes('\uFFFD');
+function localPathText(bytes) {
+  const value = bytes.toString('utf8');
+  if (hasReplacement(value)) throw new Error('ambiguous UTF-8 path');
+  return value;
+}
+const realLocalPath = (target) => localPathText(fs.realpathSync.native(target, { encoding: 'buffer' }));
+
+function endpoint(cwd, url, git, alias) {
   if (!url || /[\r\n\0]/.test(url) || url.includes('::') && !url.includes('://')) throw refuse('a Git endpoint is ambiguous or unsupported');
   const scp = !url.includes('://') && !path.isAbsolute(url) && /^(?:([^@/:]+)@)?([^/:]+):(.+)$/.exec(url);
   if (scp || (/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !/^file:\/\//i.test(url))) {
@@ -207,23 +215,23 @@ function endpoint(cwd, url, git) {
     if (url.startsWith('~') || url.split(/[\\/]/).includes('..') || (/^file:\/\//i.test(url) && /[%?#]/.test(url))) throw new Error();
     let target = /^file:\/\//i.test(url) ? fileURLToPath(url) : url;
     if (!path.isAbsolute(target)) {
-      const top = git(cwd, ['rev-parse', '--show-toplevel'], { allowFail: true, raw: true });
+      const top = git(cwd, ['rev-parse', '--show-toplevel'], { allowFail: true, bytes: true });
       if (!top.ok) throw new Error();
-      target = path.resolve(top.out.replace(/\r?\n$/, ''), target);
+      target = path.resolve(localPathText(top.out).replace(/\r?\n$/, ''), target);
     }
-    const local = fs.realpathSync(target);
+    const local = realLocalPath(target);
     // A worktree path, its administrative directory and the common directory can all address the same refs.
     const dotGit = path.join(local, '.git');
     const resolved = git(cwd, ['--git-dir', fs.existsSync(dotGit) ? dotGit : local, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-      { allowFail: true, raw: true, env: gitContext });
+      { allowFail: true, bytes: true, env: gitContext });
     if (!resolved.ok) throw new Error();
-    const gitdir = fs.realpathSync(resolved.out.replace(/\r?\n$/, ''));
+    const gitdir = realLocalPath(localPathText(resolved.out).replace(/\r?\n$/, ''));
     const stat = fs.statSync(gitdir, { bigint: true });
     if (!stat.isDirectory()) throw new Error();
     const identity = `local:${stat.dev}:${stat.ino}`;
     // Git's transport tries a nested .git first. Keep the path we verified instead of replacing it with its common dir.
     return { identity, repository: identity, url: local };
-  } catch { throw refuse('a local Git endpoint could not be resolved to a Git repository'); }
+  } catch { throw refuse(`a local Git endpoint for ${alias} could not be resolved to a Git repository with an unambiguous UTF-8 path`); }
 }
 
 function configured(cwd, alias, git, resolve) {
@@ -238,11 +246,14 @@ function configured(cwd, alias, git, resolve) {
   }
   const count = (kind) => entries.filter(([key]) => key === kind).length;
   const urls = (push) => {
-    const res = git(cwd, ['remote', 'get-url', '--all', ...(push ? ['--push'] : []), alias], { allowFail: true, raw: true });
-    if (!res.ok || !res.out) throw refuse(`configure the ${alias} remote with readable fetch and push destinations`);
-    const values = res.out.replace(/\n$/, '').split('\n');
+    const res = git(cwd, ['remote', 'get-url', '--all', ...(push ? ['--push'] : []), alias], { allowFail: true, bytes: true });
+    if (!res.ok || !res.out.length) throw refuse(`configure the ${alias} remote with readable fetch and push destinations`);
+    const text = res.out.toString('utf8');
+    // Invalid bytes and literal U+FFFD must never become an identity for a different path.
+    if (hasReplacement(text)) throw refuse(`${alias} has an ambiguous Git URL (invalid UTF-8 or a replacement character)`);
+    const values = text.replace(/\n$/, '').split('\n');
     if (values.length > ((push && count('pushurl')) || count('url'))) throw refuse(`${alias} has ambiguous rewritten Git URLs`);
-    return values.map(resolve);
+    return values.map((url) => resolve(url, alias));
   };
   return { fetch: urls(false), push: urls(true) };
 }
@@ -252,8 +263,8 @@ export function resolveWorkflowRoute(project, { primary, checkout, alias }, git)
   const routeGit = (cwd, args, options) => git(cwd, args, { ...options, env: { ...quietRouteTrace, ...options?.env } });
   const verify = (cwd) => {
     const endpoints = new Map();
-    const resolve = (url) => {
-      if (!endpoints.has(url)) endpoints.set(url, endpoint(cwd, url, routeGit));
+    const resolve = (url, name) => {
+      if (!endpoints.has(url)) endpoints.set(url, endpoint(cwd, url, routeGit, name));
       return endpoints.get(url);
     };
     const { fetch, push } = configured(cwd, alias, routeGit, resolve);
@@ -281,7 +292,7 @@ export function resolveWorkflowRoute(project, { primary, checkout, alias }, git)
     branch: `hb/ledger/${key}`,
     detail: () => `Git did not complete the request to ${alias}; check its access and repository hooks`,
     matchesReadOnly: (cwd, value) => {
-      try { return endpoint(cwd, value, routeGit).repository === expected.repository; } catch { return false; }
+      try { return endpoint(cwd, value, routeGit, alias).repository === expected.repository; } catch { return false; }
     },
     run(transfer, cwd, args, refs) {
       const actual = check(cwd);

@@ -47,17 +47,20 @@ export function spawnGit(args, options, { allowFail = false } = {}) {
 // How a git process that printed nothing ended, so the next such failure can be told apart.
 const silentEnd = (res) => `Git printed nothing; ${res.signal ? `it was ended by signal ${res.signal}` : `exit status ${res.status}`}`;
 
-export function git(cwd, args, { input, env, allowFail = false, raw = false, config } = {}) {
+export function git(cwd, args, { input, env, allowFail = false, raw = false, bytes = false, config } = {}) {
   const effective = { ...callEnv, ...env };
   if (config) {
     // Git reads these like its own -c options, after GIT_CONFIG_COUNT and prior inherited -c options.
     const quote = (text) => `'${text.replace(/['!]/g, (c) => `'\\${c}'`)}'`;
     effective.GIT_CONFIG_PARAMETERS = [effective.GIT_CONFIG_PARAMETERS, ...config.map(([key, value]) => `${quote(key)}=${quote(value)}`)].filter(Boolean).join(' ');
   }
-  const res = spawnGit(args, { cwd, input, encoding: 'utf8', maxBuffer: 1 << 28, env: effective, windowsHide: true }, { allowFail });
-  if (res.status !== 0 && !allowFail) throw new Error(`git ${args.join(' ')}: ${(res.stderr || res.stdout || '').trim() || silentEnd(res)}`);
-  const out = res.stdout ?? '';
-  return { ok: res.status === 0, status: res.status, out: raw ? out : out.trim(), err: (res.stderr ?? '').trim() };
+  const res = spawnGit(args, { cwd, input, encoding: bytes ? 'buffer' : 'utf8', maxBuffer: 1 << 28, env: effective, windowsHide: true }, { allowFail });
+  if (res.status !== 0 && !allowFail) {
+    const detail = (res.stderr?.length ? res.stderr : res.stdout ?? '').toString().trim();
+    throw new Error(`git ${args.join(' ')}: ${detail || silentEnd(res)}`);
+  }
+  const out = bytes ? res.stdout ?? Buffer.alloc(0) : res.stdout ?? '';
+  return { ok: res.status === 0, status: res.status, out: bytes || raw ? out : out.trim(), err: (res.stderr ?? '').toString().trim() };
 }
 
 export const repoRoot = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']).out;

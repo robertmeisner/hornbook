@@ -151,7 +151,7 @@ function stepFor(v) {
           : wait(`${id} has no claim; its implementer (${v.implementer || 'none'}) claims it again: hb task claim ${id} --as <an implementer>`);
       }
       return wait(`${id} is being built by ${v.claimant}`);
-    case 'REVIEW':
+    case 'REVIEW': {
       if (v.openCode) {
         // hb deliver weighs the findings for the claimant only; another actor keeps the weighing lines.
         if (solo(v) && has('claimant')) return mine(deliver(v, as));
@@ -160,8 +160,12 @@ function stepFor(v) {
       }
       if (has('claimant') && v.lead) return mine(`hb deliver ${id} --as ${as}`);
       if (has('claimant')) return wait(`${id} needs an independent review (${v.reviewNeed ?? 'no review yet'}); a reviewer who did not build it records it, not you`);
-      const ref = (branch) => v.route?.key ? workflowRef(v, branch) : `origin/${branch}`;
-      return wait(`${id} needs an independent review (${v.reviewNeed ?? 'no review yet'}); a reviewer who did not build it reads git diff ${ref(v.integration)}...${ref(`hb/task/${id}`)} and records: hb task record ${id} review --file <review.json> --as <reviewer>`);
+      const taskBranch = `hb/task/${id}`;
+      const compare = v.route?.key
+        ? `compares the Git refs ${JSON.stringify(workflowRef(v, v.integration))} and ${JSON.stringify(workflowRef(v, taskBranch))}`
+        : `reads git diff origin/${v.integration}...origin/${taskBranch}`;
+      return wait(`${id} needs an independent review (${v.reviewNeed ?? 'no review yet'}); a reviewer who did not build it ${compare} and records: hb task record ${id} review --file <review.json> --as <reviewer>`);
+    }
     case 'VERIFY':
       if (!has('coordinator', 'po')) return wait(`${id} waits for its coordinator (${v.coordinator || 'none'}) to integrate it`);
       if (!v.lead) return wait(leadOnly(v, 'integrate it'));

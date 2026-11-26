@@ -81,6 +81,9 @@ test('local aliases of origin and multiple push URLs are refused before any tran
   git(project, 'remote', 'set-url', REMOTE, privateRepo);
   git(project, 'config', `remote.${REMOTE}.receivepack`, 'fixture-receive-pack');
   assert.match(run(project, ['list'], { env: evidence.env }).stderr, /routing refused.*custom Git pack commands/);
+  git(project, 'config', '--unset', `remote.${REMOTE}.receivepack`);
+  git(project, 'remote', 'set-url', REMOTE, `${privateRepo}::ambiguous`);
+  assert.match(run(project, ['list'], { env: evidence.env }).stderr, /routing refused.*hb-private.*ambiguous/);
   assert.deepEqual(evidence.contacts(), []);
 });
 
@@ -329,6 +332,26 @@ test('the ledger reads a packed private integration ref with a non-breaking spac
   assert.equal(refs(project, route).get(ref), head);
 });
 
+test('private ledger initialization and settings preserve literal integration branch names', () => {
+  const { project, privateRepo } = fixture();
+  const initial = 'release/initial\u00a0';
+  const next = 'release/next\u00a0branch\u00a0';
+  const legacy = 'release/legacy\u00a0';
+  const head = git(privateRepo, 'rev-parse', 'main');
+  git(project, 'switch', '-qc', initial);
+  for (const branch of [initial, next, legacy]) git(privateRepo, 'update-ref', `refs/heads/${branch}`, head);
+  init(project);
+  const settings = () => task(project, ['list', '--json']).settings;
+  assert.equal(settings().integration, initial);
+
+  const owner = { as: 'human:robert' };
+  task(project, ['set', 'legacyIntegration', legacy], owner);
+  task(project, ['set', 'integration', next], owner);
+  assert.equal(settings().integration, next);
+  assert.equal(settings().legacyIntegration, legacy);
+  assert.match(task(project, ['set', 'legacyRetiredHead', head], { ...owner, fail: true }), /supply --min-release/);
+});
+
 function ready({ seedPublic = false } = {}) {
   const f = fixture();
   const old = (ref) => git(f.project, 'commit-tree', `${ref}^{tree}`, '-p', ref, '-m', 'branch tip');
@@ -394,6 +417,27 @@ function interceptGit(intercept, action) {
   } });
   try { return action(); } finally { setGitSpawn(); }
 }
+
+test('a linked worktree routes correctly with Git before NUL-delimited worktree listings', () => {
+  const { root, project, publicRepo } = fixture();
+  const worktree = path.join(root, 'legacy Git worktree');
+  git(project, 'worktree', 'add', '-q', '--detach', worktree, 'HEAD');
+  const ordinary = clone(root, publicRepo, 'ordinary');
+  const ordinaryWorktree = path.join(root, 'ordinary legacy Git worktree');
+  git(ordinary, 'worktree', 'add', '-q', '--detach', ordinaryWorktree, 'HEAD');
+  const { ledger: privateLedger } = init(project);
+  const { ledger: publicLedger } = init(ordinary);
+  setGitSpawn({ spawn(command, args, options) {
+    if (args.join(' ') === 'worktree list --porcelain -z') {
+      return { status: 129, stdout: '', stderr: 'unsupported worktree list option' };
+    }
+    return spawnSync(command, args, { ...options, windowsHide: true });
+  } });
+  try {
+    assert.equal(task(ordinaryWorktree, ['list', '--json']).ledger, publicLedger);
+    assert.equal(task(worktree, ['list', '--json']).ledger, privateLedger);
+  } finally { setGitSpawn(); }
+});
 
 test('a CAS race cannot send its retry to a changed push URL', () => {
   const { root, project, privateRepo, publicRepo } = fixture();

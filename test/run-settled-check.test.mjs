@@ -74,9 +74,11 @@ test('an invalid manifest blocks retained-host ref writes and permits inspection
   fs.writeFileSync(path.join(oldHost, 'bin/hb.mjs'), `
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-const { workflow_name } = JSON.parse(readFileSync(process.env.HB_TEST_DETAIL));
+const { id, workflow_name } = JSON.parse(readFileSync(process.env.HB_TEST_DETAIL));
+const wait = process.argv.indexOf('--wait');
+const sameRun = wait === -1 || process.argv[wait + 1] === id;
 if (process.argv.includes('--close')) console.log('closed locally');
-else if (['hornbook-recheck', 'hornbook-adjudicate'].includes(workflow_name) && !process.argv.includes('--digest')) console.log('proposal inspected');
+else if (sameRun && ['hornbook-recheck', 'hornbook-adjudicate'].includes(workflow_name) && !process.argv.includes('--digest')) console.log('proposal inspected');
 else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { windowsHide: true });
 `);
   const builder = { hostFingerprint: treeHash(oldHost, walk(oldHost)) };
@@ -122,6 +124,13 @@ else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { wind
     const confirmed = hb(s, '--check', RUN, '--digest', 'f'.repeat(64));
     assert.equal(confirmed.status, 1, confirmed.stderr);
     assert.match(confirmed.stderr, /workflowRemote routing refused.*invalid JSON/);
+    assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
+  }
+  const otherRun = '09876543-4321-4321-4321-098765432109';
+  for (const args of [['--check', RUN, '--wait', otherRun], ['--wait', otherRun, '--check', RUN]]) {
+    const mixed = hb(s, ...args);
+    assert.equal(mixed.status, 1, mixed.stderr);
+    assert.match(mixed.stderr, /--check and --wait cannot be used together/);
     assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
   }
   detail.workflow_name = 'hornbook-task';

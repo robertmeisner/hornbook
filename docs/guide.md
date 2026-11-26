@@ -130,6 +130,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Learning from its own runs](guide/models.md#learning-from-its-own-runs)
 - [`guide/benchmark.md`](guide/benchmark.md): one command for a limited, repeatable cost and quality comparison.
   - [Heavy benchmark local trial](../benchmarks/heavy/README.md) covers the isolated Claude Code route, workspace trust inside the disposable attempt, offline Harbor verifier staging and release-keyed score cards, including partial results after interruption, an authorization stop or a cleanup failure.
+  - Preview a pinned Claude subscription release and record a credential-free launch proof before any separately authorized live pair. The procedure includes the offline verifier handoff. [Offline Claude subscription qualification](../benchmarks/heavy/README.md#offline-claude-subscription-qualification)
   - [The command](guide/benchmark.md#the-command)
   - [What it refuses](guide/benchmark.md#what-it-refuses)
   - [What it runs](guide/benchmark.md#what-it-runs)

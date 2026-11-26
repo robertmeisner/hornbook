@@ -91,6 +91,8 @@ Use `git remote get-url --push --all origin` to confirm every expected push dest
 
 The [heavy benchmark trial](benchmarks/heavy/README.md) compares plain Claude Code and Hornbook on a pinned SWE-bench Verified sample with a local model and a pre-staged offline Harbor verifier. Setup includes accepting Claude workspace trust inside the disposable attempt when the release uses workflow plugins. If interruption, authorization or cleanup stops a batch, the score card retains completed pairs.
 
+The heavy benchmark also has an offline preview and a procedure for witnessing the pinned Claude subscription launch without credentials. Running and grading a live subscription pair requires separate authorization. [Offline Claude subscription qualification](benchmarks/heavy/README.md#offline-claude-subscription-qualification)
+
 `hb doctor` shows the last recorded Archon and Jev probes, and DeepSeek too unless a nonempty model mapping excludes it. With no mapping, DeepSeek remains visible; its reminder appears when no successful observation is recorded or the last one is over seven days old. Doctor makes no service call. See [Behaviour probes](docs/guide/updating.md#behaviour-probes).
 
 `hb doctor` prints a `models:` line naming the active source (`workflow-models.yaml`, `set:<name>` or the default profile), available model sets and the override file. The stale `modelSet` warning is suppressed only while the active release was built from `workflow-models.yaml` and that file is still present; checks drift still warns.

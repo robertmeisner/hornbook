@@ -424,7 +424,7 @@ describe('hb brief: the whole project', () => {
     setActive(project);
     commitAll(project, 'activate rel-A');
     git(project, 'push', '-q', 'origin', 'main');
-    assert.deepEqual(releaseOf(project), { id: 'rel-A', committed: true, pushed: 'pushed', drift: 0, bases: [] });
+    assert.deepEqual(releaseOf(project), { id: 'rel-A', committed: true, pushed: 'pushed', drift: 0, bases: { unavailable: 'release rel-A is not installed here; run hb apply' } });
     fs.appendFileSync(activeFile(project), ' ');
     assert.equal(releaseOf(project).committed, false);
     commitAll(project, 'touch the activation');
@@ -449,9 +449,11 @@ describe('hb brief: the whole project', () => {
       const start = lines.indexOf('release');
       return lines.slice(start + 1, lines.findIndex((line, i) => i > start && !line.startsWith('  ')));
     };
-    assert.ok(releaseRowsOf().includes('  bases: none pinned'));
+    // A release folder not installed here cannot say what it pins; an installed one without bases.json pins none.
+    assert.ok(releaseRowsOf().includes('  bases: unavailable: release rel-A is not installed here; run hb apply'));
     const file = path.join(project, '.harness/releases/rel-A/bases.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    assert.ok(releaseRowsOf().includes('  bases: none pinned'));
     fs.writeFileSync(file, JSON.stringify({ 'git:fake/domain@0.1': { version: '0.1.0', tag: 'v0.1.0', commit: 'd'.repeat(40) } }));
     assert.ok(releaseRowsOf().includes('  bases: git:fake/domain@0.1 0.1.0'));
     assert.deepEqual(releaseOf(project).bases, [{ id: 'git:fake/domain@0.1', version: '0.1.0' }]);

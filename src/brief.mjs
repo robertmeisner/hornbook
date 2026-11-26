@@ -82,10 +82,13 @@ function releaseOf(project) {
   return { id, committed, pushed, drift, bases: part(() => basesOf(project, id)) };
 }
 
-// The git bases the active release was built on, from the bases.json the build writes from the lock; no file means none.
+// The git bases the active release was built on, from the bases.json the build writes from the lock whenever it pins one:
+// an installed release folder without the file pins none, and a release not installed here cannot say.
 function basesOf(project, id) {
+  const dir = releasePath(project, id);
+  if (!exists(dir)) throw new Error(`release ${id} is not installed here; run hb apply`);
   let text;
-  try { text = fs.readFileSync(path.join(releasePath(project, id), 'bases.json'), 'utf8'); }
+  try { text = fs.readFileSync(path.join(dir, 'bases.json'), 'utf8'); }
   catch (e) { if (e.code === 'ENOENT') return []; throw e; }
   const bases = JSON.parse(text);
   if (!bases || typeof bases !== 'object' || Array.isArray(bases)) throw new Error('bases.json is not an object');

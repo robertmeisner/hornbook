@@ -140,6 +140,147 @@ If authorization ends, the batch is interrupted, or cleanup fails, the command e
 
 Give the coordinator the commands, config and release identities, score card, ledger and gate references from the card, and cleanup evidence. Use `docker ps -a --filter name=hb-heavy-` and `docker network ls --filter name=hb-heavy-` before and after the successful pair and after a refused run, for example with a deliberately mismatched model or by closing the authorization prompt before authorizing. A verifier timeout triggers forced removal. If Docker cannot confirm cleanup, the error identifies the exact resource names to check. Record a blocked proof when any prerequisite is missing.
 
+## Offline Claude subscription qualification
+
+DH-1080 qualifies the launch configuration for one future pair on the pinned `astropy__astropy-12907` input above. Use Claude Code with `claude-haiku-5-5` at `medium` effort in both arms. The preview inspects local files, Git refs and the registered-project environment without starting either arm. The credential-free witness is an operator procedure outside workflow nodes. Local runner admission continues to require the local gateway. Account access, inference and subscription usage require separate execution authority.
+
+### Stage and reproduce the release
+
+Record the reference pin during trusted staging, before the two independent rebuilds. Use the clean Hornbook 0.12.241 builder at `16ca58f3bbb303560cd912701c5a661caad3fcee`, which contains DH-38 at `7a48d28b8200`. Invoke that checkout's `bin/hb.mjs` using staged Node. Record its full builder identity, the manifest and model mapping bytes, the input and resolved lock digests, and the release tuple `{id, content, lockFingerprint, builder}` from the reference build. Keep the pin outside both proof projects.
+
+Use this exact `hornbook.json` and `workflow-models.yaml`. The inherited local components come from the pinned builder tree. The read-guard component and its workflow plugin loading are disabled, so its `bulk-reader` agent cannot resolve the `haiku` alias from this profile.
+
+```json
+{
+  "extends": "hb:default",
+  "name": "astropy-subscription",
+  "version": "0.1.0",
+  "agents": ["claude"],
+  "archon": {
+    "provider": "claude",
+    "model": "claude-haiku-5-5",
+    "effort": "medium",
+    "workflowPlugins": []
+  },
+  "checks": "none",
+  "components": { "read-guard": { "enabled": false } }
+}
+```
+
+```yaml
+default: claude/claude-haiku-5-5 medium
+```
+
+Seed each build with `hornbook.lock.json` from the pinned builder checkout. Its external sources are Archon 0.14.0 at `8def159a6b2c23e832a5283b4131cfffd9af9344`, RTK 1.2.0 at `e288a18c04452fd26192f59132e5324a8bb6924d`, Ponytail 5.3.3 at `7801d061243d7b753bad0e0b3c057cd250b11755` and EGM 0.1.1 at `dea7761de06ce5b51c177ebb9bba0469f24af5a4`. Use the lock's asset and tree digests. Stage the complete pinned Git snapshot caches, installed tool assets, the actual Claude Code executable and a Claude boundary recorder. Record their versions and hashes, including the registered Archon Claude provider receipt and payload. Stage registration in a trusted credential-free Archon home template with an empty `config.yaml` containing `{}`. Copy the template into a fresh `ARCHON_HOME` per proof project. Use fresh tools, Git and Claude homes. Run the rebuilds and witness with external networking disabled. Registration and downloading belong to trusted staging.
+
+In each of two distinct roots, create a fresh checkout with the same basename and the exact staged Astropy base. Give each its own bare local origin with a `main` branch. Use the same inputs and commands independently in each root. The variables below name the staged builder, staged local Astropy repository, fresh bare origin and trusted input directory.
+
+```sh
+base=d16bfe05a744909de4b27f5875fe0d4ed41ce607
+git init --initial-branch=main --template=
+git config --local user.name 'Hornbook benchmark'
+git config --local user.email 'benchmark@example.invalid'
+git fetch --no-tags "$astropy" "$base"
+git switch -c main FETCH_HEAD
+test "$(git rev-parse HEAD)" = "$base"
+git init --bare --initial-branch=main --template= "$local_origin"
+git remote add origin "$local_origin"
+git push -u origin main
+cp "$stage/hornbook.json" "$stage/workflow-models.yaml" .
+cp "$builder/hornbook.lock.json" .
+hb() { node "$builder/bin/hb.mjs" "$@"; }
+hb build --json
+hb install .hornbook/build/astropy-subscription-0.1.0 --json
+sha256sum hornbook.lock.json
+node -e '
+  const assert = require("node:assert/strict");
+  const fs = require("node:fs");
+  const read = path => JSON.parse(fs.readFileSync(path));
+  const { release: id, content, lockFingerprint, builder } = read(".hornbook/active.json");
+  assert.deepEqual({ id, content, lockFingerprint, builder }, read(process.argv[1]));
+' "$stage/subscription-release.json"
+```
+
+Compare the resolved lock digest to the staging record and confirm that both preview runs accept the active release pin. Use `hb install` with staged registration. `hb apply` and `hb tools` can invoke provider registration. If any required cache, tool, fixture or comparison is unavailable, record a blocked proof with the failed prerequisite. [Pinned Archon provider installer](https://github.com/coleam00/Archon/blob/v0.14.0/packages/cli/src/commands/plugin-install.ts)
+
+### Preview and capture the launch
+
+In the offline enclosure, stage a clean plain checkout at the same Astropy base, separate from the activated harness checkout. Use a fresh system home with no managed Claude settings, keyring, account files, host mounts, ambient config or external access. In each dedicated Claude config directory, start with just this `settings.json`. It limits Claude's selectable models and disables Agent delegation in both arms. The preview checks for unexpected workspace Claude resources, settings, Archon route configuration and launch environment. Keep the staged provider registration read-only and keep the enclosure offline throughout.
+
+```json
+{"availableModels":["claude-haiku-5-5"],"permissions":{"deny":["Agent"]}}
+```
+
+Run the preview and witness from the same clean environment. Start with `env -i`, then set `HOME`, `PATH` with only staged executables and system tools, an absolute `HB_HOME` for the staged tool store, `ARCHON_HOME`, `DO_NOT_TRACK=1`, `DISABLE_AUTOUPDATER=1`, `CLAUDE_CONFIG_DIR` for plain Claude Code, and `HB_CLAUDE_CONFIG_DIR` for Hornbook. Hornbook sets `DISABLE_AUTOUPDATER=1` on its launch. Leave `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and `CLAUDE_CODE_EFFORT_LEVEL` unset. Archon 0.14.0 strips both at startup. Network isolation comes from the offline enclosure. Set `CLAUDE_BIN_PATH` to the same staged boundary recorder executable used for the plain invocation. Make it available as `claude` on the staged PATH for preflight. The pinned Archon Claude provider uses `CLAUDE_BIN_PATH` to select the executable. Keep the normal settings sources, including the main checkout's local settings when using a linked worktree. The preview refuses workspace settings outside the verified profile and symlinks in the installed workflow pack. Compare the config path and settings hash at the Claude boundary in each capture. [Archon 0.14.0 startup environment](https://github.com/coleam00/Archon/blob/v0.14.0/packages/paths/src/strip-cwd-env.ts) · [Archon 0.14.0 configuration](https://raw.githubusercontent.com/coleam00/Archon/v0.14.0/packages/docs-web/src/content/docs/reference/configuration.md) · [Claude Code model and effort precedence](https://code.claude.com/docs/en/model-config) · [Claude Code settings](https://code.claude.com/docs/en/settings) · [Claude Code auto-updates](https://code.claude.com/docs/en/setup#disable-auto-updates)
+
+1. Commit the activated harness files and input manifest and mapping on the disposable `main`, including the generated files named by `.hornbook/ledger.json` even if ignored. Push this activation to the bare local origin and run `hb host import --path "$builder" --json` from the activated checkout. Initialize the disposable ledger with `hb task init --prefix BENCH --as "$coordinator"`. Create the benchmark card with the exact staged issue and planned paths using `benchmarkCard` in [task.mjs](task.mjs), put its result in the task's local backlog checkout and save it with `hb task save BENCH-1 --as "$coordinator"`. Use the normal actor and delegation sequence above. Set the card's `effort: medium` for the witness to exercise the launch's task-specific workflow source.
+2. Run `hb task show BENCH-1 --json > "$task_card"` just before previewing. Keep the snapshot private. Start with the staged-input config above, remove the local gateway, gateway service, solver image and authorization delay fields, and use `releaseId: "astropy-subscription-0.1.0"`, `mode: "subscription-preview"`, `model: "claude-haiku-5-5"`, `count: 1` and `perArm.nanoUsd: 0`. Set `subscription.release` to the independent reference tuple, `subscription.taskCard` to the exported card path, and `subscription.plainProject` to the absolute plain checkout path. Use `subscription.clientSha256` for the independently staged recorder executable's SHA-256, `subscription.archonSha256` for the Archon executable digest from the pinned lock for this platform, and `subscription.providerReceiptSha256` for the staged Claude provider receipt's SHA-256. The preview checks the executable in the tool store against the release's Archon asset pin and checks the dedicated Archon home's registration and provider executable against the staged receipt. Keep the digest-pinned export and verifier settings for grading. From the qualification code, run `node benchmarks/heavy/plan.mjs "$harness_project" "$config" > "$preview"`.
+3. Capture the plain invocation from the plain checkout using the exact preview arguments and the staged issue on standard input. The recorder can forward the offline `--version` probe to the staged Claude Code executable. Use only fixture responses for the remaining launches.
+
+   ```sh
+   "$CLAUDE_BIN_PATH" --print --output-format stream-json --verbose \
+     --model claude-haiku-5-5 --effort medium < "$instruction"
+   ```
+
+4. In the harness checkout, run the ordinary groom and record its check result. Use a credential-free fixture that speaks the pinned Claude CLI streaming protocol at the selected executable. The native account preflight opens an SDK stream without a model argument or user prompt. For its `initialize` control request, echo the request ID in a successful response. Use this synthetic account payload with no credential source, then close on EOF or cancellation. Keep this exchange in the recorder inside the offline enclosure and label it as preflight in the witness record. [Pinned Claude account probe](https://github.com/coleam00/Archon/blob/v0.14.0/packages/providers/src/claude/native-auth.ts#L93-L147)
+
+   ```json
+   {"type":"control_response","response":{"subtype":"success","request_id":"<initialize request ID>","response":{"commands":[],"agents":[],"models":[],"account":{"apiProvider":"firstParty","subscriptionType":"pro"}}}}
+   ```
+
+   For solver invocations, give the fixture deterministic responses for the groom draft, both grills and synthesis. Have the draft preserve the disposable task contract and write the expected proposal, and have the review and synthesis steps produce valid, matching results with no findings. Provide the response and any declared artifact writes required by the rendered node and output schema. Keep ordinary gates and the real Archon provider in the path. Capture one harness groom prompt at the Claude boundary and wait for the real groom to pass before READY. Run `hb task ready BENCH-1 --channel "$ready_decision" --as "$po"`, then `hb task claim BENCH-1 --as "$implementer"`.
+5. Re-export the claimed card and preview again before building. Check that `launch.harness.checkout` now names `refs/heads/hb/task/BENCH-1` and the claim baseline. Compare the new card digest to the raw card passed to the build, and the effective task workflow digest to the source selected by Hornbook's task-effort rewrite. Run `hb run hornbook-task --task BENCH-1 --as "$implementer"`. Capture the implement loop at the Claude boundary after the provenance gate and compare the worktree's starting commit to the preview. Stop the fixture run through `hb run --cancel "$build_run"` after that capture, wait for it to finish and retain the resulting status. A deliberately stopped fixture build supplies launch evidence.
+
+Use `hb run hornbook-groom --task BENCH-1 --as "$coordinator"` and `hb run --wait "$groom_run" --as "$coordinator" --json` for step 4. If a fixture has written Claude state before a new preview, use fresh copies of the same dedicated settings and take new config identities for that capture. Record a blocked proof if a fixture cannot satisfy the real gates, the required provider is unavailable, or the effective launch differs from the preview.
+
+Keep the harness checkout clean at the committed activation. Run the groom preview and launch from the checked-out `main` branch. The planner resolves the groom's `main` ref or the implement run's claimed task ref in the bare local origin, requires the selected commit to match the inspected checkout, and checks that the dedicated Archon SQLite store has no registered-project environment entries. Use staged Node with `node:sqlite` support. Keep other writers out of the checkout, origin and Archon home between preview and launch. Record only whether unapproved route, authentication and effort override variables were present at the Claude boundary. A route or authentication override, or an effort override other than `medium`, blocks the proof. [Pinned Archon environment precedence](https://raw.githubusercontent.com/coleam00/Archon/v0.14.0/packages/docs-web/src/content/docs/reference/security.md#secrets-handling)
+
+Keep `subscription-route-proof.md` private. Include exact commands with private paths represented by stable labels, exit results, tool and provider pins, both independently rebuilt release tuples, the preview digest and instance pin, run IDs and provenance. Include separate rows for plain, groom prompt and implement loop with the requested model and effort from the actual Claude boundary, effective effort after environment precedence, the three traffic settings, config source, SHA-256 of the resolved config path and exact settings bytes, and the matching arm's preview binding. For harness rows identify the workflow node and source digest, and for the loop include the claimed card digest. Refuse the proof if the recorder sees any solver launch outside the preview bindings. Record only allowlisted observations and check results, never prompts, full environment, headers, credentials or account details. Refresh the witness if the release, client or configuration changes.
+
+### Grade one separately authorized pair
+
+The execution owner authorizes the trial, recipient, operator, account and limits. Use the designated subscription via dedicated Claude config directories and expose only the required subscription credential. Complete trusted login or refresh outside solver attempts. Restrict inference egress to `api.anthropic.com` and stop if billing, recipient, isolation, model, effort or limits drift. Verify subscription billing privately before proceeding. Run arms sequentially with identical evaluated inputs and limits. Record per-arm wall time and reported input and output tokens, with cache counts when available. Take timestamped subscription usage readings immediately before and after each arm in the same reset window with no unrelated account use. Mark usage unavailable if resets, delayed readings or other use prevent attribution. [Anthropic authentication](https://code.claude.com/docs/en/authentication) · [Claude Code network configuration](https://code.claude.com/docs/en/network-config) · [Plan usage reporting](https://code.claude.com/docs/en/costs#plan-usage-breakdown)
+
+Export the plain patch from the pinned Astropy base to its final commit, including any intended new files. Export the harness patch from the recorded claim baseline to the counted passing build receipt's delivered head. Check that the receipt binds the task, run, claimant, release and baseline, that the fetched task branch equals the receipt head, and that the baseline is its ancestor. Use the same byte-preserving Git command for each arm with its own base and head.
+
+```sh
+git -C "$checkout" diff --binary --no-ext-diff --no-textconv "$base" "$head" -- > "$patch"
+```
+
+From the qualification code checkout, run the grading handoff with the staged config, saved preview and separate patch files. The shared validator authenticates the staged snapshot and its files during preview and grading. Grading requires the same snapshot SHA-256, verifier image ID and verifier timeout recorded in the preview. The verifier uses fresh offline containers. A valid unresolved empty patch is required before awarding either arm a result.
+
+```sh
+node --input-type=module - "$config" "$preview" "$plain_patch" "$harness_patch" <<'NODE'
+import { readFileSync } from 'node:fs';
+import { sha256 } from './src/util.mjs';
+import { validateStagedInputs, verify } from './benchmarks/heavy/run.mjs';
+
+const [configPath, previewPath, plain, harness] = process.argv.slice(2);
+const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
+const plan = readJson(previewPath);
+const instances = validateStagedInputs(readJson(configPath), plan);
+if (plan.mode !== 'subscription-preview' || instances.length !== 1 ||
+    instances[0].id !== 'astropy__astropy-12907' ||
+    instances[0].base !== 'd16bfe05a744909de4b27f5875fe0d4ed41ce607') {
+  throw new Error('Expected the pinned subscription benchmark instance');
+}
+const [instance] = instances;
+const baseline = verify(instance, plan, '');
+console.log(JSON.stringify({ instance: instance.id, baseline }));
+if (baseline.status !== 'scored' || baseline.success !== false) {
+  throw new Error('Expected a valid unresolved result on the pristine base');
+}
+for (const [arm, file] of Object.entries({ plain, harness })) {
+  const patch = readFileSync(file);
+  const result = verify(instance, plan, patch);
+  console.log(JSON.stringify({ instance: instance.id, arm, patchSha256: sha256(patch), result }));
+  if (result.status !== 'scored') process.exitCode = 1;
+}
+NODE
+```
+
+Associate those records with the dataset snapshot digest, verifier image ID, empty-patch report hash, release pin, solver heads and per-arm measurements. Keep infrastructure failures distinct from an unresolved patch. One pair records the two outcomes and cannot establish a general improvement.
+
 ## Dataset assessment
 
 Cost figures are planning scenarios for **one pair**, excluding local compute, storage and image transfers. With Claude Haiku 4.5 at $1 per million uncached input tokens and $5 per million output tokens, a pair consuming 2 million input plus 50,000 output tokens across both arms would cost about **$2.25**. A larger pair consuming 6 million input and 150,000 output tokens would cost about **$6.75**. These token assumptions are illustrative, and historical SWE-bench Lite comparisons on this project averaged roughly $14 per pair with a different model and harness release. Quote the actual selected provider, cache rates and token limits before a paid run. [Anthropic API pricing](https://claude.com/pricing)

@@ -127,12 +127,14 @@ else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { wind
     assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
   }
   const otherRun = '09876543-4321-4321-4321-098765432109';
+  fs.writeFileSync(path.join(s.p, '.harness/runs.jsonl'), `${JSON.stringify({ launch: 'protected-lookup', run: RUN, stepBoundary: s.artifacts })}\n`);
   for (const args of [['--check', RUN, '--wait', otherRun], ['--wait', otherRun, '--check', RUN]]) {
     const mixed = hb(s, ...args);
     assert.equal(mixed.status, 1, mixed.stderr);
-    assert.match(mixed.stderr, /--check and --wait cannot be used together/);
+    assert.match(mixed.stderr, /--wait <run-id> does not go with --check/);
     assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
   }
+  fs.unlinkSync(path.join(s.p, '.harness/runs.jsonl'));
   detail.workflow_name = 'hornbook-task';
   writeJson(s.detail, detail);
   writeJson(provenanceFile, { ...provenance, workflow: detail.workflow_name });

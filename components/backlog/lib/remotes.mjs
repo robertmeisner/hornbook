@@ -82,7 +82,9 @@ function manifestRoute(dir) {
     return invalid(issue);
   }
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return invalid('expected a JSON object');
-  const alias = Object.hasOwn(manifest, 'workflowRemote') ? manifest.workflowRemote : 'origin';
+  if (!Object.hasOwn(manifest, 'workflowRemote')) return { alias: 'origin' };
+  const alias = manifest.workflowRemote;
+  if (alias === 'origin') throw refuse('omit workflowRemote to use the default origin route; choose a different alias for private routing');
   if (typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(alias)) throw refuse('set workflowRemote to a configured Git remote alias');
   return { alias };
 }
@@ -181,13 +183,16 @@ function localPathText(bytes) {
 const realLocalPath = (target) => localPathText(fs.realpathSync.native(target, { encoding: 'buffer' }));
 
 function endpoint(cwd, url, git, alias) {
-  if (!url || /[\r\n\0]/.test(url) || url.includes('::') && !url.includes('://')) throw refuse('a Git endpoint is ambiguous or unsupported');
-  const scp = !url.includes('://') && !path.isAbsolute(url) && /^(?:([^@/:]+)@)?([^/:]+):(.+)$/.exec(url);
-  if (scp || (/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !/^file:\/\//i.test(url))) {
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(url);
+  const scp = !hasScheme && !path.isAbsolute(url) && /^(?:([^@/:]+)@)?(\[[0-9a-f:.]+\]|[^@/:\[\]]+):([^:].*)$/i.exec(url);
+  const ambiguousLocal = !scp && !hasScheme && (url.includes('::') || !path.isAbsolute(url) && /^[^/]*:/.test(url));
+  if (!url || /[\r\n\0]/.test(url) || ambiguousLocal) throw refuse('a Git endpoint is ambiguous or unsupported');
+  if (scp || (hasScheme && !/^file:\/\//i.test(url))) {
     let host, repo, identity, sshPath;
     if (scp) {
       const [, user = '', name, location] = scp;
-      host = name.toLowerCase();
+      try { host = name.startsWith('[') ? new URL(`ssh://${name}`).hostname : name.toLowerCase(); }
+      catch { throw refuse('an SSH Git endpoint has an invalid host'); }
       repo = location;
       sshPath = repo;
       identity = ['scp', user, host, repo].join('\0');
@@ -202,10 +207,13 @@ function endpoint(cwd, url, git, alias) {
       if (parsed.protocol === 'ssh:') sshPath = url.slice(url.indexOf('://') + 3).replace(/^[^/]*/, '');
       identity = [parsed.protocol, host, parsed.port, parsed.protocol === 'ssh:' ? parsed.username : '', repo].join('\0');
     }
-    try {
-      repo = decodeURIComponent(repo);
-      if (sshPath !== undefined) sshPath = decodeURIComponent(sshPath);
-    } catch { throw refuse('a hosted Git endpoint has an invalid path'); }
+    // Git percent-decodes URL paths and passes SCP-style paths literally.
+    if (!scp) {
+      try {
+        repo = decodeURIComponent(repo);
+        if (sshPath !== undefined) sshPath = decodeURIComponent(sshPath);
+      } catch { throw refuse('a hosted Git endpoint has an invalid path'); }
+    }
     if (sshPath?.split(/[\\/]/).some((part) => part === '.' || part === '..')) throw refuse('an SSH Git endpoint has an ambiguous path');
     const repository = path.posix.normalize(`/${repo}`).replace(/\/$/, '').replace(/\.git$/i, '');
     return { identity, repository: `${host.replace(/\.$/, '')}${repository}`, url, hosted: true };
@@ -219,16 +227,20 @@ function endpoint(cwd, url, git, alias) {
       if (!top.ok) throw new Error();
       target = path.resolve(localPathText(top.out).replace(/\r?\n$/, ''), target);
     }
+    const identityAt = (location) => {
+      const dotGit = path.join(location, '.git');
+      const resolved = git(cwd, ['--git-dir', fs.existsSync(dotGit) ? dotGit : location, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+        { allowFail: true, bytes: true, env: gitContext });
+      if (!resolved.ok) throw new Error();
+      const gitdir = realLocalPath(localPathText(resolved.out).replace(/\r?\n$/, ''));
+      const stat = fs.statSync(gitdir, { bigint: true });
+      if (!stat.isDirectory()) throw new Error();
+      return `local:${stat.dev}:${stat.ino}`;
+    };
     const local = realLocalPath(target);
-    // A worktree path, its administrative directory and the common directory can all address the same refs.
-    const dotGit = path.join(local, '.git');
-    const resolved = git(cwd, ['--git-dir', fs.existsSync(dotGit) ? dotGit : local, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-      { allowFail: true, bytes: true, env: gitContext });
-    if (!resolved.ok) throw new Error();
-    const gitdir = realLocalPath(localPathText(resolved.out).replace(/\r?\n$/, ''));
-    const stat = fs.statSync(gitdir, { bigint: true });
-    if (!stat.isDirectory()) throw new Error();
-    const identity = `local:${stat.dev}:${stat.ino}`;
+    const identity = identityAt(target);
+    // Git resolves relative gitfile pointers from the supplied path, including when the gitfile is a symlink.
+    if (local !== target && identityAt(local) !== identity) throw new Error();
     // Git's transport tries a nested .git first. Keep the path we verified instead of replacing it with its common dir.
     return { identity, repository: identity, url: local };
   } catch { throw refuse(`a local Git endpoint for ${alias} could not be resolved to a Git repository with an unambiguous UTF-8 path`); }

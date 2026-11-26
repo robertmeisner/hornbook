@@ -102,7 +102,7 @@ test('the route rejects a symlinked gitfile that Git resolves to the private rep
   const evidence = trace(root, 'gitfile-alias.trace');
   const result = run(project, ['init', '--prefix', 'DH'], { ...COORD, env: evidence.env });
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /routing refused.*distinct from origin/);
+  assert.match(result.stderr, /routing refused.*local Git endpoint for origin/);
   assert.deepEqual(evidence.contacts(), []);
   absent(publicRepo, LEDGER);
   absent(privateRepo, LEDGER);

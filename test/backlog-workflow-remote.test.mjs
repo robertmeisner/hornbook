@@ -577,7 +577,41 @@ test('a sibling worktree finds the primary checkout enclosing its separate Git d
   assert.equal(fs.existsSync(path.join(project, 'backlog')), false);
 });
 
-test('SSH dot segments are refused before invoking the transport', () => {
+test('a primary checkout can use a separate Git directory ending in a space', { skip: process.platform === 'win32' }, () => {
+  const { root, project, privateRepo } = fixture();
+  git(project, 'init', '-q', '--separate-git-dir', path.join(root, 'git-data '));
+  const { ledger } = init(project);
+  assert.equal(ledgerTip(privateRepo), ledger);
+});
+
+test('a linked worktree with a symlinked Git directory still uses the primary manifest', () => {
+  const { root, project, publicRepo, privateRepo } = fixture();
+  const linked = path.join(root, 'linked');
+  git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  const pointer = path.join(linked, '.git');
+  const admin = git(linked, 'rev-parse', '--absolute-git-dir');
+  fs.renameSync(pointer, path.join(linked, 'original-git-pointer'));
+  fs.symlinkSync(admin, pointer, 'junction');
+  writeJsonFile(linked, 'hornbook.json', { ...manifest, workflowRemote: 'origin' });
+  const { ledger } = init(linked);
+  absent(publicRepo, LEDGER);
+  assert.equal(ledgerTip(privateRepo), ledger);
+});
+
+test('non-object manifest roots refuse ledger writes', () => {
+  const { project, remote } = makeProject();
+  init(project);
+  const before = ledgerTip(remote);
+  for (const value of [null, [], 'origin', 42, true]) {
+    writeJsonFile(project, 'hornbook.json', value);
+    const result = run(project, ['new', 'Refused task'], COORD);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /workflowRemote routing refused.*hornbook\.json.*JSON object/);
+    assert.equal(ledgerTip(remote), before);
+  }
+});
+
+test('ambiguous SSH paths are refused before invoking the transport', () => {
   const { project } = fixture();
   let contacted = false;
   setGitSpawn({ spawn(command, args, options) {
@@ -592,6 +626,8 @@ test('SSH dot segments are refused before invoking the transport', () => {
       ['ssh://fixture.invalid/team/repo.git', 'ssh://fixture.invalid/team/links/../repo.git'],
       ['ssh://fixture.invalid/team/repo.git', 'ssh://fixture.invalid/team/links/%2e%2e/repo.git'],
       ['fixture.invalid:/team/links/../repo.git', 'fixture.invalid:/team/links/../repo.git'],
+      ['ssh://fixture.invalid/team/repo.git', 'ssh://fixture.invalid/team/repo.git#'],
+      ['ssh://fixture.invalid/team/repo.git', 'ssh://fixture.invalid/team/repo.git?'],
     ]) {
       git(project, 'remote', 'set-url', REMOTE, fetch);
       git(project, 'config', `remote.${REMOTE}.pushurl`, push);

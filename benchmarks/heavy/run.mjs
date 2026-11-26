@@ -38,7 +38,7 @@ function trustedFile(root, name) {
 }
 
 export function admitLocal(project, config) {
-  const { dataset, gatewayService, solverImage, providers } = config;
+  const { gatewayService, solverImage, providers } = config;
   if (config.mode !== 'local' || config.provider !== 'claude' || providers !== undefined ||
       !imageId.test(solverImage ?? '') || !imageId.test(gatewayService?.image ?? '') ||
       !Array.isArray(gatewayService.argv) || !gatewayService.argv.length ||
@@ -48,6 +48,16 @@ export function admitLocal(project, config) {
       config.authorizationSeconds > 86_400) throw new Error('Expected a bounded local Claude Code configuration and pinned images');
   const gateway = new URL(config.gateway);
   if (gateway.hostname !== 'benchmark-gateway') throw new Error('Expected the isolated benchmark-gateway hostname');
+  const plan = makePlan(project, config);
+  const instances = validateStagedInputs(config, plan);
+  plan.execution = { solverImage, gatewayImage: gatewayService.image, gatewayCpus: gatewayService.cpus,
+    gatewayMemoryMb: gatewayService.memoryMb, authorizationSeconds: config.authorizationSeconds };
+  return { plan, instances };
+}
+
+// Shared by local admission and the offline verifier handoff. This starts no solver or verifier.
+export function validateStagedInputs(config, plan) {
+  const { dataset } = config;
   if (!hash.test(dataset?.snapshotSha256 ?? '') || typeof dataset.snapshot !== 'string') {
     throw new Error('Expected an independently recorded dataset snapshot digest');
   }
@@ -61,8 +71,13 @@ export function admitLocal(project, config) {
   if (staged.some(entry => !entry.isDirectory()) || ids.join() !== staged.map(entry => entry.name).sort().join()) {
     throw new Error('Staged export does not match snapshot instance IDs');
   }
-  const plan = makePlan(project, config);
-  if (plan.perArm.seconds > 86_400 || !Number.isSafeInteger(plan.perArm.cpus * 1e9) ||
+  if (plan.dataset.name !== datasetName || plan.dataset.revision !== dataset.revision ||
+      !plan.ids.length || new Set(plan.ids).size !== plan.ids.length || plan.ids.some(id => !ids.includes(id))) {
+    throw new Error('Plan selection does not match the staged snapshot');
+  }
+  if (!Number.isSafeInteger(plan.perArm.seconds) || plan.perArm.seconds < 1 || plan.perArm.seconds > 86_400 ||
+      !Number.isSafeInteger(plan.perArm.cpus) || plan.perArm.cpus < 1 || !Number.isSafeInteger(plan.perArm.cpus * 1e9) ||
+      !Number.isSafeInteger(plan.perArm.memoryMb) || plan.perArm.memoryMb < 1 ||
       !Number.isSafeInteger(plan.perArm.memoryMb * 1024 * 1024)) throw new Error('Invalid solver resource limits');
   const selected = new Map();
   for (const id of ids) {
@@ -97,9 +112,7 @@ export function admitLocal(project, config) {
   Object.assign(plan.dataset, { adapter, snapshotSha256: dataset.snapshotSha256 });
   plan.instances = Object.fromEntries(instances.map(({ id, repo, base, instructionSha256, source }) =>
     [id, { repo, base, instructionSha256, verifierImage: source.verifierImage, verifierSeconds: source.verifierSeconds }]));
-  plan.execution = { solverImage, gatewayImage: gatewayService.image, gatewayCpus: gatewayService.cpus,
-    gatewayMemoryMb: gatewayService.memoryMb, authorizationSeconds: config.authorizationSeconds };
-  return { plan, instances };
+  return instances;
 }
 
 function execUnavailable({ code, stderr }) {

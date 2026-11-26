@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/analysis.mjs';
@@ -63,7 +63,7 @@ nodes:
       independent review
 `;
 
-test('checks the rendered nodes including an explicit override and refuses a fallback', () => {
+test('checks the rendered nodes including an explicit override and refuses a fallback', async t => {
   const choice = { provider: 'claude', model: 'local-model' };
   const source = workflow(choice.model);
   assert.deepEqual(verifyRenderedModels({ task: source }, choice), {
@@ -73,6 +73,32 @@ test('checks the rendered nodes including an explicit override and refuses a fal
     /Model mismatch at task.review/);
   assert.throws(() => verifyRenderedModels({ task: source.replace('model: "local-model"', 'fallbackModel: other') }, choice),
     /single model and route/);
+  await t.test('subscription preview refuses effective route drift', () => {
+    const fixture = subscriptionFixture('drift');
+    const { project, config, env, card, install, installed, harnessConfig } = fixture;
+    assert.equal(makePlan(project, config, env).launch.harness.task.effort, 'medium');
+    card('high');
+    assert.throws(() => makePlan(project, config, env), /Effort mismatch.*implement/);
+    card('medium');
+    assert.throws(() => makePlan(project, config, { ...env, CLAUDE_CODE_EFFORT_LEVEL: 'high' }), /CLAUDE_CODE_EFFORT_LEVEL/);
+    assert.throws(() => makePlan(project, config, { ...env, ANTHROPIC_MODEL: 'haiku' }), /ANTHROPIC_MODEL/);
+    const settings = join(harnessConfig, 'settings.json');
+    const original = readFileSync(settings);
+    writeJson(settings, { ...JSON.parse(original), enabledPlugins: { 'hb-read-guard@skills-dir': true } });
+    assert.throws(() => makePlan(project, config, env), /Claude settings/);
+    writeFileSync(settings, original);
+    const agents = join(project, '.claude/agents');
+    mkdirSync(agents, { recursive: true });
+    writeFileSync(join(agents, 'bulk-reader.md'), '---\nmodel: haiku\n---\n');
+    assert.throws(() => makePlan(project, config, env), /workspace Claude route/);
+    rmSync(join(agents, 'bulk-reader.md'));
+    rmdirSync(agents);
+    writeFileSync(installed, workflow(config.model));
+    assert.throws(() => makePlan(project, config, env), /installed workflow/i);
+    Object.assign(config.subscription.release, install('sub-2', '\n    plugins: [hb-read-guard@skills-dir]'));
+    config.releaseId = 'sub-2';
+    assert.throws(() => makePlan(project, config, env), /single model and route/);
+  });
 });
 
 test('verifies singly and doubly quoted node IDs, including their model and route', () => {
@@ -110,7 +136,66 @@ test('verifies command nodes and refuses nested workflow composition', () => {
   }, choice), /single model and route for task.outer/);
 });
 
-test('plans a Harbor export before launch and atomically saves a release-specific score card', () => {
+function subscriptionFixture(name) {
+  const project = join(TEST_TMP, name), plainProject = join(TEST_TMP, `${name}-plain`);
+  const plainConfig = join(TEST_TMP, `${name}-plain-config`), harnessConfig = join(TEST_TMP, `${name}-hb-config`);
+  const archonHome = join(TEST_TMP, `${name}-archon`);
+  const dataset = join(TEST_TMP, `${name}-dataset`);
+  const id = 'astropy__astropy-12907', model = 'claude-haiku-5-5', effort = 'medium';
+  const data = join(dataset, id);
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, 'task.toml'), '');
+  writeFileSync(join(data, 'instruction.md'), id);
+  mkdirSync(plainProject);
+  mkdirSync(archonHome);
+  for (const folder of [plainConfig, harnessConfig]) {
+    writeJson(join(folder, 'settings.json'), {
+      availableModels: [model], permissions: { deny: ['Agent'] },
+    });
+  }
+  const taskCard = join(TEST_TMP, `${name}-card.json`);
+  const card = effort => writeJson(taskCard, { raw: `---\nid: BENCH-1\neffort: ${effort}\n---\n` });
+  card('medium');
+  const lockFingerprint = 'c'.repeat(64);
+  const builder = { version: '0.12.241', fingerprint: 'd'.repeat(64), revision: 'e'.repeat(40),
+    hostFingerprint: 'f'.repeat(64), source: `git:${'a'.repeat(64)}`, sourceContent: 'b'.repeat(64) };
+  function install(id, override = '') {
+    const dir = releasePath(project, id);
+    const rendered = workflow(model).replace('nodes:', 'effort: medium\nnodes:')
+      .replace('model: "', 'effort: medium\n    model: "');
+    for (const name of ['hornbook-groom', 'hornbook-task']) {
+      const file = `${name}/${name}.yaml`;
+      const source = name === 'hornbook-task'
+        ? rendered.replace('id: build\n    prompt: |\n      benchmark input',
+          `id: implement\n    loop:\n      prompt: |\n        benchmark input${override}`)
+        : rendered;
+      for (const root of [join(dir, 'archon/hornbook'), join(project, '.archon/workflows/hornbook')]) {
+        mkdirSync(join(root, name), { recursive: true });
+        writeFileSync(join(root, file), source);
+      }
+    }
+    writeJson(join(dir, 'archon/hornbook/.shared/identity.json'), { release: id, lockFingerprint, provider: 'claude', model, effort });
+    const content = treeHash(dir);
+    const pin = { id, content, lockFingerprint, builder };
+    writeJson(join(dir, 'release.json'), { ...pin, archon: { provider: 'claude', model, effort, workflowPlugins: [] } });
+    writeJson(join(project, '.hornbook/active.json'), { ...pin, release: id });
+    return pin;
+  }
+  const pin = install('sub-1');
+  const config = {
+    dataset: { path: dataset, revision: '78f471bf655a3137b2e8a75af1501690ec009ec3' },
+    releaseId: pin.id, provider: 'claude', model, mode: 'subscription-preview', count: 1, seed,
+    perArm: { nanoUsd: 0, tokens: 2000, seconds: 60, cpus: 1, memoryMb: 2048 },
+    subscription: { release: pin, taskCard, plainProject },
+  };
+  const env = { HOME: TEST_TMP, PATH: '/usr/bin', ARCHON_HOME: archonHome,
+    CLAUDE_CONFIG_DIR: plainConfig, HB_CLAUDE_CONFIG_DIR: harnessConfig,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
+  return { project, config, env, card, pin, install, harnessConfig,
+    installed: join(project, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml') };
+}
+
+test('plans a Harbor export before launch and atomically saves a release-specific score card', async t => {
   const dataset = join(TEST_TMP, 'dataset');
   for (const id of ids) {
     mkdirSync(join(dataset, id), { recursive: true });
@@ -196,6 +281,21 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
   writeFileSync(join(dataset, unselected, 'instruction.md'), unselected);
   writeFileSync(join(dataset, plan.ids[0], 'instruction.md'), 'Changed issue');
   assert.throws(() => admitLocal(TEST_TMP, local), /export digest mismatch/);
+
+  await t.test('subscription preview requires the pinned active release', () => {
+    const { project, config, env, pin, install } = subscriptionFixture('active');
+    const preview = makePlan(project, config, env);
+    assert.deepEqual(preview.release.builder, pin.builder);
+    assert.equal(preview.release.content, pin.content);
+    assert.equal(preview.launch.plain.configSource, 'CLAUDE_CONFIG_DIR');
+    assert.equal(preview.launch.harness.configSource, 'HB_CLAUDE_CONFIG_DIR');
+    assert.notEqual(preview.launch.plain.configSha256, preview.launch.harness.configSha256);
+    assert.ok(preview.launch.plain.args.includes('claude-haiku-5-5'));
+    assert.equal(preview.launch.harness.bindings['hornbook-task/hornbook-task.yaml.implement'].effort, 'medium');
+    assert.throws(() => admitLocal(project, { ...local, ...config }), /bounded local Claude Code/);
+    install('sub-2');
+    assert.throws(() => makePlan(project, config, env), /pinned active release/);
+  });
 });
 
 const reportTests = { FAIL_TO_PASS: ['test'], PASS_TO_PASS: [] };

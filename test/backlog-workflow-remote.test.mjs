@@ -100,6 +100,27 @@ test('Git directory pointers preserve a trailing space when comparing local endp
   absent(spaced, LEDGER);
 });
 
+test('a non-UTF-8 origin path cannot be mistaken for a distinct local repository', { skip: process.platform === 'win32' }, (t) => {
+  const { root, project, privateRepo, publicRepo } = fixture();
+  const prefix = path.join(root, 'alias-');
+  const bytePath = Buffer.concat([Buffer.from(prefix), Buffer.from([0xff])]);
+  fs.symlinkSync(privateRepo, bytePath);
+  t.after(() => fs.unlinkSync(bytePath));
+  fs.symlinkSync(publicRepo, `${prefix}\uFFFD`);
+  git(project, 'config', '--unset', 'remote.origin.url');
+  fs.appendFileSync(path.join(project, '.git', 'config'), Buffer.concat([
+    Buffer.from('[remote "origin"]\n\turl = '), bytePath, Buffer.from('\n'),
+  ]));
+
+  const evidence = trace(root, 'byte-path.trace');
+  const result = run(project, ['init', '--prefix', 'DH'], { ...COORD, env: evidence.env });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /routing refused.*origin.*UTF-8/);
+  assert.deepEqual(evidence.contacts(), []);
+  absent(publicRepo, LEDGER);
+  absent(privateRepo, LEDGER);
+});
+
 test('a staged run never hydrates release blobs from a partial clone', () => {
   const { root, project, publicRepo, privateRepo } = fixture();
   const active = { release: 'fixture-old', builder: { version: '0.0.1', fingerprint: 'a'.repeat(64) } };

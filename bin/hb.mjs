@@ -648,8 +648,10 @@ function hasWorkflowPushGuard(snapshot) {
   return fs.readFileSync(path.join(snapshot, 'bin/hb.mjs'), 'utf8').split(/\r?\n/).includes(`const WORKFLOW_PUSH_GUARD = ${WORKFLOW_PUSH_GUARD};`);
 }
 
-function requireWorkflowPushGuard(snapshot) {
-  if (!hasWorkflowPushGuard(snapshot)) throw new Error('workflowRemote routing refused: the retained host lacks the workflow push guard; use a current release for operations that write Hornbook refs');
+// Only a private route needs the guard; a default-origin project hands off to its recorded host as before DH-1073.
+function requireWorkflowPushGuard(snapshot, config = workflowConfig(project, routeGit)) {
+  guardWorkflowWrite(config);
+  if (config.alias !== 'origin' && !hasWorkflowPushGuard(snapshot)) throw new Error('workflowRemote routing refused: the retained host lacks the workflow push guard; use a current release for operations that write Hornbook refs');
 }
 
 async function runHost(snapshot) {
@@ -671,7 +673,7 @@ async function runHost(snapshot) {
 async function runRetainedCheck(snapshot, detail) {
   const config = workflowConfig(project, routeGit);
   guardWorkflowRemote(config.alias, 'run');
-  if (config.manifestError || !hasWorkflowPushGuard(snapshot)) {
+  if (config.manifestError || (config.alias !== 'origin' && !hasWorkflowPushGuard(snapshot))) {
     let readOnly;
     if (detail) {
       const id = opts.check ?? opts.wait;
@@ -689,10 +691,7 @@ async function runRetainedCheck(snapshot, detail) {
       // A protected recheck without confirmation only inspects its proposal.
       readOnly = opts.digest === undefined && !opts.reconcile && !opts.close;
     }
-    if (!readOnly) {
-      guardWorkflowWrite(config);
-      requireWorkflowPushGuard(snapshot);
-    }
+    if (!readOnly) requireWorkflowPushGuard(snapshot, config);
   }
   process.exitCode = await runHost(snapshot);
 }

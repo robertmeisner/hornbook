@@ -537,3 +537,421 @@ It was called as `workflowPluginsProblem(<T>\project, <release with archon.provi
 So the failure is in the launch name and its extension handling, not in the npm package, the JSON output or the 30-second limit. The npm install puts only the extensionless `claude` shell script and `claude.cmd` in `%APPDATA%\npm`; its real executable is under `node_modules`, which is not on PATH.
 
 **Outcome and limits.** With an npm-installed Claude Code as the only `claude` on PATH, hb's plugin preflight cannot list plugins on Windows: `run('claude', ...)` returns `spawnSync claude ENOENT`, and the default `workflowPluginsProblem` returns the unreadable-list refusal (with the synthetic plugin also named missing). The command-processor control passes on the same shim, so this is a launch-path defect, not a missing plugin or a missing installation; a Windows user with this install sees the `workflow-plugins` refusal before any Archon process or model call. Per this task's Excluded section no fix is made here: the repair belongs to a separate task, and this observation is not evidence of readiness for a Windows-targeted release. The probe is function-level: it did not run `hb run --preflight` or a workflow on Windows, and with `noWorktree: true` it did not exercise the separate `origin/<base>` folder check. A `claude.exe` earlier on PATH (the native installer on this host, 2.1.317) was only mechanism-probed, not preflighted; the interactive native install, Codex on Windows, other Windows builds, other Node, npm and Claude Code versions, WSL, a PATH without the npm shim, and the workspace trust dialog remain untested. The proxy variables are a best-effort offline guard, not kernel-level isolation. `test/workflow-plugins-preflight.test.mjs` uses a Windows stub and is not evidence for the real npm shim.
+
+## DH-1092: a Bun-compiled hb that starts, measured against Node (spike 2)
+
+Measured on 2026-11-26 on Linux 6.18 (WSL2) x86_64 with Node v24.22.2 and 20 cores, on hornbook 0.12.245 (claim baseline `8bd1b8e19`). Evidence only: the patch below was made and committed on a scratch branch of a throwaway clone, never in this repository, and this section is the task branch's only change; nothing here switches the shipped runtime. The machine ran other work throughout (load average 20 to 34), so every time below is a time at that ambient load. The Windows executable was cross-built and not started; macOS was not built.
+
+**Result in short.** Nine source files changed by 23 lines, of the three kinds the task allows, give a binary that answers `--version`, `--help`, `task status DH-1 --no-fetch` and `run --check <paused run>` with the same exit status, stdout and stderr as `node bin/hb.mjs` of the same clone. In the ten DH-982 test files it passes 252 of 277 tests (Node: 277); the 25 that fail only under the binary come from `process.execPath` starts this patch left alone and one Bun gap in `child_process`. The binary is faster: medians 135 against 290 ms for `--version`, 258 against 515 ms for `task status` and 2067 against 3004 ms for `run --check` without added load. The recommendation, at the end, is to keep Node for now.
+
+**Isolation.** As in the DH-982 section's Isolation block, with the folder `<tmp>/hb-dh1092-<random>` (`$T` below) and `HB_TEST_REAL_HOME` set to `~`. As in DH-982, the Bun fetch, the one-line program and the probe ran with the cache and `TMPDIR` variables of the first block and the real `HOME`; the clone was made with the real `HOME` too, and one command ran before the variables were in place: a first `node bin/hb.mjs --version` in the clone after the patch, with the real `HOME` and no `HB_HOME`, which may have refreshed hb's identity cache in `~/.dev-harness`. Other hb work on this machine writes there all the time, so a `find -newermt` check cannot attribute that write. From then on both blocks were in one file sourced before every command (the builds, the fixture, the test runs, the timings). The session that ran the spike was an agent session (`CLAUDECODE` set), so hb printed its "this agent session does not know this project's harness" notice on stderr; it did so in both arms alike.
+
+**Bun.** Fetched with the four commands of the DH-982 section's Bun paragraph, `hb-dh982` read as `hb-dh1092`: the same tarball (37,119,594 bytes, `bin/bun` 79,500,640 bytes, shasum `d1dfbee8a003d6d202c86bfd6c0d728474ad10a8`, integrity `sha512-9/E/UXOTpSo3YsV5g+FhtTd/qTpiWoKuxS12cqtuYA1ssu9fRAoPQnipFgGyck3tWO63iUdxBiygq+kELFawng==`, which the registry gave and `openssl dgst -sha512 -binary | base64` of the file reproduced), `--version` `1.4.2`, `--revision` `1.4.2+744846f84`. The compiled one-line program (`console.log("hello from one line");`, `"$BUN" build --compile one.js --outfile "$T/out/one-linux-x64"`) printed its line and exited 0, so 1.4.2 is the only Bun used.
+
+**What a compiled bundle sees.** A probe compiled with the same Bun (an entry `entry.mjs` importing `sub/mod.mjs`, run as `probe-bin a b`) printed, for the imported module, `import.meta.url` `file:///$bunfs/root/probe-bin`, `import.meta.dirname` `/$bunfs/root` and `import.meta.main` false; `process.argv` `["bun","/$bunfs/root/probe-bin","a","b"]` and `process.execPath` the binary's real path. With `BUN_BE_BUN=1` the same binary given a script path ran the script as Bun does. The patch rests on those facts.
+
+**The patch (criterion 1).** Made in a clone of this checkout:
+
+```sh
+git clone -q --no-hardlinks <this checkout> "$T/src" && cd "$T/src"
+git checkout -q -b spike/dh-1092 8bd1b8e196786869c70b839ed7380f4ccb56691a      # scratch branch, never pushed
+# edit, then: git commit -qam "spike DH-1092: let a Bun-compiled hb start"   (and a second commit, see below)
+echo hb-linux-x64 >> .git/info/exclude      # the binary sits at the clone's root, untracked
+```
+
+Its three kinds of change: the two run-as-script guards skip in a compiled hb (`src/licences.mjs:85`, `src/trial.mjs:513`); hb's own files are read from the folder that holds the binary instead of from `import.meta` paths (`src/identity.mjs`, whose `builderRoot` `src/licences.mjs` already used, and `src/manifest.mjs`, `src/guide.mjs`, `src/models.mjs`, `src/tools.mjs`, which computed their own); and the `process.execPath` script starts the measured commands reach pass `BUN_BE_BUN=1`, so the binary runs the script with its own Bun rather than running itself: `task <command>` (`bin/hb.mjs:330`), the hand-off of `run --check` to the run's recorded host (`bin/hb.mjs:658`) and the task-script calls of the run-record path (`src/archon.mjs:858`, `:3759`). The task's grill advice named two ways to start scripts, `node` from PATH or the binary under `BUN_BE_BUN=1`; the spike took the second, because only it answers whether a binary can do without Node (it can, for these commands; see Sizes). Placing the binary at the clone's root makes the clone the folder of hb's files for both arms, so only the runtime differs; the binary is outside every path hb's identity hashes (`bin`, `src`, `package.json` and the rest of `SOURCE` in `src/identity.mjs`), so both arms report the same hb identity. `git diff 8bd1b8e19` of the clone, whole (9 files, 23 insertions, 14 deletions):
+
+```diff
+diff --git a/bin/hb.mjs b/bin/hb.mjs
+index 224c2a953..2ec4cc903 100755
+--- a/bin/hb.mjs
++++ b/bin/hb.mjs
+@@ -45,6 +45,7 @@ import { trustReport } from '../src/trust.mjs';
+ import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
+ import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
+ import { exists, run, userHome } from '../src/util.mjs';
++import { scriptOpts } from '../src/identity.mjs';
+ import { formatRelease, release as releaseProject } from '../src/release.mjs';
+ import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
+ import { validateRelease } from '../src/validate.mjs';
+@@ -327,7 +328,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
+     await new Promise((resolve) => process.stdout.write('', () => process.stderr.write('', resolve)));
+     process.exit(res.status);
+   }
+-  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env, windowsHide: true });
++  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], scriptOpts({ stdio: 'inherit', cwd: projectDir, env, windowsHide: true }));
+   process.exit(res.status ?? 1);
+ }
+ 
+@@ -655,7 +656,7 @@ function requireWorkflowPushGuard(snapshot, config = workflowConfig(project, rou
+ }
+ 
+ async function runHost(snapshot) {
+-  const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true });
++  const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], scriptOpts({ stdio: 'inherit', windowsHide: true }));
+   const handlers = new Map();
+   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) {
+     const forward = () => { if (!child.killed) child.kill(signal); };
+diff --git a/src/archon.mjs b/src/archon.mjs
+index 32e0ba99d..29cebc001 100644
+--- a/src/archon.mjs
++++ b/src/archon.mjs
+@@ -27,6 +27,7 @@ import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishInt
+ import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
+ import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
+ import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
++import { scriptOpts } from './identity.mjs';
+ import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
+ import { stillWorking, withProgress } from './progress.mjs';
+ import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
+@@ -855,9 +856,9 @@ export const taskScript = (project, args, { exec = run, script, ...opts } = {})
+     guardWorkflowRemote(config.alias, 'task');
+   }
+   stillWorking(`task ${args[0]}`);
+-  const res = exec(process.execPath, [script ?? statePath(project, 'bin/task.mjs'), ...args], {
++  const res = exec(process.execPath, [script ?? statePath(project, 'bin/task.mjs'), ...args], scriptOpts({
+     cwd: project, allowFail: true, ...opts, ...(script && { env: { ...(opts.env ?? process.env), HB_PROJECT: project } }),
+-  });
++  }));
+   if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
+   return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
+ };
+@@ -3756,7 +3757,7 @@ const COSTS_END = /^<!-- hb:costs:end -->\r?$/m;
+ function taskSizes(project) {
+   const script = statePath(project, 'bin/task.mjs');
+   if (!fs.existsSync(script)) return null;
+-  const res = run(process.execPath, [script, 'sizes', '--json'], { cwd: project, allowFail: true });
++  const res = run(process.execPath, [script, 'sizes', '--json'], scriptOpts({ cwd: project, allowFail: true }));
+   if (res.status === 1 && res.stdout.startsWith('usage: task.mjs')) return null;
+   if (!res.ok) throw new Error(res.stderr.trim() || `task sizes exited ${res.status}`);
+   try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
+diff --git a/src/guide.mjs b/src/guide.mjs
+index f4ba420f5..d9c9e3642 100644
+--- a/src/guide.mjs
++++ b/src/guide.mjs
+@@ -1,14 +1,13 @@
+ import fs from 'node:fs';
+ import path from 'node:path';
+-import { fileURLToPath } from 'node:url';
+ import { exists, treeHash } from './util.mjs';
++import { builderRoot } from './identity.mjs';
+ 
+ // The agent guide ships as one built-in skill in every release. Its files sit under this folder, which the
+ // release content hash leaves out, so a rebuilt guide does not change what a release is. That also means the
+ // content hash does not authenticate the guide: `hb guide` prints the copy in the release folder unchecked.
+ export const GUIDE_DIR = 'skills/hb-guide/';
+ 
+-const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+ const SOURCES = { agent: 'docs/agent-guide.md', guide: 'docs/guide.md' };
+ const TOPICS = 'docs/guide';
+ 
+diff --git a/src/identity.mjs b/src/identity.mjs
+index 5c45150d6..393d23df8 100644
+--- a/src/identity.mjs
++++ b/src/identity.mjs
+@@ -7,7 +7,12 @@ import path from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ import { git, readJson, sha256, storeDir, treeHash, walk, writeJsonAtomic } from './util.mjs';
+ 
+-export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
++// spike DH-1092: in a Bun-compiled hb every module's import.meta.url is the binary's entry under /$bunfs (B:/~BUN on
++// Windows), so hb's own files are read from the folder that holds the binary, and a script it starts with itself runs as
++// Bun only with BUN_BE_BUN=1.
++export const compiled = /^file:\/\/\/(\$bunfs|B:\/~BUN)\//.test(import.meta.url);
++export const builderRoot = compiled ? path.dirname(process.execPath) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
++export const scriptOpts = (opts) => (compiled ? { ...opts, env: { ...(opts.env ?? process.env), BUN_BE_BUN: '1' } } : opts);
+ 
+ // Everything a release takes from this hb: its code, the components and profiles a release installs from, the model
+ // sets its workflows take models from, the guide's sources (docs/guide.md and the topic files in docs/guide/) and the
+diff --git a/src/licences.mjs b/src/licences.mjs
+index a04d6934b..c70319608 100644
+--- a/src/licences.mjs
++++ b/src/licences.mjs
+@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
+ import { loadManifest } from './manifest.mjs';
+ import { lockPath } from './names.mjs';
+ import { repoUrl, snapshotGit } from './resolve.mjs';
+-import { builderRoot } from './identity.mjs';
++import { builderRoot, compiled } from './identity.mjs';
+ import { readJson } from './util.mjs';
+ 
+ export const ALLOWED_LICENCES = ['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC'];
+@@ -82,7 +82,7 @@ export function renderNotices(manifest, lock) {
+ 
+ export const renderCommittedNotices = (root = builderRoot) => renderNotices(loadManifest(root, { offline: true }), readJson(lockPath(root)));
+ 
+-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
++if (!compiled && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+   fs.writeFileSync(path.join(builderRoot, NOTICES), renderCommittedNotices());
+   console.log(`wrote ${NOTICES}`);
+ }
+diff --git a/src/manifest.mjs b/src/manifest.mjs
+index d0d466251..3603b62f6 100644
+--- a/src/manifest.mjs
++++ b/src/manifest.mjs
+@@ -6,12 +6,12 @@ import { ALLOWED } from './retrospect.mjs';
+ import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
+ import { baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
+ import { bareFileName, exists, readJson, writeJson } from './util.mjs';
++import { builderRoot } from './identity.mjs';
+ 
+ const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules']);
+ const GIT = 'git:';
+ const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+ const SHA = /^[0-9a-f]{40}$/;
+-const builderRoot = path.resolve(import.meta.dirname, '..');
+ const PROFILES = path.join(builderRoot, 'profiles');
+ 
+ function absolutize(components, baseDir) {
+diff --git a/src/models.mjs b/src/models.mjs
+index 8a964a83f..a3961bf9c 100644
+--- a/src/models.mjs
++++ b/src/models.mjs
+@@ -3,6 +3,7 @@ import fs from 'node:fs';
+ import path from 'node:path';
+ import { EFFORTS } from '../components/backlog/lib/format.mjs';
+ import { exists } from './util.mjs';
++import { builderRoot } from './identity.mjs';
+ 
+ // The levels a mapping value or a task card may name; one list, shared with the task script (DH-1032).
+ export { EFFORTS };
+@@ -62,7 +63,7 @@ export function keyNeeds(models, modelSource) {
+   return needs;
+ }
+ 
+-export const SETS_DIR = path.resolve(import.meta.dirname, '../model-sets');
++export const SETS_DIR = path.join(builderRoot, 'model-sets');
+ export const modelSets = () => fs.readdirSync(SETS_DIR).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5)).sort();
+ 
+ export function readModels(dir, table) {
+diff --git a/src/tools.mjs b/src/tools.mjs
+index ee7f9727f..a45755747 100644
+--- a/src/tools.mjs
++++ b/src/tools.mjs
+@@ -2,6 +2,7 @@ import fs from 'node:fs';
+ import path from 'node:path';
+ import { baseManifestPath } from './names.mjs';
+ import { bareFileName, exists, readJson, run, sha256, storeDir } from './util.mjs';
++import { builderRoot } from './identity.mjs';
+ 
+ const platform = () => `${process.platform}-${process.arch}`;
+ export const hostPlatform = platform;
+@@ -15,7 +16,7 @@ export const supportedPlatforms = (tools) => {
+ 
+ // The tools a project with no release yet will pin: the builder's own default profile.
+ export const builderTools = () => {
+-  const profile = readJson(baseManifestPath(path.join(import.meta.dirname, '..', 'profiles/default')));
++  const profile = readJson(baseManifestPath(path.join(builderRoot, 'profiles/default')));
+   return Object.fromEntries(Object.entries(profile.components).filter(([, c]) => c.kind === 'tool'));
+ };
+ 
+diff --git a/src/trial.mjs b/src/trial.mjs
+index c06913072..121c668f6 100644
+--- a/src/trial.mjs
++++ b/src/trial.mjs
+@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
+ import { pathToFileURL, fileURLToPath } from 'node:url';
+ import { setupSandbox, cleanupSandbox } from './trial-sandbox.mjs';
+ import { STATE_DIRS } from './names.mjs';
++import { compiled } from './identity.mjs';
+ 
+ export function parseOptions(args, data) {
+   const names = ['candidate', 'source', 'scenarios', 'arms', 'output', 'max-usd', 'max-turns'];
+@@ -510,7 +511,7 @@ export async function runSandboxedOfflineTrial(options, data, fixtures) {
+   return handoff;
+ }
+ 
+-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
++if (!compiled && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+   try {
+     const data = JSON.parse(fs.readFileSync(new URL('../fixtures/shop-api/scenarios.json', import.meta.url), 'utf8'));
+     parseOptions(process.argv.slice(2), data);
+```
+
+The first commit held everything but the `bin/hb.mjs:658` line. Its binary answered `--version`, `--help` and `task status` as Node did, but `run --check` exited 2 with `hb: unknown command '<tmp>/test-tmp/hb-backlog-<random>/home/.dev-harness/hosts/<hash>/bin/hb.mjs'; run: hb --help`: hb hands `run --check` to the hb snapshot the run recorded, started as `process.execPath <snapshot>/bin/hb.mjs`, and the binary took the script path for a command. The second commit (`spike DH-1092: start the run host's hb as Bun`) passes `BUN_BE_BUN=1` there too; after it the fixture project was made again, and the test runs, timings and sizes below all use that one final binary.
+
+**Builds.** From the clone, `BUN="$T/tool/bun142/bin/bun"`:
+
+```sh
+"$BUN" build --compile bin/hb.mjs --outfile "$T/src/hb-linux-x64"
+timeout 300 "$BUN" build --compile --target=bun-windows-x64 bin/hb.mjs --outfile "$T/out/hb-windows-x64.exe"
+file "$T/out/hb-windows-x64.exe"
+```
+
+The Linux build exited 0 (`[86ms] bundle 80 modules`, `[212ms] compile`). The Windows build exited 0 in 3.03 s, including Bun's download of the Windows runtime into `$T/bun-cache/bun-windows-x64-v1.4.2` (the last `Downloading` progress line `40253722`; the URL was not recorded), then `[2.758s] compile <tmp>/out/hb-windows-x64.exe bun-windows-x64-v1.4.2`; `file` printed `PE32+ executable (console) x86-64, for MS Windows, 13 sections`. It was not started: this PC's WSL interop would have run it on the Windows side.
+
+**The start commands (criterion 1).** The release fixture project was made from the clone exactly as the DH-982 section's Timing paragraph makes it (the same `sed` lines, `mkfixture.mjs` and driver), with `REPO` the clone. Each command ran there once from `node <clone>/bin/hb.mjs` and once from the binary, with this script (run as `bash compare.sh "$T/env.sh"`, the env file holding the Isolation variables):
+
+```sh
+# Runs each command from node bin/hb.mjs of the clone and from the binary, in the fixture project, and keeps exit, stdout and stderr.
+. "$1"; FX=$T/work/fixture.json; P=$(node -p "require('$FX').project"); H=$(node -p "require('$FX').home"); SHIM=$(node -p "require('$FX').shim"); RUN=$(node -p "require('$FX').run")
+O=$T/out/compare; mkdir -p $O; cd "$P"
+i=0
+for c in "--version" "--help" "task status DH-1 --no-fetch" "run --check $RUN --as claude:coord --project $P"; do
+  i=$((i+1)); extra=""; case "$c" in run*) extra="--require=\"$SHIM\"";; esac
+  HB_HOME=$H HB_ACTOR= NODE_OPTIONS="$extra" node $T/src/bin/hb.mjs $c > $O/$i.node.out 2> $O/$i.node.err; echo "$c | node exit $?"
+  HB_HOME=$H HB_ACTOR= NODE_OPTIONS="$extra" $T/src/hb-linux-x64 $c > $O/$i.bin.out 2> $O/$i.bin.err; echo "$c | binary exit $?"
+  cmp -s $O/$i.node.out $O/$i.bin.out && echo "  stdout same" || { echo "  stdout differs:"; diff $O/$i.node.out $O/$i.bin.out | head -20; }
+  cmp -s $O/$i.node.err $O/$i.bin.err && echo "  stderr same" || { echo "  stderr differs:"; diff $O/$i.node.err $O/$i.bin.err | head -20; }
+done
+```
+
+| Command | `node bin/hb.mjs` exit | binary exit | stdout (bytes, sha256) | stderr (bytes, sha256) |
+|---|---|---|---|---|
+| `--version` | 0 | 0 | same in both: 62, `fb5b98b45b84` | same in both: 122, `dc9db4b207c0` |
+| `--help` | 0 | 0 | same in both: 11,507, `c2e25956d68d` | same in both: 0 |
+| `task status DH-1 --no-fetch` | 0 | 0 | same in both: 117, `253470b9c091` | same in both: 583, `8be1247d285c` |
+| `run --check <paused run> --as claude:coord` | 0 | 0 | same in both: 971, `f3b79d1c97e8` | same in both: 1,181, `944398547cab` |
+
+There is no difference to quote: `cmp` found stdout and stderr byte-identical for all four, and no command still fails. The stdout of `--version` in both is `hb 0.12.245 revision e431c3fa7d8f003662868f98f3f736b062b626e5` (the clone's head), and of `task status`:
+
+_Recorded terminal output omitted from the public copy._
+
+`--help` prints hb's usage, starting `hb <command> [--project dir] [--help]`; `run --check` prints the JSON summary of the paused run (`"status": "paused"`, `"verdict": "paused"`, `"recorded": null`). Under the binary, `task status` and `run --check` ran the project's task script and the host snapshot's `bin/hb.mjs` with the binary's own Bun; run with `PATH=/usr/bin:/bin`, where there is no `node`, the binary gave the same exit status and the same stdout hash for both (the fake Archon of the fixture is a copy of the Node binary at its own path, as in DH-982).
+
+**The ten test files (criterion 2).** The ten files of the DH-982 section, run in the clone with no test file edited (the patch touches none), once under Node and once with the DH-982 preload standing the binary in for `node bin/hb.mjs`. The preload is the DH-982 section's text unchanged (`diff` against that code block printed nothing), kept in `$T/work/spike/hb-bin-preload.mjs`. The per-file counts come from this reporter beside it:
+
+```js
+// Counts the passed and failed tests of each file from node:test events (suites left out) and writes them as one JSON object.
+export default async function* counts(source) {
+  const files = {};
+  for await (const { type, data } of source) {
+    if ((type !== 'test:pass' && type !== 'test:fail') || data.details?.type === 'suite' || !data.file) continue;
+    const f = (files[data.file.split('/').pop()] ??= { passed: 0, failed: 0, failedNames: [] });
+    if (type === 'test:pass') f.passed += 1;
+    else { f.failed += 1; f.failedNames.push(data.name); }
+  }
+  yield JSON.stringify(files, null, 1);
+}
+```
+
+```sh
+FILES="test/cli-help.test.mjs test/diff.test.mjs test/dh-51-brief.test.mjs test/deliver-check.test.mjs test/run-cancel.test.mjs test/run-detach.test.mjs test/run-wait.test.mjs test/run-resume.test.mjs test/clean.test.mjs test/orientation.test.mjs"
+REP="--test-reporter=$T/work/spike/count-reporter.mjs --test-reporter-destination=$T/out/counts-<arm>.json --test-reporter=spec --test-reporter-destination=stdout"
+NODE_OPTIONS="$REP" timeout 1200 npm test -- $FILES                                                     # Node
+HB_SPIKE_BIN="$T/src/hb-linux-x64" HB_SPIKE_LOG="$T/out/rewrites.log" \
+  NODE_OPTIONS="--import=$T/work/spike/hb-bin-preload.mjs $REP" timeout 1200 npm test -- $FILES        # binary
+```
+
+Under Node the run exited 0 in 224 s: 277 tests, 277 passed (11 more than DH-982's 266: `cli-help` and `run-wait` gained tests since). With the binary it exited 1 in 136 s: 277 tests, 252 passed, 25 failed. No file reached the 1200 s limit, so there is no hang. Each failing file was then run once alone under the binary inside `timeout 600` (`npm test -- test/<file>`): the same counts and the same failing test names in all six. `HB_TEST_TMP` being private, the suite applied no concurrency cap (`# hb-test-concurrency {"value":null,"runningSuites":1,"cores":20}`) in either arm. The preload rewrote 161 hb starts (157 `spawnSync`, 4 `spawn`): 50 exited 0, 105 exited 1, 3 exited 2, 2 exited 130 (`run --wait` interrupted by the test, which then passed) and one was ended by SIGKILL (the `run-cancel` launch below); unlike DH-982, the exits 1 and 2 are mostly refusals the tests expect. What the preload leaves on Node is as the DH-982 section lists.
+
+| Test file | Tests | Node: passed / failed | Binary: passed / failed | hb starts rewritten |
+|---|---|---|---|---|
+| `test/cli-help.test.mjs` | 7 | 7 / 0 | 7 / 0 | 14 (10 exit 0) |
+| `test/diff.test.mjs` | 6 | 6 / 0 | 6 / 0 | 2 (1 exit 0) |
+| `test/dh-51-brief.test.mjs` | 47 | 47 / 0 | 46 / 1 | 1 (1 exit 0) |
+| `test/deliver-check.test.mjs` | 4 | 4 / 0 | 3 / 1 | 22 (5 exit 0) |
+| `test/run-cancel.test.mjs` | 33 | 33 / 0 | 31 / 2 | 2 (0 exit 0) |
+| `test/run-detach.test.mjs` | 35 | 35 / 0 | 35 / 0 | 1 (0 exit 0) |
+| `test/run-wait.test.mjs` | 44 | 44 / 0 | 44 / 0 | 36 (10 exit 0) |
+| `test/run-resume.test.mjs` | 31 | 31 / 0 | 30 / 1 | 1 (0 exit 0) |
+| `test/clean.test.mjs` | 37 | 37 / 0 | 27 / 10 | 27 (9 exit 0) |
+| `test/orientation.test.mjs` | 33 | 33 / 0 | 23 / 10 | 55 (14 exit 0) |
+| Total | 277 | 277 / 0 | 252 / 25 | 161 (50 exit 0) |
+
+**Failures by cause (criterion 2).** All 25 tests pass under Node. Nothing goes under process groups and signals, `/proc` scanning, fs, `node:test` or a hang.
+
+*child_process: a `process.execPath` script start this patch did not change (21 tests).* Outside the measured commands hb still starts its scripts as `process.execPath <script> ...`; in the binary that runs hb itself with the script path as its first argument. Three such starts account for these tests:
+
+- `src/clean.mjs:255` (`<task script> list --json --ref ...`): hb clean stops with `hb: task list failed: hb: unknown option '--ref'; run: hb --help`. `test/clean.test.mjs` (10): (a) branches: merged run branches go; every task branch, DONE included, is kept with its stage; (c) without --yes nothing changes but the fetch; the listing has one line per item and a total; (h) --json carries every field; (y) a finished integration goes with its journal, its receipt and a merged candidate, and keeps its records; (d) removes the listed items, keeps the rest and every run record; (j) a derived DONE task keeps its merged task branch and every receipt-named branch on both sides; (l) a malformed receipt fails before any removal; (o) a lock held by another process fails the CLI before any removal (exit 1 as expected, but no `failed branch` line: the listing stops first); (q) --yes removes the listed run branches and worktrees, with a backlog; (t) a null head names no branch; another non-string head still stops the plan.
+- `bin/hb.mjs:1220` (`hb start`, `<task script> start ...`): all 13 `start --as claude:coord` starts exited 1 (`hb: this session was NOT marked as knowing release fx-1.0.0: the start screen failed (exit 1, above)`). `test/orientation.test.mjs` (10): a project behind this hb: a ledger command and hb run refuse in three lines, at once, and write nothing; the way out runs; the decisions pass only the behind state of gate 1: ahead and branch refuse them, and an agent session needs hb start first; the way out of a project behind, with a run in progress: every command until the first write passes; through the CLI: a write refuses with nothing written, hb start orients the session, the hook of a summarised context clears it; an agent behind the WSL relay is kept per project: one hb start, then its background commands under the relay write too; an agent inside WSL: its hb start also marks the relay session, so its background command the relay adopts writes; legacy start guidance permits a decision, and another activation requires it again; after a rollback to a release the session marked before, it is asked again: it learnt newer rules since; a background agent command orphaned to the top of the tree after a foreground hb start passes: no session, no question; hb start --json marks the session and keeps stdout JSON; a failed start says the session was NOT marked.
+- `src/brief.mjs:48` (`<task script> ...` for the backlog): hb brief exits 0 without its backlog part (`Cannot read properties of undefined (reading 'READY')` in the test). `test/dh-51-brief.test.mjs` (1): CLI succeeds with Archon absent.
+
+*child_process: the detached launch (3 tests).* `src/detach.mjs` starts the supervisor as `process.execPath <its own module> --supervise` (`:112`, `:241`), which in the binary is `/$bunfs/root/hb-linux-x64`, and then calls `child.stdin.unref()` (`:136`, `:258`), which Bun 1.4.2's child process lacks: `hb: child.stdin.unref is not a function. (In 'child.stdin.unref()', 'child.stdin.unref' is undefined)`. `test/deliver-check.test.mjs` (1): --check delivers; a mismatched task, a non-passing run and a released claim leave the branch alone (prints that error). `test/run-resume.test.mjs` (1): --resume continues the same run through the CLI, keeps the worktree and its uncommitted file, and records the actor and attempt (prints that error). `test/run-cancel.test.mjs` (1): a normal launch returns while the run continues and cancellation by ID stops it (the launcher printed nothing and had not exited at the test's own 60 s limit, `timed out waiting for the launcher to exit`; the test then ended it).
+
+*Another cause: a knock-on in the same file (1 test).* `test/run-cancel.test.mjs`: a signal before the run id is printed saves the generated task branch proof (`actual: null`). It starts no hb (the preload logged no start for it) and calls hb's code in the test process; run alone under the binary (`node --test --test-name-pattern="a signal before the run id is printed" test/run-cancel.test.mjs` with the preload) it passed, so it fails only after the failed launch test before it.
+
+After each binary run (the whole run, the six solo runs and the single test) a scan of `/proc/*/exe` and `/proc/*/cwd` for paths under `$T` found no process, so none was ended.
+
+**Timing (criterion 3).** In the same fixture project, with this script, run as `node time-hb.mjs 9 0` (no added load) and `node time-hb.mjs 9 1` (8 busy loops) with `T`, `SPIKE_REPO` (the clone) and `SPIKE_BIN` (the binary) set; 9 interleaved runs per cell, every call exit 0:
+
+```js
+// Times three hb commands in the release fixture project, `node <clone>/bin/hb.mjs` against the binary, interleaved
+// (Node, binary, Node, ...). Usage: node time-hb.mjs <runs per cell> <0 | 1 for 8 added busy loops>, with T, SPIKE_REPO
+// (the clone) and SPIKE_BIN (the binary) in the environment. Prints one JSON object.
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { performance } from 'node:perf_hooks';
+
+const runs = Number(process.argv[2]);
+const loaded = process.argv[3] === '1';
+const { T, SPIKE_REPO: REPO, SPIKE_BIN: BIN } = process.env;
+const fx = JSON.parse(fs.readFileSync(path.join(T, 'work/fixture.json'), 'utf8'));
+const env = { ...process.env, HB_HOME: fx.home, HB_ACTOR: '' };
+const COMMANDS = [
+  { name: 'hb --version', args: ['--version'], env },
+  { name: 'hb task status DH-1 --no-fetch', args: ['task', 'status', 'DH-1', '--no-fetch'], env },
+  { name: 'hb run --check <paused run> --as claude:coord', args: ['run', '--check', fx.run, '--as', 'claude:coord', '--project', fx.project], env: { ...env, NODE_OPTIONS: `--require="${fx.shim}"` } },
+];
+const load = () => fs.readFileSync('/proc/loadavg', 'utf8').split(' ').slice(0, 3).join(' ');
+const state = () => spawnSync('sh', ['-c', 'git for-each-ref; git status --short'], { cwd: fx.project, encoding: 'utf8' }).stdout;
+const one = (arm, c) => {
+  const [file, args] = arm === 'node' ? [process.execPath, [path.join(REPO, 'bin/hb.mjs'), ...c.args]] : [BIN, c.args];
+  const t0 = performance.now();
+  const r = spawnSync(file, args, { cwd: fx.project, env: c.env, encoding: 'utf8', windowsHide: true, timeout: 120000 });
+  return { ms: performance.now() - t0, status: r.status };
+};
+const stats = (xs) => {
+  const s = xs.map((x) => x.ms).sort((a, b) => a - b);
+  return { median: Math.round(s[(s.length - 1) >> 1]), min: Math.round(s[0]), max: Math.round(s.at(-1)), statuses: [...new Set(xs.map((x) => x.status))] };
+};
+const loops = [];
+if (loaded) {
+  for (let i = 0; i < 8; i++) loops.push(spawn('timeout', ['600', 'sh', '-c', 'while :; do :; done'], { stdio: 'ignore' }));
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+}
+const shells = loops.map((l) => fs.readFileSync(`/proc/${l.pid}/task/${l.pid}/children`, 'utf8').trim());
+const stateBefore = state();
+const rows = [];
+for (const c of COMMANDS) {
+  const before = load();
+  const node = [];
+  const binary = [];
+  for (let i = 0; i < runs; i++) { node.push(one('node', c)); binary.push(one('binary', c)); }
+  rows.push({ command: c.name, node: stats(node), binary: stats(binary), before, after: load() });
+}
+const unchanged = state() === stateBefore;
+for (const l of loops) process.kill(l.pid, 'SIGTERM');
+await new Promise((resolve) => setTimeout(resolve, 500));
+const gone = (pid) => !fs.existsSync(`/proc/${pid}`) || /^\S+ \S+ Z/.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/\(.*\)/, 'x'));
+const pids = loops.map((l, i) => ({ timeout: l.pid, shell: Number(shells[i]), ended: gone(l.pid) && gone(Number(shells[i])) }));
+console.log(JSON.stringify({ runs, loaded, rows, projectUnchanged: unchanged, loops: pids }, null, 1));
+```
+
+| Command | Node: median / min / max (ms) | Binary: median / min / max (ms) | Load average before → after the series |
+|---|---|---|---|
+| **Without added load** | | | |
+| `hb --version` | 290 / 213 / 667 | 135 / 110 / 384 | 21.60 22.01 21.29 → 21.95 22.08 21.31 |
+| `hb task status DH-1 --no-fetch` | 515 / 481 / 791 | 258 / 236 / 348 | 21.95 22.08 21.31 → 22.36 22.16 21.35 |
+| `hb run --check <paused run> --as claude:coord` | 3004 / 2629 / 3900 | 2067 / 1703 / 3234 | 22.36 22.16 21.35 → 23.68 22.61 21.55 |
+| **With 8 added busy loops** | | | |
+| `hb --version` | 483 / 349 / 749 | 193 / 143 / 395 | 23.14 22.53 21.53 → 23.93 22.70 21.59 |
+| `hb task status DH-1 --no-fetch` | 938 / 558 / 1738 | 684 / 281 / 855 | 23.93 22.70 21.59 → 26.66 23.36 21.82 |
+| `hb run --check <paused run> --as claude:coord` | 5521 / 4376 / 6682 | 3780 / 2920 / 5629 | 26.66 23.36 21.82 → 33.96 26.42 23.03 |
+
+`git for-each-ref` and `git status --short` of the fixture project were the same before and after each script run (`projectUnchanged: true`), so the paused `run --check` recorded nothing. The loaded series show in the medians (Node 1.7 to 1.8 times, the binary 1.4 to 2.7 times) more than in the one-minute load average, which lags series of 4 to 85 s. The binary saves 155 ms on `--version`, 257 ms on `task status` and 937 ms on `run --check` without added load (median against median), and 290, 254 and 1741 ms with the loops. Part of what `run --check` saves is that the binary hands off to the recorded host's `bin/hb.mjs` running under Bun, where Node starts a second Node. These are the medians of one machine at its ambient load of the day; Node's times are about twice DH-982's for the same commands at a lower load average, so compare the two columns, not the two sections.
+
+**Sizes and what the binary needs beside it (criterion 4), for this release (0.12.245).**
+
+| What | Bytes | Build |
+|---|---|---|
+| hb, Linux x64 binary | 82,675,168 | exit 0 |
+| compiled one-line program, Linux x64, same Bun | 81,315,296 | exit 0 |
+| hb's own share (difference of the two) | 1,359,872 | |
+| hb, Windows x64 executable (`PE32+ executable (console) x86-64, for MS Windows, 13 sections`) | 87,450,112 | exit 0, 3.03 s with the runtime download; not started |
+| for comparison: the `bin/bun` of Bun 1.4.2 | 79,500,640 | |
+
+The patched binary reads hb's own files from the folder that holds it. To see which, the binary was copied with these into a separate folder, `$T/dist`, and run from the fixture project (`du -sb`): `components/` 1,360,529, `src/` 1,537,586, `docs/` (`guide.md`, `guide/`, `agent-guide.md`, `model-guidance.json`) 665,692, `bin/` 105,587, `hornbook.lock.json` 5,941, `profiles/` 3,483, `model-sets/` 2,734, `hornbook.json` 2,537 and `package.json` 703: 3,684,792 bytes beside the binary. From there `--version`, `--help` and `task status` exit 0 with the clone's stdout, except that `--version` says `revision unknown` (no git there) and the hb identity in the stderr notice differs (`40c086613249` against `702bcfd87dec`). With `bin/` and `src/` moved away they still exit 0, but `task status` adds `hb: this project's release test was built by hb 0.12.245 (702bcfd87dec) and this hb is 0.12.245 (33228a276177): the same version 0.12.245 with other content`: the code is in the bundle, yet hb's identity, which the release gate compares, is still a hash of the source files beside it. So the binary needs about 3.7 MB of hb's files beside it, `bin/` and `src/` included, and it is no single file. The scripts it starts run on the binary's own Bun (`BUN_BE_BUN=1`): the project's task script (`.harness/bin/task.mjs` here) and the recorded host's `bin/hb.mjs`, which is why `task status` and `run --check` gave the same result without `node` on PATH. The other script starts (the 21 tests above, the supervisor, the task script's own `process.execPath` starts) still run the binary as hb.
+
+**`/proc` on Windows and macOS (criterion 5), read at `8bd1b8e19`.** Under Node and a binary alike:
+
+- `src/archon.mjs`: `cleanupResult` (`:2310`, the check at `:2313`) returns "process cleanup unconfirmed" before reading `/proc` when `process.platform !== 'linux'`. Skipped.
+- `src/deliver.mjs`: `lockProcess` (`:130`, the check at `:132`) returns before `processStart` and the `/proc/self` namespace reads when the platform is not Linux. Skipped.
+- `src/retrospect.mjs`: `processStart` (`:216`, the branch at `:217`) reads `/proc` only in its `process.platform === 'linux'` branch; other platforms take the other branch. Skipped.
+- `src/session.mjs`: `agentSession` (`:275`) returns `{ unknown: true }` when `/proc/self` does not exist, and `sweep` (`:341`) returns when `/proc` does not exist: an existence check, not a platform check, with the same effect on Windows and macOS, which have no `/proc`. Skipped.
+- `src/step-boundary.mjs`: `boundaryAdmission` (`:286`) refuses with `only Linux x64 is supported` on any other platform, so the `/proc` uses inside the boundary are never reached there; the step boundary is unavailable on Windows and macOS. Skipped, and the feature with it.
+- `components/backlog/lib/heavy-check-run.mjs`: `groupMembers` (`:74`) returns null on win32, reads `/proc` only on Linux and uses `ps -A -o pid= -o pgid=` elsewhere (macOS). Skipped.
+- `components/backlog/lib/heavy-checks.mjs`: `processStart` (`:59`, the check at `:60`) returns null when the platform is not Linux, and the custody token whose `/proc` scan `custodyState` (`:109`) runs is written only on Linux (`:432`). Skipped.
+
+**Recommendation: keep Node.** It rests on these numbers. Made to start with 23 changed lines, the binary is a faster hb where it works: medians 135 against 290 ms for `hb --version`, 258 against 515 ms for `task status` and 2067 against 3004 ms for `run --check` without added load, and 193 against 483, 684 against 938 and 3780 against 5521 ms with 8 busy loops; and it runs the project's task script without Node. But it is not yet an hb a user could be given: 25 of 277 tests in ten files fail under it and pass under Node, and behind them `hb run` launches (the supervisor start and Bun's missing `child.stdin.unref`), `hb start`, `hb clean` and `hb brief` do not work, because the other `process.execPath` starts (28 of the 33 lines naming it in `src`, `bin` and `components/backlog/lib` at the baseline, most of them script starts) still run the binary as hb; it needs 3,684,792 bytes of hb's own files, `bin/` and `src/` included, beside an 82,675,168-byte binary (87,450,112 bytes for Windows), so it saves the Node install and not the file layout; and the release identity still hashes source files, which a binary-only install would change. "Ship the binary only as an installer convenience" needs that same working binary first, so it is not recommended yet either; "switch" is further still. If the owner wants the speed, the next step is a task that routes every script start through one helper like `scriptOpts`, replaces `child.stdin.unref()`, gives the identity a source for a compiled hb, and reruns these ten files and the whole suite under the binary; then a Windows run, with the owner's yes. What this leaves unmeasured: the Windows executable, built and not started on any Windows host (so the `B:/~BUN` form of the compiled check in the patch is untested); macOS, not built; every hb command beyond the four compared and the ten files; the whole suite under the binary; any Bun other than 1.4.2; and a second machine or more than 9 runs per cell.

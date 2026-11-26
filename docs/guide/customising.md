@@ -103,14 +103,19 @@ A domain harness is a repository of your own that builds on this builder for ano
 
 **What a domain harness can change.** Through its `hornbook.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `checkSetup`, `limits`, `testBudget` values, `checkLimitSeconds`, `release` (`checks`, `include` and `after`, which `hb release` reads in a source checkout), `archon` settings (provider, model, effort) and `policy.append` lines.
 
-**What it cannot change.** Projects cannot change or remove shipped workflows; add domain-specific workflows of their own and propose improvements upstream. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
+**What it cannot change.** The build does not stop a project from removing, disabling or replacing the shipped `workflows` component, but a project that does so has no delivery workflows: the shipped policy asks agents to add domain-specific workflows of their own and to propose changes to the shipped ones upstream instead. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
 
 **Merge rules.** These are the rules `src/manifest.mjs` applies when a file extends a base:
 
 - A component merges by id, one level deep: a field you set replaces the base's field of the same name. `source` is one field, so a `source` you set replaces the base's whole source. `{ "enabled": false }` keeps everything else and disables the component; `null` removes it.
-- `checks`, `archon`, `limits`, `testBudget` and `optimisation` merge key by key.
+- `checks`, `archon`, `limits`, `testBudget`, `optimisation` and `improvement` merge key by key.
+- `checks` also takes the single string `"none"`, which declares that no internal check runs: a file's own `"none"` replaces an inherited map, and a file's own map, an empty one included, replaces an inherited `"none"`.
+- `providers` merge by provider, then by vendor under its `keys`.
+- An inherited `archon.workflowPlugins` list, when the file sets none of its own, drops the ids the file removes with `null`.
 - `policy.append` lines are the base's lines followed by yours.
 - Other top-level keys, such as `name`, `version`, `modelSet`, `jev` and `agents`, take the value the extending file sets, and the base's value otherwise.
+
+`hb component add` with an id the base already has writes that id into the extending file, so its fields merge over the inherited component by the first rule.
 
 **Layout.** The example below is a `2d-game` repository. Its files are:
 
@@ -122,7 +127,7 @@ A domain harness is a repository of your own that builds on this builder for ano
   plugin/.claude-plugin/plugin.json              {"name": "sprite-plugin"}
 ```
 
-Its `hornbook.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `git:owner/repo@0.12//profiles/default` reads the builder's profile:
+Its `hornbook.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `git:owner/repo@0.12//profiles/default` reads the builder's profile. The builder repository carries a `v<version>` tag for each release from 0.12.245 on, so a domain harness can extend the builder by git reference at a version:
 
 ```json
 {
@@ -234,7 +239,7 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
    hb upgrade
    ```
 
-   `hb update` re-resolves every base, including the builder that the domain extends, and writes the new pins into `hornbook.lock.json`. When a base moves it prints a line such as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`; review that diff before the next step. `hb upgrade` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `hornbook.json` (0.1.0 to 0.2.0 in the example). Commit `hornbook.json` and `hornbook.lock.json` together.
+   `hb update` re-resolves every base, including the builder that the domain extends, and every range pin, and writes the new pins into `hornbook.lock.json`, so it is the preview. It prints JSON whose `changes` array holds one line per added (`+`), removed (`-`) or moved (`~`) pin; a moved base shows as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`. Review that diff before the next step. `hb upgrade` without `--locked` re-resolves bases and range pins itself, so run `hb update` first to see what it will take; `hb upgrade --locked` builds from the pins in the lock as they are. `hb upgrade` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `hornbook.json` (0.1.0 to 0.2.0 in the example). Commit `hornbook.json` and `hornbook.lock.json` together.
 
 8. **Undo with `hb rollback`.** The previous installed release becomes active. Review settings and pins separately and inspect the working tree before deciding what to keep. To restore the layout after a name change, first reverse the recorded moves. See [Move an existing project to the Hornbook names](updating.md#move-an-existing-project-to-the-hornbook-names).
 

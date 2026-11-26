@@ -137,6 +137,7 @@ test('a default-origin partial clone cannot land when newer activation evidence 
   git(root, 'clone', '-q', '--filter=blob:none', '--no-checkout', pathToFileURL(remote).href, partial);
   git(partial, 'show', `${older}:.harness/active.json`);
   git(partial, 'reset', '--soft', older);
+  fs.mkdirSync(path.join(partial, '.harness'));
   writeJsonFile(path.join(partial, '.harness'), 'active.json', active);
   const result = spawnSync(process.execPath, [hb, 'lane', 'land', '--as', COORD.as], {
     cwd: partial, encoding: 'utf8', windowsHide: true,
@@ -155,8 +156,8 @@ test('a local transport uses the verified checkout path even if its common direc
   git(project, 'push', '-q', 'origin', 'main');
   git(project, 'remote', 'set-url', REMOTE, checkout);
   const { ledger } = init(project);
-  assert.equal(git(root, `--git-dir=${privateRepo}`, 'rev-parse', LEDGER), ledger);
   absent(nested, LEDGER);
+  assert.equal(git(root, `--git-dir=${privateRepo}`, 'rev-parse', LEDGER), ledger);
 });
 
 test('all project Git pushes use the workflow push guard', () => {
@@ -493,10 +494,9 @@ test('private task verification resolves a relative remote from the worktree roo
 test('missing integration recovery presents the literal branch as data', () => {
   const { project, privateRepo } = fixture();
   const branch = 'release/$branch';
-  git(project, 'branch', branch);
+  git(project, 'switch', '-qc', branch);
   git(project, 'push', '-q', REMOTE, branch);
   init(project);
-  task(project, ['set', 'integration', branch], COORD);
   git(privateRepo, 'update-ref', '-d', `refs/heads/${branch}`);
   const result = run(project, ['new', 'Missing integration'], COORD);
   assert.equal(result.status, 1, result.stderr);

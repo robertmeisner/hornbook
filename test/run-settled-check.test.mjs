@@ -67,7 +67,7 @@ test('a plain check without a build record leaves the passed verdict intact; --r
   assert.equal(report(s.p, { end: '2026-11-07' }).rows.find((r) => r.workflow === 'hornbook-selftest').passed, 1);
 });
 
-test('an invalid manifest blocks retained-host ref writes and permits inspection and closing', () => {
+test('an invalid manifest blocks retained-host ref writes and permits inspection and closing', async (t) => {
   const oldHost = fs.mkdtempSync(path.join(TEST_TMP, 'retained-host-'));
   for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(oldHost, dir), { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(oldHost, 'package.json'));
@@ -83,12 +83,17 @@ else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { wind
   importHost(oldHost, builder, archon());
   const s = stage({ seed: false, builder, workflow: 'hornbook-integrate' });
   fs.writeFileSync(path.join(s.p, 'harness.json'), '{ invalid');
-  const delivered = spawnSync(process.execPath, [HB, 'deliver', 'DH-1', '--as', 'claude:tester'], {
-    cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail }, windowsHide: true,
+  // Report both regressions on the old source without letting its write persist into the inspection checks.
+  await t.test('deliver refuses before calling an unguarded retained host', () => {
+    const separate = stage({ seed: false, builder, workflow: 'hornbook-integrate' });
+    fs.writeFileSync(path.join(separate.p, 'harness.json'), '{ invalid');
+    const delivered = spawnSync(process.execPath, [HB, 'deliver', 'DH-1', '--as', 'claude:tester'], {
+      cwd: separate.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(separate.p, 'archon-home'), HB_TEST_DETAIL: separate.detail }, windowsHide: true,
+    });
+    assert.equal(delivered.status, 1, delivered.stderr);
+    assert.match(delivered.stderr, /workflowRemote routing refused.*invalid JSON/);
+    assert.equal(git(separate.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
   });
-  assert.equal(delivered.status, 1, delivered.stderr);
-  assert.match(delivered.stderr, /workflowRemote routing refused.*invalid JSON/);
-  assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
   for (const flag of ['--check', '--wait']) {
     const result = hb(s, flag, RUN);
     assert.equal(result.status, 1, result.stderr);

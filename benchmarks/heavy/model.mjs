@@ -1,13 +1,13 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parseTask } from '../../components/backlog/lib/format.mjs';
 import { launchEnv, rewriteEffort, runEnv } from '../../src/archon.mjs';
 import { parseNodes } from '../../src/models.mjs';
-import { sharedWorkflowFile, workflowLayout } from '../../src/names.mjs';
+import { sharedWorkflowFile, stateRel, workflowLayout } from '../../src/names.mjs';
 import { readActive, readRelease } from '../../src/project.mjs';
 import { boundaryDotenv } from '../../src/step-boundary.mjs';
-import { sha256, walk } from '../../src/util.mjs';
+import { run, sha256, walk } from '../../src/util.mjs';
 
 const routeField = /^(fallbackModel|providerConfig|env)$/;
 const composedNode = /^(hb_rounds|loop_group|include|workflow|uses)$/;
@@ -97,8 +97,8 @@ export function verifyRenderedModels(workflows, { provider, model, effort }) {
   return bindings;
 }
 
-function readWorkflows(root) {
-  return Object.fromEntries(walk(root).filter(file => file.endsWith('.yaml') && !file.startsWith('.shared/'))
+function readWorkflows(root, suffix = /\.yaml$/) {
+  return Object.fromEntries(walk(root).filter(file => suffix.test(file) && !file.startsWith('.shared/'))
     .map(file => [file, readFileSync(join(root, file), 'utf8')]));
 }
 
@@ -198,9 +198,64 @@ function checkArchon(project, env) {
       readdirSync(env.ARCHON_HOME).some(name => ['workflows', 'commands', 'scripts'].includes(name))) {
     throw new Error('Unverified Archon project routing');
   }
+  // This profile uses the pinned Archon release's default SQLite store in a dedicated home.
+  const file = join(env.ARCHON_HOME, 'archon.db');
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    const sidecar = lstatSync(file + suffix, { throwIfNoEntry: false });
+    if (sidecar && (!stat || !sidecar.isFile())) throw new Error('Cannot verify the registered Archon project environment');
+  }
+  if (!stat) return;
+  let db, hasOverrides;
+  try {
+    if (!stat.isFile()) throw new Error();
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    db = new DatabaseSync(file, { readOnly: true });
+    hasOverrides = db.prepare('SELECT 1 FROM remote_agent_codebase_env_vars LIMIT 1').get();
+  } catch {
+    throw new Error('Cannot verify the registered Archon project environment');
+  } finally {
+    db?.close();
+  }
+  if (hasOverrides) throw new Error('Registered Archon project environment is not empty');
+}
+
+function checkLaunchCheckout(project, meta, derived, workflowFiles, env) {
+  const taskBranch = `hb/task/${meta.id}`;
+  const claim = derived?.claim;
+  if (meta.integration !== 'main' || derived?.id !== meta.id ||
+      (claim !== null && (claim?.branch !== taskBranch || !/^[a-f0-9]{40}$/.test(claim.baseline ?? '')))) {
+    throw new Error('Expected benchmark task branch and claim information in the exported task card');
+  }
+  const git = (...args) => {
+    const result = run('git', ['--no-optional-locks', ...args], { cwd: project, env, allowFail: true });
+    if (!result.ok) throw new Error('Cannot verify the subscription launch checkout');
+    return result.stdout.trim();
+  };
+  const origin = git('remote', 'get-url', 'origin');
+  if (!isAbsolute(origin) || !lstatSync(origin, { throwIfNoEntry: false })?.isDirectory() ||
+      git('--git-dir', origin, 'rev-parse', '--is-bare-repository') !== 'true') {
+    throw new Error('Expected an absolute bare local Git origin for the subscription proof');
+  }
+  const ref = `refs/heads/${claim ? taskBranch : meta.integration}`;
+  const commit = git('--git-dir', origin, 'rev-parse', '--verify', `${ref}^{commit}`);
+  if (!/^[a-f0-9]{40}$/.test(commit) || git('rev-parse', '--show-prefix') ||
+      git('rev-parse', '--verify', 'HEAD^{commit}') !== commit || (claim && claim.baseline !== commit) ||
+      git('status', '--porcelain', '--untracked-files=no')) {
+    throw new Error('Expected a clean checkout of the selected local origin branch at the proof baseline');
+  }
+  const entries = git('ls-files', '-v', '-z').split('\0').filter(Boolean);
+  const tracked = new Set(entries.filter(entry => entry.startsWith('H ')).map(entry => entry.slice(2)));
+  const required = [stateRel(project, 'active.json'), ...workflowFiles];
+  if (entries.length !== tracked.size || required.some(file => !tracked.has(file) ||
+      !lstatSync(join(project, file), { throwIfNoEntry: false })?.isFile())) {
+    throw new Error('Expected the active release and workflow files tracked in a complete launch checkout');
+  }
+  return { ref, commit };
 }
 
 export function previewSubscription(project, config, env) {
+  project = resolve(project);
   const { releaseId: id, provider, model, subscription } = config;
   const pin = subscription?.release;
   const active = readActive(project);
@@ -216,7 +271,8 @@ export function previewSubscription(project, config, env) {
   if ([release.archon, identity].some(facts => Object.entries(choice).some(([key, value]) => facts?.[key] !== value)) ||
       release.archon.workflowPlugins?.length || release.components?.['read-guard']?.enabled ||
       release.plugins?.some(plugin => /read-guard/.test(plugin.id))) throw new Error('Unverified release model, effort or plugin route');
-  if (!isDeepStrictEqual(readWorkflows(join(project, workflowLayout(project, 'installed').installed)), sources)) {
+  const installed = workflowLayout(project, 'installed').installed;
+  if (!isDeepStrictEqual(readWorkflows(join(project, installed), /\.ya?ml$/), sources)) {
     throw new Error('Installed workflows differ from the pinned release');
   }
 
@@ -246,9 +302,9 @@ export function previewSubscription(project, config, env) {
   checkWorkspace(subscription.plainProject);
   checkWorkspace(project, dir);
 
-  let raw, meta;
+  let raw, derived, meta;
   try {
-    ({ raw } = JSON.parse(readFileSync(subscription.taskCard, 'utf8')));
+    ({ raw, derived } = JSON.parse(readFileSync(subscription.taskCard, 'utf8')));
     ({ meta } = parseTask(raw));
   } catch { throw new Error('Expected an exported benchmark task card'); }
   if (!/^[A-Z][A-Z0-9-]*-\d+$/.test(meta.id ?? '')) throw new Error('Expected an exported benchmark task card');
@@ -262,6 +318,7 @@ export function previewSubscription(project, config, env) {
       !parseNodes(sources[groomWorkflow]).nodes.some(n => n.ai && !n.loop)) {
     throw new Error('Expected a groom prompt and the implement loop');
   }
+  const checkout = checkLaunchCheckout(project, meta, derived, Object.keys(sources).map(file => `${installed}/${file}`), env);
   return {
     release: pin,
     launch: {
@@ -269,6 +326,7 @@ export function previewSubscription(project, config, env) {
       plain: { ...plain, configSource: 'CLAUDE_CONFIG_DIR',
         args: ['--print', '--output-format', 'stream-json', '--verbose', '--model', model, '--effort', subscriptionEffort] },
       harness: { ...harness, configSource: claude.config.source, bindings,
+        checkout,
         groomWorkflowSha256: sha256(sources[groomWorkflow]),
         task: { id: meta.id, sha256: sha256(raw), effort: level || release.archon.effort,
           effortSource: level ? 'task' : 'manifest', workflowSha256: sha256(effectiveTask) } },

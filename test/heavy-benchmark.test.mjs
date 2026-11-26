@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/analysis.mjs';
 import { verifyRenderedModels } from '../benchmarks/heavy/model.mjs';
@@ -106,6 +107,36 @@ test('checks the rendered nodes including an explicit override and refuses a fal
     config.releaseId = 'sub-2';
     assert.throws(() => makePlan(project, config, env), /single model and route/);
   });
+  await t.test('subscription preview binds the local origin and rejects added workflows and registered environment', () => {
+    const { project, config, env, card, git, baseline, installed } = subscriptionFixture('checkout');
+    const checkout = { ref: 'refs/heads/main', commit: baseline };
+    assert.deepEqual(makePlan(relative(process.cwd(), project), config, env).launch.harness.checkout, checkout);
+    const duplicate = join(dirname(installed), 'duplicate.yml');
+    writeFileSync(duplicate, readFileSync(installed));
+    assert.throws(() => makePlan(project, config, env), /Installed workflows differ/);
+    rmSync(duplicate);
+
+    const db = new DatabaseSync(join(env.ARCHON_HOME, 'archon.db'));
+    db.exec('PRAGMA journal_mode = WAL');
+    db.exec('CREATE TABLE remote_agent_codebase_env_vars (key TEXT, value TEXT)');
+    assert.deepEqual(makePlan(project, config, env).launch.harness.checkout, checkout);
+    db.prepare('INSERT INTO remote_agent_codebase_env_vars VALUES (?, ?)').run('ANTHROPIC_BASE_URL', 'fixture-value');
+    assert.throws(() => makePlan(project, config, env), /^Error: Registered Archon project environment is not empty$/);
+    db.exec('DELETE FROM remote_agent_codebase_env_vars');
+    db.close();
+
+    const taskRef = 'refs/heads/hb/task/BENCH-1';
+    git('push', 'origin', `HEAD:${taskRef}`);
+    card('medium', { branch: 'hb/task/BENCH-1', baseline });
+    assert.deepEqual(makePlan(project, config, env).launch.harness.checkout, { ref: taskRef, commit: baseline });
+    git('switch', '-c', 'fixture-drift');
+    writeJson(join(project, '.claude/settings.json'), { maxEffortLevel: 'low' });
+    git('add', '.claude/settings.json');
+    git('commit', '-m', 'Cap the effort on the fixture task branch');
+    git('push', 'origin', `HEAD:${taskRef}`);
+    git('switch', 'main');
+    assert.throws(() => makePlan(project, config, env), /clean checkout of the selected local origin branch/);
+  });
 });
 
 test('verifies singly and doubly quoted node IDs, including their model and route', () => {
@@ -164,7 +195,9 @@ function subscriptionFixture(name) {
     });
   }
   const taskCard = join(TEST_TMP, `${name}-card.json`);
-  const card = effort => writeJson(taskCard, { raw: `---\nid: BENCH-1\neffort: ${effort}\n---\n` });
+  const card = (effort, claim = null) => writeJson(taskCard, {
+    raw: `---\nid: BENCH-1\nintegration: main\neffort: ${effort}\n---\n`, derived: { id: 'BENCH-1', claim },
+  });
   card('medium');
   const lockFingerprint = 'c'.repeat(64);
   const builder = { version: '0.12.241', fingerprint: 'd'.repeat(64), revision: 'e'.repeat(40),
@@ -192,16 +225,31 @@ function subscriptionFixture(name) {
     return pin;
   }
   const pin = install('sub-1');
+  const origin = join(TEST_TMP, `${name}-origin.git`);
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: project, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git('init', '-b', 'main', '--template=');
+  git('config', 'user.name', 'Benchmark Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('add', '.');
+  git('commit', '-m', 'Activate fixture');
+  const baseline = git('rev-parse', 'HEAD');
+  git('init', '--bare', '--template=', origin);
+  git('remote', 'add', 'origin', origin);
+  git('push', 'origin', 'main');
   const config = {
     dataset: { path: dataset, revision: '78f471bf655a3137b2e8a75af1501690ec009ec3' },
     releaseId: pin.id, provider: 'claude', model, mode: 'subscription-preview', count: 1, seed,
     perArm: { nanoUsd: 0, tokens: 2000, seconds: 60, cpus: 1, memoryMb: 2048 },
     subscription: { release: pin, taskCard, plainProject, clientSha256: sha256(executable) },
   };
-  const env = { HOME: TEST_TMP, PATH: '/usr/bin', ARCHON_HOME: archonHome,
+  const env = { HOME: TEST_TMP, PATH: process.env.PATH, ARCHON_HOME: archonHome,
     CLAUDE_BIN_PATH: client, CLAUDE_CONFIG_DIR: plainConfig, HB_CLAUDE_CONFIG_DIR: harnessConfig,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
-  return { project, config, env, card, pin, install, harnessConfig,
+  return { project, config, env, card, pin, install, harnessConfig, git, baseline,
     installed: join(project, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml') };
 }
 

@@ -142,7 +142,7 @@ Give the coordinator the commands, config and release identities, score card, le
 
 ## Offline Claude subscription qualification
 
-DH-1080 qualifies the launch configuration for one future pair on the pinned `astropy__astropy-12907` input above. Use Claude Code with `claude-haiku-5-5` at `medium` effort in both arms. The preview reads pinned files and environment and starts no processes. The credential-free witness is an operator procedure outside workflow nodes. Local runner admission continues to require the local gateway. Account access, inference and subscription usage require separate execution authority.
+DH-1080 qualifies the launch configuration for one future pair on the pinned `astropy__astropy-12907` input above. Use Claude Code with `claude-haiku-5-5` at `medium` effort in both arms. The preview inspects local files, Git refs and the registered-project environment without starting either arm. The credential-free witness is an operator procedure outside workflow nodes. Local runner admission continues to require the local gateway. Account access, inference and subscription usage require separate execution authority.
 
 ### Stage and reproduce the release
 
@@ -178,6 +178,8 @@ In each of two distinct roots, create a fresh checkout with the same basename an
 ```sh
 base=d16bfe05a744909de4b27f5875fe0d4ed41ce607
 git init --initial-branch=main --template=
+git config --local user.name 'Hornbook benchmark'
+git config --local user.email 'benchmark@example.invalid'
 git fetch --no-tags "$astropy" "$base"
 git switch -c main FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$base"
@@ -221,9 +223,11 @@ Run the preview and witness from the same clean environment. Start with `env -i`
    ```
 
 4. In the harness checkout, run the ordinary groom and record its check result. Use a credential-free fixture that speaks the pinned Claude CLI streaming protocol at the selected executable. Give it deterministic responses for the groom draft, both grills and synthesis. Have the draft preserve the disposable task contract and write the expected proposal, and have the review and synthesis steps produce valid, matching results with no findings. Provide the response and any declared artifact writes required by the rendered node and output schema. Keep ordinary gates and the real Archon provider in the path. Capture one harness groom prompt at the Claude boundary and wait for the real groom to pass before READY. Run `hb task ready BENCH-1 --channel "$ready_decision" --as "$po"`, then `hb task claim BENCH-1 --as "$implementer"`.
-5. Re-export the claimed card and preview again before building. Compare the new card digest to the raw card passed to the build, and the effective task workflow digest to the source selected by Hornbook's task-effort rewrite. Run `hb run hornbook-task --task BENCH-1 --as "$implementer"`. Capture the implement loop at the Claude boundary after the provenance gate. Stop the fixture run through `hb run --cancel "$build_run"` after that capture, wait for it to finish and retain the resulting status. A deliberately stopped fixture build supplies launch evidence.
+5. Re-export the claimed card and preview again before building. Check that `launch.harness.checkout` now names `refs/heads/hb/task/BENCH-1` and the claim baseline. Compare the new card digest to the raw card passed to the build, and the effective task workflow digest to the source selected by Hornbook's task-effort rewrite. Run `hb run hornbook-task --task BENCH-1 --as "$implementer"`. Capture the implement loop at the Claude boundary after the provenance gate and compare the worktree's starting commit to the preview. Stop the fixture run through `hb run --cancel "$build_run"` after that capture, wait for it to finish and retain the resulting status. A deliberately stopped fixture build supplies launch evidence.
 
 Use `hb run hornbook-groom --task BENCH-1 --as "$coordinator"` and `hb run --wait "$groom_run" --as "$coordinator" --json` for step 4. If a fixture has written Claude state before a new preview, use fresh copies of the same dedicated settings and take new config identities for that capture. Record a blocked proof if a fixture cannot satisfy the real gates, the required provider is unavailable, or the effective launch differs from the preview.
+
+Keep the harness checkout clean at the committed activation. The planner resolves the groom's `main` ref or the implement run's claimed task ref in the bare local origin, requires the selected commit to match the inspected checkout, and checks that the dedicated Archon SQLite store has no registered-project environment entries. Use staged Node with `node:sqlite` support. Keep other writers out of the checkout, origin and Archon home between preview and launch. Record only whether unapproved route, authentication and effort override variables were present at the Claude boundary. A route or authentication override, or an effort override other than `medium`, blocks the proof. [Pinned Archon environment precedence](https://raw.githubusercontent.com/coleam00/Archon/v0.14.0/packages/docs-web/src/content/docs/reference/security.md#secrets-handling)
 
 Keep `subscription-route-proof.md` private. Include exact commands with private paths represented by stable labels, exit results, tool and provider pins, both independently rebuilt release tuples, the preview digest and instance pin, run IDs and provenance. Include separate rows for plain, groom prompt and implement loop with the requested model and effort from the actual Claude boundary, effective effort after environment precedence, config source, SHA-256 of the resolved config path and exact settings bytes, and the matching preview binding. For harness rows identify the workflow node and source digest, and for the loop include the claimed card digest. Refuse the proof if the recorder sees any solver launch outside the preview bindings. Record only allowlisted observations and check results, never prompts, full environment, headers, credentials or account details. Refresh the witness if the release, client or configuration changes.
 

@@ -82,6 +82,45 @@ test('local aliases of origin and multiple push URLs are refused before any tran
   assert.deepEqual(evidence.contacts(), []);
 });
 
+test('Git directory pointers preserve a trailing space when comparing local endpoints', { skip: process.platform === 'win32' }, () => {
+  const { root, project, publicRepo, privateRepo } = fixture();
+  const spaced = `${privateRepo} `;
+  fs.renameSync(publicRepo, spaced);
+  const checkout = path.join(root, 'public-checkout');
+  fs.mkdirSync(checkout);
+  fs.writeFileSync(path.join(checkout, '.git'), `gitdir: ${spaced}\n`);
+  git(project, 'remote', 'set-url', 'origin', checkout);
+  git(project, 'remote', 'set-url', REMOTE, spaced);
+  const evidence = trace(root, 'spaced-endpoint.trace');
+  const result = run(project, ['init', '--prefix', 'DH'], { ...COORD, env: evidence.env });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /routing refused.*distinct from origin/);
+  assert.deepEqual(evidence.contacts(), []);
+  absent(spaced, LEDGER);
+});
+
+test('a staged run never hydrates release blobs from a partial clone', () => {
+  const { root, project, publicRepo, privateRepo } = fixture();
+  const active = { release: 'fixture-old', builder: { version: '0.0.1', fingerprint: 'a'.repeat(64) } };
+  writeJsonFile(path.join(project, '.harness'), 'active.json', active);
+  git(project, 'add', '-f', '.harness/active.json');
+  git(project, 'commit', '-qm', 'old release');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(publicRepo, 'config', 'uploadpack.allowFilter', 'true');
+  const partial = path.join(root, 'partial');
+  git(root, 'clone', '-q', '--filter=blob:none', '--no-checkout', pathToFileURL(publicRepo).href, partial);
+  fs.mkdirSync(path.join(partial, '.harness'));
+  writeJsonFile(path.join(partial, '.harness'), 'active.json', active);
+  writeJsonFile(partial, 'hornbook.json', manifest);
+  git(partial, 'remote', 'add', REMOTE, privateRepo);
+  const evidence = trace(root, 'partial-clone.trace');
+  const result = spawnSync(process.execPath, [hb, 'run', 'hornbook-task', '--task', 'DH-1', '--as', CLAIMANT.as], {
+    cwd: partial, encoding: 'utf8', env: { ...process.env, ...evidence.env }, windowsHide: true,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(evidence.contacts(), []);
+});
+
 test('a public linked worktree administrative directory is an alias of origin', () => {
   const { root, project, publicRepo } = fixture();
   const linked = path.join(root, 'public-worktree');

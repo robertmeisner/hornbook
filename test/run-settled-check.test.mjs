@@ -6,10 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { groomCheckLine } from '../src/archon.mjs';
+import { importHost } from '../src/host.mjs';
 import { recentRuns } from '../src/brief.mjs';
 import { report } from '../src/runs.mjs';
-import { writeJson } from '../src/util.mjs';
-import { HB, RUN, archon, node, stage } from './run-retrospective-helpers.mjs';
+import { treeHash, walk, writeJson } from '../src/util.mjs';
+import { HB, ROOT, RUN, archon, git, node, stage } from './run-retrospective-helpers.mjs';
 
 const hb = (s, ...args) => spawnSync(process.execPath, [HB, 'run', ...args, '--as', 'claude:tester', '--project', s.p], {
   cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
@@ -63,6 +64,33 @@ test('a plain check without a build record leaves the passed verdict intact; --r
   const listed = recentRuns(s.p, { archon: { runs: () => ({ runs: [{ id: RUN, workflow_name: 'hornbook-selftest', user_message: 'selftest', status: 'completed', started_at: '2026-11-05T10:00:00.000Z', completed_at: '2026-11-05T11:00:00.000Z' }] }), get: () => ({}) } });
   assert.deepEqual(listed.rows.map((r) => [r.run, r.verdict]), [[RUN, 'passed']]);
   assert.equal(report(s.p, { end: '2026-11-07' }).rows.find((r) => r.workflow === 'hornbook-selftest').passed, 1);
+});
+
+test('an invalid manifest blocks retained-host finalization and still shows a stored verdict', () => {
+  const initial = stage({ seed: false });
+  const oldHost = path.join(path.dirname(initial.p), 'old-host');
+  for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(oldHost, dir), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(oldHost, 'package.json'));
+  fs.writeFileSync(path.join(oldHost, 'bin/hb.mjs'), "import { execFileSync } from 'node:child_process';\nexecFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD']);\n");
+  const builder = { hostFingerprint: treeHash(oldHost, walk(oldHost)) };
+  importHost(oldHost, builder, archon());
+  const s = stage({ seed: false, builder, workflow: 'hornbook-integrate' });
+  fs.writeFileSync(path.join(s.p, 'harness.json'), '{ invalid');
+  for (const flag of ['--check', '--wait']) {
+    const result = hb(s, flag, RUN);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /workflowRemote routing refused.*invalid JSON/);
+    assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
+  }
+  const detail = { ...JSON.parse(read(s.detail)), workflow_name: 'hornbook-task' };
+  writeJson(s.detail, detail);
+  fs.rmdirSync(detail.working_path, { recursive: true });
+  writeJson(path.join(s.artifacts, 'run-record.json'), { run: RUN, workflow: detail.workflow_name, status: 'completed', verdict: 'passed', workingPath: detail.working_path, problems: [] });
+  const stored = hb(s, '--check', RUN, '--json');
+  assert.equal(stored.status, 0, stored.stderr);
+  assert.equal(JSON.parse(stored.stdout).verdict, 'passed');
+  assert.match(stored.stderr, /recorded verdict shown as it stands/);
+  assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
 });
 
 test('run help describes the stored verdict and possible task note', () => {

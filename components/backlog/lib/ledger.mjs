@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask } from './format.mjs';
+import { originRoute, pushWorkflowRefs } from './remotes.mjs';
 import { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
@@ -46,26 +47,37 @@ export function spawnGit(args, options, { allowFail = false } = {}) {
 // How a git process that printed nothing ended, so the next such failure can be told apart.
 const silentEnd = (res) => `Git printed nothing; ${res.signal ? `it was ended by signal ${res.signal}` : `exit status ${res.status}`}`;
 
-export function git(cwd, args, { input, env, allowFail = false } = {}) {
-  const res = spawnGit(args, { cwd, input, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...callEnv, ...env }, windowsHide: true }, { allowFail });
-  if (res.status !== 0 && !allowFail) throw new Error(`git ${args.join(' ')}: ${(res.stderr || res.stdout || '').trim() || silentEnd(res)}`);
-  return { ok: res.status === 0, status: res.status, out: (res.stdout ?? '').trim(), err: (res.stderr ?? '').trim() };
+export function git(cwd, args, { input, env, allowFail = false, raw = false, bytes = false, config } = {}) {
+  const effective = { ...callEnv, ...env };
+  if (config) {
+    // Git reads these like its own -c options, after GIT_CONFIG_COUNT and prior inherited -c options.
+    const quote = (text) => `'${text.replace(/['!]/g, (c) => `'\\${c}'`)}'`;
+    effective.GIT_CONFIG_PARAMETERS = [effective.GIT_CONFIG_PARAMETERS, ...config.map(([key, value]) => `${quote(key)}=${quote(value)}`)].filter(Boolean).join(' ');
+  }
+  const res = spawnGit(args, { cwd, input, encoding: bytes ? 'buffer' : 'utf8', maxBuffer: 1 << 28, env: effective, windowsHide: true }, { allowFail });
+  if (res.status !== 0 && !allowFail) {
+    const detail = (res.stderr?.length ? res.stderr : res.stdout ?? '').toString().trim();
+    throw new Error(`git ${args.join(' ')}: ${detail || silentEnd(res)}`);
+  }
+  const out = bytes ? res.stdout ?? Buffer.alloc(0) : res.stdout ?? '';
+  return { ok: res.status === 0, status: res.status, out: bytes || raw ? out : out.trim(), err: (res.stderr ?? '').toString().trim() };
 }
 
 export const repoRoot = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']).out;
 
-export function fetchLedger(repo) {
-  // Task branches come along, so gates and claims see them without another round trip.
+export function fetchLedger(repo, route = originRoute) {
+  // Split routes also track integration branches so reachability gates never fall back to public or local tips.
   // A glob refspec with no matches succeeds and --prune drops stale refs, so any failure is a real one.
-  const before = tip(repo);
-  const res = lockRetry(() => git(repo, ['fetch', '-q', '--prune', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*'], { allowFail: true }));
-  if (!res.ok) throw new Error(fetchFailure(BRANCH, res.err));
+  const before = tip(repo, route);
+  const branches = route.key ? '*' : 'hb/*';
+  const res = lockRetry(() => route.run(git, repo, ['fetch', '-q', '--prune'], [`+refs/heads/${branches}:${route.ref(branches)}`]));
+  if (!res.ok) throw new Error(fetchFailure(BRANCH, res.err, route));
   staleRefs(repo);
-  recordFetch(commonDir(repo));
-  const after = tip(repo);
+  recordFetch(commonDir(repo), route.key);
+  const after = tip(repo, route);
   // The forced refspec accepts a rewritten ledger; record it so verify reports it.
   if (before && after && before !== after && !git(repo, ['merge-base', '--is-ancestor', before, after], { allowFail: true }).ok) {
-    const file = gitPath(repo, 'hb/ledger-rewrites');
+    const file = ledgerPath(repo, 'ledger-rewrites', route);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${new Date().toISOString()} ${before} replaced by ${after}\n`);
   }
@@ -75,7 +87,7 @@ export function fetchLedger(repo) {
 // The refs under refs/heads and refs/remotes/origin, read from the loose and packed ref files without starting git.
 // null when git must list them: another ref storage (reftable), or a ref file this reader does not understand.
 const LISTED = ['refs/heads', 'refs/remotes/origin'];
-function refFiles(common) {
+function refFiles(common, prefixes) {
   if (!common || fs.existsSync(path.join(common, 'reftable'))) return null;
   try {
     const map = new Map();
@@ -87,18 +99,18 @@ function refFiles(common) {
         if (e.name.endsWith('.lock')) continue;
         const text = fs.readFileSync(path.join(common, child), 'utf8').trim();
         if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(text)) map.set(child, text);
-        else if (text.startsWith('ref: ') && LISTED.some((p) => text.startsWith(`ref: ${p}/`))) links.set(child, text.slice(5));
+        else if (text.startsWith('ref: ') && prefixes.some((p) => text.startsWith(`ref: ${p}/`))) links.set(child, text.slice(5));
         else throw new Error(`unknown ref file ${child}`);
       }
     };
     // Loose refs first, then packed-refs only for refs not seen, as git reads them: a pack-refs between the two reads
     // moves a ref from its loose file into packed-refs, so this order still sees it.
-    for (const p of LISTED) if (fs.existsSync(path.join(common, p))) walk(p);
+    for (const p of prefixes) if (fs.existsSync(path.join(common, p))) walk(p);
     let packed = '';
     try { packed = fs.readFileSync(path.join(common, 'packed-refs'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     for (const line of packed.split('\n')) {
-      const m = line.match(/^([0-9a-f]{40}|[0-9a-f]{64}) (refs\/\S+)\r?$/);
-      if (m && LISTED.some((p) => m[2].startsWith(`${p}/`)) && !map.has(m[2]) && !links.has(m[2])) map.set(m[2], m[1]);
+      const m = line.match(/^([0-9a-f]{40}|[0-9a-f]{64}) (refs\/[^\x00-\x20\x7f]+)\r?$/);
+      if (m && prefixes.some((p) => m[2].startsWith(`${p}/`)) && !map.has(m[2]) && !links.has(m[2])) map.set(m[2], m[1]);
     }
     for (const [ref, target] of links) { if (!map.has(target)) return null; map.set(ref, map.get(target)); }
     return map;
@@ -107,26 +119,29 @@ function refFiles(common) {
 
 // One ref listing per command, listed again after anything that moves refs: a fetch or a push.
 const listings = new Map();
-export function refs(repo) {
-  if (!listings.has(repo)) {
-    let map = refFiles(commonDir(repo));
+export function refs(repo, route = originRoute) {
+  const key = `${repo}\0${route.key ?? ''}`;
+  if (!listings.has(key)) {
+    const prefixes = route.prefix ? [...LISTED, route.prefix] : LISTED;
+    let map = refFiles(commonDir(repo), prefixes);
     if (!map) {
       map = new Map();
-      for (const line of git(repo, ['for-each-ref', '--format=%(objectname) %(refname)', ...LISTED], { allowFail: true }).out.split('\n')) {
+      for (const line of git(repo, ['for-each-ref', '--format=%(objectname) %(refname)', ...prefixes], { allowFail: true, raw: true }).out.split('\n')) {
         const [sha, ref] = line.split(' ');
         if (ref) map.set(ref, sha);
       }
     }
-    listings.set(repo, map);
+    listings.set(key, map);
   }
-  return listings.get(repo);
+  return listings.get(key);
 }
-export const staleRefs = (repo) => listings.delete(repo);
+export const staleRefs = (repo) => { for (const key of listings.keys()) if (key.startsWith(`${repo}\0`)) listings.delete(key); };
 export const clearRefs = () => { listings.clear(); gitPaths.clear(); };
-export const tip = (repo) => refs(repo).get(REMOTE_REF) ?? null;
+export const tip = (repo, route = originRoute) => refs(repo, route).get(route.ref(BRANCH)) ?? null;
 
 // The files this script keeps in the git directory, resolved by one rev-parse per command (cleared with the listings).
 const GIT_PATHS = ['info/exclude', 'hb/ledger-rewrites', 'hb/ledger-tip'];
+export const ledgerPath = (repo, file, route) => route.key ? path.join(commonDir(repo), 'hb', 'workflow', route.key, file) : gitPath(repo, `hb/${file}`);
 const gitPaths = new Map();
 export function gitPath(repo, name) {
   if (!gitPaths.has(repo)) {
@@ -390,7 +405,7 @@ export function addedOrder(repo, commit) {
 const rejectedLedger = (output) => output.split('\n').some((line) => line.includes(`:refs/heads/${BRANCH}\t`) && /\[(remote )?rejected\] /.test(line));
 
 // An atomic claim can also lose its explicitly leased task branch; prepare must read it again.
-function leasedRefMoved(repo, output, plan) {
+function leasedRefMoved(repo, output, plan, route) {
   const lines = output.split('\n').filter((line) => line.startsWith('!\t'));
   const lock = output.match(/cannot lock ref '(refs\/heads\/[^']+)': is at ([0-9a-f]+) but expected ([0-9a-f]+)/);
   for (const lease of plan.leases ?? []) {
@@ -403,7 +418,7 @@ function leasedRefMoved(repo, output, plan) {
       && lines.some((line) => line.includes(':refs/heads/hb/backlog\t[remote rejected] (atomic transaction failed)'))
       && lines.every((line) => line.endsWith('[remote rejected] (atomic transaction failed)'));
     if (!stale && !locked) continue;
-    const remote = git(repo, ['ls-remote', '--refs', 'origin', ref], { allowFail: true });
+    const remote = route.run(git, repo, ['ls-remote', '--refs'], [ref]);
     const actual = remote.out.split('\t')[0];
     if (remote.ok && actual !== expected && (!locked || actual === lock[2])) return true;
   }
@@ -440,39 +455,39 @@ function buildCommit(repo, base, changes, message) {
 
 // Builds a commit on top of the fetched tip without touching any working tree, then pushes it.
 // prepare(tip) returns { changes: Map<path, content|null>, message, extraRefs: [refspec], leases: [lease] } or throws.
-export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } = {}) {
+export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache, route = originRoute } = {}) {
   let lastErr = '';
   // The tip the rejection check fetched, the next attempt's base: a lost race fetches once, not twice (DH-994).
   let fetched = null;
   for (let i = 0; i < attempts; i++) {
-    const base = fetched ?? fetchLedger(repo);
+    const base = fetched ?? fetchLedger(repo, route);
     fetched = null;
     const plan = prepare(base, i);
     if (!plan) return { commit: base, unchanged: true };
     const body = Object.entries({ ...trailers, ...plan.trailers }).map(([k, v]) => `${k}: ${v}`).join('\n');
     const { commit, blobs } = buildCommit(repo, base, plan.changes, `${plan.message}\n\n${body}\n`);
-    const args = ['push', '--porcelain', ...(plan.extraRefs?.length ? ['--atomic'] : []), ...(plan.leases ?? []).map((l) => `--force-with-lease=${l}`),
-      'origin', `${commit}:refs/heads/${BRANCH}`, ...(plan.extraRefs ?? [])];
-    const res = git(repo, args, { allowFail: true });
+    const leases = [...(plan.leases ?? []), ...(route.key ? [`refs/heads/${BRANCH}:${base ?? ''}`] : [])];
+    const flags = ['--porcelain', ...(plan.extraRefs?.length ? ['--atomic'] : []), ...leases.map((l) => `--force-with-lease=${l}`)];
+    const res = pushWorkflowRefs(repo, git, flags, [`${commit}:refs/heads/${BRANCH}`, ...(plan.extraRefs ?? [])], { route, env: callEnv });
     if (res.ok) {
       // With the default fetch refspec the push has already moved the remote-tracking ref. Otherwise it moves only
       // from base: a ref another process has moved since is left alone, so it never goes backwards.
-      const moved = () => { staleRefs(repo); return tip(repo) !== base; };
-      const update = ['update-ref', REMOTE_REF, commit, base ?? '0'.repeat(commit.length)];
+      const moved = () => { staleRefs(repo); return tip(repo, route) !== base; };
+      const update = ['update-ref', route.ref(BRANCH), commit, base ?? '0'.repeat(commit.length)];
       const upd = lockRetry(() => (moved() ? { ok: true } : git(repo, update, { allowFail: true })));
       let trackingError;
       if (!upd.ok && !isLockRace(upd.err)) throw new Error(`git ${update.join(' ')}: ${upd.err}`);
-      if (!upd.ok && !moved()) { trackingError = upd.err.split('\n')[0]; forgetFetch(commonDir(repo)); }
+      if (!upd.ok && !moved()) { trackingError = upd.err.split('\n')[0]; forgetFetch(commonDir(repo), route.key); }
       staleRefs(repo);
       if (cache) { try { cache.putSnapshot(pushedSnapshot(readLedger(repo, base, cache), plan.changes, blobs, commit)); } catch {} }
       return { commit, attempts: i + 1, result: plan.result, ...(trackingError ? { trackingError } : {}) };
     }
     lastErr = `${res.err}\n${res.out}`;
-    if (!Number.isInteger(res.status)) throw new Error(`push failed: ${lastErr.trim()}`);
-    const raced = rejectedLedger(lastErr) ? fetchLedger(repo) : base;
+    if (!Number.isInteger(res.status)) throw new Error(`push failed: ${route.detail(lastErr)}`);
+    const raced = rejectedLedger(lastErr) ? fetchLedger(repo, route) : base;
     const ledgerRace = raced !== base;
     if (ledgerRace) fetched = raced;
-    if (!ledgerRace && !leasedRefMoved(repo, lastErr, plan)) throw new Error(`push failed: ${lastErr.trim()}`);
+    if (!ledgerRace && !leasedRefMoved(repo, lastErr, plan, route)) throw new Error(`push failed: ${route.detail(lastErr)}`);
     if (i + 1 < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** i);
   }
   const e = new Error(`contention: the ledger moved during ${attempts} attempts; run the command again`);
@@ -509,7 +524,7 @@ export function dirtyFiles(dir) {
   return files;
 }
 
-export const RECOVERY = (file) => `copy your edit of backlog/${file} aside, run git -C backlog checkout -- ${file} and git -C backlog merge --ff-only ${REMOTE_REF}, then reapply the edit and save`;
+export const RECOVERY = (file, route = originRoute) => `copy your edit of backlog/${file} aside, run git -C backlog checkout -- ${file} and git -C backlog merge --ff-only ${route.ref(BRANCH)}, then reapply the edit and save`;
 
 // Moves backlog/ to the ledger tip past this write's own changes and keeps every other unsaved edit.
 // `saved` maps checkout paths to the content this write committed (null for a deletion). Another unsaved file the
@@ -517,7 +532,7 @@ export const RECOVERY = (file) => `copy your edit of backlog/${file} aside, run 
 // `cache` gives the checkout's own copies of the saved files without starting git when it holds that commit.
 // Returns { state: 'absent' | 'current' | 'behind', conflicts: [path] }.
 // `target` is the commit to move to, the ledger's remote-tracking ref unless a write could not update that ref.
-export function syncCheckout(repo, saved = new Map(), { cache, target = REMOTE_REF } = {}) {
+export function syncCheckout(repo, saved = new Map(), { cache, route = originRoute, target = route.ref(BRANCH) } = {}) {
   const dir = path.join(repo, 'backlog');
   if (!fs.existsSync(path.join(dir, '.git'))) return { state: 'absent', conflicts: [] };
   const read = (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n') : null);
@@ -580,20 +595,28 @@ function headCopies(repo, dir, paths, cache) {
 
 // Refuses a non-empty backlog/ folder that is not the ledger checkout, so an init that would refuse it can
 // check before it fetches or writes anything.
-export function assertCheckoutFree(repo) {
+export function assertCheckoutRoute(repo, route) {
   const dir = path.join(repo, 'backlog');
-  if (fs.existsSync(path.join(dir, '.git'))) return;
+  if (fs.existsSync(path.join(dir, '.git'))
+    && git(dir, ['symbolic-ref', '-q', 'HEAD'], { allowFail: true }).out !== `refs/heads/${route.branch}`) {
+    throw new Error('backlog/ is checked out for a different ledger route; use a checkout for the selected ledger');
+  }
+}
+
+export function assertCheckoutFree(repo, route = originRoute) {
+  const dir = path.join(repo, 'backlog');
+  if (fs.existsSync(path.join(dir, '.git'))) return assertCheckoutRoute(repo, route);
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw new Error(`${dir} exists and is not the ledger checkout`);
 }
 
-export function ensureCheckout(repo) {
+export function ensureCheckout(repo, route = originRoute) {
   const dir = path.join(repo, 'backlog');
   setExclude(repo, '/backlog/');
-  if (fs.existsSync(path.join(dir, '.git'))) return syncCheckout(repo).state;
-  assertCheckoutFree(repo);
-  if (!git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${BRANCH}`], { allowFail: true }).ok) { git(repo, ['branch', '-q', BRANCH, REMOTE_REF]); staleRefs(repo); }
-  git(repo, ['worktree', 'add', '-q', dir, BRANCH]);
-  return syncCheckout(repo).state;
+  assertCheckoutFree(repo, route);
+  if (fs.existsSync(path.join(dir, '.git'))) return syncCheckout(repo, undefined, { route }).state;
+  if (!git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${route.branch}`], { allowFail: true }).ok) { git(repo, ['branch', '-q', route.branch, route.ref(BRANCH)]); staleRefs(repo); }
+  git(repo, ['worktree', 'add', '-q', dir, route.branch]);
+  return syncCheckout(repo, undefined, { route }).state;
 }
 
 export function setExclude(repo, line) {
@@ -605,8 +628,8 @@ export function setExclude(repo, line) {
 }
 
 // Force-push detection relative to the last tip this clone saw.
-export function checkLastSeen(repo, current) {
-  const file = gitPath(repo, 'hb/ledger-tip');
+export function checkLastSeen(repo, current, route = originRoute) {
+  const file = ledgerPath(repo, 'ledger-tip', route);
   const seen = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null;
   let ok = true;
   if (seen && current && seen !== current) ok = git(repo, ['merge-base', '--is-ancestor', seen, current], { allowFail: true }).ok;

@@ -135,6 +135,22 @@ test('a refused integration before its intent is closed by its launch actor only
   assert.equal(verifies(p).length, 1);
 });
 
+test('a route refusal keeps a checked integration eligible for local closing', async () => {
+  const p = fixture();
+  useArchon(p);
+  process.env.FAKE_CHECK_FAIL = '1';
+  try { assert.equal(await refusal(integrate(p)), 'check-failed'); }
+  finally { delete process.env.FAKE_CHECK_FAIL; }
+  const run = journalFiles(p)[0].replace('.json', '');
+  const before = originMain(p);
+  fs.writeFileSync(path.join(p.project, 'harness.json'), '{ invalid');
+  await assert.rejects(check(p, run), /workflowRemote routing refused.*invalid JSON/);
+  assert.equal(originMain(p), before);
+  assert.equal(journal(p, run).intent, null);
+  assert.equal(closeIntegrate(p.project, run, COORD).closedAt, 'checked');
+  assert.equal(verifies(p).length, 0);
+});
+
 test('an integration past its update intent cannot be closed; a run still going cannot be closed either', async () => {
   const p = fixture();
   const { run, j } = killed(p, 'before-push');

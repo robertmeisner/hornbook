@@ -6,6 +6,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { archonBin, archonEnv, gone } from './archon.mjs';
 import { exists, git, run, storeDir } from './util.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -29,7 +31,7 @@ const key = (p) => { const r = path.resolve(p); return process.platform === 'win
 // a is inside b: equal to it, or below it.
 const inside = (a, b) => { const x = key(a), y = key(b); return x === y || x.startsWith(y.endsWith(path.sep) ? y : y + path.sep); };
 const mb = (bytes) => (bytes / 2 ** 20).toFixed(1);
-const tail = (r) => (r.stderr || r.stdout).trim().split('\n').pop();
+const tail = (r) => ((r.stderr ?? r.err) || (r.stdout ?? r.out)).trim().split('\n').pop();
 
 function must(cwd, args, what) {
   const r = git(cwd, ...args);
@@ -617,7 +619,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
               : run(archonBin(project), ['complete', item.branch], { env: archonEnv(), cwd: project, allowFail: true }))
           : item.kind === 'baseline-checkout' ? git(project, 'worktree', 'remove', item.path)
           : item.kind === 'branch' ? git(project, 'update-ref', '-d', `refs/heads/${item.name}`, item.sha)
-            : git(project, 'push', `--force-with-lease=refs/heads/${item.name}:${item.sha}`, 'origin', `:refs/heads/${item.name}`);
+            : pushWorkflowRefs(project, routeGit, [`--force-with-lease=refs/heads/${item.name}:${item.sha}`], [`:refs/heads/${item.name}`]);
         if (!r.ok) why = tail(r) || `exited ${r.status}`;
         else if ((item.kind === 'worktree' || item.kind === 'baseline-checkout') && exists(item.path)) why = 'still present after removal';
       }

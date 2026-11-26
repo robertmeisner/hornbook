@@ -13,7 +13,7 @@ const integrationOf = (remote) => JSON.parse(git(remote, 'show', 'hb/backlog:hb.
 const meta = (project, id) => parseTask(fs.readFileSync(taskPath(project, id), 'utf8')).meta;
 // What the person is told: the missing branch and the commands that fix it, which differ by what is wrong. A task that
 // belongs to a run is corrected by a scope change, never by the ledger default; source-task creation leaves its source alone.
-const FIXES = (b, fix) => [`origin has no ${b}.`, `git push origin ${b}`, fix];
+const FIXES = (b, fix) => [`origin has no ${b}.`, `If the local branch ${JSON.stringify(b)} exists, push that exact branch to origin`, fix];
 const hasFixes = (text, b, fix = 'hb task set integration <branch>') => FIXES(b, fix).forEach((part) => assert.ok(text.includes(part), `${part} missing from: ${text}`));
 const TASK_FIX = (id) => `hb task scope-change ${id} --reason <reason> --regrill`;
 const hasTaskRecovery = (text, id) => {

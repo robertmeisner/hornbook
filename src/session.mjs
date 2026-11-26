@@ -12,7 +12,7 @@ import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
 import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
-import { showState, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
+import { showState, STATE_DIRS, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { releasePath } from './project.mjs';
 
 // HB_PROC_ROOT and HB_PROC_START point the process walk at a fake tree; they count only under the test runner.
@@ -98,8 +98,23 @@ export function integrationBranch(project, env = process.env) {
 export function upstreamReleases(project, branch) {
   if (!branch) return [];
   const out = [];
+  const files = STATE_DIRS.map((dir) => `${dir}/active.json`);
   for (const [ref, name, fetched] of [[`refs/heads/${branch}`, branch, false], [`refs/remotes/origin/${branch}`, `origin/${branch}`, true]]) {
-    const shown = showState((spec) => git(project, 'show', spec), ref, 'active.json');
+    const unavailable = () => new Error(`cannot read activation from ${name}; make its Git objects available locally and retry; nothing was written`);
+    const tree = git(project, 'ls-tree', '--full-tree', ref, '--', ...files);
+    if (!tree.ok) {
+      if (git(project, 'show-ref', '--verify', '--quiet', ref).status === 1) continue;
+      throw unavailable();
+    }
+    // A path in the tree can still name an object that a partial clone has never downloaded.
+    const entries = new Map(tree.stdout.trimEnd().split('\n').filter(Boolean).map((line) => {
+      const [object, file] = line.split('\t');
+      return [file, object.split(' ').at(-1)];
+    }));
+    const blob = files.map((file) => entries.get(file)).find(Boolean);
+    if (!blob) continue;
+    const shown = git(project, 'cat-file', 'blob', blob);
+    if (!shown.ok) throw unavailable();
     let a = null;
     try { a = shown.ok ? JSON.parse(shown.stdout) : null; } catch { a = null; }
     if (!a?.release) continue;
@@ -196,7 +211,9 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
   } else {
     const branch = integrationBranch(project, env);
     // Only a release this very hb built or activated is the way forward for this checkout; anything else is behind too.
-    const newer = upstreamReleases(project, branch).find((u) => !u.contained && u.release !== rel && releaseOrder(me, u) === 'same');
+    let newer;
+    try { newer = upstreamReleases(project, branch).find((u) => !u.contained && u.release !== rel && releaseOrder(me, u) === 'same'); }
+    catch (e) { return { state: 'refused', refuse: true, lines: [`hb: ${e.message}`] }; }
     if (newer) {
       state = 'branch';
       lines = [`hb: this checkout is at release ${rel}, built by hb ${hbId(active.builder)}; the hb you called is ${hbId(me)}; the project is at release ${newer.release} on ${newer.name}${newer.fetched ? ' (as of the last fetch)' : ''}`,

@@ -14,7 +14,8 @@ import { manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, wor
 import { activate, install, needsStateReconciliation, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
-import { BRANCH, readLedger } from '../components/backlog/lib/ledger.mjs';
+import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
+import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 
 async function checkLedger(project, active, candidate) {
   const listed = git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin');
@@ -97,9 +98,9 @@ function pushReadiness(project, setup) {
   const target = pushTarget(project);
   if (!target.ok) return `origin push: ${target.why}; nothing was pushed; run: git push origin ${name}`;
   if (setup?.paths?.length || setup?.release || setup?.olderReleases?.length) return `origin push: the setup files are not committed; commit them first, then run: git push origin ${name}`;
-  const pushed = git(project, 'push', 'origin', name);
+  const pushed = pushWorkflowRefs(project, routeGit, [], [name]);
   if (!pushed.ok) {
-    const why = (pushed.stderr || pushed.stdout).trim().split('\n').map((line) => line.trim()).filter(Boolean).join('; ');
+    const why = (pushed.err || pushed.out).split('\n').map((line) => line.trim()).filter(Boolean).join('; ');
     return `origin push refused: ${why || `git exited ${pushed.status}`}; run: git push origin ${name}`;
   }
   const head = git(project, 'rev-parse', 'HEAD').stdout.trim();

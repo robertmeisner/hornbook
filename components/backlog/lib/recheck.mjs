@@ -4,6 +4,7 @@ import { DIGEST, key } from './adjudicate.mjs';
 import { sha256 } from './format.mjs';
 import { git } from './ledger.mjs';
 import { activeClaim, countedReceipts } from './state.mjs';
+import { workflowRef } from './remotes.mjs';
 
 export { DIGEST, key };
 export const MATERIAL = new Set(['blocker', 'should']);
@@ -175,7 +176,7 @@ export function target(model, task, subject, { head, expectVersion, repo, covere
     return { id: task.id, subject, stage: derived.stage, condition, ledger: model.commit, taskVersion: task.version, target: task.version,
       findings, uncovered: coverage.uncovered, reason: coverage.reason, work: findings.length > 0 || coverage.uncovered };
   }
-  const branchHead = model.refs?.get(`refs/remotes/origin/hb/task/${task.id}`) ?? null;
+  const branchHead = model.refs?.get(workflowRef(model, `hb/task/${task.id}`)) ?? null;
   if (!head && !branchHead) throw new Error(`${task.id} has no task branch hb/task/${task.id}; claim it and push the branch first`);
   const commit = resolveCommit(repo, head ?? branchHead);
   const findings = selection(valid, 'code');

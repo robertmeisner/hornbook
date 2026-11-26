@@ -7,6 +7,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, positionalTaskHint, preflightReport, refuseObsoleteWorkflow, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { storedRunVerdict } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
@@ -47,6 +48,12 @@ import { exists, run, userHome } from '../src/util.mjs';
 import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
+
+// The verified host snapshot binds this capability to its CLI and push implementation.
+const WORKFLOW_PUSH_GUARD = 1;
 
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
@@ -198,6 +205,20 @@ const USAGE = `hb <command> [--project dir] [--help]
 // hb start on this hb and release gets the notice on a reading command and a refusal on a writing one. It also records
 // the project in the hb home's list of projects (hb projects).
 function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2), personOnly = false) {
+  // The local gates run before route discovery. Even a promisor remote must stay untouched here.
+  const local = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
+  const saved = Object.keys(local).map((key) => [key, process.env[key]]);
+  Object.assign(process.env, local);
+  try { return localOrientationGate(projectDir, name, rest, flags, called, personOnly); }
+  finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+function localOrientationGate(projectDir, name, rest, flags, called, personOnly) {
   // First, before the release gate and also with no active release: a person's name is not for an agent session.
   const session = agentSession();
   const refusal = personNameRefusal({ actor: process.env.HB_ACTOR, command: called, name, session, project: projectDir });
@@ -252,6 +273,20 @@ function guardProject(project, required = true, inspectStore = false) {
   } catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 
+function guardStagedGitContext() {
+  try { guardWorkflowGitContext(process.env); }
+  catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
+}
+
+function guardStagedWorkflow(project, command, writesRefs = false) {
+  try {
+    const config = workflowConfig(project, routeGit);
+    if (writesRefs) guardWorkflowWrite(config);
+    guardWorkflowRemote(config.alias, command);
+  }
+  catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
+}
+
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 const taskAt = process.argv.indexOf('task');
 if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--project' || all[i - 1] === '--project')) {
@@ -259,18 +294,24 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const called = process.argv.slice(2);
   const flag = process.argv.indexOf('--project');
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
-  guardProject(projectDir);
   if (flag > taskAt) process.argv.splice(flag, 2);
+  guardProject(projectDir);
+  const staged = !['help', '--help'].includes(process.argv[taskAt + 1]);
+  if (staged) guardStagedGitContext();
   const script = statePath(projectDir, 'bin/task.mjs');
   orientationGate(projectDir, 'task', [], {}, called, true);
-  if (!exists(script)) {
+  const hasScript = exists(script);
+  if (hasScript) {
+    // The release gate uses local evidence and can refuse without discovering a route.
+    const asAt = process.argv.findIndex((a) => a === '--as' || a.startsWith('--as='));
+    const asArg = asAt > 0 ? process.argv[asAt] : '';
+    orientationGate(projectDir, 'task', process.argv.slice(taskAt + 1), { help: process.argv.includes('--help'), as: asAt > 0 ? (asArg === '--as' ? process.argv[asAt + 1] : asArg.slice(5)) : undefined }, called);
+  }
+  if (staged) guardStagedWorkflow(projectDir, 'task', taskWritesWorkflowRefs(process.argv.slice(taskAt + 1)));
+  if (!hasScript) {
     if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
     console.error(`hb: this project has no backlog component; add it to ${manifestName(projectDir)} and activate`); process.exit(1);
   }
-  // The gates first: a project behind this hb is told so before any other check of its files.
-  const asAt = process.argv.findIndex((a) => a === '--as' || a.startsWith('--as='));
-  const asArg = asAt > 0 ? process.argv[asAt] : '';
-  orientationGate(projectDir, 'task', process.argv.slice(taskAt + 1), { help: process.argv.includes('--help'), as: asAt > 0 ? (asArg === '--as' ? process.argv[asAt + 1] : asArg.slice(5)) : undefined }, called);
   const drift = verify(projectDir).filter(inStateScripts);
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   // HB_PROJECT pins the script to the project whose release was just verified.
@@ -419,6 +460,7 @@ const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
 if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
 if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
+if (!globalCommand && !opts.help) guardStagedGitContext();
 const retryArgs = () => [
   ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),
   ...(args.length ? ['--', ...args] : []),
@@ -503,6 +545,11 @@ function afterActivation(write) {
 }
 
 const invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || cmd === 'trust' || noHarnessProject(project));
+if (!globalCommand && !opts.help) {
+  const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
+  const writesRefs = cmd === 'deliver' || (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
+  for (const dir of projects) guardStagedWorkflow(dir, cmd, writesRefs);
+}
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -597,6 +644,16 @@ async function selectedHost(runId) {
   return verifiedHost(hostForRun(runId).bound);
 }
 
+function hasWorkflowPushGuard(snapshot) {
+  return fs.readFileSync(path.join(snapshot, 'bin/hb.mjs'), 'utf8').split(/\r?\n/).includes(`const WORKFLOW_PUSH_GUARD = ${WORKFLOW_PUSH_GUARD};`);
+}
+
+// Only a private route needs the guard; a default-origin project hands off to its recorded host as before DH-1073.
+function requireWorkflowPushGuard(snapshot, config = workflowConfig(project, routeGit)) {
+  guardWorkflowWrite(config);
+  if (config.alias !== 'origin' && !hasWorkflowPushGuard(snapshot)) throw new Error('workflowRemote routing refused: the retained host lacks the workflow push guard; use a current release for operations that write Hornbook refs');
+}
+
 async function runHost(snapshot) {
   const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true });
   const handlers = new Map();
@@ -611,6 +668,32 @@ async function runHost(snapshot) {
       child.once('close', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 1)));
     });
   } finally { for (const [signal, handler] of handlers) process.off(signal, handler); }
+}
+
+async function runRetainedCheck(snapshot, detail) {
+  const config = workflowConfig(project, routeGit);
+  guardWorkflowRemote(config.alias, 'run');
+  if (config.manifestError || (config.alias !== 'origin' && !hasWorkflowPushGuard(snapshot))) {
+    let readOnly;
+    if (detail) {
+      const id = opts.check ?? opts.wait;
+      const stored = storedRunVerdict(detail, id, opts);
+      if (stored) return commands.run(stored);
+      if (opts.check && ACTIVE.includes(detail.status) && !opts.close && !opts.reconcile && opts.digest === undefined) {
+        return commands.run({ run: id, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null });
+      }
+      const workflow = currentWorkflow(detail.workflow_name);
+      // The retained host still validates the proposal or checks that closing only changes its local journal.
+      const localClose = opts.check && !opts.wait && opts.close && workflow === 'hornbook-integrate';
+      const proposalRead = !opts.close && ['hornbook-adjudicate', 'hornbook-recheck'].includes(workflow);
+      readOnly = detail.id === id && !opts.reconcile && opts.digest === undefined && (localClose || proposalRead);
+    } else {
+      // A protected recheck without confirmation only inspects its proposal.
+      readOnly = opts.digest === undefined && !opts.reconcile && !opts.close;
+    }
+    if (!readOnly) requireWorkflowPushGuard(snapshot, config);
+  }
+  process.exitCode = await runHost(snapshot);
 }
 
 // DH-688: a run whose verdict was just recorded gives back its worktree, branch and baseline checkouts, unless something
@@ -911,7 +994,7 @@ const commands = {
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     await pump(project, opts.as ?? process.env.HB_ACTOR, limits);
   },
-  async run() {
+  async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
     const requireStepBoundary = opts['require-step-boundary'];
@@ -975,7 +1058,7 @@ const commands = {
       if (!report.ok) process.exitCode = 1;
       return;
     }
-    if (!protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
+    if (!readOnlyResult && !protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
       const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary });
       if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
@@ -983,8 +1066,8 @@ const commands = {
       const { supervisorPid, ...started } = d.started;
       return show(started);
     }
-    const r = opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
-      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery });
+    const r = readOnlyResult ?? (opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
+      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery }));
     const recoveryCosts = recovery && r.tokens ? updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify) : null;
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
@@ -1230,6 +1313,7 @@ if (asked) {
     let positionalHint;
     // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.
     if (dispatchRun) {
+      if (opts.check !== undefined && opts.wait !== undefined) throw new Error(waitRefusal(opts.as ?? process.env.HB_ACTOR));
       readMessageFile();
       if (args[0] && opts.check === undefined && opts.wait === undefined) refuseObsoleteWorkflow(project, args[0]);
       // Check command-line words before delegating to a retained host that may predate this check.
@@ -1246,12 +1330,13 @@ if (asked) {
     } else if (dispatchRun && (opts.check || opts.wait) && protectedLaunchOf(project, opts.check ?? opts.wait)) {
       const snapshot = await selectedHost(opts.check ?? opts.wait);
       if (fs.realpathSync(builderRoot) === fs.realpathSync(snapshot)) await handler();
-      else process.exitCode = await runHost(snapshot);
+      else await runRetainedCheck(snapshot);
     } else if (cmd === 'deliver' || cmd === 'lane' || (dispatchRun && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
       await recoverRelease(project);
       let snapshot;
+      let retainedDetail;
       if (cmd === 'run' && (opts.check || opts.wait)) {
         const runId = opts.check ?? opts.wait;
         const actor = opts.as ?? process.env.HB_ACTOR;
@@ -1260,6 +1345,7 @@ if (asked) {
         if (refusal) throw new Error(refusal);
         // A valid --wait on a run that has not written its provenance yet waits for it; --check and --detach do not.
         const selected = opts.wait !== undefined && !opts.detach ? await untilStarted(() => hostForRun(runId), { runId, actor, onStale: (detail) => staleReport(project, runId, detail) }) : hostForRun(runId);
+        retainedDetail = selected.detail;
         snapshot = await verifiedHost(selected.bound);
         // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep
         // their recorded host; unqualified engine or inconsistent historical evidence refuses before recording.
@@ -1316,6 +1402,7 @@ if (asked) {
           releaseFacts(bound.release, bound.dir, await hostParser(snapshot, bound.release.id));
         };
         await revalidate();
+        requireWorkflowPushGuard(snapshot);
         const lane = await import(pathToFileURL(path.join(snapshot, 'src/lane.mjs')).href);
         const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
         const installed = await import(pathToFileURL(path.join(snapshot, 'src/project.mjs')).href);
@@ -1325,7 +1412,11 @@ if (asked) {
       else if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
         // A release built before hb lane existed has a host without it; that host would only print the usage text.
         if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');
-        process.exitCode = await runHost(snapshot);
+        if (retainedDetail) await runRetainedCheck(snapshot, retainedDetail);
+        else {
+          if (cmd !== 'lane' || args[0] === 'land') requireWorkflowPushGuard(snapshot);
+          process.exitCode = await runHost(snapshot);
+        }
       } else await handler();
     } else await handler();
   } catch (err) {

@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { runsHolding } from './activation.mjs';
 import { archonProjects } from './archon.mjs';
 import { forgetProject, listedProjects, projectsFile } from './changes.mjs';
@@ -20,7 +22,7 @@ const real = (p) => { try { return key(fs.realpathSync(p)); } catch { return key
 // hint: lines, which advise --force), else its last line.
 export const tail = (r) => {
   if (r.error) return r.error.message;
-  const lines = (r.stderr || r.stdout).trim().split('\n').map((l) => l.trim());
+  const lines = ((r.stderr ?? r.err) || (r.stdout ?? r.out)).trim().split('\n').map((l) => l.trim());
   const cause = lines.filter((l) => /^(remote:|fatal:|error:|!)/.test(l));
   return (cause.length ? cause.join('; ') : lines.pop()) || `exited ${r.status}`;
 };
@@ -363,7 +365,7 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
         // A branch is deleted only while it is still at its planned commit; one that moved fails its push, and --atomic keeps the push's other branches.
         let done = 0;
         for (const batch of batches(p.branches, budget)) {
-          const r = git(project, 'push', '--atomic', 'origin', ...batch.map(leaseArg), '--delete', ...batch.map((b) => b.name));
+          const r = pushWorkflowRefs(project, routeGit, ['--atomic', ...batch.map(leaseArg), '--delete'], batch.map((b) => b.name));
           if (!r.ok) throw new Error(`${tail(r)}; deleted ${done} of ${p.branches.length} hb/ branches on origin; left: ${p.branches.slice(done).map((b) => b.name).join(', ')}`);
           done += batch.length;
         }

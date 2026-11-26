@@ -7,6 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { guardWorkflowRemote, guardWorkflowWrite, pushWorkflowRefs, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
@@ -846,6 +849,11 @@ export function latestAttemptOf(project, runId) {
 }
 
 export const taskScript = (project, args, { exec = run, script, ...opts } = {}) => {
+  if (taskWritesWorkflowRefs(args)) {
+    const config = workflowConfig(project, routeGit);
+    guardWorkflowWrite(config);
+    guardWorkflowRemote(config.alias, 'task');
+  }
   stillWorking(`task ${args[0]}`);
   const res = exec(process.execPath, [script ?? statePath(project, 'bin/task.mjs'), ...args], {
     cwd: project, allowFail: true, ...opts, ...(script && { env: { ...(opts.env ?? process.env), HB_PROJECT: project } }),
@@ -939,8 +947,10 @@ function deliver(project, trustedId, provenanceId, status, head, runBranch, runI
   if (forward.error) return refuse(`cannot compare ${branch} with run head ${head.slice(0, 12)}: ${forward.error}; not pushed`, sha);
   if (!forward) return refuse(`origin ${branch} is at ${sha.slice(0, 12)}, which is not an ancestor of run head ${head.slice(0, 12)}; not pushed`, sha);
   if (status.claim?.branch !== branch) return refuse(`${id} has no active claim on ${branch}; not pushed`, sha);
-  const pushed = git(project, 'push', '-q', `--force-with-lease=refs/heads/${branch}:${sha}`, 'origin', `${head}:refs/heads/${branch}`);
-  if (!pushed.ok) return refuse(`git push of ${head.slice(0, 12)} to ${branch} failed: ${pushed.stderr.trim() || `git exited ${pushed.status}`}; not pushed`, sha);
+  let pushed;
+  try { pushed = pushWorkflowRefs(project, routeGit, ['-q', `--force-with-lease=refs/heads/${branch}:${sha}`], [`${head}:refs/heads/${branch}`]); }
+  catch (e) { return refuse(e.message, sha); }
+  if (!pushed.ok) return refuse(`git push of ${head.slice(0, 12)} to ${branch} failed: ${pushed.err || `git exited ${pushed.status}`}; not pushed`, sha);
   // The branch has moved; a failed refresh of the local tracking ref does not undo that.
   fetchBranch(project, branch);
   return { branch, from: sha, to: head, outcome: 'pushed' };
@@ -2475,6 +2485,15 @@ export async function checkRun(project, runId, actor, options) {
   return withProgress(() => checkRunBody(project, runId, actor, options));
 }
 
+// A retained host may be unable to enforce a newer write guard. Recognize the same read-only result before handing off.
+export function storedRunVerdict(detail, runId, { reverify, digest, reconcile, close } = {}) {
+  if (reverify || digest !== undefined || reconcile || close || ACTIVE.includes(detail.status) ||
+      [INTEGRATE, ADJUDICATE, RECHECK].includes(currentWorkflow(detail.workflow_name))) return null;
+  const stored = readJson(path.join(runArtifacts(detail, runId), 'run-record.json'), null);
+  return stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)
+    ? { ...stored, recorded: null, readOnly: true } : null;
+}
+
 async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
   const protectedRun = protectedLaunchOf(project, runId);
   if (protectedRun) {
@@ -2509,11 +2528,11 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     // Show the stored verdict for a recorded pass whose worktree is gone, without verifying or recording it again.
     // --reverify verifies it again; an unfinished record (delivery refused, receipts not recorded) is checked as before.
     if (!reverify && digest === undefined && !reconcile && currentWorkflow(detail.workflow_name) !== ADJUDICATE && currentWorkflow(detail.workflow_name) !== RECHECK) {
-      const artifacts = runArtifacts(query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
-      const stored = readJson(path.join(artifacts, 'run-record.json'), null);
-      if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) {
+      const verbose = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
+      const stored = storedRunVerdict({ ...detail, transcript_path: verbose.transcript_path }, runId);
+      if (stored) {
         // A pending or changed build record can still be noted; an already noted text adds no line.
-        return { result: { ...stored, recorded: null, readOnly: true, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null } };
+        return { result: { ...stored, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null } };
       }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.

@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireHeavyCheckSync, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
@@ -636,12 +638,17 @@ function pushProofOf(j, candidate, runId, nonce, text) {
 export function push(project, j, candidate, runId, nonce, fence, ledger) {
   const dst = `refs/heads/${j.integration}`;
   const file = attemptFile(project, nonce);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const fd = fs.openSync(file, 'w');
+  const flags = ['--porcelain', '--atomic', `--force-with-lease=${dst}:${j.target}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`];
+  const refs = [`${candidate}:${dst}`, `${fence}:refs/heads/hb/backlog`];
   let res;
   try {
-    res = spawnSync('git', ['push', '--porcelain', '--atomic', 'origin', `--force-with-lease=${dst}:${j.target}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`, `${candidate}:${dst}`, `${fence}:refs/heads/hb/backlog`], { cwd: project, stdio: ['ignore', fd, fd], windowsHide: true });
-  } finally { fs.closeSync(fd); }
+    res = pushWorkflowRefs(project, routeGit, flags, refs, { run(cwd, args) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const fd = fs.openSync(file, 'w');
+      try { return spawnSync('git', args, { cwd, stdio: ['ignore', fd, fd], windowsHide: true }); }
+      finally { fs.closeSync(fd); }
+    } });
+  } catch (e) { return { error: e.message }; }
   const text = fs.readFileSync(file, 'utf8');
   const { proof, flag, out } = pushProofOf(j, candidate, runId, nonce, text);
   if (res.status === 0 && proof) return { proof };
@@ -762,6 +769,8 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
         if (!allowed.ok) fail('permission', allowed.reason);
         const nonce = randomBytes(8).toString('hex');
         const prepared = freshRead(project, ['integration-fence', '--base', range.ledger, '--attempt', nonce, '--json'], fail);
+        try { workflowPushRoute(project, routeGit); }
+        catch (e) { fail('push-failed', e.message); }
         progress('intent', { intent: { at: now(), from: j.target, to: candidate, attempt: nonce, ledger: range.ledger, fence: prepared.fence } });
         crash('before-push');
         const pushed = push(project, j, candidate, runId, nonce, prepared.fence, range.ledger);

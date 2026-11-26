@@ -8,6 +8,8 @@
 // after-step continues while a plain run keeps the DH-890 refusal. Exit 0 only when the two heads are equal at the end;
 // every other stop exits 1.
 import { taskScript } from '../src/archon.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { REFUSALS, journals, permission, targetLock, withLock } from '../src/integrate.mjs';
 import { laneStatus } from '../src/lane.mjs';
 import { git } from '../src/util.mjs';
@@ -86,8 +88,8 @@ function advance(project, { lead, lag }, actor, branches) {
   const allowed = permission(project, lag.head, lag.branch, actor);
   if (!allowed.ok) stop(`${actor} may not update ${lag.branch}: ${allowed.reason}`);
   openWork(project, branches);
-  const pushed = git(project, 'push', 'origin', `${lead.head}:refs/heads/${lag.branch}`);
-  if (!pushed.ok) stop(`push of ${lead.head} to ${lag.branch} failed: ${pushed.stderr.trim() || `git exited ${pushed.status}`}`);
+  const pushed = pushWorkflowRefs(project, routeGit, [], [`${lead.head}:refs/heads/${lag.branch}`]);
+  if (!pushed.ok) stop(`push of ${lead.head} to ${lag.branch} failed: ${pushed.err || `git exited ${pushed.status}`}`);
   console.log(`moved ${lag.branch}: ${lag.head} -> ${lead.head}`);
 }
 

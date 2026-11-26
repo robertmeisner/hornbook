@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { manifestName } from './names.mjs';
 
 const refuse = (why) => new Error(`workflowRemote routing refused: ${why}`);
@@ -219,20 +219,23 @@ function endpoint(cwd, url, git, alias) {
     return { identity, repository: `${host.replace(/\.$/, '')}${repository}`, url, hosted: true };
   }
   try {
+    const fileUrl = /^file:\/\//i.test(url);
     // Git file transports differ in their handling of URL escaping. Accept a literal local path or an unescaped file URL.
-    if (url.startsWith('~') || url.split(/[\\/]/).includes('..') || (/^file:\/\//i.test(url) && /[%?#]/.test(url))) throw new Error();
-    let target = /^file:\/\//i.test(url) ? fileURLToPath(url) : url;
+    if (url.startsWith('~') || url.split(/[\\/]/).includes('..') || (fileUrl && /[%?#]/.test(url))) throw new Error();
+    let target = fileUrl ? fileURLToPath(url) : url;
+    if (fileUrl && pathToFileURL(target).href !== url) throw new Error();
     if (!path.isAbsolute(target)) {
       const top = git(cwd, ['rev-parse', '--show-toplevel'], { allowFail: true, bytes: true });
       if (!top.ok) throw new Error();
-      target = path.resolve(localPathText(top.out).replace(/\r?\n$/, ''), target);
+      const root = localPathText(top.out).replace(/\n$/, '');
+      target = `${root}${root.endsWith('/') ? '' : '/'}${target}`;
     }
     const identityAt = (location) => {
       const dotGit = path.join(location, '.git');
       const resolved = git(cwd, ['--git-dir', fs.existsSync(dotGit) ? dotGit : location, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
         { allowFail: true, bytes: true, env: gitContext });
       if (!resolved.ok) throw new Error();
-      const gitdir = realLocalPath(localPathText(resolved.out).replace(/\r?\n$/, ''));
+      const gitdir = realLocalPath(localPathText(resolved.out).replace(/\n$/, ''));
       const stat = fs.statSync(gitdir, { bigint: true });
       if (!stat.isDirectory()) throw new Error();
       return `local:${stat.dev}:${stat.ino}`;

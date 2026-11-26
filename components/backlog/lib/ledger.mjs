@@ -109,7 +109,7 @@ function refFiles(common, prefixes) {
     let packed = '';
     try { packed = fs.readFileSync(path.join(common, 'packed-refs'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     for (const line of packed.split('\n')) {
-      const m = line.match(/^([0-9a-f]{40}|[0-9a-f]{64}) (refs\/\S+)\r?$/);
+      const m = line.match(/^([0-9a-f]{40}|[0-9a-f]{64}) (refs\/[^\x00-\x20\x7f]+)\r?$/);
       if (m && prefixes.some((p) => m[2].startsWith(`${p}/`)) && !map.has(m[2]) && !links.has(m[2])) map.set(m[2], m[1]);
     }
     for (const [ref, target] of links) { if (!map.has(target)) return null; map.set(ref, map.get(target)); }

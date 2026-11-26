@@ -97,6 +97,24 @@ function privateCommit(f) {
   return tip;
 }
 
+// The person's own Git config rewrites origin's configured URL, as a `url.<ssh>.insteadOf https://...` rule does.
+function rewriteOrigin(f) {
+  git(f.p, 'config', `url.${path.dirname(f.publicRepo)}/.insteadOf`, '/fake/');
+  git(f.p, 'remote', 'set-url', 'origin', `/fake/${path.basename(f.publicRepo)}`);
+}
+
+test('the Git view points origin at the private remote even when the person\'s config rewrites origin\'s URL', () => {
+  const f = routed();
+  privateCommit(f);
+  rewriteOrigin(f);
+  const heads = (env = {}) => spawnSync('git', ['ls-remote', 'origin', 'refs/heads/hb/task/DH-1'], { cwd: f.p, encoding: 'utf8', windowsHide: true, env: { ...process.env, ...env } });
+  assert.equal(heads().stdout, '', 'the public origin has no task branch');
+  const view = workflowBaseView(f.p, f.route, 'hb/task/DH-1', 'unused');
+  try {
+    assert.equal(heads(view.env).stdout.split('\t')[0], git(f.privateRepo, 'rev-parse', 'refs/heads/hb/task/DH-1'));
+  } finally { restoreBaseView(f.p, view, null, true); }
+});
+
 test('pinned private checkout: the pinned Archon cuts the run worktree at the exact private tip and the public side stays as it was', { skip: !fs.existsSync(archon) && `the pinned Archon ${pin.version} is not cached at ${archon}` }, () => {
   const f = routed();
   const tip = privateCommit(f);
@@ -104,6 +122,7 @@ test('pinned private checkout: the pinned Archon cuts the run worktree at the ex
   fs.writeFileSync(path.join(f.p, '.archon/workflows/probe.yaml'), 'name: probe\ndescription: print HEAD\nnodes:\n  - id: show\n    bash: "git rev-parse HEAD"\n');
   // A distinct public tracking ref for the base: the launch must leave it exactly as it was.
   git(f.p, 'update-ref', 'refs/remotes/origin/hb/task/DH-1', git(f.p, 'rev-parse', 'main'));
+  rewriteOrigin(f);
   const before = publicState(f.p, f.publicRepo);
   const runArchon = (branch, env = {}) => spawnSync(archon, ['workflow', 'run', 'probe', '--branch', branch, '--base', 'hb/task/DH-1', '--from', tip, 'probe'],
     { cwd: f.p, encoding: 'utf8', timeout: 240000, windowsHide: true, env: { ...process.env, ...env } });

@@ -273,15 +273,18 @@ export function harnessGitConfig(env = process.env, clock = realClock) {
 const GLOB = /[*?[\\]/;
 export function workflowBaseView(project, route, base, tip, env = process.env) {
   const gitDir = run('git', ['rev-parse', '--absolute-git-dir'], { cwd: project, allowFail: true }).stdout.trim();
-  const origin = run('git', ['remote', 'get-url', 'origin'], { cwd: project, allowFail: true });
+  // Git matches insteadOf against the configured URL, before the person's own rewrites; fetch uses the first value.
+  // shortcut: a personal rule keyed on origin's whole URL ties with this one and wins; key it on a prefix if that is ever needed.
+  const configured = run('git', ['config', '--get-all', 'remote.origin.url'], { cwd: project, allowFail: true });
+  const originUrl = configured.ok ? configured.stdout.split('\n')[0].trim() : '';
   if (!gitDir || GLOB.test(gitDir)) throw new Error(`hb: the Git directory of ${project} cannot be named in a Git condition; nothing launched`);
-  if (!origin.ok || !origin.stdout.trim()) throw new Error('hb: Archon cuts a run from origin, and this checkout has no origin remote; nothing launched');
+  if (!originUrl) throw new Error('hb: Archon cuts a run from origin, and this checkout has no origin remote; nothing launched');
   const ref = `refs/remotes/origin/${base}`;
   const old = run('git', ['rev-parse', '-q', '--verify', ref], { cwd: project, allowFail: true }).stdout.trim() || null;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-view-'));
   const file = path.join(dir, 'view.gitconfig');
   // Origin follows no tags, prunes nothing and keeps its HEAD ref, so the fetch writes only the base's tracking ref.
-  for (const [key, value] of [[`url.${route.fetchUrl(project)}.insteadOf`, origin.stdout.trim()], ['remote.origin.tagOpt', '--no-tags'],
+  for (const [key, value] of [[`url.${route.fetchUrl(project)}.insteadOf`, originUrl], ['remote.origin.tagOpt', '--no-tags'],
     ['remote.origin.prune', 'false'], ['remote.origin.pruneTags', 'false'], ['remote.origin.followRemoteHEAD', 'never']]) {
     const set = run('git', ['config', '--file', file, key, value], { allowFail: true });
     if (!set.ok) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error(`hb: cannot write the run's Git view: ${set.stderr.trim()}`); }

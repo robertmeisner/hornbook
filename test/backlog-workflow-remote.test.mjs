@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { clone, git, ledgerTip, makeProject, makeReady, refine, run, task, writeJsonFile } from './backlog-helpers.mjs';
-import { fetchLedger, git as ledgerGit, refs, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { clearRefs, fetchLedger, git as ledgerGit, refs, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { thisHb } from '../src/changes.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -318,6 +318,7 @@ test('the ledger reads a packed private integration ref with a non-breaking spac
   fetchLedger(project, route);
   git(project, 'pack-refs', '--all');
   assert.equal(fs.existsSync(path.join(project, '.git', ref)), false);
+  clearRefs();
   assert.equal(refs(project, route).get(ref), head);
 });
 

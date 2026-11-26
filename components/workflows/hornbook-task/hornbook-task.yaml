@@ -72,7 +72,7 @@ nodes:
 
         Keep working; only when you are about to end your turn, write a fresh $ARTIFACTS_DIR/implement-status.json containing {"complete": boolean, "remaining": ["..."]}. Set complete true only when the committed branch meets the source implementation requirements; otherwise describe the remaining work in the array. Prefix every remaining item with "run:", "coordinator:", or "verify:". "verify:" marks external, historical or operator-only delivery evidence (several full-suite passes, another platform, live provider runs, a release), and when every remaining item has it, set complete true. "run:" is work this run can perform. "coordinator:" is a decision or resource needed before the source can be completed (actual blocking reservations or unavailable or unknown ownership; a criterion that contradicts behaviour this task is not meant to change. An existing test that asserts the old behaviour of something the criteria change is not a contradiction: update that test to the criteria exactly, keep its other assertions, and name it in the commit message. Code and tests that this task's own earlier commits wrote are your work: change them to meet the criteria and the recorded coordinator decisions; an approval, a child task or another resource you do not have). A doubt that the task text, its notes or a recorded coordinator decision already settles is not such an item: write it in progress.md and carry on. When such an item exists, first finish every part of the work that does not depend on it; then write the status with every open coordinator: item, each with the decision you recommend, and end the turn instead of spending more tries. Write it even if commits or checks fail.
 
-        Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. On a private workflow route (the project's `workflowRemote`) that remote takes origin's place.
+        Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
   - id: implement-result
     depends_on: [implement]
@@ -249,7 +249,7 @@ nodes:
 
             Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
-            Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. On a private workflow route (the project's `workflowRemote`) that remote takes origin's place.
+            Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
             For a finding you will not fix, because it is outside the task, mistaken, or asks for evidence only the coordinator produces at integration, change no code for it: write $ARTIFACTS_DIR/declined/{{round}}.json (the round number padded to two digits, as reviews/ uses) as a JSON array of {"id": "<finding id>", "reason": "<why>"}. The next review checks those reasons. Every finding is either fixed in a commit or declined there.
 

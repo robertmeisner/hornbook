@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/analysis.mjs';
 import { verifyRenderedModels } from '../benchmarks/heavy/model.mjs';
@@ -116,14 +115,24 @@ test('checks the rendered nodes including an explicit override and refuses a fal
     assert.throws(() => makePlan(project, config, env), /Installed workflows differ/);
     rmSync(duplicate);
 
-    const db = new DatabaseSync(join(env.ARCHON_HOME, 'archon.db'));
-    db.exec('PRAGMA journal_mode = WAL');
-    db.exec('CREATE TABLE remote_agent_codebase_env_vars (key TEXT, value TEXT)');
-    assert.deepEqual(makePlan(project, config, env).launch.harness.checkout, checkout);
-    db.prepare('INSERT INTO remote_agent_codebase_env_vars VALUES (?, ?)').run('ANTHROPIC_BASE_URL', 'fixture-value');
-    assert.throws(() => makePlan(project, config, env), /^Error: Registered Archon project environment is not empty$/);
-    db.exec('DELETE FROM remote_agent_codebase_env_vars');
-    db.close();
+    const databaseFile = join(env.ARCHON_HOME, 'archon.db');
+    const sqlite = process.getBuiltinModule?.('node:sqlite');
+    if (sqlite) {
+      const db = new sqlite.DatabaseSync(databaseFile);
+      try {
+        db.exec('PRAGMA journal_mode = WAL');
+        db.exec('CREATE TABLE remote_agent_codebase_env_vars (key TEXT, value TEXT)');
+        assert.deepEqual(makePlan(project, config, env).launch.harness.checkout, checkout);
+        db.prepare('INSERT INTO remote_agent_codebase_env_vars VALUES (?, ?)').run('ANTHROPIC_BASE_URL', 'fixture-value');
+        assert.throws(() => makePlan(project, config, env), /^Error: Registered Archon project environment is not empty$/);
+      } finally {
+        db.close();
+      }
+    } else {
+      writeFileSync(databaseFile, '');
+      assert.throws(() => makePlan(project, config, env), /Cannot verify the registered Archon project environment/);
+    }
+    rmSync(databaseFile);
 
     const taskRef = 'refs/heads/hb/task/BENCH-1';
     git('push', 'origin', `HEAD:${taskRef}`);
@@ -136,6 +145,10 @@ test('checks the rendered nodes including an explicit override and refuses a fal
     git('push', 'origin', `HEAD:${taskRef}`);
     git('switch', 'main');
     assert.throws(() => makePlan(project, config, env), /clean checkout of the selected local origin branch/);
+    git('switch', '-c', 'groom-drift');
+    git('push', 'origin', 'fixture-drift:refs/heads/groom-drift');
+    card('medium');
+    assert.throws(() => makePlan(project, config, env), /groom launch checkout.*main/);
   });
 });
 

@@ -232,6 +232,9 @@ function checkLaunchCheckout(project, meta, derived, workflowFiles, env) {
     if (!result.ok) throw new Error('Cannot verify the subscription launch checkout');
     return result.stdout.trim();
   };
+  if (!claim && git('branch', '--show-current') !== meta.integration) {
+    throw new Error('Expected the groom launch checkout on main');
+  }
   const origin = git('remote', 'get-url', 'origin');
   if (!isAbsolute(origin) || !lstatSync(origin, { throwIfNoEntry: false })?.isDirectory() ||
       git('--git-dir', origin, 'rev-parse', '--is-bare-repository') !== 'true') {

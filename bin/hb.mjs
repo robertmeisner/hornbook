@@ -7,6 +7,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, positionalTaskHint, preflightReport, refuseObsoleteWorkflow, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { storedRunVerdict } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
@@ -201,6 +202,20 @@ const USAGE = `hb <command> [--project dir] [--help]
 // hb start on this hb and release gets the notice on a reading command and a refusal on a writing one. It also records
 // the project in the hb home's list of projects (hb projects).
 function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2), personOnly = false) {
+  // The local gates run before route discovery. Even a promisor remote must stay untouched here.
+  const local = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
+  const saved = Object.keys(local).map((key) => [key, process.env[key]]);
+  Object.assign(process.env, local);
+  try { return localOrientationGate(projectDir, name, rest, flags, called, personOnly); }
+  finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+function localOrientationGate(projectDir, name, rest, flags, called, personOnly) {
   // First, before the release gate and also with no active release: a person's name is not for an agent session.
   const session = agentSession();
   const refusal = personNameRefusal({ actor: process.env.HB_ACTOR, command: called, name, session, project: projectDir });
@@ -642,6 +657,25 @@ async function runHost(snapshot) {
   } finally { for (const [signal, handler] of handlers) process.off(signal, handler); }
 }
 
+async function runRetainedCheck(snapshot, detail) {
+  const config = workflowConfig(project, routeGit);
+  if (config.manifestError) {
+    if (detail) {
+      const id = opts.check ?? opts.wait;
+      const stored = storedRunVerdict(detail, id, opts);
+      if (stored) return commands.run(stored);
+      if (opts.check && ACTIVE.includes(detail.status) && !opts.close && !opts.reconcile && opts.digest === undefined) {
+        return commands.run({ run: id, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null });
+      }
+      guardWorkflowWrite(config);
+    } else if (opts.digest !== undefined) {
+      // A protected recheck can inspect a proposal without writing refs. Confirming it writes a receipt.
+      guardWorkflowWrite(config);
+    }
+  }
+  process.exitCode = await runHost(snapshot);
+}
+
 // DH-688: a run whose verdict was just recorded gives back its worktree, branch and baseline checkouts, unless something
 // unpushed or uncommitted is in them; one stderr line per item, and the exit code stays the check's.
 function retire(r) {
@@ -940,7 +974,7 @@ const commands = {
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     await pump(project, opts.as ?? process.env.HB_ACTOR, limits);
   },
-  async run() {
+  async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
     const requireStepBoundary = opts['require-step-boundary'];
@@ -1004,7 +1038,7 @@ const commands = {
       if (!report.ok) process.exitCode = 1;
       return;
     }
-    if (!protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
+    if (!readOnlyResult && !protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
       const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary });
       if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
@@ -1012,8 +1046,8 @@ const commands = {
       const { supervisorPid, ...started } = d.started;
       return show(started);
     }
-    const r = opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
-      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery });
+    const r = readOnlyResult ?? (opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
+      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery }));
     const recoveryCosts = recovery && r.tokens ? updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify) : null;
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
@@ -1275,12 +1309,13 @@ if (asked) {
     } else if (dispatchRun && (opts.check || opts.wait) && protectedLaunchOf(project, opts.check ?? opts.wait)) {
       const snapshot = await selectedHost(opts.check ?? opts.wait);
       if (fs.realpathSync(builderRoot) === fs.realpathSync(snapshot)) await handler();
-      else process.exitCode = await runHost(snapshot);
+      else await runRetainedCheck(snapshot);
     } else if (cmd === 'deliver' || cmd === 'lane' || (dispatchRun && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
       await recoverRelease(project);
       let snapshot;
+      let retainedDetail;
       if (cmd === 'run' && (opts.check || opts.wait)) {
         const runId = opts.check ?? opts.wait;
         const actor = opts.as ?? process.env.HB_ACTOR;
@@ -1289,6 +1324,7 @@ if (asked) {
         if (refusal) throw new Error(refusal);
         // A valid --wait on a run that has not written its provenance yet waits for it; --check and --detach do not.
         const selected = opts.wait !== undefined && !opts.detach ? await untilStarted(() => hostForRun(runId), { runId, actor, onStale: (detail) => staleReport(project, runId, detail) }) : hostForRun(runId);
+        retainedDetail = selected.detail;
         snapshot = await verifiedHost(selected.bound);
         // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep
         // their recorded host; unqualified engine or inconsistent historical evidence refuses before recording.
@@ -1354,7 +1390,8 @@ if (asked) {
       else if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
         // A release built before hb lane existed has a host without it; that host would only print the usage text.
         if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');
-        process.exitCode = await runHost(snapshot);
+        if (retainedDetail) await runRetainedCheck(snapshot, retainedDetail);
+        else process.exitCode = await runHost(snapshot);
       } else await handler();
     } else await handler();
   } catch (err) {

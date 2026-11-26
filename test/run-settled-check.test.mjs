@@ -11,6 +11,7 @@ import { recentRuns } from '../src/brief.mjs';
 import { report } from '../src/runs.mjs';
 import { treeHash, walk, writeJson } from '../src/util.mjs';
 import { HB, ROOT, RUN, archon, git, node, stage } from './run-retrospective-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 
 const hb = (s, ...args) => spawnSync(process.execPath, [HB, 'run', ...args, '--as', 'claude:tester', '--project', s.p], {
   cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
@@ -67,8 +68,7 @@ test('a plain check without a build record leaves the passed verdict intact; --r
 });
 
 test('an invalid manifest blocks retained-host finalization and still shows a stored verdict', () => {
-  const initial = stage({ seed: false });
-  const oldHost = path.join(path.dirname(initial.p), 'old-host');
+  const oldHost = fs.mkdtempSync(path.join(TEST_TMP, 'retained-host-'));
   for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(oldHost, dir), { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(oldHost, 'package.json'));
   fs.writeFileSync(path.join(oldHost, 'bin/hb.mjs'), "import { execFileSync } from 'node:child_process';\nexecFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD']);\n");
@@ -84,7 +84,7 @@ test('an invalid manifest blocks retained-host finalization and still shows a st
   }
   const detail = { ...JSON.parse(read(s.detail)), workflow_name: 'hornbook-task' };
   writeJson(s.detail, detail);
-  fs.rmdirSync(detail.working_path, { recursive: true });
+  fs.rmSync(detail.working_path, { recursive: true, force: true });
   writeJson(path.join(s.artifacts, 'run-record.json'), { run: RUN, workflow: detail.workflow_name, status: 'completed', verdict: 'passed', workingPath: detail.working_path, problems: [] });
   const stored = hb(s, '--check', RUN, '--json');
   assert.equal(stored.status, 0, stored.stderr);

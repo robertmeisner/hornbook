@@ -180,7 +180,8 @@ function endpoint(cwd, url, git) {
     if (url.startsWith('~') || url.split(/[\\/]/).includes('..') || (/^file:\/\//i.test(url) && /[%?#]/.test(url))) throw new Error();
     const local = fs.realpathSync(/^file:\/\//i.test(url) ? fileURLToPath(url) : path.resolve(cwd, url));
     // A worktree path, its administrative directory and the common directory can all address the same refs.
-    const resolved = git(cwd, ['--git-dir', commonDir(local) ?? local, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+    const dotGit = path.join(local, '.git');
+    const resolved = git(cwd, ['--git-dir', fs.existsSync(dotGit) ? dotGit : local, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
       { allowFail: true, raw: true, env: gitContext });
     if (!resolved.ok) throw new Error();
     const gitdir = fs.realpathSync(resolved.out.replace(/\r?\n$/, ''));

@@ -2481,6 +2481,16 @@ export async function checkRun(project, runId, actor, options) {
   return withProgress(() => checkRunBody(project, runId, actor, options));
 }
 
+// A retained host may be unable to enforce a newer write guard. Recognize the same read-only result before handing off.
+export function storedRunVerdict(detail, runId, { reverify, digest, reconcile, close } = {}) {
+  if (reverify || digest !== undefined || reconcile || close || ACTIVE.includes(detail.status) ||
+      [INTEGRATE, ADJUDICATE, RECHECK].includes(currentWorkflow(detail.workflow_name))) return null;
+  const artifacts = runArtifactsOf(detail, runId);
+  const stored = artifacts && readJson(path.join(artifacts, 'run-record.json'), null);
+  return stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)
+    ? { ...stored, recorded: null, readOnly: true } : null;
+}
+
 async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
   const protectedRun = protectedLaunchOf(project, runId);
   if (protectedRun) {
@@ -2515,11 +2525,11 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     // Show the stored verdict for a recorded pass whose worktree is gone, without verifying or recording it again.
     // --reverify verifies it again; an unfinished record (delivery refused, receipts not recorded) is checked as before.
     if (!reverify && digest === undefined && !reconcile && currentWorkflow(detail.workflow_name) !== ADJUDICATE && currentWorkflow(detail.workflow_name) !== RECHECK) {
-      const artifacts = runArtifacts(query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
-      const stored = readJson(path.join(artifacts, 'run-record.json'), null);
-      if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) {
+      const verbose = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
+      const stored = storedRunVerdict({ ...detail, transcript_path: verbose.transcript_path }, runId);
+      if (stored) {
         // A pending or changed build record can still be noted; an already noted text adds no line.
-        return { result: { ...stored, recorded: null, readOnly: true, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null } };
+        return { result: { ...stored, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null } };
       }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.

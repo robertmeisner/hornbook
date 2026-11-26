@@ -63,7 +63,13 @@ function harness() {
 const cache = () => (call.store ??= openCache(commonDir(call.project), scriptHash(), call.route.key));
 const routeRef = (branch) => call.route.ref(branch);
 const routeName = () => call.route.alias;
-const remoteGit = (args, refs, cwd = call.project, route = call.route) => route.run(git, cwd, args, refs);
+const rawGit = (cwd, args, options) => git(cwd, args, { ...options, raw: true });
+const remoteGit = (args, refs, cwd = call.project, route = call.route) => route.run(args[0] === 'ls-remote' ? rawGit : git, cwd, args, refs);
+
+function listedHeads(out) {
+  return new Map(out.split(/\r?\n/).map((line) => line.split('\t'))
+    .filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
+}
 
 // Seconds a read reuses this repository's last ledger fetch; writes always fetch.
 function fetchWindow(env) {
@@ -1454,18 +1460,18 @@ function fetchBranch(branch, route = call.route) {
 
 // The branch a new ledger lands tasks on: the primary checkout's branch, else the default.
 function projectBranch() {
-  const current = git(call.route.primary ?? call.project, ['branch', '--show-current'], { allowFail: true });
-  if (current.ok && current.out) return current.out;
+  const current = rawGit(call.route.primary ?? call.project, ['branch', '--show-current'], { allowFail: true });
+  if (current.ok && current.out) return current.out.replace(/\r?\n$/, '');
   if (call.route.key) return 'main';
-  const head = git(call.project, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true });
-  return head.ok && head.out.startsWith('origin/') ? head.out.slice('origin/'.length) : 'main';
+  const head = rawGit(call.project, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true });
+  return head.ok && head.out.startsWith('origin/') ? head.out.slice('origin/'.length).replace(/\r?\n$/, '') : 'main';
 }
 
 // In the default mode a confirmed missing branch stops creation, while an unreachable origin can still leave an idea.
 function assertRemoteBranch(branch, source) {
   if (call.route.key) assertTaskTarget(source ?? 'task', 'integration', branch);
   const found = remoteGit(['ls-remote', '--exit-code'], [`refs/heads/${branch}`]);
-  if (found.status === 2 || (call.route.key && found.ok && !found.out.split('\n').some((line) => line.split('\t')[1] === `refs/heads/${branch}`))) throw new Error(source
+  if (found.status === 2 || (call.route.key && found.ok && !listedHeads(found.out).has(`refs/heads/${branch}`))) throw new Error(source
     ? `${routeName()} has no ${branch}. It is the integration of source task ${source}. If the local branch ${JSON.stringify(branch)} exists, push that exact branch to ${routeName()} under your existing authority. Or create the new task without --source-task to use the ledger defaults; leave source task ${source} unchanged.`
     : `${routeName()} has no ${branch}. If the local branch ${JSON.stringify(branch)} exists, push that exact branch to ${routeName()} under your existing authority. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
   if (call.route.key && !found.ok) throw new Error(fetchFailure(branch, found.err, call.route));
@@ -2645,7 +2651,7 @@ const commands = {
         if (`refs/heads/${integration}` === `refs/heads/${legacy}`) throw refuse(`integration and legacyIntegration name the same branch ${integration}; set distinct branches before recording legacyRetiredHead`);
         const remote = remoteGit(['ls-remote', '--heads'], [`refs/heads/${integration}`, `refs/heads/${legacy}`]);
         if (!remote.ok) throw refuse(`integration comparison unavailable: cannot read ${routeName()}; restore access to ${routeName()} (${call.route.detail(remote.err) || 'Git returned no heads'})`);
-        const heads = new Map(remote.out.split(/\r?\n/).map((line) => line.split(/\s+/)).filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
+        const heads = listedHeads(remote.out);
         for (const branch of [integration, legacy]) {
           const head = heads.get(`refs/heads/${branch}`);
           if (!head) throw refuse(`${routeName()} has no ${branch}; restore the branch before retirement`);
@@ -2699,7 +2705,7 @@ const commands = {
         // Read inside every CAS attempt, before the same-value shortcut: a rival may have moved either branch.
         const remote = remoteGit(['ls-remote', '--heads'], [`refs/heads/${value}`, `refs/heads/${legacy}`]);
         if (!remote.ok) throw refuse(`integration comparison unavailable: cannot read ${routeName()}; ${call.route.detail(remote.err) || 'Git returned no heads'}`);
-        const heads = new Map(remote.out.split(/\r?\n/).map((line) => line.split(/\s+/)).filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
+        const heads = listedHeads(remote.out);
         for (const branch of [value, legacy]) if (!heads.has(`refs/heads/${branch}`)) throw refuse(`${routeName()} has no ${branch}; integration was not changed`);
         const targetHead = heads.get(`refs/heads/${value}`), legacyHead = heads.get(`refs/heads/${legacy}`);
         if (targetHead !== legacyHead) throw refuse(`integration heads differ: ${value} ${targetHead.slice(0, 12)}; ${legacy} ${legacyHead.slice(0, 12)}; make ${routeName()}'s heads equal before changing integration`);

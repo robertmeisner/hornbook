@@ -1314,6 +1314,7 @@ if (asked) {
     let positionalHint;
     // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.
     if (dispatchRun) {
+      if (opts.check !== undefined && opts.wait !== undefined) throw new Error(waitRefusal(opts.as ?? process.env.HB_ACTOR));
       readMessageFile();
       if (args[0] && opts.check === undefined && opts.wait === undefined) refuseObsoleteWorkflow(project, args[0]);
       // Check command-line words before delegating to a retained host that may predate this check.

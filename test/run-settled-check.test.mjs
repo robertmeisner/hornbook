@@ -74,11 +74,9 @@ test('an invalid manifest blocks retained-host ref writes and permits inspection
   fs.writeFileSync(path.join(oldHost, 'bin/hb.mjs'), `
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-const { id, workflow_name } = JSON.parse(readFileSync(process.env.HB_TEST_DETAIL));
-const wait = process.argv.indexOf('--wait');
-const sameRun = wait === -1 || process.argv[wait + 1] === id;
+const { workflow_name } = JSON.parse(readFileSync(process.env.HB_TEST_DETAIL));
 if (process.argv.includes('--close')) console.log('closed locally');
-else if (sameRun && ['hornbook-recheck', 'hornbook-adjudicate'].includes(workflow_name) && !process.argv.includes('--digest')) console.log('proposal inspected');
+else if (['hornbook-recheck', 'hornbook-adjudicate'].includes(workflow_name) && !process.argv.includes('--digest')) console.log('proposal inspected');
 else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { windowsHide: true });
 `);
   const builder = { hostFingerprint: treeHash(oldHost, walk(oldHost)) };

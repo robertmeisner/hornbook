@@ -230,7 +230,7 @@ A groom whose first draft the format check refused and a later round repaired pa
 
 For an eligible recorded pass whose worktree is gone, a plain `hb run --check` shows the stored verdict without reverifying or re-recording it, but may note a pending or changed build record on the task. `taskRecord: noted` also covers an unchanged record already noted, without a new line; `failed` reports a failed note and `null` means there is no task or nonblank record. Use `--reverify` to verify again. Older recorded hosts can still print the old, misleading no-writes message. See [checking runs](docs/guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it).
 
-A finished groom can be recorded with `hb run --wait` or `hb run --check` after a newer release is activated. It is checked against its recorded release and baseline. If that release is missing or altered, restore its original local release files and host snapshot, then retry; do not substitute the active release.
+A finished groom can be recorded with `hb run --wait` or `hb run --check` after a newer release is activated. Use one of those flags per invocation. The run is checked against its recorded release and baseline. If that release is missing or altered, restore its original local release files and host snapshot, then retry; do not substitute the active release.
 
 After ten seconds of a launch, a preflight or a check, `hb run` prints `hb: still working: <step> (<n> s so far)` on stderr before its next network step, then at most one such line every ten seconds, and a branch fetch is one network trip, so a busy machine does not look hung.
 

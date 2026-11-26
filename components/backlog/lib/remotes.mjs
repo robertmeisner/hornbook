@@ -37,6 +37,13 @@ function primaryCheckout(dir, ancestors, shared, git, options) {
 
   // Use the invocation's repository even if core.worktree points Git's reported root at another clone.
   const worktrees = git(dir, ['worktree', 'list', '--porcelain', '-z'], options);
+  if (worktrees.status === 129) {
+    // Older Git writes unescaped paths. Accept only the standard checkout, independently tied to its .git directory.
+    const legacy = git(dir, ['worktree', 'list', '--porcelain'], options);
+    const [entry, head] = legacy.out.split('\n');
+    const candidate = entry.startsWith('worktree ') && !hasReplacement(entry) && real(entry.slice(9));
+    if (legacy.ok && candidate && path.join(candidate, '.git') === shared && /^HEAD [0-9a-f]{40,64}$/.test(head)) return candidate;
+  }
   const first = worktrees.out.split('\0');
   const root = first[0]?.startsWith('worktree ') && first[0].slice(9);
   if (!worktrees.ok || !root || first[1] === 'bare') throw unidentified();
@@ -186,7 +193,7 @@ function endpoint(cwd, url, git, alias) {
   const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(url);
   const scp = !hasScheme && !path.isAbsolute(url) && /^(?:([^@/:]+)@)?(\[[0-9a-f:.]+\]|[^@/:\[\]]+):([^:].*)$/i.exec(url);
   const ambiguousLocal = !scp && !hasScheme && (url.includes('::') || !path.isAbsolute(url) && /^[^/]*:/.test(url));
-  if (!url || /[\r\n\0]/.test(url) || ambiguousLocal) throw refuse('a Git endpoint is ambiguous or unsupported');
+  if (!url || /[\r\n\0]/.test(url) || ambiguousLocal) throw refuse(`the Git endpoint for ${alias} is ambiguous or unsupported`);
   if (scp || (hasScheme && !/^file:\/\//i.test(url))) {
     let host, repo, identity, sshPath;
     if (scp) {

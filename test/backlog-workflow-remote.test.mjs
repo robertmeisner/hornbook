@@ -131,6 +131,7 @@ test('a default-origin partial clone cannot land when newer activation evidence 
   const older = git(project, 'rev-parse', 'HEAD');
   writeJsonFile(path.join(project, '.harness'), 'active.json', { release: 'fixture-new', builder: thisHb() });
   git(project, 'commit', '-qam', 'new release');
+  const newer = git(project, 'rev-parse', 'HEAD');
   git(project, 'push', '-q', 'origin', 'main');
   git(remote, 'config', 'uploadpack.allowFilter', 'true');
   const partial = path.join(root, 'partial');
@@ -139,11 +140,16 @@ test('a default-origin partial clone cannot land when newer activation evidence 
   git(partial, 'reset', '--soft', older);
   fs.mkdirSync(path.join(partial, '.harness'));
   writeJsonFile(path.join(partial, '.harness'), 'active.json', active);
-  const result = spawnSync(process.execPath, [hb, 'lane', 'land', '--as', COORD.as], {
-    cwd: partial, encoding: 'utf8', windowsHide: true,
+  const evidence = trace(root, 'missing-activation.trace');
+  const land = () => spawnSync(process.execPath, [hb, 'lane', 'land', '--as', COORD.as], {
+    cwd: partial, encoding: 'utf8', env: { ...process.env, ...evidence.env }, windowsHide: true,
   });
+  const result = land();
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /cannot read activation from origin\/main|project is at release fixture-new on origin\/main/);
+  assert.deepEqual(evidence.contacts(), []);
+  git(partial, 'show', `${newer}:.harness/active.json`);
+  assert.match(land().stderr, /project is at release fixture-new on origin\/main/);
 });
 
 test('a local transport uses the verified checkout path even if its common directory contains another repository', () => {
@@ -169,10 +175,12 @@ test('all project Git pushes use the workflow push guard', () => {
     for (const entry of fs.readdirSync(path.join(root, directory), { recursive: true })) {
       const file = `${directory}/${entry.split(path.sep).join('/')}`;
       if (!file.endsWith('.mjs') || disposable.has(file) || file === 'components/backlog/lib/remotes.mjs') continue;
-      const source = fs.readFileSync(path.join(root, file), 'utf8');
+      const source = fs.readFileSync(path.join(root, file), 'utf8')
+        .replace(/\bstep\(['"]push['"],/g, '') // Release progress labels
+        .replace(/\bsub === ['"]push['"]/g, '') // Shell guard command recognition
+        .replace(/const NETWORK = \['fetch', 'ls-remote', 'push'\];/g, ''); // Backlog profile counters
       for (const call of source.matchAll(/\bpushWorkflowRefs\(/g)) guarded.push(file);
-      // Cover Git helpers, subprocess argv, and calls that assemble the push arguments first.
-      if (/(?:\b(?:git|remoteGit)\(\s*(?:[^\n(),]+,\s*)?\[?\s*['"]push['"]|\b(?:run|spawnSync)\(\s*['"]git['"]\s*,\s*\[\s*['"]push['"]|\b(?:args|argv)\s*=\s*\[\s*['"]push['"])/.test(source)) unguarded.push(file);
+      if (/(['"`])push\1/.test(source)) unguarded.push(file);
     }
   }
   assert.deepEqual(unguarded, []);

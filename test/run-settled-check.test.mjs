@@ -86,13 +86,16 @@ else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { wind
   // Report both regressions on the old source without letting its write persist into the inspection checks.
   await t.test('deliver refuses before calling an unguarded retained host', () => {
     const separate = stage({ seed: false, builder, workflow: 'hornbook-integrate' });
-    fs.writeFileSync(path.join(separate.p, 'harness.json'), '{ invalid');
-    const delivered = spawnSync(process.execPath, [HB, 'deliver', 'DH-1', '--as', 'claude:tester'], {
-      cwd: separate.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(separate.p, 'archon-home'), HB_TEST_DETAIL: separate.detail }, windowsHide: true,
-    });
-    assert.equal(delivered.status, 1, delivered.stderr);
-    assert.match(delivered.stderr, /workflowRemote routing refused.*invalid JSON/);
-    assert.equal(git(separate.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
+    for (const [manifest, refusal] of [['{ invalid', /invalid JSON/], ['{}', /retained host lacks the workflow push guard/]]) {
+      fs.writeFileSync(path.join(separate.p, 'harness.json'), manifest);
+      const delivered = spawnSync(process.execPath, [HB, 'deliver', 'DH-1', '--as', 'claude:tester'], {
+        cwd: separate.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(separate.p, 'archon-home'), HB_TEST_DETAIL: separate.detail }, windowsHide: true,
+      });
+      assert.equal(delivered.status, 1, delivered.stderr);
+      assert.match(delivered.stderr, /workflowRemote routing refused/);
+      assert.match(delivered.stderr, refusal);
+      assert.equal(git(separate.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
+    }
   });
   for (const flag of ['--check', '--wait']) {
     const result = hb(s, flag, RUN);

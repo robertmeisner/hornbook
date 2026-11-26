@@ -418,6 +418,16 @@ function interceptGit(intercept, action) {
   try { return action(); } finally { setGitSpawn(); }
 }
 
+function withLegacyWorktreeListing(action) {
+  setGitSpawn({ spawn(command, args, options) {
+    if (args.join(' ') === 'worktree list --porcelain -z') {
+      return { status: 129, stdout: '', stderr: 'unsupported worktree list option' };
+    }
+    return spawnSync(command, args, { ...options, windowsHide: true });
+  } });
+  try { return action(); } finally { setGitSpawn(); }
+}
+
 test('a linked worktree routes correctly with Git before NUL-delimited worktree listings', () => {
   const { root, project, publicRepo } = fixture();
   const worktree = path.join(root, 'legacy Git worktree');
@@ -427,16 +437,10 @@ test('a linked worktree routes correctly with Git before NUL-delimited worktree 
   git(ordinary, 'worktree', 'add', '-q', '--detach', ordinaryWorktree, 'HEAD');
   const { ledger: privateLedger } = init(project);
   const { ledger: publicLedger } = init(ordinary);
-  setGitSpawn({ spawn(command, args, options) {
-    if (args.join(' ') === 'worktree list --porcelain -z') {
-      return { status: 129, stdout: '', stderr: 'unsupported worktree list option' };
-    }
-    return spawnSync(command, args, { ...options, windowsHide: true });
-  } });
-  try {
+  withLegacyWorktreeListing(() => {
     assert.equal(task(ordinaryWorktree, ['list', '--json']).ledger, publicLedger);
     assert.equal(task(worktree, ['list', '--json']).ledger, privateLedger);
-  } finally { setGitSpawn(); }
+  });
 });
 
 test('a CAS race cannot send its retry to a changed push URL', () => {
@@ -676,6 +680,11 @@ test('a separate Git directory preserves the verified primary route and refuses 
   };
   assertUnknownRoute(host(linked));
   assertUnknownRoute(run(linked, ['list'], { env: evidence.env }));
+  withLegacyWorktreeListing(() => {
+    const unknown = run(linked, ['list'], { env: evidence.env });
+    assert.equal(unknown.status, 1, unknown.stderr);
+    assert.match(unknown.stderr, /the primary checkout could not be identified/);
+  });
 
   const { workflowRemote, ...defaultManifest } = manifest;
   writeJsonFile(project, 'hornbook.json', defaultManifest);
@@ -704,11 +713,14 @@ test('a separate Git directory preserves the verified primary route and refuses 
   git(project, 'config', '--local', 'core.worktree', project);
   const split = run(linked, ['list'], { env: evidence.env });
   assert.match(split.stderr, /hb\/backlog does not exist on hb-private/);
+  assert.match(withLegacyWorktreeListing(() => run(linked, ['list'])).stderr, /hb\/backlog does not exist on hb-private/);
   writeJsonFile(project, 'hornbook.json', defaultManifest);
   assert.equal(task(linked, ['list', '--json']).ledger, created.ledger);
+  assert.equal(withLegacyWorktreeListing(() => task(linked, ['list', '--json'])).ledger, created.ledger);
 
   git(project, 'config', '--local', 'core.worktree', linked);
   assert.match(run(linked, ['list']).stderr, /the primary checkout could not be identified/);
+  assert.match(withLegacyWorktreeListing(() => run(linked, ['list'])).stderr, /the primary checkout could not be identified/);
 });
 
 test('a sibling worktree finds the primary checkout enclosing its separate Git directory', () => {

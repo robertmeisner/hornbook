@@ -32,7 +32,9 @@ else if (sub === 'run') {
   const message = rest[rest.length - 1];
   const mode = readState('mode.json', 'merge');
   const project = process.cwd();
-  const journals = path.join(project, '.harness/integration');
+  // A project set up by hb apply has the new state folder; the hand-built fixtures keep the old one.
+  const stateDir = fs.existsSync(path.join(project, '.hornbook/active.json')) ? '.hornbook' : '.harness';
+  const journals = path.join(project, stateDir, 'integration');
   const seen = (fs.existsSync(journals) ? fs.readdirSync(journals) : []).filter((f) => /^[\w-]+\.json$/.test(f))
     .some((f) => { try { return JSON.parse(fs.readFileSync(path.join(journals, f), 'utf8')).message === message; } catch { return false; } });
   fs.appendFileSync(at('seen.jsonl'), `${JSON.stringify({ journalSeen: seen, branch: flag('--branch'), base: flag('--base'), from: flag('--from') })}\n`);
@@ -53,12 +55,14 @@ else if (sub === 'run') {
       const tree = git(wt, 'rev-parse', 'HEAD^{tree}').stdout.trim();
       const art = at(`arch/artifacts/runs/${id}`);
       fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
-      const active = JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8'));
+      const active = JSON.parse(fs.readFileSync(path.join(project, stateDir, 'active.json'), 'utf8'));
       fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: name, branch: flag('--branch'), task: message, release: active.release, lockFingerprint: active.lockFingerprint, builder: active.builder, baseline }));
       const context = message.match(/Task context: source "([^"]+)"/);
       if (context) fs.copyFileSync(context[1], path.join(art, 'task-context.json'));
       fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
-      const check = spawnSync(process.execPath, [path.join(project, '.harness/releases/test/check.cjs')], { cwd: wt, env, windowsHide: true });
+      // The hand-built release's check, else the project's own check.cjs in the run's worktree.
+      const checkFile = [path.join(project, stateDir, 'releases/test/check.cjs'), path.join(wt, 'check.cjs')].find((f) => fs.existsSync(f));
+      const check = spawnSync(process.execPath, [checkFile], { cwd: wt, env, windowsHide: true });
       fs.writeFileSync(path.join(art, 'checks.json'), JSON.stringify([{ name: 'test', exitCode: check.status }]));
       const events = ['node_started', 'node_completed'].map(event_type => ({ workflow_run_id: id, event_type, step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, ...(event_type === 'node_completed' && { node_output: JSON.stringify({ verdict: 'approve', findings: [] }) }) } }));
       const status = check.status === 0 ? 'completed' : 'failed';
@@ -70,7 +74,7 @@ else if (sub === 'run') {
     const art = at(`arch/artifacts/runs/${id}`);
     fs.mkdirSync(art, { recursive: true });
     // The run records the activation at its baseline, as the real provenance gate copies it from the release record.
-    const active = (() => { try { return JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8')); } catch { return {}; } })();
+    const active = (() => { try { return JSON.parse(fs.readFileSync(path.join(project, stateDir, 'active.json'), 'utf8')); } catch { return {}; } })();
     fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: name, task: message, release: active.release ?? 'test', lockFingerprint: active.lockFingerprint, builder: active.builder, baseline: target }));
     const states = { provenance: 'completed' };
     const forged = ['ff', 'noop', 'extra', 'tree', 'dirty'].includes(mode);

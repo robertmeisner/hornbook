@@ -278,6 +278,16 @@ test('a task approved READY after the cycle read its refining list is not groome
   assert.deepEqual(p.lines.filter((l) => l.includes('DH-52')), ["DH-52's stage could not be read again (ledger busy); this pump starts no groom of it now"]);
 });
 
+test('a REFINING task whose launch proof appears while the pump reads its stage again is not groomed, and the next one is', async () => {
+  const p = fake({ refining: ['DH-53', 'DH-54'] });
+  // The coordinator's hand launch of DH-53 writes its proof while the pump's stage read of DH-53 runs.
+  const status = p.io.status;
+  p.io.status = (id) => { if (id === 'DH-53') p.launches.tasks = ['DH-53']; return status(id); };
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-54']);
+  assert.match(p.lines.find((l) => l.startsWith('DH-53')), /^DH-53 is being launched .*; this pump starts no groom of it now$/);
+});
+
 test('a groom that passed starts its adjudication once, in the cycle that records it', async () => {
   const p = fake({ runs: [run('groom', 'groom', 'DH-50', 'completed')], refining: ['DH-50'] });
   assert.deepEqual(await p.cycle(0, 0), { builds: 0, grooms: 0 });

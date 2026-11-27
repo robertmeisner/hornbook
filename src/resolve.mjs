@@ -144,7 +144,7 @@ const SKIP = new Set(['.git', 'node_modules', '.hb-complete']);
 // `include` entries are path prefixes relative to the component root. A symbolic link is refused rather than followed,
 // so a component copies only the regular files it holds and never a link target; any other non-regular entry is
 // refused the same way, like the host workflow source.
-function selectFiles(root, include, id, kind) {
+export function selectFiles(root, include, id, kind) {
   const files = walk(root, SKIP);
   for (const f of files) {
     const file = path.join(root, f);

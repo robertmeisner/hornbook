@@ -4174,7 +4174,7 @@ function prepare(args, sync) {
     if (call.project !== config.checkout) assertStoreSeparate(config.checkout, call.env.HB_HOME ?? os.homedir());
     setGitEnv({ ...call.env, ...quietRouteTrace });
   }
-  guardWorkflowRemote(config.alias, `task ${cmd}`, !['direct', 'integration-fence'].includes(cmd));
+  guardWorkflowRemote(config.alias, `task ${cmd}`, cmd !== 'direct');
   call.route = resolveWorkflowRoute(call.project, config, git);
   if (config.alias !== 'origin') call.project = config.checkout;
   manifestName(call.project); lockName(call.project); stateName(call.project);

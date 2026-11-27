@@ -181,6 +181,71 @@ function selectedAtVerify() {
   return p;
 }
 
+// A fast-lane task whose branch merged a main commit adding a generated skill file, as hb task refresh does, before its
+// run and review were recorded at that merge; `own` is the task's own commit. Returns the main commit and the merge.
+function refreshedAtVerify(own = 'docs/change.md') {
+  const p = fixtures.tasks(1);
+  const { project } = p;
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
+  if (own !== 'docs/change.md') {
+    fs.mkdirSync(path.join(project, path.dirname(own)), { recursive: true });
+    fs.writeFileSync(path.join(project, own), 'own\n');
+    git(project, 'add', '-f', own);
+    git(project, 'commit', '-qm', 'own harness file');
+  }
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'pull', '-q', 'origin', 'main');
+  fs.mkdirSync(path.join(project, '.agents/skills/x'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.agents/skills/x/SKILL.md'), 'release\n');
+  git(project, 'add', '-f', '.agents/skills/x/SKILL.md');
+  git(project, 'commit', '-qm', 'activate a release');
+  git(project, 'push', '-q', 'origin', 'main');
+  const main = git(project, 'rev-parse', 'HEAD');
+  git(project, 'checkout', '-q', 'work-DH-1');
+  git(project, 'merge', '-q', '--no-edit', 'main');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  git(project, 'fetch', '-q', 'origin');
+  const head = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base: task(project, ['status', 'DH-1', '--json']).batchBaseline, head, findings: [] })], { as: 'claude:reviewer' });
+  return { ...p, main, head };
+}
+
+// DH-1106: the lane's diff is the task's own patch, from the merge base of its reviewed head with the integration branch.
+test('a task refreshed before its review shows and attests its own patch, not the files main gained', () => {
+  const { project, main, head } = refreshedAtVerify();
+  const probe = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  assert.deepEqual([probe.files, probe.base, probe.head], [1, main, head]);
+  assert.match(task(project, ['fast-lane-diff', 'DH-1'], {}), new RegExp(`Inspect git diff ${main} ${head}`));
+  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', probe.digest], { as: 'claude:coord' });
+  const d = task(project, ['show', 'DH-1', '--json']).derived;
+  assert.deepEqual([d.fastLane.eligible, d.fastLane.base, d.fastLane.digest], [true, main, probe.digest]);
+});
+
+test('a refreshed task whose own patch changes a harness path is still refused for that path', () => {
+  const { project } = refreshedAtVerify('.claude/own.md');
+  const out = task(project, ['fast-lane-diff', 'DH-1'], { fail: true });
+  assert.match(out, /diff changes the harness-managed path \.claude\/own\.md/);
+  assert.doesNotMatch(out, /\.agents\/skills\/x\/SKILL\.md/);
+});
+
+test('an attested refreshed task stays eligible with its digest after its reviewed head reaches main', () => {
+  const { project, head } = refreshedAtVerify();
+  const probe = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', probe.digest], { as: 'claude:coord' });
+  git(project, 'push', '-q', 'origin', `${head}:refs/heads/main`);
+  git(project, 'fetch', '-q', 'origin');
+  const d = task(project, ['show', 'DH-1', '--json']).derived;
+  assert.deepEqual([d.fastLane.eligible, d.fastLane.digest], [true, probe.digest]);
+  // A base recomputed from the moved main tip is the reviewed head itself, whose diff is empty.
+  const moved = git(project, 'merge-base', head, 'origin/main');
+  assert.ok(fastLaneDiff(project, moved, head, fastLaneSettings({ fastLane: { enabled: true } })).reason);
+});
+
 test('diff attestation requires an authorized actor and the inspected exact digest', () => {
   const { project } = selectedAtVerify();
   const probe = task(project, ['fast-lane-diff', 'DH-1', '--json']);
@@ -210,7 +275,7 @@ test('a task branch refreshed by a clean merge of main can be attested with the 
   const d = task(project, ['show', 'DH-1', '--json']).derived;
   assert.equal(d.fastLane.eligible, true);
   assert.equal(d.inputs.refreshMerges[0], d.inputs.taskBranch);
-  // The lane's digest stays that of the batch baseline to the reviewed head, which the probe printed.
+  // The lane's digest stays that of the task's own patch, up to the reviewed head, which the probe printed.
   assert.deepEqual([d.reviewedHead, d.fastLane.digest], [probe.head, probe.digest]);
 });
 

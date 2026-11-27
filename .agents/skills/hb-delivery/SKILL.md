@@ -31,7 +31,7 @@ Read every matching reference **before** its governed action; load only applicab
 | Process/run control, worktree/file cleanup, risky command or every delegated Grill/review/recheck/repair/test prompt | [Safety and process custody](coordinator-playbook.md#safety-and-process-custody) |
 | Command/rule friction or repeated problem | [Friction and improvements](coordinator-playbook.md#friction-and-improvements) |
 | Daily coordinator review or after acceptance batch | [Optimisation log](coordinator-playbook.md#optimisation-log) |
-| Weekly update check, release or after harness update | [Update guidance](coordinator-playbook.md#after-a-harness-update), release route in `hb-guide` and current project release rules |
+| Weekly update check, release, after harness update or extending the harness | [Update guidance](coordinator-playbook.md#after-a-harness-update), [Extending the harness](coordinator-playbook.md#extending-the-harness), release route in `hb-guide` and current project release rules |
 | Requested backlog browser, refresh, export/search or stop | [Viewing the backlog on a scratch board](board.md) |
 | Expressly authorized manual receipt recovery | [Receipt examples](receipt-examples.md); never a replacement for workflows or approval |
 | Audit preservation of former entry | [Coverage map](coverage-map.md) |

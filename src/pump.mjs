@@ -26,6 +26,8 @@ const RECORDED = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hor
 // shortcut: a run that ended more than a day ago is left to the coordinator, so the first pump in an old project does
 // not record its whole history; make it an option when a project needs another window.
 const RECENT_MS = 24 * 60 * 60 * 1000;
+// A check that recorded nothing is tried this many times in one pump; then the run is named for the coordinator.
+const RECORD_CHECKS = 3;
 // A claim with no run, launch or record for this long is idle: the pump starts its build.
 const IDLE_MS = 15 * 60000;
 // After hb task scope-change --regrill the PO edits and saves the text; a groom started sooner would be refused whole
@@ -108,8 +110,10 @@ export function launchingTasks(project, since) {
 //   rows of an older task script)    brief() -> the ledger's brief
 //   running() -> the tasks hb's own run records list as running, or null when those records are not known
 //   launches(since) -> { tasks, unnamed }: launchingTasks(since), and the launches Archon has not named yet as { name, pid }
-// memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle.
-export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said: new Set(), tried: new Set() }, now = Date.now() }) {
+// memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
+// refused map counts, per run, the checks that recorded nothing.
+export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now() }) {
+  const refused = (memo.refused ??= new Map());
   const need = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(`NEEDS COORDINATOR: ${text}`); } };
   const once = (key) => !memo.tried.has(key) && !!memo.tried.add(key);
   const tell = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(text); } };
@@ -145,6 +149,8 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     return { builds: null, grooms: null };
   }
   const recorded = io.recorded();
+  // A check that recorded nothing may still have written the run's verdict line: this pump reads the run as not recorded.
+  for (const id of refused.keys()) recorded.delete(id);
   const of = (r) => (r.task ? ` of ${r.task}` : '');
 
   // (a) Record what ended.
@@ -159,6 +165,18 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     let out;
     try { out = await io.check(r.id); } catch (e) { need(`check:${r.id}`, `run ${r.id}${of(r)} ended but could not be recorded: ${e.message}`); continue; }
     if (out?.verdict === 'running') { memo.tried.delete(`check:${r.id}`); continue; }
+    // hb run --check prints a verdict also when nothing reached the ledger: its receipts write was refused, or the
+    // check threw and hb printed its error summary, the only answer whose status is null.
+    const cause = out?.recorded?.refused ?? (out?.status === null ? out.problems?.[0] ?? 'no reason given' : null);
+    if (cause) {
+      const n = (refused.get(r.id) ?? 0) + 1, why = String(cause).slice(0, 200);
+      refused.set(r.id, n);
+      say(`not recorded ${r.task ?? 'run'} ${r.workflow} ${r.id.slice(0, 8)}: ${out.verdict ?? 'no verdict'}; ${out.recorded?.refused ? 'its recording was refused' : 'its check failed'} (${why})${n < RECORD_CHECKS ? '; this pump checks it again next cycle' : ''}`);
+      if (n < RECORD_CHECKS) memo.tried.delete(`check:${r.id}`);
+      else need(`refused:${r.id}`, `run ${r.id}${of(r)} was not recorded in ${RECORD_CHECKS} checks (${why}); fix the cause, then run hb run --check ${r.id} --as ${actor}`);
+      continue;
+    }
+    refused.delete(r.id);
     const settled = ['passed', 'blocked'].includes(out?.verdict);
     if (settled) recorded.set(r.id, out.verdict);
     say(`${settled ? 'recorded' : 'checked'} ${r.task ?? 'run'} ${r.workflow} ${r.id.slice(0, 8)}: ${out?.verdict ?? 'no verdict'}${out?.problems?.length ? ` (${String(out.problems[0]).slice(0, 200)})` : ''}`);
@@ -446,7 +464,7 @@ export async function pump(project, actor, {
     // The ledger's parallel.max is the number of builds unless the command names one.
     builds ??= io.max();
     const limit = once ? 1 : cycles;
-    const memo = { said: new Set(), tried: new Set() };
+    const memo = { said: new Set(), tried: new Set(), refused: new Map() };
     say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms})`);
     let places = { builds: null, grooms: null };
     for (let c = 1; c <= limit; c++) {

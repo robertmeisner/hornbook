@@ -492,12 +492,12 @@ test('the fixture git calls and the detached Archon spawn carry a finite timeout
   assert.ok(Number.isFinite(spawned[0].options.timeout) && spawned[0].options.timeout > 0, `the detached spawn has a finite timeout: ${JSON.stringify(spawned[0].options)}`);
 });
 
-async function assertOverrun(name, env = {}) {
+async function assertOverrun(name) {
   const dir = project(name);
   const stub = path.join(dir, 'hanging-archon.mjs');
   fs.writeFileSync(stub, "if (process.argv.includes('--version')) { console.log('archon 0.13.2'); process.exit(0); }\nsetInterval(() => {}, 1000);\n");
   const ctx = createContext(dir, {
-    env: { ...process.env, HB_TEST_ARCHON: stub, HB_PROBE_TIMEOUT_MS: '250', HB_PROBE_ROOT: path.join(TEST_TMP, `probe-${name}-root`), ...env },
+    env: { ...process.env, HB_TEST_ARCHON: stub, HB_PROBE_TIMEOUT_MS: '250', HB_PROBE_ROOT: path.join(TEST_TMP, `probe-${name}-root`) },
     now: fixedNow, print: () => {},
   });
   const result = await runProbe(probeOf('archon-ignored-keys'), ctx);

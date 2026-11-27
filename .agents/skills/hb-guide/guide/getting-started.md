@@ -202,6 +202,38 @@ git push
 
 Commit the project manifest (`hornbook.json` for a fresh project) and `hornbook.lock.json` with the generated paths. The `.codex` files and `.hornbook/local.json` stay out of git. Workflows see only pushed commits.
 
+### A private workflow remote
+
+A public project can keep its plans and unfinished work off its public repository: the backlog ledger, the task branches and the integration branch live on a second, private Git remote, and the public `origin` keeps code only. Hornbook reads `origin` and never writes to it on this route. Publishing reviewed code there stays the owner's separate, explicitly authorized act.
+
+**Before you start.** Every clone that works on the project needs a current hb (one whose releases carry the split-routing marker; older binaries ignore the setting and are not supported) and the private remote under the same alias. Check with the repository owner that each person and agent can reach the private repository, that it is private, and which branches of the public repository they may push to, if any. Hornbook does not create, migrate or reconfigure hosted repositories, and it does not clean up an old ledger or task branches already on `origin`.
+
+**Fresh setup**, in the project checkout at a known code tip:
+
+```bash
+hb init --as <host>:<name>
+git remote add hb-private <private repository URL>
+# add "workflowRemote": "hb-private" to hornbook.json
+git push hb-private main          # the integration branch, from the known code tip
+hb apply --as <host>:<name>
+# run the commands listed under "Setup files to save", then:
+git commit -m "Add Hornbook"
+git push hb-private main
+```
+
+- With `workflowRemote` in the manifest, `hb init` prints `private workflow route:` and the role of each remote, by alias only, instead of the warning about a public origin. It never prints a URL, which can carry credentials.
+- `hb apply` checks the route before it builds anything: the alias needs one fetch and one push destination for the same repository, distinct from `origin`'s, and the ledger is created only on top of the integration branch already on the private remote. An ambiguous, missing or unreadable route refuses before any ref is written anywhere. It prints `Remotes:` with each remote's role and ends with `next: commit the setup and push it to the private route only: git push hb-private main`.
+- Push the setup commit, and every later activation commit, to the private integration branch only. Never push Hornbook files or refs to `origin`.
+- In another clone, add the same remote (`git remote add hb-private <URL>`), check out the integration branch from it and run `hb sync`; it adopts the private ledger. Do not run setup again.
+
+**Upgrades.** `hb upgrade` activates a new release as usual and ends with `private push: commit the activation and run: git push hb-private <branch>; origin is not pushed`; commit the listed files and push them to the private remote. Before a release is activated, and before the task script or a retained host runs, hb checks that it carries the split-routing marker; a release or host built before it is refused with `lacks the split-routing marker`, because it could write to `origin`. Build or select a release from a current builder instead.
+
+**What runs on this route.** Setup, `hb task`, `hb run`, `hb deliver`, `hb lane`, `hb sync`, `hb upgrade`, `hb doctor`, `hb brief` and `hb ui` read and write the private remote. `hb doctor` prints a `remotes` line with each remote's role, reads the private ledger, its claims and task branches, and reports the release as `pushed to hb-private/<branch>` once the activation commit is there; `hb brief` and the `hb ui` board read the private ledger too. Run them from the checkout root: a project below it is refused on this route. The commands that cannot tell the two remotes apart refuse with `is unavailable on the private workflow route` and the reason: `hb clean` and `hb uninstall --all` (they delete Hornbook refs on `origin`), `hb promote` (it plans a pull request between `origin` branches), the source-builder `hb release` (it pushes to `origin`), `hb pump`, `hb bench`, `hb probe` and `hb task direct`. Remove finished run branches on the private remote by hand.
+
+**Publishing and landing.** The private integration branch holds the accepted history, including the Hornbook setup files. Before anything reaches `origin`, the owner reviews all of the history that would become public and publishes only the code refs they authorize, by hand. Afterwards a coordinator or PO records where an accepted task landed with `hb task landed <id> --on <public branch> --commit <commit> --channel "<the owner's words>" --as <you>`: hb fetches the public branch, and the named commit must be on it and contain the task's accepted private integration commit, so a squash or rebase publication cannot be recorded. The receipt goes to the private ledger; a repeat writes nothing. See [Landing on a private workflow remote](landing.md#landing-on-a-private-workflow-remote).
+
+**Recovery.** A refusal names the remote and the cause and leaves both remotes as they were. Fix the remote (`git remote get-url --all hb-private`, `git remote get-url --push --all hb-private`; keep credentials out of shared logs) and run the command again. To go back to the default route, remove `workflowRemote` from the manifest in a clone whose `origin` may hold Hornbook refs; moving a live ledger between remotes needs a separate migration. The remote and worktree requirements are in [Private workflow remote](tasks.md#private-workflow-remote).
+
 ### Reading hb doctor
 
 The `step boundary` row reports whether the installed release, Linux host and dedicated Codex profile can run a protected code recheck. A maintainer selects it explicitly on a fresh recheck. Ordinary launches and console starts use their usual provider access. [Protected code rechecks](runs.md#protected-code-rechecks)

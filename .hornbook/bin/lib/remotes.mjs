@@ -166,9 +166,52 @@ export function guardWorkflowWrite({ manifestError }) {
   if (manifestError) throw manifestError;
 }
 
+// DH-1076: the split-routing capability. The current CLI reads this exact line in a candidate release's backlog payload
+// (bin/lib/remotes.mjs) and in a retained host (components/backlog/lib/remotes.mjs) before it activates or runs either on
+// a private workflow route; code without it may ignore workflowRemote and write Hornbook refs to origin.
+export const SPLIT_ROUTING = 1;
+
+// Why each command that cannot tell the private workflow remote from public origin stays unavailable on a private route.
+const UNROUTED = {
+  clean: 'it deletes run branches and Hornbook refs on origin',
+  'uninstall --all': 'it removes Hornbook branches on origin',
+  promote: 'it plans a pull request between origin branches, while accepted work is on the private remote; the owner publishes reviewed code by hand',
+  release: "the source-builder release pushes the builder's tags and branches to origin",
+  pump: 'it keeps builds and grooms running without checking the route of each one',
+  bench: 'benchmark projects keep their own origin',
+  probe: 'probes start workflows that are not checked against the route',
+  push: 'this push is not bound to the route',
+};
+
 export function guardWorkflowRemote(alias, command, supported = false) {
-  if (alias !== 'origin' && !supported) throw refuse(`hb ${command} is unavailable while private workflow routing is staged (DH-1076)`);
+  if (alias !== 'origin' && !supported) {
+    throw refuse(`hb ${command} is unavailable on the private workflow route ${alias}: ${UNROUTED[command] ?? 'it cannot tell the private workflow remote from public origin'}. Run it in a clone without workflowRemote only where origin may hold Hornbook refs`);
+  }
 }
+
+// Whether this command keeps the guard on a private route.
+export const unroutedCommand = (command) => Object.hasOwn(UNROUTED, command);
+
+// Null when `file` carries this split-routing marker, else why the code it belongs to may not run on a private route.
+export function splitRoutingRefusal(file, what) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); }
+  catch (e) { return refuse(`${what} has no readable split-routing marker (${e.code ?? e.name}); build or select a release from a current builder`); }
+  const found = /^export const SPLIT_ROUTING = (\d+);$/m.exec(text);
+  if (!found) return refuse(`${what} lacks the split-routing marker, so it may write Hornbook refs to origin; build or select a release from a current builder`);
+  if (Number(found[1]) !== SPLIT_ROUTING) return refuse(`${what} has split-routing marker ${found[1]}, which this hb (marker ${SPLIT_ROUTING}) does not support; use matching releases`);
+  return null;
+}
+
+export function guardSplitRouting(file, what) {
+  const refusal = splitRoutingRefusal(file, what);
+  if (refusal) throw refusal;
+}
+
+// The role of each remote on this route, by alias only: never a URL, which can carry credentials.
+export const remoteRoles = ({ alias }) => (alias === 'origin'
+  ? [{ alias: 'origin', role: 'code, backlog ledger and task branches' }]
+  : [{ alias: 'origin', role: 'public code only; Hornbook reads it and never writes to it' }, { alias, role: 'private workflow route: integration branch, backlog ledger and task branches' }]);
 
 export const originRoute = {
   alias: 'origin',

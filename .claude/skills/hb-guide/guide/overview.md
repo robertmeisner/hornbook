@@ -149,7 +149,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 ### Where work goes: branches and releases
 
-- **`hb/backlog`** holds task definitions, claims, reviews and decisions separately from code. It is never the code's landing branch.
+- **`hb/backlog`** holds task definitions, claims, reviews and decisions separately from code. It is never the code's landing branch. By default it and the task branches are on `origin`; with [a private workflow remote](getting-started.md#a-private-workflow-remote) they, and the integration branch, are on a private remote, and the public `origin` keeps code only, which the owner publishes there by hand.
 - **A task's baseline** is the branch from which its own `hb/task/<id>` branch starts. The implementer commits there; independent reviewers check the complete change.
 - **The task's integration target** is where the coordinator lands the reviewed work, advances the branch by fast-forward and verifies the exact result. It may be `main` itself; a separate integration branch is optional. The authorized owner accepts that verified result.
 - **`main`** is the usual default branch. A **release** is a numbered build activated for a project; merging code does not activate it. After activation, new runs use that release, while existing runs keep the one they started with.

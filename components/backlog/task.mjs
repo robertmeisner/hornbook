@@ -2336,7 +2336,8 @@ const commands = {
       const status = model.derived(id);
       selectedStage = status.stage;
       if (status.condition === 'PAUSED') throw refuse(`${id} is paused`);
-      if (status.claim?.actor.id === actor.id) throw refuse('the implementer cannot select the fast lane');
+      // Returning to the full route only adds review, so the claimant may record it when it holds the coordinator or PO role.
+      if (!opts.full && status.claim?.actor.id === actor.id) throw refuse('the implementer cannot select the fast lane');
       if (STAGE[status.stage] >= STAGE.ACCEPTANCE) throw refuse('owner acceptance authority must decide work at ACCEPTANCE or later');
       if (!opts.full && (status.claim || status.released)) throw refuse('select the fast lane before the task is claimed or implemented');
       if (opts.full) return { message: `Select full route for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: 'full' }, actor, 'coordinator')] };

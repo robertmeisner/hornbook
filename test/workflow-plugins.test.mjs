@@ -244,6 +244,26 @@ test('doctor workflow plugin warnings follow the current origin upstream and sol
   assert.deepEqual(workflowPluginWarnings(p, release), [], 'an ambiguous base remains for pushState to diagnose');
 });
 
+test('on a private workflow route doctor checks workflow plugins on the private integration branch, not origin (DH-1076)', () => {
+  const release = { archon: { provider: 'claude', workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'hb-read-guard' }] };
+  const p = repo();
+  // The refs a fetch from the private remote leaves: the route ledger naming the integration branch, and that branch.
+  const route = { key: 'k', alias: 'hb-private', ref: (branch) => `refs/hb/workflow/k/${branch}` };
+  const input = (args, text) => execFileSync('git', args, { cwd: p, input: text, encoding: 'utf8', windowsHide: true }).trim();
+  const settings = input(['hash-object', '-w', '--stdin'], '{"integration":"main"}');
+  git(p, 'update-ref', route.ref('hb/backlog'), git(p, 'commit-tree', input(['mktree'], `100644 blob ${settings}\thb.json\n`), '-m', 'ledger'));
+  git(p, 'update-ref', route.ref('main'), 'HEAD');
+  assert.deepEqual(workflowPluginWarnings(p, release, route), ['workflow plugin hb-read-guard@skills-dir is not on hb-private/main: commit and push to hb-private .claude/skills/hb-read-guard; Claude workflow steps run in worktrees made from hb-private/main, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: hb-read-guard@skills-dir"']);
+  writeFile(path.join(p, '.claude/skills/hb-read-guard/.claude-plugin/plugin.json'), '{"name":"hb-read-guard"}\n');
+  git(p, 'add', '-A');
+  git(p, 'commit', '-qm', 'plugin');
+  git(p, 'update-ref', route.ref('main'), 'HEAD');
+  assert.deepEqual(workflowPluginWarnings(p, release, route), [], 'saved to the private branch only: origin/main still lacks it');
+  assert.match(workflowPluginWarnings(p, release)[0], /is not on origin\/main:/, 'the default route still reads origin');
+  git(p, 'update-ref', '-d', route.ref('hb/backlog'));
+  assert.deepEqual(workflowPluginWarnings(p, release, route), [], 'an unreadable route ledger is left to pushState');
+});
+
 test('doctor says nothing about workflow plugins outside a git repository or without a base branch', () => {
   const release = { archon: { provider: 'claude', workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'read-guard' }] };
   assert.deepEqual(workflowPluginWarnings(fs.mkdtempSync(path.join(TEST_TMP, 'hb-wp-plain-')), release), []);

@@ -452,6 +452,13 @@ function reconcilePaths(map, state, record) {
 
 // Every activating command (apply, upgrade, install, activate, rollback) ends here, so the run guard is made here and
 // no option skips it; ignoreUnreadableRuns passes only a run list that could not be read, and is recorded.
+// On a private workflow route a backlog payload without the split-routing marker could write to origin (DH-1076).
+function guardPayloadRouting(project, dir, id) {
+  if (exists(path.join(dir, 'bin/task.mjs')) && workflowConfig(project, routeGit).alias !== 'origin') {
+    guardSplitRouting(path.join(dir, 'bin/lib/remotes.mjs'), `release ${id}'s backlog payload`);
+  }
+}
+
 export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false, onSwitch = () => {}, expectedActive } = {}) {
   const found = readRelease(project, id);
   if (found.missing) throw new Error(`release ${id} is not installed in ${project}`);
@@ -472,10 +479,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
     const how = exists(path.join(builderRoot, '.git')) ? `git -C ${builderRoot} pull, then npm install -g ${builderRoot}` : `install the newer hornbook where this one comes from (${builderRoot})`;
     throw new Error(`release ${id} was built by hb ${hbId(found.release.builder)}, which is newer than this hb ${hbId(by)}; nothing was written. Update hb itself first (${how}; hb --version checks it), then run this again`);
   }
-  // On a private workflow route a backlog payload without the split-routing marker could write to origin (DH-1076).
-  if (exists(path.join(found.dir, 'bin/task.mjs')) && workflowConfig(project, routeGit).alias !== 'origin') {
-    guardSplitRouting(path.join(found.dir, 'bin/lib/remotes.mjs'), `release ${id}'s backlog payload`);
-  }
+  guardPayloadRouting(project, found.dir, id);
   const unreadRuns = guardActivation(project, { ignoreUnreadableRuns });
   const { release, dir } = found;
   const state = stateName(project);
@@ -563,6 +567,8 @@ export function install(project, releaseDir, { activateNow = true, force = false
   if (current === release.id && verify(project).length === 0) {
     const found = readRelease(project, release.id);
     if (!found.release) throw new Error('release content hash mismatch');
+    // workflowRemote is not part of the build: a route set after activation rebuilds the same release, whose task script hb apply then runs.
+    guardPayloadRouting(project, found.dir, release.id);
     // Re-activating the same release is a no-op for project files, but not for the machine-local entries: a tool
     // installed since the last activation (hb tools) must get its hook now, and an old skip must stop being reported.
     applyLocal(project, found.release, found.dir);

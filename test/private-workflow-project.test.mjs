@@ -192,6 +192,8 @@ test('documented private setup, delivery, activation and landing keep every Horn
   assert.deepEqual(report.backlog.claims.map((c) => [c.task, c.actor]), [[ID, COORD]]);
   assert.deepEqual(report.remotes.map((r) => r.alias), ['origin', REMOTE]);
   assert.equal(report.components.find((c) => c.kind === 'workflows').active, `pushed to ${REMOTE}/main`);
+  assert.match(report.claimReleases.guidance, /^Comparison uses the refs last fetched from the private workflow route hb-private\. Before relying on it, run hb task list;/);
+  assert.doesNotMatch(report.claimReleases.guidance, /origin/);
   const briefed = JSON.parse(ok(hb(s, ['brief', '--json', '--as', COORD])).stdout);
   assert.ok(JSON.stringify(briefed.backlog).includes(ID), JSON.stringify(briefed.backlog));
   assert.equal(briefed.release.pushed, 'pushed');
@@ -249,4 +251,36 @@ test('documented private setup, delivery, activation and landing keep every Horn
   }
   check();
   assert.equal(fs.existsSync(s.log), false);
+});
+
+test('hb apply refuses an unmarked installed task script once a private route is set, even when the rebuild changes nothing', () => {
+  const s = plainProject();
+  useArchon({});
+  // A project on the default route whose backlog component is a local copy from before the split-routing marker.
+  const backlog = path.join(s.project, 'backlog-old');
+  fs.cpSync(path.join(ROOT, 'components/backlog'), backlog, { recursive: true });
+  const remotes = path.join(backlog, 'lib/remotes.mjs');
+  fs.writeFileSync(remotes, fs.readFileSync(remotes, 'utf8').replace(/^export const SPLIT_ROUTING = .*$/m, ''));
+  ok(hb(s, ['init', '--as', COORD]));
+  configure(s);
+  const file = path.join(s.project, 'hornbook.json');
+  const { workflowRemote, ...manifest } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  manifest.components.backlog.source.path = 'backlog-old';
+  fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+  // On the default route origin holds the ledger, so the fixture lets this first apply write it there.
+  fs.renameSync(path.join(s.publicRepo, 'hooks/pre-receive'), path.join(s.publicRepo, 'hooks/pre-receive.off'));
+  ok(hb(s, ['apply', '--as', COORD]));
+  fs.renameSync(path.join(s.publicRepo, 'hooks/pre-receive.off'), path.join(s.publicRepo, 'hooks/pre-receive'));
+  const active = fs.readFileSync(statePath(s.project, 'active.json'), 'utf8');
+
+  // The operator then sets the private route: workflowRemote is not part of the build, so apply rebuilds the active release.
+  fs.writeFileSync(file, `${JSON.stringify({ ...manifest, workflowRemote }, null, 2)}\n`);
+  git(s.project, 'push', '-q', REMOTE, 'main');
+  fs.rmSync(s.trace, { force: true });
+  const before = publicRefs(s);
+  refused(hb(s, ['apply', '--as', COORD]), /release shop-1\.0\.0's backlog payload lacks the split-routing marker/);
+  assert.equal(fs.readFileSync(statePath(s.project, 'active.json'), 'utf8'), active);
+  assert.equal(git(s.privateRepo, 'for-each-ref', '--format=%(refname)'), 'refs/heads/main', 'no private ledger was written');
+  assert.equal(publicRefs(s), before);
+  assert.deepEqual(publicPushes(s), []);
 });

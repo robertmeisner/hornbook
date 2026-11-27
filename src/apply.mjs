@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gone, installTools as installPinnedTools } from './archon.mjs';
 import { buildRelease, releaseId } from './build.mjs';
+import { planLines, projectPlan } from './diff.mjs';
 import { ownCheckout, refuseShared, releaseFailure, saveReleaseFiles } from './source-release.mjs';
 import { assertCheckoutFree, git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
@@ -282,6 +283,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const built = await buildRelease(project);
   // The built release names the tools it pins, disabled ones too (hb tools installs all of them): refused before activation.
   assertPlatform(readJson(path.join(built.dir, 'release.json')).tools ?? {}, platform);
+  const plan = projectPlan(project, built.dir);
   const activation = install(project, built.dir, { force, ignoreUnreadableRuns, onSwitch });
   const release = readRelease(project, readActive(project).release).release;
   const state = statePath(project, 'providers.json');
@@ -332,7 +334,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const noop = Boolean(activation.noop && allow.status !== 'written' && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
   const setup = applySetup(project);
   const integration = creating ? backlog?.integration ?? null : null;
-  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, integrationAllow: allow.line, setup };
+  return { ...activation, noop, replaced, ...(plan && { plan }), tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, integrationAllow: allow.line, setup };
 }
 
 // The roles of the first setup, recorded by the apply that created the ledger, under the name it was given. By default
@@ -378,6 +380,7 @@ export const applyNext = (result) => [
 
 export function printApply(result) {
   if (result.replaced) console.log(`Replaced never-activated ${result.replaced}.`);
+  for (const line of planLines(result.plan)) console.log(line);
   console.log(result.noop ? 'Nothing added or changed.' : `Activated ${result.id}.`);
   for (const line of forcedLines(result.forced)) console.log(line);
   for (const line of result.roles?.lines ?? []) console.log(line);

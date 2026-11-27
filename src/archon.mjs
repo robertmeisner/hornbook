@@ -24,7 +24,7 @@ import { afterRun, failedRetrospective, improvementConfig, recordRefusal, record
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, settleLaunch } from './integrate.mjs';
-import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
+import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
@@ -97,10 +97,13 @@ export function launchEnv(release, plain, unbound) {
   return unbound ? { claude: { ...claude, line: null }, env: plain } : { claude, env: runEnv(release, plain) };
 }
 
+// hb tools installs only enabled tools, so advising it for a disabled Archon would not help.
+export const ARCHON_DISABLED = 'Archon is not installed: the archon component is disabled, so hb tools does not install it';
+
 function archonBinFor(release) {
   const archon = release.tools?.archon;
   if (!archon) throw new Error('Archon is not installed: the active release pins no Archon tool');
-  if (!toolInstalled('archon', archon)) throw new Error('Archon is not installed; run: hb tools');
+  if (!toolInstalled('archon', archon)) throw new Error(release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run: hb tools');
   return toolPath('archon', archon);
 }
 
@@ -112,14 +115,15 @@ export async function installTools(project, { exec = run, onProvider = () => {},
   const release = activeRelease(project);
   // Say what a first run will download, and where, before the first byte is fetched: a new project should not look
   // like a hang. Installed tools say nothing, and the announcements go to stderr so stdout stays machine-readable.
-  const missing = Object.entries(release.tools).filter(([name, tool]) => !toolInstalled(name, tool));
+  const tools = enabledTools(release);
+  const missing = tools.filter(([name, tool]) => !toolInstalled(name, tool));
   for (const [name, tool] of missing) {
     const { asset, url, dir } = toolDownload(name, tool);
     const bytes = await size(url);
     announce(`hb: fetching ${name} ${tool.version}: ${asset.name}, ${bytes === null ? 'size unknown' : `${bytes} bytes`}, from ${url} to ${dir}`);
   }
   const done = {};
-  for (const [name, tool] of Object.entries(release.tools)) done[name] = await installTool(name, tool);
+  for (const [name, tool] of tools) done[name] = await installTool(name, tool);
   for (const provider of done.archon ? release.archon.providers ?? [release.archon.provider] : []) {
     exec(done.archon, ['provider', 'add', provider], { env: archonEnv(), cwd: project });
     onProvider(provider);

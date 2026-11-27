@@ -92,7 +92,8 @@ function pushTarget(project) {
 // other origin, a branch's configured upstream included, is never pushed by an upgrade. Uncommitted setup comes first.
 function pushReadiness(project, setup) {
   const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
-  const route = runRoute(project);
+  let route;
+  try { route = runRoute(project); } catch (e) { return `push: the workflow route cannot be read (${e.message.split('\n')[0]}); nothing was pushed`; }
   // A private route's activation goes to the private integration branch only; hb never pushes it (DH-1076).
   if (route.key) return `private push: commit the activation and run: git push ${route.alias} ${branch.ok ? branch.stdout.trim() : '<branch>'}; origin is not pushed`;
   if (!branch.ok) return 'origin push: HEAD is detached; check out a branch, commit, then run: git push origin <branch>';

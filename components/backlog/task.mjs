@@ -199,6 +199,8 @@ const roleReceipts = (model, t) => [...(model.receipts.get('*') ?? []), ...count
 const appointedFor = (model, t, id) => !!id && delegated(roleReceipts(model, t).filter((r) => r.type === 'handover' || r.type === 'appointment' || (r.type === 'delegation' && r.role === 'owner')), 'coordinator', { id }, withOwner(model, t));
 const roleFor = (model, t, role, id) => !!id && holdsRole(roleReceipts(model, t), role, { id, kind: id.startsWith('human:') ? 'human' : 'agent' }, withOwner(model, t));
 const coordinatorFor = (model, t, id) => roleFor(model, t, 'coordinator', id);
+// The owner in force: the owner field (or the project default), as an accepted handover since moved it (DH-1110).
+const ownerHolder = (model, t) => roleHolder(roleReceipts(model, t), 'owner', withOwner(model, t));
 
 // --- writing ---
 
@@ -946,7 +948,7 @@ function nextAction(model, t, d) {
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
   if (d.stage === 'VERIFY') return `verify: integrate into ${t.meta.integration || 'main'} and record verify`;
-  return ownerOf(model, t) ? `accept: ${ownerOf(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
+  return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
 }
 
 function actionableTask(model, d) {
@@ -1019,7 +1021,7 @@ function briefDecisions(model, ordered) {
         out.push({ task: t.id, kind: 'po-approval', text: 'no PO approval for the current version' });
       }
     }
-    if (d.stage === 'ACCEPTANCE') out.push({ task: t.id, kind: 'acceptance', text: ownerOf(model, t) ? `${ownerOf(model, t)} accepts or rejects` : NO_OWNER });
+    if (d.stage === 'ACCEPTANCE') out.push({ task: t.id, kind: 'acceptance', text: ownerHolder(model, t) ? `${ownerHolder(model, t)} accepts or rejects` : NO_OWNER });
   }
   return out;
 }
@@ -3198,7 +3200,7 @@ const commands = {
       // Who recorded a direct delivery accepts it only as the owner or the owner's ledger-wide delegate, and says so.
       same = null;
       if (verify.type === 'direct' && verify.actor.id === actor.id) {
-        if (actor.id !== roleHolder([...globals, ...valid], 'owner', t) && !ownerWide(globals, actor, t)) throw new Error(`${actor.id} recorded ${id} as delivered directly and may not also accept it; the owner (${t.meta.owner}) or a delegate holding the owner's delegation for every task accepts it`);
+        if (actor.id !== roleHolder([...globals, ...valid], 'owner', t) && !ownerWide(globals, actor, t)) throw new Error(`${actor.id} recorded ${id} as delivered directly and may not also accept it; the owner (${roleHolder([...globals, ...valid], 'owner', t)}) or a delegate holding the owner's delegation for every task accepts it`);
         same = `the direct record ${verify.file} and this acceptance are by the same ${actor.id === roleHolder([...globals, ...valid], 'owner', t) ? 'owner' : "ledger-wide delegate of the owner"}, ${actor.id}`;
       }
       // A bound decision names the task version and verify it assessed. Every check reads the base of this write
@@ -3209,7 +3211,7 @@ const commands = {
         const matches = /^[0-9a-f]{40}$/.test(expected.verify) ? valid.filter((r) => evidence(r) && r.integrated === expected.verify) : valid.filter((r) => evidence(r) && r.file === expected.verify);
         if (matches.length !== 1 || matches[0].file !== verify.file) throw new Error(`the verify to accept is ${verify.file}, not the expected ${expected.verify}; read the current evidence and decide again`);
         if (expected.integrated !== undefined && verify.integrated !== expected.integrated) throw new Error(`the integrated result is ${verify.integrated}, not the expected ${expected.integrated}; read the current evidence and decide again`);
-        if (!roleFor(model, t, 'owner', actor.id)) throw new Error(`${actor.id} may not decide ${id}; only the owner (${t.meta.owner}) or a delegate it recorded may`);
+        if (!roleFor(model, t, 'owner', actor.id)) throw new Error(`${actor.id} may not decide ${id}; ${onlyOwner(model, t)}`);
         const scope = opts.scope ?? 'as reviewed';
         const residuals = opts.residuals ?? 'none';
         // A retry of the same decision after its own write finds it and writes nothing twice.
@@ -3836,11 +3838,20 @@ function migrateManifest(opts) {
 
 // A decision belongs to a role: an actor without it is refused before any receipt is built, so nothing is written, as
 // accepting and closing already do. `roles` names every role that may decide, with the holder each has in force.
+// Who may make an owner decision, naming the owner in force and, when a handover moved the role off the owner field,
+// that handover (DH-1110).
+function onlyOwner(model, t) {
+  const { holder, via } = effectiveRoles(model, t).owner;
+  const moved = holder !== (t.meta.owner ?? '') && via[holder];
+  return `only the owner (${holder || 'unset'}) or a delegate it recorded may${moved ? `; the handover ${moved} moved the owner role from ${t.meta.owner} to ${holder}` : ''}`;
+}
+
 function decides(model, id, actor, roles, verb) {
   const t = task(model, id);
   const named = withOwner(model, t);
   if (roles.includes('owner') && !named.meta.owner) throw new Error(`${id} has no owner yet: ${NO_OWNER}`);
   if (roles.some((role) => roleFor(model, t, role, actor.id))) return;
+  if (roles.length === 1 && roles[0] === 'owner') throw refuse(`${actor.id} may not ${verb} ${id}; ${onlyOwner(model, named)}`);
   if (roles.length === 1 && roles[0] === 'po' && !named.meta.po) throw refuse(`${actor.id} may not ${verb} ${id}; the PO field is empty: ${EMPTY_PO(id)}`);
   const who = roles.map((role) => `${role === 'po' ? 'the PO' : `the ${role}`} (${named.meta[role] || 'unset'})`);
   throw refuse(`${actor.id} may not ${verb} ${id}; only ${who.join(' or ')} or a delegate ${who.length > 1 ? 'either' : 'it'} recorded may`);

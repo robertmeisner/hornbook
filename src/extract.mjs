@@ -12,7 +12,7 @@ const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 const slash = (p) => p.split(path.sep).join('/');
 const inside = (child, parent) => {
   const rel = path.relative(parent, child);
-  return !rel.startsWith('..') && !path.isAbsolute(rel);
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
 const present = (file) => {
   try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }

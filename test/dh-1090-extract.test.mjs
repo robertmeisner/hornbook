@@ -191,6 +191,7 @@ test('refusals: exit 1, nothing on stdout and one stderr line per cause', () => 
   const cases = [
     ['the folder exists', project(), exists, /already exists/],
     ['the folder is inside the project', project(), 'domain', /is inside the project/],
+    ['a folder named ..domain is inside the project', project(), '..domain', /is inside the project/],
     ['extends is a relative local path', project({ manifest: ownManifest({ extends: '../shared' }) }), outside, /extends is a local path/],
     ['a component source is outside the project', project({ manifest: mine('../elsewhere') }), outside, /components\.mine: source\.path resolves outside the project/],
     ['a component source is the project root', project({ manifest: mine('.') }), outside, /components\.mine: source\.path is the project root/],

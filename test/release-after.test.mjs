@@ -161,6 +161,21 @@ test('each claimed task with no live run is refreshed once with the hb task refr
   assert.ok(!text.includes('NEEDS COORDINATOR: DH-4'), 'only a conflict asks for the coordinator');
 });
 
+test('a claimed task whose newest build ended within a day with no recorded verdict is not refreshed, its result not yet published', async () => {
+  const { p } = checkout('unpublished');
+  const now = 1_800_000_000_000, hour = 3600000, refreshed = [];
+  const run = (task, id, started, ended, status = 'completed') => ({ id, workflow: 'hornbook-task', task, status, live: false, started, ended });
+  const runs = () => [
+    run('DH-7', 'old-7', now - 5 * hour, now - 4 * hour), run('DH-7', 'new-7', now - 2 * hour, now - hour, 'failed'),
+    run('DH-8', 'new-8', now - 2 * hour, now - hour), run('DH-9', 'new-9', now - 50 * hour, now - 49 * hour),
+  ];
+  const { steps, text } = await go(p, { io: { claims: () => ['DH-7', 'DH-8', 'DH-9'], runs, recorded: () => new Set(['old-7', 'new-8']), now: () => now, refresh: (_, id) => { refreshed.push(id); return { outcome: 'no-op', stage: 'REVIEW' }; } } });
+  // DH-7's newest build has no verdict yet; DH-8's has one; DH-9's ended past the day in which hb pump records a run.
+  assert.deepEqual(refreshed, ['DH-8', 'DH-9']);
+  assert.deepEqual(states(steps), [...PUSHED, ['refresh', 'skipped'], ['refresh', 'no-op'], ['refresh', 'no-op']]);
+  assert.equal(text.split('\n')[5], `refresh: skipped - DH-7: a run is live, so its branch was not refreshed; when the run ends, run hb task refresh DH-7 --as ${ACTOR}`);
+});
+
 test('an unreadable claim or run list skips every refresh, is reported in one line and does not fail the release', async () => {
   for (const [name, io] of [
     ['claims', { claims: () => { throw new Error('task brief: no backlog'); } }],

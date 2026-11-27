@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.253",
+  "id": "hornbook-0.12.254",
   "name": "hornbook",
-  "version": "0.12.253",
-  "content": "aa4c8acd3d5bd176d6c8618290c6aa59ade7c6e2dbfcd13576ef98090d05e34f",
-  "lockFingerprint": "8654d54439004ddfa1f3238a90c6ce560102ce9ffc979baee74b7020921ceac2",
+  "version": "0.12.254",
+  "content": "bb7818f2226e34ec414337906754cf14fe3372322066022b6c51e18f5112d5d5",
+  "lockFingerprint": "14d7b8320824ecefe42c8439eb8e859f2786a2f7d690db1dca38d18fc8cfa06c",
   "builder": {
-    "version": "0.12.253",
-    "fingerprint": "12e3e6d96fd79ca3f27ed3b576b1b8bc194b549f18057588618f29bc24b08506",
-    "hostFingerprint": "cefc9e61c4cd0b8d798d4653b0823b1d3bfd251217b94af2296ee5b64be63344",
+    "version": "0.12.254",
+    "fingerprint": "1fbb3a15804eba676b032363e26e201ed1678effc81542eb185e3a88a3e4a8d4",
+    "hostFingerprint": "5a87a0fe198a5d3811d7fa5a75a792e7d8af3fa69398fcb538723ba568c98c32",
     "revision": null,
-    "sourceContent": "7958b25be63b6c9c37affb81dc6e6950cad538de8cea267cdcd7909b6c586005",
-    "source": "files:7958b25be63b6c9c37affb81dc6e6950cad538de8cea267cdcd7909b6c586005"
+    "sourceContent": "bba3743d64862b62f1aab9d8b9363184f79e128a3adf2af3b9b43ea0521c64eb",
+    "source": "files:bba3743d64862b62f1aab9d8b9363184f79e128a3adf2af3b9b43ea0521c64eb"
   },
   "components": {
     "archon": {
@@ -64,7 +64,7 @@
     "backlog": {
       "kind": "backlog",
       "enabled": true,
-      "version": "local-0f201316aa31",
+      "version": "local-79528a3e6b82",
       "license": "project"
     },
     "delivery": {
@@ -363,7 +363,7 @@
     "pi"
   ],
   "backlog": {
-    "scriptHash": "0f201316aa3128ac48ee458ade5a7b30d18a327861b2a6dcf91d15eb81ad0691",
+    "scriptHash": "79528a3e6b827041caa393dc6a9faca93a0e355e068d4ad821f589afa21329e2",
     "rules": []
   },
   "improvement": {
@@ -377,18 +377,18 @@
     "source": "docs/costs.md",
     "workflows": {
       "hornbook-adjudicate": {
-        "runs": 457,
+        "runs": 458,
         "seconds": 90,
         "usd": null
       },
       "hornbook-task": {
-        "runs": 600,
-        "seconds": 1956,
+        "runs": 602,
+        "seconds": 1952,
         "usd": null
       },
       "hornbook-groom": {
-        "runs": 580,
-        "seconds": 699,
+        "runs": 582,
+        "seconds": 700,
         "usd": null
       },
       "hornbook-selftest": {
@@ -419,12 +419,12 @@
     },
     "classes": {
       "S": {
-        "tasks": 158,
-        "seconds": 2460,
-        "usd": 7.2
+        "tasks": 162,
+        "seconds": 2520,
+        "usd": 7.65
       },
       "M": {
-        "tasks": 234,
+        "tasks": 235,
         "seconds": 3420,
         "usd": 12.6
       },
@@ -444,21 +444,21 @@
     "hornbook-adjudicate": {
       "propose": {
         "usd": 5.42,
-        "samples": 12
+        "samples": 13
       }
     },
     "hornbook-groom": {
       "draft-r1": {
-        "usd": 8.57,
-        "samples": 19
+        "usd": 8.27,
+        "samples": 20
       },
       "grill-structure-r1": {
-        "usd": 5.07,
-        "samples": 19
+        "usd": 4.96,
+        "samples": 20
       },
       "grill-risk-r1": {
-        "usd": 5.13,
-        "samples": 19
+        "usd": 4.97,
+        "samples": 20
       },
       "synthesize-r1": {
         "usd": 15,

@@ -6,7 +6,7 @@ import { buildRelease, releaseId } from './build.mjs';
 import { planLines, projectPlan } from './diff.mjs';
 import { ownCheckout, refuseShared, releaseFailure, saveReleaseFiles } from './source-release.mjs';
 import { assertCheckoutFree, git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardWorkflowWrite, remoteRoles, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { guardWorkflowWrite, originRoute, remoteRoles, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject, newProjectLimitsLine } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
@@ -175,8 +175,10 @@ export function applySetup(project) {
 // asked, never a local remote-tracking ref, which can be stale (the branch deleted on origin, origin re-pointed).
 // Without an origin, or offline, it does not say so: apply refuses for the missing origin, or the backlog init fails;
 // either way task init gets no fallback name, so it never creates the ledger under anyone else's.
-function createsLedger(project) {
-  if (git(project, 'ls-remote', '--exit-code', 'origin', 'refs/heads/hb/backlog').status !== 2) return false;
+// On a private workflow route the ledger is looked for on the route, never on origin (DH-1076).
+function createsLedger(project, route = originRoute) {
+  const listed = route.key ? route.run(routeGit, project, ['ls-remote', '--exit-code'], ['refs/heads/hb/backlog']) : git(project, 'ls-remote', '--exit-code', 'origin', 'refs/heads/hb/backlog');
+  if (listed.status !== 2) return false;
   try { return !exists(manifestPath(project)) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
 }
 
@@ -267,11 +269,11 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   // The backlog init after activation refuses this folder; refuse it now, before anything is written.
   if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
   // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.
-  const creating = createsLedger(project);
-  const config = workflowConfig(project, routeGit);
-  if (creating) guardWorkflowWrite(config);
   // A private route is validated before anything is built: an ambiguous or unavailable remote refuses here (DH-1076).
+  const config = workflowConfig(project, routeGit);
   const route = resolveWorkflowRoute(project, config, routeGit);
+  const creating = createsLedger(project, route);
+  if (creating) guardWorkflowWrite(config);
   if (unnamed && creating) throw noName();
   // --force replaces harness files edited after activation (docs/guide.md, "drift modified"); without it apply refuses.
   const modified = verify(project).filter((p) => p.startsWith('modified:'));

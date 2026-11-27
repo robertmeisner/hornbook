@@ -301,6 +301,10 @@ function guardStagedWorkflow(project, command, writesRefs = false) {
     const config = workflowConfig(project, routeGit);
     if (writesRefs) guardWorkflowWrite(config);
     guardWorkflowRemote(config.alias, command, !unroutedCommand(command));
+    // The task script works from the checkout root on a private route; a project below it would get another state folder.
+    if (config.alias !== 'origin' && fs.realpathSync(project) !== fs.realpathSync(config.checkout)) {
+      throw new Error(`workflowRemote routing refused: hb ${command} runs from the checkout root on a private workflow route; select it with --project ${config.checkout}`);
+    }
     if (!RELEASE_WAY_OUT.has(command)) guardInstalledScript(project, config);
   }
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }

@@ -11,6 +11,7 @@ import { sha256 } from '../../src/util.mjs';
 import { saveComparison } from './analysis.mjs';
 import { validateStagedInputs } from './dataset.mjs';
 import { localClaudeEnv } from './model.mjs';
+import { oracle, oracleGrade, grading as oracleGrading, validBase } from './oracle.mjs';
 import { makePlan } from './plan.mjs';
 import { runSandbox, withLocalRoute } from './sandbox.mjs';
 import { benchmarkCard, instructionPath, operatorAuthorization, taskToPatch } from './task.mjs';
@@ -33,8 +34,14 @@ export function admitLocal(project, config) {
       config.authorizationSeconds > 86_400) throw new Error('Expected a bounded local Claude Code configuration and pinned images');
   const gateway = new URL(config.gateway);
   if (gateway.hostname !== 'benchmark-gateway') throw new Error('Expected the isolated benchmark-gateway hostname');
+  if (![undefined, 'harbor', 'oracle'].includes(config.grading)) throw new Error('Unknown grading method');
   const plan = makePlan(project, config);
   const instances = validateStagedInputs(config, plan);
+  if (config.grading === 'oracle' && (plan.ids.join() !== oracle.instance || plan.dataset.revision !== oracle.revision ||
+      instances[0].base !== oracle.base)) {
+    throw new Error(`Oracle grading supports only ${oracle.instance} at revision ${oracle.revision} and base ${oracle.base}`);
+  }
+  plan.grading = config.grading === 'oracle' ? { ...oracleGrading } : { method: 'harbor' };
   plan.execution = { solverImage, gatewayImage: gatewayService.image, gatewayCpus: gatewayService.cpus,
     gatewayMemoryMb: gatewayService.memoryMb, authorizationSeconds: config.authorizationSeconds };
   return { plan, instances };
@@ -348,6 +355,15 @@ export function verify(instance, plan, patch, sandbox = runSandbox) {
   return validatedScore(instance.id, run(verifierScore, tests.stdout, seconds), instance.expected);
 }
 
+// Harbor stays the default compatibility grader; the oracle takes its verdict from trusted probe replies only.
+export function grader(plan, instance, sandbox = runSandbox) {
+  return plan.grading?.method === 'oracle'
+    ? (patch, arm) => oracleGrade(instance, plan, patch, arm, sandbox)
+    : patch => verify(instance, plan, patch, sandbox);
+}
+
+const reportEvidence = score => score.report ? { reportSha256: score.reportSha256, report: score.report } : score.reportSha256;
+
 function usageOf(values) {
   const sum = key => values.length && values.every(item => Number.isSafeInteger(item?.[key]) && item[key] >= 0)
     ? values.reduce((total, item) => total + item[key], 0) : null;
@@ -462,13 +478,13 @@ export async function runPair({ withSolver, prepare, authorize, probe, solve, gr
     const { patch, failure } = result;
     let score = failure;
     if (!score) {
-      try { score = grade(patch); }
+      try { score = grade(patch, arm); }
       catch (error) {
         if (error.cleanup) return failedCleanup(error);
         score = { status: 'infrastructure-failure', reason: 'verifier-setup' };
       }
     }
-    if (score.reportSha256) evidence[arm] = score.reportSha256;
+    if (score.reportSha256) evidence[arm] = reportEvidence(score);
     attempts[arm] = { ...score, ...metrics };
   }
   return { attempts, evidence };
@@ -551,17 +567,18 @@ async function execute(project, config, scorecards, probeOnly, signal) {
       await withVerifiedRoute(withSolver => withSolver(container => routeProbe(container, canary, signal, route)));
     } else {
       results = await runBatch(scorecards, plan, instances, async (instance, harness, pairSignal, withSolver) => {
+        const grade = grader(plan, instance);
         let baseline;
-        try { baseline = verify(instance, plan, ''); }
+        try { baseline = grade('', 'base'); }
         catch (error) {
           if (error.cleanup) throw error;
           baseline = { status: 'infrastructure-failure', reason: 'verifier-setup' };
         }
-        if (baseline.status !== 'scored' || baseline.success) {
+        if (baseline.status !== 'scored' || baseline.success || (baseline.report && !validBase(baseline))) {
           const failure = { status: 'infrastructure-failure', reason: baseline.reason ?? 'verifier-setup' };
           return { attempts: { plain: failure, harness: failure } };
         }
-        harness.baselineReport = baseline.reportSha256;
+        harness.baselineReport = reportEvidence(baseline);
         return runPair({
           withSolver,
           signal: pairSignal,
@@ -571,7 +588,7 @@ async function execute(project, config, scorecards, probeOnly, signal) {
           probe: container => routeProbe(container, canary, pairSignal, route),
           solve: (project, arm, auth) => arm === 'plain' ? solvePlain(project, instance, plan)
             : solveHarness(project, instance, plan, auth, harness),
-          grade: patch => verify(instance, plan, patch),
+          grade,
         });
       }, { route: withVerifiedRoute, signal });
     }

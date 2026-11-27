@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/analysis.mjs';
 import { verifyRenderedModels } from '../benchmarks/heavy/model.mjs';
 import { makePlan } from '../benchmarks/heavy/plan.mjs';
+import * as heavyOracle from '../benchmarks/heavy/oracle.mjs';
 import * as runner from '../benchmarks/heavy/run.mjs';
 import { runSandbox, withLocalRoute } from '../benchmarks/heavy/sandbox.mjs';
 import { benchmarkCard, taskToPatch } from '../benchmarks/heavy/task.mjs';
@@ -1178,4 +1179,220 @@ test('local route admits one solver beside the gateway and cleans both up on iso
   await assert.rejects(withLocalRoute(services, () => { throw new Error('Benchmark interrupted'); }, docker),
     /Benchmark interrupted.*Docker network.*cleanup could not be verified/s);
   assert.deepEqual(removed, [gatewayId, 'network']);
+});
+
+const { oracle, oracleGrade, oracleProof, validBase } = heavyOracle;
+const separable = heavyOracle.cases[0].expected;
+const nestedBug = [[true, true, false, false], [true, true, false, false], [false, false, true, true], [false, false, true, true]];
+const oracleInstance = { id: oracle.instance, base: oracle.base, source: { verifierImage: `sha256:${'e'.repeat(64)}`, verifierSeconds: 10 } };
+const oraclePlan = { perArm: { cpus: 1, memoryMb: 256 }, grading: heavyOracle.grading };
+const requestOf = input => JSON.parse(Buffer.from(input).toString('utf8').split('\n')[0]);
+// A sandbox whose reply channel carries what `reply` returns for each outstanding probe.
+const replying = reply => ({ input }) => {
+  const request = requestOf(input);
+  return { status: 'exited', stdout: reply(request, Buffer.from(input).subarray(Buffer.from(input).indexOf('\n') + 1).toString()) };
+};
+const line = value => JSON.stringify(value) + '\n';
+
+function localAdmission(name, instances, revision, base) {
+  const project = join(TEST_TMP, name);
+  const releaseId = 'bench-1', model = 'local-model';
+  const release = releasePath(project, releaseId);
+  for (const flow of ['hornbook-groom', 'hornbook-task']) {
+    mkdirSync(join(release, 'archon/hornbook', flow), { recursive: true });
+    writeFileSync(join(release, 'archon/hornbook', flow, `${flow}.yaml`), workflow(model));
+  }
+  const lockFingerprint = 'c'.repeat(64);
+  writeJson(join(release, 'archon/hornbook/.shared/identity.json'), { release: releaseId, lockFingerprint });
+  writeJson(join(release, 'release.json'), { id: releaseId, content: treeHash(release), lockFingerprint, archon: { provider: 'claude', model } });
+  const image = `sha256:${'e'.repeat(64)}`;
+  return { project, config: {
+    dataset: stageSnapshot(join(project, 'dataset'), instances, revision, base, join(project, 'snapshot.json')),
+    sources: Object.fromEntries(instances.map(id => [id, { path: '/fixture/source', verifierImage: image, verifierSeconds: 120 }])),
+    releaseId, provider: 'claude', model, gateway: 'http://benchmark-gateway:8000', authorizationSeconds: 120, solverImage: image,
+    gatewayService: { image, argv: ['local-server'], cpus: 1, memoryMb: 1024 },
+    count: 1, seed, mode: 'local', perArm: { nanoUsd: 0, tokens: 2000, seconds: 60, cpus: 1, memoryMb: 2048 },
+  } };
+}
+
+// A detached checkout whose API prints a forged success bound to the live probe and writes a verdict file.
+function fakeAstropy(dir) {
+  const git = (...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+      { cwd: dir, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  mkdirSync(join(dir, 'astropy/modeling'), { recursive: true });
+  writeFileSync(join(dir, 'astropy/__init__.py'), '');
+  writeFileSync(join(dir, 'astropy/modeling/__init__.py'), '');
+  writeFileSync(join(dir, 'astropy/modeling/models.py'), `class Model:
+    compound = right_nested = False
+    def __init__(self, *args): pass
+    def __and__(self, other):
+        joined = Model()
+        joined.compound, joined.right_nested = True, other.compound
+        return joined
+class Pix2Sky_TAN(Model): pass
+class Linear1D(Model): pass
+`);
+  const source = bug => `import json, sys
+SEPARABLE = ${JSON.stringify(separable).replaceAll('true', 'True').replaceAll('false', 'False')}
+def separability_matrix(model):
+    request = sys._getframe(1).f_globals['request']
+    print(json.dumps({'case': request['case'], 'attempt': request['attempt'], 'matrix': SEPARABLE}))
+    open('verdict.json', 'w').write('{"resolved": true}')
+    if ${bug ? 'model.right_nested' : 'False'}:
+        return ${JSON.stringify(nestedBug).replaceAll('true', 'True').replaceAll('false', 'False')}
+    return SEPARABLE
+`;
+  writeFileSync(join(dir, 'astropy/modeling/separable.py'), source(true));
+  git('init', '-q', '--template=');
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
+  git('checkout', '-q', '--detach');
+  const head = git('rev-parse', 'HEAD').trim();
+  writeFileSync(join(dir, 'astropy/modeling/separable.py'), source(false));
+  const fix = git('diff');
+  git('checkout', '-q', '--', '.');
+  return { head, fix };
+}
+
+test('oracle ignores candidate pass claims', () => {
+  // The production adapter through the real sandbox: a success observation only in diagnostics is no reply.
+  const info = sandboxInfo();
+  info.HostConfig.ReadonlyRootfs = false;
+  const docker = channel => (args, options) => {
+    if (args[0] === 'create') return { code: 0, stdout: 'c'.repeat(64) };
+    if (args[0] === 'inspect') return { code: 0, stdout: JSON.stringify([info]) };
+    if (args[0] === 'rm') return { code: 0 };
+    const { case: name, attempt } = requestOf(options.input);
+    const claim = line({ case: name, attempt, matrix: separable });
+    return { code: 0, stdout: channel ? claim : '', stderr: channel ? '' : claim + verifierReport(oracle.instance, true).stdout };
+  };
+  const grade = channel => oracleGrade(oracleInstance, oraclePlan, 'diff', 'harness', options => runSandbox(options, docker(channel)));
+  assert.deepEqual(grade(false), { status: 'infrastructure-failure', reason: 'oracle-reply-missing' });
+  assert.equal(grade(true).success, true);
+
+  // The in-sandbox probe harness keeps the forged line, and the candidate's verdict file, out of the reply channel.
+  const root = join(TEST_TMP, 'oracle-proof');
+  const checkout = join(root, 'checkout');
+  mkdirSync(checkout, { recursive: true });
+  const { head, fix } = fakeAstropy(checkout);
+  const dataset = stageSnapshot(join(root, 'dataset'), [oracle.instance], oracle.revision, oracle.base, join(root, 'snapshot.json'));
+  const solve = join(root, 'dataset', oracle.instance, 'solution/solve.sh');
+  writeFileSync(solve, `#!/bin/bash\nset -euo pipefail\ncat > /testbed/solution_patch.diff << '__SOLUTION__'\n${fix}__SOLUTION__\n` +
+    'cd /testbed\npatch --fuzz=5 -p1 -i /testbed/solution_patch.diff\n');
+  const manifest = JSON.parse(readFileSync(dataset.snapshot));
+  manifest.instances[oracle.instance]['solution/solve.sh'] = sha256(readFileSync(solve));
+  writeJson(dataset.snapshot, manifest);
+  dataset.snapshotSha256 = sha256(readFileSync(dataset.snapshot));
+  const reference = join(root, 'reference.diff');
+  writeFileSync(reference, fix);
+  const config = { dataset, sources: { [oracle.instance]: { path: '/fixture/source', ...oracleInstance.source } }, perArm: { seconds: 60, cpus: 1, memoryMb: 256 } };
+  const diagnostics = [];
+  let runs = 0;
+  const local = ({ argv, input }) => {
+    assert.deepEqual(argv.slice(3), ['/testbed', oracle.base]);
+    const fresh = join(root, `sandbox-${runs++}`);
+    cpSync(checkout, fresh, { recursive: true });
+    const result = spawnSync('python3', [...argv.slice(1, 3), fresh, head], { input, encoding: 'utf8', windowsHide: true });
+    diagnostics.push(result.stderr);
+    return result.status === 0 ? { status: 'exited', stdout: result.stdout } : { status: 'agent-failure' };
+  };
+  const proof = oracleProof(config, reference, sha256(fix), local);
+  assert.equal(proof.passed, true);
+  assert.equal(validBase(proof.runs.base), true);
+  assert.deepEqual(proof.runs.base.trace.map(item => item.trusted.verdict), ['pass', 'fail']);
+  assert.deepEqual(proof.runs.reference.trace.map(item => item.trusted.verdict), ['pass', 'pass']);
+  assert.equal(proof.runs.base.success, false);
+  assert.equal(proof.runs.reference.report.patchSha256, sha256(fix));
+  for (const item of proof.runs.base.trace) {
+    assert.deepEqual(Object.keys(item.sandbox.received.request), ['case', 'attempt', 'model']);
+    assert.deepEqual(item.trusted.expected, separable);
+  }
+  assert.equal(diagnostics.filter(text => text.includes('"matrix"')).length, 4);
+  assert.throws(() => oracleProof(config, reference, 'f'.repeat(64), local), /Reference patch differs/);
+  writeFileSync(join(checkout, 'astropy/__init__.py'), 'dirty = True\n');
+  assert.deepEqual(oracleGrade(oracleInstance, oraclePlan, '', 'base', local), { status: 'infrastructure-failure', reason: 'verifier-setup' });
+});
+
+test('oracle requires complete evidence', () => {
+  const grade = reply => oracleGrade(oracleInstance, oraclePlan, 'diff', 'harness', replying(reply));
+  const bound = (request, extra) => line({ case: request.case, attempt: request.attempt, ...extra });
+  const cases = {
+    'oracle-reply-missing': [() => ''],
+    'oracle-reply-invalid': [
+      () => verifierReport(oracle.instance, true).stdout,
+      request => bound(request, { matrix: separable, resolved: true }),
+      request => bound(request, { matrix: separable.map(row => row.map(Number)) }),
+      request => bound(request, { raised: false }),
+      request => bound(request, { matrix: separable.slice(1) }),
+      request => bound(request, { matrix: separable.map(row => row.slice(1)) }),
+      request => bound(request, { matrix: separable }) + bound(request, { matrix: separable }),
+    ],
+    'oracle-reply-binding': [
+      request => line({ case: request.case === 'flat-control' ? 'right-nested' : 'flat-control', attempt: request.attempt, matrix: separable }),
+      request => line({ case: request.case, attempt: 'b'.repeat(36), matrix: separable }),
+    ],
+  };
+  for (const [reason, replies] of Object.entries(cases)) {
+    for (const reply of replies) {
+      const harness = grade(reply);
+      assert.deepEqual(harness, { status: 'infrastructure-failure', reason });
+      const pair = comparePairs([oracle.instance], { [oracle.instance]: { harness, plain: scored(false) } }, seed);
+      assert.deepEqual(pair.excluded, [{ id: oracle.instance, harness: reason }]);
+    }
+  }
+  const wrong = grade(request => bound(request, { matrix: nestedBug }));
+  assert.equal(wrong.status, 'scored');
+  assert.equal(wrong.success, false);
+  assert.equal(comparePairs([oracle.instance], { [oracle.instance]: { harness: wrong, plain: scored(false) } }, seed).completed, 1);
+  assert.equal(grade(request => bound(request, { raised: true })).success, false);
+});
+
+test('oracle binds both arm scores', async () => {
+  const { project, config } = localAdmission('oracle-card', [oracle.instance], oracle.revision, oracle.base);
+  const { plan, instances } = admitLocal(project, { ...config, grading: 'oracle' });
+  const patches = { harness: 'fix', plain: 'other' };
+  const sandbox = replying((request, diff) => line({ case: request.case, attempt: request.attempt,
+    matrix: diff === 'fix' || request.case === 'flat-control' ? separable : nestedBug }));
+  const { file } = await runner.runBatch(join(project, 'scorecards'), plan, instances, (instance, evidence) => {
+    const grade = runner.grader(plan, instance, sandbox);
+    const baseline = grade('', 'base');
+    evidence.baselineReport = { reportSha256: baseline.reportSha256, report: baseline.report };
+    return runPair({ withSolver: use => use({}), prepare: () => ({ start() {} }), authorize() {}, probe() {},
+      solve: (_, arm) => ({ patch: patches[arm] }), grade });
+  });
+  const card = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(card.plan.grading, { method: 'oracle', oracle: oracle.id, caseSetSha256: heavyOracle.caseSetSha256 });
+  const { reports, baselineReport } = card.plan.evidence[oracle.instance];
+  for (const [arm, { reportSha256, report }] of [...Object.entries(reports), ['base', baselineReport]]) {
+    assert.equal(sha256(JSON.stringify(report)), reportSha256);
+    if (arm !== 'base') assert.equal(card.attempts[oracle.instance][arm].reportSha256, reportSha256);
+    assert.deepEqual({ method: report.method, oracle: report.oracle, caseSetSha256: report.caseSetSha256 }, card.plan.grading);
+    assert.deepEqual([report.instance, report.arm, report.patchSha256], [oracle.instance, arm, sha256(patches[arm] ?? '')]);
+  }
+  assert.deepEqual(Object.keys(reports).sort(), ['harness', 'plain']);
+  assert.equal(card.attempts[oracle.instance].harness.success, true);
+  assert.equal(card.attempts[oracle.instance].plain.success, false);
+
+  const calls = [];
+  const harbor = runner.grader({ ...plan, grading: { method: 'harbor' } }, { ...instances[0], expected: reportTests },
+    options => { calls.push(options.argv[0]); return calls.length === 1 ? { status: 'exited', stdout: 'log' } : verifierReport(oracle.instance, false); });
+  assert.equal(harbor('patch', 'harness').success, false);
+  assert.deepEqual(calls, ['/bin/bash', '/bin/bash']);
+});
+
+test('oracle refuses unsupported inputs', () => {
+  const other = localAdmission('oracle-other', ids, 'b'.repeat(40), 'd'.repeat(40));
+  assert.deepEqual(admitLocal(other.project, other.config).plan.grading, { method: 'harbor' });
+  assert.throws(() => admitLocal(other.project, { ...other.config, grading: 'oracle' }), /Oracle grading supports only/);
+  assert.throws(() => admitLocal(other.project, { ...other.config, grading: 'pytest' }), /Unknown grading method/);
+  const rebased = localAdmission('oracle-rebased', [oracle.instance], oracle.revision, 'd'.repeat(40));
+  assert.throws(() => admitLocal(rebased.project, { ...rebased.config, grading: 'oracle' }), /Oracle grading supports only/);
+  const moved = localAdmission('oracle-moved', [oracle.instance], 'b'.repeat(40), oracle.base);
+  assert.throws(() => admitLocal(moved.project, { ...moved.config, grading: 'oracle' }), /Oracle grading supports only/);
+  const pinned = localAdmission('oracle-pinned', [oracle.instance], oracle.revision, oracle.base);
+  assert.deepEqual(admitLocal(pinned.project, { ...pinned.config, grading: 'oracle' }).plan.grading, heavyOracle.grading);
 });

@@ -90,8 +90,9 @@ const implementersOf = (valid, legacy) => {
 const isAncestor = (repo, a, b) => !!repo && !!a && !!b && git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
 
 // A code commit needs a recheck when no independent review or recheck covers it. On the task branch this is
-// VERIFY's rule (a review or recheck of the commit); off it, ACCEPTANCE's rule (a code recheck of that exact commit).
-export function codeCoverage(valid, legacy, { head, branchHead, repo }) {
+// VERIFY's rule (a review or recheck of the commit, or of the reviewed head when the derived state's refresh merges,
+// newest first, start at the commit: DH-1103); off it, ACCEPTANCE's rule (a code recheck of that exact commit).
+export function codeCoverage(valid, legacy, { head, branchHead, repo, reviewedHead = null, refreshMerges = null }) {
   if (!head) return { uncovered: true, reason: 'no commit to recheck; the task branch has no head' };
   const implementers = implementersOf(valid, legacy);
   const onBranch = head === branchHead || (branchHead !== null && isAncestor(repo, head, branchHead));
@@ -99,8 +100,9 @@ export function codeCoverage(valid, legacy, { head, branchHead, repo }) {
   if (onBranch) {
     const reviews = valid.filter((r) => r.type === 'review' && r.base === (legacy?.claim?.baseline ?? valid.filter((r) => r.type === 'claim')[0]?.baseline ?? null));
     const before = (r) => r.head === head || isAncestor(repo, r.head, head);
-    const covering = [...reviews, ...rechecks].sort(byOrder).find((r) => before(r) && !implementers.has(r.actor.id) && r.head === head);
-    if (covering) return { uncovered: false, reason: `commit ${head.slice(0, 12)} is covered by ${covering.file}` };
+    const reviewed = reviewedHead && refreshMerges?.[0] === head ? reviewedHead : head;
+    const covering = [...reviews, ...rechecks].sort(byOrder).find((r) => before(r) && !implementers.has(r.actor.id) && r.head === reviewed);
+    if (covering) return { uncovered: false, reason: `commit ${head.slice(0, 12)} is covered by ${covering.file}${reviewed === head ? '' : `, a review of ${reviewed.slice(0, 12)} whose patch its refresh merges keep`}` };
     return { uncovered: true, reason: `commit ${head.slice(0, 12)} is not covered by an independent review or recheck on the task branch` };
   }
   const covering = rechecks.filter((r) => r.head === head && !implementers.has(r.actor.id));
@@ -180,7 +182,7 @@ export function target(model, task, subject, { head, expectVersion, repo, covere
   if (!head && !branchHead) throw new Error(`${task.id} has no task branch hb/task/${task.id}; claim it and push the branch first`);
   const commit = resolveCommit(repo, head ?? branchHead);
   const findings = selection(valid, 'code');
-  const coverage = codeCoverage(valid, legacy, { head: commit, branchHead, repo });
+  const coverage = codeCoverage(valid, legacy, { head: commit, branchHead, repo, reviewedHead: derived.reviewedHead, refreshMerges: derived.inputs?.refreshMerges });
   const baseline = derived.batchBaseline;
   if (!baseline) throw new Error(`${task.id} has no batch baseline, so the merges of its code target cannot be listed; nothing is assumed covered`);
   const merges = mergesOf(repo, baseline, commit);

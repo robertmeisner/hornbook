@@ -234,7 +234,8 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     if (d.fastLane && !d.fastLane.eligible) throw new Refusal('fast-lane-ineligible', `${d.fastLane.reason}; use hb task fast-lane ${task} --full --as <coordinator-or-po> and hb deliver ${task} for the full route`);
     const pinned = facts(show);
     if (!pinned.claimBaseline) throw new Refusal('no-claim-baseline', `${task} has no claim baseline`);
-    if (!d.reviewedHead || d.reviewedHead !== d.inputs?.taskBranch) throw new Refusal('reviewed-head-mismatch', `the reviewed head ${d.reviewedHead ?? 'none'} is not the task branch head ${d.inputs?.taskBranch ?? 'none'}`);
+    // Refresh merges that keep the reviewed patch cover the head; the reviewed head is still what is merged (DH-1103).
+    if (!d.reviewedHead || (d.reviewedHead !== d.inputs?.taskBranch && d.inputs?.refreshMerges?.[0] !== d.inputs?.taskBranch)) throw new Refusal('reviewed-head-mismatch', `the reviewed head ${d.reviewedHead ?? 'none'} is not the task branch head ${d.inputs?.taskBranch ?? 'none'}`);
     if (!meta.integration) throw new Refusal('no-integration', `${task} has no integration branch`);
     // The target lives on the workflow route: origin, or the private remote a project names in workflowRemote (DH-1075).
     const route = runRoute(project);

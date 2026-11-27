@@ -1423,9 +1423,15 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
   if (selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
-    const diff = repo ? fastLaneDiff(repo, batchBaseline, reviewedHead, fastLaneSettings(model.hb)) : { reason: 'diff unavailable' };
-    const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === batchBaseline && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible'));
-    fastLane = { selected: true, eligible: !!attestation && !diff.reason && headReviewed, reason: diff.reason ?? (!attestation ? 'diff attestation missing or stale' : !headReviewed ? 'revision changed after review' : null), ...(!diff.reason && { digest: diff.digest }) };
+    // The task's own patch, as lane prep compares it: from the merge base of the reviewed head with the integration branch,
+    // so a refresh merge adds none of main's files (DH-1106). An eligible attestation's base stays while both still hold
+    // it, so the digest survives the integration push; before that push no common ancestor is newer than the merge base.
+    const held = (b) => !!b && !!integrationTip && ask().isAncestor(b, reviewedHead) && ask().isAncestor(b, integrationTip);
+    const kept = repo && reviewedHead ? last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.head === reviewedHead && r.attestation === 'eligible' && held(r.base))) : null;
+    const base = kept?.base ?? (repo && reviewedHead && integrationTip ? ask().mergeBase(reviewedHead, integrationTip) : null) ?? batchBaseline;
+    const diff = repo ? fastLaneDiff(repo, base, reviewedHead, fastLaneSettings(model.hb)) : { reason: 'diff unavailable' };
+    const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === base && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible'));
+    fastLane = { selected: true, eligible: !!attestation && !diff.reason && headReviewed, reason: diff.reason ?? (!attestation ? 'diff attestation missing or stale' : !headReviewed ? 'revision changed after review' : null), base, ...(!diff.reason && { digest: diff.digest }) };
   }
   // A claim's paths follow the counted path changes recorded after it; a role change moves no paths but still joins the
   // versions the walk crosses, so a path change after a role-only save is found. Every reader of the claim (who,

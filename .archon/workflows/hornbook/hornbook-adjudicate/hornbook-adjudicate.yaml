@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.248 9247adbd9aef6e55caa2719be04992c07c1f9bdc32e5560567b71c9f2de9c493
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.249 39e29d96d35965153a47449725ce64b2c4a8e3814cf0a7d255cae8718299e2b2
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-adjudicate "$ARGUMENTS"
 
   - id: load
@@ -49,7 +49,7 @@ nodes:
             additionalProperties: false
       required: [findings]
       additionalProperties: false
-    maxBudgetUsd: 6.33
+    maxBudgetUsd: 5.42
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/propose.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You have no earlier context and you decide nothing: you propose, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It lists every finding selected for adjudication for this task and subject, each with its source receipt, finding id, severity, text and, for code, the head it was found at. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/ and the task is in $ARTIFACTS_DIR/evidence/task.json. The task file itself is also copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md. When a groom split the task and that run's files are still on this machine, the child drafts of each source receipt's round are copied to $ARTIFACTS_DIR/evidence/split/<groom run>/<round>/<k>.md. For a task finding they belong to the current task text: judge a finding about a child draft against that draft and cite it as evidence/split/<groom run>/<round>/<k>.md. When a finding cites a child draft that is not there, say so in the reason.
@@ -88,7 +88,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.248 9247adbd9aef6e55caa2719be04992c07c1f9bdc32e5560567b71c9f2de9c493
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.249 39e29d96d35965153a47449725ce64b2c4a8e3814cf0a7d255cae8718299e2b2
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

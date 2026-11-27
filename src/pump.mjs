@@ -319,6 +319,16 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
     const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}`;
     if (memo.tried.has(key) || !mine(t.id, 'its groom') || held(t.id, 'groom')) continue;
+    // The list was read at the start of the cycle, and starting the runs before this one can take minutes: a task the
+    // PO approved meanwhile is no longer REFINING, so its stage is read again here. An unreadable stage starts nothing.
+    let fresh;
+    try { fresh = io.status(t.id); } catch (e) { tell(`status:${t.id}`, `${t.id}'s stage could not be read again (${e.message.slice(0, 200)}); this pump starts no groom of it now`); continue; }
+    if (fresh?.stage !== 'REFINING' || fresh.condition) {
+      tell(`stage:${t.id}:${fresh?.stage}:${fresh?.condition ?? ''}`, `${t.id} is ${fresh?.stage ?? 'of no known stage'}${fresh?.condition ? ` and ${fresh.condition}` : ''} now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom`);
+      continue;
+    }
+    // The read takes seconds; a hand launch may have begun meanwhile.
+    if (held(t.id, 'groom')) continue;
     once(key);
     if (await started('groom', 'hornbook-groom', t.id)) ng++;
   }
@@ -411,6 +421,8 @@ function projectIo(project, actor) {
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,
+    // One task's current stage and condition, from the same local ledger the list read.
+    status: (id) => taskScript(project, ['status', id, '--no-fetch', '--json']),
     running: () => runningTasks(project)?.running ?? null,
     launches: (since) => ({ tasks: launchingTasks(project, since), unnamed: launchesInProgress(project) }),
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,

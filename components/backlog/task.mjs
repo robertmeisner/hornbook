@@ -3172,7 +3172,7 @@ const commands = {
   // exit 0 would read as a resumed task (DH-433).
   resume(opts) {
     control(opts, 'resume', (model, id) => ({ channel: opts.channel, ...ownerInForce(model, model.tasks.get(id)) }), undefined, (after, id, actor) => {
-      if (id !== '*' && after.derived(id).condition === 'PAUSED') throw new Error(`${actor.id} may not resume ${id}: a paused task is resumed by its PO, its owner or a person the PO delegated; nothing recorded and ${id} stays paused`);
+      if (id !== '*' && after.derived(id).condition === 'PAUSED') throw new Error(`${actor.id} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names; nothing recorded and ${id} stays paused`);
     });
   },
 

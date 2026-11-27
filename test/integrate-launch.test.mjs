@@ -60,6 +60,9 @@ test('launch refuses every missing authority or task condition by name and start
     ['not VERIFY', (s) => { s.derived.stage = 'ACCEPTANCE'; return s; }, {}, 'wrong-stage'],
     ['no claim baseline', (s) => { s.derived.claim = null; return s; }, {}, 'no-claim-baseline'],
     ['branch moved after review', (s) => { s.derived.inputs.taskBranch = 'd'.repeat(40); return s; }, {}, 'reviewed-head-mismatch'],
+    // Refresh merges that keep the reviewed patch cover the moved head, so the next check is the one that refuses (DH-1103).
+    ['branch moved by refresh merges', (s) => { s.derived.inputs.taskBranch = 'd'.repeat(40); s.derived.inputs.refreshMerges = ['d'.repeat(40)]; s.meta.integration = ''; return s; }, {}, 'no-integration'],
+    ['refresh merges of an older head', (s) => { s.derived.inputs.taskBranch = 'd'.repeat(40); s.derived.inputs.refreshMerges = ['e'.repeat(40)]; return s; }, {}, 'reviewed-head-mismatch'],
     ['no integration', (s) => { s.meta.integration = ''; return s; }, {}, 'no-integration'],
     ['integration not on origin', (s) => { s.meta.integration = 'release'; return s; }, {}, 'no-origin-target'],
     ['Archon runs one', {}, { listRuns: () => ({ runs: [{ id: 'r1', workflow_name: 'hornbook-integrate', status: 'paused', user_message: 'DH-9 target=x' }] }) }, 'run-unfinished'],
@@ -74,6 +77,14 @@ test('launch refuses every missing authority or task condition by name and start
   // The PO may launch too, and another task's or a finished Archon run does not block.
   const runs = () => ({ runs: [{ id: 'r1', workflow_name: 'hornbook-integrate', status: 'running', user_message: 'DH-10 target=x' }, { id: 'r2', workflow_name: 'hornbook-integrate', status: 'completed', user_message: 'DH-9 target=x' }] });
   assert.equal(launch(p, { actor: 'human:robert', listRuns: runs }).actor, 'human:robert');
+});
+
+test('a head moved by refresh merges launches and still pins the reviewed head (DH-1103)', () => {
+  const p = project();
+  p.stub((s) => { s.derived.inputs.taskBranch = 'd'.repeat(40); s.derived.inputs.refreshMerges = ['d'.repeat(40)]; return s; });
+  const saved = JSON.parse(fs.readFileSync(launch(p).file, 'utf8'));
+  assert.equal(saved.reviewedHead, p.head);
+  assert.match(saved.message, new RegExp(` reviewed=${p.head} `));
 });
 
 test('launch pins the task, target, release and checks in a journal and a base branch before any run', () => {

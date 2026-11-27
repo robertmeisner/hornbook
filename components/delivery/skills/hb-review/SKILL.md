@@ -11,7 +11,7 @@ A review counts only when its reviewer did not build the change: a review by the
 
 - **Defects only.** Something that is wrong, breaks, loses or leaks data, lets the wrong thing through or stops the right thing. Not style, not a design you would prefer, not work the task did not ask for.
 - **Each finding** has an id, a severity and a text: `blocker` (must not land), `should` (a real defect the coordinator weighs) or `nit` (cosmetic; usually leave it out). The text names the file and line and the evidence: the input or the order of steps that shows the defect.
-- **The task's own change only.** Read `git diff origin/<integration>...origin/hb/task/<id>`, and `git show --remerge-diff <merge>` for each merge the task branch made since the batch baseline that `hb task status <id>` prints. What the integration branch already had is not yours to raise.
+- **The task's own change only.** Read `git diff origin/<integration>...origin/hb/task/<id>` (on a private workflow route, the same two branches under the route's refs that `hb task next-step <id>` names), and `git show --remerge-diff <merge>` for each merge the task branch made since the batch baseline that `hb task status <id>` prints. What the integration branch already had is not yours to raise.
 
 ## The questions, by kind of change
 

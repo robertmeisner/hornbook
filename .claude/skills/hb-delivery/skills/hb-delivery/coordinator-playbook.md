@@ -123,6 +123,7 @@ Paths and the plan are planning and ownership guidance, not a complete file or m
    - Grooming and adjudication runs of tasks that are not yet READY hold no paths. Run them beside the builds; do not wait for the builds to finish.
    - Integrate one task at a time, each straight from its reviewed head through the project's integration step. Do not merge task branches into each other, or the integration head into a task branch, in advance.
    - Several tasks at VERIFY at once are integrated as one batch, with one run of the checks: `hb lane prep <task>...`, `hb lane check`, then `hb lane land --as <coordinator>`; a task whose merged patch differs gets its independent recheck first, and the lane never accepts a task. A task whose merge conflicts is left out with `.hornbook/integration/lane/<lane>/conflict-<task>.md` for its claimant, who resolves it by the conflict merge below once the lane has landed. When the batch's checks fail, `hb lane split [<task>...]` builds the lane again without the tasks `check` names, or with the first half.
+   - Where the project manifest sets `workflowRemote` and the release supports it, `hb deliver`, `hornbook-integrate` and the lane land on that private remote, with the same permission read at the target, ledger fence, recovery and receipts; without it they land on `origin`.
    - When a task's integration conflicts because an earlier task landed, that task's claimant merges the current integration head into the task branch, under its own `--as` and in its own worktree. It resolves only the conflicting files, reruns the checks, and gets an independent code `recheck` of the new head that covers the conflict resolution (for example `git show --remerge-diff <merge>`), run as `hb run hornbook-recheck --task <id> --subject code` (see below). The task then needs the integration recheck the VERIFY gate asks for. A conflict the claimant cannot resolve without changing the other task's behaviour stops there and goes back to the coordinator.
 
 ## Implementation, review and verification
@@ -258,6 +259,15 @@ Separate a flaky failure from an environmental fault or a real defect using the 
 
 Establish the project's coordinator, PO and acceptance owner, their actual actor IDs, recorded delegations, integration permissions, parallel limit and spend boundaries before delivery. Read task history and project rules rather than assuming a delegation. Only the owner changes `parallel.max` (a person, or an agent that is the owner or a ledger-wide owner delegate, with `--channel`); keep claims within that limit. Seek the owner only for decisions reserved to them or not already delegated, including unapproved spend. Follow project release and publication rules and current authorization for any external action.
 
+
+## Extending the harness
+
+A project extends its harness through a task, never by editing generated paths:
+
+- Add the project's own skill, plugin, check or token-saving component in its `hornbook.json`: `hb component add <id> <kind> --local <path>`, `hb component enable <id>` for a shipped optional one, or a `checks` entry. A shared harness for the project's field is built on with `extends`. Then `hb upgrade` builds and activates the release.
+- A project does not change shipped workflows or components: it adds its own and proposes changes to shipped ones upstream.
+- A base moves only on purpose. `hb outdated` shows a newer tag of a pinned `git:` base, `hb update` re-pins bases and range or unpinned git components and prints the moves, and `hb upgrade --locked` takes exactly those reviewed pins into a new release; a plain `hb upgrade` resolves again and may take a newer tag. `hb rollback` makes the previous release active again but leaves the new pin in the lock, so the next `hb upgrade` takes the newer base again unless the pin is moved back.
+- The guide's "Making it yours" and "Building a domain harness" sections in `guide.md` give the manifest fields and merge rules.
 
 ## After a harness update
 

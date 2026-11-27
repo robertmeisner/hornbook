@@ -40,7 +40,7 @@ else if (sub === 'run') {
     db.n += 1;
     const id = `00000000-0000-4000-8000-${String(db.n).padStart(12, '0')}`;
     const wt = at(`wt-${db.n}`);
-    const added = git(project, 'worktree', 'add', '-q', '-b', name === 'hornbook-task' ? flag('--branch') : `${flag('--branch')}-${db.n}`, wt, name === 'hornbook-task' ? `origin/${flag('--base')}` : flag('--from'));
+    const added = git(project, 'worktree', 'add', '-q', '-b', name === 'hornbook-task' ? flag('--branch') : `${flag('--branch')}-${db.n}`, wt, name === 'hornbook-task' && !rest.includes('--from') ? `origin/${flag('--base')}` : flag('--from'));
     if (added.status !== 0) throw Error(JSON.stringify({ args, error: added.stderr }));
     const [, target, reviewed] = message.match(/target=(\w+) reviewed=(\w+)/) ?? [];
     if (name === 'hornbook-task') {

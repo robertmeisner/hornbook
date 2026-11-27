@@ -13,6 +13,7 @@ import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, can
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { statePath } from './names.mjs';
+import { restoreBaseView } from './archon-gitconfig.mjs';
 import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
 import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
@@ -101,6 +102,8 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     // Archon exits.
     ...(prep.messageFile && { messageDir: prep.messageFile.dir }),
     ...(prep.workflowSourceDir && { workflowSourceDir: prep.workflowSourceDir }),
+    // The private route's Git view goes to the Archon child only; the supervisor's own queries never see it.
+    ...(prep.view && { view: prep.view }),
   };
   let child;
   try {
@@ -126,6 +129,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     if (owned) return;
     removeMessageFile(prep.messageFile?.dir);
     removeTempDir(prep.workflowSourceDir);
+    restoreBaseView(project, prep.view, null, true);
     if (prep.boundary) finishBoundary(prep.boundary, { code: 1, status: null });
   };
   child.on('exit', (code, signal) => { exit = { code, signal }; removeUnowned(); });
@@ -357,11 +361,12 @@ const readStdin = () => new Promise((resolve, reject) => {
 // exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, workflowSourceDir, timing, boundary } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, workflowSourceDir, timing, boundary, view } = spec;
   // The detached launcher created the run message folder and the per-run workflow source and hands them to this supervisor,
   // which removes them after Archon has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
   if (workflowSourceDir) process.on('exit', () => removeTempDir(workflowSourceDir));
+  if (view) process.on('exit', () => restoreBaseView(project, view, null, true));
   const out = (text) => fs.writeSync(1, text);
   const env = runEnvOf(process.env);
   delete process.env.HB_RUN_GIT_CONFIG_GLOBAL;
@@ -399,7 +404,7 @@ export async function supervise() {
   beat();
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
-    : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env };
+    : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env } };
   const child = spawn(command.bin, command.args, { cwd: project, env: command.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
   const end = () => {
     if (!boundary) return endTree(child);
@@ -424,6 +429,7 @@ export async function supervise() {
       startBoundary(boundary, id, parts);
     }
     runId = id;
+    if (view) restoreBaseView(project, view, args?.[1]);
     appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
       ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }),
       ...(boundary && { stepBoundary: boundary.dir }),

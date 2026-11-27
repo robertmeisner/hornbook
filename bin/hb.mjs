@@ -31,6 +31,7 @@ import { capsLine, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
+import { extractRoute } from '../src/extract.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
@@ -41,6 +42,7 @@ import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
+import { intakeGithub } from '../src/intake.mjs';
 import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
@@ -52,8 +54,12 @@ import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 
-// The verified host snapshot binds this capability to its CLI and push implementation.
-const WORKFLOW_PUSH_GUARD = 1;
+// The verified host snapshot binds this capability to its CLI and push implementation. 2: hb run routes its launch,
+// continuation and delivery to the private workflow route (DH-1074); a host with an older marker is refused for writes.
+const WORKFLOW_PUSH_GUARD = 2;
+// The commands a private workflow route supports: hb run (DH-1074), and hb deliver and hb lane, which land on the
+// route's remote (DH-1075). The others stay staged (DH-1076).
+const ROUTED_COMMANDS = new Set(['run', 'deliver', 'lane']);
 
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
@@ -64,6 +70,8 @@ process.stdout.on('error', (e) => {
 const USAGE = `hb <command> [--project dir] [--help]
 
   init [--local-remote] [--as <host:name>]  write the project's manifest, hornbook.json
+  extract <folder>                      print the route that moves this project's own part of hornbook.json into a
+    new domain harness folder that the project then extends; read only
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--as host:name]
@@ -101,7 +109,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     performs none of them
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
-  outdated [--json]                     check pinned components against newest upstream
+  outdated [--json]                     check pinned components and git bases against newest upstream
   bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | --sample <n>)
     [--work <dir>] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
     run each instance once by a plain Claude Code session and once through the harness, grade both patches with the
@@ -196,6 +204,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   help [<command> | task <command>]     one command's usage and an example
   changes [--since <release>] [--json]  the policy rules and skills the active release changed for agents
   suggestions [--json]                  the harness suggestions queued on this machine; read only
+  intake github --label <label> --as host:name [--json]
+    file the open GitHub issues that carry the label (read with gh) as IDEA tasks
+    labelled intake, through hb task intake: once per issue, at most 5 per call
   projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
@@ -282,7 +293,7 @@ function guardStagedWorkflow(project, command, writesRefs = false) {
   try {
     const config = workflowConfig(project, routeGit);
     if (writesRefs) guardWorkflowWrite(config);
-    guardWorkflowRemote(config.alias, command);
+    guardWorkflowRemote(config.alias, command, ROUTED_COMMANDS.has(command));
   }
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
@@ -337,6 +348,7 @@ const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
+  extract: 'hb extract <folder>',
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
   upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--as <host:name>]',
@@ -369,6 +381,7 @@ const HELP = {
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
   suggestions: 'hb suggestions [--json]',
+  intake: 'hb intake github --label <label> --as host:name [--json]',
   projects: 'hb projects [--json]',
   start: 'hb start [--as host:name] [--json] [--no-fetch]',
   help: 'hb help [<command> | task <command>]',
@@ -380,6 +393,7 @@ const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
   init: 'hb init --local-remote --as claude:setup',
+  extract: 'hb extract ../acme-harness (prints the steps; run them from the project root)',
   apply: 'hb apply',
   build: 'hb build --bump patch',
   upgrade: 'hb upgrade --bump patch --as claude:coordinator',
@@ -412,6 +426,7 @@ const EXAMPLE = {
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
   suggestions: 'hb suggestions --json',
+  intake: 'hb intake github --label hb-intake --as claude:coordinator',
   projects: 'hb projects',
   start: 'hb start --as claude:coordinator',
   help: 'hb help deliver',
@@ -440,7 +455,7 @@ try {
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
       preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
-      'give-up': { type: 'string' },
+      'give-up': { type: 'string' }, label: { type: 'string' },
       limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
       only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
       dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
@@ -672,7 +687,6 @@ async function runHost(snapshot) {
 
 async function runRetainedCheck(snapshot, detail) {
   const config = workflowConfig(project, routeGit);
-  guardWorkflowRemote(config.alias, 'run');
   if (config.manifestError || (config.alias !== 'origin' && !hasWorkflowPushGuard(snapshot))) {
     let readOnly;
     if (detail) {
@@ -762,6 +776,12 @@ const commands = {
     toStderr(`next: ${CODEX_QUESTION.before}`);
     // The ledger's first commit carries this name: an agent its own, a person at a terminal theirs.
     toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
+  },
+  extract() {
+    if (args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.extract}`), { exitCode: 2 });
+    const r = extractRoute(project, args[0], process.cwd());
+    if (r.causes) { for (const cause of r.causes) toStderr(`hb: ${cause}`); process.exitCode = 1; return; }
+    console.log(r.text);
   },
   async apply() {
     refuseShared(project, 'apply', retryArgs());
@@ -932,6 +952,16 @@ const commands = {
       : 'no queued suggestions');
   },
   // Every project this hb has run in, its active release and whether the hb it last used is this one.
+  // Outside events: only the GitHub reader so far; it files through hb task intake and starts no run.
+  intake() {
+    if (args[0] !== 'github' || args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.intake}`), { exitCode: 2 });
+    const r = intakeGithub(project, { label: opts.label, actor: opts.as ?? process.env.HB_ACTOR });
+    if (opts.json) return show(r);
+    for (const f of r.filed) console.log(`filed ${f.task} from ${f.source}`);
+    for (const d of r.duplicates) console.log(`duplicate of ${d.task}: ${d.source}`);
+    for (const i of r.invalid) console.log(`invalid event ${i.index}: ${i.reason}`);
+    console.log(`read ${r.read} issues; ${r.left} left for the next call`);
+  },
   projects() {
     const rows = projectsList();
     if (opts.json) show({ projects: rows }); else console.log(projectsText(rows));

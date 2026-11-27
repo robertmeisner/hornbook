@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tty from 'node:tty';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
@@ -21,10 +23,15 @@ const testRun = (env) => !!env.NODE_TEST_CONTEXT;
 // The project's identity for marks and the pseudo-session: its git common dir, the same for every worktree.
 export const projectKey = (project) => path.resolve(commonDir(project) ?? project);
 
-// The value a workflow run gives HB_READONLY: the project's origin URL, or 1 without one (src/archon.mjs, runChildEnv).
+// The value a workflow run gives HB_READONLY: the project's origin URL, or 1 without one, or on a private workflow route
+// `hb-workflow:<route key>` (src/archon.mjs, readOnlyValue).
 // Only that value exempts a command: anything else would skip the gates while the task script still writes.
 export function workflowStep(project, env = process.env) {
   if (!env.HB_READONLY) return false;
+  // A private route's run names the route by its opaque identity; only the route this project resolves exempts.
+  if (env.HB_READONLY.startsWith('hb-workflow:')) {
+    try { return env.HB_READONLY === `hb-workflow:${resolveWorkflowRoute(project, workflowConfig(project, routeGit), routeGit).key}`; } catch { return false; }
+  }
   const origin = git(project, 'remote', 'get-url', 'origin');
   const url = origin.ok ? origin.stdout.trim() : '';
   return url ? env.HB_READONLY === url || path.resolve(project, env.HB_READONLY) === path.resolve(project, url) : env.HB_READONLY === '1';
@@ -354,7 +361,7 @@ function sweep(env) {
 // notice. Every other command writes and refuses, among them a check that confirms a proposal (--digest), settles or
 // closes an integration (--reconcile, --close), and the forms that resume, adopt or recover a run: hb start, which
 // orients the session, is always allowed.
-const READS = new Set(['brief', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'validate', 'outdated', 'runs', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote']);
+const READS = new Set(['brief', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'extract', 'validate', 'outdated', 'runs', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote']);
 const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom', 'brief', 'start', 'next-step', 'help', 'sizes', 'report', 'path-ownership', 'findings', 'integration-check', 'jev-check', 'recheck-target', 'verify']);
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {

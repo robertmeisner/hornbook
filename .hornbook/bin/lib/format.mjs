@@ -321,10 +321,11 @@ const runBlocks = (sections, meta = {}) => {
 };
 
 // The message hb run hands a workflow for a backlog task: its normative content, the batch baseline and the review range
-// (origin/<integration>...HEAD: the task's own change since its merge base with the integration branch).
-export function runMessage({ id, version, title, sections, meta }, { batchBaseline, integration, notes } = {}) {
+// (origin/<integration>...HEAD, or the private workflow route's ref of the integration branch: the task's own change
+// since its merge base with the integration branch).
+export function runMessage({ id, version, title, sections, meta }, { batchBaseline, integration, notes, base = `origin/${integration}` } = {}) {
   return [`Backlog task ${id} (version ${version.slice(0, 12)}): ${title}`,
-    `Batch baseline: ${batchBaseline}\nReview range: origin/${integration}...HEAD`,
+    `Batch baseline: ${batchBaseline}\nReview range: ${base}...HEAD`,
     ...runBlocks(sections, meta).map((b) => b.text), notes ? `Coordinator notes: ${notes}` : ''].filter(Boolean).join('\n\n');
 }
 

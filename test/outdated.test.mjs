@@ -8,6 +8,7 @@ import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { loadManifest } from '../src/manifest.mjs';
+import { snapshotDir } from '../src/resolve.mjs';
 import { storeDir, writeFile, writeJson } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -164,6 +165,48 @@ test('AC 7: a git base with no lock pin or no complete snapshot refuses the offl
   assert.equal(fs.existsSync(missing), false, 'the missing local base still does not exist');
 });
 
+
+// DH-1091: a project extending a pinned git base whose complete snapshot is in the store the in-process load reads.
+const DOMAIN = 'git:fake/domain@0.1';
+const URL_DOMAIN = 'https://github.com/fake/domain';
+function domainProject() {
+  const commit = 'd'.repeat(40);
+  writeJson(path.join(snapshotDir(commit), 'harness.json'), { name: 'domain', version: '0.1.0', components: {} });
+  writeFile(path.join(snapshotDir(commit), '.hb-complete'), '');
+  const dir = project({}, { extends: DOMAIN });
+  writeJson(path.join(dir, 'harness.lock.json'), { lockVersion: 1, name: 'outdated-fixture', fingerprint: 'x', components: {}, bases: { [DOMAIN]: { version: '0.1.0', tag: 'v0.1.0', commit } } });
+  return dir;
+}
+
+test('DH-1091 AC 1-2: a pinned git base gets a row with its newest tag in the prefix and the newest beyond it', async () => {
+  const dir = domainProject();
+  const { lookups, calls } = fakes({ refs: { [URL_DOMAIN]: tagsText('v0.1.0', 'v0.1.1', 'v0.2.0') } });
+  const report = await outdatedReport(dir, { env: envOf(storeOf('bases')), lookups });
+  assert.deepEqual(report.bases, [{ id: DOMAIN, pin: '0.1.0', newest: '0.1.1', state: 'newer', link: `${URL_DOMAIN}/releases/tag/v0.1.1`, outside: '0.2.0' }]);
+  assert.deepEqual(calls, [['refs', URL_DOMAIN]]);
+  const lines = formatOutdated(report).split('\n').filter((line) => line.includes(DOMAIN));
+  assert.equal(lines.length, 1);
+  for (const word of ['0.1.0', '0.1.1', 'newer', '0.2.0']) assert.ok(lines[0].includes(word), `${word} in ${lines[0]}`);
+
+  const quiet = fakes();
+  const unchecked = await outdatedReport(dir, { env: envOf(storeOf('bases'), true), lookups: quiet.lookups });
+  assert.deepEqual(unchecked.bases, [{ id: DOMAIN, pin: '0.1.0', newest: null, state: 'unknown', reason: 'not checked: HB_NO_UPDATE_CHECK', link: null }]);
+  assert.equal(quiet.calls.length, 0);
+});
+
+test('DH-1091: a base is current with no outside tag when nothing is newer, and a commit pin is never compared', async () => {
+  const dir = domainProject();
+  const current = await outdatedReport(dir, { env: envOf(storeOf('bases-current')), lookups: fakes({ refs: { [URL_DOMAIN]: tagsText('v0.1.0') } }).lookups });
+  assert.deepEqual([current.bases[0].state, current.bases[0].newest, 'outside' in current.bases[0]], ['current', '0.1.0', false]);
+  const lock = path.join(dir, 'harness.lock.json');
+  const pinned = JSON.parse(fs.readFileSync(lock, 'utf8'));
+  pinned.bases[DOMAIN] = { version: 'dddddddddddd', tag: null, commit: 'd'.repeat(40) };
+  writeJson(lock, pinned);
+  const { lookups, calls } = fakes();
+  const row = (await outdatedReport(dir, { env: envOf(storeOf('bases-commit')), lookups })).bases[0];
+  assert.deepEqual([row.pin, row.state, row.reason], ['dddddddddddd', 'unknown', 'pinned to a commit']);
+  assert.equal(calls.length, 0);
+});
 
 test('fresh rows use the current IDs including disabled and repeated sources', async () => {
   const dir = project({ old: gitComponent('fake/tagged', { constraint: '1.0.0' }), duplicate: { ...gitComponent('fake/tagged', { constraint: '1.0.0' }), enabled: false } });

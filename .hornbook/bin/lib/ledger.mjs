@@ -47,13 +47,15 @@ export function spawnGit(args, options, { allowFail = false } = {}) {
 // How a git process that printed nothing ended, so the next such failure can be told apart.
 const silentEnd = (res) => `Git printed nothing; ${res.signal ? `it was ended by signal ${res.signal}` : `exit status ${res.status}`}`;
 
+// Git reads these like its own -c options, after GIT_CONFIG_COUNT and prior inherited -c options.
+export function configEnv(env, config) {
+  if (!config) return env;
+  const quote = (text) => `'${text.replace(/['!]/g, (c) => `'\\${c}'`)}'`;
+  return { ...env, GIT_CONFIG_PARAMETERS: [env.GIT_CONFIG_PARAMETERS, ...config.map(([key, value]) => `${quote(key)}=${quote(value)}`)].filter(Boolean).join(' ') };
+}
+
 export function git(cwd, args, { input, env, allowFail = false, raw = false, bytes = false, config } = {}) {
-  const effective = { ...callEnv, ...env };
-  if (config) {
-    // Git reads these like its own -c options, after GIT_CONFIG_COUNT and prior inherited -c options.
-    const quote = (text) => `'${text.replace(/['!]/g, (c) => `'\\${c}'`)}'`;
-    effective.GIT_CONFIG_PARAMETERS = [effective.GIT_CONFIG_PARAMETERS, ...config.map(([key, value]) => `${quote(key)}=${quote(value)}`)].filter(Boolean).join(' ');
-  }
+  const effective = configEnv({ ...callEnv, ...env }, config);
   const res = spawnGit(args, { cwd, input, encoding: bytes ? 'buffer' : 'utf8', maxBuffer: 1 << 28, env: effective, windowsHide: true }, { allowFail });
   if (res.status !== 0 && !allowFail) {
     const detail = (res.stderr?.length ? res.stderr : res.stdout ?? '').toString().trim();

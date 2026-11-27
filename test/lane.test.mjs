@@ -10,6 +10,7 @@ import { clearAbortedMerge, laneCheck, laneDrop, laneLand, lanePrep, laneSplit, 
 import { targetLock, withLock } from '../src/integrate.mjs';
 
 import { COORD, BOTH, fixture, originMain, checksRun, receipts, message, untouched, prepared, pushedWithoutRecord } from './lane-fixture.mjs';
+import { privateMain, privateRoute, publicHb } from './private-route-fixture.mjs';
 
 test('two tasks at VERIFY are prepared, checked once and landed: origin holds the batch head and each task holds a verify receipt naming it', () => {
   const p = fixture();
@@ -658,4 +659,31 @@ test('DH-869 lane setup failure and timeout retain output and prevent checks and
     assert.match(message(() => laneLand(p.project, { actor: COORD })), /checks did not pass/);
     untouched(p, before);
   }
+});
+
+// DH-1075: a lane on a private workflow route lands on the private remote: the lane head and the ledger fence move in the
+// one leased atomic push hornbook-integrate makes, and the public origin keeps its main.
+test('a lane on a private route advances the candidate and the ledger fence in one atomic push to the private remote', () => {
+  const p = privateRoute(fixture());
+  const log = path.join(p.root, 'pushes.log');
+  // Each push the private remote receives: one "<old> <new> <ref>" line per ref, then a blank line.
+  fs.writeFileSync(path.join(p.privateRepo, 'hooks/post-receive'), `#!/bin/sh\ncat >> '${log}'\necho >> '${log}'\n`, { mode: 0o755 });
+  const [base, publicMain, ledger] = [privateMain(p), originMain(p), git(p.privateRepo, 'rev-parse', 'refs/heads/hb/backlog')];
+  const prep = prepared(p);
+  assert.equal(prep.steps[0].base, base);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane/current.json'), 'utf8')).route, p.route.key);
+  // The lane and hornbook-integrate hold the same lock of the private target.
+  assert.match(message(() => withLock(targetLock(p.project, 'main'), () => laneLand(p.project, { actor: COORD }))), /lock-held/);
+  const landed = laneLand(p.project, { actor: COORD });
+  assert.deepEqual([landed.integrated, landed.stages], [prep.head, { 'DH-1': 'ACCEPTANCE', 'DH-2': 'ACCEPTANCE' }]);
+  const pushes = fs.readFileSync(log, 'utf8').trim().split('\n\n')
+    .map((block) => Object.fromEntries(block.split('\n').map((line) => { const [from, to, ref] = line.split(' '); return [ref, { from, to }]; })));
+  const landing = pushes.filter((refs) => refs['refs/heads/main']);
+  assert.equal(landing.length, 1);
+  const [{ 'refs/heads/main': main, 'refs/heads/hb/backlog': fence, ...other }] = landing;
+  assert.deepEqual([main, other], [{ from: base, to: prep.head }, {}]);
+  assert.deepEqual([fence?.from, git(p.privateRepo, 'rev-parse', `${fence?.to}^`)], [ledger, ledger]);
+  assert.match(git(p.privateRepo, 'log', '-1', '--format=%s', fence.to), /^Integration fence [0-9a-f]{16}$/);
+  for (const id of ['DH-1', 'DH-2']) assert.equal(receipts(p, id, 'verify')[0].integrated, prep.head);
+  assert.deepEqual([privateMain(p), originMain(p), publicHb(p)], [prep.head, publicMain, '']);
 });

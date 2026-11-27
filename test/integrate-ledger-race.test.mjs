@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { git } from './backlog-helpers.mjs';
 import { fixture, integrate, journal, originMain, otherClone, refusal, ROOT, useArchon, verifies } from './integrate-helpers.mjs';
+import { privateMain, privateRoute } from './private-route-fixture.mjs';
 test('a ledger-only lease race retries after revalidating the task and gates', async () => {
   const p = fixture();
   useArchon(p);
@@ -48,4 +49,22 @@ test('repeated ledger races stop after the finite integration retry limit', asyn
   assert.equal(fs.readFileSync(marker, 'utf8').trim().split('\n').length, 5);
   assert.equal(originMain(p), before);
   assert.equal(verifies(p).length, 0);
+});
+
+// DH-1075: on a private workflow route the fence and the target share one leased atomic push to the private remote, so
+// a competing writer on that remote's ledger stops the landing just as it does on origin.
+test('a competing change to the pinned task before the leased private push keeps the private target at its original tip', async () => {
+  const p = privateRoute(fixture());
+  useArchon(p);
+  // Another writer's clone of the private remote, where it is origin.
+  const other = otherClone({ remote: p.privateRepo });
+  const marker = path.join(p.root, 'attempts');
+  const mover = path.join(ROOT, 'test/fixtures/integrate/move-task.mjs');
+  fs.writeFileSync(path.join(p.project, '.git/hooks/pre-push'), `#!/bin/sh\necho "$1" >> '${marker}'\nnode '${mover}' '${other}'\n`, { mode: 0o755 });
+  const [target, publicMain] = [privateMain(p), originMain(p)];
+  assert.equal(await refusal(integrate(p)), 'task-changed');
+  const attempts = fs.readFileSync(marker, 'utf8').trim().split('\n');
+  assert.equal(attempts.length, 1);
+  assert.match(attempts[0], /^hb-bound-[0-9a-f]{32}$/, 'the landing pushed through the bound private destination');
+  assert.deepEqual([privateMain(p), originMain(p), verifies(p).length], [target, publicMain, 0]);
 });

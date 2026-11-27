@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { applySetup, setupLines } from './apply.mjs';
 import { observeUi, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
+import { planLines, projectPlan, releasePlan } from './diff.mjs';
 import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
 import { releaseOrder } from './changes.mjs';
 import { localRemotePath } from './edit.mjs';
@@ -136,7 +137,7 @@ function guardPluginMigrations(project, previousId, candidate, activateNow) {
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
 // unless validation passes, a failed upgrade leaves the manifest and the lock as they were, and the
 // previous release stays one `hb rollback` away.
-export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns, actor = null } = {}) {
+export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, plan = releasePlan, locked = false, health, ignoreUnreadableRuns, actor = null } = {}) {
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
   refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : []), ...(actor ? ['--as', actor] : [])]);
   const active = readActive(project);
@@ -204,10 +205,12 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       workflowLayout(project, 'installed') === OLD_WORKFLOW_LAYOUT) &&
       workflowLayout(built.dir) === WORKFLOW_LAYOUT && exists(path.join(built.dir, WORKFLOW_LAYOUT.release))
       ? workflowMigration(manifestName(project)) : [];
+    const releasePlanned = projectPlan(project, built.dir, plan);
     const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
     const ui = await observeUi(project, { health });
     const out = {
       release: built.id, lockDiff: diff, activated: activateNow, previous: active.release ?? null, written: result.written ?? 0,
+      ...(releasePlanned && { plan: releasePlanned }),
       active: ui.active ?? (activateNow ? built.id : active.release), pin: ui.pin, ui,
       message: activateNow
         ? `${why ?? ''}${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
@@ -238,6 +241,7 @@ export function formatUpgrade(result) {
   const shared = new Set(failed.map((f) => f.cause).filter((c, i, all) => c && all.indexOf(c) !== i));
   for (const f of failed) if (!shared.has(f.cause)) lines.push(`  FAIL ${f.name}: ${f.detail}`);
   for (const cause of shared) lines.push(`  FAIL ${cause}`, `    steps: ${failed.filter((f) => f.cause === cause).map((f) => f.name).join(', ')}`);
+  lines.push(...planLines(result.plan));
   lines.push(`active release: ${result.active ?? 'none'}`);
   lines.push(`pinned Archon CLI: ${result.pin ?? 'none'}`);
   if (result.planned) lines.push(`planned release: ${result.planned.release} with Archon ${result.planned.pin ?? 'none'} (installed, not active)`);

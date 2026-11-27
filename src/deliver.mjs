@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, checkRun, deliveryLines, journalLines, RECOVERY_MODES, runArtifactsOf, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, checkRun, deliveryLines, journalLines, RECOVERY_MODES, runArtifactsOf, runRoute, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
@@ -215,8 +216,14 @@ export async function deliver(project, id, actor, {
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, journal = journalLines, active = readActive,
   continuation = stoppedContinuation, continueRun = recoverRun,
   admission, digest, confirm = checkRun, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
-  // The task script's ledger fetch must see the old tip to audit rewrites.
-  refreshRefs = (p) => git(p, 'fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*', '^refs/heads/hb/backlog'),
+  // The task script's ledger fetch must see the old tip to audit rewrites. A private workflow route fetches from its
+  // verified remote into its own tracking refs (DH-1075).
+  refreshRefs = (p) => {
+    const route = runRoute(p);
+    if (!route.key) return git(p, 'fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*', '^refs/heads/hb/backlog');
+    const r = route.run(routeGit, p, ['fetch', '-q'], [`+refs/heads/*:${route.ref('*')}`, '^refs/heads/hb/backlog']);
+    return { ok: r.ok, stderr: r.err };
+  },
   sayLock = (line) => console.error(line), saySource = (line) => console.error(line),
   now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers, readLockProcess = lockProcess,
   // A host launch proof is written before Archon names its run, and the binding lands in runs.jsonl seconds later
@@ -500,7 +507,7 @@ export async function deliver(project, id, actor, {
     // Compare against the same origin-backed selection and validation used by confirmation, not the fetch cache.
     const freshness = (res, subject) => {
       const fetched = refreshRefs(project);
-      if (!fetched?.ok) throw new Error(`cannot fetch origin refs: ${fetched?.stderr?.trim() || fetched?.error?.message || 'fetch failed'}`);
+      if (!fetched?.ok) throw new Error(`cannot fetch the workflow route's refs: ${fetched?.stderr?.trim() || fetched?.error?.message || 'fetch failed'}`);
       const opts = { env: { ...process.env, HB_FETCH_WINDOW: '0' } };
       state = read(opts);
       const open = state.status.open;

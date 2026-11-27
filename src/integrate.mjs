@@ -9,10 +9,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireHeavyCheckSync, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
-import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
+import { configEnv, git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, taskScript, verifyRun } from './archon.mjs';
+import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, routeId, runRoute, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -29,7 +29,7 @@ export const REFUSALS = {
   'fast-forward': 'final', 'already-integrated': 'final', 'candidate-parents': 'final', 'candidate-tree': 'final', 'candidate-dirty': 'final',
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
   'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
-  'bad-merge-suffix': 'final', 'protected-target': 'final',
+  'bad-merge-suffix': 'final', 'protected-target': 'final', 'route-changed': 'hold',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
   'acceptance-blocked': 'retry', 'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final', 'already-finished': 'final', 'close-refused': 'final',
   closed: 'final',
@@ -115,8 +115,12 @@ export function withLock(file, fn) {
 }
 
 export const lockDir = (project) => path.join(dir(project), 'locks');
-// One lock per origin and integration branch: every update of that branch (a finish here, a landing lane) holds it.
-export const targetLock = (project, integration) => path.join(lockDir(project), `${sha256(`${git(project, 'remote', 'get-url', 'origin').stdout.trim()}\0${integration}`)}.lock`);
+// One lock per target remote and integration branch: every update of that branch (a finish here, a landing lane) holds
+// it. Origin keeps its URL key; a private workflow route is keyed by its opaque identity (DH-1075).
+export const targetLock = (project, integration, route = runRoute(project)) => path.join(lockDir(project),
+  `${sha256(route.key ? `route:${route.key}\0${integration}` : `${git(project, 'remote', 'get-url', 'origin').stdout.trim()}\0${integration}`)}.lock`);
+// The fetched tip of `branch` on the route's remote, or null when it cannot be read.
+export const targetTip = (project, branch, route = originRoute) => { const f = fetchBranch(project, branch, route); return f.ref ? rev(project, f.ref) : null; };
 
 // --- facts ---
 
@@ -171,18 +175,18 @@ export function mergeSuffix(project, commit) {
 // read from the same commit as integration.allow, so a task branch cannot declare or undeclare it for itself. Absent or
 // empty means none; a missing or unparsable file yields none too, so an unreadable manifest adds no refusal. A listed
 // branch takes no push of finished work, so the reason names the pull-request route and the correction of task `id`.
-export function protectedTarget(project, commit, branch, id) {
+export function protectedTarget(project, commit, branch, id, remote = 'origin') {
   const shown = manifestAt(project, commit);
   if (!shown.ok) return { ok: true };
   let list;
   try { list = JSON.parse(shown.stdout)?.integration?.protected; } catch { return { ok: true }; }
   if (list === undefined) return { ok: true };
   if (!Array.isArray(list) || list.some((b) => typeof b !== 'string' || !b || /[*?[\]]/.test(b))) {
-    return { ok: false, reason: `integration.protected in ${shown.name} at origin's ${branch} is malformed: expected a list of exact branch names such as ["main"], with no * ? [ or ]` };
+    return { ok: false, reason: `integration.protected in ${shown.name} at ${remote}'s ${branch} is malformed: expected a list of exact branch names such as ["main"], with no * ? [ or ]` };
   }
   const plain = (b) => (b.startsWith('refs/heads/') ? b.slice(11) : b);
   if (!list.some((b) => plain(b) === plain(branch))) return { ok: true };
-  return { ok: false, reason: `${branch} is declared protected by integration.protected in ${shown.name} at origin's ${branch}, so only a reviewed pull request changes it and a push of ${id}'s finished work would be refused after the paid steps. Integrate on another branch and land through a pull request: hb promote <task>... --to ${branch} (see "Landing on a protected branch" in docs/guide.md). ${integrationFix(id)}` };
+  return { ok: false, reason: `${branch} is declared protected by integration.protected in ${shown.name} at ${remote}'s ${branch}, so only a reviewed pull request changes it and a push of ${id}'s finished work would be refused after the paid steps. Integrate on another branch and land through a pull request: hb promote <task>... --to ${branch} (see "Landing on a protected branch" in docs/guide.md). ${integrationFix(id)}` };
 }
 
 // The task facts a launch pins and a finish requires unchanged.
@@ -232,8 +236,10 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     if (!pinned.claimBaseline) throw new Refusal('no-claim-baseline', `${task} has no claim baseline`);
     if (!d.reviewedHead || d.reviewedHead !== d.inputs?.taskBranch) throw new Refusal('reviewed-head-mismatch', `the reviewed head ${d.reviewedHead ?? 'none'} is not the task branch head ${d.inputs?.taskBranch ?? 'none'}`);
     if (!meta.integration) throw new Refusal('no-integration', `${task} has no integration branch`);
-    const fetched = fetchBranch(project, meta.integration);
-    if (!fetched.ref) throw new Refusal('no-origin-target', `${fetched.invalid ? `${meta.integration} is not a valid refs/heads/ name` : `origin has no readable ${meta.integration}`}${fetched.error ? `: ${fetched.error}` : ''}`);
+    // The target lives on the workflow route: origin, or the private remote a project names in workflowRemote (DH-1075).
+    const route = runRoute(project);
+    const fetched = fetchBranch(project, meta.integration, route);
+    if (!fetched.ref) throw new Refusal('no-origin-target', `${fetched.invalid ? `${meta.integration} is not a valid refs/heads/ name` : `${route.alias} has no readable ${meta.integration}`}${fetched.error ? `: ${fetched.error}` : ''}`);
     const open = journals(project).find((x) => x.j.task === task && blocking(x.j));
     // An unbound journal blocks new launches until its run can be identified.
     const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}`
@@ -249,13 +255,13 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${meta.integration}`);
     const suffix = mergeSuffix(project, target);
     if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
-    const guarded = protectedTarget(project, target, meta.integration, task);
+    const guarded = protectedTarget(project, target, meta.integration, task, route.alias);
     if (!guarded.ok) throw new Refusal('protected-target', guarded.reason);
     if (preflight) return null;
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
       v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
-      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks, checkSetup, fastLaneDigest: d.fastLane?.digest ?? null,
+      ledger: show.ledger, integration: meta.integration, route: routeId(route), target, release, workflow: INTEGRATE, checks, checkSetup, fastLaneDigest: d.fastLane?.digest ?? null,
       ...(suffix.suffix && { mergeSuffix: suffix.suffix }),
       base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, meta.integration, actor),
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
@@ -634,18 +640,19 @@ function pushProofOf(j, candidate, runId, nonce, text) {
 }
 
 // Runs this run's push of the candidate, with its output written to the attempt's own file. `j` gives the integration
-// branch and the pinned target; a lane passes its own.
-export function push(project, j, candidate, runId, nonce, fence, ledger) {
+// branch and the pinned target; a lane passes its own. One atomic push to the route's remote moves the target and the
+// ledger fence together: origin, or the verified private remote with its bound one-use destination (DH-1075).
+export function push(project, j, candidate, runId, nonce, fence, ledger, route = originRoute) {
   const dst = `refs/heads/${j.integration}`;
   const file = attemptFile(project, nonce);
   const flags = ['--porcelain', '--atomic', `--force-with-lease=${dst}:${j.target}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`];
   const refs = [`${candidate}:${dst}`, `${fence}:refs/heads/hb/backlog`];
   let res;
   try {
-    res = pushWorkflowRefs(project, routeGit, flags, refs, { run(cwd, args) {
+    res = pushWorkflowRefs(project, routeGit, flags, refs, { route: route.key ? route : undefined, run(cwd, args, options = {}) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const fd = fs.openSync(file, 'w');
-      try { return spawnSync('git', args, { cwd, stdio: ['ignore', fd, fd], windowsHide: true }); }
+      try { return spawnSync('git', args, { cwd, stdio: ['ignore', fd, fd], windowsHide: true, env: configEnv({ ...process.env, ...options.env }, options.config) }); }
       finally { fs.closeSync(fd); }
     } });
   } catch (e) { return { error: e.message }; }
@@ -689,7 +696,8 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
   const detail = archonJson(project, ['workflow', 'get', runId]);
   const message = String(detail.user_message ?? '').trim();
   const first = loadJournal(project, runId, message);
-  return withLock(targetLock(project, first.j.integration), () => {
+  const route = runRoute(project);
+  return withLock(targetLock(project, first.j.integration, route), () => {
     const at = { file: first.file, j: readJson(first.file) };
     const { j } = at;
     const fail = (code, text) => refuse(code, text, at);
@@ -700,6 +708,8 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const stray = (code, text) => { if (finished(j)) throw new Refusal(code, text, at.file); fail(code, text); };
     if (actor !== j.actor) stray('wrong-actor', `${actor ?? 'nobody'} did not launch this integration; ${j.actor} finishes it`);
     if (message !== j.message || messageActor(message) !== j.actor) fail('run-mismatch', `Archon's message for run ${runId} is not the one this launch pinned`);
+    // The target remote is the one the launch pinned; a journal from before DH-1075 names none and stays on origin.
+    if (routeId(route) !== (j.route ?? 'origin')) stray('route-changed', `the workflow route changed since the launch pinned ${j.route && j.route !== 'origin' ? 'a private route' : 'origin'}; this project now routes to ${route.key ? `${route.alias} at another repository` : 'origin'}. Check ${j.integration} on both remotes before any further step`);
     if (reconcile && j.reconciled) throw new Refusal('reconciled-already', 'this integration was already reconciled once', at.file);
     // A run still going has no settled verdict; its refusal would be final, so it is refused as retryable instead.
     if (UNFINISHED_RUN.includes(detail.status)) stray('run-active', `run ${runId} is ${detail.status}; hb run --check finishes it once it has ended`);
@@ -715,7 +725,8 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const evidence = j.candidate ? j.evidence : writeEvidence(project, at, record, candidate);
     // The phase never moves back, so a re-check keeps the evidence of an intent or a push.
     const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); save(at.file, j); };
-    const tipNow = () => (fetchBranch(project, j.integration).ref ? rev(project, `refs/remotes/origin/${j.integration}`) : null);
+    const tipNow = () => targetTip(project, j.integration, route);
+    const remote = route.alias;
     progress('prepared', { candidate, evidence });
     // The ledger's range check comes before the checks (DH-697), so a candidate that needs a recheck is refused, by
     // name, before the suite is spent on it. Only a task still at VERIFY with the pinned reviewed head and baseline is
@@ -739,12 +750,12 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     let window = false;
     const tip = tipNow();
     if (pushedBefore) {
-      if (!pushedHere(j, runId, candidate)) fail('ambiguous-update', `${j.integration} is recorded at ${from} without this run's intent and push proof; check origin's ${j.integration} before any further step`);
-      if (!tip || !(tip === candidate || isAncestor(project, candidate, tip))) fail('not-contained', `origin's ${j.integration} at ${tip ?? 'none'} does not contain the pushed candidate ${candidate}`);
+      if (!pushedHere(j, runId, candidate)) fail('ambiguous-update', `${j.integration} is recorded at ${from} without this run's intent and push proof; check ${remote}'s ${j.integration} before any further step`);
+      if (!tip || !(tip === candidate || isAncestor(project, candidate, tip))) fail('not-contained', `${remote}'s ${j.integration} at ${tip ?? 'none'} does not contain the pushed candidate ${candidate}`);
     } else if (tip !== j.target) {
-      if (tip !== candidate) fail('target-moved', `origin's ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
-      if (from !== 'intent') fail('ambiguous-update', `origin's ${j.integration} already equals the candidate, but this run recorded no intent; nothing in this run updated it`);
-      if (!reconcile) fail('ambiguous-update', `origin's ${j.integration} already equals the candidate but this run has no proof it pushed it; check, then run hb run --check ${runId} --as ${j.actor} --reconcile`);
+      if (tip !== candidate) fail('target-moved', `${remote}'s ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
+      if (from !== 'intent') fail('ambiguous-update', `${remote}'s ${j.integration} already equals the candidate, but this run recorded no intent; nothing in this run updated it`);
+      if (!reconcile) fail('ambiguous-update', `${remote}'s ${j.integration} already equals the candidate but this run has no proof it pushed it; check, then run hb run --check ${runId} --as ${j.actor} --reconcile`);
       window = true;
     }
     if (reconcile && !window) stray('no-reconcile-window', '--reconcile applies only to a target that equals the candidate after a recorded intent without push proof');
@@ -764,16 +775,16 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       if (!pushedBefore && !window) {
         // The target is read again just before the intent, and the permission is read from that tip: a moved target refuses.
         const before = tipNow();
-        if (before !== j.target) fail('target-moved', `origin's ${j.integration} is at ${before ?? 'none'}, not the pinned ${j.target}, before the update`);
+        if (before !== j.target) fail('target-moved', `${remote}'s ${j.integration} is at ${before ?? 'none'}, not the pinned ${j.target}, before the update`);
         const allowed = permission(project, before, j.integration, j.actor);
         if (!allowed.ok) fail('permission', allowed.reason);
         const nonce = randomBytes(8).toString('hex');
         const prepared = freshRead(project, ['integration-fence', '--base', range.ledger, '--attempt', nonce, '--json'], fail);
-        try { workflowPushRoute(project, routeGit); }
+        try { workflowPushRoute(project, routeGit, { route: route.key ? route : undefined }); }
         catch (e) { fail('push-failed', e.message); }
         progress('intent', { intent: { at: now(), from: j.target, to: candidate, attempt: nonce, ledger: range.ledger, fence: prepared.fence } });
         crash('before-push');
-        const pushed = push(project, j, candidate, runId, nonce, prepared.fence, range.ledger);
+        const pushed = push(project, j, candidate, runId, nonce, prepared.fence, range.ledger, route);
         crash('after-push');
         if (pushed.ambiguous) fail('ambiguous-update', `the target was already current: ${pushed.ambiguous}`);
         if (pushed.error) {
@@ -799,7 +810,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     }
     // The ref the acceptance gate reads must contain the candidate before the receipt is written.
     const after = tipNow();
-    if (!after || !isAncestor(project, candidate, after)) fail('not-contained', `refs/remotes/origin/${j.integration} at ${after ?? 'none'} does not contain ${candidate}`);
+    if (!after || !isAncestor(project, candidate, after)) fail('not-contained', `${route.ref(j.integration)} at ${after ?? 'none'} does not contain ${candidate}`);
     progress('updated');
     const receipt = {
       task: j.task, type: 'verify', node: 'host', run: runId, actor: actorOf(j.actor, runId), role: 'coordinator',
@@ -834,6 +845,8 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const expect = { version: show.version, batchBaseline: show.derived.batchBaseline, reviewedHead: show.derived.reviewedHead };
     fs.writeFileSync(batch, `${JSON.stringify({ message: `Record ${INTEGRATE} run ${runId.slice(0, 8)} for ${j.task}`, expect: { [j.task]: expect }, receipts: [receipt] }, null, 2)}\n`);
     hook('before-record', project);
+    // The receipt goes to the ledger of the route the candidate was pushed to.
+    if (routeId(runRoute(project)) !== routeId(route)) fail('route-changed', `the workflow route changed before the verify receipt was recorded; ${remote}'s ${j.integration} holds ${candidate.slice(0, 12)}`);
     try {
       taskScript(project, ['record-batch', '--file', batch, '--as', j.actor, '--json']);
     } catch (e) {

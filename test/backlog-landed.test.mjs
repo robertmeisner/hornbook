@@ -8,6 +8,7 @@ import path from 'node:path';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
 import { advance, clone, git, importCommits, ledgerTip, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { guideText } from './guide-text.mjs';
+import { privateRoute, publicHb } from './private-route-fixture.mjs';
 
 const COORD = 'claude:coord';
 const OWNER = 'human:robert';
@@ -201,6 +202,38 @@ describe('hb task landed', () => {
     assert.match(task(p.project, ['record', 'DH-1', 'landing', '--file', file], { as: COORD, fail: true }), /landing has its own command: hb task landed/);
     const guide = guideText();
     for (const text of ['hb task landed', 'squash or rebase', 'not at DONE', 'landings']) assert.ok(guide.includes(text), text);
+  });
+
+  test('on a private workflow route only a public commit that contains the accepted integration commit is recorded, on the private ledger', () => {
+    const p = built();
+    git(p.project, 'fetch', '-q', 'origin');
+    git(p.project, 'checkout', '-q', '-B', 'main', 'origin/main');
+    fs.writeFileSync(path.join(p.project, 'harness.json'), '{ "name": "landed" }\n');
+    git(p.project, 'add', 'harness.json');
+    git(p.project, 'commit', '-qm', 'manifest');
+    git(p.project, 'push', '-q', 'origin', 'HEAD:main');
+    const merged = git(p.project, 'rev-parse', 'HEAD');
+    const s = privateRoute(p);
+    // A fixture-controlled code-only publication: a public branch whose commit holds none of the accepted work.
+    const root = git(s.project, 'rev-list', '--max-parents=0', 'HEAD');
+    git(s.project, 'push', '-q', 'origin', `${root}:refs/heads/release`);
+    const publicRefs = () => git(s.publicRepo, 'for-each-ref', '--format=%(refname) %(objectname)');
+    const before = publicRefs();
+    const tip = ledgerTip(s.privateRepo);
+    const integrated = JSON.parse(git(s.privateRepo, 'show', `refs/heads/hb/backlog:${task(s.project, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'verify').receipt}`)).integrated;
+    const err = task(s.project, ['landed', 'DH-1', '--on', 'release', '--commit', root, '--channel', CHANNEL], { as: COORD, fail: true });
+    assert.match(err, new RegExp(`DH-1: ${root} on origin/release does not contain its accepted integration commit ${integrated.slice(0, 12)}`));
+    assert.equal(ledgerTip(s.privateRepo), tip, 'nothing is written');
+    const args = ['landed', 'DH-1', '--on', 'main', '--commit', merged, '--channel', CHANNEL];
+    assert.match(task(s.project, args, { as: COORD }), /recorded the landing of DH-1 on main/);
+    const { landings } = task(s.project, ['show', 'DH-1', '--json']);
+    assert.deepEqual(landings.map((l) => [l.branch, l.commit]), [['main', merged]]);
+    const r = JSON.parse(git(s.privateRepo, 'show', `refs/heads/hb/backlog:${landings[0].receipt}`));
+    assert.deepEqual([r.type, r.commit, r.integrated], ['landing', merged, integrated]);
+    const once = ledgerTip(s.privateRepo);
+    assert.match(task(s.project, args, { as: COORD }), /nothing written: DH-1 already recorded/);
+    assert.equal(ledgerTip(s.privateRepo), once);
+    assert.deepEqual([publicRefs(), publicHb(s)], [before, '']);
   });
 
   test('a landing receipt needs full commit ids, text fields and an http or https pull request', () => {

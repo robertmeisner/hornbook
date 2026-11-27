@@ -3096,6 +3096,8 @@ const commands = {
   // Where an accepted task's change later arrived, such as a staging branch merged to main by pull request: one `landing`
   // receipt per task in one write, by its coordinator or PO. It records what happened and proves only that the commit is on
   // origin's freshly fetched branch; a squash or rebase merge makes new commits, so the actor names the one on that branch.
+  // On a private workflow route the receipt goes to the private ledger and the public commit must also contain the
+  // accepted integration commit, so a squash or rebase publication cannot be recorded there.
   // The stage, version, claim and acceptance stay as they were. Repeating a record (task, branch, commit) writes nothing,
   // also when origin's branch was deleted or rewritten since.
   landed(opts) {
@@ -3136,6 +3138,12 @@ const commands = {
         if (!verify) { no('no owner acceptance of a counted verify or direct record'); continue; }
         if (!role) continue;
         if (valid.some((r) => r.type === 'landing' && r.verify === verify.file && r.branch === branch && r.landed === commit)) { repeated.push(id); continue; }
+        // On a private workflow route the public commit must contain the exact accepted private result (DH-1076): the
+        // actor's words alone never prove where an unrelated, squashed or rebased publication came from.
+        if (call.route.key && !(/^[0-9a-f]{40}$/.test(verify.integrated ?? '') && git(call.project, ['merge-base', '--is-ancestor', verify.integrated, commit], { allowFail: true }).ok)) {
+          no(`${commit} on origin/${branch} does not contain its accepted integration commit ${String(verify.integrated ?? 'none').slice(0, 12)}; on a private workflow route a landing names a public commit that holds the exact accepted result`);
+          continue;
+        }
         fresh.push({ id, change: newReceipt('landing', id, { branch, commit, verify: verify.file, integrated: verify.integrated, channel, ...(opts.pr !== undefined && { pr: opts.pr }) }, actor, role) });
       }
       // Origin's branch matters only to a task not yet recorded: an identical repeat stays a no-op whatever the branch became.

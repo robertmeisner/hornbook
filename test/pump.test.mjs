@@ -142,6 +142,55 @@ test('a run that cannot be recorded, a paused run and a stale run each need the 
   assert.match(p.needs().join('\n'), /run stale of DH-3 is shown as running but its process is gone/);
 });
 
+// A check whose verdict line reached runs.jsonl (the fake's recorded runs list it) while its receipts did not reach the ledger.
+const REFUSAL = 'task record-batch: contention: the ledger moved during 5 attempts; run the command again';
+const refusedCheck = { verdict: 'passed', recorded: { task: 'DH-1', refused: REFUSAL } };
+const recordedLine = (p) => p.lines.filter((l) => l.startsWith('recorded DH-1'));
+
+test('a check whose recording was refused is not printed as recorded, and its line names the run and the refusal', async () => {
+  const p = fake({ runs: [run('refused-run', 'task', 'DH-1', 'completed')], checks: { 'refused-run': refusedCheck } });
+  await p.cycle(0, 0);
+  assert.deepEqual(recordedLine(p), []);
+  assert.equal(p.lines.filter((l) => l.includes('refused-') && l.includes(REFUSAL)).length, 1, p.lines.join('\n'));
+});
+
+test('a refused recording is checked again in the next cycle although runs.jsonl lists its verdict, and recorded when that check records it', async () => {
+  const checks = { 'refused-run': refusedCheck };
+  const p = fake({ runs: [run('refused-run', 'task', 'DH-1', 'completed')], checks });
+  await p.cycle(0, 0);
+  assert.equal(p.io.recorded().get('refused-run'), 'passed');
+  checks['refused-run'] = { verdict: 'passed', recorded: { task: 'DH-1' } };
+  await p.cycle(0, 0);
+  assert.deepEqual(p.calls, ['check refused-run', 'check refused-run']);
+  assert.deepEqual(recordedLine(p), ['recorded DH-1 hornbook-task refused-: passed']);
+});
+
+test('a run whose recording is refused every time is checked three times in one pump, then named once for the coordinator', async () => {
+  const p = fake({ runs: [run('refused-run', 'task', 'DH-1', 'completed')], checks: { 'refused-run': refusedCheck } });
+  for (let c = 0; c < 4; c++) await p.cycle(0, 0);
+  assert.deepEqual(p.calls, ['check refused-run', 'check refused-run', 'check refused-run']);
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.ok(p.needs()[0].includes('refused-run') && p.needs()[0].includes(REFUSAL) && p.needs()[0].includes(`hb run --check refused-run --as ${ACTOR}`), p.needs()[0]);
+});
+
+test('a passed groom whose recording was refused starts no adjudication in that cycle or the next', async () => {
+  const p = fake({ runs: [run('groom', 'groom', 'DH-1', 'completed')], refining: ['DH-1'], checks: { groom: refusedCheck } });
+  await p.cycle(0, 0);
+  await p.cycle(0, 0);
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), [], p.calls.join('\n'));
+});
+
+test('a check that failed with hb\'s error summary is not printed as recorded and is checked again in the next cycle', async () => {
+  const p = fake({
+    runs: [run('locked-run', 'task', 'DH-1', 'completed')],
+    checks: { 'locked-run': { status: null, verdict: 'blocked', problems: ['run locked-run is being recorded by another process; waited 60 seconds; nothing recorded'], recorded: null } },
+  });
+  await p.cycle(0, 0);
+  await p.cycle(0, 0);
+  assert.deepEqual(recordedLine(p), []);
+  assert.deepEqual(p.calls, ['check locked-run', 'check locked-run']);
+});
+
 test('builds are topped up to the limit from the tasks next claims, counting the builds that run', async () => {
   const p = fake({ runs: [run('b1', 'task', 'DH-1'), run('b2', 'task', null, 'pending')], ready: ['DH-10', 'DH-11', 'DH-12', 'DH-13'] });
   assert.deepEqual(await p.cycle(4, 0), { builds: 4, grooms: 0 });

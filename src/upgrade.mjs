@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { applySetup, setupLines } from './apply.mjs';
-import { observeUi, uiLine } from './archon.mjs';
+import { observeUi, runRoute, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
 import { planLines, projectPlan, releasePlan } from './diff.mjs';
 import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
@@ -19,11 +19,13 @@ import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/l
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 
 async function checkLedger(project, active, candidate) {
-  const listed = git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin');
+  // On a private workflow route the ledger is the one the route tracks, never origin's (DH-1076).
+  const route = runRoute(project);
+  const listed = git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin', ...(route.prefix ? [route.prefix] : []));
   if (!listed.ok && /not a git repository/.test(listed.stderr)) return;
   if (!listed.ok) throw new Error(`cannot read backlog refs: ${listed.stderr.trim()}`);
   const refs = new Map(listed.stdout.trim().split('\n').filter(Boolean).map((line) => { const [sha, ref] = line.split(' '); return [ref, sha]; }));
-  const commit = refs.get(`refs/remotes/origin/${BRANCH}`) ?? refs.get(`refs/heads/${BRANCH}`);
+  const commit = refs.get(route.ref(BRANCH)) ?? refs.get(`refs/heads/${route.branch}`);
   if (!commit) return;
   if (!active.release) throw new Error('existing backlog has no active reader; restore the previous release before upgrading');
   const load = async (dir, label) => {
@@ -90,6 +92,9 @@ function pushTarget(project) {
 // other origin, a branch's configured upstream included, is never pushed by an upgrade. Uncommitted setup comes first.
 function pushReadiness(project, setup) {
   const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
+  const route = runRoute(project);
+  // A private route's activation goes to the private integration branch only; hb never pushes it (DH-1076).
+  if (route.key) return `private push: commit the activation and run: git push ${route.alias} ${branch.ok ? branch.stdout.trim() : '<branch>'}; origin is not pushed`;
   if (!branch.ok) return 'origin push: HEAD is detached; check out a branch, commit, then run: git push origin <branch>';
   const name = branch.stdout.trim();
   const origin = git(project, 'remote', 'get-url', 'origin');

@@ -7,6 +7,8 @@ import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { guardSplitRouting, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { assertStoreSeparate, RELEASE_LOCK, STATE_DIRS, stateName, statePath, stateRel, workflowLayout, sharedWorkflowFile } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
@@ -469,6 +471,10 @@ export function activate(project, id, { force = false, action = 'activate', igno
   if (by && compareHb(by, found.release.builder) === 'older') {
     const how = exists(path.join(builderRoot, '.git')) ? `git -C ${builderRoot} pull, then npm install -g ${builderRoot}` : `install the newer hornbook where this one comes from (${builderRoot})`;
     throw new Error(`release ${id} was built by hb ${hbId(found.release.builder)}, which is newer than this hb ${hbId(by)}; nothing was written. Update hb itself first (${how}; hb --version checks it), then run this again`);
+  }
+  // On a private workflow route a backlog payload without the split-routing marker could write to origin (DH-1076).
+  if (exists(path.join(found.dir, 'bin/task.mjs')) && workflowConfig(project, routeGit).alias !== 'origin') {
+    guardSplitRouting(path.join(found.dir, 'bin/lib/remotes.mjs'), `release ${id}'s backlog payload`);
   }
   const unreadRuns = guardActivation(project, { ignoreUnreadableRuns });
   const { release, dir } = found;

@@ -51,15 +51,16 @@ import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { guardSplitRouting, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, unroutedCommand, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 
 // The verified host snapshot binds this capability to its CLI and push implementation. 2: hb run routes its launch,
 // continuation and delivery to the private workflow route (DH-1074); a host with an older marker is refused for writes.
 const WORKFLOW_PUSH_GUARD = 2;
-// The commands a private workflow route supports: hb run (DH-1074), and hb deliver and hb lane, which land on the
-// route's remote (DH-1075). The others stay staged (DH-1076).
-const ROUTED_COMMANDS = new Set(['run', 'deliver', 'lane']);
+// On a private workflow route every command runs except the ones that cannot tell the two remotes apart (unroutedCommand
+// in components/backlog/lib/remotes.mjs, DH-1076). The commands that only replace or inspect the installed release
+// still run when that release is older than the split-routing marker, so a project can be moved onto a current one.
+const RELEASE_WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'changes', 'guide', 'doctor', 'host', 'outdated', 'extract', 'init']);
 
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
@@ -289,11 +290,18 @@ function guardStagedGitContext() {
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 
+// On a private route the installed task script must carry the split-routing marker before hb runs it (DH-1076).
+function guardInstalledScript(project, config) {
+  if (config.alias === 'origin' || !exists(statePath(project, 'bin/task.mjs'))) return;
+  guardSplitRouting(statePath(project, 'bin/lib/remotes.mjs'), `the active release's task script in ${stateRel(project, 'bin')}`);
+}
+
 function guardStagedWorkflow(project, command, writesRefs = false) {
   try {
     const config = workflowConfig(project, routeGit);
     if (writesRefs) guardWorkflowWrite(config);
-    guardWorkflowRemote(config.alias, command, ROUTED_COMMANDS.has(command));
+    guardWorkflowRemote(config.alias, command, !unroutedCommand(command));
+    if (!RELEASE_WAY_OUT.has(command)) guardInstalledScript(project, config);
   }
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
@@ -563,7 +571,8 @@ const invocationGate = orientationGate(project, cmd, args, opts, process.argv.sl
 if (!globalCommand && !opts.help) {
   const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
   const writesRefs = cmd === 'deliver' || (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
-  for (const dir of projects) guardStagedWorkflow(dir, cmd, writesRefs);
+  const named = cmd === 'uninstall' && opts.all ? 'uninstall --all' : cmd;
+  for (const dir of projects) guardStagedWorkflow(dir, named, writesRefs);
 }
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
@@ -659,14 +668,20 @@ async function selectedHost(runId) {
   return verifiedHost(hostForRun(runId).bound);
 }
 
+// The push guard of DH-1073 and the split-routing marker of DH-1076, both read as text: the host is not run to ask.
 function hasWorkflowPushGuard(snapshot) {
-  return fs.readFileSync(path.join(snapshot, 'bin/hb.mjs'), 'utf8').split(/\r?\n/).includes(`const WORKFLOW_PUSH_GUARD = ${WORKFLOW_PUSH_GUARD};`);
+  return fs.readFileSync(path.join(snapshot, 'bin/hb.mjs'), 'utf8').split(/\r?\n/).includes(`const WORKFLOW_PUSH_GUARD = ${WORKFLOW_PUSH_GUARD};`)
+    && !splitRoutingRefusal(path.join(snapshot, 'components/backlog/lib/remotes.mjs'), 'the retained host');
 }
 
 // Only a private route needs the guard; a default-origin project hands off to its recorded host as before DH-1073.
+function requireSplitHost(snapshot, config = workflowConfig(project, routeGit)) {
+  if (config.alias !== 'origin' && !hasWorkflowPushGuard(snapshot)) throw new Error('workflowRemote routing refused: the retained host lacks the workflow push guard or the split-routing marker; use a current release for operations on a private workflow route');
+}
+
 function requireWorkflowPushGuard(snapshot, config = workflowConfig(project, routeGit)) {
   guardWorkflowWrite(config);
-  if (config.alias !== 'origin' && !hasWorkflowPushGuard(snapshot)) throw new Error('workflowRemote routing refused: the retained host lacks the workflow push guard; use a current release for operations that write Hornbook refs');
+  requireSplitHost(snapshot, config);
 }
 
 async function runHost(snapshot) {
@@ -705,7 +720,8 @@ async function runRetainedCheck(snapshot, detail) {
       // A protected recheck without confirmation only inspects its proposal.
       readOnly = opts.digest === undefined && !opts.reconcile && !opts.close;
     }
-    if (!readOnly) requireWorkflowPushGuard(snapshot, config);
+    // A private route needs the marked host even for a read: the host's own reads assume its routing (DH-1076).
+    if (!readOnly || config.alias !== 'origin') requireWorkflowPushGuard(snapshot, config);
   }
   process.exitCode = await runHost(snapshot);
 }
@@ -761,7 +777,14 @@ const commands = {
     const result = initProject(project, { localRemote: opts['local-remote'], as: opts.as });
     const { items, note } = nextSteps(project, { manifestOnly: true });
     show({ ...result, nextSteps: items, nextStepsNote: note });
-    if (!result.remote && hasUnmanagedOriginPushTarget(project)) {
+    // A validated private route gets its setup steps; the default route keeps the warning about a public origin.
+    let route = null;
+    try { const config = workflowConfig(project, routeGit); route = config.alias === 'origin' ? null : resolveWorkflowRoute(project, config, routeGit); }
+    catch (e) { toStderr(`warn: ${e.message}; fix the remote or workflowRemote before hb apply`); route = false; }
+    if (route) {
+      toStderr(`private workflow route: ${remoteRoles(route).map((r) => `${r.alias}: ${r.role}`).join('; ')}.`);
+      toStderr(`next: before hb apply, push the known code tip to the private integration branch (git push ${route.alias} <branch>); after hb apply and each hb upgrade, commit the setup or activation and push it to ${route.alias} only, never to origin. Every clone that works on the project needs the ${route.alias} remote and a current hb.`);
+    } else if (route === null && !result.remote && hasUnmanagedOriginPushTarget(project)) {
       toStderr('warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup.');
     }
     if (typeof result.checksNote === 'string') toStderr(result.checksNote);
@@ -1445,6 +1468,7 @@ if (asked) {
         if (retainedDetail) await runRetainedCheck(snapshot, retainedDetail);
         else {
           if (cmd !== 'lane' || args[0] === 'land') requireWorkflowPushGuard(snapshot);
+          else requireSplitHost(snapshot);
           process.exitCode = await runHost(snapshot);
         }
       } else await handler();

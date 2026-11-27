@@ -10,7 +10,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { LINE_MS, activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, uiLine } from './archon.mjs';
+import { LINE_MS, activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, runRoute, uiLine } from './archon.mjs';
+import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
 import { pageRecordPath } from './ui-state.mjs';
@@ -223,17 +224,23 @@ const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 
 // A disposable snapshot under the system temporary folder: fetch the ledger, extract its tasks and config.yml and the
 // documents and decisions it holds into the new folder's backlog/ subfolder, and leave nothing else in it.
-function prepareBoard(project, tempRoot) {
+// On a private workflow route the board is the private ledger, fetched through the bound route (DH-1076).
+export function prepareBoard(project, tempRoot) {
   const dir = fs.mkdtempSync(path.join(tempRoot, 'hb-ui-board-'));
   try {
     const folder = path.join(dir, 'backlog');
     fs.mkdirSync(folder);
-    const fetched = run('git', ['fetch', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], { cwd: project, allowFail: true });
-    if (!fetched.ok) throw new Error(`git fetch exited ${fetched.status}: ${lastLine(fetched.stderr)}`);
+    const route = runRoute(project);
+    const ledger = route.ref('hb/backlog');
+    if (route.key) fetchLedger(project, route);
+    else {
+      const fetched = run('git', ['fetch', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], { cwd: project, allowFail: true });
+      if (!fetched.ok) throw new Error(`git fetch exited ${fetched.status}: ${lastLine(fetched.stderr)}`);
+    }
     // A missing pathspec makes git archive exit 0 with an empty tar, so each optional ledger folder is checked first.
-    const optional = ['decisions', 'docs'].filter((name) => run('git', ['ls-tree', '--name-only', 'origin/hb/backlog', '--', name], { cwd: project, allowFail: true }).stdout.trim() === name);
+    const optional = ['decisions', 'docs'].filter((name) => run('git', ['ls-tree', '--name-only', ledger, '--', name], { cwd: project, allowFail: true }).stdout.trim() === name);
     const tar = path.join(dir, 'ledger.tar');
-    const archived = run('git', ['archive', '--format=tar', '-o', tar, 'origin/hb/backlog', 'tasks', 'config.yml', ...optional], { cwd: project, allowFail: true });
+    const archived = run('git', ['archive', '--format=tar', '-o', tar, ledger, 'tasks', 'config.yml', ...optional], { cwd: project, allowFail: true });
     if (!archived.ok) throw new Error(`git archive exited ${archived.status}: ${lastLine(archived.stderr)}`);
     const extracted = run('tar', ['-xf', tar, '-C', folder], { allowFail: true });
     if (!extracted.ok) throw new Error(`tar exited ${extracted.status}: ${lastLine(extracted.stderr)}`);

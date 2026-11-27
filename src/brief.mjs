@@ -2,7 +2,9 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { archonBin, archonEnv, runArtifacts, settledRunLine } from './archon.mjs';
+import { archonBin, archonEnv, runArtifacts, runRoute, settledRunLine } from './archon.mjs';
+import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
+import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
 import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel, workflowFile, currentWorkflow } from './names.mjs';
@@ -64,12 +66,15 @@ const tasksOf = (project) => taskJson(project, ['list', '--json', '--no-fetch'])
 
 // --- release ---
 
-function releaseOf(project) {
+function releaseOf(project, route = originRoute) {
   const id = readActive(project).release;
   if (!id) throw new Error('no active harness in this project');
   const status = git(project, 'status', '--porcelain', '--', stateRel(project, 'active.json'));
   const committed = status.ok && status.stdout.trim() === '';
-  const upstream = git(project, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}');
+  // On a private route an activation is pushed to the same branch there, never to origin (DH-1076).
+  const branch = route.key && git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD').stdout.trim();
+  const upstream = branch ? { ok: git(project, 'rev-parse', '--verify', '--quiet', route.ref(branch)).ok, stdout: route.ref(branch) }
+    : git(project, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}');
   let pushed = 'no upstream';
   if (upstream.ok && upstream.stdout.trim()) {
     const up = upstream.stdout.trim();
@@ -191,7 +196,7 @@ const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
 
 // Finished runs not yet written down, and passing task runs whose head is not on the task branch (#8).
-function toRecordOf({ project, listing, listErr, backlog, client, fetchErr }) {
+function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route = originRoute }) {
   const out = [];
   const unavailable = [];
   if (!listErr) {
@@ -214,9 +219,9 @@ function toRecordOf({ project, listing, listErr, backlog, client, fetchErr }) {
     for (const n of nextOf(backlog)) {
       if (n.stage !== 'IMPLEMENTING' && n.stage !== 'REVIEW') continue;
       for (const passed of receipts.filter((r) => r.task === n.id && r.type === 'run' && r.verdict === 'passed' && r.head).reverse()) {
-        const ref = `refs/remotes/origin/hb/task/${n.id}`;
+        const ref = route.ref(`hb/task/${n.id}`);
         if (!git(project, 'rev-parse', '--verify', '--quiet', ref).ok) {
-          out.push({ kind: 'task-run', task: n.id, run: passed.run, head: passed.head, note: `hb/task/${n.id} missing on origin` });
+          out.push({ kind: 'task-run', task: n.id, run: passed.run, head: passed.head, note: `hb/task/${n.id} missing on ${route.alias}` });
           break;
         } else {
           const comparison = git(project, 'merge-base', '--is-ancestor', passed.head, ref);
@@ -237,11 +242,11 @@ function toRecordOf({ project, listing, listErr, backlog, client, fetchErr }) {
 
 // --- task branches ---
 
-function staleOf(project, backlog, active) {
+function staleOf(project, backlog, active, route = originRoute) {
   const out = [];
   for (const claim of Array.isArray(backlog.claims) ? backlog.claims : []) {
     const branch = `hb/task/${claim.task}`;
-    const ref = `refs/remotes/origin/${branch}`;
+    const ref = route.ref(branch);
     if (!git(project, 'rev-parse', '--verify', '--quiet', ref).ok) {
       out.push({ task: claim.task, branch, release: null, active: active ?? null, note: 'hb run hornbook-task prints the fix' });
       continue;
@@ -450,22 +455,29 @@ function defaultArchon(project, limit = 100) {
 export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
-  // One origin fetch, so release and branch facts read what the remote holds; a failure only affects those parts.
-  const fetched = fetch ? git(project, 'fetch', '-q', 'origin') : null;
-  const fetchErr = fetched && !fetched.ok ? `origin fetch: ${firstLine(fetched.stderr) || `git exited ${fetched.status}`}` : null;
+  // One fetch of the remote that holds the project's Hornbook refs (origin, or the private workflow route), so release
+  // and branch facts read what it holds; a failure only affects those parts.
+  let route = originRoute, fetchErr = null;
+  try { route = runRoute(project); } catch (e) { fetchErr = `workflow route: ${firstLine(e.message)}`; }
+  if (fetch && !fetchErr && route.key) {
+    try { fetchLedger(project, route); } catch (e) { fetchErr = `${route.alias} fetch: ${firstLine(e.message)}`; }
+  } else if (fetch && !fetchErr) {
+    const fetched = git(project, 'fetch', '-q', 'origin');
+    if (!fetched.ok) fetchErr = `origin fetch: ${firstLine(fetched.stderr) || `git exited ${fetched.status}`}`;
+  }
   const client = archon ?? defaultArchon(project);
   const backlog = part(() => backlogOf(project, { fetch, now }));
   let listing = null, listErr = null, listFix = null;
   try { listing = runList(client); } catch (e) { listErr = firstLine(e.message); if (e.unregistered) listFix = REGISTER_FIX; }
-  const release = part(() => releaseOf(project));
+  const release = part(() => releaseOf(project, route));
   const active = release.unavailable ? null : release.id;
   if (fetchErr && !release.unavailable) release.fetchUnavailable = fetchErr;
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now)),
-    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr })),
+    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route })),
   };
-  let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active));
+  let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active, route));
   if (fetchErr && Array.isArray(staleBranches)) staleBranches = { entries: staleBranches, unavailable: fetchErr };
   const tasks = part(() => tasksOf(project));
   const stages = tasks.unavailable ? tasks : Object.fromEntries(tasks.map((t) => [t.id, t.stage]));

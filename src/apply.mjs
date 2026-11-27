@@ -6,7 +6,7 @@ import { buildRelease, releaseId } from './build.mjs';
 import { planLines, projectPlan } from './diff.mjs';
 import { ownCheckout, refuseShared, releaseFailure, saveReleaseFiles } from './source-release.mjs';
 import { assertCheckoutFree, git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardWorkflowWrite, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { guardWorkflowWrite, remoteRoles, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject, newProjectLimitsLine } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
@@ -268,7 +268,10 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
   // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.
   const creating = createsLedger(project);
-  if (creating) guardWorkflowWrite(workflowConfig(project, routeGit));
+  const config = workflowConfig(project, routeGit);
+  if (creating) guardWorkflowWrite(config);
+  // A private route is validated before anything is built: an ambiguous or unavailable remote refuses here (DH-1076).
+  const route = resolveWorkflowRoute(project, config, routeGit);
   if (unnamed && creating) throw noName();
   // --force replaces harness files edited after activation (docs/guide.md, "drift modified"); without it apply refuses.
   const modified = verify(project).filter((p) => p.startsWith('modified:'));
@@ -334,7 +337,9 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const noop = Boolean(activation.noop && allow.status !== 'written' && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
   const setup = applySetup(project);
   const integration = creating ? backlog?.integration ?? null : null;
-  return { ...activation, noop, replaced, ...(plan && { plan }), tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, integrationAllow: allow.line, setup };
+  const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
+  const privatePush = route.key ? { alias: route.alias, branch: branch.ok ? branch.stdout.trim() : null } : null;
+  return { ...activation, noop, replaced, ...(plan && { plan }), remotes: remoteRoles(route), ...(privatePush && { privatePush }), tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, integrationAllow: allow.line, setup };
 }
 
 // The roles of the first setup, recorded by the apply that created the ledger, under the name it was given. By default
@@ -375,6 +380,8 @@ const printSetup = (setup) => { for (const line of setupLines(setup)) console.lo
 // The lines hb apply ends with: save the setup when there is some, then check the project.
 export const applyNext = (result) => [
   ...(result.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []),
+  // On a private route the saved setup goes to the private integration branch only (DH-1076).
+  ...(result.privatePush ? [`next: commit the setup and push it to the private route only: git push ${result.privatePush.alias} ${result.privatePush.branch ?? '<branch>'}; never push Hornbook files or refs to origin`] : []),
   'next: hb doctor',
 ];
 
@@ -389,6 +396,7 @@ export function printApply(result) {
     console.log(`Providers: ${result.providers.join(', ') || 'none'}`);
     if (result.backlog) console.log(`Backlog: ${result.backlog.ledger}`);
   }
+  if (result.remotes?.length > 1) console.log(`Remotes: ${result.remotes.map((r) => `${r.alias}: ${r.role}`).join('; ')}`);
   if (result.integration) console.log(`Integration branch recorded: ${result.integration}; change it with hb task set integration <branch>`);
   if (result.integrationAllow) console.log(result.integrationAllow);
   if (result.restartWarning) console.log(result.restartWarning);

@@ -30,9 +30,11 @@ const release = (clone, version, commit) => spawnSync(COMMAND, {
   cwd: clone, shell: true, encoding: 'utf8', windowsHide: true,
   env: { ...ENV, HB_RELEASE: `hornbook-${version}`, HB_RELEASE_COMMIT: commit },
 });
+// The command is POSIX sh, as the other release.after commands are; under cmd.exe it cannot run.
+const POSIX = { skip: process.platform === 'win32' ? 'release.after commands are POSIX sh' : false };
 const tags = (cwd) => git(cwd, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/tags');
 
-test('a new release gets the plain annotated tag on its commit, pushed, and a re-run changes nothing', () => {
+test('a new release gets the plain annotated tag on its commit, pushed, and a re-run changes nothing', POSIX, () => {
   const { origin, clone, head } = scratch('new');
   const first = release(clone, '9.9.9', head);
   assert.equal(first.status, 0, first.stderr);
@@ -56,7 +58,7 @@ test('a new release gets the plain annotated tag on its commit, pushed, and a re
   assert.equal(tags(origin), before);
 });
 
-test('a tag at another commit, on origin or only local, fails and moves nothing', () => {
+test('a tag at another commit, on origin or only local, fails and moves nothing', POSIX, () => {
   const { origin, clone, head, older } = scratch('other');
   git(clone, 'tag', '-a', '8.8.8', older, '-m', 'old');
   git(clone, 'push', '-q', 'origin', 'refs/tags/8.8.8');

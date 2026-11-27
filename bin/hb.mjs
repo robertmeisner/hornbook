@@ -31,6 +31,7 @@ import { capsLine, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
+import { extractRoute } from '../src/extract.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
@@ -69,6 +70,8 @@ process.stdout.on('error', (e) => {
 const USAGE = `hb <command> [--project dir] [--help]
 
   init [--local-remote] [--as <host:name>]  write the project's manifest, hornbook.json
+  extract <folder>                      print the route that moves this project's own part of hornbook.json into a
+    new domain harness folder that the project then extends; read only
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--as host:name]
@@ -345,6 +348,7 @@ const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
+  extract: 'hb extract <folder>',
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
   upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--as <host:name>]',
@@ -389,6 +393,7 @@ const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
   init: 'hb init --local-remote --as claude:setup',
+  extract: 'hb extract ../acme-harness (prints the steps; run them from the project root)',
   apply: 'hb apply',
   build: 'hb build --bump patch',
   upgrade: 'hb upgrade --bump patch --as claude:coordinator',
@@ -771,6 +776,12 @@ const commands = {
     toStderr(`next: ${CODEX_QUESTION.before}`);
     // The ledger's first commit carries this name: an agent its own, a person at a terminal theirs.
     toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
+  },
+  extract() {
+    if (args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.extract}`), { exitCode: 2 });
+    const r = extractRoute(project, args[0], process.cwd());
+    if (r.causes) { for (const cause of r.causes) toStderr(`hb: ${cause}`); process.exitCode = 1; return; }
+    console.log(r.text);
   },
   async apply() {
     refuseShared(project, 'apply', retryArgs());

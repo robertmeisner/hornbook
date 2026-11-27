@@ -245,6 +245,34 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 
 **The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the manifest version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
 
+### Moving a project's own harness into a domain harness
+
+A project that already uses the harness often adds its own skills, plugins, checks and policy lines to `hornbook.json`. To reuse them in other projects, move them into a domain harness folder of their own, which this project and the others then extend. `hb extract <folder>` prints that route as numbered shell steps, run from the project root; it reads only, and hb itself writes, copies and commits nothing. A relative `<folder>` is read from the working directory.
+
+**What moves and what stays.** The folder takes the project's own `components`, `checks`, `checkSetup`, `limits`, `testBudget`, `archon` and `policy`, and the files each local component's folder holds; a component narrowed by `include` gives only the files it selects, and the others stay in the project. `checks: "none"` stays in the project, as the release names the file that declares it. The folder's `hornbook.json` holds its `name` (the folder's name in lower case, as `hb init` makes it), `version` 0.1.0, the `extends` the project has today (`hb:<name>` or its `git:` reference) and the moved keys. Every other key stays in the project, such as `name`, `version`, `integration`, `modelSet`, `jev`, `agents`, `release` and `checkTiers`, and so does anything outside `hornbook.json`, such as `workflow-models.yaml` or a script a check runs. After the move `hb brief` counts no `policy.append` lines of the project's own, as they now sit in the folder.
+
+**Refusals.** It exits 1 with one line per cause, and prints no steps, when the folder exists (a dangling link included) or is inside the project; when `extends` is absent or a local path; when a local component's folder is outside the project, is the project root or holds a manifest or state folder; when the project still uses the old settings or pin file name (move to the new names first, see [Move an existing project to the Hornbook names](updating.md#move-an-existing-project-to-the-hornbook-names)); or when `hornbook.json`, `hornbook.lock.json` or a file it would move is uncommitted or changed.
+
+**The route.**
+
+1. Pause admissions and settle every run and launch. The release's step caps follow the project's passed runs, so a run that ends between the builds of steps 2 and 5 changes the release and breaks the proof.
+2. `hb build --bump patch` builds the baseline release with a fresh id.
+3. Create the folder, copy the component files and write its `hornbook.json`.
+4. Rewrite the project's `hornbook.json` without the moved keys and with `extends` set to the folder's absolute path; the version step 2 wrote stays.
+5. `hb build` must print step 2's release with `"unchanged": true`.
+6. `hb validate` and `hb install` of that build, then `hb doctor`.
+7. `git rm` of the copied component files, then commit `hornbook.json`, `hornbook.lock.json`, the removed files and the files `hb install` names.
+8. `git init` in the folder, one commit and the tag `v0.1.0`. It stays local: hb prints no remote and no push.
+9. Set `extends` to `git:<folder>@0.1`, run `hb build --bump patch` (it keeps every other pin) and `hb diff` of the step 5 and step 9 builds, and go on only if it shows no component, policy, check or archon change; then `hb validate` and `hb install` of that build, `hb doctor` and the commit as in step 7.
+
+**The two proofs.** Step 5 proves the move by path: the release has the same content digest as the one built just before the switch, so nothing was lost or added. Step 9 proves the move to the tag with `hb diff` before anything is installed; the digest itself changes there, because the release then records the folder's pin as a base (`hornbook.lock.json` pins `v0.1.0` under `bases`).
+
+**Undo before step 7.** If step 5 refuses, or you stop before step 7, restore the two files with `git checkout HEAD -- hornbook.json hornbook.lock.json` and remove the folder. Step 2's build stays under `.hornbook/build/`, so the next release takes a version past its id: edit `version` past it, or bump again. After step 9 the same `git checkout` undoes the switch to the tag.
+
+**A path on this machine.** The committed `extends` names the folder's path on this machine, first as a path and then as a `git:` reference to it, so other clones of the project cannot build until you publish the domain repository and change the reference to its URL. Publishing it is your own step.
+
+**Feeding changes back.** A later improvement goes into the domain repository, not into each project. While a project extends the folder by its path, make the change there and test it with that project's `hb build`; then commit it in the domain repository and tag a new version, such as `v0.1.1`. Every project that extends it by its `git:` reference takes the change with `hb update` and `hb upgrade`, as in [Building a domain harness](#building-a-domain-harness), step 7.
+
 ### Licences in a release
 
 Every built release carries `LICENSES.md`: Hornbook's own LICENSE text first, then the id, pin, licence id and upstream licence text of each component it copies from a git source. The texts also sit under `licenses/<component>/` in the release (the build looks in the component's root, then in its repository root), and activation copies the manifest to `.hornbook/LICENSES.md`, which `hb verify` reports like any owned file. Neither is part of the release content hash. A copied component with no licence file, or whose licence is not MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause or ISC, stops the build and names the component; to accept it anyway, put `licenseDecision` with your reason on its entry in `hornbook.json`, and the reason is written into `LICENSES.md`. A component that declares no `license` takes the one the builder detects (MIT or Apache-2.0 only), so declare any other id in the profile. `node src/licences.mjs` regenerates THIRD-PARTY-NOTICES.md in the Hornbook source.

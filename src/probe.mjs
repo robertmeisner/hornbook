@@ -335,7 +335,7 @@ function archonPin(project) {
 }
 
 // The limit every probe subprocess is ended at: the Archon calls, the fixture git calls and the detached spawn at 60 s
-// (the hb calls keep their own 600 s). HB_PROBE_TIMEOUT_MS shortens it for a test, so a test waits no production limit.
+// (the hb calls keep their own 600 s). HB_PROBE_TIMEOUT_MS shortens it for a test, so a test waits no production limit; the fixture git calls keep 60 s.
 const PROBE_TIMEOUT_MS = 60_000;
 export function probeTimeout(env = process.env) {
   const raw = env.HB_PROBE_TIMEOUT_MS;
@@ -344,9 +344,10 @@ export function probeTimeout(env = process.env) {
   return Number(raw);
 }
 
-// One fixture git call, ended at the limit; an overrun is a failed probe that names the limit.
+// One fixture git call, ended at the limit; an overrun is a failed probe that names the limit. A shortened
+// HB_PROBE_TIMEOUT_MS does not bind it: the fixture is setup, and a loaded machine must not end it before the probe runs.
 function fixtureGit(env, dir, ...args) {
-  const timeout = probeTimeout(env);
+  const timeout = Math.max(probeTimeout(env), PROBE_TIMEOUT_MS);
   const res = spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true, timeout });
   if (res.error?.code === 'ETIMEDOUT') throw new Error(`git ${args.join(' ')} in the probe fixture ran past its limit of ${timeout} ms`);
   return res;

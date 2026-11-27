@@ -492,12 +492,12 @@ test('the fixture git calls and the detached Archon spawn carry a finite timeout
   assert.ok(Number.isFinite(spawned[0].options.timeout) && spawned[0].options.timeout > 0, `the detached spawn has a finite timeout: ${JSON.stringify(spawned[0].options)}`);
 });
 
-test('a probe subprocess that overruns is ended and recorded as failed with the limit named, so the probe run returns', async () => {
-  const dir = project('overrun');
+async function assertOverrun(name) {
+  const dir = project(name);
   const stub = path.join(dir, 'hanging-archon.mjs');
   fs.writeFileSync(stub, "if (process.argv.includes('--version')) { console.log('archon 0.13.2'); process.exit(0); }\nsetInterval(() => {}, 1000);\n");
   const ctx = createContext(dir, {
-    env: { ...process.env, HB_TEST_ARCHON: stub, HB_PROBE_TIMEOUT_MS: '250', HB_PROBE_ROOT: path.join(TEST_TMP, 'probe-overrun-root') },
+    env: { ...process.env, HB_TEST_ARCHON: stub, HB_PROBE_TIMEOUT_MS: '250', HB_PROBE_ROOT: path.join(TEST_TMP, `probe-${name}-root`) },
     now: fixedNow, print: () => {},
   });
   const result = await runProbe(probeOf('archon-ignored-keys'), ctx);
@@ -505,6 +505,28 @@ test('a probe subprocess that overruns is ended and recorded as failed with the 
   assert.match(result.record.detail, /ran past its limit of 250 ms, so it was ended/);
   assert.equal(probeExit([result]), 1);
   assert.equal(readHistory(dir).length, 1, 'the overrun is recorded as failed');
+}
+
+test('a probe subprocess that overruns is ended and recorded as failed with the limit named, so the probe run returns', () => assertOverrun('overrun'));
+
+test('a fixture git slower than the shortened probe limit does not end the probe before its own overrun', { skip: process.platform === 'win32' && 'the git wrapper is a POSIX shell script' }, async () => {
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).stdout.trim();
+  assert.ok(realGit, 'git is on PATH');
+  const bin = path.join(TEST_TMP, 'probe-slow-git-bin');
+  fs.mkdirSync(bin, { recursive: true });
+  // A loaded machine: every fixture git call takes longer than the 250 ms the overrun test gives the probe.
+  const log = path.join(bin, 'calls.log');
+  fs.rmSync(log, { force: true });
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "$1" >> '${log}'\nsleep 0.4\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
+  // The fixture git runs with the process environment, so the wrapper goes on its PATH for this test only.
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  try {
+    await assertOverrun('overrun-slow-git');
+    assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['init', 'add', '-c'], 'the three fixture git calls went through the slow wrapper');
+  } finally {
+    process.env.PATH = before;
+  }
 });
 
 // --- CLI -------------------------------------------------------------------------------------------

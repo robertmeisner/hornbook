@@ -1167,7 +1167,7 @@ function refuseOrigin(project, branch, id, route) {
   const fetched = fetchBranch(project, branch, route);
   if (fetched.invalid) throw new Error(`the integration branch ${JSON.stringify(branch)} is not a valid refs/heads/ name, so a run cannot be cut from it. ${integrationFix(id)}`);
   if (fetched.missing) throw new Error(originMissing(branch, id, route));
-  const guarded = fetched.ref ? protectedTarget(project, fetched.ref, branch, id) : { ok: true };
+  const guarded = fetched.ref ? protectedTarget(project, fetched.ref, branch, id, (route ?? originRoute).alias) : { ok: true };
   if (!guarded.ok) throw refused(guarded.reason, 'protected-target');
 }
 

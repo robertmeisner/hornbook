@@ -12,7 +12,7 @@ import { taskScript } from './archon.mjs';
 import { blocking, journals, permission, targetLock, withLock } from './integrate.mjs';
 import { laneStatus } from './lane.mjs';
 import { checkLimitSeconds, loadManifest } from './manifest.mjs';
-import { lockName, manifestName, stateRel } from './names.mjs';
+import { lockName, manifestName, statePath, stateRel } from './names.mjs';
 import { readActive, releasePath, rollback } from './project.mjs';
 import { listRuns } from './pump.mjs';
 import { ownCheckout, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
@@ -172,18 +172,39 @@ async function runAfter(project, { x, p, env, step }) {
   return true;
 }
 
-// hb task refresh for each claimed task without a live run (a run publishes its own branch when it ends, and a refresh pushed
-// meanwhile can make that publish a non-fast-forward). One line for each task; nothing here fails the release, which is pushed.
+// The run ids runs.jsonl records a settled verdict for, read as hb pump reads them. A missing file records none.
+function recordedRuns(project) {
+  const out = new Set();
+  let text = '';
+  try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  for (const line of text.split('\n')) {
+    try { const r = JSON.parse(line); if (r?.run && ['passed', 'blocked'].includes(r.verdict)) out.add(r.run); } catch { /* a blank or partial line */ }
+  }
+  return out;
+}
+
+// hb pump checks, and so publishes, a run that ended within this window (its RECENT_MS); an older one is never published by it.
+const PUBLISH_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// Whether the task's newest hornbook-task run ended recently with no recorded verdict: its result is not published yet.
+function unpublished(runs, id, recorded, now) {
+  const last = runs.filter((r) => r.workflow === 'hornbook-task' && r.task === id).sort((a, b) => b.started - a.started)[0];
+  return !!last && ['completed', 'failed'].includes(last.status) && !recorded.has(last.id) && now - last.ended <= PUBLISH_WINDOW_MS;
+}
+
+// hb task refresh for each claimed task without a live run or an ended build whose result is not yet recorded (a run publishes
+// its own branch when it is recorded, and a refresh pushed meanwhile can make that publish a non-fast-forward). One line for
+// each task; nothing here fails the release, which is pushed.
 async function refreshClaimed(project, { x, actor, step }) {
-  let tasks, runs = [];
+  let tasks, runs = [], recorded = new Set();
   try {
     tasks = await x.claims(project);
-    if (tasks.length) runs = await x.runs(project);
+    if (tasks.length) { runs = await x.runs(project); recorded = await x.recorded(project); }
   } catch (e) {
     return step('refresh', 'skipped', `the claimed tasks or the runs could not be read (${String(e.message).split('\n')[0].slice(0, 300)}); no task branch was refreshed. Run hb task refresh <id> --as ${actor} for each claimed task with no live run`);
   }
   for (const id of tasks) {
-    if (runs.some((r) => r.live && r.task === id)) { step('refresh', 'skipped', `${id}: a run is live, so its branch was not refreshed; when the run ends, run hb task refresh ${id} --as ${actor}`); continue; }
+    if (runs.some((r) => r.live && r.task === id) || unpublished(runs, id, recorded, x.now())) { step('refresh', 'skipped', `${id}: a run is live, so its branch was not refreshed; when the run ends, run hb task refresh ${id} --as ${actor}`); continue; }
     try {
       const r = await x.refresh(project, id, actor);
       const note = r?.outcome === 'pushed' ? `: ${r.release?.from} -> ${r.release?.to}` : r?.outcome === 'no-op' ? ': its branch already names the active release' : '';
@@ -209,13 +230,13 @@ async function stoppedBefore(project, { x, p, actor, env, step }) {
 // acceptReleaseCommands runs the manifest's release commands when they differ from the active release's record (the
 // --accept-release-commands flag); without it such a difference refuses in the preflight.
 // io: { integration(project), upgrade(project, opts), rollback(project, opts), check(command, { cwd, seconds }),
-// command(command, { cwd, seconds, env }), claims(project), runs(project), refresh(project, id, actor) } stand in for the
+// command(command, { cwd, seconds, env }), claims(project), runs(project), recorded(project), now(), refresh(project, id, actor) } stand in for the
 // ledger read, the upgrade, the rollback, the check runner, the post-release command runner, the claimed task ids, the
-// project's runs and hb task refresh. Returns the steps; a step with status 'failed' means exit 1. Statuses: ok, failed,
+// project's runs, the run ids with a recorded verdict, the clock in ms and hb task refresh. Returns the steps; a step with status 'failed' means exit 1. Statuses: ok, failed,
 // skipped (--no-push, a live run), unchanged (nothing newer, nothing released); a refresh line carries hb task refresh's own
 // outcome (pushed, no-op, ineligible, ...), refused or conflict, and none of those fails the release.
 export async function release(project, { actor, bump = 'patch', push = true, acceptReleaseCommands = false, io = {} } = {}) {
-  const x = { integration: ledgerIntegration, upgrade, rollback, check: runCheck, command: runCheck, claims: claimedTasks, runs: listRuns, refresh: refreshTask, ...io };
+  const x = { integration: ledgerIntegration, upgrade, rollback, check: runCheck, command: runCheck, claims: claimedTasks, runs: listRuns, recorded: recordedRuns, now: Date.now, refresh: refreshTask, ...io };
   const steps = [];
   const step = (name, status, detail = '') => steps.push({ step: name, status, detail });
   let p;

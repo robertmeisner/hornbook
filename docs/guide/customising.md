@@ -127,7 +127,7 @@ A domain harness is a repository of your own that builds on this builder for ano
   plugin/.claude-plugin/plugin.json              {"name": "sprite-plugin"}
 ```
 
-Its `hornbook.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `git:owner/repo@0.12//profiles/default` reads the builder's profile. The builder repository carries a `v<version>` tag for each release from 0.12.245 on, so a domain harness can extend the builder by git reference at a version:
+Its `hornbook.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `git:owner/repo@0.12//profiles/default` reads the builder's profile. From 0.12.245 on, the builder repository tags each release with its plain version, such as `0.12.246` with no `v` prefix, which a version reference takes like a `v` tag; `v*` tags are kept for soaked publication releases. So a domain harness can extend the builder by git reference at a version:
 
 ```json
 {
@@ -236,10 +236,10 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 
    ```bash
    hb update
-   hb upgrade
+   hb upgrade --locked
    ```
 
-   `hb update` re-resolves every base, including the builder that the domain extends, and every range pin, and writes the new pins into `hornbook.lock.json`, so it is the preview. It prints JSON whose `changes` array holds one line per added (`+`), removed (`-`) or moved (`~`) pin; a moved base shows as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`. Review that diff before the next step. `hb upgrade` without `--locked` re-resolves bases and range pins itself, so run `hb update` first to see what it will take; `hb upgrade --locked` builds from the pins in the lock as they are. `hb upgrade` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `hornbook.json` (0.1.0 to 0.2.0 in the example). Commit `hornbook.json` and `hornbook.lock.json` together.
+   `hb update` re-resolves every base, including the builder that the domain extends, every range pin and every unpinned git component (what `hb component add <id> <kind> --git <repo>` writes), and writes the new pins into `hornbook.lock.json`, so it is the preview. It prints JSON whose `changes` array holds one line per added (`+`), removed (`-`) or moved (`~`) pin; a moved base shows as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`. Review that diff before the next step. `hb upgrade --locked` takes exactly the reviewed pins in the lock, and refuses with nothing changed when the lock is missing or stale; a plain `hb upgrade` resolves bases, range pins and unpinned git components again, so it may take a tag published after the preview. `hb upgrade --locked` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `hornbook.json` (0.1.0 to 0.2.0 in the example). Commit `hornbook.json` and `hornbook.lock.json` together.
 
 8. **Undo with `hb rollback`.** The previous installed release becomes active. Review settings and pins separately and inspect the working tree before deciding what to keep. To restore the layout after a name change, first reverse the recorded moves. See [Move an existing project to the Hornbook names](updating.md#move-an-existing-project-to-the-hornbook-names).
 

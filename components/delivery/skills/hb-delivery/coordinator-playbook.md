@@ -266,7 +266,7 @@ A project extends its harness through a task, never by editing generated paths:
 
 - Add the project's own skill, plugin, check or token-saving component in its `hornbook.json`: `hb component add <id> <kind> --local <path>`, `hb component enable <id>` for a shipped optional one, or a `checks` entry. A shared harness for the project's field is built on with `extends`. Then `hb upgrade` builds and activates the release.
 - A project does not change shipped workflows or components: it adds its own and proposes changes to shipped ones upstream.
-- A base moves only on purpose. `hb outdated` shows a newer tag of a pinned `git:` base, `hb update` re-pins it and prints the move, and `hb upgrade` takes it into a new release. `hb rollback` makes the previous release active again but leaves the new pin in the lock, so the next `hb upgrade` takes the newer base again unless the pin is moved back.
+- A base moves only on purpose. `hb outdated` shows a newer tag of a pinned `git:` base, `hb update` re-pins bases and range or unpinned git components and prints the moves, and `hb upgrade --locked` takes exactly those reviewed pins into a new release; a plain `hb upgrade` resolves again and may take a newer tag. `hb rollback` makes the previous release active again but leaves the new pin in the lock, so the next `hb upgrade` takes the newer base again unless the pin is moved back.
 - The guide's "Making it yours" and "Building a domain harness" sections in `guide.md` give the manifest fields and merge rules.
 
 ## After a harness update

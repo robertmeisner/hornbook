@@ -4047,6 +4047,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        the coordinator, PO or a delegate records that tasks at DONE later landed on another branch by
                                        this full commit id on origin's branch (after a squash or rebase merge, the merge commit):
                                        one landing receipt each, in one write; stage, version and acceptance stay; a repeat writes nothing
+                                       on a private workflow route the commit must also contain the accepted integration commit, and the
+                                       receipt goes to the private ledger
   list [--closed | --all]              closed tasks are left out; --closed lists only them, --all every task
   claim <id> | next | heartbeat <id> | release <id> --reason R
   refresh <id> [--no-push]             merge the workflow remote's integration target into a stale task branch after a release;

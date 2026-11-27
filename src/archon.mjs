@@ -1760,7 +1760,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const route = runRoute(project);
   // The protected recheck still reads origin only; its private route belongs to a later slice. hornbook-integrate lands on
   // the route's remote (DH-1075).
-  if (route.key && requireStepBoundary) throw new Error('a protected recheck is unavailable while private workflow routing is staged; nothing launched');
+  if (route.key && requireStepBoundary) throw new Error('a protected recheck is unavailable on a private workflow route; nothing launched');
   if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId });
   refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });

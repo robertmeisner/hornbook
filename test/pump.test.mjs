@@ -20,8 +20,9 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 
 // The facts and actions of one project, as plain values; every action taken is kept in `calls`.
 // `running` is what hb's own run records list as running; null when they cannot be read. `launches` is what they show
-// being launched: { tasks, unnamed }, nothing by default; a test may change it between reads.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {} } = {}) {
+// being launched: { tasks, unnamed }, nothing by default; a test may change it between reads. `stages` is a task's
+// stage as read again just before its groom; REFINING with no condition by default.
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {} } = {}) {
   const calls = [], lines = [];
   let n = 0;
   const io = {
@@ -56,6 +57,7 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
     },
     roles: (id) => roles[id] ?? { coordinator: ACTOR, po: 'human:po' },
     refining: () => refining.map((t) => (typeof t === 'string' ? { id: t, condition: null } : t)),
+    status: (id) => (stages[id] instanceof Error ? (() => { throw stages[id]; })() : { stage: 'REFINING', condition: null, ...stages[id] }),
     brief: () => ({ claims: [], decisions: [], next: [], ...brief }),
     running: () => running,
     launches: () => ({ tasks: [...(launches.tasks ?? [])], unnamed: [...(launches.unnamed ?? [])] }),
@@ -263,6 +265,17 @@ test('a task is not groomed when it is paused, waits for a decision, runs alread
     'NEEDS COORDINATOR: DH-42 has an open question for the owner: material: owner: which?',
     `NEEDS COORDINATOR: the groom of DH-43 did not pass (run old-groom); read it with hb run --check old-groom --as ${ACTOR}, fix the cause, then start it again with hb run hornbook-groom --task DH-43 --as ${ACTOR}`,
   ]);
+});
+
+test('a task approved READY after the cycle read its refining list is not groomed, and the skip is said once', async () => {
+  // DH-50 is still in the list, but its stage read just before the groom is READY; DH-51 is still REFINING and is groomed.
+  const p = fake({ refining: ['DH-50', 'DH-51', 'DH-52'], stages: { 'DH-50': { stage: 'READY' }, 'DH-52': new Error('ledger busy') } });
+  assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
+  await p.cycle(0, 3);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
+  assert.deepEqual(p.lines.filter((l) => l.includes('DH-50')), ["DH-50 is READY now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom"]);
+  // A stage that cannot be read again starts nothing, said once.
+  assert.deepEqual(p.lines.filter((l) => l.includes('DH-52')), ["DH-52's stage could not be read again (ledger busy); this pump starts no groom of it now"]);
 });
 
 test('a groom that passed starts its adjudication once, in the cycle that records it', async () => {

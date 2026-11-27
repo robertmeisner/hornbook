@@ -43,6 +43,7 @@ In interactive Claude Code on Linux or macOS, use `hb-delegate` to read selected
 - [AGENTS.md](AGENTS.md) — this repository's rules, read before working here.
 - [docs/guide/overview.md](docs/guide/overview.md) — what the harness is and where work goes.
 - [docs/capabilities.md](docs/capabilities.md) — what works, what is blocked, and the support matrix.
+- [Moving a project's own harness into a domain harness](docs/guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness) — `hb extract` and the route that lets other projects reuse what this one added.
 
 ## Details
 

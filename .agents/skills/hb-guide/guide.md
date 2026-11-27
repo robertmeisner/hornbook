@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.246.
+Applies to builder 0.12.248.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -61,19 +61,21 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
 - [`guide/tasks.md`](guide/tasks.md): the fields of a task, its stages from idea to done, closing and splitting.
   - [Everyday use](guide/tasks.md#everyday-use) covers target validation at save, READY approval, source copy and fresh claim. Use a literal branch name or locally resolvable commit revision for `baseline` and a literal branch on the workflow remote for `integration`, with `origin` as the default. Omit `--source-task` to use ledger defaults when a source field is invalid. Correct an approved card through the [target correction procedure](guide/landing.md#correcting-a-tasks-integration-target).
-    - Omit `workflowRemote` to use the default `origin` route. The installed release gate uses local Git evidence before route discovery and refuses when an integration ref's activation exists but its objects are unavailable. The landing route is checked before recording push intent. Local file URLs must round-trip through path parsing unchanged. On older Git, discovering a separate Git directory from a linked worktree requires a verified `core.worktree`. See the endpoint identity, worktree, manifest and retained-host requirements in [Private workflow remote](guide/tasks.md#private-workflow-remote). In a release that supports it, `hb run` starts, continues and delivers managed runs on that route: see [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote).
+    - Omit `workflowRemote` to use the default `origin` route. The installed release gate uses local Git evidence before route discovery and refuses when an integration ref's activation exists but its objects are unavailable. The landing route is checked before recording push intent. Local file URLs must round-trip through path parsing unchanged. On older Git, discovering a separate Git directory from a linked worktree requires a verified `core.worktree`. See the endpoint identity, worktree, manifest and retained-host requirements in [Private workflow remote](guide/tasks.md#private-workflow-remote). In a release that supports it, `hb run` starts, continues and delivers managed runs on that route: see [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote); from DH-1075, `hb deliver`, `hornbook-integrate` and `hb lane` also land there: see [Landing on a private workflow remote](guide/landing.md#landing-on-a-private-workflow-remote).
     - [The fields of a task](guide/tasks.md#the-fields-of-a-task)
     - [Handing existing tasks to another agent](guide/tasks.md#handing-existing-tasks-to-another-agent)
     - [A task from idea to done](guide/tasks.md#a-task-from-idea-to-done)
     - [One actor who holds every role](guide/tasks.md#one-actor-who-holds-every-role)
+    - [Filing outside events](guide/tasks.md#filing-outside-events): `hb intake github` files labelled open GitHub issues, and `hb task intake` any outside event, as inert IDEA tasks labelled intake, the text quoted as data, once per source and at most 5 per call.
     - [Closing an idea](guide/tasks.md#closing-an-idea)
     - [Splitting a task](guide/tasks.md#splitting-a-task)
     - [Viewing the backlog on a scratch board](guide/tasks.md#viewing-the-backlog-on-a-scratch-board)
-- [`guide/landing.md`](guide/landing.md): the integration target, work delivered outside the workflows and protected branches.
+- [`guide/landing.md`](guide/landing.md): the integration target, work delivered outside the workflows, protected branches and landing on a private workflow remote.
   - [Correcting a task's integration target](guide/landing.md#correcting-a-tasks-integration-target)
   - [Delivered outside the workflows](guide/landing.md#delivered-outside-the-workflows), including exact-range review coverage for earlier code findings.
   - [Recording a later landing](guide/landing.md#recording-a-later-landing)
   - [Landing on a protected branch](guide/landing.md#landing-on-a-protected-branch)
+  - [Landing on a private workflow remote](guide/landing.md#landing-on-a-private-workflow-remote)
 - [`guide/findings.md`](guide/findings.md): weighing, rechecking, recording coverage and answering review findings.
   - [Interrupted post-fix checks](guide/findings.md#interrupted-post-fix-checks)
   - [Weighing findings](guide/findings.md#weighing-findings)
@@ -124,6 +126,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Archon projects and probes](guide/customising.md#archon-projects-and-probes)
     - [Archon worktree entries in your Git settings](guide/customising.md#archon-worktree-entries-in-your-git-settings)
     - [Building a domain harness](guide/customising.md#building-a-domain-harness)
+    - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness), with `hb extract`
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
   - [Spend limits](guide/models.md#spend-limits)

@@ -91,6 +91,30 @@ test('the active implementer cannot select the lane even when also coordinator',
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'codex:w1', fail: true }), /implementer/);
 });
 
+test('a claimant who is the coordinator or PO can return its fast-lane task to the full route, another claimant cannot', () => {
+  // Selects the lane, approves READY and claims the task as `claimant`, after `fields` set its roles.
+  const claimedBy = (claimant, fields) => {
+    const { project } = fixtures.tasks(1);
+    if (fields) refine(project, 'DH-1', 'claude:coord', fields);
+    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+    task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: fields?.po ?? 'human:robert' });
+    task(project, ['claim', 'DH-1'], { as: claimant });
+    return project;
+  };
+  for (const [claimant, fields] of [['claude:coord'], ['codex:w2', { po: 'codex:w2' }]]) {
+    const project = claimedBy(claimant, fields);
+    assert.match(task(project, ['fast-lane', 'DH-1', '--full'], { as: claimant }), /Full route selected for DH-1/, claimant);
+    const status = task(project, ['show', 'DH-1', '--json']).derived;
+    assert.equal(status.stage, 'REFINING', claimant);
+    assert.equal(status.claim, null, claimant);
+    assert.ok(!status.ignored.some((r) => r.reason === 'the implementer cannot select the fast lane'), claimant);
+  }
+  const project = claimedBy('codex:w1');
+  assert.match(task(project, ['fast-lane', 'DH-1', '--full'], { as: 'codex:w1', fail: true }), /only the coordinator or PO may select the fast lane/);
+  assert.equal(task(project, ['show', 'DH-1', '--json']).derived.claim.actor.id, 'codex:w1');
+});
+
 const fake = (stats, patch = 'patch') => (_repo, args) => args.includes('--numstat') ? stats : patch;
 const base = 'a'.repeat(40), head = 'b'.repeat(40);
 const numstat = (files) => files.map(([file, lines]) => `${lines}\t0\t${file}\0`).join('');

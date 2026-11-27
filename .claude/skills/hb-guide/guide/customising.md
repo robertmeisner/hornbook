@@ -103,14 +103,19 @@ A domain harness is a repository of your own that builds on this builder for ano
 
 **What a domain harness can change.** Through its `hornbook.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `checkSetup`, `limits`, `testBudget` values, `checkLimitSeconds`, `release` (`checks`, `include` and `after`, which `hb release` reads in a source checkout), `archon` settings (provider, model, effort) and `policy.append` lines.
 
-**What it cannot change.** Projects cannot change or remove shipped workflows; add domain-specific workflows of their own and propose improvements upstream. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
+**What it cannot change.** The build does not stop a project from removing, disabling or replacing the shipped `workflows` component, but a project that does so has no delivery workflows: the shipped policy asks agents to add domain-specific workflows of their own and to propose changes to the shipped ones upstream instead. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
 
 **Merge rules.** These are the rules `src/manifest.mjs` applies when a file extends a base:
 
-- A component merges by id, one level deep: a field you set replaces the base's field of the same name. `source` is one field, so a `source` you set replaces the base's whole source. `{ "enabled": false }` keeps everything else and disables the component; `null` removes it.
-- `checks`, `archon`, `limits`, `testBudget` and `optimisation` merge key by key.
+- A component merges by id, one level deep: a field you set replaces the base's field of the same name. `source` is one field, so a `source` you set replaces the base's whole source. `{ "enabled": false }` keeps everything else and disables the component; `null` removes it. A disabled tool component, such as `"rtk": { "enabled": false }`, stays listed in the release but is not downloaded by `hb apply` or `hb tools`, gets no hook from hb (`hb apply` removes the Codex project hook entry it wrote earlier), and `hb doctor` shows its row as disabled without checking or suggesting its hooks. A command that needs a disabled Archon that is not installed stops with `Archon is not installed: the archon component is disabled, so hb tools does not install it`.
+- `checks`, `archon`, `limits`, `testBudget`, `optimisation` and `improvement` merge key by key.
+- `checks` also takes the single string `"none"`, which declares that no internal check runs: a file's own `"none"` replaces an inherited map, and a file's own map, an empty one included, replaces an inherited `"none"`.
+- `providers` merge by provider, then by vendor under its `keys`.
+- An inherited `archon.workflowPlugins` list, when the file sets none of its own, drops the ids the file removes with `null`.
 - `policy.append` lines are the base's lines followed by yours.
 - Other top-level keys, such as `name`, `version`, `modelSet`, `jev` and `agents`, take the value the extending file sets, and the base's value otherwise.
+
+`hb component add` with an id the base already has writes that id into the extending file, so its fields merge over the inherited component by the first rule.
 
 **Layout.** The example below is a `2d-game` repository. Its files are:
 
@@ -122,7 +127,7 @@ A domain harness is a repository of your own that builds on this builder for ano
   plugin/.claude-plugin/plugin.json              {"name": "sprite-plugin"}
 ```
 
-Its `hornbook.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `git:owner/repo@0.12//profiles/default` reads the builder's profile:
+Its `hornbook.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `git:owner/repo@0.12//profiles/default` reads the builder's profile. From 0.12.245 on, the builder repository tags each release with its plain version, such as `0.12.246` with no `v` prefix, which a version reference takes like a `v` tag; `v*` tags are kept for soaked publication releases. So a domain harness can extend the builder by git reference at a version:
 
 ```json
 {
@@ -231,14 +236,42 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 
    ```bash
    hb update
-   hb upgrade
+   hb upgrade --locked
    ```
 
-   `hb update` re-resolves every base, including the builder that the domain extends, and writes the new pins into `hornbook.lock.json`. When a base moves it prints a line such as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`; review that diff before the next step. `hb upgrade` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `hornbook.json` (0.1.0 to 0.2.0 in the example). Commit `hornbook.json` and `hornbook.lock.json` together.
+   `hb update` re-resolves every base, including the builder that the domain extends, every range pin and every unpinned git component (what `hb component add <id> <kind> --git <repo>` writes), and writes the new pins into `hornbook.lock.json`, so it is the preview. It prints JSON whose `changes` array holds one line per added (`+`), removed (`-`) or moved (`~`) pin; a moved base shows as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`. Review that diff before the next step. `hb upgrade --locked` takes exactly the reviewed pins in the lock, and refuses with nothing changed when the lock is missing or stale; a plain `hb upgrade` resolves bases, range pins and unpinned git components again, so it may take a tag published after the preview. `hb upgrade --locked` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `hornbook.json` (0.1.0 to 0.2.0 in the example). Commit `hornbook.json` and `hornbook.lock.json` together.
 
 8. **Undo with `hb rollback`.** The previous installed release becomes active. Review settings and pins separately and inspect the working tree before deciding what to keep. To restore the layout after a name change, first reverse the recorded moves. See [Move an existing project to the Hornbook names](updating.md#move-an-existing-project-to-the-hornbook-names).
 
 **The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the manifest version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
+
+### Moving a project's own harness into a domain harness
+
+A project that already uses the harness often adds its own skills, plugins, checks and policy lines to `hornbook.json`. To reuse them in other projects, move them into a domain harness folder of their own, which this project and the others then extend. `hb extract <folder>` prints that route as numbered shell steps, run from the project root; it reads only, and hb itself writes, copies and commits nothing. A relative `<folder>` is read from the working directory.
+
+**What moves and what stays.** The folder takes the project's own `components`, `checks`, `checkSetup`, `limits`, `testBudget`, `archon` and `policy`, and the files each local component's folder holds; a component narrowed by `include` gives only the files it selects, and the others stay in the project. `checks: "none"` stays in the project, as the release names the file that declares it. The folder's `hornbook.json` holds its `name` (the folder's name in lower case, as `hb init` makes it), `version` 0.1.0, the `extends` the project has today (`hb:<name>` or its `git:` reference) and the moved keys. Every other key stays in the project, such as `name`, `version`, `integration`, `modelSet`, `jev`, `agents`, `release` and `checkTiers`, and so does anything outside `hornbook.json`, such as `workflow-models.yaml` or a script a check runs. After the move `hb brief` counts no `policy.append` lines of the project's own, as they now sit in the folder.
+
+**Refusals.** It exits 1 with one line per cause, and prints no steps, when the folder exists (a dangling link included) or is inside the project; when `extends` is absent or a local path; when a local component's folder is outside the project, is the project root or holds a manifest or state folder; when the project still uses the old settings or pin file name (move to the new names first, see [Move an existing project to the Hornbook names](updating.md#move-an-existing-project-to-the-hornbook-names)); or when `hornbook.json`, `hornbook.lock.json` or a file it would move is uncommitted or changed.
+
+**The route.**
+
+1. Pause admissions and settle every run and launch. The release's step caps follow the project's passed runs, so a run that ends between the builds of steps 2 and 5 changes the release and breaks the proof.
+2. `hb build --bump patch` builds the baseline release with a fresh id.
+3. Create the folder, copy the component files and write its `hornbook.json`.
+4. Rewrite the project's `hornbook.json` without the moved keys and with `extends` set to the folder's absolute path; the version step 2 wrote stays.
+5. `hb build` must print step 2's release with `"unchanged": true`.
+6. `hb validate` and `hb install` of that build, then `hb doctor`.
+7. `git rm` of the copied component files, then commit `hornbook.json`, `hornbook.lock.json`, the removed files and the files `hb install` names.
+8. `git init` in the folder, one commit and the tag `v0.1.0`. It stays local: hb prints no remote and no push.
+9. Set `extends` to `git:<folder>@0.1`, run `hb build --bump patch` (it keeps every other pin) and `hb diff` of the step 5 and step 9 builds, and go on only if it shows no component, policy, check or archon change; then `hb validate` and `hb install` of that build, `hb doctor` and the commit as in step 7.
+
+**The two proofs.** Step 5 proves the move by path: the release has the same content digest as the one built just before the switch, so nothing was lost or added. Step 9 proves the move to the tag with `hb diff` before anything is installed; the digest itself changes there, because the release then records the folder's pin as a base (`hornbook.lock.json` pins `v0.1.0` under `bases`).
+
+**Undo before step 7.** If step 5 refuses, or you stop before step 7, restore the two files with `git checkout HEAD -- hornbook.json hornbook.lock.json` and remove the folder. Step 2's build stays under `.hornbook/build/`, so the next release takes a version past its id: edit `version` past it, or bump again. After step 9 the same `git checkout` undoes the switch to the tag.
+
+**A path on this machine.** The committed `extends` names the folder's path on this machine, first as a path and then as a `git:` reference to it, so other clones of the project cannot build until you publish the domain repository and change the reference to its URL. Publishing it is your own step.
+
+**Feeding changes back.** A later improvement goes into the domain repository, not into each project. While a project extends the folder by its path, make the change there and test it with that project's `hb build`; then commit it in the domain repository and tag a new version, such as `v0.1.1`. Every project that extends it by its `git:` reference takes the change with `hb update` and `hb upgrade`, as in [Building a domain harness](#building-a-domain-harness), step 7.
 
 ### Licences in a release
 

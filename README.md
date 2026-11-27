@@ -170,6 +170,8 @@ With `--apply --as <actor>`, it locks both targets, rereads settings at each com
 
 A person who holds every role of a task (product owner, owner, coordinator and implementer) is shown one command, `hb deliver <id> --as <actor>`, by the `next:` lines at an idea, at refining and at a READY task nobody has claimed. The guide's [one actor who holds every role](docs/guide/tasks.md#one-actor-who-holds-every-role) shows the role setup, the whole route and where it stops.
 
+`hb intake github --label <label> --as <actor>` files the open GitHub issues that carry a label as inert IDEA tasks labelled intake, their text quoted as data, once per issue and at most 5 per call, through `hb task intake`; a project runs it by hand or from its own scheduler, as [Filing outside events](docs/guide/tasks.md#filing-outside-events) describes.
+
 ### More documentation
 
 The [guide](docs/guide.md) is an index: its text sits in topic files under `docs/guide/`, and its topic list links each file and each section.

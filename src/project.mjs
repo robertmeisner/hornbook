@@ -4,7 +4,7 @@ import { guardActivation } from './activation.mjs';
 import { claudeConfig, namedFolder } from './claude-config.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
-import { toolInstalled, toolPath } from './tools.mjs';
+import { pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
 import { assertStoreSeparate, RELEASE_LOCK, STATE_DIRS, stateName, statePath, stateRel, workflowLayout, sharedWorkflowFile } from './names.mjs';
@@ -307,7 +307,7 @@ export function liveSkips(project, release, local = readLocal(project)) {
   // A tracked file that already holds the RTK entry has nothing left to report.
   if (trackedCodexHook(project)?.present === false) live.add(SKIP_HOOK_TRACKED);
   if (hookInvalid(project)) { live.add(SKIP_HOOK_JSON); live.add(SKIP_HOOK_SHAPE); }
-  const rtk = release?.tools?.rtk;
+  const rtk = pinnedRtk(release);
   return (local.skipped ?? []).filter((skip) => {
     if (skip === RTK_SKIP) return Boolean(rtk) && (!toolInstalled('rtk', rtk) || !local.entries.some((e) => e.kind === 'codex-hook'));
     return FILE_SKIPS.has(skip) ? live.has(skip) : true;
@@ -324,7 +324,7 @@ function applyLocal(project, release, dir, skipHook = hookInvalid(project)) {
     const policy = fs.readFileSync(path.join(dir, 'policy.md'), 'utf8');
     const cfg = applyCodexConfig(project, policy, skipped);
     if (cfg) entries.push(cfg);
-    const rtk = release.tools.rtk;
+    const rtk = pinnedRtk(release);
     if (skipHook) { /* preserve malformed user file */ } else if (rtk && toolInstalled('rtk', rtk)) {
       const hook = applyCodexHook(project, `"${toolPath('rtk', rtk).replaceAll('\\', '/')}" hook codex`, skipped);
       if (hook) entries.push(hook);

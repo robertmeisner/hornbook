@@ -15,7 +15,7 @@ import { lockName, manifestName, manifestPath, showState, statePath, stateRel } 
 import { forcedLines, install, readActive, readLedger, readPending, readRelease, shellArg, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
-import { assertPlatform, hostPlatform, toolInstalled } from './tools.mjs';
+import { assertPlatform, enabledTools, hostPlatform, toolInstalled } from './tools.mjs';
 
 export function adoptBacklog(dir) {
   const script = statePath(dir, 'bin/task.mjs');
@@ -281,7 +281,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
     replaced = id;
   }
   const built = await buildRelease(project);
-  // The built release names the tools it pins, disabled ones too (hb tools installs all of them): refused before activation.
+  // The built release names the tools it pins, disabled ones too, and the platform check counts them all: refused before activation.
   assertPlatform(readJson(path.join(built.dir, 'release.json')).tools ?? {}, platform);
   const plan = projectPlan(project, built.dir);
   const activation = install(project, built.dir, { force, ignoreUnreadableRuns, onSwitch });
@@ -303,7 +303,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
     if (ui) { record.pending = ui; restart = ui; }
     writeJson(state, record);
   };
-  const missingTools = Object.entries(release.tools ?? {}).some(([name, tool]) => !toolInstalled(name, tool));
+  const missingTools = enabledTools(release).some(([name, tool]) => !toolInstalled(name, tool));
   const localFile = statePath(project, 'local.json');
   const previousLocal = exists(localFile) ? fs.readFileSync(localFile, 'utf8') : null;
   const hadBacklog = exists(path.join(project, 'backlog/.git'));

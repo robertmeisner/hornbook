@@ -8,21 +8,21 @@
     "hornbook-adjudicate": {
       "propose": {
         "usd": 6.33,
-        "samples": 5
+        "samples": 8
       }
     },
     "hornbook-groom": {
       "draft-r1": {
-        "usd": 8.27,
-        "samples": 13
+        "usd": 8.57,
+        "samples": 15
       },
       "grill-structure-r1": {
-        "usd": 4.96,
-        "samples": 13
+        "usd": 5.07,
+        "samples": 15
       },
       "grill-risk-r1": {
         "usd": 4.97,
-        "samples": 13
+        "samples": 15
       },
       "synthesize-r1": {
         "usd": 15,
@@ -95,16 +95,16 @@
     "hornbook-selftest": {},
     "hornbook-task": {
       "review-r1": {
-        "usd": 15,
-        "samples": 19
+        "usd": 14.9,
+        "samples": 20
       },
       "fix-r1": {
-        "usd": 1.58,
-        "samples": 5
+        "usd": 15,
+        "samples": 0
       },
       "review-r2": {
-        "usd": 4.01,
-        "samples": 5
+        "usd": 15,
+        "samples": 0
       },
       "fix-r2": {
         "usd": 15,

@@ -2431,7 +2431,7 @@ const commands = {
       const selection = valid.filter((r) => r.type === 'fast-lane' && versionContinues(model, id, r.taskVersion)).at(-1);
       if (!selection || selection.attestation !== 'observable') throw refuse('no authorized fast lane selection for this task version');
       const d = model.derived(id);
-      if (d.stage !== 'VERIFY' || !d.reviewedHead || d.reviewedHead !== d.inputs.taskBranch) throw refuse('the current task head needs independent review before diff attestation');
+      if (d.stage !== 'VERIFY' || !d.reviewedHead || (d.reviewedHead !== d.inputs.taskBranch && d.inputs.refreshMerges?.[0] !== d.inputs.taskBranch)) throw refuse('the current task head needs independent review before diff attestation');
       const result = fastLaneDiff(call.project, d.batchBaseline, d.reviewedHead, fastLaneSettings(model.hb));
       if (result.reason) throw refuse(`${result.reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} for the full route`);
       return { t, valid, selection, d, result };
@@ -2881,7 +2881,7 @@ const commands = {
 
     // A parent has no branch of its own, and a task at VERIFY or later is integrated already: neither is refreshed.
     if (d.children.length) return reply('ineligible', { children: d.children.map((c) => c.id) }, `${id} is a parent task and has no branch of its own; nothing was merged. Refresh a child task instead.`);
-    if (STAGE[d.stage] >= STAGE.VERIFY) return reply('integrates', {}, `${id} is ${d.stage}; it integrates as it is, so nothing was merged. A merge would send it back to REVIEW, so its branch is refreshed only at IMPLEMENTING or REVIEW.`);
+    if (STAGE[d.stage] >= STAGE.VERIFY) return reply('integrates', {}, `${id} is ${d.stage}; it integrates as it is, so nothing was merged; its branch is refreshed only at IMPLEMENTING or REVIEW.`);
     if (!['IMPLEMENTING', 'REVIEW'].includes(d.stage)) return reply('ineligible', {}, `${id} is ${d.stage}; a task branch is refreshed only at IMPLEMENTING or REVIEW, so nothing was merged.`);
 
     const active = activeRelease();

@@ -916,6 +916,11 @@ export function asker(repo, store = memoryStore()) {
       const res = git(repo, ['rev-list', '--count', `${a}..${b}`], { allowFail: true });
       return { value: res.ok ? Number(res.out) : null, keep: res.ok };
     }),
+    // The first-parent line of a..b, newest first, each entry the commit id and then its parents, or null when git cannot read it.
+    firstParents: (a, b) => ask('f', a, b, () => {
+      const res = git(repo, ['rev-list', '--first-parent', '--parents', `${a}..${b}`], { allowFail: true });
+      return { value: res.ok ? res.out.split('\n').filter(Boolean).map((l) => l.split(' ')) : null, keep: res.ok };
+    }),
     patchId: (a, b) => ask('p', a, b, () => {
       const diff = git(repo, ['diff', '--no-color', '--binary', a, b, '--', '.', ':(exclude)backlog'], { allowFail: true });
       if (!diff.ok) return { value: null, keep: false };
@@ -924,6 +929,25 @@ export function asker(repo, store = memoryStore()) {
       return { value: res.out.split(' ')[0] || 'empty', keep: res.ok };
     }),
   };
+}
+
+// The refresh merges that keep a review covering a moved task branch head (DH-1103): the commits after the reviewed head
+// on the head's first-parent line, newest first, when each is a two-parent merge of a commit the integration branch
+// (as last fetched) holds and the task's patch on the newest merge's second parent is the reviewed one, as lane prep
+// compares a merge. Null otherwise, also when git cannot answer.
+export function refreshCover(ask, { reviewed, head, integrationTip, batchBaseline }) {
+  if (!reviewed || !head || reviewed === head || !integrationTip || !ask.isAncestor(reviewed, head)) return null;
+  const line = ask.firstParents(reviewed, head);
+  if (!line?.length) return null;
+  let next = head;
+  for (const [commit, first, second, ...more] of line) {
+    if (commit !== next || !second || more.length || !ask.isAncestor(second, integrationTip)) return null;
+    next = first;
+  }
+  if (next !== reviewed) return null;
+  const merged = line[0][2];
+  const before = ask.patchId(ask.mergeBase(merged, reviewed) ?? batchBaseline, reviewed);
+  return before !== null && before === ask.patchId(merged, head) ? line.map(([commit]) => commit) : null;
 }
 
 // The first claim since the last release wins; a later claim by another actor is superseded. The holder's own later
@@ -1231,6 +1255,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // so an unresolved integration recheck still reopens the finding at ACCEPTANCE, never at VERIFY.
   const integrationBranch = task.meta.integration || model.hb?.integration || 'main';
   const integrationTip = integrationSha(model, ask, integrationBranch);
+  // Clean merges of the integration branch after the reviewed head keep its review (DH-1103); readers outside this
+  // derivation test inputs.refreshMerges?.[0] === inputs.taskBranch.
+  const refreshMerges = !ledgerOnly && repo && taskHead && reviewedHead && reviewedHead !== taskHead
+    ? refreshCover(ask(), { reviewed: reviewedHead, head: taskHead, integrationTip, batchBaseline }) : null;
+  if (refreshMerges) inputs.refreshMerges = refreshMerges;
+  const headReviewed = reviewedHead === taskHead || !!refreshMerges;
   // Without Git, the last verify's recorded ancestry attestation stands in for membership of the integration branch.
   const onIntegration = (h) => (ledgerOnly ? !!(verify && verify.repairedIntegrationHeads?.includes(h))
     : !!repo && !!integrationTip && ask().isAncestor(h, integrationTip));
@@ -1267,7 +1297,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       }
       const outstanding = branchRepairs.filter((r) => !r.repair);
       if (outstanding.length) reasons.push(`accepted findings need independent repair evidence: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
-      if (!ledgerOnly && taskHead && reviewedHead !== taskHead) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
+      if (!ledgerOnly && taskHead && !headReviewed) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
     }
     ok = gate('VERIFY', reasons);
   }
@@ -1395,7 +1425,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   if (selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
     const diff = repo ? fastLaneDiff(repo, batchBaseline, reviewedHead, fastLaneSettings(model.hb)) : { reason: 'diff unavailable' };
     const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === batchBaseline && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible'));
-    fastLane = { selected: true, eligible: !!attestation && !diff.reason && reviewedHead === taskHead, reason: diff.reason ?? (!attestation ? 'diff attestation missing or stale' : reviewedHead !== taskHead ? 'revision changed after review' : null), ...(!diff.reason && { digest: diff.digest }) };
+    fastLane = { selected: true, eligible: !!attestation && !diff.reason && headReviewed, reason: diff.reason ?? (!attestation ? 'diff attestation missing or stale' : !headReviewed ? 'revision changed after review' : null), ...(!diff.reason && { digest: diff.digest }) };
   }
   // A claim's paths follow the counted path changes recorded after it; a role change moves no paths but still joins the
   // versions the walk crosses, so a path change after a role-only save is found. Every reader of the claim (who,

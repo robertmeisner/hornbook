@@ -52,6 +52,7 @@ const validSnapshot = (s, commit) => !!s && s.commit === commit && Array.isArray
   && s.order.every((o) => Array.isArray(o) && o.length === 3 && typeof o[0] === 'string' && Number.isInteger(o[1]) && isId(o[2]));
 
 const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v),
+  f: (v) => Array.isArray(v) && v.every((l) => Array.isArray(l) && l.length > 0 && l.every(isId)),
   // The owner and the version of a task at a ledger commit (state.mjs, pointKey).
   o: (v) => typeof v === 'string', v: (v) => v === null || isId(v) };
 const validAnswer = (k, v) => ANSWER[k.split(':')[0]]?.(v) ?? false;

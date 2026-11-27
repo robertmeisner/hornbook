@@ -17,7 +17,7 @@ export function requiredWorkflowPlugins(release, steps) {
 
 // One offline list in the main checkout, under the same configuration the run hands to Archon.
 // Report every unmet plugin and the first known failing name for the refusal reproduction.
-export function workflowPluginsProblem(project, release, plugins, { base, noWorktree, env = process.env, timeoutMs = LIST_TIMEOUT_MS, list = (cwd, chosenEnv) => listPlugins(cwd, chosenEnv, timeoutMs) } = {}) {
+export function workflowPluginsProblem(project, release, plugins, { base, baseRef, noWorktree, env = process.env, timeoutMs = LIST_TIMEOUT_MS, list = (cwd, chosenEnv) => listPlugins(cwd, chosenEnv, timeoutMs) } = {}) {
   if (!plugins.length) return null;
   const config = claudeConfig(release.archon, env);
   // Resolve relative step PATH entries from the project, even though Claude lists from the main checkout.
@@ -52,7 +52,8 @@ export function workflowPluginsProblem(project, release, plugins, { base, noWork
     const entry = rows?.find((row) => row?.id === name);
     if (!entry || entry.enabled !== true || entry.errors?.length) fail(' is missing, disabled or reports errors');
     if (!noWorktree) {
-      const ref = 'origin/' + (base || '<no base branch>');
+      // baseRef is the base on the run's workflow route (DH-1074); origin's tracking ref otherwise.
+      const ref = base ? baseRef ?? 'origin/' + base : 'origin/<no base branch>';
       const tree = base && git(project, 'ls-tree', '-r', '--name-only', ref, '--', ':(literal).claude/skills/' + plugin.dir + '/');
       if (!tree?.ok || !tree.stdout.trim()) fail(': .claude/skills/' + plugin.dir + '/ has no readable files on ' + ref);
     }

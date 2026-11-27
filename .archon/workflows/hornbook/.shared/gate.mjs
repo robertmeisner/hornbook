@@ -16,6 +16,17 @@ const sha256 = (d) => createHash('sha256').update(d).digest('hex');
 const hashFile = (f) => sha256(fs.readFileSync(f).toString('latin1').replace(/\r\n/g, '\n'));
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 const die = (msg) => { console.error(`GATE FAILED: ${msg}`); process.exit(1); };
+// DH-1074: a run on a private workflow route reads the ledger, task and integration branches under the route's tracking
+// refs, which hb run names in HB_WORKFLOW_REFS and only the task script fetches, through the verified destination.
+// Without it the run is on origin and reads refs/remotes/origin as before.
+const routeRefs = () => {
+  const value = process.env.HB_WORKFLOW_REFS;
+  if (value === undefined || value === '') return null;
+  if (!/^refs\/hb\/workflow\/[0-9a-f]{64}$/.test(value)) die(`HB_WORKFLOW_REFS is not a workflow route prefix: ${JSON.stringify(value)}`);
+  return value;
+};
+const routeRef = (branch) => `${routeRefs() ?? 'refs/remotes/origin'}/${branch}`;
+const ledgerRef = () => (routeRefs() ? routeRef('hb/backlog') : 'origin/hb/backlog');
 // hb hands a long run message through a file: the last line of the short message names the file and its sha256. null when
 // no line starts with the label (the message itself is the run message); undefined when the pointer does not parse.
 const RUN_MESSAGE_LABEL = 'Run message:';
@@ -459,7 +470,7 @@ function projectCheckout() {
 function ledgerVerifyReceipt(project, task, run) {
   const at = (...args) => spawnHidden('git', ['-C', project, ...args], { encoding: 'utf8', maxBuffer: 1 << 28 });
   const found = [];
-  for (const ref of ['refs/remotes/origin/hb/backlog', 'refs/heads/hb/backlog']) {
+  for (const ref of [routeRef('hb/backlog'), 'refs/heads/hb/backlog']) {
     if (at('rev-parse', '--verify', '-q', `${ref}^{commit}`).status !== 0) continue;
     const listed = at('ls-tree', '-r', '--name-only', ref, '--', `receipts/${task}/`);
     if (listed.status !== 0) continue;
@@ -696,7 +707,7 @@ async function groomBaseline(outDir) {
   const ref = task.meta?.baseline;
   if (typeof ref !== 'string' || !ref.trim()) die('groom baseline is missing');
   let baseline;
-  for (const revision of [`refs/remotes/origin/${ref}`, ref, `refs/heads/${ref}`]) {
+  for (const revision of [routeRef(ref), ref, `refs/heads/${ref}`]) {
     // A commit type hint can disambiguate a hex prefix shared with a non-commit.
     const input = /^[0-9a-f]{4,64}$/i.test(revision) ? `${revision}^{commit}` : revision;
     const resolved = git('rev-parse', '--verify', '--end-of-options', input);
@@ -1274,7 +1285,10 @@ function commits(outDir) {
   if (Number(count) === 0 && !batch) die(`no commits on this branch since the run started at ${short}`);
   const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
   if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run hornbook-task --task <ID> --as <actor>, or set it to the task's integration branch");
-  const ref = `origin/${integration}`;
+  const ref = routeRefs() ? routeRef(integration) : `origin/${integration}`;
+  if (routeRefs() && spawnHidden('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' }).status !== 0) {
+    die(`cannot resolve ${ref}, the integration branch ${JSON.stringify(integration)} on the run's private workflow route. Push that exact branch to the workflow remote under existing authority, or correct the task's integration field through its PO (hb task scope-change <ID> --reason <reason> --regrill --as <po-or-delegate>), then retry the task run as its claimant.`);
+  }
   if (spawnHidden('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' }).status !== 0) {
     die(`cannot resolve ${ref}: this local ref is unavailable. Branch (literal JSON data): ${JSON.stringify(integration)}. Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${integration}:refs/remotes/origin/${integration}`)}. If the branch exists remotely, fetch that exact refspec from origin to populate the missing tracking ref, including in single-branch clones. If it exists only locally, push that exact branch under existing authority. If the task's target is wrong, its PO or recorded delegate runs hb task scope-change <ID> --reason <reason> --regrill --as <po-or-delegate>, then edit the integration field in the task file and save: hb task save <ID> --as <po-or-delegate>. Re-groom: hb run hornbook-groom --task <ID> --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then approve that exact new version: hb task ready <ID> --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim <ID> --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily. Then retry the task run as its claimant.`);
   }
@@ -1961,9 +1975,16 @@ function approved(outDir) {
   console.log(`review ${r.n} approved ${now}`);
 }
 
+// On a private route a forced task-script read fetches every branch of the workflow remote into the route's refs.
+function routedFetch(fail, id) {
+  const r = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', id, '--json'], { encoding: 'utf8', env: { ...process.env, HB_FETCH_WINDOW: '0' }, timeout: 120000 });
+  if (r.status !== 0) die(`${fail}: ${(r.stderr ?? '').trim() || r.error?.message || 'the task script failed'}`);
+}
+
 const refLock = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/ref-lock.mjs'))).href);
 // A fetch that loses a ref-lock race with another git process in this repository is tried again, as hb task does.
-async function fetchRefs(fail, refspec) {
+async function fetchRefs(fail, refspec, id) {
+  if (routeRefs()) return routedFetch(fail, id);
   const { isLockRace, lockRetry, LOCK_ATTEMPTS } = await refLock();
   const res = lockRetry(() => { const r = git('fetch', '-q', 'origin', refspec); return { ok: r.status === 0, err: (r.stderr ?? '').trim() }; });
   if (!res.ok) die(isLockRace(res.err) ? `${fail} after ${LOCK_ATTEMPTS} attempts: ${res.err}` : `${fail}: ${res.err}`);
@@ -1972,9 +1993,9 @@ async function fetchRefs(fail, refspec) {
 async function loadTask(outDir, args) {
   const id = String(args).trim().split(/\s+/)[0];
   if (!id) die('message must start with the task id');
-  await fetchRefs('cannot fetch the ledger', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+  await fetchRefs('cannot fetch the ledger', '+refs/heads/hb/*:refs/remotes/origin/hb/*', id);
   // --related adds the tasks the drafter must know about (DH-928); it prints nothing to stdout here.
-  const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', id, '--ref', 'origin/hb/backlog', '--json', '--related'], { encoding: 'utf8' });
+  const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', id, '--ref', ledgerRef(), '--json', '--related'], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load ${id}: ${res.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'task.json'), res.stdout);
   const task = JSON.parse(res.stdout);
@@ -2037,7 +2058,7 @@ function splitState(task) {
   const d = task?.derived;
   if (!d || typeof d !== 'object') return { fixed: true, reason: 'task.json has no derived state' };
   if (d.claim) return { fixed: true, reason: `the task is claimed by ${d.claim.actor?.id ?? 'an actor'}` };
-  const ref = `refs/remotes/origin/hb/task/${task.id}`;
+  const ref = routeRef(`hb/task/${task.id}`);
   const branch = git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
   let head;
   if (branch.status === 0) head = branch.stdout.trim();
@@ -2045,7 +2066,7 @@ function splitState(task) {
     if (d.inputs?.taskBranch) return { fixed: true, reason: `the ledger names a head for ${ref}, which cannot be read` };
     return { fixed: false, reason: `the task is unclaimed and ${ref} does not exist` };
   } else return { fixed: true, reason: `cannot read ${ref}: ${branch.stderr.trim()}` };
-  const base = d.batchBaseline ?? (task.meta?.integration ? `refs/remotes/origin/${task.meta.integration}` : null);
+  const base = d.batchBaseline ?? (task.meta?.integration ? routeRef(task.meta.integration) : null);
   if (!base) return { fixed: true, reason: 'the task names no batch baseline or integration branch to compare with' };
   const count = git('rev-list', '--count', `${base}..${head}`);
   if (count.status !== 0) return { fixed: true, reason: `cannot compare ${ref} with ${base}: ${count.stderr.trim()}` };
@@ -2096,7 +2117,7 @@ function stepPicks() {
 // refs only. A part git cannot answer is null.
 function integrationFacts(task) {
   const branch = task.meta?.integration || 'main';
-  const ref = `refs/remotes/origin/${branch}`;
+  const ref = routeRef(branch);
   const tip = gitOut('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
   const last = tip ? gitOut('log', '-1', '--format=%H %s', ref, '--', stateRel('.', 'active.json')) : null;
   const [hash, ...subject] = (last ?? '').split(' ');
@@ -2367,8 +2388,8 @@ const adjudicate = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/l
 
 // The current open material findings for "<id> <subject>": a fresh ledger fetch, then the task script's own query.
 async function currentSelection(id, subject) {
-  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
-  const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
+  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*', id);
+  const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'findings', id, '--subject', subject, '--ref', ledgerRef(), '--json'], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load findings for ${id}: ${(res.stderr ?? '').trim() || res.error?.message || 'the task script failed'}`);
   try { return JSON.parse(res.stdout); } catch (e) { die(`cannot read findings for ${id}: ${e.message}`); }
 }
@@ -2504,8 +2525,8 @@ async function currentRecheck(id, subject, target, covered, protectedRun) {
         || (covered && selection.covered?.receipt !== covered)) die('protected recheck selection does not match its launch');
     return selection;
   }
-  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
-  const args = ['recheck-target', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json',
+  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*', id);
+  const args = ['recheck-target', id, '--subject', subject, '--ref', ledgerRef(), '--json',
     ...(subject === 'task' ? ['--expect-version', target] : ['--head', target, ...(covered ? ['--covered', covered] : [])])];
   const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), ...args], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load the recheck target for ${id}: ${(res.stderr ?? '').trim() || res.error?.message || 'the task script failed'}`);
@@ -2727,12 +2748,13 @@ async function taskNotes(outDir) {
   let text, task = null;
   try {
     const { lockRetry } = await refLock();
-    const fetched = lockRetry(() => {
+    // On a private route the task script's own read below fetches the ledger through the verified destination.
+    const fetched = routeRefs() ? { ok: true } : lockRetry(() => {
       const r = spawnHidden('git', ['fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], { encoding: 'utf8', timeout: 60000 });
       return { ok: r.status === 0, err: (r.stderr ?? '').trim() || r.error?.message || 'git fetch failed' };
     });
     if (!fetched.ok) throw new Error(`cannot fetch the ledger: ${fetched.err}`);
-    const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', pinned.id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8', timeout: 60000 });
+    const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', pinned.id, ...(routeRefs() ? [] : ['--ref', 'origin/hb/backlog']), '--json'], { encoding: 'utf8', timeout: 60000, ...(routeRefs() && { env: { ...process.env, HB_FETCH_WINDOW: '0' } }) });
     if (res.status !== 0) throw new Error(`cannot load ${pinned.id}: ${(res.stderr ?? '').trim() || res.error?.message}`);
     task = JSON.parse(res.stdout);
     const block = (s) => (typeof s === 'string' && s.trim() ? s.trim() : '(none)');

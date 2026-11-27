@@ -325,6 +325,8 @@ export function resolveWorkflowRoute(project, { primary, checkout, alias }, git)
     ref: (branch) => `${prefix}/${branch}`,
     branch: `hb/ledger/${key}`,
     detail: () => `Git did not complete the request to ${alias}; check its access and repository hooks`,
+    // The verified fetch URL, for an invocation-local Git view (src/archon-gitconfig.mjs). Never written to evidence.
+    fetchUrl: (cwd) => check(cwd).fetch.url,
     matchesReadOnly: (cwd, value) => {
       try { return endpoint(cwd, value, routeGit, alias).repository === expected.repository; } catch { return false; }
     },

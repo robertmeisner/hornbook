@@ -259,6 +259,15 @@ Separate a flaky failure from an environmental fault or a real defect using the 
 Establish the project's coordinator, PO and acceptance owner, their actual actor IDs, recorded delegations, integration permissions, parallel limit and spend boundaries before delivery. Read task history and project rules rather than assuming a delegation. Only the owner changes `parallel.max` (a person, or an agent that is the owner or a ledger-wide owner delegate, with `--channel`); keep claims within that limit. Seek the owner only for decisions reserved to them or not already delegated, including unapproved spend. Follow project release and publication rules and current authorization for any external action.
 
 
+## Extending the harness
+
+A project extends its harness through a task, never by editing generated paths:
+
+- Add the project's own skill, plugin, check or token-saving component in its `hornbook.json`: `hb component add <id> <kind> --local <path>`, `hb component enable <id>` for a shipped optional one, or a `checks` entry. A shared harness for the project's field is built on with `extends`. Then `hb upgrade` builds and activates the release.
+- A project does not change shipped workflows or components: it adds its own and proposes changes to shipped ones upstream.
+- A base moves only on purpose. `hb outdated` shows a newer tag of a pinned `git:` base, `hb update` re-pins it and prints the move, and `hb upgrade` takes it into a new release. `hb rollback` makes the previous release active again but leaves the new pin in the lock, so the next `hb upgrade` takes the newer base again unless the pin is moved back.
+- The guide's "Making it yours" and "Building a domain harness" sections in `guide.md` give the manifest fields and merge rules.
+
 ## After a harness update
 
 At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate after active runs drain. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.

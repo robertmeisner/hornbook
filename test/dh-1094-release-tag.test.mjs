@@ -35,16 +35,20 @@ const POSIX = { skip: process.platform === 'win32' ? 'release.after commands are
 const tags = (cwd) => git(cwd, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/tags');
 
 test('a new release gets the plain annotated tag on its commit, pushed, and a re-run changes nothing', POSIX, () => {
-  const { origin, clone, head } = scratch('new');
+  const { origin, clone, head, older } = scratch('new');
+  // push.followTags would also push a stray local annotated v* tag reachable from the release commit.
+  git(clone, 'config', 'push.followTags', 'true');
+  git(clone, 'tag', '-a', 'v6.6.6', older, '-m', 'stray');
   const first = release(clone, '9.9.9', head);
   assert.equal(first.status, 0, first.stderr);
   assert.equal(git(clone, 'cat-file', '-t', '9.9.9'), 'tag');
   assert.equal(git(clone, 'rev-parse', '9.9.9^{commit}'), head);
   assert.equal(git(clone, 'cat-file', 'tag', '9.9.9').split('\n').at(-1), 'hornbook-9.9.9');
+  assert.match(tags(origin), /^refs\/tags\/9\.9\.9 \S+$/);
+  assert.equal(git(origin, 'tag', '-l', 'v*'), '', 'the release pushes no v* tag');
+  git(clone, 'tag', '-d', 'v6.6.6');
+  assert.equal(git(clone, 'tag', '-l', 'v*'), '', 'the release creates no v* tag');
   assert.equal(tags(origin), tags(clone));
-  assert.match(tags(origin), /^refs\/tags\/9\.9\.9 /);
-  assert.equal(git(clone, 'tag', '-l', 'v*'), '');
-  assert.equal(git(origin, 'tag', '-l', 'v*'), '');
 
   const before = tags(origin);
   const again = release(clone, '9.9.9', head);

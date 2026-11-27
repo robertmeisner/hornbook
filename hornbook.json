@@ -67,7 +67,8 @@
     ],
     "after": [
       "node scripts/sync-legacy-integration.mjs --apply --as \"$HB_RELEASE_ACTOR\" --unless-retired",
-      "if [ -d \"$HOME/tools/hornbook/.git\" ]; then git -C \"$HOME/tools/hornbook\" fetch -q origin \"$HB_RELEASE_BRANCH\" && git -C \"$HOME/tools/hornbook\" checkout -q --detach \"$HB_RELEASE_COMMIT\"; fi"
+      "if [ -d \"$HOME/tools/hornbook/.git\" ]; then git -C \"$HOME/tools/hornbook\" fetch -q origin \"$HB_RELEASE_BRANCH\" && git -C \"$HOME/tools/hornbook\" checkout -q --detach \"$HB_RELEASE_COMMIT\"; fi",
+      "v=\"${HB_RELEASE#hornbook-}\"; t=\"refs/tags/$v\"; c=$(git rev-parse -q --verify \"$HB_RELEASE_COMMIT^{commit}\") && o=$(git ls-remote origin \"$t\" \"$t^{}\") || exit 1; r=$(printf '%s\\n' \"$o\" | sort -k2 | tail -n 1 | cut -f1); l=$(git rev-parse -q --verify \"$t^{commit}\"); for x in $r $l; do [ \"$x\" = \"$c\" ] || { echo \"tag $v is at $x, not the release commit $c\" >&2; exit 1; }; done; if [ -z \"$r\" ]; then [ -n \"$l\" ] || git tag -a \"$v\" \"$c\" -m \"$HB_RELEASE\" || exit 1; git push -q --no-follow-tags origin \"$t\"; fi"
     ]
   },
   "integration": {

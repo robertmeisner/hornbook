@@ -416,6 +416,7 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
   const admission = admitLocal(TEST_TMP, local);
   assert.deepEqual(admission.instances.map(({ id, base, instruction }) => [id, base, instruction]), plan.ids.map(id => [id, base, id]));
   assert.equal(admission.plan.dataset.snapshotSha256, local.dataset.snapshotSha256);
+  assert.deepEqual(admission.plan.grading, { method: 'harbor' });
   assert.throws(() => admitLocal(TEST_TMP, { ...local, dataset: { ...local.dataset, revision: 'f'.repeat(40) } }), /snapshot identity/);
   const unselected = ids.find(id => !plan.ids.includes(id));
   writeFileSync(join(dataset, unselected, 'instruction.md'), 'Changed unselected issue');

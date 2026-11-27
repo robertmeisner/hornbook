@@ -43,7 +43,7 @@ uv run /tmp/observed-seed.py
 
 Run `uv run /tmp/parser-seed.py` again with Docker network mode `none`, UID/GID 1000, the same cache, and `UV_OFFLINE=1` to check the imports. Leave `/testbed` clean at the base with an empty `/logs/verifier` before pinning the final image.
 
-The runner uses Docker network mode `none` and `UV_OFFLINE=1`. Before it launches either arm, the pristine base must produce a valid unresolved report. For each candidate it captures the adapter’s test output and checks the exit status before Harbor’s wrapper discards it. A separate fresh scoring container receives the captured stream and runs the adapter’s scoring section. It requires the parser to observe every expected test and the report to account for each one. An interruption or incomplete report excludes the pair as an infrastructure failure. Harbor grades what the test process prints, so use this trial with ordinary benchmark patches.
+The runner uses Docker network mode `none` and `UV_OFFLINE=1`. Before it launches either arm, the pristine base must produce a valid unresolved report. For each candidate it captures the adapter’s test output and checks the exit status before Harbor’s wrapper discards it. A separate fresh scoring container receives the captured stream and runs the adapter’s scoring section. It requires the parser to observe every expected test and the report to account for each one. An interruption or incomplete report excludes the pair as an infrastructure failure. Harbor grades what the test process prints, so use this trial with ordinary benchmark patches. For grading that ignores printed results, see [Grading methods](#grading-methods).
 
 For the sample export, the following runs with the adapter's dependencies, including `swebench==4.1.0`, in the trusted setup environment and `PYTHONPATH` pointing to `adapters/swebench/src` in the v0.27.0 checkout.
 
@@ -139,6 +139,47 @@ Score cards are written to `<scorecards>/<release-id>/<release-content>/heavy-<r
 If authorization ends, the batch is interrupted, or cleanup fails, the command exits with an error and prints the partial score-card path when the write succeeds. The card keeps completed results and the known wall time, tokens and zero charge from a solver whose container removal failed. A teardown error also reports any authorization stop. The mean harness-minus-plain binary difference uses a seeded 95% interval from 10,000 resampled pairs when two or more complete pairs exist. An excluded pair or an interval that includes zero also makes the result inconclusive.
 
 Give the coordinator the commands, config and release identities, score card, ledger and gate references from the card, and cleanup evidence. Use `docker ps -a --filter name=hb-heavy-` and `docker network ls --filter name=hb-heavy-` before and after the successful pair and after a refused run, for example with a deliberately mismatched model or by closing the authorization prompt before authorizing. A verifier timeout triggers forced removal. If Docker cannot confirm cleanup, the error identifies the exact resource names to check. Record a blocked proof when any prerequisite is missing.
+
+## Grading methods
+
+The runner grades with the Harbor verifier above unless the config sets `"grading": "oracle"`. It refuses any other value. Harbor grading is the compatibility path for every staged instance, but it trusts the output of the test process, so a patch that prints a passing test log can forge a pass.
+
+The [oracle](oracle.mjs) grades only `astropy__astropy-12907` from revision `78f471bf655a3137b2e8a75af1501690ec009ec3` at base `d16bfe05a744909de4b27f5875fe0d4ed41ce607`. Admission refuses an oracle request for any other selection, revision or base before either arm starts. It reuses the staged snapshot, source and verifier image from the setup above and needs no other inputs. The verifier image must provide `/opt/miniconda3/envs/testbed/bin/python` with Astropy importable from `/testbed`.
+
+For each probe the trusted runner starts a fresh verifier container with network mode `none`. On standard input it sends only the probe request, which holds the case name, a fresh attempt ID and the model to build, followed by the candidate diff. Inside, a fixed probe harness checks that `/testbed` is a clean detached checkout at the pinned base, applies the diff, builds the model from `astropy.modeling.models`, calls `separability_matrix` and writes one JSON reply to the container's original standard output. Before it applies the diff it sends all later standard output, its own and the candidate's, to standard error. Standard error carries diagnostics only and is discarded. The runner accepts one reply of at most 4 KiB with exactly `case`, `attempt` and either a boolean `matrix` or `raised: true`, bound to its outstanding case and attempt. It compares the matrix with its own expected matrix and computes the verdict and report. Candidate output, test logs and files written by the candidate are never evidence.
+
+The case set has two probes from the [public issue](https://github.com/astropy/astropy/issues/12906): the flat control `Pix2Sky_TAN() & Linear1D(10) & Linear1D(5)` and the right-nested probe `Pix2Sky_TAN() & (Linear1D(10) & Linear1D(5))`. Both expect the same block-diagonal 4×4 matrix. Before either arm starts, the pristine base must pass the flat control and fail the right-nested probe, or the pair is excluded. An arm passes when both probes match. A complete reply with wrong values, or a reply that the API raised, scores as unsuccessful. A missing reply (`oracle-reply-missing`), an invalid reply or one with wrong dimensions (`oracle-reply-invalid`), and a reply bound to another case or attempt (`oracle-reply-binding`) exclude the pair as an infrastructure failure.
+
+The score card records `plan.grading` with `method`, `oracle` and `caseSetSha256`; Harbor cards record `method: "harbor"`. Each scored attempt records its `reportSha256`. With the oracle, `plan.evidence.<instance>.reports.<arm>` and `plan.evidence.<instance>.baselineReport` hold each trusted report with its `reportSha256`, the SHA-256 of the report's JSON text. A report names the method, oracle, case-set digest, instance, arm (`base`, `harness` or `plain`) and `patchSha256` of the graded diff bytes, then each case's attempt ID, observed matrix and result, and overall success. Both arms and the base use the same oracle and case set.
+
+Limits: the oracle checks one public API on one instance with two probes. A pass covers that probed behavior, not the issue's full test set or the general correctness of the patch, and it is not equivalent to official SWE-bench grading. The candidate's code runs in the probe process and supplies the values the oracle compares, so a patch can still special-case these probes; the oracle attributes each reply to its probe and keeps the expected values and the verdict out of the candidate's reach. The harness imports the patched checkout without rebuilding compiled extensions, which suits this instance's pure-Python fix. A compromise of the Docker host or runtime is outside its scope.
+
+### Offline oracle proof
+
+Run this proof once with the staged config before relying on oracle grades. The operator runs it outside workflow nodes with the local Docker Engine. It uses no solver, model or network.
+
+1. In trusted staging, check `solution/solve.sh` against its snapshot entry, then write the bytes its quoted heredoc produces to a reference file kept outside any sandbox. Record that file's SHA-256 as part of trusted preparation.
+
+   ```sh
+   node --input-type=module -e "
+     import { readFileSync, writeFileSync } from 'node:fs';
+     import { embeddedPatch } from './benchmarks/heavy/oracle.mjs';
+     writeFileSync(process.argv[2], embeddedPatch(readFileSync(process.argv[1])));
+   " "$export/astropy__astropy-12907/solution/solve.sh" "$stage/reference.diff"
+   sha256sum "$stage/reference.diff"
+   ```
+
+2. Run the production grader directly on the pinned clean verifier image with the empty and reference diffs:
+
+   ```sh
+   node benchmarks/heavy/oracle.mjs /path/to/config.json "$stage/reference.diff" <recorded reference SHA-256>
+   ```
+
+   The command validates the snapshot and every staged file, checks the staged `solution/solve.sh` against the snapshot, and requires the reference file to match both the recorded digest and the solution's heredoc bytes. It then grades the empty diff as arm `base` and the reference diff as arm `reference`, each probe in a fresh offline sandbox. It prints a JSON proof and exits 0 only for a green result.
+
+The proof has `passed`, `grading`, `instance`, `revision`, `base`, `verifierImage`, `snapshotSha256`, `referenceSha256` and `runs.base` and `runs.reference`, each with `success`, `reportSha256`, `report` and `trace`. Each trace entry has `sandbox.received`, which is the request (`case`, `attempt`, `model`) and the `diffSha256` the sandbox received, and `trusted`, which holds the case, the expected matrix, the observed matrix and the verdict. A green proof shows the flat control passing on both runs, and the right-nested probe failing on `base` and passing on `reference`, with the expected matrices only on the trusted side. Record the command, the image and snapshot identities, the reference digest and the proof JSON in the task. If a staging prerequisite is missing, record a blocked proof that names it.
+
+To grade a pair with the oracle, add `"grading": "oracle"` to the run config above.
 
 ## Offline Claude subscription qualification
 

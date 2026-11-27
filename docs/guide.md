@@ -135,7 +135,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Jev mode](guide/models.md#jev-mode)
   - [Learning from its own runs](guide/models.md#learning-from-its-own-runs)
 - [`guide/benchmark.md`](guide/benchmark.md): one command for a limited, repeatable cost and quality comparison.
-  - [Heavy benchmark local trial](../benchmarks/heavy/README.md) covers the isolated Claude Code route, workspace trust inside the disposable attempt, offline Harbor verifier staging and release-keyed score cards, including partial results after interruption, an authorization stop or a cleanup failure.
+  - [Heavy benchmark local trial](../benchmarks/heavy/README.md) covers the isolated Claude Code route, workspace trust inside the disposable attempt, offline Harbor verifier staging and release-keyed score cards, including partial results after interruption, an authorization stop or a cleanup failure. It offers two grading methods: the Harbor verifier by default, and an opt-in independent oracle for the pinned Astropy instance that ignores pass claims printed by the candidate. [Grading methods](../benchmarks/heavy/README.md#grading-methods)
   - Preview the pinned Claude subscription release, Archon executable and provider, each arm's launch settings, and the dataset snapshot. Record a credential-free launch proof before any separately authorized live pair. The offline grading handoff checks the snapshot, verifier image and timeout against the saved preview. [Offline Claude subscription qualification](../benchmarks/heavy/README.md#offline-claude-subscription-qualification)
   - [The command](guide/benchmark.md#the-command)
   - [What it refuses](guide/benchmark.md#what-it-refuses)

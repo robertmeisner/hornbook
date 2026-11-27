@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { releaseLimits } from './limits.mjs';
+import { parseNodes } from './models.mjs';
+import { readActive, releasePath, shellArg } from './project.mjs';
 import { diffLocks } from './resolve.mjs';
-import { RELEASE_LOCK, workflowLayout } from './names.mjs';
+import { RELEASE_LOCK, stateRel, workflowLayout } from './names.mjs';
 import { exists, readJson, walk } from './util.mjs';
 
 
@@ -73,6 +76,43 @@ export function guidanceHistory(a, b, history = []) {
   return unavailable(changes, 'Target release missing from activation history; read the current guide and available history.');
 }
 
+const LIMIT_KEYS = ['runUsd', 'runTokens', 'stepUsd', 'dayUsd', 'dayTokens'];
+
+// The changes that give agents more power or remove a safeguard, read from what each release records as data.
+function securityChanges(a, b, releases, workflows, checks, text) {
+  const out = [];
+  const add = (kind, item) => { if (!out.some((c) => c.kind === kind && c.item === item)) out.push({ kind, item }); };
+  const locks = [a, b].map((dir) => readJson(path.join(dir, RELEASE_LOCK)).components ?? {});
+  const enabled = releases.map((r) => r.components ?? {});
+  for (const id of [...new Set([...Object.keys(locks[0]), ...Object.keys(locks[1])])].sort()) {
+    const [x, y] = [locks[0][id], locks[1][id]];
+    const pinned = x?.source?.type !== 'local' || y?.source?.type !== 'local';
+    if (!x || !y || (pinned && (x.version !== y.version || x.commit !== y.commit)) ||
+      (enabled[0][id] && enabled[1][id] && enabled[0][id].enabled !== enabled[1][id].enabled)) add('component', id);
+  }
+  const hooks = (dir) => (exists(path.join(dir, 'claude')) ? fs.readdirSync(path.join(dir, 'claude')) : [])
+    .flatMap((plugin) => walk(path.join(dir, 'claude', plugin, 'hooks')).map((f) => `claude/${plugin}/hooks/${f}`));
+  for (const f of [...new Set([...hooks(a), ...hooks(b)])].sort()) {
+    if (!exists(path.join(a, f)) || !exists(path.join(b, f)) || !fs.readFileSync(path.join(a, f)).equals(fs.readFileSync(path.join(b, f)))) add('hook', f);
+  }
+  const policy = [a, b].map((dir) => text(dir, 'policy.md').split('\n').filter((line) => line.trim()));
+  // shortcut: a policy too large for the ordered comparison counts only lines missing from the new one, so a moved line is not seen there.
+  for (const line of changedLines(...policy)?.removed ?? policy[0].filter((line) => !policy[1].includes(line))) add('policy', line);
+  for (const [key, command] of Object.entries(checks[0])) if (!(key in checks[1]) || (String(command ?? '').trim() && !String(checks[1][key] ?? '').trim())) add('check', key);
+  if (releases[1].checks === 'none' && releases[0].checks !== 'none') add('check', 'checks: none');
+  const limits = [a, b].map(releaseLimits);
+  for (const key of LIMIT_KEYS) if (key in limits[0] && (!(key in limits[1]) || limits[1][key] > limits[0][key])) add('limit', key);
+  for (const [file, status] of Object.entries(workflows)) {
+    if (status === 'added') add('workflow', file);
+    if (status !== 'changed') continue;
+    const [before, after] = [a, b].map((dir) => parseNodes(text(dir, `${workflowLayout(dir).release}/${file}`)).nodes.map((n) => n.id));
+    for (const id of after) if (!before.includes(id)) add('workflow', `${file} step ${id}`);
+  }
+  const providers = releases.map((r) => new Set([r.archon?.provider, ...(r.archon?.providers ?? [])].filter(Boolean)));
+  for (const provider of providers[1]) if (!providers[0].has(provider)) add('provider', provider);
+  return out;
+}
+
 export function diffReleases(a, b, history = []) {
   const releases = [a, b].map((dir) => readJson(path.join(dir, 'release.json')));
   const text = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n');
@@ -84,16 +124,64 @@ export function diffReleases(a, b, history = []) {
   }));
   const checks = [a, b].map((dir) => readJson(path.join(dir, root(dir), '.shared/checks.json'), {}));
   return {
+    security: securityChanges(a, b, releases, workflows, checks, text),
     guidance: guidanceHistory(a, b, history),
     components: diffLocks(...[a, b].map((dir) => readJson(path.join(dir, RELEASE_LOCK)).components)),
     policy: text(a, 'policy.md') === text(b, 'policy.md') ? 'unchanged' : 'changed',
     workflows,
     checks: Object.fromEntries([...new Set([...Object.keys(checks[0]), ...Object.keys(checks[1])])].sort().filter((key) => checks[0][key] !== checks[1][key]).map((key) => [key, { from: checks[0][key] ?? null, to: checks[1][key] ?? null }])),
-    archon: Object.fromEntries(['provider', 'model', 'effort'].map((key) => [key, { from: releases[0].archon[key] ?? null, to: releases[1].archon[key] ?? null }])),
+    archon: Object.fromEntries(['provider', 'model', 'effort'].map((key) => [key, { from: releases[0].archon?.[key] ?? null, to: releases[1].archon?.[key] ?? null }])),
   };
 }
 
+// The plan of an update: the security-relevant changes first, the other changes without unchanged workflows or guidance history.
+export function releasePlan(activeDir, newDir, command = `hb diff ${shellArg(activeDir)} ${shellArg(newDir)}`) {
+  const { security, guidance, workflows, ...other } = diffReleases(activeDir, newDir);
+  const id = (dir) => readJson(path.join(dir, 'release.json')).id ?? path.basename(dir);
+  return { from: id(activeDir), to: id(newDir), security, other: { ...other, workflows: Object.fromEntries(Object.entries(workflows).filter(([, status]) => status !== 'unchanged')) }, command };
+}
+
+// The plan hb upgrade and hb apply print before activating newDir. It never throws: the plan informs and stops nothing.
+// null when newDir is already the active release.
+export function projectPlan(project, newDir, plan = releasePlan) {
+  try {
+    const from = readActive(project).release;
+    if (!from) return { none: true };
+    const to = readJson(path.join(newDir, 'release.json')).id;
+    if (to === from) return null;
+    const installed = (id) => shellArg(stateRel(project, `releases/${id}`));
+    return plan(releasePath(project, from), newDir, `hb diff ${installed(from)} ${installed(to)}`);
+  } catch (err) {
+    return { unavailable: err.message };
+  }
+}
+
+const securityLines = (security) => security.length
+  ? ['Security-relevant changes:', ...security.map(({ kind, item }) => `  ${kind}: ${item}`)]
+  : ['Security-relevant changes: none'];
+
+function otherLines(diff) {
+  return [
+    'Components:', diff.components.join('\n') || '(unchanged)', `Policy: ${diff.policy}`, 'Workflows:',
+    ...Object.entries(diff.workflows).map(([file, status]) => `  ${file}: ${status}`),
+    'Checks:', ...Object.entries(diff.checks).map(([key, value]) => `  ${key}: ${JSON.stringify(value.from)} -> ${JSON.stringify(value.to)}`),
+    'Archon:', ...Object.entries(diff.archon).map(([key, value]) => `  ${key}: ${JSON.stringify(value.from)} -> ${JSON.stringify(value.to)}`),
+  ];
+}
+
+export function planLines(plan) {
+  if (!plan) return [];
+  if (plan.none) return ['Release plan: no active release to compare'];
+  if (plan.unavailable !== undefined) return [`Release plan unavailable: ${plan.unavailable}`];
+  return [
+    `Release plan: ${plan.from} -> ${plan.to}`, ...securityLines(plan.security),
+    'Other changes:', ...otherLines(plan.other).join('\n').split('\n').map((line) => `  ${line}`),
+    `Compare them in full: ${plan.command}`,
+  ];
+}
+
 export function printDiff(diff) {
+  for (const line of securityLines(diff.security)) console.log(line);
   console.log('Guidance history: ' + diff.guidance.note);
   for (const change of diff.guidance.changes) {
     console.log('  ' + change.from + ' -> ' + change.to + ':');
@@ -105,10 +193,5 @@ export function printDiff(diff) {
       }
     }
   }
-  console.log(`Components:\n${diff.components.join('\n') || '(unchanged)'}\nPolicy: ${diff.policy}\nWorkflows:`);
-  for (const [file, status] of Object.entries(diff.workflows)) console.log(`  ${file}: ${status}`);
-  console.log('Checks:');
-  for (const [key, value] of Object.entries(diff.checks)) console.log(`  ${key}: ${JSON.stringify(value.from)} -> ${JSON.stringify(value.to)}`);
-  console.log('Archon:');
-  for (const [key, value] of Object.entries(diff.archon)) console.log(`  ${key}: ${JSON.stringify(value.from)} -> ${JSON.stringify(value.to)}`);
+  console.log(otherLines(diff).join('\n'));
 }

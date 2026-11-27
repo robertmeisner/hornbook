@@ -14,7 +14,7 @@ export function parseTaskArgs(argv) {
 
 const LEDGER_WRITES = new Set([
   'accept', 'adjudicate', 'appoint-coordinator', 'backfill-acceptance', 'claim', 'close', 'confirm-recheck',
-  'delegate', 'direct', 'fast-lane', 'goal-fit', 'handover', 'heartbeat', 'improvement', 'interpret',
+  'delegate', 'direct', 'fast-lane', 'goal-fit', 'handover', 'heartbeat', 'improvement', 'intake', 'interpret',
   'landed', 'lesson', 'migrate', 'new', 'override', 'paths', 'pause', 'ready', 'record-batch', 'reject',
   'release', 'reopen', 'resume', 'role-default', 'save', 'scope-change', 'set', 'split',
 ]);

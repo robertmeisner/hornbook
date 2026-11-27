@@ -55,8 +55,9 @@ import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs'
 // The verified host snapshot binds this capability to its CLI and push implementation. 2: hb run routes its launch,
 // continuation and delivery to the private workflow route (DH-1074); a host with an older marker is refused for writes.
 const WORKFLOW_PUSH_GUARD = 2;
-// hb run is the one command a private workflow route supports so far; the others stay staged (DH-1076).
-const ROUTED_COMMANDS = new Set(['run']);
+// The commands a private workflow route supports: hb run (DH-1074), and hb deliver and hb lane, which land on the
+// route's remote (DH-1075). The others stay staged (DH-1076).
+const ROUTED_COMMANDS = new Set(['run', 'deliver', 'lane']);
 
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);

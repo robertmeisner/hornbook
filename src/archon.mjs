@@ -1758,8 +1758,9 @@ export function prepareRun(project, workflow, message, options) {
 function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId } = {}) {
   const kind = currentWorkflow(workflow);
   const route = runRoute(project);
-  // Landing and the protected recheck still read origin only; their private route belongs to a later slice (DH-1075).
-  if (route.key && (requireStepBoundary || kind === INTEGRATE)) throw new Error(`${requireStepBoundary ? 'a protected recheck' : INTEGRATE} is unavailable while private workflow routing is staged (DH-1075); nothing launched`);
+  // The protected recheck still reads origin only; its private route belongs to a later slice. hornbook-integrate lands on
+  // the route's remote (DH-1075).
+  if (route.key && requireStepBoundary) throw new Error('a protected recheck is unavailable while private workflow routing is staged; nothing launched');
   if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId });
   refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
@@ -1860,7 +1861,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     where.push('--workflow-source', workflowSourceDir);
   }
   // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
-  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : null;
+  // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
+  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix), { rtk: pinnedRtk(release) }, pre.preparedPath), gitConfig,
     route, view, limits, dayBefore, where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };

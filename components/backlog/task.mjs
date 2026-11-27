@@ -2432,21 +2432,23 @@ const commands = {
       if (!selection || selection.attestation !== 'observable') throw refuse('no authorized fast lane selection for this task version');
       const d = model.derived(id);
       if (d.stage !== 'VERIFY' || !d.reviewedHead || (d.reviewedHead !== d.inputs.taskBranch && d.inputs.refreshMerges?.[0] !== d.inputs.taskBranch)) throw refuse('the current task head needs independent review before diff attestation');
-      const result = fastLaneDiff(call.project, d.batchBaseline, d.reviewedHead, fastLaneSettings(model.hb));
+      // The derivation's base, the task's own patch (DH-1106); without a derived lane the settings give today's refusal.
+      const base = d.fastLane?.base ?? d.batchBaseline;
+      const result = fastLaneDiff(call.project, base, d.reviewedHead, fastLaneSettings(model.hb));
       if (result.reason) throw refuse(`${result.reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} for the full route`);
-      return { t, valid, selection, d, result };
+      return { t, valid, selection, d, base, result };
     };
     if (opts.attest === undefined && opts.digest === undefined) {
-      const { d, result } = inspect(load(opts));
-      return print(opts, { ...result, base: d.batchBaseline, head: d.reviewedHead }, (x) => `Inspect git diff ${x.base} ${x.head}; digest ${x.digest}. Attest only if no change affects schema, authentication, contracts or safety. After inspection, use hb task fast-lane-diff ${id} --attest eligible --digest ${x.digest} --as <coordinator-or-po>`);
+      const { d, base, result } = inspect(load(opts));
+      return print(opts, { ...result, base, head: d.reviewedHead }, (x) => `Inspect git diff ${x.base} ${x.head}; digest ${x.digest}. Attest only if no change affects schema, authentication, contracts or safety. After inspection, use hb task fast-lane-diff ${id} --attest eligible --digest ${x.digest} --as <coordinator-or-po>`);
     }
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
-      const { t, valid, selection, d, result } = inspect(model);
+      const { t, valid, selection, d, base, result } = inspect(model);
       const roles = [...(model.receipts.get('*') ?? []), ...valid];
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) throw refuse('only the coordinator or PO may attest the diff');
       if (opts.attest !== 'eligible' || opts.digest !== result.digest) throw refuse('attestation must be eligible and match the inspected diff digest');
-      return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base: d.batchBaseline, head: d.reviewedHead, digest: result.digest, attestation: 'eligible' }, actor, 'coordinator')] };
+      return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base, head: d.reviewedHead, digest: result.digest, attestation: 'eligible' }, actor, 'coordinator')] };
     });
     print(opts, { id, ledger: res.commit }, `Diff attested for ${id}; continue with hb deliver ${id} --as <coordinator>.`);
   },

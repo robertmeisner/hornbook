@@ -510,7 +510,7 @@ async function assertOverrun(name) {
 test('a probe subprocess that overruns is ended and recorded as failed with the limit named, so the probe run returns', () => assertOverrun('overrun'));
 
 test('a fixture git slower than the shortened probe limit does not end the probe before its own overrun', { skip: process.platform === 'win32' && 'the git wrapper is a POSIX shell script' }, async () => {
-  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).stdout.trim();
   assert.ok(realGit, 'git is on PATH');
   const bin = path.join(TEST_TMP, 'probe-slow-git-bin');
   fs.mkdirSync(bin, { recursive: true });

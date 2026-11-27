@@ -213,7 +213,7 @@ function addTask(project, lane, task, lines, earlier = []) {
   if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
   if (show.meta.integration !== lane.integration) return skip(`it integrates into ${show.meta.integration || 'no branch'}, not ${lane.integration}`);
   if (d.fastLane && !d.fastLane.eligible) return skip(d.fastLane.reason);
-  if (!rh || rh !== d.inputs?.taskBranch) return skip(`the reviewed head ${short(rh)} is not the task branch head ${short(d.inputs?.taskBranch)}`);
+  if (!rh || (rh !== d.inputs?.taskBranch && d.inputs?.refreshMerges?.[0] !== d.inputs?.taskBranch)) return skip(`the reviewed head ${short(rh)} is not the task branch head ${short(d.inputs?.taskBranch)}`);
   const open = openIntegration(project, task);
   if (open) return skip(`it has an unfinished integration ${open.j.run ?? open.j.launch}; finish or close that first`);
   if (isAncestor(project, rh, base)) return skip(`the lane at ${short(base)} already contains its reviewed head ${short(rh)}`);

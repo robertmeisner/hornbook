@@ -500,6 +500,27 @@ test('a changed active release asks for the checks again before a push, even wit
   untouched(p, before);
 });
 
+// DH-1103: a clean merge of the integration branch into a task branch at VERIFY, as hb task refresh makes, keeps the review.
+test('a task at VERIFY whose branch took a clean merge of main joins the lane with its reviewed head', () => {
+  const p = fixture();
+  const { project } = p;
+  const reviewed = git(project, 'rev-parse', 'origin/hb/task/DH-1');
+  git(project, 'pull', '-q', 'origin', 'main');
+  fs.writeFileSync(path.join(project, 'unrelated.txt'), 'unrelated\n');
+  git(project, 'add', 'unrelated.txt');
+  git(project, 'commit', '-qm', 'unrelated work');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'checkout', '-q', '-B', 'refresh', reviewed);
+  git(project, 'merge', '-q', '--no-edit', 'main');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  git(project, 'checkout', '-q', 'main');
+  const prep = lanePrep(project, ['DH-1']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  assert.ok(prep.lines.some((l) => /^DH-1: clean merge; .*the patch is the reviewed one$/.test(l)), prep.lines.join('\n'));
+  assert.deepEqual(prep.steps.map((s) => [s.task, s.reviewedHead, s.samePatch]), [['DH-1', reviewed, true]]);
+  assert.equal(git(project, 'rev-list', '--parents', '-n', '1', prep.head), `${prep.head} ${originMain(p)} ${reviewed}`);
+});
+
 test('a task after a conflicting one still joins the lane and lands; the conflicting task stays at VERIFY with its hand-off', () => {
   const p = fixture({ file: 'app.mjs', third: true });
   const prep = lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']);

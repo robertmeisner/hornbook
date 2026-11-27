@@ -193,6 +193,27 @@ test('diff attestation requires an authorized actor and the inspected exact dige
   assert.ok(task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'fast-lane-diff'));
 });
 
+// DH-1103: a clean merge of the integration branch, as hb task refresh makes, keeps the lane and the reviewed diff.
+test('a task branch refreshed by a clean merge of main can be attested with the digest of its reviewed diff', () => {
+  const { project } = selectedAtVerify();
+  const probe = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'pull', '-q', 'origin', 'main');
+  fs.writeFileSync(path.join(project, 'unrelated.txt'), 'unrelated\n');
+  git(project, 'add', 'unrelated.txt');
+  git(project, 'commit', '-qm', 'unrelated work');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'checkout', '-q', 'work-DH-1');
+  git(project, 'merge', '-q', '--no-edit', 'main');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  assert.match(task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', probe.digest], { as: 'claude:coord' }), /hb deliver DH-1/);
+  const d = task(project, ['show', 'DH-1', '--json']).derived;
+  assert.equal(d.fastLane.eligible, true);
+  assert.equal(d.inputs.refreshMerges[0], d.inputs.taskBranch);
+  // The lane's digest stays that of the batch baseline to the reviewed head, which the probe printed.
+  assert.deepEqual([d.reviewedHead, d.fastLane.digest], [probe.head, probe.digest]);
+});
+
 test('an authorized coordinator can return a selected task to the full route', () => {
   const { project } = selectedAtVerify();
   assert.ok(task(project, ['show', 'DH-1', '--json']).derived.fastLane);

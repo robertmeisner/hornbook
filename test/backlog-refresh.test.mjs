@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { advance, fixtures, git, ledgerTip, makeReady, refine, setup, snapshot, task } from './backlog-helpers.mjs';
+import { advance, fixtures, git, ledgerTip, makeReady, refine, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const ID = 'DH-1';
 const BRANCH = `hb/task/${ID}`;
@@ -183,6 +183,19 @@ function buildAt(stage) {
 const atVerify = () => snapshot('refresh verify', () => buildAt('VERIFY'));
 const atAcceptance = () => snapshot('refresh acceptance', () => buildAt('ACCEPTANCE'));
 const atDone = () => snapshot('refresh done', () => buildAt('DONE'));
+
+// The stale branch at REVIEW with an independent review of its head that raised one unadjudicated material finding.
+function buildReviewed() {
+  const p = buildStale();
+  const { project } = p;
+  const base = task(project, ['status', ID, '--json', '--no-fetch']).batchBaseline;
+  const head = originHead(p);
+  task(project, ['record', ID, 'review', '--file', writeJsonFile(tmp(), 'r.json', { base, head, findings: [{ id: 'F1', severity: 'blocker', text: 'check the edge case' }] })], { as: 'claude:reviewer' });
+  return { ...p, reviewed: head };
+}
+const reviewed = () => snapshot('refresh reviewed', buildReviewed);
+const verifyReasons = (p) => task(p.project, ['status', ID, '--json']).gates.find((g) => g.into === 'VERIFY').reasons;
+const notCovered = (head) => `task branch head ${head.slice(0, 12)} is not covered by a review or recheck`;
 
 // The temporary worktrees this test process's refreshes create, named hb-refresh-<id>-<pid>-<hex>.
 const refreshDirs = () => fs.readdirSync(os.tmpdir())
@@ -386,11 +399,67 @@ describe('hb task refresh', () => {
       const text = task(p.project, ['refresh', ID], { as: 'codex:w1' });
 
       assert.match(text, new RegExp(`${ID} is ${stage}; it integrates as it is`));
-      assert.match(text, /A merge would send it back to REVIEW/);
+      assert.match(text, /nothing was merged; its branch is refreshed only at IMPLEMENTING or REVIEW/);
+      assert.doesNotMatch(text, /back to REVIEW/);
       assert.deepEqual(branches(p), before);
       assert.deepEqual(refreshDirs(), []);
     });
   }
+
+  test('a refresh merge that leaves the task patch unchanged keeps the review, also after integration (DH-1103)', () => {
+    const p = reviewed();
+    const { project } = p;
+    const findingOnly = verifyReasons(p);
+    assert.equal(findingOnly.length, 1);
+    assert.match(findingOnly[0], /unadjudicated material findings/);
+    const codeTarget = () => task(project, ['recheck-target', ID, '--subject', 'code', '--json']);
+    const selected = codeTarget().findings;
+
+    const out = task(project, ['refresh', ID, '--json'], { as: 'codex:w1' });
+    assert.equal(out.outcome, 'pushed');
+    const head = originHead(p);
+    const s = task(project, ['status', ID, '--json']);
+    assert.deepEqual(s.inputs.refreshMerges, [head]);
+    assert.equal(s.reviewedHead, p.reviewed);
+    const target = codeTarget();
+    assert.equal(target.head, head);
+    assert.equal(target.uncovered, false);
+    assert.deepEqual(target.findings, selected);
+    assert.deepEqual(verifyReasons(p), findingOnly);
+
+    // origin's main moves past the merged release commit, then merges the reviewed head as an integration does.
+    git(project, 'checkout', '-q', 'main');
+    git(project, 'pull', '-q', 'origin', 'main');
+    fs.writeFileSync(path.join(project, 'other.txt'), 'unrelated\n');
+    commitAll(project, 'unrelated work');
+    git(project, 'merge', '-q', '--no-ff', '-m', 'integrate DH-1', p.reviewed);
+    git(project, 'push', '-q', 'origin', 'main');
+    git(project, 'fetch', '-q', 'origin');
+    assert.deepEqual(verifyReasons(p), findingOnly);
+  });
+
+  test('a refresh merge that edits the task change still needs a review', () => {
+    const p = reviewed();
+    const { project } = p;
+    git(project, 'checkout', '-q', '-B', 'resolve', `origin/${BRANCH}`);
+    git(project, 'merge', '-q', '--no-commit', 'origin/main');
+    fs.appendFileSync(path.join(project, 'work.txt'), 'resolved\n');
+    commitAll(project, 'merge main');
+    git(project, 'push', '-q', 'origin', `HEAD:refs/heads/${BRANCH}`);
+    git(project, 'checkout', '-q', 'main');
+    const head = originHead(p);
+    assert.equal(git(project, 'rev-list', '--parents', '-n', '1', head).split(' ').length, 3);
+    const reasons = verifyReasons(p);
+    assert.ok(reasons.includes(notCovered(head)), reasons.join('; '));
+  });
+
+  test('a plain commit after a refresh merge still needs a review', () => {
+    const p = reviewed();
+    task(p.project, ['refresh', ID], { as: 'codex:w1' });
+    commitWork(p.project, 'more.txt');
+    const reasons = verifyReasons(p);
+    assert.ok(reasons.includes(notCovered(originHead(p))), reasons.join('; '));
+  });
 
   test('an ineligible stage is reported without a merge', () => {
     const p = fixtures.ready();

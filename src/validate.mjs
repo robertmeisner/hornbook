@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { archonEnv } from './archon.mjs';
+import { ARCHON_DISABLED, archonEnv } from './archon.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { install, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
@@ -67,7 +67,7 @@ export function validateRelease(releaseDir, runCommand = run) {
         const clean = res.ok && !/\bWARN(ING)?\b/.test(res.stdout + res.stderr);
         step(`archon validate ${workflow}`, clean, clean ? '' : res.stdout + res.stderr);
       }
-    } else step('archon validate', false, 'Archon is not installed; run hb tools');
+    } else step('archon validate', false, release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run hb tools');
   } catch (err) {
     step('validation', false, err.message);
   } finally {

@@ -281,7 +281,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
     replaced = id;
   }
   const built = await buildRelease(project);
-  // The built release names the tools it pins, disabled ones too (hb tools installs all of them): refused before activation.
+  // The built release names the tools it pins, disabled ones too, and the platform check counts them all: refused before activation.
   assertPlatform(readJson(path.join(built.dir, 'release.json')).tools ?? {}, platform);
   const plan = projectPlan(project, built.dir);
   const activation = install(project, built.dir, { force, ignoreUnreadableRuns, onSwitch });

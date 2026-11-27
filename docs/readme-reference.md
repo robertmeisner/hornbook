@@ -263,7 +263,7 @@ hb validate .hornbook/build/my-project-0.2.1
 
 `hb sync` does both steps: it installs the pinned tools and writes the machine-local entries, such as the Codex RTK hook. `hb tools` alone only installs the tools, so follow it with `hb apply` to record the hook once RTK is installed. The full order, with the release-notes step and the run check, is in [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date).
 
-`hb tools` prints one stderr line per missing tool before fetching its first byte: its name, pinned version, asset filename, source URL, expected size (or `size unknown`) and destination folder. A tool already installed prints nothing, and the JSON result stays on stdout, so redirecting stdout alone gives valid JSON.
+`hb tools` installs and announces only tools whose component is enabled: it prints one stderr line per missing enabled tool before fetching its first byte: its name, pinned version, asset filename, source URL, expected size (or `size unknown`) and destination folder. A tool already installed prints nothing, and the JSON result stays on stdout, so redirecting stdout alone gives valid JSON.
 
 `hb doctor` reports a skip recorded at activation, such as `RTK tool not installed; Codex hook not added (run hb tools)`, only while its cause still holds: the tracked-file and invalid-hook skips are recomputed from the project files, and the RTK skip clears once RTK is installed and its Codex hook recorded. `hb tools` followed by `hb apply` records the hook without building a release, and `hb sync` does both in one step.
 

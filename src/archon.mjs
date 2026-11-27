@@ -97,10 +97,13 @@ export function launchEnv(release, plain, unbound) {
   return unbound ? { claude: { ...claude, line: null }, env: plain } : { claude, env: runEnv(release, plain) };
 }
 
+// hb tools installs only enabled tools, so advising it for a disabled Archon would not help.
+export const ARCHON_DISABLED = 'Archon is not installed: the archon component is disabled, so hb tools does not install it';
+
 function archonBinFor(release) {
   const archon = release.tools?.archon;
   if (!archon) throw new Error('Archon is not installed: the active release pins no Archon tool');
-  if (!toolInstalled('archon', archon)) throw new Error('Archon is not installed; run: hb tools');
+  if (!toolInstalled('archon', archon)) throw new Error(release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run: hb tools');
   return toolPath('archon', archon);
 }
 

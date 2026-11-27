@@ -2,13 +2,13 @@
 
 Backlog.md 1.55.3 renders the same Markdown task files as a Kanban board in a browser. Serve it from a disposable copy of the ledger's `tasks/` and `config.yml`, never from the `backlog/` checkout: the copy is safe to lose, and nothing done on the board can change the ledger. The board is for viewing, searching and exporting. All editing goes through `hb task save` in the [backlog reference](backlog.md).
 
-For one or several projects at once, `hb ui --project <dir> [--project <dir>...]` serves one read-only page on 127.0.0.1 with a tab for Archon first and one per named project, each labelled with the project's manifest name and active release id. For each project it fetches `origin/hb/backlog`, extracts `tasks`, `config.yml` and the ledger's `docs` and `decisions` folders when it holds them into a new folder under the system temporary folder and serves that snapshot with the commands below; it writes nothing in the projects and removes the snapshots when it stops. A new `hb ui` run is the refresh. The scratch route below stays the way to open one project's board alone, with export and search.
+For one or several projects at once, `hb ui --project <dir> [--project <dir>...]` serves one read-only page on 127.0.0.1 with a tab for Archon first and one per named project, each labelled with the project's manifest name and active release id. For each project it fetches `origin/hb/backlog`, extracts `tasks`, `config.yml` and the ledger's `docs` and `decisions` folders when it holds them into a new folder under the system temporary folder and serves that snapshot with the commands below; it writes nothing in the projects and removes the snapshots when it stops. A new `hb ui` run is the refresh. A project whose manifest sets `workflowRemote` (a private workflow remote) gets the private ledger instead: `hb ui` fetches it through that remote and never reads a ledger from `origin`. The scratch route below stays the way to open one project's board alone, with export and search.
 
 The board shows each task's id, title, the `status` copy, labels, milestone, priority and dependencies, and it shows Description, Acceptance Criteria, Definition of Done, Implementation Plan and Implementation Notes. It does not show Scope, Excluded, Open Questions or the front-matter role fields, and its stage copy is only a snapshot. Read those fields with `hb task show <id>`, and the stage of record with `hb task status <id>`.
 
 ## Linux
 
-Run these from the project root, in a shell that can reach the project's remote.
+Run these from the project root, in a shell that can reach the project's remote. On a private workflow remote, fetch the ledger from that remote instead of `origin` and archive what was fetched: replace the fetch and archive lines with `git fetch <alias> hb/backlog &&` and `(set -o pipefail; git archive FETCH_HEAD tasks config.yml | tar -x -C "$scratch/backlog"); then`, where `<alias>` is the manifest's `workflowRemote`.
 
 ```bash
 if scratch="$(mktemp -d "${TMPDIR:-/tmp}/hb-backlog-board-XXXXXX")" && [ -n "$scratch" ] &&
@@ -55,7 +55,7 @@ Press Ctrl+C in the terminal running the server. It prints `Server stopped` and 
 
 ## Windows Git Bash
 
-The same route works in Git Bash, with the same commands. Node and Git for Windows provide `npx` and `tar`, and the Backlog.md package installs and runs its Windows binary (`backlog.md-windows-x64/backlog.exe` or the arm64 build) through `npx`; Git Bash paths work as arguments to both. Use a scratch folder under the Windows temp folder, for example:
+The same route works in Git Bash, with the same commands (on a private workflow remote, with the same two lines replaced as on Linux). Node and Git for Windows provide `npx` and `tar`, and the Backlog.md package installs and runs its Windows binary (`backlog.md-windows-x64/backlog.exe` or the arm64 build) through `npx`; Git Bash paths work as arguments to both. Use a scratch folder under the Windows temp folder, for example:
 
 ```bash
 if scratch="$(mktemp -d "${TMPDIR:-/tmp}/hb-backlog-board-XXXXXX")" && [ -n "$scratch" ] &&

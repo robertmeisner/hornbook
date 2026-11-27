@@ -546,36 +546,42 @@ test('an unreadable route manifest allows ledger reads and dry runs but refuses 
   assert.equal(git(remote, 'rev-parse', LEDGER), before);
 });
 
-test('staged host and unsupported task commands refuse before contacting either endpoint', () => {
+// DH-1076 enabled hb apply and hb ui on a private route: apply reads only the private endpoint and stops at this fixture's
+// manifest, which has no components; a project below the checkout root is refused before any contact.
+test('private-route host commands and unsupported task commands refuse before contacting the public endpoint', () => {
   const { root, project, publicRepo, privateRepo } = fixture();
   const evidence = trace(root, 'staged.trace');
   const host = (...args) => spawnSync(process.execPath, [hb, ...args], {
     encoding: 'utf8', cwd: project, env: { ...process.env, HB_ACTOR: undefined, ...evidence.env }, windowsHide: true,
   });
   const result = host('apply', '--project', project);
-  assert.deepEqual(evidence.contacts(), []);
+  assert.deepEqual(evidence.contacts().filter((line) => line.includes(publicRepo)), []);
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /workflowRemote routing refused: hb apply is unavailable/);
+  assert.doesNotMatch(result.stderr, /routing refused/);
+  assert.match(result.stderr, /a policy component is required/);
+  const contacted = evidence.contacts().length;
+  const belowRoot = /workflowRemote routing refused: hb apply runs from the checkout root on a private workflow route/;
   const emptyMarker = path.join(project, 'empty-marker');
   fs.mkdirSync(path.join(emptyMarker, '.git'), { recursive: true });
-  assert.match(host('apply', '--project', emptyMarker).stderr, /workflowRemote routing refused: hb apply is unavailable/);
+  assert.match(host('apply', '--project', emptyMarker).stderr, belowRoot);
   const linked = path.join(root, 'linked');
   git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
   const nested = path.join(linked, 'subdir');
   fs.mkdirSync(nested);
   const fromSubdir = host('apply', '--project', nested);
   assert.equal(fromSubdir.status, 1, fromSubdir.stderr);
-  assert.match(fromSubdir.stderr, /workflowRemote routing refused: hb apply is unavailable/);
+  assert.match(fromSubdir.stderr, belowRoot);
   fs.mkdirSync(path.join(nested, '.git'));
   const deeper = path.join(nested, 'deeper');
   fs.mkdirSync(deeper);
   assert.equal(fs.realpathSync(git(deeper, 'rev-parse', '--show-toplevel')), fs.realpathSync(linked));
   const pastEmptyGit = host('apply', '--project', deeper);
-  assert.deepEqual(evidence.contacts(), []);
+  assert.equal(evidence.contacts().length, contacted);
   assert.equal(pastEmptyGit.status, 1, pastEmptyGit.stderr);
-  assert.match(pastEmptyGit.stderr, /workflowRemote routing refused: hb apply is unavailable/);
+  assert.match(pastEmptyGit.stderr, belowRoot);
   const other = clone(root, publicRepo, 'ordinary');
-  assert.match(host('ui', '--project', project, '--project', other, '--port=65536').stderr, /hb ui is unavailable/);
+  // hb ui is supported on a private route: the route guard passes both projects and the port is what refuses.
+  assert.match(host('ui', '--project', project, '--project', other, '--port=65536').stderr, /usage: hb ui/);
   git(project, 'config', 'extensions.worktreeConfig', 'true');
   git(linked, 'config', '--worktree', 'core.worktree', other);
   assert.equal(fs.realpathSync(git(linked, 'rev-parse', '--show-toplevel')), fs.realpathSync(other));
@@ -585,7 +591,7 @@ test('staged host and unsupported task commands refuse before contacting either 
   assert.equal(invokedCommon, common(project));
   assert.notEqual(invokedCommon, checkoutCommon);
   const foreignRoot = host('apply', '--project', linked);
-  assert.deepEqual(evidence.contacts(), []);
+  assert.equal(evidence.contacts().length, contacted);
   assert.equal(foreignRoot.status, 1, foreignRoot.stderr);
   const foreignTask = run(linked, ['list'], { env: evidence.env });
   assert.equal(foreignTask.status, 1, foreignTask.stderr);
@@ -594,8 +600,8 @@ test('staged host and unsupported task commands refuse before contacting either 
     assert.ok(stderr.includes(JSON.stringify(invokedCommon)), stderr);
     assert.ok(stderr.includes(JSON.stringify(checkoutCommon)), stderr);
   }
-  assert.match(run(project, ['direct'], { env: evidence.env }).stderr, /hb task direct is unavailable/);
-  assert.deepEqual(evidence.contacts(), []);
+  assert.match(run(project, ['direct'], { env: evidence.env }).stderr, /hb task direct is unavailable on the private workflow route hb-private/);
+  assert.equal(evidence.contacts().length, contacted);
   absent(publicRepo, LEDGER);
   absent(privateRepo, LEDGER);
 
@@ -690,9 +696,12 @@ test('a separate Git directory preserves the verified primary route and refuses 
   const host = (cwd) => spawnSync(process.execPath, [hb, 'apply', '--project', cwd], {
     cwd, encoding: 'utf8', env: { ...process.env, ...evidence.env, HB_ACTOR: undefined }, windowsHide: true,
   });
+  // hb apply is supported from the primary checkout of a separate Git directory: routing passes and the manifest stops it.
   const fromPrimary = host(project);
   assert.equal(fromPrimary.status, 1, fromPrimary.stderr);
-  assert.match(fromPrimary.stderr, /workflowRemote routing refused: hb apply is unavailable/);
+  assert.doesNotMatch(fromPrimary.stderr, /routing refused/);
+  assert.match(fromPrimary.stderr, /a policy component is required/);
+  const contacted = evidence.contacts().length;
   const assertUnknownRoute = (result) => {
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /workflowRemote routing refused: .*linked worktree.*--separate-git-dir/);
@@ -710,7 +719,7 @@ test('a separate Git directory preserves the verified primary route and refuses 
   writeJsonFile(project, 'hornbook.json', defaultManifest);
   writeJsonFile(linked, 'hornbook.json', manifest);
   assertUnknownRoute(run(linked, ['list'], { env: evidence.env }));
-  assert.deepEqual(evidence.contacts(), []);
+  assert.equal(evidence.contacts().length, contacted);
 
   const created = init(clone(root, publicRepo, 'donor'));
   const nested = path.join(project, 'nested');

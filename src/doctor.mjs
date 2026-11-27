@@ -3,7 +3,9 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { archonProjects, protectedAdmission, todaySpend } from './archon.mjs';
+import { archonProjects, protectedAdmission, runRoute, todaySpend } from './archon.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 import { boundaryLine } from './step-boundary.mjs';
 import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
@@ -32,10 +34,19 @@ import { manifestName, manifestPath, showState, statePath, stateRel, currentWork
 // A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
 const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
 
-function backlogReport(project) {
+// The route the project's Hornbook refs live on, or why it cannot be read; the default route when none is set.
+function routeOf(project) {
+  try { return { route: runRoute(project) }; } catch (e) { return { error: e.message }; }
+}
+
+function backlogReport(project, { route, error } = routeOf(project)) {
   const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) return { state: 'not installed' };
-  const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
+  if (error) return { state: 'unavailable', reason: error };
+  // An older task script on a private route may read or write origin: it is not run (DH-1076).
+  const unmarked = route.key && splitRoutingRefusal(statePath(project, 'bin/lib/remotes.mjs'), "the active release's task script");
+  if (unmarked) return { state: 'unavailable', reason: unmarked.message };
+  const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', route.ref('hb/backlog'), '--json']];
   const results = [];
   for (const args of calls) {
     const result = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: path.resolve(project) }, windowsHide: true });
@@ -81,14 +92,19 @@ export function integrationWarnings({ integration, legacyIntegration, legacyReti
 }
 
 const claimRefresh = 'git fetch --prune origin "+refs/heads/hb/*:refs/remotes/origin/hb/*"';
-const claimGuidance = `Comparison uses local origin-tracking refs. Before relying on it, run ${claimRefresh}; this updates and prunes cached hb refs, including deleted task branches, regardless of configured fetch refspecs. A failed fetch leaves the comparison unverified. Run preflight remains authoritative; follow its stale-branch recovery guidance or see the guide's "A task branch built on an older release".`;
+const claimTail = `A failed fetch leaves the comparison unverified. Run preflight remains authoritative; follow its stale-branch recovery guidance or see the guide's "A task branch built on an older release".`;
+// On a private route the task branches are cached from that remote, and hb task list refreshes them (DH-1076).
+const claimGuidanceFor = (route) => (route.key
+  ? `Comparison uses the refs last fetched from the private workflow route ${route.alias}. Before relying on it, run hb task list; it fetches and prunes every ${route.alias} branch, including deleted task branches. ${claimTail}`
+  : `Comparison uses local origin-tracking refs. Before relying on it, run ${claimRefresh}; this updates and prunes cached hb refs, including deleted task branches, regardless of configured fetch refspecs. ${claimTail}`);
 
-function claimReleases(project, backlog, active) {
+function claimReleases(project, backlog, active, route = originRoute) {
+  const claimGuidance = claimGuidanceFor(route);
   if (backlog.state !== 'ok') return { state: 'unavailable', reason: 'backlog unavailable', guidance: claimGuidance, claims: [] };
   if (!active) return { state: 'unavailable', reason: 'active release unavailable', guidance: claimGuidance, claims: [] };
   const claims = backlog.claims.filter((c) => !c.expired).map(({ task, actor }) => {
     const branch = `hb/task/${task}`;
-    const shown = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) && showState((spec) => git(project, 'show', spec), `refs/remotes/origin/${branch}`, 'ledger.json');
+    const shown = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) && showState((spec) => git(project, 'show', spec), route.ref(branch), 'ledger.json');
     let release;
     try { release = shown?.ok && JSON.parse(shown.stdout).release; } catch { /* unreadable ledger */ }
     if (typeof release !== 'string' || !release) return { task, actor, branch, state: 'unavailable', reason: 'cached branch or release unreadable', activeRelease: active };
@@ -270,27 +286,48 @@ function originBase(project) {
   return { refs, base };
 }
 
+// The private integration branch as last fetched from the route, from the route ledger's settings; null when unreadable.
+function routeIntegration(project, route) {
+  const settings = git(project, 'show', `${route.ref('hb/backlog')}:hb.json`);
+  let branch;
+  try { branch = settings.ok ? JSON.parse(settings.stdout).integration : null; } catch { /* unreadable ledger */ }
+  return typeof branch === 'string' && git(project, 'check-ref-format', `refs/heads/${branch}`).ok ? branch : null;
+}
+
 // Claude workflow steps name these plugins, and a worktree sees only what is on the base branch, so a folder that is
 // not committed and pushed makes the step fail instead of running unguarded. pushState reports a missing remote.
 // A release with no Claude step has no step that names a plugin, so it gets no warning.
-export function workflowPluginWarnings(project, release) {
+// On a private route runs start from the private integration branch, so that is the base (DH-1076).
+export function workflowPluginWarnings(project, release, route = originRoute) {
   const listed = release.archon?.workflowPlugins ?? [];
-  const base = listed.length && hasClaudeStep(release.archon) ? originBase(project).base : '';
+  if (!listed.length || !hasClaudeStep(release.archon)) return [];
+  const branch = route.key ? routeIntegration(project, route) : null;
+  const [base, name, remote] = route.key ? [branch && route.ref(branch), branch && `${route.alias}/${branch}`, route.alias] : [originBase(project).base, null, 'origin'];
   if (!base) return [];
+  const shown = name ?? base;
   return listed.flatMap((id) => {
     const { dir, name } = release.plugins.find((p) => p.id === id) ?? {};
     if (!dir) return [];
     const pluginId = name ? `${name}@skills-dir` : id;
     const tree = git(project, 'ls-tree', '-r', '--name-only', base, '--', `.claude/skills/${dir}/`);
     if (!tree.ok) return []; // a base ref that cannot be read is reported by pushState
-    return tree.stdout.trim() ? [] : [`workflow plugin ${pluginId} is not on ${base}: commit and push .claude/skills/${dir}; Claude workflow steps run in worktrees made from ${base}, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: ${pluginId}"`];
+    return tree.stdout.trim() ? [] : [`workflow plugin ${pluginId} is not on ${shown}: commit${remote === 'origin' ? ' and push' : ` and push to ${remote}`} .claude/skills/${dir}; Claude workflow steps run in worktrees made from ${shown}, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: ${pluginId}"`];
   });
 }
 
 
 // The ref the release ledger is read on: origin's default branch, origin/main, the branch checked out here tracks, else
 // the only branch of origin that is fetched. `no git remote` means no origin at all.
-export function pushState(project, id) {
+export function pushState(project, id, route = originRoute) {
+  // On a private route runs start from the private integration branch, as last fetched from the route (DH-1076).
+  if (route.key) {
+    const branch = routeIntegration(project, route);
+    if (!branch) return `not pushed: the ${route.alias} ledger names no integration branch; run hb task list to fetch it`;
+    const shown = showState((spec) => git(project, 'show', spec), route.ref(branch), 'ledger.json');
+    if (!shown.ok) return `not pushed: ${route.alias}/${branch} has no ledger; commit the activation and run git push ${route.alias} ${branch}`;
+    const release = JSON.parse(shown.stdout).release;
+    return release === id ? `pushed to ${route.alias}/${branch}` : `not pushed: ${route.alias}/${branch} has ${release}; commit the activation and run git push ${route.alias} ${branch}`;
+  }
   const { refs, base } = originBase(project);
   if (!refs.length && !git(project, 'remote', 'get-url', 'origin').ok) return 'no git remote: worktree runs need one (or --no-worktree)';
   if (!base) {
@@ -653,7 +690,11 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   if (auth || plugins) probe = { ...probe, ...(auth && { auth }), ...(plugins && { plugins }) };
   const active = readActive(project);
   const ledger = readLedger(project);
-  const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project) };
+  const routed = routeOf(project);
+  const route = routed.route ?? originRoute;
+  const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project, routed) };
+  // Each remote's role, by alias only (DH-1076).
+  report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   const { available, reason, providers } = protectedAdmission(project, env);
   report.stepBoundary = { available, ...(reason && { reason }), providers };
   // The last attempt per service, from the local probe history only: doctor never calls a service or spends.
@@ -671,8 +712,11 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   try { report.versions = versionsOf(project); } catch { report.versions = null; }
   // Each part the release installed into the project, current or older than this hb, so "up to date" is not a guess.
   try { report.parts = partsOf(project, { drift: report.drift ?? [] }); } catch { report.parts = []; }
-  report.claimReleases = claimReleases(project, report.backlog, active.release);
-  if (report.backlog.settings?.legacyIntegration) report.warnings.push(...integrationWarnings(report.backlog.settings, git(project, 'ls-remote', '--heads', 'origin')));
+  report.claimReleases = claimReleases(project, report.backlog, active.release, route);
+  if (report.backlog.settings?.legacyIntegration) {
+    const listed = route.key ? route.run(routeGit, project, ['ls-remote', '--heads'], []) : null;
+    report.warnings.push(...integrationWarnings(report.backlog.settings, listed ? { ok: listed.ok, stdout: listed.out } : git(project, 'ls-remote', '--heads', 'origin')));
+  }
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
@@ -733,7 +777,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // A release built before DH-1011 has no plan; one whose plan leaves appended lines out says how many the session does not receive.
   const parts = readJson(path.join(releasePath(project, active.release), 'claude/hb-core', POLICY_PARTS_FILE), null);
   if (parts?.omitted > 0) report.warnings.push(`the session hook leaves out ${parts.omitted} appended policy line${parts.omitted === 1 ? '' : 's'}: shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads`);
-  report.warnings.push(...workflowPluginWarnings(project, release));
+  report.warnings.push(...workflowPluginWarnings(project, release, route));
   const shared = (rel) => sharedWorkflowFile(releasePath(project, active.release), rel);
   const checks = readJson(shared('checks.json'), {});
   // A declared `checks: none` gets one line naming the declaration, and never the `set checks` warning an undeclared empty
@@ -822,7 +866,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
       row.active = missing.length ? `blocked: missing ${missing.join(', ')}` : 'disabled';
     } else if (c.kind === 'workflows') {
       row.installed = exists(workflowFile(project, 'hornbook-task', 'installed'));
-      row.active = pushState(project, release.id);
+      row.active = pushState(project, release.id, route);
     } else if (c.kind === 'policy') {
       row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}${releaseProviders(release.archon).includes('codex') ? `, codex: ${codexPolicyText(facts)}` : ''}`;
     }
@@ -849,6 +893,7 @@ export function printDoctor(r) {
   }
   if (r.probeReminder) console.log(r.probeReminder);
   if (r.archonProjects) console.log(`archon projects unavailable: ${r.archonProjects.unavailable}`);
+  if (r.remotes) console.log(r.remotes.unavailable ? `remotes unavailable: ${r.remotes.unavailable}` : `remotes ${r.remotes.map((x) => `${x.alias}: ${x.role}`).join('; ')}`);
   // A hand-built report may predate this line; doctor's own report always has it.
   if (r.harnessGitConfig) console.log(r.harnessGitConfig.unavailable
     ? `harness git config unavailable: ${r.harnessGitConfig.unavailable}`

@@ -86,6 +86,9 @@ else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { wind
   // Report both regressions on the old source without letting its write persist into the inspection checks.
   await t.test('deliver refuses before calling an unguarded retained host', () => {
     const separate = stage({ seed: false, builder, workflow: 'hornbook-integrate' });
+    // The stub task script carries the split-routing marker (DH-1076), so only the retained host is refused.
+    fs.mkdirSync(path.join(separate.p, '.harness/bin/lib'), { recursive: true });
+    fs.writeFileSync(path.join(separate.p, '.harness/bin/lib/remotes.mjs'), 'export const SPLIT_ROUTING = 1;\n');
     for (const [manifest, refusal] of [['{ invalid', /invalid JSON/], ['{ "workflowRemote": "hb-private" }', /the retained host lacks the workflow push guard/]]) {
       fs.writeFileSync(path.join(separate.p, 'harness.json'), manifest);
       const delivered = spawnSync(process.execPath, [HB, 'deliver', 'DH-1', '--as', 'claude:tester'], {
@@ -124,6 +127,17 @@ else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { wind
     assert.match(confirmed.stderr, /workflowRemote routing refused.*invalid JSON/);
     assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
   }
+  // On a private workflow route even the inspection is refused before the unmarked host runs (DH-1076).
+  fs.mkdirSync(path.join(s.p, '.harness/bin/lib'), { recursive: true });
+  fs.writeFileSync(path.join(s.p, '.harness/bin/lib/remotes.mjs'), 'export const SPLIT_ROUTING = 1;\n');
+  fs.writeFileSync(path.join(s.p, 'harness.json'), '{ "workflowRemote": "hb-private" }');
+  for (const flag of ['--check', '--wait']) {
+    const inspected = hb(s, flag, RUN);
+    assert.equal(inspected.status, 1, inspected.stderr);
+    assert.match(inspected.stderr, /the retained host lacks the workflow push guard or the split-routing marker/);
+    assert.doesNotMatch(inspected.stdout, /proposal inspected/);
+  }
+  fs.writeFileSync(path.join(s.p, 'harness.json'), '{ invalid');
   const otherRun = '09876543-4321-4321-4321-098765432109';
   fs.writeFileSync(path.join(s.p, '.harness/runs.jsonl'), `${JSON.stringify({ launch: 'protected-lookup', run: RUN, stepBoundary: s.artifacts })}\n`);
   for (const args of [['--check', RUN, '--wait', otherRun], ['--wait', otherRun, '--check', RUN]]) {

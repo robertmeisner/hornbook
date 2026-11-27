@@ -41,6 +41,7 @@ import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
+import { intakeGithub } from '../src/intake.mjs';
 import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
@@ -199,6 +200,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   help [<command> | task <command>]     one command's usage and an example
   changes [--since <release>] [--json]  the policy rules and skills the active release changed for agents
   suggestions [--json]                  the harness suggestions queued on this machine; read only
+  intake github --label <label> --as host:name [--json]
+    file the open GitHub issues that carry the label (read with gh) as IDEA tasks
+    labelled intake, through hb task intake: once per issue, at most 5 per call
   projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
@@ -372,6 +376,7 @@ const HELP = {
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
   suggestions: 'hb suggestions [--json]',
+  intake: 'hb intake github --label <label> --as host:name [--json]',
   projects: 'hb projects [--json]',
   start: 'hb start [--as host:name] [--json] [--no-fetch]',
   help: 'hb help [<command> | task <command>]',
@@ -415,6 +420,7 @@ const EXAMPLE = {
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
   suggestions: 'hb suggestions --json',
+  intake: 'hb intake github --label hb-intake --as claude:coordinator',
   projects: 'hb projects',
   start: 'hb start --as claude:coordinator',
   help: 'hb help deliver',
@@ -443,7 +449,7 @@ try {
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
       preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
-      'give-up': { type: 'string' },
+      'give-up': { type: 'string' }, label: { type: 'string' },
       limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
       only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
       dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
@@ -934,6 +940,16 @@ const commands = {
       : 'no queued suggestions');
   },
   // Every project this hb has run in, its active release and whether the hb it last used is this one.
+  // Outside events: only the GitHub reader so far; it files through hb task intake and starts no run.
+  intake() {
+    if (args[0] !== 'github' || args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.intake}`), { exitCode: 2 });
+    const r = intakeGithub(project, { label: opts.label, actor: opts.as ?? process.env.HB_ACTOR });
+    if (opts.json) return show(r);
+    for (const f of r.filed) console.log(`filed ${f.task} from ${f.source}`);
+    for (const d of r.duplicates) console.log(`duplicate of ${d.task}: ${d.source}`);
+    for (const i of r.invalid) console.log(`invalid event ${i.index}: ${i.reason}`);
+    console.log(`read ${r.read} issues; ${r.left} left for the next call`);
+  },
   projects() {
     const rows = projectsList();
     if (opts.json) show({ projects: rows }); else console.log(projectsText(rows));

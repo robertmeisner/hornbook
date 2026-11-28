@@ -121,6 +121,8 @@ A project can keep its own copy of hb in a folder of its own and call it by its 
 
 The example tag `0.12.262` predates by-path reporting and labels the clone as shared. With a builder that includes by-path reporting, `--version` (on stderr), `start` and `doctor` report `hb from <folder> (this project's own clone, run by path)` while the first `hb` on PATH is another builder or PATH has no `hb`. They report the builder as shared if it is also the first `hb` on PATH. In a project whose `package.json` pins `hornbook`, a clone run by path still gets the warning to run the project's own (`npx hb <command>`). When the clone is older than the hb that built the project's release, the refusal asks whoever keeps the clone to fetch the tags and check out that hb's version tag or a newer one.
 
+On Windows, if the path contains an apostrophe, use the commands the refusal prints for your shell, Git Bash or PowerShell.
+
 ## Adding it to a project that already has code
 
 This is the path for a repository that already has code, tests and its own AI settings. It was checked on 2026-11-11 with builder 0.8.0, revision `6ffe7d5f21470b5405265e8caa98c686177c2465`, in disposable copies of small projects; the release names, lock fingerprint, platform and Node version are under [Checked on](#checked-on). In paths, `<project>` is your repository and `<home>` is your home folder.

@@ -425,7 +425,7 @@ export function gitSnapshotWarnings(version) {
   return ['Git 2.43 was observed to leave a copied backlog fixture worktree pointing at the original after git worktree repair, so backlog test files that use fixture snapshots fail there; Git 2.56 was observed to pass. No other release was measured, so hb states no minimum Git version for this'];
 }
 
-// The command `which`/`where` output names: the first executable line, and on Windows the first .cmd, .bat or .exe line,
+// The command the resolver output names: the first executable line, and on Windows the first .cmd, .bat or .exe line,
 // because npm's hb.cmd shim works where its extensionless shell shim does not.
 export function cliTarget(lines, platform = process.platform) {
   const found = lines.map((line) => line.trim()).filter(Boolean);
@@ -445,16 +445,31 @@ const CLI_TIMEOUT_MS = 5000;
 // The hb on PATH, read from its `version` JSON.
 function cliIdentity(env, timeout) {
   const windows = process.platform === 'win32';
-  const root = process.env.SystemRoot ?? '';
-  if (windows && !path.isAbsolute(root)) return { state: 'absent' };
-  // An unqualified Windows lookup also searches the working directory, including for where.exe itself.
-  const found = run(windows ? path.join(root, 'System32', 'where.exe') : 'which', [windows ? '$PATH:hb' : 'hb'], { allowFail: true, env });
-  const command = found.ok ? cliTarget(found.stdout.split(/\r?\n/), process.platform) : null;
+  let command;
+  let probeEnv = env;
+  if (windows) {
+    const root = process.env.SystemRoot ?? '';
+    if (!path.isAbsolute(root)) return { state: 'absent' };
+    const system = path.join(root, 'System32');
+    // An unqualified lookup searches the working directory, including for where.exe itself.
+    const found = run(path.join(system, 'where.exe'), ['$PATH:hb'], { allowFail: true, env });
+    if (found.ok) command = cliTarget(found.stdout.split(/\r?\n/), process.platform);
+    // An npm shim can invoke bare node. Keep cmd.exe from implicitly searching the caller's directory.
+    probeEnv = { ...env, ComSpec: path.isAbsolute(env.ComSpec ?? '') ? env.ComSpec : path.join(system, 'cmd.exe'), NoDefaultCurrentDirectoryInExePath: '1' };
+  } else {
+    for (const dir of (env.PATH ?? '/usr/bin:/bin').split(path.delimiter)) {
+      const file = path.resolve(dir, 'hb');
+      try {
+        if (!fs.statSync(file).isFile()) continue;
+        fs.accessSync(file, fs.constants.X_OK);
+        command = file;
+        break;
+      } catch { /* not an executable in this PATH directory */ }
+    }
+  }
   if (!command) return { state: 'absent' };
-  const invocation = cliInvocation(command, {
-    env: windows && !path.isAbsolute(env.ComSpec ?? '') ? { ...env, ComSpec: path.join(root, 'System32', 'cmd.exe') } : env,
-  });
-  const result = run(invocation.file, invocation.args, { allowFail: true, timeout, windowsVerbatimArguments: invocation.windowsVerbatimArguments, env });
+  const invocation = cliInvocation(command, { env: probeEnv });
+  const result = run(invocation.file, invocation.args, { allowFail: true, timeout, windowsVerbatimArguments: invocation.windowsVerbatimArguments, env: probeEnv });
   let builder;
   try { builder = JSON.parse(result.stdout).builder; } catch { /* unreadable identity */ }
   if (!result.ok || typeof builder?.version !== 'string' || typeof builder?.fingerprint !== 'string') return { state: 'unverified', command };

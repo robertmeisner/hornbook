@@ -403,6 +403,30 @@ test('the older-hb refusal quotes a clone directory containing spaces in each co
   assert.ok(result.lines[2].includes(`then node '${script}' start --as codex:builder. Before updating,`), result.lines[2]);
 });
 
+test('the older-hb refusal quotes an apostrophe for both Git Bash and PowerShell on Windows', () => {
+  const clone = path.join(TEST_TMP, "O'Connor's tools", 'hornbook clone');
+  const script = path.join(clone, 'bin', 'hb.mjs');
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  let result;
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    result = releaseGate({
+      project: TEST_TMP, cmd: 'task', args: ['list'], env: {}, as: 'codex:builder',
+      active: { release: 'fixture-1.0.0', builder: { version: '99.0.0' } }, me: OLD,
+      origin: () => ({ kind: 'path', path: clone }),
+    });
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+  assert.equal(result.refuse, true);
+  for (const [shell, escape] of [['Git Bash', "'\\''"], ['PowerShell', "''"]]) {
+    const folder = clone.replaceAll("'", escape);
+    const entry = script.replaceAll("'", escape);
+    assert.ok(result.lines[1].includes(`In ${shell}, git -C '${folder}' fetch --tags, then git -C '${folder}' checkout '99.0.0' (or a newer version tag). Check with node '${entry}' --version`), result.lines[1]);
+    assert.ok(result.lines[2].includes(`in ${shell}, node '${entry}' start --as codex:builder`), result.lines[2]);
+  }
+});
+
 // A project whose main worktree integrates on develop, while origin's default branch is main and old; a worktree is
 // cut from the commit of the first release. develop's release is built by `builder`.
 function longLivedBranch(builder) {

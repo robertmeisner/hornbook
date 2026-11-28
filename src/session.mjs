@@ -210,14 +210,25 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
   if (order === 'older') {
     const o = origin() ?? {};
     let how, who;
-    let hb = 'hb';
+    let restart = `hb start --as ${you}`;
     if (o.kind === 'path') {
-      // Quote for PowerShell on Windows and the POSIX shell elsewhere.
-      const apostrophe = process.platform === 'win32' ? "''" : "'\\''";
-      const quote = (value) => `'${value.replaceAll("'", apostrophe)}'`;
-      const folder = quote(o.path);
-      hb = `node ${quote(path.join(o.path, 'bin', 'hb.mjs'))}`;
-      how = `git -C ${folder} fetch --tags, then git -C ${folder} checkout ${quote(String(active.builder.version))} (or a newer version tag). Check with ${hb} --version`;
+      const entry = path.join(o.path, 'bin', 'hb.mjs');
+      const tag = String(active.builder.version);
+      const commands = (apostrophe) => {
+        const quote = (value) => `'${value.replaceAll("'", apostrophe)}'`;
+        const folder = quote(o.path);
+        const hb = `node ${quote(entry)}`;
+        return {
+          how: `git -C ${folder} fetch --tags, then git -C ${folder} checkout ${quote(tag)} (or a newer version tag). Check with ${hb} --version`,
+          restart: `${hb} start --as ${you}`,
+        };
+      };
+      ({ how, restart } = commands("'\\''"));
+      if (process.platform === 'win32' && (o.path.includes("'") || tag.includes("'"))) {
+        const powershell = commands("''");
+        how = `In Git Bash, ${how}. In PowerShell, ${powershell.how}`;
+        restart = `in Git Bash, ${restart}, or in PowerShell, ${powershell.restart}`;
+      }
       who = `whoever keeps the clone at ${o.path}`;
     } else if (o.chosen === 'project') {
       how = `in the project, npm install --save-dev <the newer hornbook folder, or git+<its URL>#<commit>> moves its pin (package.json: hornbook ${o.pinned}), then run hb as npx hb`;
@@ -228,7 +239,7 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
     }
     state = 'ahead';
     lines = [head, `hb: this hb is older than the hb that built the release, so it does not know the release's skills, workflows and task script: nothing runs until hb itself is updated; nothing was written. The update: ${how}`,
-      `hb: who: ${who}; then ${hb} start --as ${you}`];
+      `hb: who: ${who}; then ${restart}`];
   } else {
     const branch = integrationBranch(project, env);
     // Only a release this very hb built or activated is the way forward for this checkout; anything else is behind too.

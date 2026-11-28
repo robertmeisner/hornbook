@@ -38,7 +38,9 @@ test("--version through npm's link to this builder, first on the PATH, stays sha
   }
   assert.equal(version.status, 0, version.stderr);
   assert.match(version.stderr, / \(shared: the hb on the PATH\); this project chose the central hb\n$/);
-  const direct = spawnSync(process.execPath, [CLI, '--version', '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  // On POSIX this PATH has hb and node, with no external resolver such as which.
+  const directEnv = process.platform === 'win32' ? env : { ...env, PATH: bin };
+  const direct = spawnSync(process.execPath, [CLI, '--version', '--project', project], { encoding: 'utf8', env: directEnv, windowsHide: true });
   assert.equal(direct.status, 0, direct.stderr);
   assert.match(direct.stderr, / \(shared: the hb on the PATH\); this project chose the central hb\n$/);
 });
@@ -50,12 +52,28 @@ test('a by-path version call on Windows ignores a shim in the working directory 
   const marker = path.join(project, 'shim-ran');
   fs.writeFileSync(path.join(project, 'hb.cmd'), '@echo ran>shim-ran\r\n');
   const env = { ...process.env, HB_HOME: path.join(project, '.home'), PATH: noHbPath(path.join(project, 'tools')) };
-  for (const entry of [CLI, path.join(path.dirname(CLI), 'HB.MJS')]) {
+  // Node requires the lowercase .mjs extension even on a case-insensitive volume.
+  for (const entry of [CLI, path.join(path.dirname(CLI), 'HB.mjs')]) {
     const result = spawnSync(process.execPath, [entry, '--version', '--project', project], { cwd: project, encoding: 'utf8', env, windowsHide: true });
     assert.equal(result.status, 0, result.stderr);
     assert.ok(!fs.existsSync(marker), 'the shim outside PATH ran');
     assert.match(result.stderr, / \(this project's own clone, run by path\)\n$/);
   }
+});
+
+test('the Windows PATH probe does not let a shim find node in the working directory', {
+  skip: process.platform !== 'win32' && 'requires Windows command resolution',
+}, () => {
+  const project = tmp('shim-cwd');
+  const bin = noHbPath(path.join(project, 'tools'));
+  fs.writeFileSync(path.join(bin, 'hb.cmd'), '@echo off\r\nnode "%~dp0node_modules\\hornbook\\bin\\hb.mjs" %*\r\n');
+  fs.writeFileSync(path.join(project, 'node.cmd'), '@echo ran>node-ran\r\n');
+  const env = { ...process.env, HB_HOME: path.join(project, '.home'), PATH: bin, PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+  delete env.NoDefaultCurrentDirectoryInExePath;
+  const result = spawnSync(process.execPath, [CLI, '--version', '--project', project], { cwd: project, encoding: 'utf8', env, windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!fs.existsSync(path.join(project, 'node-ran')), 'the node outside PATH ran');
+  assert.match(result.stderr, / \(this project's own clone, run by path\)\n$/);
 });
 
 test('the origin rule: only a start as this builder\'s bin/hb.mjs reads the PATH, and only the same builder there is shared', () => {

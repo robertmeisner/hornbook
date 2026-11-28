@@ -63,10 +63,20 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   if (!stop || !Array.isArray(stop.remaining) || stop.remaining.some((item) => typeof item !== 'string' || !/^\s*(coordinator|run|verify):\s*\S/i.test(item))) return blocked('the saved coordinator stop is unavailable or malformed; restore its artifacts before continuing', run);
   const questions = stop?.coordinatorItems ?? diagnostic?.coordinatorItems;
   if (!Array.isArray(questions) || !questions.length || questions.some((q) => typeof q !== 'string' || !q.trim())) return blocked('the exact coordinator items are unavailable', run);
+  const answer = (source, question) => (Array.isArray(decisions) ? decisions : []).find((d) => d && d.taskVersion === version && d.run === source && d.question === question
+    && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim()));
+  // Every item answered and one by a criterion interpretation: only a fresh run's implement step applies it.
+  const interpreted = (source, items) => Array.isArray(items) && items.length > 0 && items.every((q) => answer(source, q)) && items.some((q) => Number.isInteger(answer(source, q).criterion));
+  const itemsOf = (dir) => {
+    try { return read(path.join(dir, 'implement-stop.json')).coordinatorItems ?? read(path.join(dir, 'implement-diagnostic.json')).coordinatorItems; } catch { return null; }
+  };
   const otherStops = sources.slice(0, -1).filter((s) => s.proof.version === version && s.proof.claimReceipt === claim?.receipt && s.record?.status === 'failed'
-    && fs.existsSync(path.join(s.artifacts, 'implement-stop.json')));
+    && fs.existsSync(path.join(s.artifacts, 'implement-stop.json')) && !interpreted(s.run, itemsOf(s.artifacts)));
   if (otherStops.length) return blocked(`more than one stopped source could belong to this claim: ${[...otherStops.map((s) => s.run), run].join(', ')}; check each run before choosing`, run);
   if (proof.version !== version) return fresh('the task version changed; the old run cannot resume; use a fresh run after current READY and claim gates pass', run);
+  const spent = record.stopped || rows.some((r) => r.run === run && r.stopped);
+  // hb run hornbook-task applies its own gates in place of the resume-only checks below.
+  if (!spent && interpreted(run, questions)) return fresh('every exact coordinator item is answered and one by a criterion interpretation, which only the implement step applies; --resume reruns the gates only, so a fresh run pins the answers and applies them', run);
   if (record.status !== 'failed') return blocked(`the recorded source is ${record.status}; --resume continues a failed run only`, run, `hb run --check ${run} --as ${actor}`);
   if (!claim?.receipt || proof.claimReceipt !== claim.receipt || proof.actor !== actor || proof.claimBaseline !== claim.baseline) return blocked('the source claim or claimant changed; recovery never creates or transfers a claim', run);
   let provenance, active;
@@ -80,7 +90,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   if (active.release !== proof.release) return blocked(`the source started on release ${proof.release}, but the active release is ${active.release}; restore its release or explicitly start over`, run);
   if (provenance.lockFingerprint && active.lockFingerprint && provenance.lockFingerprint !== active.lockFingerprint
     || provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint) return blocked('the source builder or lock fingerprint differs from the active release; restore its release or explicitly start over', run);
-  if (record.stopped || rows.some((r) => r.run === run && r.stopped)) return blocked('the source was spend-stopped; preserve its limit record and resolve the limit before a fresh run', run);
+  if (spent) return blocked('the source was spend-stopped; preserve its limit record and resolve the limit before a fresh run', run);
   const adopted = rows.find((r) => r.deliveryLaunch?.continuation?.mode === 'adopt' && r.deliveryLaunch.continuation.sourceRun === run);
   if (adopted) return blocked(`the source was adopted as ${adopted.run ?? 'an unbound launch'}; continue that attempt instead`, run);
   const worktree = record.workingPath;

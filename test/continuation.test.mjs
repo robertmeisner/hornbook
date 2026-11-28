@@ -32,14 +32,15 @@ function fixture() {
   write('artifacts/provenance.json', provenance);
   write('artifacts/implement-diagnostic.json', { blocked: true, coordinatorItems: questions });
   write('artifacts/implement-stop.json', { coordinatorItems: questions, remaining: questions });
-  const decisions = [{ taskVersion: version, run, question: questions[0], criterion: 1, answer: 'Use the existing requirement.' },
+  // Two --done answers keep the stop on the resume route; a criterion interpretation sends it to a fresh run (DH-1122).
+  const decisions = [{ taskVersion: version, run, question: questions[0], done: 'Recorded at the named location.' },
     { taskVersion: version, run, question: questions[1], done: 'Completed at the named location.' }];
   const input = { id: 'APP-1', version, claim, decisions };
   const select = () => stoppedContinuation(project, input);
   return { project, artifacts, proof, provenance, record, rows, journal, write, input, select };
 }
 
-test('both interpretation and done decisions select the existing run for an independent claimant', () => {
+test('done decisions for every item select the existing run for an independent claimant', () => {
   const f = fixture(), continuation = f.select();
   assert.equal(continuation.action, 'resume');
   assert.equal(continuation.run, run);
@@ -47,6 +48,45 @@ test('both interpretation and done decisions select the existing run for an inde
   assert.ok(step.lines.includes(`hb run --resume ${run} --as codex:builder`));
   assert.ok(step.lines.includes(`hb run --wait ${run} --as codex:builder`));
   assert.equal(step.lines.some((line) => /hb deliver|hb run hornbook-task/.test(line)), false);
+});
+
+const interpretation = { taskVersion: version, run, question: questions[0], criterion: 1, answer: 'Use the existing requirement.' };
+
+test('a stop answered by a criterion interpretation and a done answer offers the claimant a fresh run, also on another release', () => {
+  for (const release of ['test', 'new']) {
+    const f = fixture();
+    f.input.decisions[0] = interpretation;
+    f.write('.harness/active.json', { release });
+    const continuation = f.select();
+    assert.equal(continuation.action, 'fresh', continuation.reason);
+    assert.equal(continuation.nextAction, 'hb run hornbook-task --task APP-1 --as codex:builder');
+    const step = nextStep({ id: 'APP-1', stage: 'REVIEW', actor: claim.actor.id, claimant: claim.actor.id, roles: new Set(['claimant']), continuation });
+    assert.ok(step.lines.includes('hb run hornbook-task --task APP-1 --as codex:builder'), step.lines.join('\n'));
+    assert.equal(step.lines.some((line) => /hb run --resume/.test(line)), false);
+  }
+  const spent = fixture();
+  spent.input.decisions[0] = interpretation;
+  spent.record.stopped = 'token limit'; spent.write('artifacts/run-record.json', spent.record);
+  assert.equal(spent.select().action, 'blocked');
+  assert.match(spent.select().reason, /spend-stopped/);
+});
+
+test('a later stop of the same claim after an interpreted stop continues by its own answers', () => {
+  const f = fixture(), second = '00000000-0000-4000-8000-000000000002';
+  f.input.decisions[0] = interpretation;
+  const secondArtifacts = path.join(f.project, 'second');
+  fs.cpSync(f.artifacts, secondArtifacts, { recursive: true });
+  fs.writeFileSync(path.join(secondArtifacts, 'run-record.json'), JSON.stringify({ ...f.record, run: second }));
+  fs.writeFileSync(path.join(secondArtifacts, 'provenance.json'), JSON.stringify({ ...f.provenance, run: second }));
+  f.rows.push({ run: second, workflow: 'hornbook-task', deliveryLaunch: f.proof }, { run: second, workflow: 'hornbook-task', artifacts: secondArtifacts });
+  f.journal();
+  const pending = f.select();
+  assert.equal(pending.action, 'blocked');
+  assert.doesNotMatch(pending.reason, /more than one stopped source/);
+  assert.match(pending.reason, /unanswered coordinator items/);
+  f.input.decisions.push(...questions.map((question) => ({ taskVersion: version, run: second, question, done: 'Done again.' })));
+  const resumed = f.select();
+  assert.deepEqual([resumed.action, resumed.run], ['resume', second]);
 });
 
 test('an answer for another run, item or version cannot answer the stop; notes cannot answer it', () => {

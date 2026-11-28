@@ -322,11 +322,11 @@ test('a persistent release mismatch across builds and grooms is reported once', 
   });
   await p.cycle(2, 1);
   await p.cycle(2, 1);
+  assert.deepEqual(p.needs(), []);
   assert.equal(p.calls.filter((c) => c === 'start hornbook-groom DH-20').length, 2);
   assert.deepEqual(p.lines.filter((l) => l.includes('waiting for hb itself')), [
     "waiting for hb itself to be updated: this project's harness is release hornbook-2.0.0, built by hb 2.0.0 (bbbbbbbbbbbb); the hb you called is 1.0.0 (aaaaaaaaaaaa)",
   ]);
-  assert.deepEqual(p.needs(), []);
 });
 
 test('a build that does not start is started again once its branch is refreshed, and the next READY task is claimed', async () => {

@@ -354,12 +354,19 @@ export async function deliver(project, id, actor, {
         const held = await inspect(row.run);
         if (held) return held;
       }
-      try { sourceInventory = listing(); } catch { return null; } // The normal source/admission read reports an unavailable inventory.
+      try { sourceInventory = listing(); } catch { /* The normal source/admission read reports an unavailable inventory. */ }
       const counts = new Map();
-      for (const { id: run } of sourceInventory) counts.set(run, (counts.get(run) ?? 0) + 1);
-      for (const row of sourceInventory) {
+      for (const { id: run } of sourceInventory ?? []) counts.set(run, (counts.get(run) ?? 0) + 1);
+      const checked = new Set(known.filter((row) => !row.operatorStopResolution).map((row) => row.run));
+      for (const { run } of readProofs()) {
+        if (!run || abandoned.has(run) || checked.has(run) || counts.has(run)) continue;
+        const held = await inspect(run);
+        if (held) return held;
+        checked.add(run);
+      }
+      for (const row of sourceInventory ?? []) {
         if (!exactBuild(row) || (row.metadata ? !isOperatorStop(row) : row.status !== 'failed')) continue;
-        if (counts.get(row.id) !== 1) continue;
+        if (counts.get(row.id) !== 1 || checked.has(row.id)) continue;
         const held = await inspect(row.id);
         if (held) return held;
       }
@@ -727,6 +734,11 @@ export async function deliver(project, id, actor, {
     } else {
       if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
       if (actor === 'pool:agents' || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('actor is not the task coordinator or PO', state);
+      if (['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(state.status.stage)) {
+        await settleBindings();
+        const held = await inspectOperatorStops();
+        if (held) return held;
+      }
     }
     let confirmed = false;
     if (hasOpen(state)) {
@@ -742,11 +754,6 @@ export async function deliver(project, id, actor, {
     if (digest !== undefined && !confirmed) return stop(`--digest confirms the weighing of open findings, and ${id} has none open; nothing confirmed; run hb deliver ${id} --as ${actor} without --digest`, state);
     if (unready) return refine(rows);
     if (state.status.stage === 'DONE') return { outcome: 'complete', task: id, reason: `task ${id} is already complete`, status: state.status };
-    if (['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(state.status.stage)) {
-      await settleBindings();
-      const held = await inspectOperatorStops();
-      if (held) return held;
-    }
     if (['IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
       const continued = continuation(project, { id, version: state.show.version, claim: state.status.claim, decisions: state.show.interpretations ?? [],
         inspectProofless: (row) => {

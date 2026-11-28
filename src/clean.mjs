@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
-import { archonBin, archonEnv, gone, operatorStops } from './archon.mjs';
+import { archonBin, archonEnv, gone, isOperatorStop, operatorStops } from './archon.mjs';
 import { exists, git, run, storeDir } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -31,7 +31,7 @@ const RETIRE = new WeakMap();
 const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
 const heldStops = (project) => [...operatorStops(project).values()].filter((row) => !row.operatorStopResolution);
 function heldReason(holds, checkout, branch) {
-  const hold = holds.find((row) => (checkout && key(row.workingPath) === key(checkout)) || (branch && row.branch === branch));
+  const hold = holds.find((row) => (checkout && typeof row.workingPath === 'string' && key(row.workingPath) === key(checkout)) || (branch && row.branch === branch));
   return hold ? `run ${hold.run} has an unresolved operator stop; inspect it with hb run --check ${hold.run}` : null;
 }
 // a is inside b: equal to it, or below it.
@@ -308,7 +308,9 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
   must(project, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], 'git fetch origin failed');
   const { local, origin, defaultBranch } = refs(project);
   const [main, ...others] = worktrees(project);
-  const holds = heldStops(project);
+  const holds = [...heldStops(project), ...runs.filter(isOperatorStop).map((run) => ({
+    run: run.id, workingPath: run.working_path, branch: run.branch,
+  }))];
   const checked = verdicts(project);
   const ledger = origin.get('hb/backlog');
   const tasks = backlog(project, ledger);
@@ -515,6 +517,9 @@ function changed(project, item) {
       if (got) return got.problem ?? `an integration journal for run ${retire.run} appeared since the listing`;
       let runs;
       try { runs = archonRuns(project); } catch (e) { return e.message; }
+      const stop = runs.find((r) => isOperatorStop(r) && (r.id === retire.run ||
+        (typeof r.working_path === 'string' && key(r.working_path) === key(wt.path))));
+      if (stop) return `run ${stop.id} has an unresolved operator stop; inspect it with hb run --check ${stop.id}`;
       const run = runs.find((r) => r.id === retire.run);
       if (!run) return `run ${retire.run} is no longer listed by Archon`;
       if (run.status !== 'failed') return `run ${retire.run} is ${run.status} since the listing`;
@@ -627,7 +632,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
     const keptWorktrees = new Map();
     for (const item of remove) {
       let why = changed(project, item);
-      if (!why && item.kind === 'branch' && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
+      if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
       if (!why) {
         const retire = RETIRE.get(item);
         const r = item.kind === 'worktree'

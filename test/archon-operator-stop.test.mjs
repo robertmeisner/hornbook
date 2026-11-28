@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { checkRun, journalLines, waitRun, writeDeliveryLine } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
-import { retireRun } from '../src/clean.mjs';
+import { cleanRemove, retireRun } from '../src/clean.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { git } from './backlog-helpers.mjs';
 import { deliverProject } from './deliver-fixture.mjs';
@@ -16,7 +16,7 @@ const ACTOR = 'codex:w1';
 const BRANCH = 'hb/hornbook-task-1151';
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const STOP_AT = '2026-11-28T18:10:00Z';
-const CAUSE = "Workflow 'hornbook-task' stopped: the outcome of node 'implement' is unknown.";
+const CAUSE = `Workflow 'hornbook-task' stopped: the outcome of node 'implement' is unknown. Inspect it, then resume it (archon workflow resume ${ID}) or abandon it (archon workflow abandon ${ID}).`;
 const originalEnv = Object.fromEntries(['HB_HOME', 'ARCHON_HOME', 'NODE_OPTIONS', 'HB_READONLY'].map((k) => [k, process.env[k]]));
 afterEach(() => {
   for (const [key, value] of Object.entries(originalEnv)) {
@@ -51,7 +51,7 @@ function fixture({ bind = true, checkout = true, workflow = 'hornbook-task' } = 
       nodes: [{ node_id: 'implement', state: 'failed', failure_kind: 'outcome_unknown' }] },
     nodes: [{ nodeId: 'implement', state: 'failed' }],
     events: [{ id: 1, workflow_run_id: ID, event_type: 'workflow_failed', created_at: STOP_AT,
-      data: { stop_reason: 'outcome_unknown', error: CAUSE } }],
+      data: { exit_reason: 'outcome_unknown', error: CAUSE } }],
   };
   const source = path.join(root, 'archon-status.json');
   const shim = path.join(root, 'archon-shim.cjs');
@@ -131,9 +131,18 @@ test('records the operator stop once across wait, check, refused resume and a ne
 test('holds delivery on the source stop at unchanged REVIEW and IMPLEMENTING', async () => {
   const f = fixture();
   const review = delivery(f, 'REVIEW');
+  f.publish(f.row, []);
   assertHold(await review.run());
+  assertHold(await delivery(f, 'REVIEW', {
+    task: () => ({ stage: 'REVIEW', claim: { actor: { id: ACTOR } }, open: { code: [{}] },
+      version: 'v1', ledger: 'test', roles: { coordinator: { holder: ACTOR, actors: [ACTOR] } } }),
+    launch: () => assert.fail('a source hold must precede adjudication'),
+  }).run());
   f.publish(null);
   assertHold(await review.run());
+  const missing = f.cli('run', '--check', ID, '--as', ACTOR, '--json');
+  assert.equal(missing.status, 1);
+  assert.equal(JSON.parse(missing.stdout).operatorStop?.reason, 'outcome_unknown');
   assert.equal(review.calls(), 0);
   const fresh = fixture({ bind: false });
   fresh.publish(null);
@@ -163,6 +172,16 @@ test('keeps the stopped checkout and branch through retirement and bulk clean', 
     assert.ok(fs.existsSync(f.wt));
     assert.equal(git(f.project, 'rev-parse', BRANCH), f.baseline);
   }
+  f.publish({ ...f.row, status: 'running', metadata: {}, completed_at: null,
+    events: [...f.row.events, { workflow_run_id: ID, event_type: 'workflow_resumed', created_at: '2026-11-28T18:11:00Z' }] });
+  assert.equal((await checkRun(f.project, ID, ACTOR)).verdict, 'running');
+  const laterStop = { ...f.row, completed_at: '2026-11-28T18:12:00Z' };
+  f.publish({ ...f.row, metadata: {} });
+  const raced = cleanRemove(f.project, { beforeRemove: () => f.publish(laterStop) });
+  assert.ok(raced.failed.some((item) => item.path === f.wt && /operator stop/i.test(item.reason)));
+  assert.match(retireRun(f.project, ID, f.wt).join('\n'), /operator stop/i);
+  assert.ok(fs.existsSync(f.wt));
+  assert.equal(git(f.project, 'rev-parse', BRANCH), f.baseline);
 });
 
 test('shows the stopped run in the brief even when the inventory omits it', async () => {
@@ -180,7 +199,8 @@ test('clears the hold after confirmed resolution and keeps it through cancellati
   const cancelled = { ...f.row, status: 'cancelled', terminal_record: null, metadata: {} };
   f.publish(cancelled);
   assertHold(await build.run());
-  const abandoned = { ...cancelled, metadata: { cancelled_reason: 'operator' } };
+  const abandoned = { ...cancelled, metadata: f.row.metadata,
+    events: [...f.row.events, { workflow_run_id: ID, event_type: 'workflow_cancelled', data: { cancel_reason: 'operator' } }] };
   f.publish(abandoned);
   const retained = await build.run();
   assertHold(retained);
@@ -196,7 +216,7 @@ test('clears the hold after confirmed resolution and keeps it through cancellati
   await checkRun(resumed.project, ID, ACTOR);
   resumed.publish({ ...resumed.row, status: 'running', completed_at: null, terminal_record: null, metadata: {},
     events: [...resumed.row.events, { id: 2, workflow_run_id: ID, event_type: 'workflow_resumed',
-      created_at: '2026-11-28T18:11:00Z', data: { error: CAUSE } }] });
+      created_at: '2026-11-28 18:10:00', data: { error: CAUSE } }] });
   assert.equal((await checkRun(resumed.project, ID, ACTOR)).verdict, 'running');
   assert.match(resumed.record().operatorStop.cause, /outcome of node/);
 
@@ -206,5 +226,6 @@ test('clears the hold after confirmed resolution and keeps it through cancellati
   const held = await delivery(adopted, 'REVIEW').run();
   assertHold(held);
   assert.match(held.nextAction, new RegExp(ADOPTER));
-  assert.doesNotMatch(held.nextAction, /abandon/);
+  assert.doesNotMatch(JSON.stringify(held), /workflow abandon/);
+  assert.match(adopted.record().operatorStop.cause, /workflow abandon/);
 });

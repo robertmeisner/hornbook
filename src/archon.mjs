@@ -887,7 +887,19 @@ function matchesOperatorStop(hold, detail) {
 }
 
 function operatorStopResolution(project, hold, detail, read) {
-  if (detail.status === 'cancelled' && detail.metadata?.cancelled_reason === 'operator') {
+  if (detail.status !== 'cancelled' && (![...ACTIVE, 'paused', 'completed', 'failed'].includes(detail.status) || isOperatorStop(detail))) return null;
+  let evidence;
+  try { evidence = read(project, ['workflow', 'get', hold.run, '--verbose', '--events'], STATUS_READ_MS); }
+  catch (e) { if (e.recoveryBinding) throw e; return null; }
+  if (!matchesOperatorStop(hold, evidence) || evidence.status !== detail.status
+      || evidence.truncated || evidence.has_more || evidence.next_page || evidence.next_cursor || !Array.isArray(evidence.events)) return null;
+  // Archon returns these events in lifecycle order, even when they share a SQLite timestamp.
+  const events = evidence.events.filter((event) => event?.workflow_run_id === hold.run);
+  const stop = events.findLastIndex((event) => event.event_type === 'workflow_failed' && event.data?.exit_reason === 'outcome_unknown');
+  if (stop < 0) return null;
+  if (detail.status === 'cancelled') {
+    const cancelled = events.slice(stop + 1).findLast((event) => event.event_type === 'workflow_cancelled');
+    if (cancelled?.data?.cancel_reason !== 'operator') return null;
     if (hold.noWorktree) return 'abandoned';
     // Archon records cancellation before attempting release. The exact checkout must be gone from disk and Git.
     if (exists(hold.workingPath)) return null;
@@ -895,21 +907,16 @@ function operatorStopResolution(project, hold, detail, read) {
     if (registered.ok && !registered.stdout.split('\0').some((line) => line.startsWith('worktree ') && sameCheckout(line.slice(9), hold.workingPath))) return 'abandoned';
     return null;
   }
-  if (![...ACTIVE, 'paused', 'completed', 'failed'].includes(detail.status) || detail.metadata?.stop_reason?.reason === 'outcome_unknown') return null;
-  let events;
-  try { events = read(project, ['workflow', 'get', hold.run, '--verbose', '--events'], STATUS_READ_MS); }
-  catch (e) { if (e.recoveryBinding) throw e; return null; }
-  if (!matchesOperatorStop(hold, events) || events.status !== detail.status || events.truncated || events.has_more || events.next_page || events.next_cursor) return null;
-  return Array.isArray(events.events) && events.events.some((event) => event.workflow_run_id === hold.run && event.event_type === 'workflow_resumed'
-    && Date.parse(event.created_at) > Date.parse(hold.at)) ? 'resumed' : null;
+  return events.slice(stop + 1).some((event) => event.event_type === 'workflow_resumed') ? 'resumed' : null;
 }
 
 export function operatorStopResult(project, hold, actor, detail) {
-  const { run: id, operatorStop, workflow, artifacts, workingPath } = hold;
+  const { run: id, workflow, artifacts, workingPath } = hold;
   detail = matchesOperatorStop(hold, detail) ? detail : undefined;
   const adopters = [adoptionOf(project, id), ...(Array.isArray(detail?.leave_behind?.adopted_by) ? detail.leave_behind.adopted_by : [])]
     .filter((run) => RUN_UUID.test(run ?? ''));
   const adopter = adopters.at(-1);
+  const operatorStop = adopter ? { ...hold.operatorStop, cause: null } : hold.operatorStop;
   const as = actor ? shellArg(actor) : '<you>';
   const check = `hb run --check ${id} --as ${as}`;
   const where = hold.noWorktree ? 'the caller checkout' : workingPath;
@@ -930,7 +937,8 @@ export function operatorStopResult(project, hold, actor, detail) {
       : detail.status === 'cancelled'
       ? `${inspect}. Checkout release remains unconfirmed. Inspect its custody and preserve the work before retrying release with ${abandon}, then run ${check}.`
       : `${inspect}. Explicitly resume the same run if eligible with ${resume}, or preserve the checkout and explicitly abandon it with ${abandon}. Then run ${check}.`;
-  const reason = `run ${id} has an operator stop (outcome_unknown)${operatorStop.steps.length ? ` in ${operatorStop.steps.join(', ')}` : ''}${operatorStop.cause ? `. Archon reported: ${operatorStop.cause}` : ''}`;
+  const diagnostic = adopter ? ' See run-record.json for the Archon diagnostic.' : operatorStop.cause ? ` Archon reported: ${operatorStop.cause}` : '';
+  const reason = `run ${id} has an operator stop (outcome_unknown)${operatorStop.steps.length ? ` in ${operatorStop.steps.join(', ')}` : ''}.${diagnostic}`;
   return { run: id, workflow, status: detail?.status ?? hold.status, verdict: 'blocked', operatorStop, reason, nextAction,
     problems: [reason], artifacts, workingPath, recorded: null, exitCode: 1 };
 }

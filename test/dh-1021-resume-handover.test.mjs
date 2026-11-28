@@ -70,15 +70,16 @@ test('the human owner an accepted handover names lifts an agent-owned pause, and
   assert.equal(JSON.parse(git(p.remote, 'show', `refs/heads/hb/backlog:${written[0].receipt}`)).actor.id, 'human:robert');
 });
 
-test('the same person is refused for an unrelated task and for a handover that changes neither po nor owner', () => {
+test('another person is refused, while the only po or owner handover makes its person the project\'s human owner for another task', () => {
   const p = readyAgentOwned();
   pause(p);
   pause(p, 'DH-2');
   handover(p);
   handover(p, { roles: ['coordinator'], ids: ['DH-2'] });
-  assert.match(refused(p, resumeArgs('DH-2'), 'human:robert'), /human:robert may not resume DH-2/);
-  assert.equal(status(p, 'DH-2').condition, 'PAUSED', 'an unrelated task offers the handover owner nothing');
-  // A handover that only changes the coordinator role does not name a resumer either.
+  // DH-2's own handover moves only the coordinator, so it names no resumer; DH-1's is the ledger's only po or owner
+  // handover, so human:robert is the project's human owner (DH-1071) and resumes DH-2.
+  resume(p, 'human:robert', 'DH-2');
+  assert.equal(status(p, 'DH-2').condition, null);
   assert.match(refused(p, resumeArgs('DH-1'), 'human:mallory'), /human:mallory may not resume DH-1/);
   assert.equal(status(p).condition, 'PAUSED');
 });

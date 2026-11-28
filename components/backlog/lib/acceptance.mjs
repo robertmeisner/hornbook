@@ -2,7 +2,7 @@
 // record in the Final Summary. Both are derived from the receipts and sit outside the task version, so writing them
 // changes no version and drops no approval.
 import { CHECKLIST, SECTIONS } from './format.mjs';
-import { countedReceipts, holdsRole, roleEvidence, roleHolder, versionAt, withOwner } from './state.mjs';
+import { countedReceipts, decider, holdsRole, roleEvidence, roleHolder, versionAt, withOwner } from './state.mjs';
 
 const TICKED = ['acceptance', 'dod'];
 const SUMMARY = SECTIONS.summary.marker;
@@ -20,7 +20,7 @@ export function decisionOf(model, id) {
   // Each decision is judged by its own owner (state.mjs, ownerOf): the receipt's, else the field, else the default.
   const by = (r) => withOwner(model, t, r);
   return valid.filter((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.verify === verify?.file
-    && holdsRole(authority, 'owner', r.actor, by(r), r.order) && binds(model, t, r)).at(-1) ?? null;
+    && holdsRole(authority, 'owner', decider(r), by(r), r.order) && binds(model, t, r)).at(-1) ?? null;
 }
 
 // A decision names the version it accepted. One that names none binds a leaf only when the task's text at the decision's
@@ -39,8 +39,10 @@ export function recordOf(model, decision) {
   const verify = valid.find((r) => r.file === decision.verify);
   const authority = [...(model.receipts.get('*') ?? []), ...valid];
   const judge = withOwner(model, t, decision);
-  const evidence = roleEvidence(authority, 'owner', decision.actor, judge, decision.order);
-  const namedOwner = decision.actor.id === roleHolder(authority, 'owner', judge, decision.order);
+  // The person whose words a coordinator recorded accepted, and the record names that coordinator too (DH-1114).
+  const who = decider(decision);
+  const evidence = roleEvidence(authority, 'owner', who, judge, decision.order);
+  const namedOwner = who.id === roleHolder(authority, 'owner', judge, decision.order);
   const via = namedOwner ? (evidence?.type === 'handover' ? 'owner; handover ' + evidence.file : 'owner')
     : 'delegate; delegation ' + evidence?.file;
   const fields = (o) => Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join('; ');
@@ -48,8 +50,8 @@ export function recordOf(model, decision) {
   const reviews = valid.filter((r) => (r.type === 'review' || r.type === 'recheck') && r.order < decision.order)
     .map((r) => fields({ receipt: r.file, type: r.type, by: r.actor.id, at: r.at, base: r.base, head: r.head }));
   return [
-    `accepted by: ${decision.actor.id} (${via})`,
-    `decision: ${fields({ receipt: decision.file, at: decision.at, channel: decision.channel, scope: decision.scope, residuals: decision.residuals, note: decision.note })}`,
+    `accepted by: ${who.id} (${via})${decision.said ? `; recorded by ${decision.actor.id} from their words` : ''}`,
+    `decision: ${fields({ receipt: decision.file, at: decision.at, channel: decision.channel, words: decision.said?.words, source: decision.said?.source, scope: decision.scope, residuals: decision.residuals, note: decision.note })}`,
     `version: ${decision.taskVersion ?? 'none recorded'}`,
     // A task delivered outside the workflows says so, with who recorded it under which authority and its evidence.
     ...(verify.type === 'direct' ? [

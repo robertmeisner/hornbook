@@ -1205,8 +1205,13 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   const warnings = [];
   const originalMessage = message ?? '';
   if (task && kind === 'hornbook-task') {
-    const show = taskScript(project, ['show', task, '--json']);
+    const expectedClaim = env.HB_PUMP_CLAIM_RECEIPT;
+    const show = taskScript(project, ['show', task, '--json'], expectedClaim
+      ? { env: { ...process.env, HB_FETCH_WINDOW: '0' } } : undefined);
     const status = show.derived;
+    if (expectedClaim && status?.claim?.receipt !== expectedClaim) {
+      throw refused(`${task} claim changed before its deferred pump start; nothing launched`, 'claim-missing');
+    }
     if (status?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to run. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
     if (status?.condition === 'PAUSED') throw refused(`${task} is paused; nothing to run`, 'task-paused');
     if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');

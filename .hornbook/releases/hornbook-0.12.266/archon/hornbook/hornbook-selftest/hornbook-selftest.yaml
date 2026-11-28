@@ -1,11 +1,11 @@
 name: hornbook-selftest
 description: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
-provider: claude
+provider: codex
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.265 08710afdde85e5584e6eafd859ae937954aad62a24e4ef77224dad6610486bd5
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.266 c52ef3564da3284929782adc9811e86c8d43536e264bd23b1438051e6173152d
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-selftest selftest
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -46,4 +46,4 @@ nodes:
     depends_on: [verdict-gate]
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.265 08710afdde85e5584e6eafd859ae937954aad62a24e4ef77224dad6610486bd5
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.266 c52ef3564da3284929782adc9811e86c8d43536e264bd23b1438051e6173152d

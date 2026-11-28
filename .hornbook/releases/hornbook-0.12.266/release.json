@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.265",
+  "id": "hornbook-0.12.266",
   "name": "hornbook",
-  "version": "0.12.265",
-  "content": "5b04c2daf6c95c69d07d6232bce6df8f6ad7c2680a269229faa34f0553a59170",
+  "version": "0.12.266",
+  "content": "226d1a93ee24d9755403c2bb4c61adeca945ca221bb7f2e87470f9728bfaae8e",
   "lockFingerprint": "ac7b66aff08832218990405206e17849843823bc01f0152843f5d95d8cc36f09",
   "builder": {
-    "version": "0.12.265",
-    "fingerprint": "762532447eacf2f67b0791c2ddb740f0e8c59342b73074c32b268b457dde28e2",
-    "hostFingerprint": "85348ef742e204bc6b63c4a525d635015086953a61a4a0edf258ddc5d4a8efd3",
+    "version": "0.12.266",
+    "fingerprint": "2d2ac0e8f5d36c88aa0c5af85e4322c0572ef38e61580f8e370d4e50dfd0030e",
+    "hostFingerprint": "c0fb82855d4dcbc33ded3f1b860111b42a391323f62a963e682a8db2f63d9d8e",
     "revision": null,
-    "sourceContent": "5f981d0a2f720be9461a10aef1519ec8c8186f060bab1752e9fbeee858d9d648",
-    "source": "files:5f981d0a2f720be9461a10aef1519ec8c8186f060bab1752e9fbeee858d9d648"
+    "sourceContent": "0dc9006aab64a936ba9f112231a9812850412c541335f1b29557ba7ee3cf7d5e",
+    "source": "files:0dc9006aab64a936ba9f112231a9812850412c541335f1b29557ba7ee3cf7d5e"
   },
   "components": {
     "archon": {
@@ -382,13 +382,13 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 625,
-        "seconds": 1946,
+        "runs": 628,
+        "seconds": 1944,
         "usd": null
       },
       "hornbook-groom": {
-        "runs": 608,
-        "seconds": 739,
+        "runs": 611,
+        "seconds": 743,
         "usd": null
       },
       "hornbook-selftest": {
@@ -402,8 +402,8 @@
         "usd": null
       },
       "hornbook-recheck": {
-        "runs": 103,
-        "seconds": 406,
+        "runs": 104,
+        "seconds": 411,
         "usd": null
       },
       "hb-probe-1": {
@@ -424,9 +424,9 @@
         "usd": 7.49
       },
       "M": {
-        "tasks": 248,
+        "tasks": 249,
         "seconds": 3480,
-        "usd": 12.68
+        "usd": 12.67
       },
       "L": {
         "tasks": 155,
@@ -441,120 +441,12 @@
     }
   },
   "stepCaps": {
-    "hornbook-adjudicate": {
-      "propose": {
-        "usd": 5.47,
-        "samples": 17
-      }
-    },
-    "hornbook-groom": {
-      "draft-r1": {
-        "usd": 9.42,
-        "samples": 20
-      },
-      "grill-structure-r1": {
-        "usd": 4.97,
-        "samples": 20
-      },
-      "grill-risk-r1": {
-        "usd": 5.31,
-        "samples": 20
-      },
-      "synthesize-r1": {
-        "usd": 15,
-        "samples": 0
-      },
-      "draft-r2": {
-        "usd": 15,
-        "samples": 0
-      },
-      "grill-structure-r2": {
-        "usd": 15,
-        "samples": 0
-      },
-      "grill-structure-fresh-r2": {
-        "usd": 15,
-        "samples": 0
-      },
-      "grill-risk-r2": {
-        "usd": 15,
-        "samples": 0
-      },
-      "grill-risk-fresh-r2": {
-        "usd": 15,
-        "samples": 0
-      },
-      "synthesize-r2": {
-        "usd": 15,
-        "samples": 0
-      },
-      "synthesize-fresh-r2": {
-        "usd": 15,
-        "samples": 0
-      },
-      "draft-r3": {
-        "usd": 15,
-        "samples": 0
-      },
-      "grill-structure-r3": {
-        "usd": 15,
-        "samples": 0
-      },
-      "grill-structure-fresh-r3": {
-        "usd": 15,
-        "samples": 0
-      },
-      "grill-risk-r3": {
-        "usd": 15,
-        "samples": 0
-      },
-      "grill-risk-fresh-r3": {
-        "usd": 15,
-        "samples": 0
-      },
-      "synthesize-r3": {
-        "usd": 15,
-        "samples": 0
-      },
-      "synthesize-fresh-r3": {
-        "usd": 15,
-        "samples": 0
-      }
-    },
+    "hornbook-adjudicate": {},
+    "hornbook-groom": {},
     "hornbook-integrate": {},
-    "hornbook-recheck": {
-      "review": {
-        "usd": 15,
-        "samples": 8
-      }
-    },
+    "hornbook-recheck": {},
     "hornbook-selftest": {},
-    "hornbook-task": {
-      "review-r1": {
-        "usd": 11.09,
-        "samples": 20
-      },
-      "fix-r1": {
-        "usd": 15,
-        "samples": 0
-      },
-      "review-r2": {
-        "usd": 15,
-        "samples": 0
-      },
-      "fix-r2": {
-        "usd": 15,
-        "samples": 0
-      },
-      "review-r3": {
-        "usd": 15,
-        "samples": 0
-      },
-      "fix-r3": {
-        "usd": 15,
-        "samples": 0
-      }
-    }
+    "hornbook-task": {}
   },
   "release": {
     "checks": {
@@ -567,8 +459,8 @@
     ]
   },
   "archon": {
-    "provider": "claude",
-    "model": "claude-opus-5-5",
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
     "effort": "high",
     "workflowSkills": [
       "hb-engineering",
@@ -581,63 +473,63 @@
     "models": {
       "hornbook-adjudicate": {
         "propose": {
-          "provider": "claude",
-          "model": "claude-opus-5-5",
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
           "effort": "max"
         }
       },
       "hornbook-groom": {
         "draft": {
-          "provider": "claude",
-          "model": "claude-opus-5-5",
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
           "effort": "max"
         },
         "grill-structure": {
-          "provider": "claude",
-          "model": "claude-opus-5-5",
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
           "effort": "max"
         },
         "grill-risk": {
-          "provider": "claude",
-          "model": "claude-opus-5-5",
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
           "effort": "max"
         },
         "synthesize": {
-          "provider": "claude",
-          "model": "claude-opus-5-5",
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
           "effort": "max"
         }
       },
       "hornbook-integrate": {},
       "hornbook-recheck": {
         "review": {
-          "provider": "claude",
-          "model": "claude-opus-5-5",
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
           "effort": "max"
         }
       },
       "hornbook-selftest": {},
       "hornbook-task": {
         "implement": {
-          "provider": "claude",
-          "model": "claude-opus-5-5",
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
           "effort": "high"
         },
         "review": {
-          "provider": "claude",
-          "model": "claude-opus-5-5",
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
           "effort": "max"
         },
         "fix": {
-          "provider": "claude",
-          "model": "claude-opus-5-5",
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
           "effort": "high"
         }
       }
     },
-    "modelSource": "workflow-models.yaml",
+    "modelSource": "set:codex-sol",
     "providers": [
-      "claude"
+      "codex"
     ]
   }
 }

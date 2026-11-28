@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { preflightRun } from '../src/archon.mjs';
 import { launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
@@ -265,6 +266,42 @@ test('after a refresh and launcher wait only the original claim gets an early bu
   await p.cycle(2, 0);
   assert.deepEqual(p.calls.slice(firstCycle), ['start hornbook-task DH-10']);
   assert.deepEqual(p.boundStarts, [{ task: 'DH-10', receipt: 'original-10' }]);
+});
+
+test('the launcher refuses a replacement that arrives after the pump checked the claim', () => {
+  const project = path.join(TEST_TMP, 'replacement-claim');
+  const script = statePath(project, 'bin/task.mjs');
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  const show = { derived: { claim: { receipt: 'replacement', actor: { id: ACTOR } } } };
+  fs.writeFileSync(script, `console.log(${JSON.stringify(JSON.stringify(show))});\n`);
+  assert.throws(
+    () => preflightRun(project, 'hornbook-task', '', { task: 'DH-10', actor: ACTOR, env: { HB_PUMP_CLAIM_RECEIPT: 'original' } }),
+    /DH-10 claim changed before its deferred pump start; nothing launched/,
+  );
+});
+
+test('a generic refusal after the launcher wait uses only the READY path’s remaining refresh allowance', async () => {
+  const [ahead] = releaseRefusals();
+  for (const refreshed of [false, true]) {
+    const brief = { claims: [], next: [] }, stages = {}, ready = ['DH-10'];
+    const actor = { id: ACTOR };
+    const p = fake({
+      brief, stages, ready, claimReceipts: { 'DH-10': 'original' },
+      starts: { 'hornbook-task DH-10': [...(refreshed ? [REFUSED] : []), ahead, REFUSED] },
+      refreshes: { 'DH-10': { outcome: 'pushed', release: { from: 'old', to: 'new' } } },
+    });
+    await p.cycle(2, 0);
+    const firstCycle = p.calls.length;
+    brief.claims.push({ task: 'DH-10', actor, since: at(1) });
+    brief.next.push({ id: 'DH-10', stage: 'IMPLEMENTING', action: 'run: hb run' });
+    stages['DH-10'] = { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } };
+    ready.push('DH-11');
+    await p.cycle(2, 0);
+    assert.deepEqual(p.calls.slice(firstCycle), [
+      'start hornbook-task DH-10', ...(refreshed ? [] : ['refresh DH-10', 'start hornbook-task DH-10']),
+    ]);
+    assert.match(p.needs().join('\n'), /DH-10 stays claimed.*claims no further task/);
+  }
 });
 
 test('a groom refused by the older launcher starts in the first eligible cycle after catch-up', async () => {

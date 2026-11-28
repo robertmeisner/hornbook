@@ -7,6 +7,7 @@ import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
+import { shellArg } from '../components/backlog/lib/format.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { assertStoreSeparate, RELEASE_LOCK, STATE_DIRS, stateName, statePath, stateRel, workflowLayout, sharedWorkflowFile } from './names.mjs';
@@ -29,8 +30,7 @@ export const readPending = (p) => readJson(pendingFile(p), null);
 export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
 
-const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
-export const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
+export { shellArg };
 
 // The files the active ledger names, wherever the release put them (state folder, .archon/, .claude/skills/, .agents/skills/),
 // that a Git tree (a commit, or the index as ':0') lacks, sorted. The workflow gate checks every ledger file, and a run executes

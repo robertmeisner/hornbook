@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { importCommits, ledgerTip, makeProject, refine, task, taskFile, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { importCommits, ledgerTip, makeProject, refine, task, taskFile, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 test('status proposes the fast lane only when the task meets every sign', async (t) => {
   const { project, remote } = makeProject();
@@ -105,8 +105,10 @@ test('status proposes the fast lane only when the task meets every sign', async 
   await t.test('a current PO decline suppresses the proposal until the card changes', () => {
     task(project, ['ready', 'DH-2', '--decline', '--channel', 'fixture PO declined this version'], { as: 'human:robert' });
     assert.equal(task(project, ['status', 'DH-2', '--json']).fastLaneProposal, null);
-    refine(project, 'DH-2', coordinator, { description: 'Revise DH-2 after the decline.' });
-    assert.equal(task(project, ['status', 'DH-2', '--json']).fastLaneProposal.eligible, true);
+    const cardPath = taskPath(project, 'DH-2');
+    fs.writeFileSync(cardPath, fs.readFileSync(cardPath, 'utf8').replace('Do DH-2.', 'Revise DH-2 after the decline.'));
+    task(project, ['save', 'DH-2'], { as: coordinator });
+    assert.deepEqual(task(project, ['status', 'DH-2', '--json']).fastLaneProposal, edited.fastLaneProposal);
   });
   task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'grill.json', { findings: [] })], { as: 'claude:reviewer' });
   const reviewed = task(project, ['status', 'DH-2', '--json']);

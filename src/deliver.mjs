@@ -10,7 +10,7 @@ import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
-import { readActive } from './project.mjs';
+import { readActive, shellArg } from './project.mjs';
 import { processStart } from './retrospect.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
@@ -674,8 +674,9 @@ export async function deliver(project, id, actor, {
       if (adopted) return adopted;
       const proposal = state.status.fastLaneProposal;
       if (proposal?.eligible) {
+        const taskArg = shellArg(id), as = shellArg(actor);
         return { outcome: 'fast-lane-proposed', task: id, version: state.show.version, status: state.status, reasons: proposal.reasons, command: proposal.command,
-          nextAction: `Inspect each criterion, then confirm with ${proposal.command}. To decline, run hb task fast-lane ${id} --full --as ${actor}, then hb deliver ${id} --as ${actor}.` };
+          nextAction: `Inspect each criterion, then confirm with ${proposal.command}. To decline, run hb task fast-lane ${taskArg} --full --as ${as}, then hb deliver ${taskArg} --as ${as}.` };
       }
       const denied = admit('hornbook-groom', state);
       if (denied) return denied;

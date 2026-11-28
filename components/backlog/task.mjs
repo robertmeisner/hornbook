@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
@@ -3686,14 +3686,19 @@ const commands = {
     if (opts.json) {
       const limits = fastLaneSettings(model.hb);
       const receipts = model.receipts.get(d.id) ?? [];
+      const proposalReceipt = (r) => r.type === 'fast-lane' || r.type === 'po-decision';
+      const current = limits.enabled && receipts.some(proposalReceipt)
+        ? countedReceipts(model, d.id).valid.filter((r) => proposalReceipt(r) && versionContinues(model, d.id, r.taskVersion))
+        : [];
       proposal = fastLaneProposal(t, limits, {
         ...d,
+        parent: d.children?.length || expectedChildren(t),
         groomed: receipts.some((r) => r.type === 'grill' || (r.type === 'draft' && /^archon:[^:]+:[^:]+$/.test(r.actor?.id))),
-        hasSelection: limits.enabled && receipts.some((r) => r.type === 'fast-lane')
-          && countedReceipts(model, d.id).valid.some((r) => r.type === 'fast-lane' && versionContinues(model, d.id, r.taskVersion)),
+        hasSelection: current.some((r) => r.type === 'fast-lane'),
+        declined: current.findLast((r) => r.type === 'po-decision')?.outcome === 'decline',
         checksNone: limits.enabled && checksNoneDeclaration(),
       });
-      if (proposal?.eligible) proposal.command = `hb task fast-lane ${d.id} --attest observable --as ${d.roles.coordinator.holder}`;
+      if (proposal?.eligible) proposal.command = `hb task fast-lane ${shellArg(d.id)} --attest observable --as ${shellArg(d.roles.coordinator.holder)}`;
     }
     // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with; and the goal-fit
     // setting with whether this task has the coordinator's goal-fit record, which ready needs under goalFit required.

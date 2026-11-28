@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.263",
+  "id": "hornbook-0.12.264",
   "name": "hornbook",
-  "version": "0.12.263",
-  "content": "d3bdc704ca56c7219d7f26e8344d335773b0d4e3848993801234b9b0eede9cf8",
-  "lockFingerprint": "fd9bde520265435410daec4523eb983d64911e72000fc163160ea445ffb7d73e",
+  "version": "0.12.264",
+  "content": "0ee8d33f9ae697054cdcdaffcabdb6e4bb1c895e4f3b9a6d19fe23eeaa292cc2",
+  "lockFingerprint": "ac7b66aff08832218990405206e17849843823bc01f0152843f5d95d8cc36f09",
   "builder": {
-    "version": "0.12.263",
-    "fingerprint": "1c340aa2863be4aee0c12a94d75cc3ed04189725d3f682d2b5dd6eb9e76466a2",
-    "hostFingerprint": "07739530db9c296f3b1a9167110612f11c56d5acd6342b5c96a20efa51a0206c",
+    "version": "0.12.264",
+    "fingerprint": "455784b8149551071c7c1d250366165212be5fd0c7cb9a54499cec89c57e8864",
+    "hostFingerprint": "71b931b37965afcff4ac8ef09fa387741cc69103bdf46e9986646ccacd313c54",
     "revision": null,
-    "sourceContent": "fda473b399d6a6c0ab93d60ae7963e4cb45dba4aa4a2a08f987563ff4dc2dc89",
-    "source": "files:fda473b399d6a6c0ab93d60ae7963e4cb45dba4aa4a2a08f987563ff4dc2dc89"
+    "sourceContent": "17fc97273cd5319aee44801554e742d9c9646f7809c2f7b4c6478180bfb39c5c",
+    "source": "files:17fc97273cd5319aee44801554e742d9c9646f7809c2f7b4c6478180bfb39c5c"
   },
   "components": {
     "archon": {
@@ -64,7 +64,7 @@
     "backlog": {
       "kind": "backlog",
       "enabled": true,
-      "version": "local-87329eb90f0a",
+      "version": "local-48cdccd5d565",
       "license": "project"
     },
     "delivery": {
@@ -363,7 +363,7 @@
     "pi"
   ],
   "backlog": {
-    "scriptHash": "87329eb90f0abf8dc354d56d8d113a2b5357c5cf1d379665ac2c088bfb25ce31",
+    "scriptHash": "48cdccd5d5653608cd92ce210c098f7ee7f4182a8e30ee2510d689d14a5d9a45",
     "rules": []
   },
   "improvement": {
@@ -382,13 +382,13 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 621,
-        "seconds": 1945,
+        "runs": 622,
+        "seconds": 1944,
         "usd": null
       },
       "hornbook-groom": {
-        "runs": 601,
-        "seconds": 728,
+        "runs": 603,
+        "seconds": 733,
         "usd": null
       },
       "hornbook-selftest": {
@@ -419,14 +419,14 @@
     },
     "classes": {
       "S": {
-        "tasks": 166,
+        "tasks": 167,
         "seconds": 2460,
-        "usd": 7.55
+        "usd": 7.49
       },
       "M": {
-        "tasks": 246,
+        "tasks": 247,
         "seconds": 3480,
-        "usd": 12.65
+        "usd": 12.69
       },
       "L": {
         "tasks": 155,

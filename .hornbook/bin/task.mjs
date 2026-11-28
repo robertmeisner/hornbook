@@ -1525,10 +1525,17 @@ function fetchBranch(branch, route = call.route) {
   return { ref };
 }
 
-// The branch a new ledger lands tasks on: the primary checkout's branch, else the default.
+// The branch a new ledger lands tasks on: on the default route the checked-out branch's upstream on origin
+// (hb init --local-remote publishes a worktree branch as main), else the primary checkout's branch, else the default.
 function projectBranch() {
   const current = rawGit(call.route.primary ?? call.project, ['branch', '--show-current'], { allowFail: true });
-  if (current.ok && current.out) return current.out.replace(/\r?\n$/, '');
+  if (current.ok && current.out) {
+    const branch = current.out.replace(/\r?\n$/, '');
+    if (call.route.key) return branch;
+    const upstream = rawGit(call.project, ['for-each-ref', '--format=%(upstream:remotename) %(upstream:remoteref)', `refs/heads/${branch}`], { allowFail: true });
+    const [remote, ref = ''] = upstream.ok ? upstream.out.replace(/\r?\n$/, '').split(' ') : [];
+    return remote === 'origin' && ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : branch;
+  }
   if (call.route.key) return 'main';
   const head = rawGit(call.project, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true });
   return head.ok && head.out.startsWith('origin/') ? head.out.slice('origin/'.length).replace(/\r?\n$/, '') : 'main';

@@ -72,3 +72,15 @@ test('wait records a launch failure once and reports it as check does', () => {
   reported(hb('run', '--wait', R, '--as', 'claude:coord'), dir);
   recordedOnce(verdicts(), dir);
 });
+
+test('a launch failure without error text names no workspace; other details are not launch failures', async () => {
+  const { launchFailureOf, launchFailureReport } = await import('../src/launch-failure.mjs');
+  const bare = launchFailureOf({ status: 'failed', metadata: { stop_reason: { reason: 'launch_failed' } } });
+  assert.deepEqual(bare, { cause: 'Archon recorded no error text', workspace: null });
+  assert.match(launchFailureReport(R, bare), /Archon named no incomplete workspace/);
+  assert.equal(launchFailureOf({ status: 'failed', metadata: { error: 'x' } }), null);
+  assert.equal(launchFailureOf({ status: 'running', metadata: { stop_reason: { reason: 'launch_failed' } } }), null);
+  const long = launchFailureOf({ status: 'failed', metadata: { stop_reason: { reason: 'launch_failed' }, error: `a\nb\u0007${'c'.repeat(2000)}` } });
+  assert.equal(long.cause.length, 1000);
+  assert.ok(long.cause.startsWith('a b '));
+});

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { parseTask } from '../components/backlog/lib/format.mjs';
 import { preflightReport, preflightRun } from '../src/archon.mjs';
+import { initProject } from '../src/edit.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { commitOnTaskBranch, fixtures, git, ledgerTip, makeProject, makeReady, setup, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
@@ -59,6 +60,42 @@ test('init on an existing ledger leaves hb.json byte for byte as it was, whateve
   task(project, ['init', '--prefix', 'DH'], as);
   assert.equal(git(remote, 'show', 'hb/backlog:hb.json'), before);
   assert.equal(ledgerTip(remote), tip);
+});
+
+// DH-1124 (GitHub #95): init --local-remote in a linked worktree publishes its branch as main and allows main, so the
+// ledger records the upstream on origin, not the worktree's own branch that origin lacks.
+test('a ledger created in a linked worktree after init --local-remote records main, the upstream init published', () => {
+  const root = tmp();
+  const repo = path.join(root, 'repo');
+  git(root, 'init', '-q', '-b', 'main', repo);
+  git(repo, 'config', 'user.name', 'tester');
+  git(repo, 'config', 'user.email', 'tester@example.com');
+  fs.writeFileSync(path.join(repo, 'app.txt'), 'v1\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'app');
+  const worktree = path.join(root, 'wt');
+  git(repo, 'worktree', 'add', '-q', '-b', 'claude/x', worktree);
+  const saved = process.env.HB_HOME;
+  process.env.HB_HOME = path.join(root, 'hb-home');
+  try {
+    initProject(worktree, { localRemote: true, probe: () => ({}), as: 'claude:setup' });
+  } finally {
+    if (saved === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = saved;
+  }
+  task(worktree, ['init', '--prefix', 'DH'], as);
+  assert.equal(integrationOf(git(worktree, 'remote', 'get-url', 'origin')), 'main');
+});
+
+test('an upstream on another remote is not origin, so the checked-out branch is recorded', () => {
+  const { root, project, remote } = makeProject();
+  const other = path.join(root, 'other.git');
+  git(root, 'clone', '-q', '--bare', remote, other);
+  git(project, 'remote', 'add', 'other', other);
+  git(project, 'fetch', '-q', 'other');
+  git(project, 'checkout', '-q', '-b', 'feature', '--track', 'other/main');
+  git(project, 'push', '-q', 'origin', 'feature');
+  task(project, ['init', '--prefix', 'DH'], as);
+  assert.equal(integrationOf(remote), 'feature');
 });
 
 test('a missing integration is refused by new, new --batch and the groom preflight, and each names the fix that fits', () => {

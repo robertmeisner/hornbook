@@ -16,7 +16,9 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
    hb --version
    ```
 
-   `hb --version` prints one line on stdout, `hb <builder version> revision <full revision>`, so you can tell two installs apart. On stderr it prints the same version with where that hb comes from: shared, this project's own, or this repository's own checkout when hb runs inside its own repository; it names the project's choice only where one is recorded (a `hornbook` entry in `package.json`, or a harness), so a shell or wrapper that keeps only one stream still shows the version. the revision reads `unknown` while the builder's own files have uncommitted changes or its repository cannot be read. `hb version` keeps its JSON and shows the builder's `version`, `revision` and `fingerprint` beside the project's active release. When the `hb` first on PATH is not the running builder, `hb doctor` warns with the resolved command, both versions and revisions, and one person step: `npm install -g "<path to the running builder>"`, checked with `hb --version`. Doctor never changes PATH or the global install.
+   To keep a version of hb for one project only, with no install for the whole machine, use [a clone of hb for one project](#a-clone-of-hb-for-one-project) instead.
+
+   `hb --version` prints one line on stdout, `hb <builder version> revision <full revision>`, so you can tell two installs apart. On stderr it prints the same version with where that hb comes from: shared, this project's own, this project's own clone run by path, or this repository's own checkout when hb runs inside its own repository; it names the project's choice only where one is recorded (a `hornbook` entry in `package.json`, or a harness), so a shell or wrapper that keeps only one stream still shows the version. the revision reads `unknown` while the builder's own files have uncommitted changes or its repository cannot be read. `hb version` keeps its JSON and shows the builder's `version`, `revision` and `fingerprint` beside the project's active release. When the `hb` first on PATH is not the running builder, `hb doctor` warns with the resolved command, both versions and revisions, and one person step: `npm install -g "<path to the running builder>"`, checked with `hb --version`. Doctor never changes PATH or the global install.
 
 2. In your project, add and activate the harness:
 
@@ -83,6 +85,41 @@ Two one-time steps happen in the tools themselves:
 
 A teammate who clones the project runs `hb sync`, which sets up their machine to match.
 
+### A clone of hb for one project
+
+A project can keep its own copy of hb in a folder of its own and call it by its path, so it stays on its version while other projects on the machine move on, with no global install and no `package.json` entry:
+
+1. Clone the builder at a plain version tag, such as `0.12.262`, into a folder only this project uses, outside the project's repository:
+
+   ```bash
+   git clone --branch <version tag> <hornbook repository URL or folder> <folder>
+   ```
+
+   There is nothing to install: hb has no npm dependencies.
+
+2. Call it by its path, `node <folder>/bin/hb.mjs <command>`, or give your own shell a short name for it:
+
+   ```bash
+   alias hb='node <folder>/bin/hb.mjs'
+   ```
+
+   ```powershell
+   function hb { node <folder>/bin/hb.mjs @args }
+   ```
+
+   An agent's shell reads no aliases or profile functions, so give the agent the path: `node <folder>/bin/hb.mjs <command>`.
+
+3. Move it to a newer version when the project is ready:
+
+   ```bash
+   git -C <folder> fetch --tags
+   git -C <folder> checkout <newer tag>
+   ```
+
+   Then `hb --version` shows the new version; bring the project's release up to it as [Keeping the harness up to date](updating.md#keeping-the-harness-up-to-date) says.
+
+While the `hb` found first on the PATH is another builder, or there is none, `hb --version` (on stderr), the first line of `hb start` and `hb doctor` report `hb from <folder> (this project's own clone, run by path)` and name no central choice. When the `hb` first on the PATH is this same builder, it is reported as shared. In a project whose `package.json` pins `hornbook`, a clone run by path still gets the warning to run the project's own (`npx hb <command>`). When the clone is older than the hb that built the project's release, its refusal names the move: `git -C <folder> fetch --tags`, then a checkout of that hb's version tag or a newer one, by whoever keeps the clone.
+
 ## Adding it to a project that already has code
 
 This is the path for a repository that already has code, tests and its own AI settings. It was checked on 2026-11-11 with builder 0.8.0, revision `6ffe7d5f21470b5405265e8caa98c686177c2465`, in disposable copies of small projects; the release names, lock fingerprint, platform and Node version are under [Checked on](#checked-on). In paths, `<project>` is your repository and `<home>` is your home folder.
@@ -94,7 +131,7 @@ You need:
 - Node 22 or later, and Git. On Windows, Git Bash.
 - A repository with at least one commit and a remote. With no remote, `hb init --local-remote --as <host>:<name>` creates a local bare one whose default branch is `main` and publishes the current commit there as `main`.
 - Claude Code or Codex, installed and signed in (or, for steps on Pi, an API key such as `OPENAI_API_KEY` set in your environment; see [Choosing the model for each step](models.md#choosing-the-model-for-each-step)). Codex is the default workflow provider: the workflows run their AI steps on Codex. `hb init` picks the model set from the tools signed in and prints a `models:` line saying what it chose: only Claude Code gives `"modelSet": "sonnet-only"` in `hornbook.json`; Codex signed in (alone or with Claude Code), or neither tool, keeps the default Codex profile. To change it later, edit `modelSet` in the project manifest, then run `hb build --bump patch` and `hb apply`; a build from the `sonnet-only` file reports `"modelSource": "set:sonnet-only"`. See [Choosing the model for each step](models.md#choosing-the-model-for-each-step).
-- The dev-harness builder, installed once per machine. It is not published to npm, so get a checkout of its repository from the team that maintains it, then run `npm install -g <path-to>/dev-harness`.
+- The dev-harness builder, installed once per machine. It is not published to npm, so get a checkout of its repository from the team that maintains it, then run `npm install -g <path-to>/dev-harness`. To keep hb for this project only, use [a clone of hb for one project](#a-clone-of-hb-for-one-project) instead.
 
 You do not install Archon or RTK. `hb apply` and `hb sync` download the pinned versions of both before they write the machine-local files, and `hb tools` downloads them and prints their paths. RTK is optional; the RTK effects are under [Install and initialise](#install-and-initialise).
 

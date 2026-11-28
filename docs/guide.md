@@ -43,6 +43,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Where work goes: branches and releases](guide/overview.md#where-work-goes-branches-and-releases)
 - [`guide/getting-started.md`](guide/getting-started.md): install it in a new project or one that already has code.
   - [Getting started](guide/getting-started.md#getting-started)
+    - [A clone of hb for one project](guide/getting-started.md#a-clone-of-hb-for-one-project): clone at a version tag, call it by path or an alias, move it to a newer tag
   - [Adding it to a project that already has code](guide/getting-started.md#adding-it-to-a-project-that-already-has-code)
     - [Prerequisites](guide/getting-started.md#prerequisites)
     - [Before you start](guide/getting-started.md#before-you-start)

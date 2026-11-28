@@ -1,6 +1,6 @@
 # Hornbook guide: Benchmark comparison
 
-`hb bench` runs one limited, repeatable comparison of public coding tasks: the same SWE-bench Lite instances are solved
+`hb bench` runs a repeatable comparison of public coding tasks. The same SWE-bench instances are attempted
 once by a plain Claude Code session and once through the Hornbook harness, both patches are graded by the official
 `swebench` harness, and one Markdown report holds the per-instance results and the aggregates. It exists so the
 comparison can be repeated and tracked across releases instead of being rebuilt by hand. It publishes nothing.
@@ -8,8 +8,9 @@ comparison can be repeated and tracked across releases instead of being rebuilt 
 ## The command
 
 ```sh
-hb bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | --sample <n>)
-         [--work <dir>] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
+hb bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | --sample <n> [--seed <text>])
+         [--batch <k>] [--work <dir>] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
+hb bench --resume [--work <dir>] [--batch <k>] [--sample <larger n>]
 ```
 
 - `--dataset <name>` reads a dataset through `python3` with the `datasets` package, for example
@@ -17,14 +18,19 @@ hb bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | -
   hold `instance_id`, `repo`, `base_commit` and `problem_statement`; a fixture grader reads that file, while a graded
   run uses `--dataset`. Exactly one dataset form is required.
 - `--instances <id>[,<id>]` names the instances, or `--sample <n>` takes the first `n` instance ids after sorting;
-  exactly one instance form is required, and a sample larger than the dataset is refused.
+  exactly one instance form is required. Add `--seed <text>` for a repeatable ranked sample. A sample larger than
+  the dataset is refused.
+- `--batch <k>` runs up to `k` instances still missing a result. Omit it to run all remaining instances.
+  `--resume` uses the settings saved in `--work` and skips saved results. For a seeded sample, pass a larger
+  `--sample` to extend the saved selection with the same seed.
 - `--work <dir>` is the one work folder; without it the command uses `bench-work/` beside the project, never inside a
   checkout, and a work folder inside a git work tree is refused before any work starts. `--model <provider>/<model>`
   and `--effort <level>` override what the project's release supplies through its `archon` entry. `--hb <path>` names
   the hb program the harness arm runs; the default is the hb running the command, so a build can be benchmarked and a
   fixture can stand in for it, and the report names the version that program reports with `--version`.
 - `claude`, `python3` and `docker` are resolved through PATH, so a test can stand in for the agent, the grader and
-  Docker.
+  Docker. Set `HB_CLAUDE_CONFIG_DIR` to a signed-in Claude Code config folder to use that subscription for both
+  arms. Reported subscription costs are list prices. Subscription billing is separate.
 
 The command must run in a harness project: its active release supplies the default provider, model and effort, and the
 provider must be `claude`, because the direct arm is Claude Code.
@@ -36,7 +42,11 @@ Before any model call, with one line naming the missing part and the fix:
 - no `python3` that imports `swebench`, with the install step (`python3 -m pip install swebench`);
 - Docker not reachable through `docker info`, with the start step;
 - no `claude` on PATH, a provider other than `claude`, or no provider and model and no `--model`;
-- an unreadable dataset or an unknown instance id, named, with no install step.
+- an unreadable dataset or an unknown instance id, named, with no install step;
+- starting without `--resume` in a work folder that already holds an instance;
+- resuming without saved settings, changing those settings other than extending a seeded sample, or using an hb
+  whose version or revision differs. A mismatch names both the saved and supplied values.
+- using a work folder already held by another bench invocation.
 
 ## What it runs
 
@@ -65,27 +75,37 @@ would otherwise produce no change. The harness arm's patch is the diff from the 
 the setup never enters it; the direct arm's patch is its clone's whole change against the base commit, new files
 included, whether or not the session committed.
 
+After both arms finish for an instance, the official grader evaluates each available patch in the instance folder.
+Each evaluation has its own run ID and report folder. The command saves both arms' outcomes and the grades before it
+starts the next instance. A grading failure is saved with its reason and excluded from the paired analysis.
+
 ## What the report holds
 
 `report.md` under the work folder, whose path the command prints, gives the date, the hb version and the release under
 test, the shared provider and model, the direct session's effort and the per-step efforts, the per-arm cost cap, the
-dataset and the exact instance ids. A per-instance table holds one row per arm per instance with resolved or
-unresolved, cost, tool calls, tokens, wall time and the patch-apply result. The aggregates give each arm's resolved
-rate with its 95% Wilson interval, its cost per task and per resolved task, and its wall time. When an arm resolves
-none, its interval and cost per resolved task are `n/a`. Cost, tokens and tool calls come from each arm's own records:
-the throwaway project's run records and the direct session's stream.
+dataset, the exact instance IDs and the number with saved results. A per-instance row gives the outcome, whether the
+patch applied, the count of failed `PASS_TO_PASS` tests (`n/a` if unavailable), cost, tool calls and tokens. The
+aggregates show each arm’s resolved count, rate and 95% Wilson interval, the count of instances with at least one
+`PASS_TO_PASS` failure, token totals and cost per task and per resolved task. Cost per resolved task is `n/a` when
+the arm resolves none.
+
+The paired line gives counts for both arms resolving, only one arm resolving, neither resolving and excluded pairs.
+It shows the harness-minus-direct difference in percentage points, the 95% bootstrap interval and the verdict. An
+arm that fails before grading counts as unresolved. The harness steps table totals input tokens, output tokens and
+cost for groom, build, review and other steps from the run records, counting aggregate nodes once. Direct-arm
+usage comes from the Claude Code session stream.
 
 ## Sampling and what it does not prove
 
-`--sample` takes the first `n` instance ids after sorting, so the same dataset and count select the same instances.
-The samples stay small by design. A handful of instances cannot bound the difference between the arms, so the report
-states the small-sample caveat beside the aggregates: this is a limited comparison, not an official leaderboard
-result, and it is not comparable with official SWE-bench submissions.
+Without `--seed`, `--sample` takes the first `n` IDs after sorting. With a seed it uses the heavy benchmark’s
+selection rank, so a larger sample on the same dataset with the same seed keeps the original IDs at the start.
+The paired bootstrap uses that seed or a fixed default. A small sample may leave the result inconclusive. The
+command produces a comparison of these two arms on the selected instances. Official SWE-bench leaderboard results
+use different submission rules.
 
 ## Cost and time
 
-The measured five-instance run behind this command took hours of wall time and cost about 3 to 25 USD per arm for one
-to five instances. Each arm is capped at the throwaway project's `limits.runUsd`, which the command writes into the
+Each arm uses the throwaway project's `limits.runUsd`, which the command writes into the
 throwaway manifest as 150 USD: the direct session is hard-capped with `--max-budget-usd`, and the harness runs keep
 hb's own `runUsd` and `stepUsd` limits, which the command does not raise during a run. Grading adds the official
 grader's container runs.
@@ -93,7 +113,11 @@ grader's container runs.
 ## Isolation and what it leaves behind
 
 All of the command's artifacts (clones, throwaway projects, streams, predictions, grade folders and the report) live
-under the one work folder, kept for inspection; each throwaway project runs with an `ARCHON_HOME` under it. It uses
+under the one work folder, kept for inspection. The batch settings are written before the first instance and each
+result is written after grading. Resume can proceed past work-folder claims whose owners have exited on this machine.
+It rebuilds the report from saved results and renames unfinished instance folders
+aside before retrying them. The retry uses a fresh harness path and Archon home under the work folder, preserving
+the interrupted files. Each other throwaway project also runs with an `ARCHON_HOME` under the work folder. It uses
 the local bare origin `hb init` creates and the shared store and tool cache as any project does, and it removes
 nothing outside its work folder. The project it runs in and every other project are left unchanged. The instance
 repositories are graded outside the harness, so the [checks judged outside the harness](checks.md#checks-judged-outside-the-harness)

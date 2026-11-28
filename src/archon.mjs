@@ -2188,6 +2188,13 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   if (stopped) {
     throw recoveryRefused(`run ${runId} is spend-stopped: ${stopped}; a stopped run cannot be resumed or adopted and its limit record is kept; start over with hb run hornbook-task --task ${task} --as ${actor} after the limit is raised`);
   }
+  // A resume reruns only the failed gates, never the implement step, so a stop the PO answered with a criterion
+  // interpretation goes to a fresh run, which pins the answer for its implement step.
+  if (mode === 'resume') {
+    const items = readJson(path.join(artifacts, 'implement-stop.json'), null)?.coordinatorItems ?? readJson(path.join(artifacts, 'implement-diagnostic.json'), null)?.coordinatorItems;
+    const interpreted = Array.isArray(items) ? items.find((item) => (show.interpretations ?? []).some((d) => d.run === runId && d.taskVersion === show.version && d.question === item && Number.isInteger(d.criterion))) : undefined;
+    if (interpreted) throw recoveryRefused(`run ${runId}'s coordinator item "${interpreted}" is answered by a criterion interpretation, which only the implement step applies, and --resume does not run it again; start a fresh run, which pins every recorded answer: hb run hornbook-task --task ${task} --as ${actor}`);
+  }
   // A continuation runs on the route its launch was bound to, so a changed or unbound private route refuses here.
   const route = runRoute(project);
   const changed = routeChange(route, proof);

@@ -3120,7 +3120,7 @@ const commands = {
         }
         const tip = `refs/remotes/origin/${integration}`;
         const [base, head, checked] = [sha(baseRev), sha(headRev), sha(ran.commit)];
-        for (const gap of directGaps(t, valid, implementers, base && head ? { base, head } : undefined)) no(gap);
+        for (const gap of directGaps(t, valid, implementers, base && head ? { base, head } : undefined, d.settled)) no(gap);
         if (!base || !head) { no(`${!base ? baseRev : headRev} is not a commit in this repository`); continue; }
         if (!ancestor(head, tip)) no(`its head ${head.slice(0, 12)} is not on origin/${integration}, its integration branch`);
         if (base === head || !ancestor(base, head)) no(`its range ${base.slice(0, 12)}..${head.slice(0, 12)} is empty, or its base is not an ancestor of its head`);

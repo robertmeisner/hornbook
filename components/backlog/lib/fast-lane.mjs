@@ -25,9 +25,11 @@ export function fastLaneSettings(hb = {}) {
 }
 
 // Classes come from the path alone; the coordinator still inspects the exact diff before attesting.
-export function fastLanePathClass(file) {
+export function fastLanePathClass(file, { planned = false } = {}) {
   if (LOCK_NAMES.includes(file) || HARNESS_DIRS.some((dir) => file.startsWith(`${dir}/`))) return 'harness';
-  const parts = file.split('/'), name = parts.pop();
+  const parts = file.split('/'), name = parts.at(-1);
+  // Planned paths can name support folders without a trailing slash.
+  if (!planned) parts.pop();
   if (parts.some((dir) => ['test', 'tests', 'docs', 'changelog.d', '.changeset'].includes(dir))
     || name.includes('.test.') || name === 'README.md' || name.startsWith('CHANGELOG')) return 'support';
   return 'source';
@@ -43,8 +45,8 @@ export function fastLaneCriteriaProblem(task) {
   return null;
 }
 
-export function fastLaneProposal(task, limits, { project, stage, condition, claim, parent, groomed, hasSelection, checksNone }) {
-  if (!limits.enabled || !['IDEA', 'REFINING'].includes(stage) || condition === 'PAUSED' || claim || parent || groomed || hasSelection) return null;
+export function fastLaneProposal(task, limits, { project, stage, condition, claim, parent, regrill, groomed, hasSelection, checksNone }) {
+  if (!limits.enabled || !['IDEA', 'REFINING'].includes(stage) || condition === 'PAUSED' || claim || parent || regrill || groomed || hasSelection) return null;
   const reasons = [];
   if (checksNone) reasons.push('the active release declares checks: none');
   const criteria = fastLaneCriteriaProblem(task);
@@ -59,9 +61,9 @@ export function fastLaneProposal(task, limits, { project, stage, condition, clai
   for (const file of paths) {
     const path = file.replaceAll('\\', '/');
     const planned = relative(project, resolve(project, path)).replaceAll(sep, '/');
-    const kind = HARNESS_DIRS.includes(planned) || LOCK_NAMES.includes(planned)
+    const kind = HARNESS_DIRS.includes(planned)
       ? 'harness'
-      : fastLanePathClass(path.endsWith('/') ? `${planned}/` : planned);
+      : fastLanePathClass(planned, { planned: true });
     if (kind === 'harness') reasons.push(`planned path is harness-managed: ${file}`);
     else files[kind]++;
     if (SENSITIVE_PATH.test(file)) reasons.push(`planned path names a sensitive area: ${file}`);

@@ -38,6 +38,13 @@ const NO_NETWORK = { HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.
 const guarded = (options) => ({ ...options, env: { ...(options?.env ?? process.env), ...NO_NETWORK } });
 // Each patch forwards its own parameters, as test/windows-hidden.test.mjs requires, after a rewrite of an hb start.
 const rewrite = (file, args, options) => (isHb(file, args) ? [BIN, args.slice(1), guarded(options), true] : [file, args, options, false]);
+// The arguments the execFile patch hands Node. Only an hb start (args an array) is rewritten, so only there does a callback in
+// the options slot move; any other form, such as exec's execFile(file, options, callback), reaches Node as it came.
+export function execFileArgs(file, args, options, callback) {
+  if (!isHb(file, args)) return [file, args, options, callback];
+  if (typeof options === 'function') [options, callback] = [undefined, options];
+  return [...rewrite(file, args, options).slice(0, 3), callback];
+}
 if (BIN) {
   const originalSpawn = cp.spawn;
   cp.spawn = function spawn(file, args, options) {
@@ -55,8 +62,7 @@ if (BIN) {
   };
   const originalExecFile = cp.execFile;
   cp.execFile = function execFile(file, args, options, callback) {
-    if (typeof options === 'function') [options, callback] = [undefined, options];
-    [file, args, options] = rewrite(file, args, options);
+    [file, args, options, callback] = execFileArgs(file, args, options, callback);
     return originalExecFile.call(this, file, args, options, callback);
   };
   const originalExecFileSync = cp.execFileSync;

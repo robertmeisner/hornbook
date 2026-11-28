@@ -95,3 +95,17 @@ process.stdout.write(cp.execFileSync(process.execPath, ['/x/bin/hb.mjs', 'brief'
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, '--version proxy=http://127.0.0.1:9 http://127.0.0.1:9 no=localhost,127.0.0.1,::1 keep=1\nbrief proxy=http://127.0.0.1:9 http://127.0.0.1:9 no=localhost,127.0.0.1,::1 keep=none\n');
 });
+
+test('the stand-in hands Node the callback of exec, of execFile with options and of an hb execFile', async () => {
+  const { execFileArgs } = await import('./hb-bin-stand-in.mjs');
+  const cb = () => {};
+  const options = { cwd: root };
+  // Node's exec(cmd, cb) calls execFile(shell, options, cb): the stand-in forwards that and every other non-hb form as it came.
+  assert.deepEqual(execFileArgs('/bin/sh', options, cb, undefined), ['/bin/sh', options, cb, undefined]);
+  assert.deepEqual(execFileArgs('git', ['status'], options, cb), ['git', ['status'], options, cb]);
+  assert.deepEqual(execFileArgs('git', cb, undefined, undefined), ['git', cb, undefined, undefined]);
+  const [, args, hbOptions, callback] = execFileArgs(process.execPath, ['/x/bin/hb.mjs', 'brief'], cb, undefined);
+  assert.deepEqual(args, ['brief']);
+  assert.equal(callback, cb);
+  assert.equal(hbOptions.env.HTTPS_PROXY, 'http://127.0.0.1:9');
+});

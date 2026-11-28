@@ -1,20 +1,20 @@
 {
-  "release": "hornbook-0.12.257",
-  "content": "d0b30690b71f8e6985308090abd25df131b06cf4d7a498436a375fde27855848",
-  "lockFingerprint": "b826b0c155671f28dbdd3766a6f2f4ff2850c2a6e541b7611622a4263a2d0efc",
+  "release": "hornbook-0.12.258",
+  "content": "76f2ac6590d2192be9570d27098672feea6ca2bb86022ea6c97ecb35b12c284f",
+  "lockFingerprint": "5d9b924b1bcc3956649e445d7ccdb69a1a3c8b063270cf717a7a38ecddddf4ae",
   "builder": {
-    "version": "0.12.257",
-    "fingerprint": "599123fa625fd20c2d91b977a821866695b1d62eb79bdeaf97d21d3b9231404c",
-    "hostFingerprint": "fdb721794d7b1c1607519fbcf740143c1d06557df4f39add50c92ac4051e0043",
+    "version": "0.12.258",
+    "fingerprint": "e2701229e50bf9d873326cb45ca454bd62558a83c1a63597e7b7a88303f6aee2",
+    "hostFingerprint": "7559ebdb94b309b706c270753ad95911e633b5c4a13a793609ade5e3bd34f5d3",
     "revision": null,
-    "sourceContent": "feac26cdd53a2628ed78ebd6cfaca28469f182c337be96bac4ec22ab37b171e9",
-    "source": "files:feac26cdd53a2628ed78ebd6cfaca28469f182c337be96bac4ec22ab37b171e9"
+    "sourceContent": "49dbed7cb0227a8e6438a2278bd138af9586a9531d21291c93ad88b2a94ce306",
+    "source": "files:49dbed7cb0227a8e6438a2278bd138af9586a9531d21291c93ad88b2a94ce306"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
       "propose": {
         "usd": 5.47,
-        "samples": 15
+        "samples": 16
       }
     },
     "hornbook-groom": {
@@ -95,13 +95,13 @@
     "hornbook-recheck": {
       "review": {
         "usd": 15,
-        "samples": 7
+        "samples": 8
       }
     },
     "hornbook-selftest": {},
     "hornbook-task": {
       "review-r1": {
-        "usd": 14.9,
+        "usd": 11.72,
         "samples": 20
       },
       "fix-r1": {
@@ -127,11 +127,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.257",
-    "fingerprint": "599123fa625fd20c2d91b977a821866695b1d62eb79bdeaf97d21d3b9231404c",
+    "version": "0.12.258",
+    "fingerprint": "e2701229e50bf9d873326cb45ca454bd62558a83c1a63597e7b7a88303f6aee2",
     "revision": null,
-    "source": "files:feac26cdd53a2628ed78ebd6cfaca28469f182c337be96bac4ec22ab37b171e9",
-    "sourceContent": "feac26cdd53a2628ed78ebd6cfaca28469f182c337be96bac4ec22ab37b171e9"
+    "source": "files:49dbed7cb0227a8e6438a2278bd138af9586a9531d21291c93ad88b2a94ce306",
+    "sourceContent": "49dbed7cb0227a8e6438a2278bd138af9586a9531d21291c93ad88b2a94ce306"
   },
   "previous": null,
   "history": []

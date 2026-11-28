@@ -1,0 +1,643 @@
+{
+  "id": "hornbook-0.12.258",
+  "name": "hornbook",
+  "version": "0.12.258",
+  "content": "76f2ac6590d2192be9570d27098672feea6ca2bb86022ea6c97ecb35b12c284f",
+  "lockFingerprint": "5d9b924b1bcc3956649e445d7ccdb69a1a3c8b063270cf717a7a38ecddddf4ae",
+  "builder": {
+    "version": "0.12.258",
+    "fingerprint": "e2701229e50bf9d873326cb45ca454bd62558a83c1a63597e7b7a88303f6aee2",
+    "hostFingerprint": "7559ebdb94b309b706c270753ad95911e633b5c4a13a793609ade5e3bd34f5d3",
+    "revision": null,
+    "sourceContent": "49dbed7cb0227a8e6438a2278bd138af9586a9531d21291c93ad88b2a94ce306",
+    "source": "files:49dbed7cb0227a8e6438a2278bd138af9586a9531d21291c93ad88b2a94ce306"
+  },
+  "components": {
+    "archon": {
+      "kind": "tool",
+      "enabled": true,
+      "version": "0.14.0",
+      "license": "MIT"
+    },
+    "rtk": {
+      "kind": "tool",
+      "enabled": true,
+      "version": "1.2.0",
+      "license": "Apache-2.0"
+    },
+    "ponytail": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "5.3.3",
+      "license": "MIT"
+    },
+    "egm": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "0.1.1",
+      "license": "Apache-2.0"
+    },
+    "core": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "local-721381cc7509",
+      "license": "project"
+    },
+    "read-guard": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "local-f4018fb8f7e9",
+      "license": "project"
+    },
+    "shell-guard": {
+      "kind": "plugin",
+      "enabled": false,
+      "version": "local-017788d081cc",
+      "license": "project"
+    },
+    "policy": {
+      "kind": "policy",
+      "enabled": true,
+      "version": "local-1950fc3a1343",
+      "license": "project"
+    },
+    "backlog": {
+      "kind": "backlog",
+      "enabled": true,
+      "version": "local-d86f86cc8ede",
+      "license": "project"
+    },
+    "delivery": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "local-d81b71a9f31e",
+      "license": "project"
+    },
+    "workflows": {
+      "kind": "workflows",
+      "enabled": true,
+      "version": "local-7b3b653c2496",
+      "license": "project"
+    },
+    "authoring": {
+      "kind": "skills",
+      "enabled": true,
+      "version": "local-d95368ba3dd5",
+      "license": "project"
+    }
+  },
+  "plugins": [
+    {
+      "id": "ponytail",
+      "dir": "hb-ponytail",
+      "name": "ponytail"
+    },
+    {
+      "id": "egm",
+      "dir": "hb-egm",
+      "name": "egm"
+    },
+    {
+      "id": "core",
+      "dir": "hb-core",
+      "name": "hb-core"
+    },
+    {
+      "id": "read-guard",
+      "dir": "hb-read-guard",
+      "name": "hb-read-guard"
+    },
+    {
+      "id": "delivery",
+      "dir": "hb-delivery",
+      "name": "hb-delivery"
+    }
+  ],
+  "skills": {
+    "ponytail": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "ponytail",
+      "reuse": false
+    },
+    "hb-delivery": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-testing": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-report": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-coordinator": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-batch": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-review": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-po": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-owner": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-implementer": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-engineering": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-archon": {
+      "surfaces": [
+        "claude",
+        "codex",
+        "pi"
+      ],
+      "component": "authoring",
+      "reuse": false
+    },
+    "hb-guide": {
+      "surfaces": [
+        "claude",
+        "codex",
+        "pi"
+      ],
+      "reuse": false
+    }
+  },
+  "tools": {
+    "archon": {
+      "version": "0.14.0",
+      "assets": {
+        "win32-x64": {
+          "name": "archon-windows-x64.exe",
+          "sha256": "aebc48ee8422ce9fbe426af730e17261f058923cd27293b46254d1cf9555744c"
+        },
+        "linux-x64": {
+          "name": "archon-linux-x64",
+          "sha256": "996d9989933bd7214645840723c48a803e781256435a0f0d22eb4fe645985bab"
+        },
+        "darwin-arm64": {
+          "name": "archon-darwin-arm64",
+          "sha256": "784cc0fc070edb046f410d1d5de6b30a925fb40ecf1f70a2de23731048c6d3a4"
+        }
+      },
+      "bin": {
+        "win32-x64": "archon-windows-x64.exe",
+        "linux-x64": "archon-linux-x64",
+        "darwin-arm64": "archon-darwin-arm64"
+      },
+      "repo": "coleam00/Archon",
+      "tag": "v0.14.0"
+    },
+    "rtk": {
+      "version": "1.2.0",
+      "assets": {
+        "win32-x64": {
+          "name": "rtk-oss-x86_64-pc-windows-msvc.zip",
+          "sha256": "d105aaaa55822252f04ac28989e9069c1ea61755ca561940d887cb0b89c785fc"
+        },
+        "linux-x64": {
+          "name": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "a28407dc13038bdc9c2a1f5a047b0c636e0c1d495b15523576e2adb992a06a17"
+        },
+        "darwin-arm64": {
+          "name": "rtk-oss-aarch64-apple-darwin.tar.gz",
+          "sha256": "1959bd6d89a729ccdee176b7141490bbe750820f032c74f29a752576f2495254"
+        }
+      },
+      "bin": {
+        "win32-x64": "rtk.exe",
+        "linux-x64": "rtk",
+        "darwin-arm64": "rtk"
+      },
+      "repo": "rtk-ai/rtk",
+      "tag": "v1.2.0"
+    }
+  },
+  "gates": {
+    "hornbook-adjudicate": [
+      "provenance",
+      "final-gate"
+    ],
+    "hornbook-groom": [
+      "provenance",
+      "baseline-check",
+      "split-state",
+      "integrity",
+      "final-gate"
+    ],
+    "hornbook-integrate": [
+      "provenance",
+      "candidate",
+      "final-gate"
+    ],
+    "hornbook-recheck": [
+      "provenance",
+      "final-gate"
+    ],
+    "hornbook-selftest": [
+      "provenance",
+      "required-check",
+      "verdict-gate",
+      "final-gate"
+    ],
+    "hornbook-task": [
+      "provenance",
+      "verify",
+      "final-gate"
+    ]
+  },
+  "sessions": {
+    "hornbook-adjudicate": {
+      "propose": "fresh"
+    },
+    "hornbook-groom": {
+      "draft-r1": "fresh",
+      "grill-structure-r1": "fresh",
+      "grill-risk-r1": "fresh",
+      "synthesize-r1": "fresh",
+      "draft-r2": {
+        "resume": "draft-r1"
+      },
+      "grill-structure-r2": {
+        "resume": "grill-structure-r1"
+      },
+      "grill-structure-fresh-r2": "fresh",
+      "grill-risk-r2": {
+        "resume": "grill-risk-r1"
+      },
+      "grill-risk-fresh-r2": "fresh",
+      "synthesize-r2": {
+        "resume": "synthesize-r1"
+      },
+      "synthesize-fresh-r2": "fresh",
+      "draft-r3": {
+        "resume": "draft-r2"
+      },
+      "grill-structure-r3": {
+        "resume": "grill-structure-r2"
+      },
+      "grill-structure-fresh-r3": "fresh",
+      "grill-risk-r3": {
+        "resume": "grill-risk-r2"
+      },
+      "grill-risk-fresh-r3": "fresh",
+      "synthesize-r3": {
+        "resume": "synthesize-r2"
+      },
+      "synthesize-fresh-r3": "fresh"
+    },
+    "hornbook-integrate": {},
+    "hornbook-recheck": {
+      "review": "fresh"
+    },
+    "hornbook-selftest": {},
+    "hornbook-task": {
+      "review-r1": "fresh",
+      "fix-r1": {
+        "resume": "implement"
+      },
+      "review-r2": {
+        "resume": "review-r1"
+      },
+      "fix-r2": {
+        "resume": "implement"
+      },
+      "review-r3": {
+        "resume": "review-r2"
+      },
+      "fix-r3": {
+        "resume": "implement"
+      }
+    }
+  },
+  "sessionFallbacks": {},
+  "agents": [
+    "claude",
+    "codex",
+    "pi"
+  ],
+  "backlog": {
+    "scriptHash": "d86f86cc8ede8a499171121eb0c4976e162e07424a6c03d9eb2e8f3a7af9130c",
+    "rules": []
+  },
+  "improvement": {
+    "retrospective": "always",
+    "file_to": "project",
+    "suggestions": "keep"
+  },
+  "jev": true,
+  "estimate": {
+    "label": "estimate",
+    "source": "docs/costs.md",
+    "workflows": {
+      "hornbook-adjudicate": {
+        "runs": 461,
+        "seconds": 93,
+        "usd": null
+      },
+      "hornbook-task": {
+        "runs": 612,
+        "seconds": 1956,
+        "usd": null
+      },
+      "hornbook-groom": {
+        "runs": 589,
+        "seconds": 711,
+        "usd": null
+      },
+      "hornbook-selftest": {
+        "runs": 111,
+        "seconds": 420,
+        "usd": null
+      },
+      "hornbook-integrate": {
+        "runs": 155,
+        "seconds": 2,
+        "usd": null
+      },
+      "hornbook-recheck": {
+        "runs": 103,
+        "seconds": 406,
+        "usd": null
+      },
+      "hb-probe-1": {
+        "runs": 1,
+        "seconds": 0,
+        "usd": 0.04
+      },
+      "hb-probe-2": {
+        "runs": 1,
+        "seconds": 0,
+        "usd": 0.03
+      }
+    },
+    "classes": {
+      "S": {
+        "tasks": 165,
+        "seconds": 2520,
+        "usd": 7.61
+      },
+      "M": {
+        "tasks": 242,
+        "seconds": 3480,
+        "usd": 12.59
+      },
+      "L": {
+        "tasks": 152,
+        "seconds": 4500,
+        "usd": 20.47
+      },
+      "XL": {
+        "tasks": 49,
+        "seconds": 5820,
+        "usd": 27.7
+      }
+    }
+  },
+  "stepCaps": {
+    "hornbook-adjudicate": {
+      "propose": {
+        "usd": 5.47,
+        "samples": 16
+      }
+    },
+    "hornbook-groom": {
+      "draft-r1": {
+        "usd": 8.22,
+        "samples": 20
+      },
+      "grill-structure-r1": {
+        "usd": 5.07,
+        "samples": 20
+      },
+      "grill-risk-r1": {
+        "usd": 4.97,
+        "samples": 20
+      },
+      "synthesize-r1": {
+        "usd": 15,
+        "samples": 0
+      },
+      "draft-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-structure-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-structure-fresh-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-risk-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-risk-fresh-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "synthesize-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "synthesize-fresh-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "draft-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-structure-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-structure-fresh-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-risk-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-risk-fresh-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "synthesize-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "synthesize-fresh-r3": {
+        "usd": 15,
+        "samples": 0
+      }
+    },
+    "hornbook-integrate": {},
+    "hornbook-recheck": {
+      "review": {
+        "usd": 15,
+        "samples": 8
+      }
+    },
+    "hornbook-selftest": {},
+    "hornbook-task": {
+      "review-r1": {
+        "usd": 11.72,
+        "samples": 20
+      },
+      "fix-r1": {
+        "usd": 15,
+        "samples": 0
+      },
+      "review-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "fix-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "review-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "fix-r3": {
+        "usd": 15,
+        "samples": 0
+      }
+    }
+  },
+  "release": {
+    "checks": {
+      "release-sensitive": "npm test -- test/backlog.test.mjs test/legacy-names.test.mjs test/rule-contexts.test.mjs test/probe.test.mjs test/dh-787-cli-first-run.test.mjs test/dh-787-doctor-first-run.test.mjs test/dh-787-required-fields.test.mjs test/dh-787-setup-messages.test.mjs"
+    },
+    "after": [
+      "node scripts/sync-legacy-integration.mjs --apply --as \"$HB_RELEASE_ACTOR\" --unless-retired",
+      "if [ -d \"$HOME/tools/hornbook/.git\" ]; then git -C \"$HOME/tools/hornbook\" fetch -q origin \"$HB_RELEASE_BRANCH\" && git -C \"$HOME/tools/hornbook\" checkout -q --detach \"$HB_RELEASE_COMMIT\"; fi",
+      "v=\"${HB_RELEASE#hornbook-}\"; t=\"refs/tags/$v\"; c=$(git rev-parse -q --verify \"$HB_RELEASE_COMMIT^{commit}\") && o=$(git ls-remote origin \"$t\" \"$t^{}\") || exit 1; r=$(printf '%s\\n' \"$o\" | sort -k2 | tail -n 1 | cut -f1); l=$(git rev-parse -q --verify \"$t^{commit}\"); for x in $r $l; do [ \"$x\" = \"$c\" ] || { echo \"tag $v is at $x, not the release commit $c\" >&2; exit 1; }; done; if [ -z \"$r\" ]; then [ -n \"$l\" ] || git tag -a \"$v\" \"$c\" -m \"$HB_RELEASE\" || exit 1; git push -q --no-follow-tags origin \"$t\"; fi"
+    ]
+  },
+  "archon": {
+    "provider": "claude",
+    "model": "claude-opus-5-5",
+    "effort": "high",
+    "workflowSkills": [
+      "hb-engineering",
+      "ponytail",
+      "hb-testing"
+    ],
+    "workflowPlugins": [
+      "read-guard"
+    ],
+    "models": {
+      "hornbook-adjudicate": {
+        "propose": {
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "max"
+        }
+      },
+      "hornbook-groom": {
+        "draft": {
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "max"
+        },
+        "grill-structure": {
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "max"
+        },
+        "grill-risk": {
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "max"
+        },
+        "synthesize": {
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "max"
+        }
+      },
+      "hornbook-integrate": {},
+      "hornbook-recheck": {
+        "review": {
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "max"
+        }
+      },
+      "hornbook-selftest": {},
+      "hornbook-task": {
+        "implement": {
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        },
+        "review": {
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "max"
+        },
+        "fix": {
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
+      }
+    },
+    "modelSource": "workflow-models.yaml",
+    "providers": [
+      "claude"
+    ]
+  }
+}

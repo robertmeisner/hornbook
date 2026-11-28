@@ -85,6 +85,10 @@ From [docs/incidents/2026-11-08-builds-stopped-finishing.md](docs/incidents/2026
 
 For an authorized task, agents choose the files, helpers, methods and proportionate related improvements needed to deliver the approved outcome. Paths and plans guide ownership and planning, not exhaustive file or method restrictions; Scope, Excluded, explicit user restrictions, read-only roles, secrets and external authority remain binding. Notes alone grant no authority. Before editing newly identified paths, check current ownership in one batch; stop for blocked or unknown ownership. The read is not a reservation or permission.
 
+## Owner rule: decisions in the chat
+
+The owner (`human:robert`, 2026-11-27, in the coordinator session) said: "in future agents should not ask users to use comand line but everything should happen here in a chat approval given in chat allows you to execute commands as coordinator". A person's decision (a READY approval, an acceptance or rejection, a resume, a delegation) is asked in the chat, never handed to them as a command to type: the task's coordinator records it under its own name with their words, `--person human:<name> --words "<their exact words>" --source "<where and when they said them>" --as <coordinator>` (DH-1114 and DH-1115). Where hb still needs the person's own command, the owner decided on 2026-11-28, in the coordinator session: "Never ask; wait and file". The agent does not ask for that command: it records the gap as a task (`hb task lesson <text> --task <id>` or a new task) so a words form is added, tells the person in the chat what waits on it, and waits. Tracked by DH-1116.
+
 ## Current owner reservation on publication
 
 The owner reserves authorization for public pushes, publication and upstream submissions. The older standalone Publishing grant above does not authorize those actions without the owner's current instruction. Preserve existing private and local work and apply any narrower current scope or pause.

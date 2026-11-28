@@ -67,6 +67,8 @@ const ADJUDICATE = (subject) => [`hb run hornbook-adjudicate --task APP-1 --subj
   'to confirm the proposal it prints, run that check again with --digest <the sha256 it prints>'];
 const DELEGATE = (what) => `as a delegate you may not ${what}: it needs APP-1's own coordinator (claude:coord) or PO (human:pat)`;
 // The product owner's second answer before implementation: close what the project will not do.
+// A person's decision from the chat, recorded under the coordinator's own name with their words (DH-1116).
+const WORDS = (person) => `--person ${person} --words "<their exact words>" --source "<where and when they said them>" --as claude:coord`;
 const CLOSE = (as) => ['or, if the project will not do it, close it (kind declined, duplicate with --of <id>, obsolete or not-a-fit; hb task reopen brings it back):',
   `hb task close APP-1 --kind declined --reason "<one sentence>" --as ${as}`];
 
@@ -83,8 +85,13 @@ const TABLE = [
     ['APP-1 has open grill findings; its coordinator (claude:coord) weighs them', ...CLOSE('human:pat')]],
   ['REFINING, only the PO approval missing, PO', { stage: 'REFINING', onlyPo: true, actor: 'human:pat', roles: ['po', 'owner'] }, true,
     ['hb task ready APP-1 --channel "<your words and where you said them>" --as human:pat', ...CLOSE('human:pat')]],
-  ['REFINING, only the PO approval missing, coordinator', { stage: 'REFINING', onlyPo: true, roles: ['coordinator'] }, false,
+  ['REFINING, only the PO approval missing, coordinator', { stage: 'REFINING', onlyPo: true, roles: ['coordinator'] }, true,
+    ['ask human:pat in the chat whether APP-1 is approved READY, and record their answer under your own name:', `hb task ready APP-1 ${WORDS('human:pat')}`]],
+  // A delegate or an appointed coordinator may not record a person's words (DH-1114, limit (a)): today's line.
+  ['REFINING, only the PO approval missing, coordinator by delegation', { stage: 'REFINING', onlyPo: true, actor: 'claude:delegate', roles: ['coordinator'], lead: false }, false,
     ['APP-1 waits for its PO (human:pat): hb task ready APP-1 --channel "<the PO\'s words>" --as human:pat']],
+  ['REFINING, only the PO approval missing, an agent PO', { stage: 'REFINING', onlyPo: true, po: 'claude:po', roles: ['coordinator'] }, false,
+    ['APP-1 waits for its PO (claude:po): hb task ready APP-1 --channel "<the PO\'s words>" --as claude:po']],
   ['REFINING, no role', { stage: 'REFINING', actor: 'codex:w1', roles: ['implementer'] }, false,
     ['APP-1 is being refined by its coordinator (claude:coord); hb task status APP-1 names what READY lacks']],
   ['REFINING, PO who does not coordinate', { stage: 'REFINING', actor: 'human:pat', roles: ['po', 'owner'] }, false,
@@ -133,12 +140,18 @@ const TABLE = [
     'check the integrated result on main against the acceptance criteria (hb task show APP-1), then:',
     `hb task accept APP-1 --expect-version ${V} --expect-verify ${R} --expect-integrated ${I} --channel "<the decision and where it was said>" --as human:pat`,
     'or, to send it back instead:', 'hb task reject APP-1 --to <STAGE> --reason "<why>" --channel "<your words>" --as human:pat']],
-  ['ACCEPTANCE, coordinator', { stage: 'ACCEPTANCE', roles: ['coordinator'] }, false,
+  ['ACCEPTANCE, coordinator', { stage: 'ACCEPTANCE', roles: ['coordinator'] }, true, [
+    'check the integrated result on main against the acceptance criteria (hb task show APP-1), then ask human:pat in the chat whether they accept it, and record their answer under your own name:',
+    `hb task accept APP-1 --expect-version ${V} --expect-verify ${R} --expect-integrated ${I} ${WORDS('human:pat')}`,
+    'or, if they send it back:', `hb task reject APP-1 --to <STAGE> --reason "<why>" ${WORDS('human:pat')}`]],
+  ['ACCEPTANCE, coordinator by delegation', { stage: 'ACCEPTANCE', actor: 'claude:delegate', roles: ['coordinator'], lead: false }, false,
     [`APP-1 waits for its owner (human:pat): hb task accept APP-1 --expect-version ${V} --expect-verify ${R} --expect-integrated ${I} --channel "<the decision and where it was said>" --as human:pat`]],
   ['DONE with a task ready to build', { stage: 'DONE', nextReady: 'APP-5' }, false, ['APP-1 is done; the next task to build is APP-5: hb task claim APP-5 --as <an implementer>']],
   ['paused, PO', { stage: 'IMPLEMENTING', paused: true, actor: 'human:pat', roles: ['po', 'owner'], canResume: true }, true, ['hb task resume APP-1 --channel "<your words and where you said them>" --as human:pat']],
   ['paused, an agent PO delegate (its resume would not count)', { stage: 'IMPLEMENTING', paused: true, actor: 'claude:po-delegate', roles: ['po'], lead: false }, false,
     ['APP-1 is paused; only a person resumes it: its PO (human:pat), its owner (human:pat) or a human delegate of the PO']],
+  ['paused, coordinator', { stage: 'IMPLEMENTING', paused: true, po: 'claude:coord', owner: 'claude:coord', handoverOwner: 'human:robert', roles: ['po', 'owner', 'coordinator'] }, false,
+    [`APP-1 is paused; only a person resumes it: its PO (claude:coord), its owner (claude:coord) or a human delegate of the PO; when human:robert says in the chat to resume it, record it under your own name: hb task resume APP-1 ${WORDS('human:robert')}`]],
   ['paused, builder', { stage: 'IMPLEMENTING', paused: true, actor: 'codex:w1', roles: ['claimant'] }, false,
     ['APP-1 is paused; only a person resumes it: its PO (human:pat), its owner (human:pat) or a human delegate of the PO']],
   ['closed', { stage: 'CLOSED' }, false, ['APP-1 is closed; only its PO brings it back: hb task reopen APP-1 --channel "<the PO\'s words and where>" --as human:pat']],

@@ -22,7 +22,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
-import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, settleLaunch } from './integrate.mjs';
+import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, lfsEnv, protectedTarget, settleLaunch } from './integrate.mjs';
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
@@ -1197,14 +1197,15 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   let base = git(project, 'branch', '--show-current').stdout.trim();
   // Every ref the run is cut from or compared with is read on its workflow route (DH-1074).
   const route = runRoute(project);
-  // A hornbook-task run checks the task branch it is cut from; any other worktree run is cut from this checkout's commit.
-  if (!noWorktree && !(task && kind === 'hornbook-task')) refuseUnsaved(project, 'HEAD');
+  // A hornbook-task run checks the task branch it is cut from and a --task groom its integration branch (DH-1127); any
+  // other worktree run is cut from this checkout's commit.
+  const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom');
+  if (!noWorktree && !ownBase) refuseUnsaved(project, 'HEAD');
   let integration, sourceFacts, recovery, effortCard;
   const warnings = [];
   const originalMessage = message ?? '';
   if (task && kind === 'hornbook-task') {
     const show = taskScript(project, ['show', task, '--json']);
-    let selectedDecisions = [];
     const status = show.derived;
     if (status?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to run. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
     if (status?.condition === 'PAUSED') throw refused(`${task} is paused; nothing to run`, 'task-paused');
@@ -1232,11 +1233,11 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
       const runs = readRuns(RUNS(project));
       recovery = resumeDecision({
         task, version: show.version, branch: `hb/task/${task}`, provider: binding.provider, model: binding.model,
-        runInput: originalMessage, contextDigest: taskContentDigest(show), decisions: show.interpretations ?? [], onDecisions: (decisions) => { selectedDecisions = decisions; },
+        runInput: originalMessage, contextDigest: taskContentDigest(show), decisions: show.interpretations ?? [],
         lines: runs.lines, malformed: runs.malformed, mechanism: crossRunResume(release),
       });
       if (recovery.action === 'blocked') {
-        throw refused(`${task}'s latest run (${recovery.source.run}) stopped on a coordinator item: ${recovery.reason} Nothing has answered it since. Record the decision in the task's Implementation Notes (hb task save ${task} --as ${actor}) or pass it as this run's message, then start the rerun again; nothing launched.`, 'stop-unanswered');
+        throw refused(`${task}'s latest run (${recovery.source.run}) stopped on a coordinator item: ${recovery.reason} Nothing has answered it since. Record the decision in the task's Implementation Notes (hb task save ${task} --as ${actor}), have the PO record it with hb task interpret ${task} --run ${recovery.source.run}, or pass it as this run's message, then start the rerun again; nothing launched.`, 'stop-unanswered');
       }
     }
     const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
@@ -1246,8 +1247,6 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const runHead = noWorktree ? 'HEAD' : route.ref(`hb/task/${task}`);
     const merges = status.batchBaseline && git(project, 'rev-list', '--merges', runHead, '--not', status.batchBaseline, route.ref(integration));
     message += `\nPrior task-branch merges (review walk): ${!merges || !merges.ok ? 'unavailable; comparison could not be read' : merges.stdout.trim() || 'none'}`;
-    if (selectedDecisions.length) show.interpretations = selectedDecisions;
-    else delete show.interpretations;
     message += `\n\n${taskContext(project, show)}`;
     message += `\n${runInputLine([originalMessage, repairNotes, rejectionNotes].filter(Boolean))}`;
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
@@ -1268,6 +1267,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
     const groomBranch = shown.meta?.integration || 'main';
     refuseOrigin(project, groomBranch, task, route);
+    // The groom is cut from that branch, whatever this checkout is on, so its release files are read there (DH-1127).
+    base = groomBranch;
+    if (!noWorktree) refuseUnsaved(project, route.ref(groomBranch));
     message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
   } else if (kind === 'hornbook-groom') {
     // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes
@@ -1282,11 +1284,17 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
   // A private route cuts a worktree run at the exact tip its base has on the workflow remote, fetched here.
   let baseTip = null;
+  const baseMissing = (alias, detail) => refused(`the run base ${JSON.stringify(base)} cannot be read on ${alias}${detail}; push it to ${alias} under existing authority or run from a branch it has. Nothing launched.`, 'base-missing');
   if (route.key && !noWorktree) {
     const fetched = task && kind === 'hornbook-task' ? { ref: route.ref(base) } : fetchBranch(project, base, route);
-    if (!fetched.ref) throw refused(`the run base ${JSON.stringify(base)} cannot be read on ${route.alias}${fetched.missing ? ': the branch does not exist there' : fetched.error ? `: ${fetched.error}` : ''}; push it to ${route.alias} under existing authority or run from a branch it has. Nothing launched.`, 'base-missing');
+    if (!fetched.ref) throw baseMissing(route.alias, fetched.missing ? ': the branch does not exist there' : fetched.error ? `: ${fetched.error}` : '');
     baseTip = git(project, 'rev-parse', '--verify', `${fetched.ref}^{commit}`).stdout.trim() || null;
     if (!baseTip) throw refused(`cannot resolve ${fetched.ref}; nothing launched`, 'base-missing');
+  } else if (!noWorktree && !ownBase && base && !base.startsWith('-') && git(project, 'check-ref-format', `refs/heads/${base}`).ok) {
+    // Archon refuses a base origin lacks only after it starts; ask origin read-only first, writing no ref. Only its
+    // explicit "no such branch" (status 2) refuses; an unreachable origin adds no refusal (DH-1127).
+    stillWorking(`ask origin whether ${base} exists`);
+    if (onRoute(project, route, ['ls-remote', '--exit-code'], [`refs/heads/${base}`]).status === 2) throw baseMissing('origin', ': the branch does not exist there');
   }
   let release, preparedPath;
   try { release = activeRelease(project); } catch { /* older callers can preflight without an installed release */ }
@@ -1868,7 +1876,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix), { rtk: pinnedRtk(release) }, pre.preparedPath), gitConfig,
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
     route, view, limits, dayBefore, where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
@@ -2191,6 +2199,13 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   if (stopped) {
     throw recoveryRefused(`run ${runId} is spend-stopped: ${stopped}; a stopped run cannot be resumed or adopted and its limit record is kept; start over with hb run hornbook-task --task ${task} --as ${actor} after the limit is raised`);
   }
+  // A resume reruns only the failed gates, never the implement step, so a stop the PO answered with a criterion
+  // interpretation goes to a fresh run, which pins the answer for its implement step.
+  if (mode === 'resume') {
+    const items = readJson(path.join(artifacts, 'implement-stop.json'), null)?.coordinatorItems ?? readJson(path.join(artifacts, 'implement-diagnostic.json'), null)?.coordinatorItems;
+    const interpreted = Array.isArray(items) ? items.find((item) => (show.interpretations ?? []).some((d) => d.run === runId && d.taskVersion === show.version && d.question === item && Number.isInteger(d.criterion))) : undefined;
+    if (interpreted) throw recoveryRefused(`run ${runId}'s coordinator item "${interpreted}" is answered by a criterion interpretation, which only the implement step applies, and --resume does not run it again; start a fresh run, which pins every recorded answer: hb run hornbook-task --task ${task} --as ${actor}`);
+  }
   // A continuation runs on the route its launch was bound to, so a changed or unbound private route refuses here.
   const route = runRoute(project);
   const changed = routeChange(route, proof);
@@ -2241,7 +2256,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, claudeConfig: claude.config, claudeLine: claude.line,
-    envForRun: stepEnv(runChildEnv(env, readonly, integration, route.prefix), { rtk: pinnedRtk(release) }), gitConfig: harnessGitConfig(process.env),
+    envForRun: { ...stepEnv(runChildEnv(env, readonly, integration, route.prefix), { rtk: pinnedRtk(release) }), ...lfsEnv(project, release.id) }, gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,
@@ -2750,11 +2765,10 @@ export function crossRunResume(release) {
 //   { action: 'fresh', code, reason, source }                     the rerun starts fresh for the stated reason
 //   { action: 'blocked', code: 'stop-unanswered', reason, source }  starting the rerun would retry an unanswered stop
 export function resumeDecision({
-  task, version, branch, provider, model, runInput = '', contextDigest = null, decisions = [], onDecisions = () => {},
+  task, version, branch, provider, model, runInput = '', contextDigest = null, decisions = [],
   lines = [], malformed = 0,
   readRecord = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'run-record.json'), null) : null),
   readDiagnostic = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'implement-diagnostic.json'), null) : null),
-  readPinnedContext = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'task-context.json'), null) : null),
   readContext = (artifacts) => {
     try { return taskContentDigest(JSON.parse(fs.readFileSync(path.join(artifacts, 'task-context.json'), 'utf8'))); } catch { return null; }
   },
@@ -2812,13 +2826,6 @@ export function resumeDecision({
   const base = { run: chosen.run };
   if (!chosen.record) return fresh('evidence-unavailable', 'the latest prior run for this task has no usable run record; no older run is searched', base);
   const record = chosen.record;
-  const priorContext = readPinnedContext(record.artifacts ?? null);
-  const carried = priorContext?.id === task && priorContext.version === version && Array.isArray(priorContext.interpretations)
-    ? priorContext.interpretations.flatMap((p) => {
-      const found = decisions.find((d) => Number.isInteger(d.criterion) && d.criterion > 0 && typeof d.answer === 'string' && d.answer.trim() && ['file', 'taskVersion', 'run', 'question', 'criterion', 'answer', 'at'].every((key) => d[key] === p[key]) && d.taskVersion === version);
-      return found ? [found] : [];
-    }) : [];
-  if (carried.length) onDecisions(carried);
   // A spend limit or a stop leaves a completed workflow unfinished: hb recorded the stop on the run.
   const halted = !!(record.stopped || record.status === 'cancelled');
   if (record.status === 'completed' && !halted) return fresh('prior-completed', 'the latest prior run completed', base);
@@ -2834,9 +2841,11 @@ export function resumeDecision({
     const stop = typeof diagnostic.message === 'string' && diagnostic.message.trim() ? diagnostic.message.trim() : 'coordinator-owned work stops retries';
     const pinned = contextDigest ? readContext(record.artifacts ?? null) : null;
     const questions = Array.isArray(diagnostic.coordinatorItems) ? diagnostic.coordinatorItems : stop.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? [];
-    const selected = questions.map((question) => decisions.find((d) => d.run === chosen.run && d.taskVersion === version && d.question === question && Date.parse(d.at) >= Date.parse(record.completedAt ?? record.provenance?.startedAt ?? '') && Number.isInteger(d.criterion) && d.criterion > 0 && typeof d.answer === 'string' && d.answer.trim()));
-    const answered = questions.length > 0 && selected.every(Boolean) && String(version).startsWith(record.provenance?.criteriaSnapshot?.version ?? '!');
-    if (answered) onDecisions([...carried, ...selected.filter((d) => !carried.some((p) => p.run === d.run && p.question === d.question))]);
+    // A PO decision for this run and item answers it: a criterion interpretation or a `--done` answer on the current
+    // version. Its time is not compared with the run's completion, which a resume of the run rewrites.
+    const answered = questions.length > 0 && questions.every((question) => decisions.some((d) => d.run === chosen.run && d.taskVersion === version && d.question === question
+      && (Number.isInteger(d.criterion) && d.criterion > 0 && typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())))
+      && String(version).startsWith(record.provenance?.criteriaSnapshot?.version ?? '!');
     if (!answered && String(runInput ?? '').trim() === '' && !(pinned && pinned !== contextDigest)) {
       return { action: 'blocked', code: 'stop-unanswered', reason: stop, source: { run: chosen.run } };
     }
@@ -3389,8 +3398,8 @@ function groomStepTools(nodeId, { steps, folder, budgets }) {
 const sameBytes = (a, b) => exists(a) && exists(b) && fs.readFileSync(a).equals(fs.readFileSync(b));
 
 // The limit outcome of a failed groom run: null unless the cycle node failed with its limit message. The returned
-// problems then say why the run's record and artifacts do not show a run that used every round and kept every round's
-// evidence; the caller applies a proposal only when the list is empty and nothing else is wrong.
+// problems then say why the run's record and artifacts do not account for every round; the caller applies a proposal
+// only when the list is empty and nothing else is wrong.
 export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expected }) {
   const byId = new Map(nodes.map((n) => [n.nodeId, n]));
   // Archon 0.14 gives a failed exec node no outputPreview: its last output line is the tail of the node's error,
@@ -3412,13 +3421,21 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
   const missing = expected.filter((id) => !byId.has(id));
   if (extra.length) add(`unexpected node ${extra.join(', ')}`);
   if (missing.length) add(`node ${missing.join(', ')} is missing`);
+  const rounds = Array.from({ length: limit }, (_, i) => i + 1);
+  const refused = new Set(rounds.slice(0, -1).filter((n) =>
+    byId.get(`check-proposal-r${n}`)?.state === 'failed' && proposalRefusal(artifacts, n)));
   for (const id of expected) {
     const state = byId.get(id)?.state;
-    const want = id === cycle || id === 'final-gate' ? 'failed' : 'completed';
+    const [, step, round] = id.match(/^(.+)-r([1-9]\d*)$/) ?? [];
+    let want = id === cycle || id === 'final-gate' ? 'failed' : 'completed';
+    if (refused.has(Number(round))) {
+      if (step === 'check-proposal') want = 'failed';
+      if (/^(?:resume-route|grill-(?:structure|risk)(?:-fresh)?|save-grills|synthesis-route|synthesize(?:-fresh)?|save-synthesis)$/.test(step)) want = 'skipped';
+    }
     // The route runs exactly one of a node and its fresh twin; the other is skipped.
     const twin = id.replace(/^(.+?)(-fresh)?-r(\d+)$/, (_, base, fresh, n) => `${base}${fresh ? '' : '-fresh'}-r${n}`);
     const pair = twin !== id && expected.includes(twin);
-    if (state === 'skipped' && pair && byId.get(twin)?.state === 'completed') continue;
+    if (want === 'completed' && state === 'skipped' && pair && byId.get(twin)?.state === 'completed') continue;
     if (state !== want) add(`${id} is ${state ?? 'absent'}, expected ${want}`);
   }
   const dir = path.join(artifacts, 'rounds');
@@ -3427,9 +3444,11 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
     if (ROUND.test(name)) numbers.push(Number(name));
     else add(`folder rounds/${name} is not a round number`);
   }
-  const rounds = Array.from({ length: limit }, (_, i) => i + 1);
   for (const n of numbers) if (!rounds.includes(n)) add(`rounds/${n} is beyond the limit of ${limit}`);
   for (const n of rounds) {
+    const tick = output(`${cycle}-check-r${n}`).trim();
+    if (tick !== 'open') add(`${cycle}-check-r${n} printed ${JSON.stringify(tick)}, not "open"`);
+    if (refused.has(n)) continue;
     const at = (f) => path.join(dir, String(n), f);
     if (!numbers.includes(n)) { add(`round ${n} is missing`); continue; }
     const round = jsonOrNull(at('round.json'));
@@ -3459,8 +3478,6 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
     const printedHash = output(`save-synthesis-r${n}`).match(new RegExp(`^save-synthesis round ${n} sha256 ([0-9a-f]{32})$`, 'm'));
     if (!printedHash) add(`save-synthesis-r${n} did not print the hash of its saved synthesis`);
     else if (!exists(at('synthesis.json')) || hash32(at('synthesis.json')) !== printedHash[1]) add(`round ${n}'s synthesis.json does not match the hash save-synthesis-r${n} printed`);
-    const tick = output(`${cycle}-check-r${n}`).trim();
-    if (tick !== 'open') add(`${cycle}-check-r${n} printed ${JSON.stringify(tick)}, not "open"`);
   }
   const last = rounds[rounds.length - 1];
   if (!sameBytes(path.join(artifacts, 'synthesis.json'), path.join(dir, String(last), 'synthesis.json'))) add(`the top-level synthesis.json is not round ${last}'s copy`);
@@ -3471,6 +3488,12 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
   const findings = Array.isArray(final?.findings) ? final.findings : [];
   if (!findings.some((f) => f && (f.severity === 'blocker' || f.severity === 'should'))) add(`round ${last}'s synthesis has no blocker or should finding`);
   return { limit, problems };
+}
+
+function proposalRefusal(artifacts, round) {
+  let text;
+  try { text = fs.readFileSync(path.join(artifacts, 'refusals', `${round}.txt`), 'utf8'); } catch { return null; }
+  return text.split('\n').find((line) => line.startsWith('GATE FAILED:')) ?? null;
 }
 
 // The refused rounds a settled groom run repaired: Archon marks a run failed when any node fails, and a refused proposal
@@ -3486,9 +3509,7 @@ export function refusedRounds(nodes, artifacts, { status, cycle }) {
   for (const { nodeId } of failed) {
     const round = Number(nodeId.match(/^check-proposal-r([1-9]\d*)$/)?.[1]);
     if (!round) return null;
-    let text;
-    try { text = fs.readFileSync(path.join(artifacts, 'refusals', `${round}.txt`), 'utf8'); } catch { return null; }
-    const line = text.split('\n').find((l) => l.startsWith('GATE FAILED:'));
+    const line = proposalRefusal(artifacts, round);
     if (!line) return null;
     rounds.push({ round, reason: line.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 300) });
   }

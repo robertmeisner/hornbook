@@ -334,6 +334,14 @@ export function validate(m, MANIFEST = 'the manifest') {
   // `none` declares that no internal check runs, so a tier map has nothing to run: the two forms cannot be combined.
   if (m.checks === 'none' && m.checkTiers !== undefined) fail(`${CHECK_FORMS}; "none" cannot be combined with checkTiers, so keep one form`);
   if (m.checkSetup !== undefined && !(Array.isArray(m.checkSetup) && m.checkSetup.length && m.checkSetup.every((x) => typeof x === 'string' && x.trim()))) fail('checkSetup must be a nonempty argv array of nonempty strings');
+  // DH-1137: whether run and host-check worktrees get the Git LFS content or its pointer files.
+  if (m.lfs !== undefined) {
+    if (m.lfs === null || typeof m.lfs !== 'object' || Array.isArray(m.lfs)) fail('lfs must be an object');
+    for (const [k, v] of Object.entries(m.lfs)) {
+      if (k !== 'runs') fail(`lfs.${k} is not a setting`);
+      if (!['pointers', 'content'].includes(v)) fail('lfs.runs must be pointers or content');
+    }
+  }
   if (m.checkTiers !== undefined) {
     const tiers = m.checkTiers;
     const object = (v) => v && typeof v === 'object' && !Array.isArray(v);

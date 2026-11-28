@@ -7,6 +7,7 @@ import { archonProjects, protectedAdmission, runRoute, todaySpend } from './arch
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 import { boundaryLine } from './step-boundary.mjs';
+import { lfsEnv } from './integrate.mjs';
 import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
 import { partsOf, versionsOf } from './changes.mjs';
@@ -797,6 +798,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // Where the workflow models come from, what else could be chosen, and the file that overrides it.
   const source = release.archon?.modelSource ?? 'default profile';
   report.models = { source, sets: modelSets(), file: MODELS_FILE };
+  // DH-1137: information only; a project whose index holds no Git LFS file gets no lfs line.
+  const lfsFiles = git(project, 'ls-files', '-z', '--', ':(attr:filter=lfs)').stdout.split('\0').filter(Boolean).length;
+  if (lfsFiles) report.lfs = { files: lfsFiles, runs: lfsEnv(project, active.release).GIT_LFS_SKIP_SMUDGE ? 'pointers' : 'content' };
   // An edit of checks or modelSet in the manifest reaches the workflows only in a new release.
   try {
     const manifest = loadManifest(project);
@@ -908,6 +912,9 @@ export function printDoctor(r) {
   if (r.backlog.state === 'ok') for (const m of r.backlog.mismatches) console.log(`branch mismatch ${m.task} ${m.field}: ${m.actual}; configured ${m.configured}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
   if (r.models) console.log(`models: ${r.models.source}; sets ${r.models.sets.join(', ')}; override file ${r.models.file}`);
+  if (r.lfs) console.log(`lfs: ${r.lfs.files} file${r.lfs.files === 1 ? '' : 's'} tracked in Git LFS; ${r.lfs.runs === 'pointers'
+    ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" }); checkSetup fills the files a check needs`
+    : `runs of ${r.active} get the LFS content; when worktree creation is slow or times out, try "lfs": { "runs": "pointers" } in ${manifestName(r.project)}, from the next release built`}`);
   if (r.checks) console.log(`checks none declared in ${r.checks.file} (${r.checks.line}); no internal check runs, the project's checks are judged outside the harness`);
   console.log(r.claimReleases.guidance);
   if (r.claimReleases.state !== 'ok') console.log(`claim release comparison unavailable: ${r.claimReleases.reason}`);

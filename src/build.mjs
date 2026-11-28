@@ -922,6 +922,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     }
     writeJson(path.join(tmp, 'archon/hornbook/.shared/checks.json'), checksMap);
     if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/check-setup.json'), manifest.checkSetup);
+    if (manifest.lfs !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/lfs.json'), manifest.lfs);
     if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/hornbook/.shared/check-tiers.json'), manifest.checkTiers);
     writeJson(path.join(tmp, 'archon/hornbook/.shared/test-budget.json'), manifest.testBudget ?? {});
     writeJson(path.join(tmp, 'archon/hornbook/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });

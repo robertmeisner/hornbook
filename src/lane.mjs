@@ -13,9 +13,9 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { checkExecution, checksOf, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { checkExecution, checksOf, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
-import { exists, git, readJson, sha256, writeJsonAtomic } from './util.mjs';
+import { exists, git, readJson, run, sha256, writeJsonAtomic } from './util.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { statePath } from './names.mjs';
 
@@ -36,8 +36,10 @@ const save = (project, lane) => writeJsonAtomic(stateFile(project), lane);
 // One lane command at a time in a project.
 const locked = (project, fn) => withLock(path.join(lockDir(project), 'lane.lock'), fn);
 
-const out = (cwd, ...args) => {
-  const r = git(cwd, ...args);
+const out = (cwd, ...args) => outIn({}, cwd, ...args);
+// `extra` is added to the environment of this git call (DH-1137: GIT_LFS_SKIP_SMUDGE for a worktree add).
+const outIn = (extra, cwd, ...args) => {
+  const r = run('git', args, { cwd, allowFail: true, env: { ...process.env, ...extra } });
   if (!r.ok) throw new Error(`git ${args.slice(0, 2).join(' ')} failed: ${r.stderr.trim() || `exit ${r.status}`}`);
   return r.stdout.trim();
 };
@@ -273,7 +275,7 @@ function prepare(project, tasks, earlier = []) {
     if (!base) throw new Error(`${route.alias} has no readable ${integration}`);
     const id = `lane-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const worktree = path.join(os.tmpdir(), `hb-${id}`);
-    out(project, 'worktree', 'add', '-q', '--detach', worktree, base);
+    outIn(lfsEnv(project, readActive(project).release), project, 'worktree', 'add', '-q', '--detach', worktree, base);
     lane = { v: 1, id, integration, route: routeId(route), remote: route.alias, base, worktree, steps: [], conflicts: [], result: null, pushed: null, at: now() };
     fs.mkdirSync(folder(project, lane), { recursive: true });
     save(project, lane);
@@ -338,7 +340,7 @@ function directLeakOwners(summary, cwd, results) {
 
 // Each selected file runs alone through singleTest in the check's worktree, with its own results file and the check's
 // time limit. Recovery requires every selected file to pass and every guard hook failure to have a usable owner.
-function rerunAlone(project, run, record, { results, singleTest, cwd, execution, notes, log }) {
+function rerunAlone(project, run, record, { results, singleTest, cwd, execution, notes, log, env = process.env }) {
   if (!singleTest) return record;
   const list = resultsList(results);
   if (!list) return record;
@@ -366,7 +368,7 @@ function rerunAlone(project, run, record, { results, singleTest, cwd, execution,
     const own = path.join(path.dirname(results), `results-${randomBytes(8).toString('hex')}.json`), argv = singleTest.map((x) => (x === '{test}' ? id : x));
     const t = performance.now();
     let res;
-    try { res = runTimed(argv[0], argv.slice(1), { cwd, env: { ...process.env, HB_TEST_RESULTS: own }, timeout: ms, maxBuffer: 1 << 28 }); } catch (e) { res = { status: null, stdout: '', stderr: String(e.message) }; }
+    try { res = runTimed(argv[0], argv.slice(1), { cwd, env: { ...env, HB_TEST_RESULTS: own }, timeout: ms, maxBuffer: 1 << 28 }); } catch (e) { res = { status: null, stdout: '', stderr: String(e.message) }; }
     const durationMs = Math.round(performance.now() - t), bytes = Buffer.from(`${res.stdout}${res.stderr}`), { output } = keepOutput(project, run, bytes);
     const passed = res.status === 0 && resultsList(own)?.find((x) => x.id === id)?.status === 'passed';
     notes.push(`  ${id}: ${passed ? 'passed' : 'failed'} alone in ${Math.round(durationMs / 1000)} s; output ${output}`);
@@ -400,6 +402,7 @@ export function laneCheck(project) {
       if (!validSetup(checkSetup)) throw new Error(`release ${release} has malformed checkSetup`);
       const execution = checkExecution(project, release);
       if (!execution) throw new Error(`release ${release} has no valid check limit`);
+      const lfs = lfsEnv(project, release), env = { ...process.env, ...lfs };
       const singleTest = singleTestOf(project, release);
       const candidate = steps.at(-1).merge;
       // The recheck is asked for before the suite is spent; it can be made while the checks run.
@@ -415,11 +418,11 @@ export function laneCheck(project) {
       const records = [];
       let failure = null, added = false, setup = null, cleanupConfirmed = true;
       try {
-        out(project, 'worktree', 'add', '-q', '--detach', wt, candidate);
+        outIn(lfs, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
         if (checkSetup) {
           cleanupConfirmed = false;
-          setup = keptHostSetup(project, lane.id, { command: checkSetup, cwd: wt, candidate, execution });
+          setup = keptHostSetup(project, lane.id, { command: checkSetup, cwd: wt, candidate, execution, env });
           cleanupConfirmed = setup.cleanupConfirmed;
           lines.push(`setup: exit ${setup.exitCode} in ${Math.round(setup.durationMs / 1000)} s; output ${setup.output}${setup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}`);
           if (setup.exitCode !== 0 || setup.timedOut || !cleanupConfirmed) failure = fs.readFileSync(path.join(project, setup.output), 'utf8');
@@ -431,7 +434,7 @@ export function laneCheck(project) {
           const results = path.join(hostFolder, `results-${randomBytes(8).toString('hex')}.json`), notes = [];
           let log = '';
           const r = keptHostCheck(project, lane.id, {
-            name, command, cwd: wt, candidate, execution, setup, env: { ...process.env, HB_TEST_RESULTS: results },
+            name, command, cwd: wt, candidate, execution, setup, env: { ...env, HB_TEST_RESULTS: results },
             settle: (rec) => {
               try {
                 log = fs.readFileSync(path.join(project, rec.output), 'utf8');
@@ -439,7 +442,7 @@ export function laneCheck(project) {
                 notes.push(`  cannot read retained check log ${rec.output}`);
                 return rec;
               }
-              return rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log });
+              return rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, env });
             },
           });
           records.push(r);

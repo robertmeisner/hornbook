@@ -54,8 +54,8 @@ function toReview(p, findings) {
   confirm(p, prop, 'claude:coord');
   task(p, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
   task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
-  const base = status(p).batchBaseline;
-  const head = commitOnTaskBranch(p, 'DH-1');
+  const base = status(p).batchBaseline, head = commitOnTaskBranch(p, 'DH-1');
+  git(p, 'push', '-q', 'origin', 'work-DH-1'); // a worktree run's base must be on origin, as a real launch needs (DH-1127)
   task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base, head, findings })], { as: 'claude:reviewer' });
   return head;
 }

@@ -62,7 +62,7 @@ function fixture({ bind = true, checkout = true, workflow = 'hornbook-task' } = 
     if (command === 'workflow' && sub === 'runs') console.log(JSON.stringify({ runs: state.rows, total: state.rows.length }));
     else if (command === 'workflow' && sub === 'get' && process.argv[3] === state.detail?.id) console.log(JSON.stringify(state.detail));
     else if ((command === 'workflow' && sub === 'abandon' && process.argv[3] === state.detail?.id) || command === 'complete') {
-      require('child_process').execFileSync('git', ['worktree', 'remove', ${JSON.stringify(wt)}]);
+      require('child_process').execFileSync('git', ['worktree', 'remove', ${JSON.stringify(wt)}], { windowsHide: true });
       console.log(JSON.stringify({ ok: true, status: 'cancelled', releasedWorktrees: [{ path: ${JSON.stringify(wt)} }] }));
     }
     else { console.error('fixture refuses this Archon operation'); process.exit(1); }

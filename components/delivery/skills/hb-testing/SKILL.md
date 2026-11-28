@@ -5,13 +5,13 @@ description: Write and design fast, focused automated tests that prove the chang
 
 # Writing tests
 
-- Test behavior named in the acceptance criteria. Tests of internals break on refactors.
-- A new test must fail without your change. Run it once with only non-test changes reverted, in a scratch commit or separate worktree. Never stash in a shared checkout.
+- Test behavior named in the acceptance criteria.
+- A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree. Never stash in a shared checkout.
 - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
 - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
-- A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder. Never use the person's Archon home. Run `archon provider add` there if a probe needs a plugin. Remove that folder at the end.
+- A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end even if no plugin was needed.
 - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
-- Split test files by concern and share no state between files. They run in parallel.
+- Split test files by concern. Share no state between files.
 - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
 - No network, sleeps or wall-clock time. Inject clocks and fakes.
 - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.

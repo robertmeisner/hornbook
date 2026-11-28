@@ -71,7 +71,7 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
     max: () => 3,
   };
   const memo = { said: new Set(), tried: new Set() };
-  const cycle = (builds, grooms) => pumpCycle({ actor: ACTOR, builds, grooms, io, memo, now: NOW, say: (line) => lines.push(line) });
+  const cycle = (builds, grooms, now = NOW) => pumpCycle({ actor: ACTOR, builds, grooms, io, memo, now, say: (line) => lines.push(line) });
   return { io, calls, lines, cycle, launches, boundStarts, needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
 }
 
@@ -276,6 +276,25 @@ test('after a refresh and launcher wait only the original claim gets an early bu
   assert.deepEqual(p.boundStarts, [{ task: 'DH-10', receipt: 'original-10' }]);
 });
 
+test('a deferred build leaves a replacement claim to idle recovery with its own timestamp', async () => {
+  const id = 'DH-10', actor = { id: ACTOR };
+  const brief = { claims: [], next: [] }, stages = {};
+  const p = fake({
+    brief, stages, ready: [id], claimReceipts: { [id]: 'original' },
+    starts: { [`hornbook-task ${id}`]: [olderHbRefusal(), { run: 'run-10' }] },
+  });
+  await p.cycle(1, 0);
+  brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
+  brief.claims.push({ task: id, actor, since: at(20) });
+  stages[id] = { stage: 'IMPLEMENTING', claim: { receipt: 'replacement', actor, at: at(1) } };
+  assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 });
+  brief.claims[0].since = at(1);
+  assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 });
+  assert.deepEqual(await p.cycle(1, 0, NOW + 15 * 60000), { builds: 1, grooms: 0 });
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'start hornbook-task DH-10']);
+  assert.deepEqual(p.boundStarts, []);
+});
+
 test('the launcher refuses a replacement that arrives after the pump checked the claim', () => {
   const project = path.join(TEST_TMP, 'replacement-claim');
   const script = statePath(project, 'bin/task.mjs');
@@ -294,6 +313,60 @@ test('the launcher refuses a replacement that arrives after the pump checked the
       return true;
     },
   );
+});
+
+test('a deferred build holds its refresh if a competing run or launch appears during start', async () => {
+  for (const competingRecord of ['running', 'launch']) {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const brief = { claims: [], next: [] };
+    const p = fake({
+      brief, ready: [id], claimReceipts: { [id]: 'original' },
+      stages: { [id]: { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } } },
+      starts: { [`hornbook-task ${id}`]: [olderHbRefusal(), REFUSED, REFUSED, { run: 'run-10' }] },
+      refreshes: { [id]: { outcome: 'pushed', release: { from: 'old', to: 'new' } } },
+    });
+    await p.cycle(1, 0);
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
+    const start = p.io.start;
+    p.io.start = (...args) => {
+      const result = start(...args);
+      if (competingRecord === 'running') p.io.running = () => [id];
+      else p.launches.tasks = [id];
+      return result;
+    };
+    assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 }, competingRecord);
+    assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'start hornbook-task DH-10']);
+    p.io.start = start;
+    p.io.running = () => [];
+    p.launches.tasks = [];
+    assert.deepEqual(await p.cycle(1, 0), { builds: 1, grooms: 0 });
+    assert.deepEqual(p.calls.slice(3), ['start hornbook-task DH-10', 'refresh DH-10', 'start hornbook-task DH-10']);
+    assert.deepEqual(p.needs(), []);
+  }
+});
+
+test('a deferred REVIEW build uses the latest findings and review gate', async () => {
+  const id = 'DH-10', actor = { id: ACTOR };
+  const brief = { claims: [], next: [] }, stages = {};
+  const p = fake({
+    brief, stages, ready: [id], claimReceipts: { [id]: 'original' },
+    starts: { [`hornbook-task ${id}`]: [olderHbRefusal(), { run: 'run-10' }] },
+  });
+  await p.cycle(1, 0);
+  const reason = 'no review covering the batch from abc';
+  brief.claims.push({ task: id, actor, since: at(1) });
+  brief.next.push({ id, stage: 'REVIEW', action: `review: ${reason}` });
+  stages[id] = { stage: 'REVIEW', claim: { receipt: 'original', actor }, open: { code: [{}], owed: [] }, gates: [{ into: 'VERIFY', reasons: [reason] }] };
+  assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 });
+  stages[id].open = { code: [], owed: [{}] };
+  assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 });
+  stages[id].open.owed = [];
+  stages[id].gates[0].reasons = ['task branch head is not covered by a review or recheck'];
+  assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 });
+  stages[id].gates[0].reasons = [reason];
+  assert.deepEqual(await p.cycle(1, 0), { builds: 1, grooms: 0 });
+  assert.deepEqual(p.boundStarts, [{ task: id, receipt: 'original' }]);
 });
 
 test('a deferred build rereads running and launch records after refreshing', async () => {

@@ -234,10 +234,12 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     return true;
   };
   const startBuild = async (task, attempt, retrying = false) => {
+    const refreshHeld = () => retrying && (!unlisted(task, attempt.fromReady) || held(task, 'build'));
     const retry = attempt.mayRefresh ? () => {
+      if (refreshHeld()) return HELD;
       attempt.mayRefresh = false;
       if (!refreshed(task, retrying)) return false;
-      if (retrying && (!unlisted(task, attempt.fromReady) || held(task, 'build'))) return HELD;
+      if (refreshHeld()) return HELD;
       return true;
     } : undefined;
     const result = await started('build', 'hornbook-task', task, retry, retrying ? attempt.receipt : undefined);
@@ -293,17 +295,23 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (pending && buildPending(n)) {
       const fresh = readStatus(n.id);
       if (!fresh) continue;
-      if (fresh.claim?.receipt !== pending.receipt || fresh.claim?.actor?.id !== actor) deferred.delete(n.id);
+      if (fresh.claim?.receipt !== pending.receipt || fresh.claim?.actor?.id !== actor) {
+        deferred.delete(n.id);
+        // The brief can still carry the old claim's idle time.
+        continue;
+      }
+      if (fresh.stage !== n.stage || fresh.condition) continue;
+      if (fresh.stage === 'REVIEW') {
+        const reason = fresh.gates?.find((g) => g.into === 'VERIFY')?.reasons?.[0];
+        if (fresh.open?.code?.length || fresh.open?.owed?.length || !reason?.startsWith('no review covering the batch')) continue;
+      }
+      const since = Date.parse(claims.get(n.id)?.since);
+      if (Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since)) deferred.delete(n.id);
       else {
-        if (fresh.stage !== n.stage || fresh.condition) continue;
-        const since = Date.parse(claims.get(n.id)?.since);
-        if (Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since)) deferred.delete(n.id);
-        else {
-          if (!Number.isFinite(since) || live('hornbook-task').length >= builds || !mine(n.id, 'its build') || !unlisted(n.id, pending.fromReady) || held(n.id, 'build')) continue;
-          const result = await startBuild(n.id, pending, true);
-          if (result !== false || pending.fromReady) continue;
-          once(`idle:${n.id}`);
-        }
+        if (!Number.isFinite(since) || live('hornbook-task').length >= builds || !mine(n.id, 'its build') || !unlisted(n.id, pending.fromReady) || held(n.id, 'build')) continue;
+        const result = await startBuild(n.id, pending, true);
+        if (result !== false || pending.fromReady) continue;
+        once(`idle:${n.id}`);
       }
     }
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that

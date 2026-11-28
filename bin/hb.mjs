@@ -228,7 +228,10 @@ function orientationGate(projectDir, name, rest, flags, called = process.argv.sl
 function withLocalGit(action, writeFree = false) {
   // The local gates run before route discovery. Even a promisor remote must stay untouched here.
   const local = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
-  if (writeFree) local.GIT_OPTIONAL_LOCKS = '0';
+  if (writeFree) {
+    Object.assign(local, { GIT_OPTIONAL_LOCKS: '0', GIT_TRACE2: '0', GIT_TRACE2_EVENT: '0', GIT_TRACE2_PERF: '0' });
+    for (const key of Object.keys(process.env)) if (key.toUpperCase().startsWith('GIT_TRACE')) local[key] = '0';
+  }
   const saved = Object.keys(local).map((key) => [key, process.env[key]]);
   Object.assign(process.env, local);
   try { return action(); }
@@ -493,6 +496,8 @@ try {
     && parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0] === 'bench';
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
+  const metricsOption = ['until', 'by'].find(key => Object.hasOwn(opts, key));
+  if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);

@@ -142,12 +142,15 @@ test('coverage distinguishes observed zero, unavailable results and known counts
   }
 });
 
-test('default bounds are seven days ending at invocation time and invalid inputs are refused', () => {
+test('default bounds are seven days ending at invocation time and invalid inputs are refused', async () => {
   const f = fixture('bounds');
-  const before = Date.now();
+  const { metricWindows, metricsReport, readMetricSources } = await import('../src/metrics.mjs');
+  const now = Date.parse(end);
+  const input = { project: f.project, sources: readMetricSources(f.project) };
+  const [fixed] = metricsReport([input], metricWindows({}, now)).projects;
+  assert.equal(fixed.current.until, end);
   const [p] = json(f.project).projects;
-  const after = Date.now();
-  assert.ok(Date.parse(p.current.until) >= before && Date.parse(p.current.until) <= after);
+  assert.ok(Number.isFinite(Date.parse(p.current.until)));
   assert.equal(Date.parse(p.current.until) - Date.parse(p.current.since), 7 * 86400000);
   assert.equal(p.previous.until, p.current.since);
   assert.equal(Date.parse(p.previous.until) - Date.parse(p.previous.since), 7 * 86400000);
@@ -181,9 +184,13 @@ test('read-boundary fixture works offline and checks each checkout without writi
   fs.mkdirSync(user);
   const binaries = path.join(TEST_TMP, 'metrics-bin');
   fs.mkdirSync(binaries);
-  const found = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true });
-  assert.equal(found.status, 0, found.stderr);
-  fs.symlinkSync(found.stdout.trim(), path.join(binaries, 'git'));
+  const gitName = process.platform === 'win32' ? 'git.exe' : 'git';
+  const gitPath = (process.env.PATH ?? '').split(path.delimiter)
+    .map(dir => path.join(dir, gitName)).find(file => fs.existsSync(file));
+  assert.ok(gitPath, 'git is on PATH for this test');
+  const isolatedGit = path.join(binaries, gitName);
+  try { fs.symlinkSync(gitPath, isolatedGit); }
+  catch { fs.copyFileSync(gitPath, isolatedGit); }
   const proc = path.join(TEST_TMP, 'metrics-proc');
   const pid = path.join(proc, '3456');
   fs.mkdirSync(pid, { recursive: true });
@@ -192,7 +199,8 @@ test('read-boundary fixture works offline and checks each checkout without writi
   const offline = path.join(TEST_TMP, 'offline.cjs');
   fs.writeFileSync(offline, "require('node:net').Socket.prototype.connect = () => { throw Error('network unavailable'); };");
   const env = { HB_HOME: user, HB_PROC_ROOT: proc, HB_PROC_START: '3456', PATH: binaries,
-    NODE_OPTIONS: `--require ${JSON.stringify(offline)}`, GIT_ALLOW_PROTOCOL: '', HB_PASS_OLD_RELEASE: undefined };
+    NODE_OPTIONS: `--require ${JSON.stringify(offline)}`, GIT_ALLOW_PROTOCOL: '', GIT_TRACE: path.join(f.state, 'git-trace'),
+    GIT_TRACE2_EVENT: path.join(user, 'git-trace-events'), HB_PASS_OLD_RELEASE: undefined };
   const snapshot = () => [f.project, gated.project, user].map(dir =>
     fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map(e => {
       const file = path.join(e.parentPath, e.name);
@@ -223,15 +231,16 @@ test('sources retain launch, status and activation times without filling missing
   f.append({ run: 'two', workflow: 'custom-workflow', launch: 'name', state: 'starting' });
   const { runs, launches, statuses, activations, coverage } = readMetricSources(f.project);
   assert.deepEqual(runs, []);
+  const ns = value => BigInt(Date.parse(value)) * 1000000n;
   assert.deepEqual(launches, [
-    { run: 'one', workflow: 'hornbook-task', at: Date.parse(start), attempt: null, release: null },
+    { run: 'one', workflow: 'hornbook-task', at: ns(start), attempt: null, release: null },
     { run: 'two', workflow: 'custom-workflow', at: null, attempt: null, release: null },
   ]);
   assert.deepEqual(statuses, [
-    { run: 'one', workflow: 'hornbook-task', at: Date.parse('2026-11-03T00:00Z'), attempt: null, status: null, verdict: 'paused' },
+    { run: 'one', workflow: 'hornbook-task', at: ns('2026-11-03T00:00Z'), attempt: null, status: null, verdict: 'paused' },
     { run: 'two', workflow: 'custom-workflow', at: null, attempt: null, status: 'starting', verdict: null },
   ]);
-  assert.deepEqual(activations, [{ release: 'old', at: Date.parse(start) }, { release: 'new', at: null }]);
+  assert.deepEqual(activations, [{ release: 'old', at: ns(start) }, { release: 'new', at: null }]);
   assert.equal(coverage.journal.unknownTimes, 1);
   assert.deepEqual(coverage.activations, { status: 'partial', invalid: 1 });
   const retained = fixture('retained-only', '.harness', null);
@@ -241,4 +250,58 @@ test('sources retain launch, status and activation times without filling missing
   const [p] = json(retained.project, ...current).projects;
   assert.equal(p.current.rows[0].value, 1);
   assert.equal(p.coverage.activations.status, 'missing');
+});
+
+test('final verdicts survive paused status and malformed journal updates', async () => {
+  const { readMetricSources } = await import('../src/metrics.mjs');
+  const f = fixture('verdicts');
+  const stopped = f.run('stopped', start, {
+    journalRow: { verdict: 'blocked' }, record: { verdict: 'blocked', status: 'paused' },
+  });
+  f.append({ ...stopped, verdict: 'unrecognized' });
+  f.run('unknown', start, { journalRow: { verdict: 'unrecognized' } });
+  const { runs, coverage } = readMetricSources(f.project);
+  assert.equal(coverage.journal.invalid, 2);
+  assert.deepEqual(runs.map(({ run, verdict }) => [run, verdict]), [['stopped', 'blocked']]);
+});
+
+test('conflicting launch workflows and shared ID-less artifacts leave coverage gaps', async () => {
+  const { readMetricSources } = await import('../src/metrics.mjs');
+  const f = fixture('conflicting-bindings');
+  f.append({ run: 'conflicting', workflow: 'another-workflow', deliveryLaunch: { release: 'wrong' } });
+  f.run('conflicting', start);
+  const legacy = f.run('legacy-1', start, { record: { run: undefined } });
+  const alias = path.join(TEST_TMP, 'legacy-alias');
+  fs.symlinkSync(legacy.artifacts, alias, 'junction');
+  f.append({ ...legacy, run: 'legacy-2', artifacts: alias });
+  const { runs, coverage } = readMetricSources(f.project);
+  assert.deepEqual(runs.map(({ run, release }) => [run, release]), [['conflicting', null]]);
+  assert.equal(coverage.journal.invalid, 1);
+  assert.equal(coverage.runRecords.mismatched, 2);
+});
+
+test('foreground launch rows preserve missing observation times', async () => {
+  const { readMetricSources } = await import('../src/metrics.mjs');
+  const f = fixture('foreground-launches');
+  f.append({ run: 'task', workflow: 'hornbook-task', task: 'APP-1' });
+  f.append({ run: 'config', workflow: 'custom', claudeConfig: { dir: 'private' } });
+  f.run('final-with-config', start, { journalRow: { claudeConfig: { dir: 'private' } } });
+  const { launches } = readMetricSources(f.project);
+  assert.deepEqual(launches.map(({ run, at }) => [run, at]), [['task', null], ['config', null]]);
+});
+
+test('sub-millisecond windows preserve exact bounds and starts', () => {
+  const f = fixture('precise');
+  f.run('before', '2026-11-01T12:00:00.000Z');
+  f.run('included', '2026-11-01T12:00:00.0005Z');
+  f.run('excluded-end', '2026-11-01T12:00:00.0009Z');
+  const [p] = json(f.project, '--since', '2026-11-01T13:00:00.0001+01:00',
+    '--until', '2026-11-01T12:00:00.0009Z', '--by', 'day').projects;
+  assert.deepEqual([p.current.since, p.current.until, p.previous.since, p.previous.until], [
+    '2026-11-01T12:00:00.0001Z', '2026-11-01T12:00:00.0009Z',
+    '2026-11-01T11:59:59.9993Z', '2026-11-01T12:00:00.0001Z',
+  ]);
+  assert.equal(p.current.rows[0].value, 1);
+  assert.equal(p.previous.rows[0].value, 1);
+  assert.deepEqual(p.current.rows.at(-1).dimensions, { since: p.current.since, until: p.current.until });
 });

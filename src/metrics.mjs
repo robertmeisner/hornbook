@@ -3,9 +3,18 @@ import { currentWorkflow, statePath } from './names.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
 
-const DAY = 86400000;
-const DATE = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/;
-const iso = time => new Date(time).toISOString();
+const NS_PER_MS = 1000000n;
+const DAY = 86400000n * NS_PER_MS;
+const DATE_LIMIT = 8640000000000000n * NS_PER_MS;
+const DATE = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.(\d{1,9}))?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/;
+const floorDiv = (time, unit) => (time < 0n ? time - unit + 1n : time) / unit;
+const representable = time => -DATE_LIMIT <= time && time <= DATE_LIMIT;
+function iso(time) {
+  const ms = floorDiv(time, NS_PER_MS);
+  const fraction = time - ms * NS_PER_MS;
+  const date = new Date(Number(ms)).toISOString();
+  return fraction ? date.slice(0, -1) + String(fraction).padStart(6, '0').replace(/0+$/, '') + 'Z' : date;
+}
 const label = value => typeof value === 'string' && value.trim() ? value : null;
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 
@@ -15,19 +24,22 @@ function timestamp(value) {
   const [year, month, day] = parts.slice(1, 4).map(Number);
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const lastDay = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
-  const time = Date.parse(value);
-  return Number.isFinite(time) && day >= 1 && day <= lastDay ? time : null;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms) || !(day >= 1 && day <= lastDay)) return null;
+  const fraction = (parts[4] ?? '').padEnd(9, '0');
+  const time = BigInt(ms) * NS_PER_MS + BigInt(fraction.slice(3));
+  return representable(time) ? time : null;
 }
 
 export function metricWindows({ since, until, by } = {}, now = Date.now()) {
   if (by !== undefined && !['day', 'week', 'release'].includes(by)) throw new Error('--by must be day, week or release');
-  const stop = until === undefined ? now : timestamp(until);
-  const start = since === undefined ? stop - 7 * DAY : timestamp(since);
-  if (stop === null) throw new Error('--until must be a UTC date or an ISO timestamp with a zone');
-  if (start === null) throw new Error('--since must be a UTC date or an ISO timestamp with a zone');
-  if (!Number.isFinite(+new Date(start)) || stop <= start) throw new Error('invalid or empty metrics range');
+  const stop = until === undefined ? BigInt(now) * NS_PER_MS : timestamp(until);
+  if (stop === null) throw new Error('--until must be a UTC date or an ISO timestamp with a zone and up to nine fractional digits');
+  const start = since === undefined ? stop - 7n * DAY : timestamp(since);
+  if (start === null) throw new Error('--since must be a UTC date or an ISO timestamp with a zone and up to nine fractional digits');
+  if (!representable(start) || stop <= start) throw new Error('invalid or empty metrics range');
   const preceding = start - (stop - start);
-  if (!Number.isFinite(+new Date(preceding))) throw new Error('preceding metrics range is unrepresentable');
+  if (!representable(preceding)) throw new Error('preceding metrics range is unrepresentable');
   return { current: [start, stop], previous: [preceding, start] };
 }
 
@@ -55,6 +67,7 @@ export function readMetricActivations(project) {
 
 const workflowOf = value => currentWorkflow(label(value));
 const nonFinal = new Set(['queued', 'pending', 'running', 'starting', 'paused', 'continued']);
+const final = new Set(['passed', 'blocked', 'launch-failed']);
 const contradicts = (a, b) => a != null && b != null && a !== b;
 
 export function readMetricSources(project, activation = readMetricActivations(project)) {
@@ -66,9 +79,10 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     if (content === null) journal.status = 'missing';
   } catch { journal.status = 'invalid'; }
   const launches = [], statuses = [], runs = [];
-  const latest = new Map(), launchReleases = new Map();
+  const latest = new Map(), launchesByRun = new Map();
   for (const { row } of runJournalRows(content)) {
-    if (!object(row) || (row.run !== undefined && !label(row.run)) || (row.verdict !== undefined && !label(row.verdict))) {
+    if (!object(row) || (row.run !== undefined && !label(row.run))
+      || (row.verdict !== undefined && !final.has(row.verdict) && !nonFinal.has(row.verdict))) {
       journal.invalid++;
       continue;
     }
@@ -81,27 +95,32 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const status = label(row.status) ?? label(row.state) ?? (row.stopped ? 'stopped' : null);
     const hasStatus = status || row.verdict || row.retired === true;
     const statusAt = row.retired === true ? timestamp(row.retiredAt) : observation.at;
-    const launched = row.launch || row.deliveryLaunch;
+    const launched = row.launch || row.deliveryLaunch || (!hasStatus && (row.task || row.claudeConfig));
     if (launched) {
       const release = label(row.deliveryLaunch?.release) ?? (row.verdict ? null : label(row.release));
-      launches.push({ ...observation, release });
-      if (release) {
-        const releases = launchReleases.get(row.run) ?? new Set();
-        releases.add(release);
-        launchReleases.set(row.run, releases);
-      }
+      const launch = { ...observation, release };
+      launches.push(launch);
+      const related = launchesByRun.get(row.run) ?? [];
+      related.push(launch);
+      launchesByRun.set(row.run, related);
     }
     if (hasStatus) {
       statuses.push({ ...observation, status: status ?? (row.retired === true ? 'retired' : null),
         at: statusAt, verdict: row.verdict ?? null });
     }
     if ((launched && observation.at === null) || (hasStatus && statusAt === null)) journal.unknownTimes++;
-    if (row.verdict && !nonFinal.has(row.verdict)) latest.set(row.run, row);
+    if (final.has(row.verdict)) latest.set(row.run, row);
   }
   const readRecord = runRecordReader(project);
-  for (const entry of latest.values()) {
-    if (entry.verdict === 'launch-failed') continue;
-    const { status, record } = readRecord(label(entry.artifacts));
+  const candidates = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed')
+    .map(entry => ({ entry, ...readRecord(label(entry.artifacts)) }));
+  const legacyBindings = new Map();
+  for (const { record } of candidates) {
+    if (record && record.run == null && record.provenance?.run == null) {
+      legacyBindings.set(record, (legacyBindings.get(record) ?? 0) + 1);
+    }
+  }
+  for (const { entry, status, record } of candidates) {
     if (status !== 'readable') {
       runRecords[status]++;
       continue;
@@ -109,10 +128,11 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const workflow = workflowOf(record.workflow) ?? workflowOf(entry.workflow);
     const completedAt = timestamp(record.completedAt);
     // A resume can overwrite the artifact for an earlier verdict, even when it only reaches a pause.
-    if (contradicts(record.run, entry.run) || contradicts(record.provenance?.run, entry.run)
+    if (legacyBindings.get(record) > 1 || contradicts(record.run, entry.run) || contradicts(record.provenance?.run, entry.run)
       || contradicts(workflowOf(record.workflow), workflowOf(entry.workflow))
       || contradicts(workflowOf(record.provenance?.workflow), workflow)
-      || (record.attempt ?? null) !== (entry.attempt ?? null) || nonFinal.has(record.verdict) || nonFinal.has(record.status)
+      || (record.attempt ?? null) !== (entry.attempt ?? null) || nonFinal.has(record.verdict)
+      || (!final.has(record.verdict) && nonFinal.has(record.status))
       || contradicts(completedAt, timestamp(entry.at))) {
       runRecords.mismatched++;
       continue;
@@ -122,7 +142,11 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       runRecords.invalid++;
       continue;
     }
-    const startingReleases = launchReleases.get(entry.run) ?? new Set();
+    const startingReleases = new Set();
+    for (const launch of launchesByRun.get(entry.run) ?? []) {
+      if (contradicts(launch.workflow, workflow)) journal.invalid++;
+      else if (launch.release) startingReleases.add(launch.release);
+    }
     const provenanceRelease = label(record.provenance?.release);
     if (provenanceRelease) {
       startingReleases.add(provenanceRelease);
@@ -157,8 +181,9 @@ function countWindow({ runs, coverage }, [since, until], by) {
     if (!by) continue;
     let key = run.release;
     if (by !== 'release') {
-      const midnight = Math.floor(run.startedAt / DAY) * DAY;
-      key = by === 'day' ? midnight : midnight - ((new Date(midnight).getUTCDay() + 6) % 7) * DAY;
+      const utcDay = floorDiv(run.startedAt, DAY);
+      const daysSinceMonday = ((utcDay + 3n) % 7n + 7n) % 7n;
+      key = (by === 'day' ? utcDay : utcDay - daysSinceMonday) * DAY;
     }
     const grouped = groups.get(key) ?? [];
     grouped.push(run);
@@ -173,11 +198,12 @@ function countWindow({ runs, coverage }, [since, until], by) {
   };
   const rows = [row({}, entries)];
   for (const workflow of [...workflows.keys()].sort()) rows.push(row({ workflow }, workflows.get(workflow)));
-  const keys = by === 'release' ? [...groups.keys()].filter(key => key !== null).sort() : [...groups.keys()].sort((a, b) => a - b);
+  const keys = [...groups.keys()].filter(key => key !== null).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   if (groups.has(null)) keys.push(null);
   for (const key of keys) {
+    const end = by === 'release' ? null : key + (by === 'week' ? 7n : 1n) * DAY;
     const dimensions = by === 'release' ? { release: key }
-      : { since: iso(Math.max(since, key)), until: iso(Math.min(until, key + (by === 'week' ? 7 : 1) * DAY)) };
+      : { since: iso(since > key ? since : key), until: iso(until < end ? until : end) };
     rows.push(row(dimensions, groups.get(key)));
   }
   return { since: iso(since), until: iso(until), rows };

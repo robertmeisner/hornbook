@@ -114,7 +114,7 @@ hb metrics --since 2026-11-01 --until 2026-11-08 --by day
 hb metrics --until 2026-11-08T15:00:00+01:00 --by release --project . --project ../other --json
 ```
 
-Dates mean midnight UTC. Timestamps need a zone, such as `Z` or `+01:00`. Both periods include their start and exclude their end. The end defaults to the invocation time, and the start defaults to seven days before the end. Each project and period has a total and one row per observed workflow. Optional group totals cover observed UTC days, Monday-starting UTC weeks, or starting releases. Day and week bounds are clipped to the period.
+Dates mean midnight UTC. Timestamps need a zone, such as `Z` or `+01:00`, and support up to nine fractional second digits. Both periods include their start and exclude their end. The end defaults to the invocation time, and the start defaults to seven days before the end. Each project and period has a total and one row per observed workflow. Optional group totals cover observed UTC days, Monday-starting UTC weeks, or starting releases. Day and week bounds are clipped to the period.
 
 `runs.count` counts each project-scoped run ID once, using its latest recorded final verdict and the start time in the matching run record. Launches without a start and pauses without a final verdict are excluded. Workflow aliases appear under their current names and custom workflows retain their names. The release group uses recorded launch bindings and run provenance. When those records lack a starting release or the bindings conflict, the group appears as `unattributed` in text and as a null release dimension in JSON.
 

@@ -145,16 +145,18 @@ export function runRecordReader(project) {
   return (artifacts) => {
     if (typeof artifacts !== 'string') return { status: 'missing' };
     const file = path.resolve(project, artifacts, 'run-record.json');
-    if (!cache.has(file)) {
-      try {
+    try {
+      const { dev, ino } = fs.statSync(file, { bigint: true });
+      const key = ino ? `${dev}:${ino}` : fs.realpathSync.native(file);
+      if (!cache.has(key)) {
         const record = readJson(file);
-        cache.set(file, record && typeof record === 'object' && !Array.isArray(record)
+        cache.set(key, record && typeof record === 'object' && !Array.isArray(record)
           ? { status: 'readable', record } : { status: 'invalid' });
-      } catch (e) {
-        cache.set(file, { status: e.code === 'ENOENT' ? 'missing' : 'invalid' });
       }
+      return cache.get(key);
+    } catch (e) {
+      return { status: e.code === 'ENOENT' ? 'missing' : 'invalid' };
     }
-    return cache.get(file);
   };
 }
 

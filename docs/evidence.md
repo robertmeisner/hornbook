@@ -955,3 +955,94 @@ The patched binary reads hb's own files from the folder that holds it. To see wh
 - `components/backlog/lib/heavy-checks.mjs`: `processStart` (`:59`, the check at `:60`) returns null when the platform is not Linux, and the custody token whose `/proc` scan `custodyState` (`:109`) runs is written only on Linux (`:432`). Skipped.
 
 **Recommendation: keep Node.** It rests on these numbers. Made to start with 23 changed lines, the binary is a faster hb where it works: medians 135 against 290 ms for `hb --version`, 258 against 515 ms for `task status` and 2067 against 3004 ms for `run --check` without added load, and 193 against 483, 684 against 938 and 3780 against 5521 ms with 8 busy loops; and it runs the project's task script without Node. But it is not yet an hb a user could be given: 25 of 277 tests in ten files fail under it and pass under Node, and behind them `hb run` launches (the supervisor start and Bun's missing `child.stdin.unref`), `hb start`, `hb clean` and `hb brief` do not work, because the other `process.execPath` starts (28 of the 33 lines naming it in `src`, `bin` and `components/backlog/lib` at the baseline, most of them script starts) still run the binary as hb; it needs 3,684,792 bytes of hb's own files, `bin/` and `src/` included, beside an 82,675,168-byte binary (87,450,112 bytes for Windows), so it saves the Node install and not the file layout; and the release identity still hashes source files, which a binary-only install would change. "Ship the binary only as an installer convenience" needs that same working binary first, so it is not recommended yet either; "switch" is further still. If the owner wants the speed, the next step is a task that routes every script start through one helper like `scriptOpts`, replaces `child.stdin.unref()`, gives the identity a source for a compiled hb, and reruns these ten files and the whole suite under the binary; then a Windows run, with the owner's yes. What this leaves unmeasured: the Windows executable, built and not started on any Windows host (so the Windows branch of the compiled check in the patch, `B:\/~BUN`, is untested); macOS, not built; every hb command beyond the four compared and the ten files; the whole suite under the binary; any Bun other than 1.4.2; and a second machine or more than 9 runs per cell.
+
+## DH-1112: a Bun-compiled hb that passes the ten files and the whole suite but for listed causes
+
+Measured on 2026-11-28 on Linux 6.18 (WSL2) x86_64 with Node v24.22.2 and 20 cores, on hornbook 0.12.254 (claim baseline `c54a52a7e`), with the binary built from source commit `178bf284a`, the last commit before this section; this section changes no file the binary or its identity reads. The machine ran other work (load average 9 to 27), and the Windows executable was built and never started; macOS was not built (owner decision of 2026-11-28 in the task).
+
+**What changed.** Before this task, `scripts/build-hb-binary.mjs` did not exist and `package.json` had no `test:bin` script, so criteria 1, 2, 3 and 5 failed at their first command (`git cat-file -e c54a52a7e:scripts/build-hb-binary.mjs`: no such path), and 33 lines in `bin/`, `src/` and `components/backlog/lib/` started a process with `process.execPath`. Now: DH-1092's startup changes are made again (the guards of `src/licences.mjs` and `src/trial.mjs` skip in a bundle, and `builderRoot` in `src/identity.mjs` is the binary's folder there, used by `src/guide.mjs`, `src/manifest.mjs`, `src/models.mjs`, `src/tools.mjs`, and for the paths of hb's scripts and CLI in `src/detach.mjs`, `src/integrate.mjs`, `src/node-env.mjs`, `src/archon.mjs`, `src/pump.mjs`, `src/probe.mjs` and `src/trial-sandbox.mjs`); every one of those starts but the step boundary's runtime copy goes through `startEnv` (`src/identity.mjs`), spread before `windowsHide: true`, which adds nothing under Node and under Bun gives a started script `BUN_BE_BUN=1` and removes it for hb started as a command; under Bun hb drops an inherited switch from its own environment, so the switch reaches only the script started; the step shim runs a compiled hb as `unset BUN_BE_BUN; exec <binary> "$@"` and an hb run from source under Bun with the switch; the task script's own starts (`components/backlog/lib/jev.mjs`, and the test seam of `runTimed` in both copies of `process-tree.mjs`) add the switch through `scriptEnv`; `src/detach.mjs` starts its supervisor at the binary's `src/detach.mjs` through the helper and calls `child.stdin.unref?.()`, which Bun 1.4.2 lacks; and a compiled hb returns the identity the build recorded with `--define HB_BUILT_IDENTITY=<builderIdentity() under Node>`.
+
+**Build (criteria 1 and 5).** From the checkout:
+
+```sh
+node scripts/build-hb-binary.mjs                        # exit 0
+node scripts/build-hb-binary.mjs --target windows-x64   # exit 0
+file hb-windows-x64.exe
+```
+
+Each build printed its folder (`temporary folder: /tmp/hb-bun-<random>`), then `@oven/bun-linux-x64@1.4.2: 37119594 bytes, sha512-9/E/UXOTpSo3YsV5g+FhtTd/qTpiWoKuxS12cqtuYA1ssu9fRAoPQnipFgGyck3tWO63iUdxBiygq+kELFawng==`, the integrity the registry gave (`npm view ... dist.integrity`) and the sha512 of the downloaded tarball reproduced, the same tarball as DH-982 and DH-1092; `bun --version` printed `1.4.2`. The Linux build: `[30ms] bundle 82 modules`, `[138ms] compile`, `hb-linux-x64: 82736608 bytes`, 4.5 s with the download. The Windows build: `[1.763s] compile .../hb-windows-x64.exe bun-windows-x64-v1.4.2` after Bun's download of its Windows runtime into the build's folder, `hb-windows-x64.exe: 87508480 bytes`, 12.3 s; `file` printed `PE32+ executable (console) x86-64, for MS Windows, 13 sections`; it was not started. After the builds `ls -d /tmp/hb-bun-*` found no folder, and `find ~/.bun -newer scripts/build-hb-binary.mjs` printed nothing. `./hb-linux-x64 --version` and `node bin/hb.mjs --version` both print `hb 0.12.254 revision 178bf284abe71e09a9dd2f2662c864e819a1d99e` (`cmp` of the two stdouts: same); a binary of the baseline exits 1 at startup (section DH-982).
+
+| What | Bytes |
+|---|---|
+| `hb-linux-x64` | 82,736,608 |
+| `hb-windows-x64.exe` (not started) | 87,508,480 |
+| the `@oven/bun-linux-x64` 1.4.2 tarball | 37,119,594 |
+
+**Identity (criterion 4).** The fixture project of the DH-982 Timing paragraph (`project()` of `test/deliver-check.test.mjs`, release `test` with `builderIdentity()` of `node` at `178bf284a` as its builder), with the binary copied into a new folder with `components/`, `profiles/`, `model-sets/`, `docs/` (`guide.md`, `guide/`, `agent-guide.md`, `model-guidance.json`), `hornbook.json`, `hornbook.lock.json` and `package.json`, and no `bin/`, `src/` or `.git`. There `HB_HOME=<fixture home> HB_ACTOR= <copy>/hb-linux-x64 task status DH-1 --no-fetch` exits 0 and prints `DH-1 IMPLEMENTING`, with no `with other content` line (`grep -c`: 0); its stdout and stderr are byte-identical to `node bin/hb.mjs` of the checkout (`cmp`). The copy's `--version` names the same revision. DH-1092's patch added that line for the same layout. A compiled hb does not hash the files beside it, so after an update of those files it must be rebuilt (docs/guide/maintainers.md). Under Bun from source (`BUN_BE_BUN=1 ./hb-linux-x64 --input-type=module -e ...`, importing `src/archon.mjs`, `src/node-env.mjs` and `src/identity.mjs`), `BUN_BE_BUN` was absent from the process's own environment, from `archonEnv()` and from `stepEnv(...)`, and `startEnv().env.BUN_BE_BUN` was `1`: the Archon and agent CLI starts do not inherit the switch.
+
+**The ten files (criterion 2).** The FILES= line of section DH-1092, with the counting reporter of that section:
+
+```sh
+HB_TEST_BIN=$PWD/hb-linux-x64 HB_TEST_BIN_LOG=<log> NODE_OPTIONS="--test-reporter=<count-reporter.mjs> --test-reporter-destination=<counts.json> --test-reporter=spec --test-reporter-destination=stdout" \
+  timeout 1200 npm run test:bin -- $FILES
+```
+
+Exit 0 in 129 s: 279 tests, 279 passed, 0 failed. The stand-in rewrote 205 hb starts (199 `spawnSync`, of which 94 exit 0, 103 exit 1, 3 exit 2 and 1 exit 3, mostly refusals the tests expect; 4 `spawn`, 2 exit 0 and 2 exit 130, `run --wait` interrupted by its test). An earlier run on `4ba158084` gave the same counts.
+
+| Test file | Binary: passed / failed |
+|---|---|
+| `test/cli-help.test.mjs` | 7 / 0 |
+| `test/diff.test.mjs` | 6 / 0 |
+| `test/dh-51-brief.test.mjs` | 48 / 0 |
+| `test/deliver-check.test.mjs` | 4 / 0 |
+| `test/run-cancel.test.mjs` | 33 / 0 |
+| `test/run-detach.test.mjs` | 35 / 0 |
+| `test/run-wait.test.mjs` | 44 / 0 |
+| `test/run-resume.test.mjs` | 32 / 0 |
+| `test/clean.test.mjs` | 37 / 0 |
+| `test/orientation.test.mjs` | 33 / 0 |
+| Total | 279 / 0 |
+
+**The whole suite (criterion 3).** The same command with no file named and `HB_ALLOW_FULL_SUITE=1` (the run-suite refusal of a model step's own whole-suite run; this run is the task's measurement, which the checks gate does not make): exit 1 in 890 s, node:test summary `tests 4242, pass 4219, fail 14, skipped 9`; the counting reporter, which leaves suites out, counts 367 files, 4228 tests passed and 14 failed. The ten files above pass there with the same counts. 357 files have no failed test; the 10 that do are below, and an earlier run on `178bf284a` of only those files under the binary gave the same 14 tests. A first whole-suite run, made while this branch's documentation was uncommitted, failed 26 tests in 19 files: these 14 and 12 more, which all pass in the recorded run; most of the 12 printed `the same version 0.12.254 with other content`, because Node computed the release builder's identity from the uncommitted files while the binary reported the commit it was built from. That run is not counted. The stand-in rewrote 1,182 hb starts in the recorded run.
+
+| Test file | Binary: passed / failed |
+|---|---|
+| `test/harness.test.mjs` | 50 / 1 |
+| `test/integrate-ordinary-reuse.test.mjs` | 2 / 2 |
+| `test/integrate-tier-reuse.test.mjs` | 1 / 1 |
+| `test/lane-shared-host.test.mjs` | 4 / 3 |
+| `test/legacy-names.test.mjs` | 4 / 1 |
+| `test/release-command.test.mjs` | 19 / 1 |
+| `test/run-retrospective.test.mjs` | 21 / 1 |
+| `test/shipped-pins.test.mjs` | 18 / 2 |
+| `test/tools-announce.test.mjs` | 1 / 1 |
+| `test/workflow-plugins-preflight.test.mjs` | 18 / 1 |
+| the other 357 files | 4,090 / 0 |
+
+**Failures by cause.** All 14 pass under Node. None comes from Scope items 1 to 5 (the startup reads, the script starts, the hb started as a command, the supervisor launch or the identity), so none was fixed here; each is for a later task.
+
+*The test starts another hb, and the stand-in runs this checkout's binary in its place (8 tests).* The test copies hb's files, changes them (another version, another profile, a lane module without an export) or clones an older commit, and starts that copy's `bin/hb.mjs`; the stand-in rewrites every start of a path ending in `bin/hb.mjs`, so the binary built from this checkout, with its own files and identity, answers instead. A stand-in limit, not a binary defect:
+
+- `test/harness.test.mjs`: own release prepares one version and remains current after its inputs are committed. First error: `The input did not match the regular expression /^hb 1\.2\.3 /` (the copy's version; the binary prints `hb 0.12.254 revision 178bf284...`).
+- `test/lane-shared-host.test.mjs` (3; the copy of `newerCli`, version 99.0.0): a newer CLI lands the checked lane through the active release host without rerunning checks (`lane prep DH-1`, exit 0 where 1 was expected); an oriented agent lands through the newer CLI and the verified release host (`did not match the regular expression /hb changed from 99\.0\.0/`); a verified host without the supported lane export refuses without using the newer builder (`did not match ... /active release host does not support verified lane landing/`: not newer than the release, the binary hands the command to the host, whose `bin/hb.mjs` stops on `SyntaxError: Export named 'laneLand' not found`).
+- `test/legacy-names.test.mjs`: baseline release remains installed, activates, rolls back and verifies run provenance. First error: `Command failed: .../hb-linux-x64 build` with `hb: harness.json: ds: unknown kind undefined` (a clone at commit `97fe0b6bf`).
+- `test/release-command.test.mjs`: the command reads the ledger through the task script, prints the report and exits 1 on a failed step. First error: `did not match the regular expression /^preflight: failed - HEAD is on other, not main, .../m` (empty stdout; the copy is the project itself).
+- `test/shipped-pins.test.mjs` (2; copies with changed profiles): hb build, build --bump, update and upgrade refuse each bad shipped pin, name it, and change no file (`build with a range`: `hb: JSON Parse error: Unexpected identifier "sentinel"` where the pin refusal was expected); an exact pin stays at its version under update and upgrade when a newer release exists (`Expected values to be strictly deep-equal`).
+
+*The test fakes a process hb starts with a Node `--require` preload, which a Bun binary does not load (2 tests).* Bun ignores the `NODE_OPTIONS` preload, so hb under the binary meets the real process:
+
+- `test/run-retrospective.test.mjs`: a stopped task script ends the filing in the CLI too: the passed run keeps its verdict and exit status 0, and the stop is printed. First error: `Expected values to be strictly equal` (`retrospective: 1 finding(s): ... filed DH-9 ...` against the expected `... task improvement: stopped before it finished`: the shim that stops the filing call never ran).
+- `test/tools-announce.test.mjs`: AC 5, AC 6: hb tools announces each missing tool on stderr before downloading, leaves JSON on stdout, and is silent about installed ones. First error: `hb: fetching rtk 0.48.0: rtk, size unknown, from https://github.com/rtk-ai/rtk/releases/download/v0.48.0/rtk ...`, then `HTTP 404`: the fake download shim never ran, so the binary made the real requests (one per run, to a missing asset) and exited 1.
+
+*The check reuse key names the runtime's `process.version` (3 tests).* hb records a check's execution as `{ node: process.version, ... }` (`src/integrate.mjs:431`); Bun 1.4.2 reports `v26.3.0` where the Node that recorded the run reports `v24.22.2`, so integration under the binary does not reuse the run's pass and runs the host checks:
+
+- `test/integrate-ordinary-reuse.test.mjs` (2): an ordinary task integrates a fresh full-tier final-gate pass without host checks; an ordinary task integrates a final-gate pass the run itself reused without host checks. First error: the journal's check records with `actual: false, expected: true` (not reused).
+- `test/integrate-tier-reuse.test.mjs`: tiered fast lane reuses full checks. First error: `Expected values to be strictly equal` (`2 !== 1` host check runs; the same helper, `ordinaryReuse`).
+
+*The step folder is named by the runtime's path (1 test).* `hbShimDir` names the step PATH folder by the runtime and CLI it runs, so the folder the test computes under Node is not the binary's:
+
+- `test/workflow-plugins-preflight.test.mjs`: plugin listing uses the pinned-release step PATH without writing shims or starting Archon. First error: `preflight demo` (`status: 1`, and the plugin list came from the fixture's own `claude`, not from the planted `run-bin/<folder>/claude`).
+
+After the runs a scan of `/proc/*/exe` found no process left running from the binary.
+
+**What this leaves unmeasured.** The Windows binary, built and not started; macOS, not built; real Archon and agent CLI runs launched by the binary (the suite's fake Archon is a copy of Node); any Bun other than 1.4.2; the step boundary's runtime copy (`src/step-boundary.mjs:322`, excluded); and a binary with no hb files beside it.

@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { BENCH_CHECK, releaseSteps } from '../src/bench.mjs';
+import { comparePairs, selectTasks } from '../benchmarks/heavy/analysis.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
@@ -89,6 +90,12 @@ if (argv[0] === '-m' && argv[1] === 'swebench.harness.run_evaluation') {
   const predictions = fs.readFileSync(opt('--predictions_path'), 'utf8').split('\\n').filter(Boolean).map((line) => JSON.parse(line));
   const resolved = [], unresolved = [], errorIds = [], empty = [];
   for (const prediction of predictions) {
+    const { instance_id: id, model_name_or_path: model } = prediction;
+    if (process.env.HB_BENCH_FIXTURE_FAIL_GRADE === model) process.exit(1);
+    const report = path.join(process.cwd(), 'logs', 'run_evaluation', opt('--run_id'), model, id, 'report.json');
+    const failure = id === 'gamma-unresolved' && model === 'hb-bench-direct' ? ['test_a', 'test_b'] : [];
+    fs.mkdirSync(path.dirname(report), { recursive: true });
+    fs.writeFileSync(report, JSON.stringify({ [id]: { tests_status: { PASS_TO_PASS: { failure } } } }));
     const patch = String(prediction.model_patch ?? '');
     if (!patch.trim()) empty.push(prediction.instance_id);
     else if (patch.includes('FIXED')) resolved.push(prediction.instance_id);
@@ -115,7 +122,7 @@ const out = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 const argv = process.argv.slice(2);
 const cmd = argv[0];
 if (cmd === '--version') {
-  if (process.env.HB_BENCH_FIXTURE_HB_VERSION) process.stdout.write('hb ' + process.env.HB_BENCH_FIXTURE_HB_VERSION + ' revision fixture\\n');
+  process.stdout.write('hb ' + (process.env.HB_BENCH_FIXTURE_HB_VERSION ?? '1.2.3') + ' revision fixture\\n');
   process.exit(0);
 }
 if (cmd === 'init') {
@@ -205,6 +212,7 @@ if (cmd === 'run') {
   const record = { run, workflow, verdict: 'passed', startedAt: new Date(startedAt).toISOString(), completedAt: new Date(startedAt + 1000).toISOString(), costUsd: 0.5, tokens: { run: { input: 100, output: 40, cacheRead: 0, cacheWrite: 0, costUsd: 0.5 } }, stepUsage: {}, bindings: {} };
   if (workflow === 'hornbook-groom') {
     if (process.env.HB_BENCH_FIXTURE_PAUSE) record.verdict = 'paused';
+    record.tokens.nodes = [{ node: 'draft-r1', use: 'reported', input: 100, output: 40, costUsd: 0.5 }];
     record.stepUsage = { draft: { toolCalls: 2 } };
     record.bindings = { 'hornbook-groom.draft': { provider: 'claude', requestedModel: archon.model, effort: archon.effort } };
   } else if (workflow === 'hornbook-task') {
@@ -217,6 +225,12 @@ if (cmd === 'run') {
     }
     record.costUsd = 1.25;
     record.tokens.run = { input: 300, output: 120, cacheRead: 0, cacheWrite: 0, costUsd: 1.25 };
+    record.tokens.nodes = [
+      { node: 'implement', use: 'reported', input: 120, output: 45, costUsd: 0.5 },
+      { node: 'fix-r2', use: 'reported', input: 60, output: 25, costUsd: 0.25 },
+      { node: 'review-r1', use: 'reported', input: 120, output: 50, costUsd: 0.5 },
+      { node: 'review-r1.child', includedIn: 'review-r1', use: 'reported', input: 120, output: 50, costUsd: 0.5 },
+    ];
     record.stepUsage = { implement: { toolCalls: 5 } };
     record.bindings = { 'hornbook-task.implement': { provider: 'claude', requestedModel: archon.model, effort: archon.effort } };
   } else if (workflow === 'hornbook-integrate') {
@@ -231,6 +245,7 @@ if (cmd === 'run') {
     git('push', '--quiet', 'origin', 'main');
     record.costUsd = 0.1;
     record.tokens.run = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, costUsd: 0.1 };
+    record.tokens.nodes = [{ node: 'merge', use: 'reported', input: 10, output: 5, costUsd: 0.1 }];
     record.stepUsage = { merge: { toolCalls: 0 } };
   }
   fs.writeFileSync(path.join(dir, 'run-record.json'), JSON.stringify(record));
@@ -344,13 +359,20 @@ test('the fixture run exits 0, keeps its files under the work folder and leaves 
   assert.deepEqual(snapshot(PROJECT), PROJECT_BEFORE);
 });
 
-test('the report holds every field, the sorted sample, 4 of 5 resolved with its 38-96 interval, and a failed arm before the next instance', async () => {
+// The three report tests use the same batch without rerunning either arm.
+let sampleReport;
+async function readSampleReport() {
+  if (sampleReport !== undefined) return sampleReport;
   await prepareProject();
   const work = path.join(TMP, 'work-sample');
   const log = path.join(TMP, 'calls-sample.jsonl');
   const result = cli(['bench', '--project', PROJECT, '--dataset-file', DATASET, '--sample', '5', '--work', work, '--hb', FIXTURE_HB], { log });
   assert.equal(result.status, 0, result.stderr);
-  const report = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
+  return sampleReport = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
+}
+
+test('the report holds every field, the sorted sample, 4 of 5 resolved with its 38-96 interval, and a failed arm before the next instance', async () => {
+  const report = await readSampleReport();
   assert.match(report, /^- Date: \d{4}-\d\d-\d\d$/m);
   assert.match(report, /^- hb: \d+\.\d+\.\d+$/m);
   assert.match(report, /^- Release under test: benchfixture-1\.0\.0$/m);
@@ -363,17 +385,17 @@ test('the report holds every field, the sorted sample, 4 of 5 resolved with its 
   assert.match(report, new RegExp(`^- Instances: ${SAMPLE.join(', ')}$`, 'm'));
   assert.ok(!report.includes('zeta-extra'));
   // One row per arm per instance: a failed arm is unresolved with its reason, and the next instance still ran.
-  assert.match(report, /\| alpha-fail \| harness \| unresolved \| not run \| [\d.]+ \| 7 \| 400 \| 160 \| [\d.]+ \| the build run run-\d+ blocked: fixture build failed \|/);
+  assert.match(report, /\| alpha-fail \| harness \| unresolved \| not run \| n\/a \| [\d.]+ \| 7 \| 400 \| 160 \| the build run run-\d+ blocked: fixture build failed \|/);
   assert.match(report, /\| alpha-fail \| direct \| resolved \| applied \|/);
   assert.match(report, /\| beta-ok \| harness \| resolved \| applied \|/);
   assert.match(report, /\| delta-broken \| harness \| unresolved \| failed \|/);
   assert.match(report, /\| gamma-unresolved \| direct \| unresolved \| applied \|/);
   assert.ok(report.includes(`- Throwaway project check: ${BENCH_CHECK} (a trivial check that always passes; the instance repository's checks do not run and the official grader judges both patches)`), 'the report names the check the throwaway project carries');
   // Direct resolves 4 of 5.
-  assert.match(report, /\| direct \| 4\/5 \| 80% \| 38–96% \| [\d.]+ \| [\d.]+ \| [\d.]+ \|/);
-  // An arm that resolves none has n/a beside it; the harness resolved 3 of 5 here.
+  assert.match(report, /\| direct \| 4\/5 \| 80% \| 38–96% \| 1 \| 6000 \| 1500 \| [\d.]+ \| [\d.]+ \|/);
+  // The harness resolved 3 of 5.
   assert.match(report, /\| harness \| 3\/5 \| 60% \| \d+–\d+% \|/);
-  assert.match(report, /^Small sample \(5 instances\): this is a limited comparison, not an official leaderboard result/m);
+  assert.match(report, /^This comparison covers 5 instances and does not produce an official leaderboard result/m);
 });
 
 test('the pre-model refusals name what is missing, print the install or start step, and start nothing', async () => {
@@ -482,7 +504,7 @@ test('a paused harness step is an unresolved arm, not a pass', async () => {
   const result = cli(['bench', '--project', PROJECT, '--dataset-file', DATASET, '--instances', 'beta-ok', '--work', work, '--hb', FIXTURE_HB], { log, env: { HB_BENCH_FIXTURE_PAUSE: '1' } });
   assert.equal(result.status, 0, result.stderr);
   const report = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
-  assert.match(report, /\| beta-ok \| harness \| unresolved \| not run \| [\d.]+ \| 2 \| 100 \| 40 \| [\d.]+ \| the groom run run-\d+ paused: it paused; inspect it: hb run --check run-\d+ \|/);
+  assert.match(report, /\| beta-ok \| harness \| unresolved \| not run \| n\/a \| [\d.]+ \| 2 \| 100 \| 40 \| the groom run run-\d+ paused: it paused; inspect it: hb run --check run-\d+ \|/);
   assert.match(report, /\| beta-ok \| direct \| resolved \| applied \|/);
 });
 
@@ -520,4 +542,115 @@ test('a work folder that already holds an instance is refused before any model c
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /already holds instance beta-ok: choose another --work folder or remove it/);
   assert.deepEqual(calls(log).filter((row) => row.prog === 'claude' || row.prog === 'hb'), []);
+});
+
+function batchFixture(name) {
+  const work = path.join(TMP, `work-${name}`);
+  const args = ['bench', '--project', PROJECT, '--work', work, '--hb', FIXTURE_HB];
+  return {
+    work,
+    run: (options, log, env) => cli([...args, ...options], { log, env }),
+    report: () => fs.readFileSync(path.join(work, 'report.md'), 'utf8'),
+    log: (run) => path.join(TMP, `calls-${name}-${run}.jsonl`),
+  };
+}
+
+const armCalls = (log) => calls(log).filter(({ prog, argv }) => prog === 'claude' || (prog === 'hb' && argv[0] !== '--version'));
+const armStarts = (log) => armCalls(log).flatMap(({ prog, argv }) => {
+  if (prog === 'claude') return [`direct:${/Instance: (\S+)/.exec(argv.at(-1))?.[1]}`];
+  if (argv[0] === 'task' && argv[1] === 'new') return [`harness:${argv[2].split(':')[0]}`];
+  return [];
+});
+const startsFor = (ids) => ids.flatMap((id) => [`harness:${id}`, `direct:${id}`]);
+
+test('a batch resumes where it stopped', async () => {
+  await prepareProject();
+  const batch = batchFixture('resume');
+  const options = ['--dataset-file', DATASET, '--instances', 'beta-ok,epsilon-ok', '--batch', '1'];
+  const first = batch.run(options, batch.log(1));
+  assert.equal(first.status, 0, first.stderr);
+  assert.deepEqual(armStarts(batch.log(1)), startsFor(['beta-ok']));
+  assert.doesNotMatch(batch.report(), /^\| epsilon-ok \|/m);
+
+  const interrupted = path.join(batch.work, 'epsilon-ok');
+  fs.mkdirSync(interrupted);
+  const resumed = batch.run([...options, '--resume'], batch.log(2), { HB_BENCH_FIXTURE_FAIL_GRADE: 'hb-bench-direct' });
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.deepEqual(armStarts(batch.log(2)), startsFor(['epsilon-ok']));
+  for (const { cwd } of armCalls(batch.log(2))) assert.ok(cwd.startsWith(interrupted + path.sep), cwd);
+  const archives = fs.readdirSync(batch.work).filter((name) => name.startsWith('epsilon-ok.') && fs.statSync(path.join(batch.work, name)).isDirectory());
+  assert.equal(archives.length, 1);
+  assert.deepEqual(fs.readdirSync(path.join(batch.work, archives[0])), []);
+  assert.match(batch.report(), /^\| beta-ok \| direct \| resolved \|/m);
+  assert.match(batch.report(), /^\| epsilon-ok \| harness \| resolved \|/m);
+  assert.match(batch.report(), /^\| epsilon-ok \| direct \| unresolved \| unknown .*grading failed:/m);
+  assert.match(batch.report(), /excluded 1/);
+
+  const rebuilt = batch.run(['--resume'], batch.log(3));
+  assert.equal(rebuilt.status, 0, rebuilt.stderr);
+  assert.deepEqual(armCalls(batch.log(3)), []);
+  assert.match(batch.report(), /excluded 1/);
+});
+
+test('a resume with other settings is refused before any model call', async () => {
+  await prepareProject();
+  const batch = batchFixture('resume-settings');
+  const initial = batch.run(['--dataset-file', DATASET, '--instances', 'beta-ok'], batch.log(1));
+  assert.equal(initial.status, 0, initial.stderr);
+  const mismatch = batch.run(['--resume', '--model', 'claude/other-model'], batch.log(2));
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /claude\/bench-model/);
+  assert.match(mismatch.stderr, /claude\/other-model/);
+  assert.deepEqual(calls(batch.log(2)).filter(({ prog }) => prog === 'claude' || prog === 'hb'), []);
+
+  const version = batch.run(['--resume'], batch.log(3), { HB_BENCH_FIXTURE_HB_VERSION: '2.3.4' });
+  assert.notEqual(version.status, 0);
+  assert.match(version.stderr, /1\.2\.3.*2\.3\.4/);
+  assert.deepEqual(armCalls(batch.log(3)), []);
+});
+
+test('a seeded sample selects as DH-38 does and grows on resume', async () => {
+  await prepareProject();
+  const batch = batchFixture('seed');
+  const options = ['--dataset-file', DATASET, '--seed', 's1'];
+  const first = batch.run([...options, '--sample', '2'], batch.log(1));
+  assert.equal(first.status, 0, first.stderr);
+  assert.deepEqual(armStarts(batch.log(1)), startsFor(selectTasks(ORDER, 2, 's1')));
+  const expected = selectTasks(ORDER, 3, 's1');
+  const resumed = batch.run([...options, '--resume', '--sample', '3'], batch.log(2));
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.deepEqual(armStarts(batch.log(2)), startsFor(expected.slice(2)));
+  assert.ok(batch.report().includes(`- Instances: ${expected.join(', ')}`));
+});
+
+test('the report counts regressions and shows no wall time', async () => {
+  const report = await readSampleReport();
+  const lines = report.split('\n');
+  assert.doesNotMatch(report, /wall time/i);
+  assert.ok(lines.includes('| Instance | Arm | Result | Patch apply | PASS_TO_PASS failures | Cost (USD) | Tool calls | Input tokens | Output tokens | Note |'));
+  assert.ok(lines.includes('| Arm | Resolved | Resolved rate | 95% Wilson interval | Regressions | Input tokens | Output tokens | Cost per task (USD) | Cost per resolved task (USD) |'));
+  assert.match(report, /^\| gamma-unresolved \| direct \| unresolved \| applied \| 2 \|/m);
+  assert.match(report, /^\| direct \| 4\/5 \| 80% \| 38–96% \| 1 \|/m);
+  assert.match(report, /^\| harness \| 3\/5 \| 60% \| \d+–\d+% \| 0 \|/m);
+});
+
+test('the report pairs the arms and splits the harness tokens by step', async () => {
+  const report = await readSampleReport();
+  const attempts = Object.fromEntries(SAMPLE.map((id) => {
+    const scored = (arm) => ({ status: 'scored', success: report.includes(`| ${id} | ${arm} | resolved |`) });
+    return [id, { harness: scored('harness'), plain: scored('direct') }];
+  }));
+  const paired = comparePairs(SAMPLE, attempts, 'hb-bench');
+  const points = (value) => (value * 100).toFixed(2);
+  const pairedLine = report.split('\n').find((line) => line.startsWith('- Paired:')) ?? '';
+  assert.match(pairedLine, /both 2, harness only 1, direct only 2, neither 0, excluded 0/);
+  assert.ok(pairedLine.includes(`difference ${points(paired.mean)} pp (95% interval ${paired.interval95.map(points).join(' to ')} pp)`));
+  assert.ok(pairedLine.endsWith(paired.inconclusive ? 'inconclusive' : 'direct ahead'));
+  for (const row of [
+    '| Harness steps | Input tokens | Output tokens | Cost (USD) |',
+    '| groom | 500 | 200 | 2.5000 |',
+    '| build | 900 | 350 | 3.7500 |',
+    '| review | 600 | 250 | 2.5000 |',
+    '| other | 40 | 20 | 0.4000 |',
+  ]) assert.ok(report.includes(row), row);
 });

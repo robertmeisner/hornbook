@@ -12,8 +12,10 @@ export function fastLaneSettings(hb = {}) {
   const value = hb.fastLane;
   if (value === undefined) return { enabled: false, reason: 'fast lane is not configured' };
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).some((key) => key !== 'enabled' && !Object.hasOwn(LIMITS, key))
+    || Object.keys(value).some((key) => key !== 'enabled' && key !== 'auto' && !Object.hasOwn(LIMITS, key))
     || typeof value.enabled !== 'boolean') return { enabled: false, reason: 'invalid fast lane settings' };
+  const auto = Object.hasOwn(value, 'auto') ? value.auto : false;
+  if (typeof auto !== 'boolean') return { enabled: false, reason: 'invalid fast lane settings' };
   const limits = { ...LIMITS };
   for (const [key, max] of Object.entries(LIMITS)) {
     const set = Object.hasOwn(value, key) ? value[key] : max;
@@ -21,8 +23,10 @@ export function fastLaneSettings(hb = {}) {
     limits[key] = set;
   }
   if (!value.enabled) return { enabled: false, reason: 'fast lane is disabled' };
-  return { enabled: true, ...limits };
+  return { enabled: true, auto, ...limits };
 }
+
+export const selectsFastLane = (receipt) => receipt?.attestation === 'observable' || receipt?.attestation === 'signs';
 
 // Classes come from the path alone; the coordinator still inspects the exact diff before attesting.
 export function fastLanePathClass(file, { planned = false } = {}) {

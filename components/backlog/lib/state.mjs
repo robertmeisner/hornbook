@@ -3,7 +3,7 @@ import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, ope
 import { isId } from './cache.mjs';
 import { HANDOVER_ROLES, handoverProblems } from './handover.mjs';
 import { git } from './ledger.mjs';
-import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
+import { fastLaneDiff, fastLaneSettings, selectsFastLane } from './fast-lane.mjs';
 import { workflowRef } from './remotes.mjs';
 
 export const STAGE = Object.fromEntries(STATUSES.map((s, i) => [s, i]));
@@ -90,7 +90,7 @@ export function validateReceipt(r) {
     || !['words', 'source'].every((k) => typeof r.said[k] === 'string' && r.said[k].trim()))) problems.push('said must name a person human:<name> with nonblank words and source, on a resume, PO or owner decision, or a delegation');
   // The project's human owner pinned into a resume when it was written (DH-1071).
   if (r.projectOwner !== undefined && (r.type !== 'resume' || !/^human:\S+$/.test(r.projectOwner ?? ''))) problems.push('projectOwner must name a person human:<name>, on a resume');
-  if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
+  if (r.type === 'fast-lane' && r.attestation !== 'full' && !selectsFastLane(r)) problems.push('fast lane requires observability attestation');
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
   if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
   if (r.type === 'landing') {
@@ -533,7 +533,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'goal-fit' && meta.coordinator && !holds('coordinator', r)) { skip(r, `${r.actor.id} is not the coordinator or a delegate`); continue; }
     // The full route only adds review, so a claimant who is the coordinator or PO (checked below) may record it.
     if (r.type === 'fast-lane' && r.attestation !== 'full' && activeClaim(valid, legacy).claim?.actor.id === r.actor.id) { skip(r, 'the implementer cannot select the fast lane'); continue; }
-    if (r.type === 'fast-lane' && r.attestation === 'observable' && (activeClaim(valid, legacy).claim || activeClaim(valid, legacy).released)) { skip(r, 'fast lane must be selected before the task is claimed or implemented'); continue; }
+    if (r.type === 'fast-lane' && selectsFastLane(r) && (activeClaim(valid, legacy).claim || activeClaim(valid, legacy).released)) { skip(r, 'fast lane must be selected before the task is claimed or implemented'); continue; }
     if (['fast-lane', 'fast-lane-diff'].includes(r.type) && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     if (r.type === 'fast-lane' && r.attestation === 'full') {
       valid = invalidate(valid, 'READY'); drop('READY');
@@ -1135,7 +1135,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // claim do.
   const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || reaches(legacy.taskVersion));
   const selected = last(of('fast-lane', (r) => reaches(r.taskVersion)));
-  const fastSelected = selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled;
+  const fastSelected = selectsFastLane(selected) && fastLaneSettings(model.hb).enabled;
 
   // READY
   const drafts = of('draft');
@@ -1477,7 +1477,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const worked = list.some((r) => !['migrated', 'handover', 'role-change'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
-  if (selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
+  if (fastSelected) {
     // The task's own patch, as lane prep compares it: from the merge base of the reviewed head with the integration branch,
     // so a refresh merge adds none of main's files (DH-1106). An eligible attestation's base stays while both still hold
     // it, so the digest survives the integration push; before that push no common ancestor is newer than the merge base.

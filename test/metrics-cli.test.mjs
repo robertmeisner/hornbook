@@ -174,14 +174,14 @@ test('read-boundary fixture works offline and checks each checkout without writi
   const gated = fixture('gated', '.harness', { release: 'future', builder: { version: '999.0.0' }, history: [] });
   f.run('one', start);
   for (const args of [['init', '-q'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture']]) {
-    const git = spawnSync('git', args, { cwd: f.project, encoding: 'utf8' });
+    const git = spawnSync('git', args, { cwd: f.project, encoding: 'utf8', windowsHide: true });
     assert.equal(git.status, 0, git.stderr);
   }
   const user = path.join(TEST_TMP, 'metrics-user');
   fs.mkdirSync(user);
   const binaries = path.join(TEST_TMP, 'metrics-bin');
   fs.mkdirSync(binaries);
-  const found = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' });
+  const found = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true });
   assert.equal(found.status, 0, found.stderr);
   fs.symlinkSync(found.stdout.trim(), path.join(binaries, 'git'));
   const proc = path.join(TEST_TMP, 'metrics-proc');

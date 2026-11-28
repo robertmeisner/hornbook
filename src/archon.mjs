@@ -1197,8 +1197,10 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   let base = git(project, 'branch', '--show-current').stdout.trim();
   // Every ref the run is cut from or compared with is read on its workflow route (DH-1074).
   const route = runRoute(project);
-  // A hornbook-task run checks the task branch it is cut from; any other worktree run is cut from this checkout's commit.
-  if (!noWorktree && !(task && kind === 'hornbook-task')) refuseUnsaved(project, 'HEAD');
+  // A hornbook-task run checks the task branch it is cut from and a --task groom its integration branch (DH-1127); any
+  // other worktree run is cut from this checkout's commit.
+  const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom');
+  if (!noWorktree && !ownBase) refuseUnsaved(project, 'HEAD');
   let integration, sourceFacts, recovery, effortCard;
   const warnings = [];
   const originalMessage = message ?? '';
@@ -1268,6 +1270,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
     const groomBranch = shown.meta?.integration || 'main';
     refuseOrigin(project, groomBranch, task, route);
+    // The groom is cut from that branch, whatever this checkout is on, so its release files are read there (DH-1127).
+    base = groomBranch;
+    if (!noWorktree) refuseUnsaved(project, route.ref(groomBranch));
     message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
   } else if (kind === 'hornbook-groom') {
     // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes
@@ -1282,11 +1287,17 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
   // A private route cuts a worktree run at the exact tip its base has on the workflow remote, fetched here.
   let baseTip = null;
+  const baseMissing = (alias, detail) => refused(`the run base ${JSON.stringify(base)} cannot be read on ${alias}${detail}; push it to ${alias} under existing authority or run from a branch it has. Nothing launched.`, 'base-missing');
   if (route.key && !noWorktree) {
     const fetched = task && kind === 'hornbook-task' ? { ref: route.ref(base) } : fetchBranch(project, base, route);
-    if (!fetched.ref) throw refused(`the run base ${JSON.stringify(base)} cannot be read on ${route.alias}${fetched.missing ? ': the branch does not exist there' : fetched.error ? `: ${fetched.error}` : ''}; push it to ${route.alias} under existing authority or run from a branch it has. Nothing launched.`, 'base-missing');
+    if (!fetched.ref) throw baseMissing(route.alias, fetched.missing ? ': the branch does not exist there' : fetched.error ? `: ${fetched.error}` : '');
     baseTip = git(project, 'rev-parse', '--verify', `${fetched.ref}^{commit}`).stdout.trim() || null;
     if (!baseTip) throw refused(`cannot resolve ${fetched.ref}; nothing launched`, 'base-missing');
+  } else if (!noWorktree && !ownBase && base && !base.startsWith('-') && git(project, 'check-ref-format', `refs/heads/${base}`).ok) {
+    // Archon refuses a base origin lacks only after it starts; ask origin read-only first, writing no ref. Only its
+    // explicit "no such branch" (status 2) refuses; an unreachable origin adds no refusal (DH-1127).
+    stillWorking(`ask origin whether ${base} exists`);
+    if (onRoute(project, route, ['ls-remote', '--exit-code'], [`refs/heads/${base}`]).status === 2) throw baseMissing('origin', ': the branch does not exist there');
   }
   let release, preparedPath;
   try { release = activeRelease(project); } catch { /* older callers can preflight without an installed release */ }

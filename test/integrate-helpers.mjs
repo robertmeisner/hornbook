@@ -48,7 +48,8 @@ function dh2Batch(project) {
 // suffix: the integration.mergeMessageSuffix committed there; undefined leaves it out.
 // lines: DH-1 changes lines.txt instead of its own file, so a later change on main makes the merged patch differ.
 // batch: DH-1's batch has the DH-2 traits (dh2Batch), so the merged patch can match the reviewed one.
-function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, fastLane = false, delivery = false, checkSetup, hostCheck, checkLimit, tiers = false } = {}) {
+// lfs: the release's lfs setting (DH-1137), written before the release content is hashed.
+function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, fastLane = false, delivery = false, checkSetup, hostCheck, checkLimit, tiers = false, lfs } = {}) {
   const p = setup(1);
   const { project } = p;
   if (delivery) {
@@ -78,6 +79,7 @@ process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines
   fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-limit.json'), JSON.stringify({ seconds: CHECK_LIMIT_SECONDS }));
   if (checkSetup !== undefined) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-setup.json'), JSON.stringify(checkSetup));
   if (checkLimit !== undefined) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-limit.json'), JSON.stringify({ seconds: checkLimit }));
+  if (lfs !== undefined) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/lfs.json'), JSON.stringify(lfs));
   if (hostCheck) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: hostCheck }));
   fs.cpSync(path.join(project, '.harness/bin'), path.join(rel, 'bin'), { recursive: true });
   installWorkflows(project, rel);

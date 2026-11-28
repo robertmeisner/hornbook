@@ -16,7 +16,7 @@ import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, rout
 import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
-import { exists, git, readJson, sha256 } from './util.mjs';
+import { exists, git, readJson, run, sha256 } from './util.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -209,6 +209,11 @@ export const setupOf = (project, release) => {
   const file = sharedWorkflowFile(releasePath(project, release), 'check-setup.json');
   if (!fs.existsSync(file)) return null;
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) ?? false; } catch { return false; }
+};
+// DH-1137: the environment a release built with "lfs": { "runs": "pointers" } adds to its run and host-check processes, so
+// Git LFS leaves pointer files in their worktrees; {} for any other release, which keeps an inherited GIT_LFS_SKIP_SMUDGE.
+export const lfsEnv = (project, release) => {
+  try { return readJson(sharedWorkflowFile(releasePath(project, release), 'lfs.json'), {})?.runs === 'pointers' ? { GIT_LFS_SKIP_SMUDGE: '1' } : {}; } catch { return {}; }
 };
 export const validSetup = (v) => v === null || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim()));
 
@@ -531,12 +536,12 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
 }
 
 // The existing bounded setup supervisor, also used by lane checks. Raw output travels with the check records.
-export function keptHostSetup(project, run, { command, cwd, candidate, execution }) {
+export function keptHostSetup(project, run, { command, cwd, candidate, execution, env = process.env }) {
   const t = performance.now(), folder = path.join(dir(project), 'host-checks', run);
   fs.mkdirSync(folder, { recursive: true });
   const id = randomBytes(16).toString('hex'), resultFile = path.join(path.dirname(cwd), `setup-${id}.json`);
   const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(execution.limitSeconds * 1000)));
-  const res = runTimed(process.execPath, [path.join(builderRoot, 'src/setup-supervisor.mjs'), resultFile, String(ms), ...command], { cwd, encoding: 'utf8', maxBuffer: 1 << 28, ...startEnv() });
+  const res = runTimed(process.execPath, [path.join(builderRoot, 'src/setup-supervisor.mjs'), resultFile, String(ms), ...command], { cwd, encoding: 'utf8', maxBuffer: 1 << 28, env, ...startEnv(env) });
   const result = readJson(resultFile, null), output = stateRel(project, `integration/host-checks/${run}/${id}.log`);
   const bytes = Buffer.from(`${res.stdout ?? ''}${res.stderr ?? ''}`);
   fs.writeFileSync(path.join(project, output), bytes, { flag: 'wx' });
@@ -614,19 +619,20 @@ function hostChecks(project, at, candidate) {
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
   if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
   const execution = checkExecution(project, j.release);
+  const env = { ...process.env, ...lfsEnv(project, j.release) };
   const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-')), 'wt');
-  const added = git(project, 'worktree', 'add', '-q', '--detach', wt, candidate);
+  const added = run('git', ['worktree', 'add', '-q', '--detach', wt, candidate], { cwd: project, allowFail: true, env });
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
   let cleanupConfirmed = true;
   try {
     if (j.checkSetup) {
       cleanupConfirmed = false;
-      j.hostSetup = keptHostSetup(project, j.run, { command: j.checkSetup, cwd: wt, candidate, execution });
+      j.hostSetup = keptHostSetup(project, j.run, { command: j.checkSetup, cwd: wt, candidate, execution, env });
       cleanupConfirmed = j.hostSetup.cleanupConfirmed;
       save(at.file, j);
       if (!cleanupConfirmed || j.hostSetup.exitCode !== 0 || j.hostSetup.timedOut) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
     }
-    return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup }));
+    return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup, env }));
   } finally {
     if (cleanupConfirmed) {
       git(project, 'worktree', 'remove', '--force', wt);

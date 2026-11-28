@@ -22,7 +22,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
-import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, settleLaunch } from './integrate.mjs';
+import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, lfsEnv, protectedTarget, settleLaunch } from './integrate.mjs';
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
@@ -1868,7 +1868,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix), { rtk: pinnedRtk(release) }, pre.preparedPath), gitConfig,
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
     route, view, limits, dayBefore, where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
@@ -2241,7 +2241,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, claudeConfig: claude.config, claudeLine: claude.line,
-    envForRun: stepEnv(runChildEnv(env, readonly, integration, route.prefix), { rtk: pinnedRtk(release) }), gitConfig: harnessGitConfig(process.env),
+    envForRun: { ...stepEnv(runChildEnv(env, readonly, integration, route.prefix), { rtk: pinnedRtk(release) }), ...lfsEnv(project, release.id) }, gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,

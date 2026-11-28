@@ -48,6 +48,23 @@ if (!existsSync('node_modules')) {
 
 This assumes the worktrees are on the same filesystem and that `node_modules` is ignored by the pattern `node_modules` or `/node_modules`, with no trailing slash: Git treats the link as a file, so `node_modules/` does not match it, the setup would leave the worktree dirty. Running `checks` directly can still execute setup and checks: it prints `checks key none` and records `key: null`, which cannot be reused. Task completion (`implement-complete`) and post-fix gates still require a clean, current tree. If your `.gitignore` uses the trailing-slash form, change it or add the link name to `.git/info/exclude`. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
 
+## Git LFS content in run worktrees
+
+In a project that keeps large files in Git LFS, every run worktree first checks out their content, which can take longer than Archon allows for creating a worktree. Set `"lfs": { "runs": "pointers" }` in `hornbook.json` to give runs the LFS pointer files instead. `runs` is `pointers` or `content`, and `content` is the default; any other value or key under `lfs` is refused by the manifest check.
+
+With `pointers`, hb starts the Archon process of every run on that release, new or resumed, with `GIT_LFS_SKIP_SMUDGE=1`. So Archon's run worktree, the steps and checks inside the run, and the worktrees hb creates for integration host checks and for `hb lane` (its prep worktree and its check worktree), with their setup and check commands, hold pointer files instead of the content. The setting is built into the release, like `checkSetup`, so a change applies from the next release built (`hb upgrade --bump patch`), and a run keeps the setting of the release it started on. Without the setting, or with `content`, hb adds nothing, and a `GIT_LFS_SKIP_SMUDGE` inherited from the shell that runs hb still passes through as before.
+
+A check that needs some LFS files fills them in `checkSetup`. `git lfs checkout` copies them from the local LFS store that a repository's worktrees share, so the setup stays offline and leaves the worktree clean:
+
+```json
+{
+  "lfs": { "runs": "pointers" },
+  "checkSetup": ["git", "lfs", "checkout", "assets/textures/*.png"]
+}
+```
+
+This needs the objects in the person's own checkout already (`git lfs pull` there); hb fetches nothing. `hb doctor`, in a project whose index holds files with the `filter=lfs` attribute, prints one information line with their count and whether the active release gives runs pointers or content, and for content names `"lfs": { "runs": "pointers" }` as the setting to try when worktree creation is slow or times out.
+
 ## Checks judged outside the harness
 
 Some projects are graded by a benchmark runner or an outside evaluator rather than by tests the harness can run. Such a project declares that no internal check runs with the exact string:

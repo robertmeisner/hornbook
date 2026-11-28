@@ -1131,6 +1131,13 @@ const commands = {
     }
     const r = readOnlyResult ?? (opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
       : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery }));
+    if (r.operatorStop) {
+      const references = [{ kind: 'run', value: `${r.run}:run-record.json` }];
+      show({ ...r, actionable: { blockers: r.problems.map((message) => ({ message, references })), next_action: r.nextAction, references } });
+      if (!opts.json) console.error(`hb: blocked: ${r.reason}\nnext: ${r.nextAction}`);
+      process.exitCode = 1;
+      return;
+    }
     const recoveryCosts = recovery && r.tokens ? updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify) : null;
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {

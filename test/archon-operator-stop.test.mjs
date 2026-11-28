@@ -61,6 +61,10 @@ function fixture({ bind = true, checkout = true, workflow = 'hornbook-task' } = 
     const state = JSON.parse(require('fs').readFileSync(${JSON.stringify(source)}, 'utf8'));
     if (command === 'workflow' && sub === 'runs') console.log(JSON.stringify({ runs: state.rows, total: state.rows.length }));
     else if (command === 'workflow' && sub === 'get' && process.argv[3] === state.detail?.id) console.log(JSON.stringify(state.detail));
+    else if ((command === 'workflow' && sub === 'abandon' && process.argv[3] === state.detail?.id) || command === 'complete') {
+      require('child_process').execFileSync('git', ['worktree', 'remove', ${JSON.stringify(wt)}]);
+      console.log(JSON.stringify({ ok: true, status: 'cancelled', releasedWorktrees: [{ path: ${JSON.stringify(wt)} }] }));
+    }
     else { console.error('fixture refuses this Archon operation'); process.exit(1); }
     process.exit(0);
   }`);
@@ -75,12 +79,12 @@ function fixture({ bind = true, checkout = true, workflow = 'hornbook-task' } = 
 
 function delivery(f, stage, options = {}) {
   let calls = 0;
-  const status = { stage, claim: { actor: { id: ACTOR } }, admission: 'auto', fastLane: { selected: true },
+  const status = { stage, claim: { actor: { id: ACTOR } }, admission: 'auto', parallelMax: 2, fastLane: { selected: true },
     open: {}, gates: [{ into: 'VERIFY', reasons: ['no review covering the batch'] }] };
   const run = () => deliver(f.project, 'DH-1', ACTOR, {
     task: (_p, [command]) => command === 'history' ? { ledger: 'test', history: [] }
       : { ...status, version: 'v1', ledger: 'test', roles: { coordinator: { holder: ACTOR, actors: [ACTOR] } } },
-    readJournals: () => [], bindingMs: 0, countLeftovers: () => null,
+    readJournals: () => [], bindingMs: 0, countLeftovers: () => null, continuation: () => null, sayAdmission: () => {},
     resume: (p, id, actor) => waitRun(p, id, actor),
     launch: async () => { calls++; return { run: ID, verdict: 'blocked' }; },
     continueRun: async () => { calls++; throw new Error('unexpected continuation'); },
@@ -110,6 +114,8 @@ test('records the operator stop once across wait, check, refused resume and a ne
   assert.equal(checked.status, 1, checked.stderr);
   assert.match(checked.stderr, new RegExp(`inspect.*${ID}`, 'i'));
   assert.equal(f.cli('run', '--resume', ID, '--as', ACTOR).status, 1);
+  // A refused host recovery can leave an attempt row without an Archon resume.
+  writeDeliveryLine(f.project, { run: ID, recovery: 'resume', state: 'failed', attempt: 1 });
   await checkRun(f.project, ID, ACTOR);
   const stops = () => journalLines(f.project).filter((r) => r.operatorStop);
   assert.equal(stops().length, 1);
@@ -126,6 +132,7 @@ test('holds delivery on the source stop at unchanged REVIEW and IMPLEMENTING', a
   const f = fixture();
   const review = delivery(f, 'REVIEW');
   assertHold(await review.run());
+  f.publish(null);
   assertHold(await review.run());
   assert.equal(review.calls(), 0);
   const fresh = fixture({ bind: false });
@@ -175,8 +182,13 @@ test('clears the hold after confirmed resolution and keeps it through cancellati
   assertHold(await build.run());
   const abandoned = { ...cancelled, metadata: { cancelled_reason: 'operator' } };
   f.publish(abandoned);
-  assertHold(await build.run());
+  const retained = await build.run();
+  assertHold(retained);
+  assert.match(retained.nextAction, /release remains unconfirmed/);
   git(f.project, 'worktree', 'remove', f.wt);
+  f.publish(cancelled);
+  assertHold(await build.run());
+  f.publish(abandoned);
   assert.doesNotMatch((await build.run()).nextAction, /inspect.*step/i);
   assert.match(f.record().operatorStop.cause, /outcome of node/);
 

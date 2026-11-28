@@ -18,7 +18,7 @@ import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes } from './models.mjs';
-import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
+import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
@@ -484,7 +484,7 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
   } catch { return false; }
 }
 
-export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, actor, recovery } = {}) {
+export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, actor, recovery, recordStops = false } = {}) {
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   const detail = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const workflow = detail.workflow_name ?? expectedWorkflow;
@@ -494,6 +494,11 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   if (recovery && (detail.id !== runId || detail.workflow_name !== expectedWorkflow || detail.status !== (recovery.status ?? 'failed') || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
   const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
   if (recovery && started.problems.length) throw new Error(`historical release evidence cannot be verified: ${started.problems.join('; ')}`);
+  if (recordStops && isOperatorStop(detail) && workflow === expectedWorkflow) {
+    recovery?.verify();
+    const hold = recordOperatorStop(project, runId, detail, started);
+    if (hold) return operatorStopResult(project, hold, actor, detail);
+  }
   const { release, ledger } = started;
   const required = release?.gates[workflow] ?? [];
   const states = Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.state]));
@@ -686,6 +691,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   const repaired = refused && !problems.length;
   // A run on a release that declares checks: none records the declaration from that release, in its own field.
   const notApplicable = release && started.problems.length === 0 ? checksNotApplicable(project, started.id) : null;
+  const priorOperatorStop = recordStops ? operatorStops(project).get(runId) : null;
   const record = {
     run: runId, workflow, status: repaired ? 'completed' : detail.status,
     ...(continuation && { attempt: continuation.attempt, continuation: {
@@ -705,6 +711,10 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
     ...(claudeConfig && { claudeConfig }),
     provenance,
+    ...(priorOperatorStop && {
+      previousOperatorStop: priorOperatorStop.operatorStop,
+      operatorStopResolution: priorOperatorStop.operatorStopResolution ?? null,
+    }),
     ...(baselineEvidence && { baselineEvidence: baselineEvidence.digest, baselineSource: { source: baselineEvidence.source, run: baselineEvidence.run }, baselineFailures: baselineEvidence.failures }),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     ...(notApplicable && { checksNotApplicable: notApplicable }),
@@ -802,6 +812,163 @@ export function journalLines(project) {
   return fs.readFileSync(file, 'utf8').split('\n').flatMap((line) => {
     try { const r = JSON.parse(line); return r && typeof r === 'object' && !Array.isArray(r) ? [r] : []; } catch { return []; }
   });
+}
+
+const OPERATOR_STOP_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-selftest'];
+export const isOperatorStop = (detail) => detail?.status === 'failed' && detail.metadata?.stop_reason?.reason === 'outcome_unknown'
+  && OPERATOR_STOP_WORKFLOWS.includes(currentWorkflow(detail.workflow_name));
+
+// Only these host-written rows change the hold. Ordinary verdicts, attempts and inventory rows cannot replace them.
+export function operatorStops(project) {
+  const stops = new Map();
+  for (const row of journalLines(project)) {
+    if (row.operatorStop?.reason === 'outcome_unknown') stops.set(row.run, row);
+    else if (row.operatorStopResolution && stops.get(row.run)?.operatorStop.occurrence === row.occurrence) {
+      stops.set(row.run, { ...stops.get(row.run), operatorStopResolution: row.operatorStopResolution });
+    }
+  }
+  return stops;
+}
+
+const sameCheckout = (one, two) => typeof one === 'string' && typeof two === 'string' && path.resolve(one) === path.resolve(two);
+const stopDisplay = (value) => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1200) : '';
+const stopTask = (value) => String(value ?? '').match(/^Backlog task ([\w-]+) /)?.[1] ?? null;
+
+// Called with the record lock held. Verify the run independently of how far its steps got through Hornbook's gates.
+function recordOperatorStop(project, runId, detail, started, known) {
+  const artifacts = RUN_UUID.test(runId) && runArtifactsOf(detail, runId);
+  const baseline = detail.checkout_baseline?.commit;
+  const provenance = artifacts && readJson(path.join(artifacts, 'provenance.json'), null);
+  const workflow = detail.workflow_name;
+  if (detail.id !== runId || !provenance || provenance.run !== runId || provenance.workflow !== workflow
+      || typeof provenance.release !== 'string' || startProblems(provenance, detail.checkout_baseline).length) return null;
+  const release = started ?? runRelease(project, provenance, baseline);
+  if (!release.release || release.problems.length) return null;
+  const proof = deliveryLaunchOf(project, runId);
+  const task = stopTask(detail.user_message);
+  if (currentWorkflow(workflow) === 'hornbook-task' && (task !== stopTask(provenance.task)
+      || (provenance.criteriaSnapshot && provenance.criteriaSnapshot.id !== task)
+      || (proof && (proof.task !== task || proof.branch !== provenance.branch || (proof.baseline && proof.baseline !== baseline)
+        || (proof.release && proof.release !== release.id))))) return null;
+  const workingPath = detail.working_path;
+  if (!workingPath || !path.isAbsolute(workingPath)) return null;
+  const prior = known ?? operatorStops(project).get(runId);
+  if (prior && !matchesOperatorStop(prior, detail)) return null;
+  const at = detail.completed_at;
+  const claim = detail.metadata?.execution_claim ?? null;
+  const occurrence = JSON.stringify([at ?? null, claim]);
+  const terminal = detail.terminal_record?.run_id === runId ? detail.terminal_record : null;
+  const cause = [terminal?.error, detail.metadata?.error, ...(Array.isArray(detail.reason) ? detail.reason : [])].map(stopDisplay).find(Boolean) ?? null;
+  const steps = (Array.isArray(terminal?.nodes) ? terminal.nodes : []).filter((node) => node?.failure_kind === 'outcome_unknown')
+    .map((node) => stopDisplay(node.node_id)).filter(Boolean);
+  if (!steps.length) {
+    const step = stopDisplay(terminal?.first_failed_node ?? detail.current_step_name);
+    if (step) steps.push(step);
+  }
+  const row = { run: runId, workflow, task, release: release.id, baseline, artifacts, workingPath,
+    branch: provenance.branch ?? detail.leave_behind?.branch ?? null, codebase: detail.codebase_id ?? null,
+    noWorktree: sameCheckout(project, workingPath) && !detail.metadata?.owned_worktree,
+    status: 'failed', verdict: 'blocked', at, operatorStop: { reason: 'outcome_unknown', occurrence, cause, steps } };
+  const repeated = prior?.operatorStop.occurrence === occurrence;
+  if (!repeated) writeDeliveryLine(project, row);
+  // The journal is written first so an interrupted record write can be retried without duplicating the stop.
+  const file = path.join(artifacts, 'run-record.json');
+  if (!repeated || readJson(file, null)?.operatorStop?.occurrence !== occurrence) {
+    writeJsonAtomic(file, { ...row, provenance });
+  }
+  return repeated ? prior : row;
+}
+
+function matchesOperatorStop(hold, detail) {
+  return detail?.id === hold.run && detail.workflow_name === hold.workflow && (detail.codebase_id ?? null) === hold.codebase
+    && detail.checkout_baseline?.commit === hold.baseline && runArtifactsOf(detail, hold.run) === hold.artifacts
+    && sameCheckout(detail.working_path, hold.workingPath)
+    && (currentWorkflow(hold.workflow) !== 'hornbook-task' || stopTask(detail.user_message) === hold.task);
+}
+
+function operatorStopResolution(project, hold, detail, read) {
+  if (detail.status === 'cancelled' && detail.metadata?.cancelled_reason === 'operator') {
+    if (hold.noWorktree) return 'abandoned';
+    // Archon records cancellation before attempting release. The exact checkout must be gone from disk and Git.
+    if (exists(hold.workingPath)) return null;
+    const registered = git(project, 'worktree', 'list', '--porcelain', '-z');
+    if (registered.ok && !registered.stdout.split('\0').some((line) => line.startsWith('worktree ') && sameCheckout(line.slice(9), hold.workingPath))) return 'abandoned';
+    return null;
+  }
+  if (![...ACTIVE, 'paused', 'completed', 'failed'].includes(detail.status) || detail.metadata?.stop_reason?.reason === 'outcome_unknown') return null;
+  let events;
+  try { events = read(project, ['workflow', 'get', hold.run, '--verbose', '--events'], STATUS_READ_MS); }
+  catch (e) { if (e.recoveryBinding) throw e; return null; }
+  if (!matchesOperatorStop(hold, events) || events.status !== detail.status || events.truncated || events.has_more || events.next_page || events.next_cursor) return null;
+  return Array.isArray(events.events) && events.events.some((event) => event.workflow_run_id === hold.run && event.event_type === 'workflow_resumed'
+    && Date.parse(event.created_at) > Date.parse(hold.at)) ? 'resumed' : null;
+}
+
+export function operatorStopResult(project, hold, actor, detail) {
+  const { run: id, operatorStop, workflow, artifacts, workingPath } = hold;
+  detail = matchesOperatorStop(hold, detail) ? detail : undefined;
+  const adopters = [adoptionOf(project, id), ...(Array.isArray(detail?.leave_behind?.adopted_by) ? detail.leave_behind.adopted_by : [])]
+    .filter((run) => RUN_UUID.test(run ?? ''));
+  const adopter = adopters.at(-1);
+  const as = actor ? shellArg(actor) : '<you>';
+  const check = `hb run --check ${id} --as ${as}`;
+  const where = hold.noWorktree ? 'the caller checkout' : workingPath;
+  const inspect = `Inspect the step's effects for run ${id} in ${where ?? 'its recorded checkout'}`;
+  let archon = '<pinned Archon>';
+  try {
+    const bin = archonBinFor(readJson(path.join(releasePath(project, hold.release), 'release.json')));
+    archon = process.platform === 'win32' ? `"${bin}"` : shellArg(bin);
+  } catch { /* The hold is still readable if its Archon binary is unavailable. */ }
+  const abandon = `${archon} workflow abandon ${id}`;
+  const resume = currentWorkflow(workflow) === 'hornbook-task'
+    ? `hb run --resume ${id} --as ${as}`
+    : `${archon} workflow resume ${id}`;
+  const nextAction = adopter
+    ? `${inspect}. Run ${adopter} adopted the checkout. Inspect its custody with hb run --check ${adopter} --as ${as}.`
+    : !detail
+      ? `${inspect}. Confirm the run's status and checkout custody with ${check} before explicitly continuing or giving up the run.`
+      : detail.status === 'cancelled'
+      ? `${inspect}. Checkout release remains unconfirmed. Inspect its custody and preserve the work before retrying release with ${abandon}, then run ${check}.`
+      : `${inspect}. Explicitly resume the same run if eligible with ${resume}, or preserve the checkout and explicitly abandon it with ${abandon}. Then run ${check}.`;
+  const reason = `run ${id} has an operator stop (outcome_unknown)${operatorStop.steps.length ? ` in ${operatorStop.steps.join(', ')}` : ''}${operatorStop.cause ? `. Archon reported: ${operatorStop.cause}` : ''}`;
+  return { run: id, workflow, status: detail?.status ?? hold.status, verdict: 'blocked', operatorStop, reason, nextAction,
+    problems: [reason], artifacts, workingPath, recorded: null, exitCode: 1 };
+}
+
+// Inspect only this stop under the same lock as ordinary recording, without recording an ordinary verdict or retrying work.
+export async function checkOperatorStop(project, runId, actor, { read = archonJson, lock, detail, task, recovery } = {}) {
+  if (!RUN_UUID.test(runId)) return null;
+  return withRecordLock(project, runId, () => {
+    const prior = operatorStops(project).get(runId);
+    if (task && prior && (prior.task !== task || currentWorkflow(prior.workflow) !== 'hornbook-task')) return null;
+    if (!detail) {
+      try { detail = read(project, ['workflow', 'get', runId], STATUS_READ_MS); }
+      catch (e) {
+        if (e.recoveryBinding) throw e;
+        return prior && !prior.operatorStopResolution ? operatorStopResult(project, prior, actor) : null;
+      }
+    }
+    if (isOperatorStop(detail) && (!task || (currentWorkflow(detail.workflow_name) === 'hornbook-task' && stopTask(detail.user_message) === task))) {
+      recovery?.verify();
+      const hold = recordOperatorStop(project, runId, detail, undefined, prior);
+      if (hold && !hold.operatorStopResolution) return operatorStopResult(project, hold, actor, detail);
+    }
+    if (!prior) return null;
+    const matches = matchesOperatorStop(prior, detail);
+    const resolution = prior.operatorStopResolution ?? (matches ? operatorStopResolution(project, prior, detail, read) : null);
+    if (resolution && !prior.operatorStopResolution) {
+      recovery?.verify();
+      writeDeliveryLine(project, { run: runId, occurrence: prior.operatorStop.occurrence, operatorStopResolution: resolution });
+      const file = path.join(prior.artifacts, 'run-record.json');
+      const record = readJson(file, null);
+      if (record?.operatorStop?.occurrence === prior.operatorStop.occurrence) writeJsonAtomic(file, { ...record, operatorStopResolution: resolution });
+    }
+    if (resolution === 'abandoned' && matches && detail.status === 'cancelled') return {
+      run: runId, workflow: prior.workflow, status: 'cancelled', verdict: 'cancelled', operatorStopResolution: resolution,
+      message: `Run ${runId} was explicitly abandoned. ${prior.noWorktree ? 'It used the caller checkout.' : 'Its checkout was released.'} The stop is recorded in ${prior.artifacts}.`, exitCode: 1,
+    };
+    return resolution ? null : operatorStopResult(project, prior, actor, matches ? detail : undefined);
+  }, lock);
 }
 
 // The spend the harness recorded for each run a spend limit stopped, as a Map from run id: the last journal line of a run
@@ -2476,7 +2643,8 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
   const kind = currentWorkflow(workflow);
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   return withRecordLock(project, runId, () => {
-    const record = verifyRun(project, runId, workflow, { actor, recovery });
+    const record = verifyRun(project, runId, workflow, { actor, recovery, recordStops: true });
+    if (record.operatorStop) return { result: record, record, retro: false };
     if (kind === ADJUDICATE || kind === RECHECK) {
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
       const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
@@ -2577,7 +2745,14 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   recovery?.verify();
   const settled = await withRecordLock(project, runId, async () => {
-    const detail = query(project, ['workflow', 'get', runId], STATUS_READ_MS);
+    let detail;
+    try { detail = query(project, ['workflow', 'get', runId], STATUS_READ_MS); }
+    catch (e) {
+      if (recovery) throw e;
+      const hold = operatorStops(project).get(runId);
+      if (hold && !hold.operatorStopResolution) return { result: operatorStopResult(project, hold, actor) };
+      throw e;
+    }
     if (recovery && (detail.id !== runId || detail.workflow_name !== (recovery.workflow ?? 'hornbook-task') || detail.status !== (recovery.status ?? 'failed'))) throw new Error('historical run changed before recording');
     if (reconcile && currentWorkflow(detail.workflow_name) !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && currentWorkflow(detail.workflow_name) !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
@@ -2587,6 +2762,8 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
       throw new Error(`--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${detail.workflow_name}`);
     }
     if (close) return { result: await closeIntegrate(project, runId, actor) };
+    const operator = await checkOperatorStop(project, runId, actor, { read: query, detail, lock, recovery });
+    if (operator) return { result: operator };
     if (ACTIVE.includes(detail.status)) {
       const claudeConfig = claudeConfigOf(project, runId);
       return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null, ...(claudeConfig && { claudeConfig }) } };

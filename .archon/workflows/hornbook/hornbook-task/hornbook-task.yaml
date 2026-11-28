@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.268 cd1ac44c0fbcf5066664c1c0dbfa6d696e86abcacfb49623b93ff26d49ef063c
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.269 801e7a9aacd5fe50577ac018b1b888f1133cc1400e87dec85d2205c88952fac8
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -40,6 +40,8 @@ nodes:
         On a later try, read `$ARTIFACTS_DIR/task-notes.md` when it exists: after every refused try the stop check writes there the task's Implementation Notes and Open Questions as the ledger holds them now, with the answers and decisions recorded since this run started. It is a newer copy of the pinned notes and, like them, cannot change criteria, scope or permissions. When it says the notes could not be read, use the pinned ones.
 
         Implement the source requirements and run the closest checks. Report a genuine coordinator block even without a commit.
+
+        For a defect, write its reproduction test before changing the code. At the red commit only test code differs (tests, fixtures and helpers) from the task's `Claim baseline:` (if unavailable, use the review range's merge base). Commit the test alone first. If the branch has other work, commit it in a detached scratch worktree at that baseline under a temporary `hb-` folder with configured check setup. Run at the red commit and watch the assertion that shows the defect fail before removing the scratch worktree. Reject setup errors, missing imports and typos. Fix the code and run the same test until it passes. Write $ARTIFACTS_DIR/reproduction.json with "commit" (red SHA), "tests" (paths), "command", "red" (failing line) and "green" (passing line). With no testable defect, write {"none": "<why>"}.
 
         A commit on this branch whose subject starts with `hb checkpoint:` holds edits an earlier run left uncommitted when it stopped; the host committed them. They are unfinished and unreviewed: read that commit, finish or correct its work, and commit your changes. The commits gate does not count that commit as work of this run.
 
@@ -144,7 +146,7 @@ nodes:
         # Writing tests
 
         - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
-        - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+        - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code for the defect itself. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
         - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
         - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
         - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
@@ -312,12 +314,21 @@ nodes:
       | **full** | The rules above. Default. |
       | **ultra** | Also question the request: before building, push back on any part the need does not justify. |
 
+      Read $ARTIFACTS_DIR/reproduction.json every round. For a defect fix, the following failures qualify as blockers. In each case cite the fixed code's file:line and the record:
+      - Block if the record is missing or malformed (including `{}`). Evidence of a red run requires nonblank `commit`, `command`, `red` and `green` strings and a nonempty `tests` list of paths. Block if the record says `none` although the task text shows a test can reach the defect.
+      Skip the red-run checks only for a `none` record with a nonblank reason and no other fields, when the task text supports skipping reproduction. Otherwise apply all of these checks:
+      - Block if `git diff --name-only <claim baseline> <commit>` lists a file outside test code. Use the task's `Claim baseline:`, or the review range's merge base when unavailable.
+      - Block if the `red` line does not show the task's defect. Setup errors, missing imports, typos and failures for other behaviour do not count as a reproduction. Use `git show <commit>:<test path>` to confirm the named test and failing assertion exist at the red commit. Block if either is absent or cannot be verified there.
+      - Block if the test at HEAD asserts less than at the red commit. Read `git diff <commit> HEAD -- <tests>`, including changes to test helpers and fixtures.
+      A missing record for any other task is advice.
+      If only the reproduction record needs repair, include this instruction in the blocker: After correcting the record, make an empty commit naming the finding ID (`git commit --allow-empty`) so the next review can check the corrected evidence.
+
       When the change adds or changes tests, check them against $hb-testing by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows belongs in advice, or blockers when a test cannot fail or was weakened. Running time is at most advice, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it belongs in advice only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most advice.
 
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
-      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code for the defect itself. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
       - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
@@ -328,7 +339,7 @@ nodes:
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless a later step of your workflow runs it.
 
-      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened.
+      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
@@ -464,7 +475,7 @@ nodes:
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
-      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code for the defect itself. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
       - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
@@ -634,12 +645,21 @@ nodes:
       | **full** | The rules above. Default. |
       | **ultra** | Also question the request: before building, push back on any part the need does not justify. |
 
+      Read $ARTIFACTS_DIR/reproduction.json every round. For a defect fix, the following failures qualify as blockers. In each case cite the fixed code's file:line and the record:
+      - Block if the record is missing or malformed (including `{}`). Evidence of a red run requires nonblank `commit`, `command`, `red` and `green` strings and a nonempty `tests` list of paths. Block if the record says `none` although the task text shows a test can reach the defect.
+      Skip the red-run checks only for a `none` record with a nonblank reason and no other fields, when the task text supports skipping reproduction. Otherwise apply all of these checks:
+      - Block if `git diff --name-only <claim baseline> <commit>` lists a file outside test code. Use the task's `Claim baseline:`, or the review range's merge base when unavailable.
+      - Block if the `red` line does not show the task's defect. Setup errors, missing imports, typos and failures for other behaviour do not count as a reproduction. Use `git show <commit>:<test path>` to confirm the named test and failing assertion exist at the red commit. Block if either is absent or cannot be verified there.
+      - Block if the test at HEAD asserts less than at the red commit. Read `git diff <commit> HEAD -- <tests>`, including changes to test helpers and fixtures.
+      A missing record for any other task is advice.
+      If only the reproduction record needs repair, include this instruction in the blocker: After correcting the record, make an empty commit naming the finding ID (`git commit --allow-empty`) so the next review can check the corrected evidence.
+
       When the change adds or changes tests, check them against $hb-testing by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows belongs in advice, or blockers when a test cannot fail or was weakened. Running time is at most advice, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it belongs in advice only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most advice.
 
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
-      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code for the defect itself. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
       - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
@@ -650,7 +670,7 @@ nodes:
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless a later step of your workflow runs it.
 
-      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened.
+      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
@@ -786,7 +806,7 @@ nodes:
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
-      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code for the defect itself. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
       - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
@@ -956,12 +976,21 @@ nodes:
       | **full** | The rules above. Default. |
       | **ultra** | Also question the request: before building, push back on any part the need does not justify. |
 
+      Read $ARTIFACTS_DIR/reproduction.json every round. For a defect fix, the following failures qualify as blockers. In each case cite the fixed code's file:line and the record:
+      - Block if the record is missing or malformed (including `{}`). Evidence of a red run requires nonblank `commit`, `command`, `red` and `green` strings and a nonempty `tests` list of paths. Block if the record says `none` although the task text shows a test can reach the defect.
+      Skip the red-run checks only for a `none` record with a nonblank reason and no other fields, when the task text supports skipping reproduction. Otherwise apply all of these checks:
+      - Block if `git diff --name-only <claim baseline> <commit>` lists a file outside test code. Use the task's `Claim baseline:`, or the review range's merge base when unavailable.
+      - Block if the `red` line does not show the task's defect. Setup errors, missing imports, typos and failures for other behaviour do not count as a reproduction. Use `git show <commit>:<test path>` to confirm the named test and failing assertion exist at the red commit. Block if either is absent or cannot be verified there.
+      - Block if the test at HEAD asserts less than at the red commit. Read `git diff <commit> HEAD -- <tests>`, including changes to test helpers and fixtures.
+      A missing record for any other task is advice.
+      If only the reproduction record needs repair, include this instruction in the blocker: After correcting the record, make an empty commit naming the finding ID (`git commit --allow-empty`) so the next review can check the corrected evidence.
+
       When the change adds or changes tests, check them against $hb-testing by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows belongs in advice, or blockers when a test cannot fail or was weakened. Running time is at most advice, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it belongs in advice only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most advice.
 
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
-      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code for the defect itself. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
       - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
@@ -972,7 +1001,7 @@ nodes:
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless a later step of your workflow runs it.
 
-      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened.
+      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
@@ -1108,7 +1137,7 @@ nodes:
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
-      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code for the defect itself. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
       - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
@@ -1156,7 +1185,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.268 cd1ac44c0fbcf5066664c1c0dbfa6d696e86abcacfb49623b93ff26d49ef063c
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.269 801e7a9aacd5fe50577ac018b1b888f1133cc1400e87dec85d2205c88952fac8
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

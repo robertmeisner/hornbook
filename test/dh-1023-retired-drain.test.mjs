@@ -17,6 +17,7 @@ test('the release after-step runs the drain helper with --unless-retired', () =>
   const helper = release.after.filter((line) => line.includes('scripts/sync-legacy-integration.mjs'));
   assert.deepEqual(helper, ['node scripts/sync-legacy-integration.mjs --apply --as "$HB_RELEASE_ACTOR" --unless-retired']);
   assert.ok(release.after.some((line) => line.startsWith('if [ -d "$HOME/tools/hornbook/.git" ]; then')), 'the central-clone sync line is untouched');
+  assert.ok(release.after[0].startsWith('if [ -d "$HOME/tools/hornbook/.git" ]; then'), 'the shared clone updates before legacy sync');
 });
 
 test('a retired ledger is a note and exit 0 with the flag, and the plain refusal stays', () => {

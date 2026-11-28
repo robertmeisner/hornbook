@@ -66,7 +66,7 @@ const QUICK_NAMES = [
   'dh-1048-gitignore-keys',
   'hb-archon', 'hb-coordinator', 'host-release', 'implement-config', 'integrate-fixture-publication', 'integrate', 'isolation',
   'jev-build', 'jev-evidence', 'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
-  'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump', 'readme-start', 'review-contract', 'review-range',
+  'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
   'run-builder', 'run-release', 'run-reused-skills', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
   'sessions', 'shipped-text',

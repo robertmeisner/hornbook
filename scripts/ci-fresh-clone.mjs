@@ -27,7 +27,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-ci-fresh-'));
 const clone = path.join(tmp, 'checkout');
 const home = path.join(tmp, 'home');
 // shortcut: on Windows PATH is kept whole, since its system folders vary; cut it there too if the reproduction is used on Windows.
-const system = ['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'];
+// /usr/local is left out: this machine keeps rtk there, which a runner lacks.
+const system = ['/usr/sbin', '/usr/bin', '/sbin', '/bin'];
 const PATH = process.platform === 'win32' ? process.env.PATH : [...new Set([path.dirname(process.execPath), path.dirname(gitBin), ...system])].join(path.delimiter);
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('HB_') && !['ARCHON_HOME', 'XDG_CONFIG_HOME', 'PATH', 'Path'].includes(k)));
 Object.assign(env, { HOME: home, USERPROFILE: home, HB_TEST_REAL_HOME: home, PATH });

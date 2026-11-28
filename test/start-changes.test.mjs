@@ -235,7 +235,7 @@ test('the hb-coordinator skill tells the coordinator to check each agent session
   assert.match(duty, / Reason: \S/);
 });
 
-function navigationProject() {
+function navigationProject(oldBuilder = { version: '0.0.1', fingerprint: HASH('d') }) {
   const guide = (id, answer) => {
     const text = '---\nname: hb-guide\ndescription: Fixture installed guidance.\n---\n' + GUIDE(id, answer + '\n');
     return { '.claude/skills/hb-guide/SKILL.md': text, '.agents/skills/hb-guide/SKILL.md': text };
@@ -252,7 +252,6 @@ function navigationProject() {
   const newerScript = fs.readFileSync(path.join(project, '.harness/bin/task.mjs'), 'utf8');
   git('checkout', '-q', '--detach', 'HEAD^');
   const old = JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json')));
-  const oldBuilder = { version: '0.0.1', fingerprint: HASH('d') };
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({
     ...old, builder: oldBuilder, activatedBy: oldBuilder,
     history: [{ release: R1, action: 'activate', at: '2000-01-01T00:00:00.000Z' }],
@@ -295,17 +294,14 @@ test('older-project guidance can be read locally before activation; current star
   marked(env, project, R1);
   const activeFile = path.join(project, '.harness/active.json');
   const before = fs.readFileSync(activeFile);
-  const refused = hb('guide');
-  assert.equal(refused.status, 1, refused.stderr);
-  const local = /local guide for active [^:]+: ([^;\n]+)/.exec(refused.stderr)?.[1];
-  assert.ok(local, refused.stderr);
-  const oldText = fs.readFileSync(path.join(project, local), 'utf8');
-  assert.match(oldText, /Old installed answer\./);
-  assert.doesNotMatch(oldText, /Current installed answer/);
-  assert.deepEqual(fs.readFileSync(activeFile), before, 'following the printed local path performs no update');
-  assert.match(refused.stderr, /hb upgrade --bump patch/);
-  assert.match(refused.stderr, /Then hb start --as/);
-  assert.equal(hb('run', 'hornbook-task').status, 1, 'the old-project run gate is preserved');
+  const guide = hb('guide');
+  assert.equal(guide.status, 0, guide.stderr);
+  assert.match(guide.stdout, /Old installed answer\./);
+  assert.doesNotMatch(guide.stdout, /Current installed answer/);
+  assert.deepEqual(fs.readFileSync(activeFile), before, 'reading the installed guide performs no update');
+  assert.match(guide.stderr, /hb upgrade --bump patch/);
+  const launch = hb('run', 'hornbook-task');
+  assert.doesNotMatch(launch.stderr, /refuse until the project is updated/);
 
   activate(project, R2);
   assert.equal(readActive(project).release, R2);
@@ -344,8 +340,8 @@ test('older-project guidance can be read locally before activation; current star
   assert.match(hb('guide').stdout, /Current installed answer/, 'missing comparison history does not redirect to future builder docs');
 });
 
-test('missing or unreadable old installed guide entries keep the update/start route and report unavailable guidance', () => {
-  const project = navigationProject();
+test('missing or unreadable installed guide entries keep the update/start route for an older hb', () => {
+  const project = navigationProject({ version: '99.0.0', fingerprint: HASH('d') });
   const hb = hbIn(project, envOf(scriptTree));
   const stored = path.join(project, '.harness/releases', R1, 'skills/hb-guide/SKILL.md');
   fs.unlinkSync(stored);
@@ -357,8 +353,8 @@ test('missing or unreadable old installed guide entries keep the update/start ro
   const missing = hb('guide');
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /local guide for active fx-1\.0\.0 is missing, empty or unreadable/);
-  assert.match(missing.stderr, /hb upgrade --bump patch/);
-  assert.match(missing.stderr, /Then hb start/);
+  assert.match(missing.stderr, /npm install -g/);
+  assert.match(missing.stderr, /then hb start/);
   for (const surface of ['.claude', '.agents']) fs.mkdirSync(path.join(project, surface, 'skills/hb-guide/SKILL.md'));
   fs.mkdirSync(stored);
   const unreadable = hb('guide');

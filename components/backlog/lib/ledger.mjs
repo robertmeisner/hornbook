@@ -406,6 +406,14 @@ export function addedOrder(repo, commit) {
 // the ledger as it was is reported as it is. Output that holds no rejection line (a lost connection) is never retried.
 const rejectedLedger = (output) => output.split('\n').some((line) => line.includes(`:refs/heads/${BRANCH}\t`) && /\[(remote )?rejected\] /.test(line));
 
+// Whether a failed push met a server fault (GitHub's `Internal Server Error`, an HTTP 5xx as git prints it) and nothing
+// else: a rejection of the ledger or a refused credential wins, so those are reported as today (DH-1120).
+const serverError = (output) => /Internal Server Error|\bHTTP 5\d\d\b|returned error: 5\d\d\b/.test(output)
+  && !output.split('\n').some((line) => line.includes(`:refs/heads/${BRANCH}\t`) && line.includes('[rejected] '))
+  && !/\bHTTP 40[13]\b|returned error: 40[13]\b|Authentication failed|Permission denied|Permission to \S+ denied/.test(output);
+// The waits before each push sent again after a server fault: three retries per write.
+const SERVER_RETRY_MS = [1000, 2000, 4000];
+
 // An atomic claim can also lose its explicitly leased task branch; prepare must read it again.
 function leasedRefMoved(repo, output, plan, route) {
   const lines = output.split('\n').filter((line) => line.startsWith('!\t'));
@@ -461,6 +469,9 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache, ro
   let lastErr = '';
   // The tip the rejection check fetched, the next attempt's base: a lost race fetches once, not twice (DH-994).
   let fetched = null;
+  // Pushes sent and server faults answered across the whole write, so a lost race does not reset the retry budget.
+  let pushes = 0;
+  let faults = 0;
   for (let i = 0; i < attempts; i++) {
     const base = fetched ?? fetchLedger(repo, route);
     fetched = null;
@@ -470,8 +481,23 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache, ro
     const { commit, blobs } = buildCommit(repo, base, plan.changes, `${plan.message}\n\n${body}\n`);
     const leases = [...(plan.leases ?? []), ...(route.key ? [`refs/heads/${BRANCH}:${base ?? ''}`] : [])];
     const flags = ['--porcelain', ...(plan.extraRefs?.length ? ['--atomic'] : []), ...leases.map((l) => `--force-with-lease=${l}`)];
-    const res = pushWorkflowRefs(repo, git, flags, [`${commit}:refs/heads/${BRANCH}`, ...(plan.extraRefs ?? [])], { route, env: callEnv });
-    if (res.ok) {
+    const send = () => { pushes++; return pushWorkflowRefs(repo, git, flags, [`${commit}:refs/heads/${BRANCH}`, ...(plan.extraRefs ?? [])], { route, env: callEnv }); };
+    let res = send();
+    let landed = false;
+    // A push answered with a server fault may still have landed, so the ledger is read before the same push is sent again.
+    while (!res.ok && Number.isInteger(res.status) && serverError(`${res.err}\n${res.out}`)) {
+      lastErr = `${res.err}\n${res.out}`;
+      const wait = SERVER_RETRY_MS[faults++];
+      if (wait) starter.sleep(wait);
+      const now = fetchLedger(repo, route);
+      landed = Boolean(now) && (now === commit || git(repo, ['merge-base', '--is-ancestor', commit, now], { allowFail: true }).ok);
+      if (landed) break;
+      if (!wait) throw new Error(`push failed after ${pushes} attempts: ${route.detail(lastErr)}`);
+      if (now !== base) { fetched = now; break; }
+      res = send();
+    }
+    if (fetched) continue;
+    if (res.ok || landed) {
       // With the default fetch refspec the push has already moved the remote-tracking ref. Otherwise it moves only
       // from base: a ref another process has moved since is left alone, so it never goes backwards.
       const moved = () => { staleRefs(repo); return tip(repo, route) !== base; };
@@ -482,7 +508,7 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache, ro
       if (!upd.ok && !moved()) { trackingError = upd.err.split('\n')[0]; forgetFetch(commonDir(repo), route.key); }
       staleRefs(repo);
       if (cache) { try { cache.putSnapshot(pushedSnapshot(readLedger(repo, base, cache), plan.changes, blobs, commit)); } catch {} }
-      return { commit, attempts: i + 1, result: plan.result, ...(trackingError ? { trackingError } : {}) };
+      return { commit, attempts: i + 1, result: plan.result, ...(trackingError ? { trackingError } : {}), ...(faults ? { serverFaultPush: pushes } : {}) };
     }
     lastErr = `${res.err}\n${res.out}`;
     if (!Number.isInteger(res.status)) throw new Error(`push failed: ${route.detail(lastErr)}`);

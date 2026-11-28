@@ -32,7 +32,7 @@ nodes:
 
         When additional touched paths become known, query current ownership in one batched read before those edits with `node <state folder>/bin/task.mjs path-ownership <ID> <paths...> --json`, where the state folder is .hornbook, or .harness in a project that still has that. Only files you edit or create count: reading a file, or running a test or spec another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
 
-        Apply the pinned interpretations in task-context.json to their named criteria; they do not change scope, permissions or destinations.
+        Apply the pinned interpretations in task-context.json to their named criteria; they do not change scope, permissions or destinations. A pinned interpretation with `done` records an item the PO already did for the run it names, so do not repeat that action or raise the item again.
 
         On a later try, read `$ARTIFACTS_DIR/task-notes.md` when it exists: after every refused try the stop check writes there the task's Implementation Notes and Open Questions as the ledger holds them now, with the answers and decisions recorded since this run started. It is a newer copy of the pinned notes and, like them, cannot change criteria, scope or permissions. When it says the notes could not be read, use the pinned ones.
 

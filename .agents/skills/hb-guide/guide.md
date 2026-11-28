@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.258.
+Applies to builder 0.12.259.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -144,7 +144,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Sampling and what it does not prove](guide/benchmark.md#sampling-and-what-it-does-not-prove)
   - [Cost and time](guide/benchmark.md#cost-and-time)
   - [Isolation and what it leaves behind](guide/benchmark.md#isolation-and-what-it-leaves-behind)
-- [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide and preparing a local review candidate.
+- [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide, preparing a local review candidate and building a Bun-compiled hb.
   - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
     - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)
     - [Trial driver](guide/maintainers.md#trial-driver)
@@ -153,6 +153,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Agent guidance after an update](guide/maintainers.md#agent-guidance-after-an-update)
     - [Yielded commands](guide/maintainers.md#yielded-commands)
   - [Preparing a local review candidate](guide/maintainers.md#preparing-a-local-review-candidate)
+  - [Building a Bun-compiled hb](guide/maintainers.md#building-a-bun-compiled-hb)
 
 ## What it does not promise
 

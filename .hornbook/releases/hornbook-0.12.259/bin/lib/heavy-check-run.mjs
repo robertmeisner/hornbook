@@ -1,0 +1,126 @@
+// One host-integration check under the heavy-check slot its host holds (DH-636). The host starts this process detached,
+// so it leads the check's process group and the check and its descendants stay in that group; the supervisor identity
+// the slot records therefore also names the whole tree. If registration fails, a version-2 check runs unmarked without
+// the slot; a version-1 check is refused if its slot cannot be removed. The host reads
+// the load sample and any note from the handoff file.
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import { CUSTODY_ENV, loadAverage, processIdentity, withSlotGuard } from './heavy-checks.mjs';
+
+const [lockFile, heldJson, handoff, command] = process.argv.slice(2);
+if (typeof command !== 'string' || !handoff) process.exit(1);
+
+const held = (() => {
+  try { return heldJson ? JSON.parse(heldJson) : null; } catch { return null; }
+})();
+
+// Records this process as the check's supervisor before the check starts, so another contender can find the tree. A
+// failed write drops the slot or leaves it untouched; a version-2 check then runs without its custody marker.
+function claimLock() {
+  if (!lockFile || !held) return null;
+  if (!held.custody) return registerLock();
+  try {
+    const result = withSlotGuard(lockFile, () => ({ note: registerLock() }));
+    return result === false ? `slot ${held.slot} is being reclaimed; the check runs without it` : result.note;
+  } catch (e) {
+    return `cannot register the check supervisor in slot ${held.slot} (${e.message}); the check runs without it`;
+  }
+}
+
+function registerLock() {
+  const slot = held.slot ?? '?';
+  let meta;
+  try {
+    meta = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+  } catch (e) {
+    if (e.code === 'ENOENT') return `slot ${slot} is no longer held by this run; the check runs without it`;
+    throw new Error(`cannot read the heavy-check slot ${slot} (${e.message}); the check was not started`);
+  }
+  if (meta.pid !== held.pid || meta.start !== held.start || (held.custody && meta.custody !== held.custody)) return `slot ${slot} is no longer held by this run; the check runs without it`;
+  const tmp = `${lockFile}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ ...meta, supervisor: processIdentity(process.pid) }, null, 2), { flag: 'wx' });
+    fs.renameSync(tmp, lockFile);
+    return null;
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    try { fs.rmSync(lockFile, { force: true }); } catch {}
+    if (!fs.existsSync(lockFile)) return `cannot record the check supervisor in slot ${slot} (${e.message}); the slot was removed, so the check runs without one`;
+    if (held.custody) return `cannot record the check supervisor in slot ${slot} (${e.message}); the slot was kept, so the check runs without it`;
+    throw new Error(`cannot record the check supervisor in slot ${slot} (${e.message}) and cannot remove the slot; the check was not started`);
+  }
+}
+
+let note = null;
+let refused = false;
+try {
+  note = claimLock();
+} catch (e) {
+  note = e.message;
+  refused = true;
+}
+// The load is sampled once the slot is held and immediately before the check starts.
+try { fs.writeFileSync(handoff, `${JSON.stringify({ loadAverage: loadAverage(), note })}\n`); } catch { /* the host records null */ }
+if (refused) process.exit(1);
+
+// Bun's switch (DH-1112) was for this script only: a Bun-compiled program the project's check starts must not inherit it.
+delete process.env.BUN_BE_BUN;
+// The check joins this process's group (the host spawned this process detached), so the group led by the recorded
+// supervisor reaches the check and everything it starts.
+const env = !note && held?.custody ? { ...process.env, [CUSTODY_ENV]: held.custody } : process.env;
+const child = spawn(command, { shell: true, cwd: process.cwd(), stdio: 'inherit', windowsHide: true, env });
+let finishing = false;
+
+// The pids still in this process's group, other than this process; null when the platform cannot list them.
+function groupMembers() {
+  if (process.platform === 'win32') return null;
+  if (process.platform === 'linux') {
+    let names;
+    try { names = fs.readdirSync('/proc'); } catch { return null; }
+    const members = [];
+    for (const name of names) {
+      if (!/^\d+$/.test(name)) continue;
+      const pid = Number(name);
+      if (pid === process.pid) continue;
+      try {
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+        if (Number(stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)[2]) === process.pid) members.push(pid);
+      } catch { /* the process ended while it was read */ }
+    }
+    return members;
+  }
+  const res = spawnSync('ps', ['-A', '-o', 'pid=', '-o', 'pgid='], { encoding: 'utf8', windowsHide: true });
+  if (res.status !== 0 || typeof res.stdout !== 'string') return null;
+  const members = [];
+  for (const line of res.stdout.split('\n')) {
+    const [pid, pgid] = line.trim().split(/\s+/).map(Number);
+    if (Number.isInteger(pid) && pid !== process.pid && pgid === process.pid) members.push(pid);
+  }
+  return members;
+}
+
+// Ends what is left of the check's group and exits once it is gone. The check's own status is kept where possible: the
+// survivors are ended one by one, so this process stays alive to report it. A group that cannot be confirmed stopped is
+// left behind as the slot's evidence: another contender sees it while any member lives and never reclaims the slot
+// beside a running check.
+function finish(code) {
+  if (finishing) return;
+  finishing = true;
+  if (process.platform === 'win32') process.exit(code ?? 1);
+  const members = groupMembers();
+  if (members && members.length === 0) process.exit(code ?? 1);
+  try { process.kill(-process.pid, 'SIGTERM'); } catch {}
+  setTimeout(() => {
+    const left = groupMembers();
+    if (left === null) {
+      try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(code ?? 1); }
+      return;
+    }
+    for (const pid of left) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    process.exit(code ?? 1);
+  }, 1000);
+}
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => finish(128 + (os.constants.signals[signal] ?? 0)));
+child.on('error', () => finish(1));
+child.on('exit', (code, signal) => finish(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1)));

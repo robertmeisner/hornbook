@@ -78,6 +78,15 @@ process.stdout.write(events.map((event) => JSON.stringify(event)).join('\\n') + 
 const PYTHON = `
 const argv = process.argv.slice(2);
 if (argv[0] === '-c') {
+  if (argv[1] === 'import swebench' && process.env.HB_BENCH_FIXTURE_OVERLAP) {
+    const { spawnSync } = require('node:child_process');
+    const { args, log, receipt } = JSON.parse(process.env.HB_BENCH_FIXTURE_OVERLAP);
+    const { status, stderr } = spawnSync(process.execPath, args, {
+      env: { ...process.env, HB_BENCH_FIXTURE_OVERLAP: '', HB_BENCH_FIXTURE_LOG: log },
+      encoding: 'utf8', windowsHide: true,
+    });
+    fs.writeFileSync(receipt, JSON.stringify({ status, stderr }));
+  }
   if (/load_dataset/.test(argv[1] ?? '')) {
     const file = process.env.HB_BENCH_FIXTURE_DATASET;
     if (!file) { process.stderr.write('no fixture dataset\\n'); process.exit(1); }
@@ -88,10 +97,15 @@ if (argv[0] === '-c') {
 if (argv[0] === '-m' && argv[1] === 'swebench.harness.run_evaluation') {
   const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
   const predictions = fs.readFileSync(opt('--predictions_path'), 'utf8').split('\\n').filter(Boolean).map((line) => JSON.parse(line));
-  const resolved = [], unresolved = [], errorIds = [], empty = [];
+  const resolved = [], unresolved = [], errorIds = [], empty = [], infra = [];
   for (const prediction of predictions) {
     const { instance_id: id, model_name_or_path: model } = prediction;
     if (process.env.HB_BENCH_FIXTURE_FAIL_GRADE === model) process.exit(1);
+    if (process.env.HB_BENCH_FIXTURE_INFRA_GRADE === model) {
+      errorIds.push(id);
+      infra.push(id);
+      continue;
+    }
     const report = path.join(process.cwd(), 'logs', 'run_evaluation', opt('--run_id'), model, id, 'report.json');
     const failure = id === 'gamma-unresolved' && model === 'hb-bench-direct' ? ['test_a', 'test_b'] : [];
     if (process.cwd() === path.dirname(opt('--predictions_path'))) {
@@ -106,7 +120,7 @@ if (argv[0] === '-m' && argv[1] === 'swebench.harness.run_evaluation') {
   }
   const dir = opt('--report_dir');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'hb-bench.' + opt('--run_id') + '.json'), JSON.stringify({ resolved_ids: resolved, unresolved_ids: unresolved, empty_patch_ids: empty, error_ids: errorIds }));
+  fs.writeFileSync(path.join(dir, 'hb-bench.' + opt('--run_id') + '.json'), JSON.stringify({ resolved_ids: resolved, unresolved_ids: unresolved, empty_patch_ids: empty, error_ids: errorIds, infra_failure_ids: infra }));
   process.stdout.write('grader done\\n');
   process.exit(0);
 }
@@ -124,7 +138,7 @@ const out = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 const argv = process.argv.slice(2);
 const cmd = argv[0];
 if (cmd === '--version') {
-  process.stdout.write('hb ' + (process.env.HB_BENCH_FIXTURE_HB_VERSION ?? '1.2.3') + ' revision fixture\\n');
+  process.stdout.write('hb ' + (process.env.HB_BENCH_FIXTURE_HB_VERSION ?? '1.2.3') + ' revision ' + (process.env.HB_BENCH_FIXTURE_HB_REVISION ?? 'fixture') + '\\n');
   process.exit(0);
 }
 if (cmd === 'init') {
@@ -231,6 +245,7 @@ if (cmd === 'run') {
       { node: 'implement', use: 'reported', input: 120, output: 45, costUsd: 0.5 },
       { node: 'fix-r2', use: 'reported', input: 60, output: 25, costUsd: 0.25 },
       { node: 'review-r1', use: 'reported', input: 120, output: 50, costUsd: 0.5 },
+      { node: 'review-r2', use: 'unknown', input: null, output: null, costUsd: 9 },
       { node: 'review-r1.child', includedIn: 'review-r1', use: 'reported', input: 120, output: 50, costUsd: 0.5 },
     ];
     record.stepUsage = { implement: { toolCalls: 5 } };
@@ -614,6 +629,43 @@ test('a resume with other settings is refused before any model call', async () =
   assert.notEqual(version.status, 0);
   assert.match(version.stderr, /1\.2\.3.*2\.3\.4/);
   assert.deepEqual(armCalls(batch.log(3)), []);
+
+  const revision = batch.run(['--resume'], batch.log(4), { HB_BENCH_FIXTURE_HB_REVISION: 'new-revision' });
+  assert.notEqual(revision.status, 0);
+  assert.match(revision.stderr, /1\.2\.3 revision fixture.*1\.2\.3 revision new-revision/);
+  assert.deepEqual(armCalls(batch.log(4)), []);
+});
+
+test('a resume refuses a second invocation for the same work folder', async () => {
+  await prepareProject();
+  const batch = batchFixture('overlap');
+  const initial = batch.run(['--dataset-file', DATASET, '--instances', 'beta-ok,epsilon-ok', '--batch', '1'], batch.log(1));
+  assert.equal(initial.status, 0, initial.stderr);
+
+  // The preflight stand-in starts the competing resume after the outer command has read its saved results.
+  const receipt = path.join(TMP, 'overlap.json');
+  const args = [CLI, 'bench', '--project', PROJECT, '--work', batch.work, '--resume'];
+  const resumed = batch.run(['--resume'], batch.log(2), {
+    HB_BENCH_FIXTURE_OVERLAP: JSON.stringify({ args, log: batch.log(3), receipt }),
+  });
+  assert.equal(resumed.status, 0, resumed.stderr);
+  const competing = readJson(receipt);
+  assert.notEqual(competing.status, 0);
+  assert.match(competing.stderr, /held by process/);
+  assert.deepEqual(armCalls(batch.log(3)), []);
+  assert.deepEqual(armStarts(batch.log(2)), startsFor(['epsilon-ok']));
+  assert.ok(!fs.readdirSync(batch.work).some((name) => name.startsWith('epsilon-ok.interrupted-')));
+});
+
+test('the grader summary can exclude a pair without a per-instance report', async () => {
+  await prepareProject();
+  const batch = batchFixture('grader-infra');
+  const result = batch.run(['--dataset-file', DATASET, '--instances', 'beta-ok'], batch.log(1), {
+    HB_BENCH_FIXTURE_INFRA_GRADE: 'hb-bench-direct',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(batch.report(), /^\| beta-ok \| direct \| unresolved \| unknown .*grading failed: the grader reported an infrastructure failure/m);
+  assert.match(batch.report(), /both 0, harness only 0, direct only 0, neither 0, excluded 1/);
 });
 
 test('a seeded sample selects as DH-38 does and grows on resume', async () => {

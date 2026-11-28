@@ -68,8 +68,9 @@ const applied = new Map();
 const project = (kind) => {
   if (!applied.has(kind)) {
     const dir = kind === 'new' ? repo('hornbook.json') : repo('harness.json', '.harness');
-    // The setup is committed, as a project does after apply: a run is cut from the commit that holds the release.
-    applied.set(kind, apply(dir).then(() => { git(dir, 'add', '-A', '-f'); git(dir, 'commit', '-qm', 'hb apply'); return dir; }));
+    // The setup is committed and pushed, as a project does after apply: a run is cut from origin's commit that holds the
+    // release, and a run base origin lacks is refused (DH-1127).
+    applied.set(kind, apply(dir).then(() => { git(dir, 'add', '-A', '-f'); git(dir, 'commit', '-qm', 'hb apply'); git(dir, 'push', '-q', 'origin', 'main'); return dir; }));
   }
   return applied.get(kind);
 };

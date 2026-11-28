@@ -30,7 +30,7 @@
     },
     "rtk": {
       "kind": "tool",
-      "source": { "type": "github-release", "repo": "rtk-ai/rtk", "constraint": "1.2.0" },
+      "source": { "type": "github-release", "repo": "rtk-ai/rtk", "constraint": "1.2.1" },
       "license": "Apache-2.0",
       "assets": {
         "win32-x64": "rtk-oss-x86_64-pc-windows-msvc.zip",

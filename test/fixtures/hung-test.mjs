@@ -3,5 +3,10 @@
 import test from 'node:test';
 
 const limited = process.execArgv.some((a) => /^--test-timeout=[1-9]/.test(a));
-test('never settles', { skip: limited ? false : 'needs --test-timeout=<ms>' }, () => new Promise(() => {}));
+// The timer holds the event loop until the limit aborts the test: with nothing pending, Node 22 fails the test at once
+// ("the event loop has already resolved") instead of at its limit, since its timeout timer does not hold the loop.
+test('never settles', { skip: limited ? false : 'needs --test-timeout=<ms>' }, (t) => new Promise(() => {
+  const hold = setInterval(() => {}, 1000);
+  t.signal.addEventListener('abort', () => clearInterval(hold));
+}));
 test('passes after the timed-out test', () => {});

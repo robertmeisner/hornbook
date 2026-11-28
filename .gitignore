@@ -16,3 +16,7 @@ node_modules/
 id_rsa
 id_ed25519
 .cori-secrets/
+
+# DH-1112: the Bun-compiled hb that scripts/build-hb-binary.mjs builds at the checkout root.
+/hb-linux-x64
+/hb-windows-x64.exe

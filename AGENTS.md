@@ -8,7 +8,7 @@ Every task is refined with `hb run harness-groom --task <id>`, and every code ch
 
 Eligible tasks may use the owner-approved fast lane in place of the full groom; approval, independent review and owner acceptance remain required. All other tasks use the mandatory workflows above.
 
-Use the fast lane for small fixes that meet its caps and have yet to be groomed. Before grooming, the coordinator checks eligibility, writes one to three observable acceptance criteria for an eligible fix, and records `hb task fast-lane <id> --attest observable`. The PO then approves READY without harness-groom. On any doubt, the coordinator sends the task through the ordinary groom route with `hb task fast-lane <id> --full`. A task that has already been through harness-groom keeps the full route. `human:robert` set this rule in the coordinator session on 2026-11-26. Tracked by DH-1087.
+Use the fast lane for small fixes that meet its caps and have yet to be groomed. Before grooming, the coordinator checks eligibility, writes the eligible fix's task card with one to three observable acceptance criteria, and records `hb task fast-lane <id> --attest observable`. The PO then approves READY without harness-groom. On any doubt, the coordinator sends the task through the ordinary groom route with `hb task fast-lane <id> --full`. A task that has already been through harness-groom keeps the full route. `human:robert` set this rule in the coordinator session on 2026-11-26. Tracked by DH-1087.
 
 ## Workflow nodes are bounded
 

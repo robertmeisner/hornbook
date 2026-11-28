@@ -386,8 +386,9 @@ function deliveryProject() {
   const { project } = setup();
   fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
   fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
-  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
-  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json');
+  installWorkflows(project, relDir);
+  fs.copyFileSync(path.join(p, '.harness/ledger.json'), path.join(project, '.harness/ledger.json'));
+  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml');
   git(project, 'commit', '-qm', 'activate test release');
   git(project, 'push', '-q', 'origin', 'main');
   return project;

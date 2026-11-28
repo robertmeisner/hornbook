@@ -38,7 +38,7 @@ Blocking fact: `claude auth status` reports `loggedIn: false`. This desktop sess
 
 **Shared config files use entry-level ownership.** `.codex/config.toml` gets a marked block; `.codex/hooks.json` gets one owned hook entry. Conflicting keys are reported and skipped. Both are machine-local (absolute tool paths, Codex hook trust), so neither is a gate.
 
-**Activation is a transaction.** Preflight every target first. Write `.harness/pending.json`, then files, then the ledger, and `active.json` last. A retry adopts files whose hash already matches. Hashes normalize CRLF to LF, because `core.autocrlf` changes bytes on checkout (reproduced by the reviewer).
+**Activation is a transaction.** Preflight every target first. Write `.harness/pending.json`, then files, then the ledger, and `active.json` last. A retry adopts files whose bytes already match, and rewrites an owned copy that differs only in line endings with the release's bytes. Hashes normalize CRLF to LF, because `core.autocrlf` changes bytes on checkout (reproduced by the reviewer).
 
 **Extension.** A project's `harness.json` may `extends` a base manifest, then add, replace, disable or configure components by id. Local sources are first-class. The user's own skills, rules, hooks and instruction files remain theirs. `hb apply` is the one-step path for a new project.
 

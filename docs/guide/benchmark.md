@@ -44,8 +44,9 @@ Before any model call, with one line naming the missing part and the fix:
 - no `claude` on PATH, a provider other than `claude`, or no provider and model and no `--model`;
 - an unreadable dataset or an unknown instance id, named, with no install step;
 - starting without `--resume` in a work folder that already holds an instance;
-- resuming without saved settings, changing those settings other than extending a seeded sample, or running a
-  different hb version. A mismatch names both the saved and the supplied value.
+- resuming without saved settings, changing those settings other than extending a seeded sample, or using an hb
+  whose version or revision differs. A mismatch names both the saved and supplied values.
+- using a work folder already held by another bench invocation.
 
 ## What it runs
 

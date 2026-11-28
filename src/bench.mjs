@@ -10,6 +10,7 @@ import { comparePairs, selectTasks } from './bench-stats.mjs';
 import { localRemotePath, NEW_PROJECT_LIMITS } from './edit.mjs';
 import { countStep } from './evidence.mjs';
 import { builderIdentity, compiled, startEnv } from './identity.mjs';
+import { Refusal, withLock } from './integrate.mjs';
 import { EFFORTS, MODELS_FILE, parseNodes } from './models.mjs';
 import { manifestPath, statePath, workflowLayout } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -34,6 +35,7 @@ const DESCRIPTION_END = '<!-- SECTION:DESCRIPTION:END -->';
 const ARMS = ['harness', 'direct'];
 const STEPS = ['groom', 'build', 'review', 'other'];
 const BATCH_FILE = 'batch.json';
+const BATCH_LOCK = '.bench.lock';
 // The Claude Code direct session of one instance is one process; its stream can be large.
 const MAX_BUFFER = 256 * 1024 * 1024;
 
@@ -60,8 +62,7 @@ export const startsScript = (argv) => argv[0] === process.execPath && /\.(?:mjs|
 function hbVersionOf(hb, env) {
   const res = execute([...hbArgv(hb), '--version'], { env, allowFail: true });
   if (res.code !== 0) return null;
-  const line = String(res.stdout ?? '').split('\n').map((l) => l.trim()).find((l) => /^hb \S+/.test(l));
-  return line ? line.split(/\s+/)[1] : null;
+  return res.stdout.split('\n').map((l) => l.trim()).find((l) => /^hb \S+/.test(l)) ?? null;
 }
 
 // --model is <provider>/<model>; the release names both when the option does not. The direct arm is Claude Code only.
@@ -268,7 +269,7 @@ function runEvidence(project, runIds) {
   evidence.input = sumKnown(records.map((r) => r.tokens?.run?.input));
   evidence.output = sumKnown(records.map((r) => r.tokens?.run?.output));
   evidence.nodes = records.flatMap((r) => (r.tokens?.nodes ?? [])
-    .filter((n) => typeof n?.node === 'string' && !n.includedIn && n.use !== 'none')
+    .filter((n) => typeof n?.node === 'string' && !n.includedIn && n.use === 'reported')
     .map(({ node, input, output, costUsd }) => ({ step: harnessStep(r.workflow, node), input, output, costUsd })));
   evidence.toolCalls = sumKnown(records.flatMap((r) => Object.values(r.stepUsage ?? {}).map((s) => (Number.isInteger(s?.toolCalls) ? s.toolCalls : null))));
   evidence.bindings = stepBindings(records);
@@ -452,14 +453,14 @@ function gradeArm({ dir, arm, id, patch, opts, env }) {
 
   const reports = fs.readdirSync(reportDir).filter((f) => f.endsWith('.json'));
   const summary = reports.map((name) => readGradeJson(path.join(reportDir, name)))
-    .find((r) => r && ['resolved_ids', 'unresolved_ids', 'error_ids', 'empty_patch_ids'].some((key) => Array.isArray(r[key])));
+    .find((r) => r && ['resolved_ids', 'unresolved_ids', 'error_ids', 'empty_patch_ids', 'infra_failure_ids'].some((key) => Array.isArray(r[key])));
   if (!summary) return { error: 'the grader wrote no report' };
 
   const detail = readGradeJson(path.join(dir, 'logs', 'run_evaluation', runId, model, id, 'report.json'))?.[id];
-  if (detail?.infra_failure === true) return { error: 'the grader reported an infrastructure failure' };
+  const has = (key) => Array.isArray(summary[key]) && summary[key].includes(id);
+  if (has('infra_failure_ids') || detail?.infra_failure === true) return { error: 'the grader reported an infrastructure failure' };
   const failures = detail?.tests_status?.PASS_TO_PASS?.failure;
   const passToPass = Array.isArray(failures) ? failures.length : null;
-  const has = (key) => Array.isArray(summary[key]) && summary[key].includes(id);
   if (has('resolved_ids')) return { result: 'resolved', patchApply: 'applied', passToPass };
   if (has('error_ids')) return { result: 'unresolved', patchApply: detail?.patch_successfully_applied ? 'applied' : 'failed', passToPass };
   if (has('empty_patch_ids')) return { result: 'unresolved', patchApply: 'no patch', passToPass };
@@ -627,7 +628,7 @@ function checkFolders(ids) {
   const folders = ids.map(folderOf);
   if (new Set(folders.map((f) => f.toLowerCase())).size !== ids.length) fail('bench: two selected instance ids name one work folder');
   for (const folder of folders) {
-    if (!bareFileName(folder) || [BATCH_FILE, 'report.md', 'archon-home'].includes(folder.toLowerCase())) {
+    if (!bareFileName(folder) || [BATCH_FILE, BATCH_LOCK, `${BATCH_LOCK}.recover`, 'report.md', 'archon-home'].includes(folder.toLowerCase())) {
       fail(`bench: instance folder "${folder}" is reserved`);
     }
   }
@@ -684,6 +685,18 @@ export function bench(project, options = {}) {
   const work = path.resolve(options.work ?? path.join(project, '..', 'bench-work'));
   const tree = insideCheckout(work, env0);
   if (tree) fail(`bench: the work folder ${work} is inside the git work tree ${tree}; --work must be outside every checkout`);
+  // Hold the work folder through result discovery, archive, grading and report writes.
+  try {
+    return withLock(path.join(work, BATCH_LOCK), () => runBatch(project, work, options, env0));
+  } catch (err) {
+    if (err instanceof Refusal && err.code === 'lock-held') {
+      fail(`bench: work folder ${work} is already in use; wait for the other invocation before resuming`);
+    }
+    throw err;
+  }
+}
+
+function runBatch(project, work, options, env0) {
   const batchFile = path.join(work, BATCH_FILE);
   const saved = readJson(batchFile, null);
   if (options.resume && (!saved || saved.schema !== 1 || !Array.isArray(saved.ids) || !saved.ids.length)) {
@@ -761,7 +774,7 @@ export function bench(project, options = {}) {
   const cap = entries[0]?.direct.cap ?? NEW_PROJECT_LIMITS.runUsd;
   const rows = resultRows(entries);
   const report = writeReport({
-    work, ids, rows, entries, seed: settings.seed, choice, effort: settings.effort, cap, hbVersion,
+    work, ids, rows, entries, seed: settings.seed, choice, effort: settings.effort, cap, hbVersion: hbVersion.split(/\s+/)[1],
     runningVersion: builderIdentity().version, releaseId: settings.releaseId, dataset: datasetOpts.datasetFile ?? datasetOpts.dataset,
     steps, check: entries.find((entry) => entry.harness.check)?.harness.check,
   });

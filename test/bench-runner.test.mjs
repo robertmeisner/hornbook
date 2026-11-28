@@ -651,7 +651,7 @@ test('a resume refuses a second invocation for the same work folder', async () =
   assert.equal(resumed.status, 0, resumed.stderr);
   const competing = readJson(receipt);
   assert.notEqual(competing.status, 0);
-  assert.match(competing.stderr, /held by process/);
+  assert.match(competing.stderr, /work folder .* is already in use/);
   assert.deepEqual(armCalls(batch.log(3)), []);
   assert.deepEqual(armStarts(batch.log(2)), startsFor(['epsilon-ok']));
   assert.ok(!fs.readdirSync(batch.work).some((name) => name.startsWith('epsilon-ok.interrupted-')));

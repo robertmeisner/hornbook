@@ -55,6 +55,8 @@ Hornbook builds and installs a versioned AI coding harness for a software projec
 
 Archon runs the individual workflow steps; Hornbook supplies the project-specific releases, task records and gates around those runs. A review plugin can inspect a change; Hornbook also coordinates the work before and after review. See the [glossary](#glossary).
 
+When a shared hb is updated, each project can keep using its active release until its coordinator chooses to upgrade. [Keeping the harness up to date](docs/guide/updating.md#keeping-the-harness-up-to-date)
+
 ![Builder produces a release containing workflows that use a backlog](docs/assets/readme-architecture.svg)
 
 ### User store

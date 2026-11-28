@@ -407,9 +407,10 @@ Not exercised, because the preload leaves these on Node: the `-e` wrapper at `te
   - (q) --yes removes the listed run branches and worktrees, with a backlog
   - (t) a null head names no branch; another non-string head still stops the plan
   - (p) task branches stay with the no-backlog reason and merged run branches still go
-- `test/orientation.test.mjs` (17)
-  - a project behind this hb: a ledger command and hb run refuse in three lines, at once, and write nothing; the way out runs
-  - a project behind this hb: the 16 ledger decisions and the reads pass gate 1 and reach the task script; runs, lane, deliver, pump and the other task commands that write still refuse
+- `test/orientation.test.mjs` (18)
+  - a project behind this hb keeps working on its active release
+  - a project behind this hb: gate 1 refuses no command
+  - a project behind this hb is told once that a newer hb is available
   - the decisions pass only the behind state of gate 1: ahead and branch refuse them, and an agent session needs hb start first
   - the way out of a project behind, with a run in progress: every command until the first write passes
   - after a rollback by this hb, the older release counts as current: the command that files the failure works

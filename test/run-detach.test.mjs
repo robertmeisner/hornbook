@@ -16,6 +16,7 @@ import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { builderIdentity } from '../src/build.mjs';
+import { hashFile, walk } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
@@ -387,8 +388,10 @@ function deliveryProject() {
   fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
   fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
   installWorkflows(project, relDir);
-  fs.copyFileSync(path.join(p, '.harness/ledger.json'), path.join(project, '.harness/ledger.json'));
-  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml');
+  const preexisting = Object.fromEntries(walk(path.join(project, '.harness/bin'))
+    .map((file) => [`.harness/bin/${file}`, hashFile(path.join(project, '.harness/bin', file))]));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), reused: {}, preexisting }));
+  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin', '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml');
   git(project, 'commit', '-qm', 'activate test release');
   git(project, 'push', '-q', 'origin', 'main');
   return project;

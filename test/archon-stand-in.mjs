@@ -148,7 +148,8 @@ if (process.argv.includes('--supervise')) {
     const owner = has('owner.pid') ? Number(fs.readFileSync(f('owner.pid'), 'utf8')) : process.pid;
     if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: runId, workflow_name: has('name.other') ? 'harness-other' : process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner }, workflow_source: { origin: process.cwd() } }, ...(['hornbook-groom', 'hornbook-task'].includes(process.argv[3]) && !adopting && { user_message: process.argv.at(-1) }), ...(has('run.wt') && { working_path: fs.readFileSync(f('run.wt'), 'utf8') }), nodes: has('spend.over') ? [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] : [], ...(adopting && { user_message: process.argv[4], working_path: has('adopt.wrongpath') ? path.join(stateDir, 'elsewhere') : source.working_path, adopted_from_run_id: adopting, transcript_path: path.join(stateDir, 'logs', runId + '.jsonl') }) }); save(s); }
     const line = 'logs/' + runId + '.jsonl\\n';
-    if (has('print.split')) fs.writeSync(1, '[stand-in] Started\\nrun log ' + line.slice(0, 20));
+    const split = has('print.split');
+    if (split) fs.writeSync(1, '[stand-in] Started\\nrun log ' + line.slice(0, 20));
     else if (!has('print.none')) fs.writeSync(1, 'run log ' + line);
     // The run records its own pid and start time, then says hello with the same record.
     import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => {
@@ -158,7 +159,7 @@ if (process.argv.includes('--supervise')) {
       const sock = require('net').connect(${JSON.stringify(PIPE)});
       if (!has('run.nohello')) sock.write(JSON.stringify({ role: 'run', ...record }) + '\\n');
       if (has('run.exits')) sock.end(() => process.exit(0));
-      else sock.on('data', () => { if (has('complete.on.signal')) { set(runId, 'completed'); sock.end(() => process.exit(0)); } else fs.writeSync(1, line.slice(20)); });
+      else sock.on('data', () => { if (has('complete.on.signal')) { set(runId, 'completed'); sock.end(() => process.exit(0)); } else fs.writeSync(1, split ? line.slice(20) : 'run log ' + line); });
     });
     // The arguments name no script: Node is kept from loading one, and the open connection keeps the run alive.
     require('module').runMain = () => {};

@@ -64,7 +64,7 @@ export function comparePairs(ids, attempts, seed, { plumbing = false } = {}) {
 
 const statuses = ['scored', 'agent-failure', 'gate-failure', 'timeout', 'infrastructure-failure'];
 const reasons = ['accounting', 'authorization', 'isolation', 'launch', 'groom', 'READY', 'claim', 'build', 'patch', 'verifier',
-  'verifier-setup', 'verifier-report', 'cleanup'];
+  'verifier-setup', 'verifier-report', 'oracle-reply-missing', 'oracle-reply-invalid', 'oracle-reply-binding', 'cleanup'];
 
 function reportAttempt(attempt) {
   if (!attempt || !statuses.includes(attempt.status)) throw new Error('Invalid benchmark attempt status');
@@ -72,6 +72,7 @@ function reportAttempt(attempt) {
   const out = { status: attempt.status };
   if (attempt.status === 'scored') out.success = attempt.success;
   if (reasons.includes(attempt.reason)) out.reason = attempt.reason;
+  if (/^[a-f0-9]{64}$/.test(attempt.reportSha256 ?? '')) out.reportSha256 = attempt.reportSha256;
   for (const key of ['wallMs', 'inputTokens', 'outputTokens', 'nanoUsd']) {
     const value = attempt[key];
     out[key] = Number.isSafeInteger(value) && value >= 0 ? value : null;

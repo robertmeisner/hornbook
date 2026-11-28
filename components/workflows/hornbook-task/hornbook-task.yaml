@@ -186,8 +186,8 @@ nodes:
             {{skill-rules:ponytail}}
 
             Read $ARTIFACTS_DIR/reproduction.json every round. For a defect fix, the following failures qualify as blockers. In each case cite the fixed code's file:line and the record:
-            - Block if the record is missing, or if it says `none` although the task text shows a test can reach the defect.
-            Apply the remaining checks to records of a red run:
+            - Block if the record is missing or malformed (including `{}`). Evidence of a red run requires nonblank `commit`, `command`, `red` and `green` strings and a nonempty `tests` list of paths. Block if the record says `none` although the task text shows a test can reach the defect.
+            Skip the red-run checks only for a `none` record with a nonblank reason and no other fields, when the task text supports skipping reproduction. Otherwise apply all of these checks:
             - Block if `git diff --name-only <claim baseline> <commit>` lists a file outside test code. Use the task's `Claim baseline:`, or the review range's merge base when unavailable.
             - Block if the `red` line does not show the task's defect. Setup errors, missing imports, typos and failures for other behaviour do not count as a reproduction. Use `git show <commit>:<test path>` to confirm the named test and failing assertion exist at the red commit. Block if either is absent or cannot be verified there.
             - Block if the test at HEAD asserts less than at the red commit. Read `git diff <commit> HEAD -- <tests>`, including changes to test helpers and fixtures.

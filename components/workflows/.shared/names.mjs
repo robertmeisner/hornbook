@@ -139,9 +139,10 @@ export const stateName = (dir) => nameIn(dir, 'state');
 export const statePath = (dir, ...rel) => path.join(dir, stateName(dir), ...rel);
 
 // Resolve links before their '..' components, including links whose targets do not exist yet.
-function prospectiveRealpath(file) {
+// An absolute path is walked as written: path.resolve would collapse a '..' before the link ahead of it is followed.
+export function prospectiveRealpath(file) {
   try { return fs.realpathSync.native(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  const absolute = path.resolve(file), root = path.parse(absolute).root;
+  const absolute = path.isAbsolute(file) ? file : path.resolve(file), root = path.parse(absolute).root;
   const parts = (value) => value.split(process.platform === 'win32' ? /[\\/]+/ : /\/+/).filter(Boolean);
   let dir = root, pending = parts(absolute.slice(root.length)), links = 0;
   while (pending.length) {
@@ -159,7 +160,7 @@ function prospectiveRealpath(file) {
   }
   return dir;
 }
-const within = (child, parent) => {
+export const within = (child, parent) => {
   const rel = path.relative(parent, child);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };

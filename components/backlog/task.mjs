@@ -22,7 +22,7 @@ import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAn
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
-import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
+import { assertStoreSeparate, lockName, manifestName, prospectiveRealpath, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile, within } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 import { parseTaskArgs } from './lib/task-args.mjs';
 import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
@@ -183,6 +183,18 @@ function checkOwnershipPath(project, value) {
       if (fs.lstatSync(current).isSymbolicLink()) throw new Error(`path-ownership cannot resolve symlink or junction: ${value}`);
     } catch (e) { if (e.code === 'ENOENT') break; throw e; }
   }
+}
+
+// A claimed path is outside the repository when it is outside as text and through its links (DH-1121): it names no
+// repository file, so it is left out of the comparison. Neither the root, below it, nor a folder holding it is outside.
+function outsideRepository(root, value) {
+  const outside = (p) => !within(p, root) && !within(root, p);
+  // A wildcard entry stands for the folder holding its first wildcard segment, so only the part before it is classified.
+  const parts = value.split(process.platform === 'win32' ? /[\\/]/ : '/'), cut = parts.findIndex((part) => /[*?\[\]]/.test(part));
+  if (cut >= 0) value = parts.slice(0, cut).join('/');
+  if (!outside(path.resolve(root, value))) return false;
+  // Unnormalised on purpose: each link is followed before the '..' after it. An unresolvable path stays checked.
+  try { return outside(prospectiveRealpath(path.isAbsolute(value) ? value : `${root}${path.sep}${value}`)); } catch { return false; }
 }
 
 const sizeLine = (t) => `${t.id.padEnd(8)} ${t.class} ${t.chars} characters, ${t.criteria} criteria, ${t.steps} plan steps, ${t.paths} paths; `
@@ -3562,16 +3574,23 @@ const commands = {
     const own = model.derived(id);
     if (!holders.some((h) => h.id === id) && !(own.stage === 'VERIFY' && own.claim)) throw new Error(`path-ownership cannot find an active path claim for ${id}`);
     const { exclusive } = parallelSettings(model.hb);
-    for (const p of [...keys, ...holders.flatMap((h) => h.paths), ...exclusive]) checkOwnershipPath(call.project, p);
+    const root = fs.realpathSync(call.project);
+    const inside = (list) => list.filter((p) => !outsideRepository(root, p));
+    const outside = (holders.find((h) => h.id === id)?.paths ?? own.claim?.paths ?? []).filter((p) => outsideRepository(root, p));
+    const compared = holders.map((h) => ({ ...h, paths: inside(h.paths) }));
+    for (const p of [...keys, ...compared.flatMap((h) => h.paths), ...exclusive]) checkOwnershipPath(call.project, p);
     const rows = keys.map((p) => {
-      const matches = holders.filter((h) => h.id !== id).flatMap((h) => {
+      const matches = compared.filter((h) => h.id !== id).flatMap((h) => {
         const overlap = ownershipOverlap([p], h.paths, exclusive);
         return overlap.blocking.length ? [{ task: h.id, status: 'blocked' }] : overlap.shared.length ? [{ task: h.id, status: 'shared' }] : [];
       });
       const status = matches.some((h) => h.status === 'blocked') ? 'blocked' : matches.length ? 'shared' : 'clear';
       return { path: p || '.', status, holders: matches, reason: null };
     });
-    print(opts, { ledger: model.commit, task: id, advisory: true, paths: rows }, () => rows.map((r) => `${r.path}: ${r.status}${r.reason ? ` (${r.reason})` : ''}${r.holders.length ? ` ${r.holders.map((h) => `${h.task}:${h.status}`).join(', ')}` : ''}`).join('\n'));
+    print(opts, { ledger: model.commit, task: id, advisory: true, paths: rows, outside }, () => [
+      ...rows.map((r) => `${r.path}: ${r.status}${r.reason ? ` (${r.reason})` : ''}${r.holders.length ? ` ${r.holders.map((h) => `${h.task}:${h.status}`).join(', ')}` : ''}`),
+      ...outside.map((p) => `note: ${p} is outside the repository and is not compared`),
+    ].join('\n'));
   },
 
   // Replace a groomed, READY or claimed task's paths and record a path-change receipt binding the old and new versions.

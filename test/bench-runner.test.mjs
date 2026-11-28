@@ -94,8 +94,10 @@ if (argv[0] === '-m' && argv[1] === 'swebench.harness.run_evaluation') {
     if (process.env.HB_BENCH_FIXTURE_FAIL_GRADE === model) process.exit(1);
     const report = path.join(process.cwd(), 'logs', 'run_evaluation', opt('--run_id'), model, id, 'report.json');
     const failure = id === 'gamma-unresolved' && model === 'hb-bench-direct' ? ['test_a', 'test_b'] : [];
-    fs.mkdirSync(path.dirname(report), { recursive: true });
-    fs.writeFileSync(report, JSON.stringify({ [id]: { tests_status: { PASS_TO_PASS: { failure } } } }));
+    if (process.cwd() === path.dirname(opt('--predictions_path'))) {
+      fs.mkdirSync(path.dirname(report), { recursive: true });
+      fs.writeFileSync(report, JSON.stringify({ [id]: { tests_status: { PASS_TO_PASS: { failure } } } }));
+    }
     const patch = String(prediction.model_patch ?? '');
     if (!patch.trim()) empty.push(prediction.instance_id);
     else if (patch.includes('FIXED')) resolved.push(prediction.instance_id);
@@ -578,6 +580,11 @@ test('a batch resumes where it stopped', async () => {
   assert.equal(resumed.status, 0, resumed.stderr);
   assert.deepEqual(armStarts(batch.log(2)), startsFor(['epsilon-ok']));
   for (const { cwd } of armCalls(batch.log(2))) assert.ok(cwd.startsWith(interrupted + path.sep), cwd);
+  const evaluationCalls = (run) => calls(batch.log(run)).filter(({ prog, argv }) => prog === 'python3' && argv[0] === '-m');
+  const evaluations = [...evaluationCalls(1), ...evaluationCalls(2)];
+  assert.deepEqual(evaluations.map(({ cwd }) => path.basename(cwd)), ['beta-ok', 'beta-ok', 'epsilon-ok', 'epsilon-ok']);
+  assert.equal(new Set(evaluations.map(({ argv }) => argOf(argv, '--run_id'))).size, 4);
+  assert.equal(new Set(evaluations.map(({ argv }) => argOf(argv, '--report_dir'))).size, 4);
   const archives = fs.readdirSync(batch.work).filter((name) => name.startsWith('epsilon-ok.') && fs.statSync(path.join(batch.work, name)).isDirectory());
   assert.equal(archives.length, 1);
   assert.deepEqual(fs.readdirSync(path.join(batch.work, archives[0])), []);

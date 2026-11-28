@@ -112,11 +112,12 @@ const USAGE = `hb <command> [--project dir] [--help]
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
   outdated [--json]                     check pinned components and git bases against newest upstream
-  bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | --sample <n>)
-    [--work <dir>] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
-    run each instance once by a plain Claude Code session and once through the harness, grade both patches with the
-    official swebench harness, and write <work>/report.md; it refuses before any model call when the grader, Docker or
-    the dataset is missing. docs/guide/benchmark.md
+  bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>]
+    [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
+    Start with a dataset and selection. Run both arms, grade each pair and save it. Resume with the saved settings,
+    or grow a seeded sample. The report includes regressions, paired results and harness step costs.
+    Set HB_CLAUDE_CONFIG_DIR for a Claude subscription login. Costs are list prices on subscriptions.
+    docs/guide/benchmark.md
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
     what is ready and the numbers; read only
@@ -377,7 +378,7 @@ const HELP = {
   trust: 'hb trust <folder>...',
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
-  bench: 'hb bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | --sample <n>) [--work <dir>] [--model <provider>/<model>] [--effort <level>] [--hb <path>]',
+  bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--since <iso>] [--json]',
   clean: 'hb clean [--yes] [--json]',
   tools: 'hb tools',
@@ -422,7 +423,7 @@ const EXAMPLE = {
   trust: 'hb trust /path/to/shop /path/to/lab',
   probe: 'hb probe --list',
   outdated: 'hb outdated',
-  bench: 'hb bench --dataset princeton-nlp/SWE-bench_Lite --sample 5 --work ../bench-work --model claude/claude-sonnet-5-5',
+  bench: 'hb bench --dataset SWE-bench/SWE-bench_Verified --sample 10 --seed comparison --batch 2 --work ../bench-work --model claude/claude-haiku-5-5',
   report: 'hb report --since 2026-11-10',
   clean: 'hb clean (lists; --yes removes)',
   tools: 'hb tools',
@@ -458,23 +459,26 @@ function usageFailure(err) {
 
 let opts, positionals;
 try {
-  ({ values: opts, positionals } = parseArgs({
-    allowPositionals: true,
-    options: {
-      version: { type: 'boolean' },
-      days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-      locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
-      detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
-      port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
-      preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
-      builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
-      'give-up': { type: 'string' }, label: { type: 'string' },
-      limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
-      only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
-      dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
-      work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
-    },
-  }));
+  const options = {
+    version: { type: 'boolean' },
+    days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+    locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
+    detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
+    preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
+    builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
+    'give-up': { type: 'string' }, label: { type: 'string' },
+    limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
+    only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
+    dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
+    work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
+  };
+  const argv = process.argv.slice(2);
+  // Other commands, including run, still take a run ID after --resume.
+  const benchCommand = argv.includes('bench')
+    && parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0] === 'bench';
+  if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
+  ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
@@ -931,11 +935,10 @@ const commands = {
     if (opts.json) show(result);
     else console.log(formatOutdated(result));
   },
-  // One limited, repeatable public-benchmark comparison: both arms, the official grader, one report. It refuses before any
-  // model call, and a failed arm becomes an unresolved row while the next instance runs.
   bench() {
     const result = bench(project, {
       dataset: opts.dataset, datasetFile: opts['dataset-file'], instances: opts.instances, sample: opts.sample,
+      resume: opts.resume, batch: opts.batch, seed: opts.seed,
       work: opts.work, model: opts.model, effort: opts.effort, hb: opts.hb, print: toStderr,
     });
     console.log(result.report);

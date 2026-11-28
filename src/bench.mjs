@@ -1,10 +1,12 @@
-// DH-1057: one command runs the limited public-benchmark comparison and writes its report. The same instances are solved
+// One command runs a resumable public-benchmark comparison and writes its report. The same instances are solved
 // once by a plain Claude Code session (the direct arm) and once through the harness (the harness arm), both patches are
 // graded by the official SWE-bench harness, and one Markdown report holds the per-instance results and aggregates.
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runEnv } from './archon.mjs';
+import { comparePairs, selectTasks } from './bench-stats.mjs';
 import { localRemotePath, NEW_PROJECT_LIMITS } from './edit.mjs';
 import { countStep } from './evidence.mjs';
 import { builderIdentity, compiled, startEnv } from './identity.mjs';
@@ -12,7 +14,7 @@ import { EFFORTS, MODELS_FILE, parseNodes } from './models.mjs';
 import { manifestPath, statePath, workflowLayout } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { reconcileStream } from './trial.mjs';
-import { exists, readJson, walk, writeJson } from './util.mjs';
+import { bareFileName, exists, readJson, walk, writeJson, writeJsonAtomic } from './util.mjs';
 
 // The throwaway project's synthetic actor: it is every role of its task, and its decisions are recorded by the real
 // commands as automated benchmark approvals, never as a person's.
@@ -30,6 +32,8 @@ export const BENCH_CHECK = 'python3 -c "pass"';
 const DESCRIPTION_BEGIN = '<!-- SECTION:DESCRIPTION:BEGIN -->';
 const DESCRIPTION_END = '<!-- SECTION:DESCRIPTION:END -->';
 const ARMS = ['harness', 'direct'];
+const STEPS = ['groom', 'build', 'review', 'other'];
+const BATCH_FILE = 'batch.json';
 // The Claude Code direct session of one instance is one process; its stream can be large.
 const MAX_BUFFER = 256 * 1024 * 1024;
 
@@ -55,6 +59,7 @@ export const startsScript = (argv) => argv[0] === process.execPath && /\.(?:mjs|
 // The version a chosen `--hb` program reports; null when it prints none.
 function hbVersionOf(hb, env) {
   const res = execute([...hbArgv(hb), '--version'], { env, allowFail: true });
+  if (res.code !== 0) return null;
   const line = String(res.stdout ?? '').split('\n').map((l) => l.trim()).find((l) => /^hb \S+/.test(l));
   return line ? line.split(/\s+/)[1] : null;
 }
@@ -171,7 +176,7 @@ function readDataset(opts, env) {
 function selectInstances(opts, byId) {
   const label = opts.datasetFile ?? opts.dataset;
   if (opts.instances !== undefined) {
-    const ids = [...new Set(String(opts.instances).split(',').map((s) => s.trim()).filter(Boolean))];
+    const ids = instanceList(opts.instances);
     if (!ids.length) fail('bench --instances needs at least one instance id');
     for (const id of ids) if (!byId.has(id)) fail(`bench does not know instance id ${id} in ${label}`);
     return ids;
@@ -179,7 +184,8 @@ function selectInstances(opts, byId) {
   if (!/^[1-9]\d*$/.test(String(opts.sample))) fail(`bench --sample needs a positive whole number, not "${opts.sample}"`);
   const n = Number(opts.sample);
   if (n > byId.size) fail(`bench cannot sample ${n} instances from a dataset of ${byId.size}`);
-  return [...byId.keys()].sort().slice(0, n);
+  const ids = [...byId.keys()];
+  return opts.seed === undefined ? ids.sort().slice(0, n) : selectTasks(ids, n, opts.seed);
 }
 
 // The project the command runs in: its release supplies the default provider, model and effort.
@@ -234,10 +240,21 @@ export function releaseSteps(dir, archon) {
   } catch { return []; }
 }
 
-// Cost, tokens, tool calls, wall time and per-step bindings of the runs an arm started, from the throwaway project's
+function harnessStep(workflow, node) {
+  if (workflow === 'hornbook-groom') return 'groom';
+  if (workflow === 'hornbook-task') {
+    const step = node.replace(/-r\d+$/, '');
+    if (step === 'implement' || step === 'fix') return 'build';
+    if (step === 'review') return 'review';
+  }
+  if (workflow === 'hornbook-recheck' || workflow === 'hornbook-adjudicate') return 'review';
+  return 'other';
+}
+
+// Cost, tokens, tool calls and per-step bindings of the runs an arm started, from the throwaway project's
 // own run records; a value no record holds stays null rather than being guessed.
 function runEvidence(project, runIds) {
-  const evidence = { usd: null, input: null, output: null, toolCalls: null, wallMs: null, bindings: [] };
+  const evidence = { usd: null, input: null, output: null, toolCalls: null, bindings: [], nodes: [] };
   if (!runIds.length) return evidence;
   let lines;
   try { lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return evidence; }
@@ -250,7 +267,9 @@ function runEvidence(project, runIds) {
   evidence.usd = sumKnown(records.map((r) => r.costUsd));
   evidence.input = sumKnown(records.map((r) => r.tokens?.run?.input));
   evidence.output = sumKnown(records.map((r) => r.tokens?.run?.output));
-  evidence.wallMs = sumKnown(records.map((r) => (Number.isFinite(Date.parse(r.completedAt)) && Number.isFinite(Date.parse(r.startedAt)) ? Date.parse(r.completedAt) - Date.parse(r.startedAt) : null)));
+  evidence.nodes = records.flatMap((r) => (r.tokens?.nodes ?? [])
+    .filter((n) => typeof n?.node === 'string' && !n.includedIn && n.use !== 'none')
+    .map(({ node, input, output, costUsd }) => ({ step: harnessStep(r.workflow, node), input, output, costUsd })));
   evidence.toolCalls = sumKnown(records.flatMap((r) => Object.values(r.stepUsage ?? {}).map((s) => (Number.isInteger(s?.toolCalls) ? s.toolCalls : null))));
   evidence.bindings = stepBindings(records);
   return evidence;
@@ -305,9 +324,9 @@ function editDescription(dir, file, problem) {
 // One harness arm: a disposable project at the instance's base commit, its setup committed as the pre-task main, then a
 // task card taken through the real delivery route (groom, READY, claim, build, integrate). The patch is the diff from
 // the setup commit to the integrated head, so the harness setup never enters it.
-function runHarnessArm({ work, instance, hb, env, choice, harnessEffort }) {
-  const dir = path.join(work, folderOf(instance.instance_id), 'harness');
-  const arm = { ok: false, reason: null, patch: null, project: dir, usd: null, input: null, output: null, toolCalls: null, wallMs: null, bindings: [] };
+function runHarnessArm({ attempt, instance, hb, env, choice, harnessEffort }) {
+  const dir = path.join(attempt, 'harness');
+  const arm = { ok: false, reason: null, patch: null, project: dir, usd: null, input: null, output: null, toolCalls: null, bindings: [], nodes: [] };
   const runIds = [];
   let setup = null;
   try {
@@ -375,10 +394,10 @@ function runHarnessArm({ work, instance, hb, env, choice, harnessEffort }) {
 // throwaway project's runUsd and allowed to edit that clone (a headless session cannot answer a permission prompt, so
 // without acceptEdits its edits are denied and the arm produces no change). Its stream is kept under the work folder;
 // cost and tokens come from its result event and tool calls from its tool_use blocks.
-function runDirectArm({ work, instance, harnessDir, env, choice, effort, harnessEffort, cap }) {
-  const dir = path.join(work, folderOf(instance.instance_id), 'direct');
-  const streamFile = path.join(work, folderOf(instance.instance_id), 'direct-stream.jsonl');
-  const arm = { ok: false, reason: null, patch: null, usd: null, input: null, output: null, toolCalls: null, wallMs: null, cap };
+function runDirectArm({ attempt, instance, harnessDir, env, choice, effort, harnessEffort, cap }) {
+  const dir = path.join(attempt, 'direct');
+  const streamFile = path.join(attempt, 'direct-stream.jsonl');
+  const arm = { ok: false, reason: null, patch: null, usd: null, input: null, output: null, toolCalls: null, cap };
   try {
     fs.mkdirSync(path.dirname(dir), { recursive: true });
     git(['clone', '--quiet', repoUrl(instance.repo), dir], { env });
@@ -393,9 +412,7 @@ function runDirectArm({ work, instance, harnessDir, env, choice, effort, harness
     const built = throwawayRelease(harnessDir, archon);
     const models = Object.keys(built?.archon?.models ?? {}).length ? built.archon.models : { bench: { direct: { provider: choice.provider, model: choice.model } } };
     const directEnv = runEnv({ ...built, archon: { ...(built?.archon ?? archon), models } }, env);
-    const startedAt = Date.now();
     const res = execute(argv, { cwd: dir, env: directEnv, allowFail: true });
-    arm.wallMs = Date.now() - startedAt;
     fs.writeFileSync(streamFile, res.stdout);
     if (res.code !== 0) fail(`the claude session exited ${res.code}: ${oneLine(res.stderr) || 'no message'}`);
     const parsed = reconcileStream('claude', res.stdout, 'direct', streamFile);
@@ -414,39 +431,40 @@ function runDirectArm({ work, instance, harnessDir, env, choice, effort, harness
   return arm;
 }
 
-// Grade one arm's patches with the official harness, once for every instance it finished. A local dataset file is handed
-// to the grader as --dataset_path (a fixture grader reads it); a graded run uses --dataset, which reaches
-// swebench as --dataset_name.
-function gradeArm({ work, arm, opts, rows, env }) {
-  const predictions = rows.filter((row) => row.instance && row[arm]?.ok).map((row) => ({ instance_id: row.instance, model_name_or_path: `hb-bench-${arm}`, model_patch: row[arm].patch ?? '' }));
-  if (!predictions.length) return {};
-  const file = path.join(work, `predictions-${arm}.jsonl`);
-  fs.writeFileSync(file, `${predictions.map((p) => JSON.stringify(p)).join('\n')}\n`);
-  const reportDir = path.join(work, `grade-${arm}`);
+function readGradeJson(file) {
+  try { return readJson(file); } catch { return null; }
+}
+
+// Grade one patch in the instance's folder so the grader's relative logs follow the attempt.
+function gradeArm({ dir, arm, id, patch, opts, env }) {
+  const model = `hb-bench-${arm}`;
+  const runId = `${model}-${randomUUID()}`;
+  const file = path.join(dir, `predictions-${arm}.jsonl`);
+  fs.writeFileSync(file, `${JSON.stringify({ instance_id: id, model_name_or_path: model, model_patch: patch ?? '' })}\n`);
+  const reportDir = path.join(dir, `grade-${arm}`);
   fs.mkdirSync(reportDir, { recursive: true });
   const argv = ['python3', '-m', 'swebench.harness.run_evaluation',
     ...(opts.dataset !== undefined ? ['--dataset_name', opts.dataset] : ['--dataset_path', opts.datasetFile]),
-    '--predictions_path', file, '--report_dir', reportDir, '--run_id', `hb-bench-${arm}`, '--max_workers', '1',
-    '--instance_ids', ...predictions.map((p) => p.instance_id)];
-  const res = execute(argv, { env, allowFail: true });
+    '--predictions_path', file, '--report_dir', reportDir, '--run_id', runId,
+    '--max_workers', '1', '--instance_ids', id];
+  const res = execute(argv, { cwd: dir, env, allowFail: true });
   if (res.code !== 0) return { error: `the grader exited ${res.code}: ${oneLine(res.stderr) || oneLine(res.stdout) || 'no message'}` };
-  let report = null;
-  try {
-    for (const name of fs.readdirSync(reportDir).filter((f) => f.endsWith('.json'))) {
-      const candidate = readJson(path.join(reportDir, name), null);
-      if (Array.isArray(candidate?.resolved_ids) || Array.isArray(candidate?.unresolved_ids) || Array.isArray(candidate?.error_ids)) { report = candidate; break; }
-    }
-  } catch { /* no report */ }
-  if (!report) return { error: 'the grader wrote no report' };
-  const grade = {};
-  for (const { instance_id: id } of predictions) {
-    if ((report.resolved_ids ?? []).includes(id)) grade[id] = { result: 'resolved', patchApply: 'applied' };
-    else if ((report.error_ids ?? []).includes(id)) grade[id] = { result: 'unresolved', patchApply: 'failed' };
-    else if ((report.empty_patch_ids ?? []).includes(id)) grade[id] = { result: 'unresolved', patchApply: 'no patch' };
-    else if ((report.unresolved_ids ?? []).includes(id)) grade[id] = { result: 'unresolved', patchApply: 'applied' };
-    else grade[id] = { result: 'unresolved', patchApply: 'unknown' };
-  }
-  return { grade };
+
+  const reports = fs.readdirSync(reportDir).filter((f) => f.endsWith('.json'));
+  const summary = reports.map((name) => readGradeJson(path.join(reportDir, name)))
+    .find((r) => r && ['resolved_ids', 'unresolved_ids', 'error_ids', 'empty_patch_ids'].some((key) => Array.isArray(r[key])));
+  if (!summary) return { error: 'the grader wrote no report' };
+
+  const detail = readGradeJson(path.join(dir, 'logs', 'run_evaluation', runId, model, id, 'report.json'))?.[id];
+  if (detail?.infra_failure === true) return { error: 'the grader reported an infrastructure failure' };
+  const failures = detail?.tests_status?.PASS_TO_PASS?.failure;
+  const passToPass = Array.isArray(failures) ? failures.length : null;
+  const has = (key) => Array.isArray(summary[key]) && summary[key].includes(id);
+  if (has('resolved_ids')) return { result: 'resolved', patchApply: 'applied', passToPass };
+  if (has('error_ids')) return { result: 'unresolved', patchApply: detail?.patch_successfully_applied ? 'applied' : 'failed', passToPass };
+  if (has('empty_patch_ids')) return { result: 'unresolved', patchApply: 'no patch', passToPass };
+  if (has('unresolved_ids')) return { result: 'unresolved', patchApply: 'applied', passToPass };
+  return { error: 'the grader reported no result for this instance' };
 }
 
 function aggregate(rows, arm) {
@@ -457,32 +475,69 @@ function aggregate(rows, arm) {
   return {
     total, resolved,
     rate: total ? resolved / total : null,
-    wilson: resolved > 0 ? wilson(resolved, total) : null,
-    usd,
+    wilson: wilson(resolved, total),
+    regressions: mine.filter((row) => row.passToPass > 0).length,
+    input: sumKnown(mine.map((row) => row.input)),
+    output: sumKnown(mine.map((row) => row.output)),
     costPerTask: usd !== null && total ? usd / total : null,
     costPerResolved: resolved > 0 && usd !== null ? usd / resolved : null,
-    wallMs: sumKnown(mine.map((row) => row.wallMs)),
   };
 }
 
 const plain = (v, digits) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(digits) : 'n/a');
 const whole = (v) => (Number.isInteger(v) ? String(v) : 'n/a');
-const seconds = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? (ms / 1000).toFixed(1) : 'n/a');
 const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
-// The check the throwaway projects actually carry, read back from the first manifest bench wrote; null when no
-// throwaway project got that far, so the report never claims a declaration the project does not hold.
-function throwawayCheck(rows) {
-  for (const entry of rows) {
-    try {
-      const checks = readJson(manifestPath(entry.harness.project), {}).checks;
-      if (checks && typeof checks === 'object' && Object.keys(checks).length) return Object.values(checks).join('; ');
-    } catch { /* no manifest */ }
-  }
+// Read back the declaration the throwaway project actually carries.
+function throwawayCheck(dir) {
+  try {
+    const checks = readJson(manifestPath(dir), {}).checks;
+    if (checks && typeof checks === 'object' && Object.keys(checks).length) return Object.values(checks).join('; ');
+  } catch { /* no manifest */ }
   return null;
 }
 
-function writeReport({ work, ids, rows, choice, effort, cap, hbVersion, runningVersion, releaseId, dataset, steps, check }) {
+function resultRows(entries) {
+  return entries.flatMap((entry) => ARMS.map((arm) => {
+    const { ok, reason, usd, toolCalls, input, output } = entry[arm];
+    const grade = entry.grades[arm];
+    const row = { instance: entry.instance, arm, usd, toolCalls, input, output };
+    if (!ok) return { ...row, result: 'unresolved', patchApply: 'not run', note: reason };
+    if (grade.error) return { ...row, result: 'unresolved', patchApply: 'unknown', note: `grading failed: ${grade.error}` };
+    const note = grade.patchApply === 'failed' ? 'the grader reported an evaluation error (a patch that did not apply or failing tests)'
+      : grade.patchApply === 'no patch' ? 'the arm produced no change' : '';
+    return { ...row, ...grade, note };
+  }));
+}
+
+function pairedLine(entries, seed) {
+  const counts = { both: 0, harness: 0, direct: 0, neither: 0 };
+  const attempts = Object.fromEntries(entries.map((entry) => {
+    const outcome = (arm) => {
+      if (!entry[arm].ok) return { status: 'agent-failure' };
+      const grade = entry.grades[arm];
+      if (grade.error) return { status: 'infrastructure-failure', reason: grade.error };
+      return { status: 'scored', success: grade.result === 'resolved' };
+    };
+    const harness = outcome('harness'), plain = outcome('direct');
+    if (harness.status !== 'infrastructure-failure' && plain.status !== 'infrastructure-failure') {
+      if (harness.success && plain.success) counts.both++;
+      else if (harness.success) counts.harness++;
+      else if (plain.success) counts.direct++;
+      else counts.neither++;
+    }
+    return [entry.instance, { harness, plain }];
+  }));
+  const paired = comparePairs(entries.map((e) => e.instance), attempts, seed ?? 'hb-bench');
+  const points = (n) => (n * 100).toFixed(2);
+  const difference = paired.mean === null ? 'n/a' : `${points(paired.mean)} pp`;
+  const interval = paired.interval95 ? `${paired.interval95.map(points).join(' to ')} pp` : 'n/a';
+  const verdict = paired.inconclusive ? 'inconclusive' : paired.mean > 0 ? 'harness ahead' : 'direct ahead';
+  return `- Paired: both ${counts.both}, harness only ${counts.harness}, direct only ${counts.direct}, neither ${counts.neither}, excluded ${paired.excludedCount}; harness-minus-direct difference ${difference} (95% interval ${interval}); ${verdict}`;
+}
+
+function writeReport({ work, ids, rows, entries, seed, choice, effort, cap, hbVersion, runningVersion, releaseId, dataset, steps, check }) {
+  const nodes = entries.flatMap((entry) => entry.harness.nodes);
   const text = [
     '# hb bench report', '',
     `- Date: ${new Date().toISOString().slice(0, 10)}`,
@@ -496,19 +551,31 @@ function writeReport({ work, ids, rows, choice, effort, cap, hbVersion, runningV
     `- Cost cap per arm: $${cap.toFixed(2)} each (the throwaway project's limits.runUsd)`,
     `- Dataset: ${dataset}`,
     `- Instances: ${ids.join(', ')}`,
+    ...(seed !== undefined ? [`- Seed: ${seed}`] : []),
+    `- Saved results: ${entries.length}/${ids.length}`,
+    '- Subscription costs are list prices.',
+    pairedLine(entries, seed),
     '', '## Per-instance results', '',
-    '| Instance | Arm | Result | Patch apply | Cost (USD) | Tool calls | Input tokens | Output tokens | Wall time (s) | Note |',
+    '| Instance | Arm | Result | Patch apply | PASS_TO_PASS failures | Cost (USD) | Tool calls | Input tokens | Output tokens | Note |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-    ...rows.map((row) => `| ${[cell(row.instance), row.arm, row.result, row.patchApply, plain(row.usd, 4), whole(row.toolCalls), whole(row.input), whole(row.output), seconds(row.wallMs), cell(row.note ?? '')].join(' | ')} |`),
+    ...rows.map((row) => `| ${[cell(row.instance), row.arm, row.result, row.patchApply, whole(row.passToPass), plain(row.usd, 4), whole(row.toolCalls), whole(row.input), whole(row.output), cell(row.note ?? '')].join(' | ')} |`),
     '', '## Aggregates', '',
-    '| Arm | Resolved | Resolved rate | 95% Wilson interval | Cost per task (USD) | Cost per resolved task (USD) | Wall time (s) |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| Arm | Resolved | Resolved rate | 95% Wilson interval | Regressions | Input tokens | Output tokens | Cost per task (USD) | Cost per resolved task (USD) |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ...ARMS.map((arm) => {
       const a = aggregate(rows, arm);
-      return `| ${[arm, `${a.resolved}/${a.total}`, a.rate === null ? 'n/a' : `${Math.round(a.rate * 100)}%`, a.wilson ? `${Math.round(a.wilson[0] * 100)}–${Math.round(a.wilson[1] * 100)}%` : 'n/a', plain(a.costPerTask, 4), plain(a.costPerResolved, 4), seconds(a.wallMs)].join(' | ')} |`;
+      return `| ${[arm, `${a.resolved}/${a.total}`, a.rate === null ? 'n/a' : `${Math.round(a.rate * 100)}%`, a.wilson ? `${Math.round(a.wilson[0] * 100)}–${Math.round(a.wilson[1] * 100)}%` : 'n/a', a.regressions, whole(a.input), whole(a.output), plain(a.costPerTask, 4), plain(a.costPerResolved, 4)].join(' | ')} |`;
     }),
     '',
-    `Small sample (${ids.length} instance${ids.length === 1 ? '' : 's'}): this is a limited comparison, not an official leaderboard result, and it is not comparable with official SWE-bench submissions.`,
+    '| Harness steps | Input tokens | Output tokens | Cost (USD) |',
+    '| --- | --- | --- | --- |',
+    ...STEPS.map((step) => {
+      const group = nodes.filter((node) => node.step === step);
+      const sum = (field) => sumKnown(group.map((node) => node[field]));
+      return `| ${step} | ${whole(sum('input'))} | ${whole(sum('output'))} | ${plain(sum('costUsd'), 4)} |`;
+    }),
+    '',
+    `This comparison covers ${entries.length} instance${entries.length === 1 ? '' : 's'} and does not produce an official leaderboard result comparable with official SWE-bench submissions.`,
     '',
   ].join('\n');
   const file = path.join(work, 'report.md');
@@ -516,64 +583,187 @@ function writeReport({ work, ids, rows, choice, effort, cap, hbVersion, runningV
   return file;
 }
 
-// The whole command. Refusals happen before any model call; a failed arm becomes an unresolved row and the next
-// instance runs. It returns the report path, and removes nothing outside its work folder.
-export function bench(project, options = {}) {
-  const env0 = options.env ?? process.env;
-  if ((options.dataset !== undefined) === (options.datasetFile !== undefined)) fail('bench needs one dataset form: --dataset <name> or --dataset-file <path>');
-  if ((options.instances !== undefined) === (options.sample !== undefined)) fail('bench needs one instance form: --instances <id>[,<id>] or --sample <n>');
-  const release = projectRelease(project);
-  const choice = chooseModel(options.model, release);
-  const effort = options.effort ?? release?.archon?.effort ?? 'high';
-  if (!EFFORTS.includes(effort)) fail(`bench --effort must be one of ${EFFORTS.join(', ')}`);
-  const harnessEffort = release?.archon?.effort ?? effort;
-  // A relative --hb is resolved where the person typed it, not in each throwaway project.
-  const hb = options.hb === undefined ? (compiled ? process.execPath : path.resolve(process.argv[1])) : (/[\\/]/.test(options.hb) ? path.resolve(options.hb) : options.hb);
-  const exit = execute(['python3', '-c', 'import swebench'], { env: env0, allowFail: true });
-  if (exit.code !== 0) fail('bench needs python3 with the swebench package: run: python3 -m pip install swebench');
-  const docker = execute(['docker', 'info'], { env: env0, allowFail: true });
+function requireTools(env) {
+  const python = execute(['python3', '-c', 'import swebench'], { env, allowFail: true });
+  if (python.code !== 0) fail('bench needs python3 with the swebench package: run: python3 -m pip install swebench');
+  const docker = execute(['docker', 'info'], { env, allowFail: true });
   if (docker.code !== 0) fail('bench needs Docker reachable through docker info: start Docker, then run hb bench again');
   const which = process.platform === 'win32' ? 'where' : 'which';
-  const claude = execute([which, 'claude'], { env: env0, allowFail: true });
+  const claude = execute([which, 'claude'], { env, allowFail: true });
   if (claude.code !== 0 || !claude.stdout.trim()) fail('bench needs the Claude Code CLI on PATH for the direct arm: install claude and sign in');
-  const byId = readDataset(options, env0);
-  const ids = selectInstances(options, byId);
-  if (new Set(ids.map(folderOf)).size !== ids.length) fail('bench: two selected instance ids name one work folder');
+}
+
+const instanceList = (value) => [...new Set(String(value).split(',').map((s) => s.trim()).filter(Boolean))];
+const hbPath = (value) => /[\\/]/.test(value) ? path.resolve(value) : value;
+
+function givenSettings(options) {
+  return {
+    dataset: options.dataset,
+    'dataset-file': options.datasetFile === undefined ? undefined : path.resolve(options.datasetFile),
+    instances: options.instances === undefined ? undefined : instanceList(options.instances).join(','),
+    sample: options.sample === undefined ? undefined : String(options.sample),
+    seed: options.seed,
+    model: options.model,
+    effort: options.effort,
+    hb: options.hb === undefined ? undefined : hbPath(options.hb),
+  };
+}
+
+function resumeSettings(saved, given) {
+  const next = { ...saved };
+  for (const [key, value] of Object.entries(given)) {
+    if (value === undefined || value === saved[key]) continue;
+    // A seeded rank permits extending the saved prefix. Selection verifies the actual prefix before saving it.
+    if (key === 'sample' && saved.seed && /^[1-9]\d*$/.test(value) && Number(value) > Number(saved.sample)) {
+      next.sample = value;
+    } else {
+      fail(`bench --resume: --${key} was saved as ${JSON.stringify(saved[key]) ?? 'unset'}, given ${JSON.stringify(value)}`);
+    }
+  }
+  return next;
+}
+
+function checkFolders(ids) {
+  const folders = ids.map(folderOf);
+  if (new Set(folders.map((f) => f.toLowerCase())).size !== ids.length) fail('bench: two selected instance ids name one work folder');
+  for (const folder of folders) {
+    if (!bareFileName(folder) || [BATCH_FILE, 'report.md', 'archon-home'].includes(folder.toLowerCase())) {
+      fail(`bench: instance folder "${folder}" is reserved`);
+    }
+  }
+}
+
+function loadResult(dir, id) {
+  const file = path.join(dir, 'result.json');
+  const result = readJson(file, null);
+  if (result === null && !exists(file)) return null;
+  if (result?.instance !== id || ARMS.some((arm) => typeof result[arm]?.ok !== 'boolean'
+      || (result[arm].ok && !result.grades?.[arm]?.result && !result.grades?.[arm]?.error))) {
+    fail(`bench: invalid saved result in ${file}`);
+  }
+  return result;
+}
+
+function runInstance({ dir, work, instance, settings, env, choice, print, archived, resume }) {
+  const id = instance.instance_id;
+  const prefix = `${folderOf(id)}.interrupted-`;
+  const interrupted = resume && exists(dir);
+  if (interrupted) fs.renameSync(dir, path.join(work, prefix + randomUUID()));
+  // The harness's local bare origin is keyed by its path. An interrupted attempt may still own that origin.
+  const retry = interrupted || archived.has(folderOf(id));
+  const attempt = retry ? path.join(dir, `attempt-${randomUUID()}`) : dir;
+  const armEnv = retry ? { ...env, ARCHON_HOME: path.join(attempt, 'archon-home') } : env;
+  fs.mkdirSync(dir);
+  fs.mkdirSync(armEnv.ARCHON_HOME, { recursive: true });
+
+  const { hb, effort, harnessEffort } = settings;
+  print?.(`bench: ${id}: harness arm`);
+  const harness = runHarnessArm({ attempt, instance, hb, env: armEnv, choice, harnessEffort });
+  if (!harness.ok) print?.(`bench: ${id}: harness arm unresolved: ${harness.reason}`);
+  harness.check = throwawayCheck(harness.project);
+  if (!harness.bindings.length) harness.renderedSteps = releaseSteps(harness.project, { ...choice, effort: harnessEffort });
+  print?.(`bench: ${id}: direct arm`);
+  const direct = runDirectArm({
+    attempt, instance, harnessDir: harness.project, env: armEnv, choice, effort, harnessEffort, cap: manifestCap(harness.project),
+  });
+  if (!direct.ok) print?.(`bench: ${id}: direct arm unresolved: ${direct.reason}`);
+  const arms = { harness, direct };
+  const opts = { dataset: settings.dataset, datasetFile: settings['dataset-file'] };
+  const grades = Object.fromEntries(ARMS.filter((arm) => arms[arm].ok)
+    .map((arm) => [arm, gradeArm({ dir, arm, id, patch: arms[arm].patch, opts, env: armEnv })]));
+  const result = { instance: id, ...arms, grades };
+  writeJsonAtomic(path.join(dir, 'result.json'), result);
+  return result;
+}
+
+export function bench(project, options = {}) {
+  const env0 = options.env ?? process.env;
+  if (options.batch !== undefined && (!/^[1-9]\d*$/.test(String(options.batch)) || !Number.isSafeInteger(Number(options.batch)))) {
+    fail(`bench --batch needs a positive whole number, not "${options.batch}"`);
+  }
   const work = path.resolve(options.work ?? path.join(project, '..', 'bench-work'));
   const tree = insideCheckout(work, env0);
   if (tree) fail(`bench: the work folder ${work} is inside the git work tree ${tree}; --work must be outside every checkout`);
-  for (const id of ids) if (exists(path.join(work, folderOf(id)))) fail(`bench: ${path.join(work, folderOf(id))} already holds instance ${id}: choose another --work folder or remove it`);
-  const env = { ...env0, ARCHON_HOME: path.join(work, 'archon-home') };
-  fs.mkdirSync(env.ARCHON_HOME, { recursive: true });
-  const say = (line) => { if (options.print) options.print(line); };
-  const rows = [];
-  for (const id of ids) {
-    const instance = byId.get(id);
-    say(`bench: ${id}: harness arm`);
-    const harness = runHarnessArm({ work, instance, hb, env, choice, harnessEffort });
-    if (!harness.ok) say(`bench: ${id}: harness arm unresolved: ${harness.reason}`);
-    const cap = manifestCap(harness.project);
-    say(`bench: ${id}: direct arm`);
-    const direct = runDirectArm({ work, instance, harnessDir: harness.project, env, choice, effort, harnessEffort, cap });
-    if (!direct.ok) say(`bench: ${id}: direct arm unresolved: ${direct.reason}`);
-    rows.push({ instance: id, harness, direct });
+  const batchFile = path.join(work, BATCH_FILE);
+  const saved = readJson(batchFile, null);
+  if (options.resume && (!saved || saved.schema !== 1 || !Array.isArray(saved.ids) || !saved.ids.length)) {
+    fail(`bench --resume needs saved batch settings in ${batchFile}`);
   }
-  const grades = Object.fromEntries(ARMS.map((arm) => [arm, gradeArm({ work, arm, opts: options, rows, env })]));
-  const table = [];
-  for (const entry of rows) {
-    for (const arm of ARMS) {
-      const result = entry[arm];
-      const grade = grades[arm].grade?.[entry.instance] ?? null;
-      if (!result.ok) table.push({ instance: entry.instance, arm, result: 'unresolved', patchApply: 'not run', usd: result.usd, toolCalls: result.toolCalls, input: result.input, output: result.output, wallMs: result.wallMs, note: result.reason });
-      else if (grade) table.push({ instance: entry.instance, arm, ...grade, usd: result.usd, toolCalls: result.toolCalls, input: result.input, output: result.output, wallMs: result.wallMs, note: grade.patchApply === 'failed' ? 'the grader reported an evaluation error (a patch that did not apply or failing tests)' : grade.patchApply === 'no patch' ? 'the arm produced no change' : '' });
-      else table.push({ instance: entry.instance, arm, result: 'unresolved', patchApply: 'unknown', usd: result.usd, toolCalls: result.toolCalls, input: result.input, output: result.output, wallMs: result.wallMs, note: grades[arm].error ? `grading failed: ${grades[arm].error}` : 'the grader reported no result' });
+
+  const given = givenSettings(options);
+  const settings = options.resume ? resumeSettings(saved, given) : given;
+  if (!options.resume) {
+    if ((settings.dataset !== undefined) === (settings['dataset-file'] !== undefined)) fail('bench needs one dataset form: --dataset <name> or --dataset-file <path>');
+    if ((settings.instances !== undefined) === (settings.sample !== undefined)) fail('bench needs one instance form: --instances <id>[,<id>] or --sample <n>');
+    if (settings.seed !== undefined && (!settings.seed || settings.sample === undefined)) fail('bench --seed needs nonempty text and --sample');
+    const release = projectRelease(project);
+    const choice = chooseModel(settings.model, release);
+    const effort = settings.effort ?? release?.archon?.effort ?? 'high';
+    Object.assign(settings, {
+      schema: 1, model: `${choice.provider}/${choice.model}`, effort,
+      harnessEffort: release?.archon?.effort ?? effort,
+      hb: settings.hb ?? (compiled ? process.execPath : path.resolve(process.argv[1])),
+      releaseId: release ? readActive(project).release : null,
+    });
+  }
+  const choice = chooseModel(settings.model);
+  if (!EFFORTS.includes(settings.effort)) fail(`bench --effort must be one of ${EFFORTS.join(', ')}`);
+
+  const datasetOpts = { dataset: settings.dataset, datasetFile: settings['dataset-file'], instances: settings.instances, sample: settings.sample, seed: settings.seed };
+  let byId;
+  let ids = settings.ids;
+  const extended = options.resume && settings.sample !== saved.sample;
+  if (!options.resume || extended) {
+    if (!options.resume) requireTools(env0);
+    byId = readDataset(datasetOpts, env0);
+    ids = selectInstances(datasetOpts, byId);
+    if (extended && !saved.ids.every((id, i) => id === ids[i])) fail('bench --resume: the larger sample does not start with the saved instance ids');
+  }
+  checkFolders(ids);
+  if (!options.resume) {
+    const priorIds = saved?.schema === 1 && Array.isArray(saved.ids) ? saved.ids : [];
+    checkFolders([...new Set(priorIds)]);
+    for (const id of new Set([...ids, ...priorIds])) {
+      const dir = path.join(work, folderOf(id));
+      if (exists(dir)) fail(`bench: ${dir} already holds instance ${id}: choose another --work folder or remove it`);
     }
   }
-  // Per-step efforts: the run records' own bindings, else what the throwaway release's rendered workflows run each node at.
-  const bound = [...new Set(rows.flatMap((entry) => entry.harness.bindings ?? []))].sort();
-  const steps = bound.length ? bound : rows.map((entry) => releaseSteps(entry.harness.project, { provider: choice.provider, model: choice.model, effort: harnessEffort })).find((s) => s.length) ?? [];
-  const cap = rows.find((entry) => typeof entry.direct.cap === 'number')?.direct.cap ?? NEW_PROJECT_LIMITS.runUsd;
-  const running = builderIdentity().version;
-  const report = writeReport({ work, ids, rows: table, choice, effort, cap, hbVersion: options.hb === undefined ? running : (hbVersionOf(hb, env) ?? running), runningVersion: running, releaseId: release ? (readActive(project).release ?? null) : null, dataset: options.datasetFile ?? options.dataset, steps, check: throwawayCheck(rows) });
-  return { report, rows: table };
+
+  const env = { ...env0, ARCHON_HOME: path.join(work, 'archon-home') };
+  const hbVersion = hbVersionOf(settings.hb, env);
+  if (options.resume && hbVersion !== saved.hbVersion) {
+    fail(`bench --resume: hb --version was saved as ${saved.hbVersion}, given ${hbVersion ?? 'unavailable'}`);
+  }
+  if (!hbVersion) fail(`bench: ${settings.hb} did not report an hb version with --version`);
+
+  const dirOf = (id) => path.join(work, folderOf(id));
+  const results = new Map(options.resume ? ids.map((id) => [id, loadResult(dirOf(id), id)]) : []);
+  const pending = ids.filter((id) => !results.get(id)).slice(0, options.batch === undefined ? ids.length : Number(options.batch));
+  if (options.resume && pending.length) {
+    requireTools(env0);
+    byId ??= readDataset(datasetOpts, env0);
+  }
+  for (const id of pending) if (!byId.has(id)) fail(`bench --resume: saved instance ${id} is missing from the dataset`);
+  if (!options.resume || extended) writeJsonAtomic(batchFile, { ...settings, ids, hbVersion });
+  const archived = new Set(options.resume && pending.length ? fs.readdirSync(work)
+    .flatMap((name) => /^(.*)\.interrupted-[0-9a-f-]{36}$/.exec(name)?.[1] ?? []) : []);
+  for (const id of pending) {
+    const entry = runInstance({
+      dir: dirOf(id), work, instance: byId.get(id), settings, env, choice, print: options.print, archived, resume: options.resume,
+    });
+    results.set(id, entry);
+  }
+
+  const entries = ids.map((id) => results.get(id)).filter(Boolean);
+  // Prefer the run records' own bindings, then the rendered workflow efforts.
+  const bound = [...new Set(entries.flatMap((entry) => entry.harness.bindings))].sort();
+  const steps = bound.length ? bound : entries.find((entry) => entry.harness.renderedSteps?.length)?.harness.renderedSteps ?? [];
+  const cap = entries[0]?.direct.cap ?? NEW_PROJECT_LIMITS.runUsd;
+  const rows = resultRows(entries);
+  const report = writeReport({
+    work, ids, rows, entries, seed: settings.seed, choice, effort: settings.effort, cap, hbVersion,
+    runningVersion: builderIdentity().version, releaseId: settings.releaseId, dataset: datasetOpts.datasetFile ?? datasetOpts.dataset,
+    steps, check: entries.find((entry) => entry.harness.check)?.harness.check,
+  });
+  return { report, rows };
 }

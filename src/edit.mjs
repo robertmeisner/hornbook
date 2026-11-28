@@ -140,6 +140,9 @@ function addLocalRemote(dir) {
   // A project without a commit has nothing to publish yet; otherwise the current commit lands on main, tracking it, and
   // Archon's origin/HEAD names it too.
   if (git(dir, 'rev-parse', '--verify', '--quiet', 'HEAD').ok) {
+    // The Git LFS pre-push hook copies every reachable LFS object into the bare; say so before it starts (DH-1125, #96).
+    const lfs = git(dir, 'ls-files', '-z', '--', ':(attr:filter=lfs)').stdout.split('\0').filter(Boolean).length;
+    if (lfs > 0) console.error(`lfs: ${lfs} file(s) in this commit are tracked by Git LFS; pushing ${branch} to the new origin ${bare} lets the Git LFS pre-push hook copy every LFS object reachable from it into that folder, which for a large repository takes minutes and as much disk again, unless GIT_LFS_SKIP_PUSH=1 is set for hb init --local-remote; see the guide section "Projects that use Git LFS".`);
     const pushed = pushWorkflowRefs(dir, routeGit, ['-q', '-u'], [`${branch}:main`]);
     if (!pushed.ok) throw new Error(`git push -q -u origin ${branch}:main exited ${pushed.status}: ${pushed.err.slice(-800)}`);
     run('git', ['remote', 'set-head', 'origin', 'main'], { cwd: dir });

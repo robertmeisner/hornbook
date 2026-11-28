@@ -13,11 +13,11 @@
     },
     "hornbook-groom": {
       "draft-r1": {
-        "usd": 8.65,
+        "usd": 9,
         "samples": 20
       },
       "grill-structure-r1": {
-        "usd": 5.26,
+        "usd": 4.99,
         "samples": 20
       },
       "grill-risk-r1": {
@@ -95,7 +95,7 @@
     "hornbook-selftest": {},
     "hornbook-task": {
       "review-r1": {
-        "usd": 11.72,
+        "usd": 11.43,
         "samples": 20
       },
       "fix-r1": {

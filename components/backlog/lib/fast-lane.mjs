@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
+import { openQuestions } from './format.mjs';
 import { git } from './ledger.mjs';
 import { LOCK_NAMES, STATE_DIRS } from './names.mjs';
 
 const LIMITS = { maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 };
+const HARNESS_DIRS = [...STATE_DIRS, '.agents', '.claude', '.archon'];
+const SENSITIVE_PATH = /schema|migration|auth|contract|security|safety|secret|credential|permission/i;
 
 export function fastLaneSettings(hb = {}) {
   const value = hb.fastLane;
@@ -22,11 +26,46 @@ export function fastLaneSettings(hb = {}) {
 
 // Classes come from the path alone; the coordinator still inspects the exact diff before attesting.
 export function fastLanePathClass(file) {
-  if (LOCK_NAMES.includes(file) || [...STATE_DIRS, '.agents', '.claude', '.archon'].some((dir) => file.startsWith(`${dir}/`))) return 'harness';
+  if (LOCK_NAMES.includes(file) || HARNESS_DIRS.some((dir) => file.startsWith(`${dir}/`))) return 'harness';
   const parts = file.split('/'), name = parts.pop();
   if (parts.some((dir) => ['test', 'tests', 'docs', 'changelog.d', '.changeset'].includes(dir))
     || name.includes('.test.') || name === 'README.md' || name.startsWith('CHANGELOG')) return 'support';
   return 'source';
+}
+
+export function fastLaneCriteriaProblem(task) {
+  const { description, scope, acceptance } = task.sections;
+  if (!description.trim() || !scope.trim()) return 'description and scope are required';
+  if (acceptance.length < 1 || acceptance.length > 3 || acceptance.some((c) => !c.text.trim())) return 'one to three nonempty acceptance criteria are required';
+  const block = task.body.match(/<!-- AC:BEGIN -->([\s\S]*?)<!-- AC:END -->/)?.[1] ?? '';
+  const lines = block.split('\n').filter((line) => /^- \[([ xX])\]/.test(line));
+  if (lines.length !== acceptance.length || lines.some((line, i) => !new RegExp(`^- \\[([ xX])\\] #${i + 1} \\S`).test(line))) return 'acceptance criteria must be numbered consecutively';
+  return null;
+}
+
+export function fastLaneProposal(task, limits, { stage, condition, claim, children, hasDraft, hasSelection, checksNone }) {
+  if (!limits.enabled || !['IDEA', 'REFINING'].includes(stage) || condition === 'PAUSED' || claim || children.length || hasDraft || hasSelection) return null;
+  const reasons = [];
+  if (checksNone) reasons.push('the active release declares checks: none');
+  const criteria = fastLaneCriteriaProblem(task);
+  if (criteria) reasons.push(criteria);
+  const missing = ['po', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions'].filter((key) => !String(task.meta[key] ?? '').trim());
+  if (missing.length) reasons.push(`required fields are empty: ${missing.join(', ')}`);
+  if (openQuestions(task).some((q) => q.material)) reasons.push('a material question is open');
+
+  const paths = Array.isArray(task.meta.paths) ? task.meta.paths.filter((file) => file.trim()) : [];
+  if (!paths.length) reasons.push('field paths is empty');
+  const files = { source: 0, support: 0 };
+  for (const file of paths) {
+    const planned = posix.normalize(file.replaceAll('\\', '/'));
+    const kind = HARNESS_DIRS.includes(planned) ? 'harness' : fastLanePathClass(planned);
+    if (kind === 'harness') reasons.push(`planned path is harness-managed: ${file}`);
+    else files[kind]++;
+    if (SENSITIVE_PATH.test(file)) reasons.push(`planned path names a sensitive area: ${file}`);
+  }
+  if (files.source > limits.maxFiles) reasons.push(`planned paths exceed the source cap of ${limits.maxFiles}`);
+  if (files.support > limits.maxSupportFiles) reasons.push(`planned paths exceed the support cap of ${limits.maxSupportFiles}`);
+  return { eligible: reasons.length === 0, reasons };
 }
 
 export function fastLaneDiff(repo, base, head, limits, run = (cwd, args) => git(cwd, args).out) {

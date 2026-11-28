@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { importCommits, ledgerTip, makeProject, task, taskFile, tmp, writeJsonFile } from './backlog-helpers.mjs';
+
+test('status proposes the fast lane only when the task meets every sign', () => {
+  const { project, remote } = makeProject();
+  const id = 'DH-1', coordinator = 'claude:coord';
+  const status = () => task(project, ['status', id, '--json']);
+  const setLane = (enabled) => task(project, ['set', 'fastLane', JSON.stringify({ enabled, maxFiles: 1, maxSupportFiles: 1 })], { as: 'human:robert' });
+  task(project, ['init', '--prefix', 'DH'], { as: coordinator });
+  const [file, card] = taskFile(id, { title: 'Task 1' });
+  const original = card.replace('status: REFINING', 'status: IDEA');
+  // Supply a complete, never-drafted card: ordinary normative saves themselves record a draft receipt.
+  const save = (text) => importCommits(remote, 'refs/heads/hb/backlog', [{ files: { [file]: text } }]);
+  save(original);
+  const proposal = {
+    eligible: true, reasons: [],
+    command: `hb task fast-lane ${id} --attest observable --as ${coordinator}`,
+  };
+  setLane(true);
+  const before = ledgerTip(remote);
+  const idea = status();
+  assert.equal(idea.stage, 'IDEA');
+  assert.deepEqual(idea.fastLaneProposal, proposal);
+  assert.equal(ledgerTip(remote), before);
+  setLane(false);
+  assert.equal(status().fastLaneProposal, null);
+  setLane(true);
+
+  const ineligible = (reason) => {
+    const { fastLaneProposal } = status();
+    assert.equal(fastLaneProposal.eligible, false);
+    assert.equal(fastLaneProposal.command, undefined);
+    assert.equal(fastLaneProposal.reasons.length, 1);
+    assert.match(fastLaneProposal.reasons[0], reason);
+  };
+  for (const [text, reason] of [
+    [original.replace('#1 It works', '#1 One\n- [ ] #2 Two\n- [ ] #3 Three\n- [ ] #4 Four'), /one to three/],
+    [original.replace('#1 It works', '#2 It works'), /numbered consecutively/],
+    [original.replace('src/dh-1', 'src/AuthToken/util.mjs'), /AuthToken/],
+    [original.replace('src/dh-1', '.hornbook/bin/task.mjs'), /harness-managed/],
+    [original.replace('src/dh-1', '.archon'), /harness-managed/],
+    [original.replace('src/dh-1', 'src/one\n  - src/two'), /source cap/],
+    [original.replace('src/dh-1', 'docs/one\n  - docs/two'), /support cap/],
+    [original.replace('environment: local', 'environment: ""'), /environment/],
+    [original + '\n## Open Questions\n\n<!-- SECTION:HB_QUESTIONS:BEGIN -->\n- [ ] material: Which behavior?\n<!-- SECTION:HB_QUESTIONS:END -->\n', /material question/],
+  ]) {
+    save(text);
+    ineligible(reason);
+  }
+  save(card);
+
+  const state = path.join(project, '.harness');
+  const release = path.join(state, 'releases', 'graded-1.0.0');
+  const shared = path.join(release, 'archon/hornbook/.shared');
+  fs.mkdirSync(shared, { recursive: true });
+  writeJsonFile(state, 'active.json', { release: 'graded-1.0.0' });
+  writeJsonFile(release, 'release.json', { checks: 'none' });
+  writeJsonFile(shared, 'checks-declaration.json', { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
+  ineligible(/checks: none/);
+  writeJsonFile(release, 'release.json', { checks: [] });
+
+  task(project, ['fast-lane', id, '--attest', 'observable'], { as: coordinator });
+  const selected = status();
+  assert.equal(selected.fastLaneProposal, null);
+  assert.deepEqual(selected.gates.find((g) => g.into === 'READY').reasons, ['no PO approval for the current version']);
+  task(project, ['fast-lane', id, '--full'], { as: coordinator });
+  assert.equal(status().fastLaneProposal, null);
+
+  save(card.replace('Do DH-1.', 'Fix DH-1.'));
+  const changed = status();
+  assert.equal(changed.stage, 'REFINING');
+  assert.deepEqual(changed.fastLaneProposal, proposal);
+  task(project, ['record', id, 'draft', '--file', writeJsonFile(tmp(), 'draft.json', {})], { as: coordinator });
+  assert.equal(status().fastLaneProposal, null);
+  save(card.replace('Do DH-1.', 'Change DH-1.'));
+  assert.equal(status().fastLaneProposal, null);
+});

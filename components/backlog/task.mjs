@@ -3,7 +3,7 @@
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
 import { authorizationProblems, authorizationStatement, freezeSelection, handoverRequest } from './lib/handover.mjs';
-import { fastLaneSettings, fastLaneDiff } from './lib/fast-lane.mjs';
+import { fastLaneSettings, fastLaneDiff, fastLaneCriteriaProblem, fastLaneProposal } from './lib/fast-lane.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -2456,12 +2456,8 @@ const commands = {
       const none = checksNoneDeclaration();
       if (none) throw refuse(checksNoneRefusal(none));
       if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
-      const criteria = t.sections.acceptance;
-      if (!t.sections.description.trim() || !t.sections.scope.trim()) throw refuse('description and scope are required');
-      if (criteria.length < 1 || criteria.length > 3 || criteria.some((c) => !c.text.trim())) throw refuse('one to three nonempty acceptance criteria are required');
-      const block = t.body.match(/<!-- AC:BEGIN -->([\s\S]*?)<!-- AC:END -->/)?.[1] ?? '';
-      const lines = block.split('\n').filter((line) => /^- \[([ xX])\]/.test(line));
-      if (lines.length !== criteria.length || lines.some((line, i) => !new RegExp(`^- \\[([ xX])\\] #${i + 1} \\S`).test(line))) throw refuse('acceptance criteria must be numbered consecutively');
+      const problem = fastLaneCriteriaProblem(t);
+      if (problem) throw refuse(problem);
       return { message: `Select fast lane for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: opts.attest }, actor, 'coordinator')] };
     });
     print(opts, { id, ledger: res.commit }, opts.full ? `Full route selected for ${id}; run hb run hornbook-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; after inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
@@ -3684,13 +3680,27 @@ const commands = {
   status(opts) {
     const model = load(opts);
     const d = model.derived(opts._[0]);
-    const priority = priorityOf(task(model, d.id));
+    const t = task(model, d.id);
+    const priority = priorityOf(t);
+    let proposal = null;
+    if (opts.json) {
+      const limits = fastLaneSettings(model.hb);
+      const receipts = model.receipts.get(d.id) ?? [];
+      proposal = fastLaneProposal(t, limits, {
+        ...d,
+        hasDraft: receipts.some((r) => r.type === 'draft'),
+        hasSelection: limits.enabled && receipts.some((r) => r.type === 'fast-lane')
+          && countedReceipts(model, d.id).valid.some((r) => r.type === 'fast-lane' && versionContinues(model, d.id, r.taskVersion)),
+        checksNone: limits.enabled && checksNoneDeclaration(),
+      });
+      if (proposal?.eligible) proposal.command = `hb task fast-lane ${d.id} --attest observable --as ${d.roles.coordinator.holder}`;
+    }
     // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with; and the goal-fit
     // setting with whether this task has the coordinator's goal-fit record, which ready needs under goalFit required.
     let admission = null, admissionError = null, parallelMax = null, parallelError = null;
     try { admission = admissionSetting(model).value; } catch (e) { admissionError = e.message; }
     try { parallelMax = parallelSettings(model.hb).max; } catch (e) { parallelError = e.message; }
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, lease: model.lease(d.id), actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
   },
 
   who(opts) {

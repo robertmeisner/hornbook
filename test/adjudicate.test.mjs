@@ -106,7 +106,7 @@ describe('legacy code should findings (DH-726)', () => {
 });
 
 describe('hornbook-adjudicate proposal gate', () => {
-  test('missing, duplicate, extra, malformed and unresolvable entries fail closed without a proposal', () => {
+  test('the save gate reports unselected entries and fails closed on missing, duplicate, malformed and unresolvable selected entries', () => {
     const { project: p } = fixtures.tasks(1);
     grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
     const good = propose(p, 'task', 'run-1');
@@ -119,7 +119,7 @@ describe('hornbook-adjudicate proposal gate', () => {
     const [f1, f2] = good.selection.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, ...accept(f) }));
     const main = git(p, 'rev-parse', 'origin/main');
     const bad = {
-      missing: [f1], duplicate: [f1, f1, f2], extra: [f1, f2, { ...f1, finding: 'Z9' }],
+      missing: [f1], duplicate: [f1, f1, f2],
       disposition: [f1, { ...f2, disposition: 'maybe' }], reason: [f1, { ...f2, reason: ' ' }], 'no evidence': [f1, { ...f2, evidence: [] }],
       'missing file': [f1, { ...f2, evidence: ['evidence/nope.json'] }], 'outside evidence/': [f1, { ...f2, evidence: ['evidence/../provenance.json'] }],
       'unknown blob': [f1, { ...f2, evidence: [`${main}:nope.txt`] }], 'past the end': [f1, { ...f2, evidence: [`${main}:app.txt:99`] }], 'free text': [f1, { ...f2, evidence: ['I checked'] }],
@@ -138,6 +138,10 @@ describe('hornbook-adjudicate proposal gate', () => {
     assert.match(gateRun(p, ['check-adjudication', good.art]).stderr, /hash differs from the selection/);
     const wrong = checkProposal(good.bytes, { run: 'other', task: 'DH-1', subject: 'code', taskVersion: 'v', selection: good.selection.findings });
     assert.match(wrong.problems.join(), /run run-1, expected other.*subject task, expected code.*taskVersion/);
+    const extra = save(p, good, { findings: [f1, f2, { ...f1, finding: 'Z9' }] });
+    assert.equal(extra.res.status, 0, extra.res.stderr);
+    assert.deepEqual(JSON.parse(extra.bytes).findings, proposal.findings);
+    assert.ok(extra.res.stdout.split('\n').includes(`dropped ${f1.receipt}#Z9: not selected`), extra.res.stdout);
     // Load refuses an empty selection and a paused task.
     assert.match(propose(p, 'code', 'run-2').load.stderr, /no open material code findings/);
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });

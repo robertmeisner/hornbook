@@ -2476,7 +2476,8 @@ async function saveAdjudication(outDir) {
   for (const f of typeof taskFile === 'string' && Array.isArray(output?.findings) ? output.findings : []) {
     if (Array.isArray(f?.evidence)) f.evidence = f.evidence.map((ref) => taskFileReference(ref, taskFile, outDir));
   }
-  const bytes = buildProposal(readJson(path.join(outDir, 'selection.json')), output, readJson(path.join(outDir, 'provenance.json')).run);
+  const bytes = buildProposal(readJson(path.join(outDir, 'selection.json')), output, readJson(path.join(outDir, 'provenance.json')).run,
+    (id) => console.log(`dropped ${JSON.stringify(id).slice(1, -1)}: not selected`));
   const digest = await checkAdjudication(outDir, bytes);
   fs.writeFileSync(file, bytes);
   console.log(`proposal sha256 ${digest}`);

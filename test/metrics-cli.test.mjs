@@ -142,15 +142,16 @@ test('coverage distinguishes observed zero, unavailable results and known counts
   }
 });
 
-test('default bounds are seven days ending at invocation time and invalid inputs are refused', async () => {
+test('default bounds are seven days ending at invocation time and invalid inputs are refused', () => {
   const f = fixture('bounds');
-  const { metricWindows, metricsReport, readMetricSources } = await import('../src/metrics.mjs');
-  const now = Date.parse(end);
-  const input = { project: f.project, sources: readMetricSources(f.project) };
-  const [fixed] = metricsReport([input], metricWindows({}, now)).projects;
-  assert.equal(fixed.current.until, end);
-  const [p] = json(f.project).projects;
-  assert.ok(Number.isFinite(Date.parse(p.current.until)));
+  const clock = path.join(TEST_TMP, 'metrics-clock.cjs');
+  fs.writeFileSync(clock, `
+    Object.defineProperty(performance, 'timeOrigin', { value: ${Date.parse(end)} });
+    Date.now = () => ${Date.parse(end) + 1000};
+  `);
+  const result = invoke(f.project, ['--json'], { NODE_OPTIONS: `--require ${JSON.stringify(clock)}` });
+  const [p] = JSON.parse(success(result)).projects;
+  assert.equal(p.current.until, end);
   assert.equal(Date.parse(p.current.until) - Date.parse(p.current.since), 7 * 86400000);
   assert.equal(p.previous.until, p.current.since);
   assert.equal(Date.parse(p.previous.until) - Date.parse(p.previous.since), 7 * 86400000);

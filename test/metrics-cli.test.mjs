@@ -73,7 +73,8 @@ test('window fixture counts starts once in adjacent UTC windows and clips day an
   const table = out.split('\n').filter(line => line.startsWith('runs.count | '));
   assert.deepEqual(table, [p.current, p.previous].flatMap(window => window.rows.map(row => {
     const d = row.dimensions;
-    return `runs.count | ${d.workflow ?? (d.since ? `${d.since} to ${d.until}` : 'total')} | ${row.value} | ${row.sampleSize} | ${row.eligibleCount} | complete`;
+    const scope = d.workflow ? `Workflow | ${d.workflow}` : d.since ? `UTC bucket | ${d.since} to ${d.until}` : 'Total | all runs';
+    return `runs.count | ${scope} | ${row.value} | ${row.sampleSize} | ${row.eligibleCount} | complete`;
   })));
 });
 
@@ -96,11 +97,15 @@ test('release fixture uses starting provenance and leaves check-time-only or con
   f.run('old', start, { record: { provenance: { release: 'old' } }, journalRow: { release: 'old', at: '2026-11-03T00:00Z' } });
   f.run('unknown', start, { journalRow: { release: 'new', at: '2026-11-03T00:00Z' } });
   const out = success(invoke(f.project, [...current, '--by', 'release']));
-  assert.match(out, /^runs.count \| old \| 1 \|/m);
-  assert.match(out, /^runs.count \| unattributed \| 1 \|/m);
+  assert.match(out, /^runs\.count \| Release \| old \| 1 \|/m);
+  assert.match(out, /^runs\.count \| Release \| unattributed \| 1 \|/m);
   f.run('conflict', start, { record: { provenance: { release: 'old' } }, journalRow: { release: 'new' } });
+  f.append({ run: 'bound-at-launch', workflow: 'hornbook-task', deliveryLaunch: { release: 'old' } });
+  f.run('bound-at-launch', start, { journalRow: { release: 'new' } });
+  f.append({ run: 'conflicting-launch', workflow: 'hornbook-task', deliveryLaunch: { release: 'new' } });
+  f.run('conflicting-launch', start, { record: { provenance: { release: 'old' } } });
   const [p] = json(f.project, ...current, '--by', 'release').projects;
-  assert.deepEqual(rows(p.current).slice(2), [[{ release: 'old' }, 1], [{ release: null }, 2]]);
+  assert.deepEqual(rows(p.current).slice(2), [[{ release: 'old' }, 2], [{ release: null }, 3]]);
 });
 
 test('coverage distinguishes observed zero, unavailable results and known counts with gaps', () => {
@@ -151,10 +156,11 @@ test('default bounds are seven days ending at invocation time and invalid inputs
     [['--since', '2026-02-30'], /--since/],
     [['--until', '2026-11-04T12:00'], /--until/],
     [['--since', '2026-11-04', '--until', '2026-11-04'], /range/],
-    [['--since', '-271821-04-20', '--until', '2026-11-04'], /preceding/],
+    [['--since=-271821-04-20', '--until', '2026-11-04'], /preceding/],
     [['--by', 'month'], /--by/],
     [['--project', path.join(f.project, 'absent')], /project/],
     [['--project', f.journal], /project/],
+    [['--project', TEST_TMP], /no Hornbook project/],
   ]) {
     const result = invoke(f.project, args);
     assert.notEqual(result.status, 0);
@@ -167,13 +173,15 @@ test('read-boundary fixture works offline and checks each checkout without writi
   const f = fixture('offline', '.hornbook', { release: 'older', builder: { version: '0.0.1' }, history: [] });
   const gated = fixture('gated', '.harness', { release: 'future', builder: { version: '999.0.0' }, history: [] });
   f.run('one', start);
-  const git = spawnSync('git', ['init', '-q', f.project], { encoding: 'utf8' });
-  assert.equal(git.status, 0, git.stderr);
+  for (const args of [['init', '-q'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture']]) {
+    const git = spawnSync('git', args, { cwd: f.project, encoding: 'utf8' });
+    assert.equal(git.status, 0, git.stderr);
+  }
   const user = path.join(TEST_TMP, 'metrics-user');
   fs.mkdirSync(user);
   const binaries = path.join(TEST_TMP, 'metrics-bin');
   fs.mkdirSync(binaries);
-  const found = spawnSync('which', ['git'], { encoding: 'utf8' });
+  const found = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' });
   assert.equal(found.status, 0, found.stderr);
   fs.symlinkSync(found.stdout.trim(), path.join(binaries, 'git'));
   const proc = path.join(TEST_TMP, 'metrics-proc');
@@ -198,5 +206,39 @@ test('read-boundary fixture works offline and checks each checkout without writi
   assert.equal(refused.status, 1);
   assert.equal(refused.stdout, '');
   assert.match(refused.stderr, /this hb is older/);
+  const override = invoke(f.project, current, { ...env, HB_PASS_OLD_RELEASE: '1' });
+  assert.equal(override.status, 1);
+  assert.equal(override.stdout, '');
+  assert.match(override.stderr, /HB_PASS_OLD_RELEASE.*cannot be used/);
   assert.deepEqual(snapshot(), before);
+});
+
+test('sources retain launch, status and activation times without filling missing timestamps', async () => {
+  const { readMetricSources } = await import('../src/metrics.mjs');
+  const f = fixture('observations', '.harness', {
+    release: 'new', history: [{ release: 'old', at: start }, { release: 'new' }],
+  });
+  f.append({ run: 'one', workflow: 'harness-task', launch: 'name', at: start });
+  f.append({ run: 'one', workflow: 'hornbook-task', verdict: 'paused', at: '2026-11-03T01:00+01:00', diagnostic: 'private' });
+  f.append({ run: 'two', workflow: 'custom-workflow', launch: 'name', state: 'starting' });
+  const { runs, launches, statuses, activations, coverage } = readMetricSources(f.project);
+  assert.deepEqual(runs, []);
+  assert.deepEqual(launches, [
+    { run: 'one', workflow: 'hornbook-task', at: Date.parse(start), attempt: null, release: null },
+    { run: 'two', workflow: 'custom-workflow', at: null, attempt: null, release: null },
+  ]);
+  assert.deepEqual(statuses, [
+    { run: 'one', workflow: 'hornbook-task', at: Date.parse('2026-11-03T00:00Z'), attempt: null, status: null, verdict: 'paused' },
+    { run: 'two', workflow: 'custom-workflow', at: null, attempt: null, status: 'starting', verdict: null },
+  ]);
+  assert.deepEqual(activations, [{ release: 'old', at: Date.parse(start) }, { release: 'new', at: null }]);
+  assert.equal(coverage.journal.unknownTimes, 1);
+  assert.deepEqual(coverage.activations, { status: 'partial', invalid: 1 });
+  const retained = fixture('retained-only', '.harness', null);
+  retained.run('old-record', preceding, { journalRow: { verdict: 'blocked' } });
+  retained.run('old-record', start, { record: { run: undefined } });
+  assert.equal(readMetricSources(retained.project).runs[0].verdict, 'passed');
+  const [p] = json(retained.project, ...current).projects;
+  assert.equal(p.current.rows[0].value, 1);
+  assert.equal(p.coverage.activations.status, 'missing');
 });

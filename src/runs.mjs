@@ -3,7 +3,7 @@ import path from 'node:path';
 import { readJson } from './util.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
-export function calculateReport(content, records, { days = '7', end, now = new Date() } = {}) {
+export function calculateReport(content, records, { days = '7', end, now = new Date() } = {}, { latest, unreadableLines } = latestVerdicts(content)) {
   end ??= now.toISOString().slice(0, 10);
   if (!/^\d+$/.test(days) || !Number.isSafeInteger(Number(days)) || Number(days) < 1) throw new Error(`invalid days: ${days}`);
   const last = new Date(`${end}T00:00:00Z`);
@@ -11,10 +11,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   const firstDate = new Date(+last - (Number(days) - 1) * 86400000);
   if (!Number.isFinite(+firstDate)) throw new Error(`invalid days: ${days}`);
   const first = firstDate.toISOString().slice(0, 10);
-  const latest = new Map(); let unreadableLines = 0, notReported = 0;
-  for (const line of (content ?? '').split('\n').filter(Boolean)) {
-    try { const x = JSON.parse(line); if (typeof x?.run === 'string' && x.verdict) latest.set(x.run, x); } catch { unreadableLines++; }
-  }
+  let notReported = 0;
   const groups = new Map(), bindings = new Map(), cache = new Map(), byRelease = new Map();
   for (const entry of latest.values()) {
     const record = records.get(entry.run);
@@ -130,19 +127,54 @@ function selftestKind(record, verdict) {
   return probe ? 'probeBlocks' : 'other';
 }
 
-export function report(project, options = {}) {
-  const file = statePath(project, 'runs.jsonl');
-  let content;
-  try { content = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; content = null; }
-  const latest = new Map();
+export function readRunJournal(project) {
+  try { return fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; return null; }
+}
+
+export function* runJournalRows(content) {
   for (const line of (content ?? '').split('\n')) {
-    try { const entry = JSON.parse(line); if (typeof entry?.run === 'string' && entry.verdict) latest.set(entry.run, entry); } catch { /* malformed lines are counted by calculateReport */ }
+    if (!line) continue;
+    try { yield { row: JSON.parse(line) }; }
+    catch { yield { invalid: true }; }
   }
+}
+
+export function runRecordReader(project) {
+  const cache = new Map();
+  return (artifacts) => {
+    if (typeof artifacts !== 'string') return { status: 'missing' };
+    const file = path.resolve(project, artifacts, 'run-record.json');
+    if (!cache.has(file)) {
+      try {
+        const record = readJson(file);
+        cache.set(file, record && typeof record === 'object' && !Array.isArray(record)
+          ? { status: 'readable', record } : { status: 'invalid' });
+      } catch (e) {
+        cache.set(file, { status: e.code === 'ENOENT' ? 'missing' : 'invalid' });
+      }
+    }
+    return cache.get(file);
+  };
+}
+
+function latestVerdicts(content) {
+  const latest = new Map();
+  let unreadableLines = 0;
+  for (const { row, invalid } of runJournalRows(content)) {
+    if (invalid) unreadableLines++;
+    if (typeof row?.run === 'string' && row.verdict) latest.set(row.run, row);
+  }
+  return { latest, unreadableLines };
+}
+
+export function report(project, options = {}) {
+  const content = readRunJournal(project);
+  const verdicts = latestVerdicts(content);
+  const readRecord = runRecordReader(project);
   const records = new Map();
-  for (const entry of latest.values()) {
-    try { records.set(entry.run, typeof entry.artifacts === 'string' ? readJson(path.resolve(project, entry.artifacts, 'run-record.json'), null) : null); } catch { records.set(entry.run, null); }
-  }
-  return { ...calculateReport(content, records, options), file: stateRel(project, 'runs.jsonl') };
+  for (const entry of verdicts.latest.values()) records.set(entry.run, readRecord(entry.artifacts).record);
+  return { ...calculateReport(content, records, options, verdicts), file: stateRel(project, 'runs.jsonl') };
 }
 
 export function formatReport(r) {

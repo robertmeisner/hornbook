@@ -44,8 +44,9 @@ test('recorded exact interpretation and done decisions reach claimant next-step 
   assert.doesNotMatch(unanswered, /hb run hornbook-task|hb run --resume/);
   task(project, ['interpret', 'DH-1', '--run', runId, '--question', items[1], '--done', 'Completed in the named checkout.'], { as: 'human:robert' });
   const answered = run(project, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout;
-  assert.ok(answered.includes(`hb run --resume ${runId} --as codex:w1`), answered);
-  assert.doesNotMatch(answered, /hb run hornbook-task|hb deliver/);
+  // A criterion interpretation is applied only by an implement step, so the claimant gets a fresh run, not a resume.
+  assert.ok(answered.includes('hb run hornbook-task --task DH-1 --as codex:w1'), answered);
+  assert.doesNotMatch(answered, /hb run --resume|hb deliver/);
   fs.unlinkSync(path.join(project, '.harness/runs.jsonl'));
   const missingJournal = run(project, ['next-step', 'DH-1'], { as: 'codex:w1' });
   assert.equal(missingJournal.status, 0, missingJournal.stderr);

@@ -372,7 +372,7 @@ Not exercised, because the preload leaves these on Node: the `-e` wrapper at `te
   - † checking a failed run as text prints the folder its launch recorded
   - a waited harness-adjudicate run prints only its proposal bytes on stdout, with the digest of inspection on stderr, and records nothing
   - a running run without provenance.json is waited for with one still-starting line, then recorded once the file is readable
-  - a run Archon reports ended or paused with no readable provenance.json is refused at once, with nothing recorded
+  - a run Archon reports ended or paused with no readable provenance.json is refused at once, with nothing recorded; since DH-1128 this refusal applies to every run except one Archon marks failed at launch (`launch_failed`), which `hb run --check` and `--wait` record once as `launch-failed` with Archon's cause and report with its incomplete workspace and removal command, deleting nothing (`test/launch-failed-workspace.test.mjs`)
   - --check on a running run without provenance.json keeps refusing at once
   - records one retirement line and writes no verdict or run record
   - refuses a run that is not settled, writing nothing

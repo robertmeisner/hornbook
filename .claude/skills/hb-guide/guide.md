@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.269.
+Applies to builder 0.12.270.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -28,6 +28,8 @@ Use `git remote get-url --push --all origin` to confirm every expected push dest
 When setting up a project, `hb init` warns if an existing `origin` could expose the `hb/backlog` ledger or `hb/task/*` branches. Check who can access its push destinations before `hb apply` or ledger setup, including when you run `hb apply` directly. See [Install and initialise](guide/getting-started.md#install-and-initialise). To keep the ledger and task branches off a public `origin`, set up [a private workflow remote](guide/getting-started.md#a-private-workflow-remote) before `hb apply`; then `hb init` names each remote's role instead.
 
 For task, integrate, adjudicate and recheck workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
+
+When an unclaimed task would otherwise be groomed, `hb deliver` can offer the fast lane for confirmation. A PO-requested regrill takes precedence. See [Fast lane for small changes](guide/overview.md#fast-lane-for-small-changes) for the signs it checks.
 
 Use `hb bench` to compare harness and direct outcomes in resumable batches, with a seeded sample and per-step harness costs. [Benchmark comparison](guide/benchmark.md#the-command)
 

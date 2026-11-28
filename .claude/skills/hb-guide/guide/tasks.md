@@ -144,7 +144,7 @@ The coordinator sets priority at creation and reviews it before each batch and a
    hb deliver APP-1 --as claude:me
    ```
 
-   For a task nobody has claimed at IDEA or REFINING the call launches the `hornbook-groom` workflow, waits for it, records its result and returns `approval-required` with the groomed Description, Scope, Excluded and Acceptance Criteria and the exact `hb task ready` command of step 4, in place of the separate groom, wait and record steps; [the trial driver section](maintainers.md#trial-driver) has the whole decision order and every stop. The workflow is also the by-hand route (the form for a task someone holds, with `--claimed`, and for a run-local message):
+   For a task nobody has claimed at IDEA or REFINING, the call returns `fast-lane-proposed` with the confirmation and decline commands if an eligible task would otherwise be groomed. On the ordinary groom route, the call launches `hornbook-groom`, waits for it and records its result. When only PO approval remains, `approval-required` carries the Description, Scope, Excluded and Acceptance Criteria and the exact `hb task ready` command of step 4. See [the trial driver section](maintainers.md#trial-driver) for the decision order and each stop. The workflow is also the by-hand route (the form for a task someone holds, with `--claimed`, and for a run-local message):
 
    ```bash
    hb run hornbook-groom --task APP-1 --as claude:me
@@ -283,7 +283,7 @@ A person who is the product owner, owner, coordinator and implementer of their t
 
 2. **Create.** `hb task new "Title" --description "<what you want and why>" --as human:<name>` prints the single `hb deliver` line, then the close lines.
 
-3. **Deliver to the approval.** `hb deliver <id> --as human:<name>` grooms, waits for the run, records it and stops at `approval-required` with the groomed sections and the approval command. It also stops where you must act: `confirmation-required` when open findings were weighed (read each disposition, then run the `--digest` command it prints), the `hb task goal-fit` command that `approval-required` names first under `goalFit required`, and `blocked` for a launch without an admission or a groom that failed, was blocked or split the task (read the text and the run it names).
+3. **Deliver to the approval.** Run `hb deliver <id> --as human:<name>`. At `fast-lane-proposed`, inspect the criteria, run the printed command to confirm or decline, and rerun delivery. A confirmed lane can reach `approval-required` without a groom. On the full route, delivery runs, waits for and records the groom. At `approval-required`, delivery prints the task sections and the approval command. It also stops where you must act: `confirmation-required` when open findings were weighed (read each disposition, then run the `--digest` command it prints), the `hb task goal-fit` command that `approval-required` names first under `goalFit required`, and `blocked` for a launch without an admission or a groom that failed, was blocked or split the task (read the text and the run it names).
 
 4. **Approve.** `hb task ready <id> --channel "<your words and where you said them>" --as human:<name>` is your decision as product owner; delivery never records it.
 

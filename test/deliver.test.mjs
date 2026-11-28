@@ -362,7 +362,7 @@ const approvalGate = [{ into: 'READY', ok: false, reasons: ['no PO approval for 
 
 // The injected parts of one delivery over fixtures: the task script, the Archon run list, the journals and the launches.
 // `extra` overrides or, with an undefined value, restores the real implementation that key would default to.
-function deliveryDeps({ stage, claim = { actor: { id: AT } }, gates = [], fastLaneProposal, listing = () => [], resume, launch, extra = {} }) {
+function deliveryDeps({ stage, claim = { actor: { id: AT } }, gates = [], po = 'human:po', fastLaneProposal, listing = () => [], resume, launch, extra = {} }) {
   const at = { stage, claim, gates };
   const calls = [], resumed = [];
   const deps = {
@@ -370,7 +370,7 @@ function deliveryDeps({ stage, claim = { actor: { id: AT } }, gates = [], fastLa
     admission: 'the coordinator confirmed the instruction and the capacity', recordAdmission: () => {}, sayAdmission: () => {},
     now: () => '2026-01-01T00:00:00.000Z',
     task: (_project, args) => {
-      if (args[0] === 'show') return { ledger: 'l', version: 'v', meta: { coordinator: AT, po: 'human:po', owner: 'human:owner' }, sections: { description: '', scope: '', excluded: '', acceptance: '- [ ] #1 criteria' } };
+      if (args[0] === 'show') return { ledger: 'l', version: 'v', meta: { coordinator: AT, po, owner: 'human:owner' }, sections: { description: '', scope: '', excluded: '', acceptance: '- [ ] #1 criteria' } };
       if (args[0] === 'history') return { ledger: 'l', history: [] };
       return { ledger: 'l', version: 'v', stage: at.stage, fastLane: null, fastLaneProposal, claim: at.claim, open: { task: [], code: [] }, children: [], gates: at.gates };
     },
@@ -388,10 +388,12 @@ test('delivery proposes the fast lane before launching a groom', async () => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-proposal-'));
   fs.mkdirSync(path.join(project, '.git'));
   const command = `hb task fast-lane DH-1 --attest observable --as ${AT}`;
-  for (const actor of [AT, 'human:po']) {
+  const po = 'human:po(qa)';
+  for (const [actor, as] of [[AT, AT], [po, "'human:po(qa)'"]]) {
     const writes = [];
     const deps = deliveryDeps({
       stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no grill receipt'] }],
+      po,
       fastLaneProposal: { eligible: true, reasons: [], command },
       launch: () => ({ run: 'groom-new', status: 'completed', verdict: 'passed', recorded: { proposalApplied: true } }),
       extra: { recordAdmission: (...args) => writes.push(args) },
@@ -403,8 +405,8 @@ test('delivery proposes the fast lane before launching a groom', async () => {
     assert.equal(result.outcome, 'fast-lane-proposed');
     assert.equal(result.command, command);
     assert.ok(result.nextAction.includes(command));
-    assert.ok(result.nextAction.includes(`hb task fast-lane DH-1 --full --as ${actor}`));
-    assert.ok(result.nextAction.includes(`hb deliver DH-1 --as ${actor}`));
+    assert.ok(result.nextAction.includes(`hb task fast-lane DH-1 --full --as ${as}`));
+    assert.ok(result.nextAction.includes(`hb deliver DH-1 --as ${as}`));
   }
 });
 

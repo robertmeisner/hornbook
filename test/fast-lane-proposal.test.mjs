@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { importCommits, ledgerTip, makeProject, refine, task, taskFile, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
-test('status proposes the fast lane only when the task meets every sign', () => {
+test('status proposes the fast lane only when the task meets every sign', async (t) => {
   const { project, remote } = makeProject();
   const id = 'DH-1', coordinator = 'claude:coord';
   const status = () => task(project, ['status', id, '--json']);
@@ -24,6 +24,17 @@ test('status proposes the fast lane only when the task meets every sign', () => 
   assert.equal(idea.stage, 'IDEA');
   assert.deepEqual(idea.fastLaneProposal, proposal);
   assert.equal(ledgerTip(remote), before);
+  await t.test('a split parent awaiting children gets no proposal', () => {
+    save(original.replace('labels: []', 'labels: []\nexpected_children: [DH-3]'));
+    const parent = status();
+    assert.deepEqual(parent.children, []);
+    assert.equal(parent.fastLaneProposal, null);
+  });
+  await t.test('the confirmation command quotes a coordinator with shell metacharacters', () => {
+    save(original.replace('coordinator: claude:coord', 'coordinator: claude:coord(qa)'));
+    assert.equal(status().fastLaneProposal.command, "hb task fast-lane DH-1 --attest observable --as 'claude:coord(qa)'");
+  });
+  save(original);
   setLane(false);
   assert.equal(status().fastLaneProposal, null);
   setLane(true);
@@ -90,6 +101,12 @@ test('status proposes the fast lane only when the task meets every sign', () => 
   assert.deepEqual(edited.fastLaneProposal, {
     ...proposal,
     command: `hb task fast-lane DH-2 --attest observable --as ${coordinator}`,
+  });
+  await t.test('a current PO decline suppresses the proposal until the card changes', () => {
+    task(project, ['ready', 'DH-2', '--decline', '--channel', 'fixture PO declined this version'], { as: 'human:robert' });
+    assert.equal(task(project, ['status', 'DH-2', '--json']).fastLaneProposal, null);
+    refine(project, 'DH-2', coordinator, { description: 'Revise DH-2 after the decline.' });
+    assert.equal(task(project, ['status', 'DH-2', '--json']).fastLaneProposal.eligible, true);
   });
   task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'grill.json', { findings: [] })], { as: 'claude:reviewer' });
   const reviewed = task(project, ['status', 'DH-2', '--json']);

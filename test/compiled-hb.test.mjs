@@ -89,8 +89,8 @@ test('the stand-in runs the binary for an hb start with a proxy that keeps it of
   fs.writeFileSync(binary, '#!/bin/sh\necho "$* proxy=${HTTPS_PROXY-none} ${http_proxy-none} no=${NO_PROXY-none} keep=${KEEP-none}"\n', { mode: 0o755 });
   const standIn = path.join(import.meta.dirname, 'hb-bin-stand-in.mjs');
   const script = `import cp from 'node:child_process';
-process.stdout.write(cp.spawnSync(process.execPath, ['/x/bin/hb.mjs', '--version'], { env: { ...process.env, KEEP: '1' }, encoding: 'utf8' }).stdout);
-process.stdout.write(cp.execFileSync(process.execPath, ['/x/bin/hb.mjs', 'brief'], { encoding: 'utf8' }));`;
+process.stdout.write(cp.spawnSync(process.execPath, ['/x/bin/hb.mjs', '--version'], { env: { ...process.env, KEEP: '1' }, encoding: 'utf8', windowsHide: true }).stdout);
+process.stdout.write(cp.execFileSync(process.execPath, ['/x/bin/hb.mjs', 'brief'], { encoding: 'utf8', windowsHide: true }));`;
   const r = spawnSync(process.execPath, ['--import', standIn, '--input-type=module', '-e', script], { env: { ...process.env, HB_TEST_BIN: binary }, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, '--version proxy=http://127.0.0.1:9 http://127.0.0.1:9 no=localhost,127.0.0.1,::1 keep=1\nbrief proxy=http://127.0.0.1:9 http://127.0.0.1:9 no=localhost,127.0.0.1,::1 keep=none\n');

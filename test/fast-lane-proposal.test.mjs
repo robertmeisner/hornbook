@@ -56,6 +56,12 @@ test('status proposes the fast lane only when the task meets every sign', async 
       assert.deepEqual(status().fastLaneProposal, proposal, folder);
     }
   });
+  await t.test('an explicit source folder does not match support filename rules', () => {
+    save(original.replace('src/dh-1', 'src/widget.mjs\n  - src/CHANGELOG-parser/'));
+    ineligible(/source cap/);
+    save(original.replace('src/dh-1', 'src/widget.mjs\n  - src/CHANGELOG-parser'));
+    assert.deepEqual(status().fastLaneProposal, proposal);
+  });
   for (const [text, reason] of [
     [original.replace('#1 It works', '#1 One\n- [ ] #2 Two\n- [ ] #3 Three\n- [ ] #4 Four'), /one to three/],
     [original.replace('#1 It works', '#2 It works'), /numbered consecutively/],

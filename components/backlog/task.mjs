@@ -959,7 +959,7 @@ function chatResume(model, id) {
   const coordinator = roles.coordinator.holder;
   const person = resumePerson(roles.po.holder, roles.owner.holder, handoverResumeOwner(countedReceipts(model, id).valid, withOwner(model, t)));
   return person && coordinator && !coordinator.startsWith('human:')
-    ? ` When ${person} says in the chat to resume it, its coordinator records it: hb task resume ${id} ${wordsForm(person, coordinator)}.` : '';
+    ? ` When ${person} says in the chat to resume it, its coordinator records it: \`hb task resume ${id} ${wordsForm(person, coordinator)}\`.` : '';
 }
 
 function actionableTask(model, d) {

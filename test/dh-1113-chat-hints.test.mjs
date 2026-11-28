@@ -24,3 +24,15 @@ test('a paused agent-owned task whose handover names a person gives the coordina
   assert.match(hint, /^The PO, owner or delegated human must resume DH-1 with hb task resume DH-1 --channel "<channel>" --as <actor>;/);
   assert.ok(hint.includes('hb task resume DH-1 --person human:robert --words "<their exact words>" --source "<where and when they said them>" --as claude:coord'), hint);
 });
+
+// DH-1118: the sentence's full stop stays outside the printed command, so a copied command records under the real actor.
+test('the paused hint prints the words-form resume command with nothing glued to its --as actor', () => {
+  const { project } = fixtures.tasks(1);
+  refine(project, 'DH-1', 'human:robert', { po: 'claude:coord', owner: 'human:robert', coordinator: 'claude:coord' });
+  task(project, ['pause', 'DH-1', '--reason', 'owner hold'], { as: 'claude:coord' });
+  const hint = task(project, ['status', 'DH-1', '--json']).actionable.next_action;
+  const command = hint.match(/`(hb task resume DH-1 --person [^`]*)`/)?.[1];
+  assert.ok(command, hint);
+  assert.equal(command.split(' ').at(-2), '--as');
+  assert.equal(command.split(' ').at(-1), 'claude:coord');
+});

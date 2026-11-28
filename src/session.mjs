@@ -1,9 +1,8 @@
 // Two gates every hb command passes in a project, in this order. Gate 1: the project's active release against the hb
-// that runs; a release an older (or newer) hb built and activated refuses every command but the way out (and, when older,
-// the ledger decisions that run no workflow content and a checked lane landing), because its skills, workflows and task script do not match this hb. Gate 2: orientation per agent session; an agent believes what
-// it learnt about hb earlier in its session, or lost it to a summary, so every command an agent session calls checks
-// that this session ran `hb start` on this hb and this release. Unoriented, a reading command prints the notice and runs;
-// a writing command refuses. Both answer from local files and git refs only: no fetch, no Archon, no task script.
+// that runs. A project behind this hb keeps working on its active release and gets an update notice. An older hb or
+// a checkout behind an integration-branch release made by this hb refuses every command but the way out.
+// Gate 2 checks whether the agent session ran `hb start` on this hb and this release. An unoriented session can read
+// with a notice, and writes refuse. Both gates use local files and Git refs.
 import fs from 'node:fs';
 import path from 'node:path';
 import tty from 'node:tty';
@@ -79,9 +78,6 @@ const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch
 const onRun = (cmd, opts) => cmd === 'run' && RUN_FLAGS.some((k) => opts[k] !== undefined);
 export const wayOut = (cmd, args = [], opts = {}) => WAY_OUT.has(cmd) || !!opts.help || !!opts.version
   || (cmd === 'task' && (!args[0] || args[0] === 'help')) || onRun(cmd, opts);
-// The ledger decisions that run no workflow content: a project behind this hb keeps them working through its own installed
-// task script, so an update does not stop a project's acceptances, approvals and claims while its runs finish.
-const BEHIND_DECISIONS = ['accept', 'reject', 'ready', 'close', 'reopen', 'lesson', 'goal-fit', 'claim', 'release', 'heartbeat', 'interpret', 'delegate', 'role-default', 'set', 'save', 'new'];
 const startsRun = (cmd, opts) => (cmd === 'run' && !onRun(cmd, opts)) || cmd === 'deliver' || cmd === 'pump';
 
 // A person's one override of gate 1, for when the update itself is what fails: exactly 1, printed and recorded.
@@ -174,12 +170,26 @@ function localGuideAdvice(project, release) {
   return `local guide for active ${release} is missing, empty or unreadable; keep the supported update and start sequence above`;
 }
 
-// Gate 1. Returns { state, lines, refuse }: 'current', 'way-out' and 'exempt' say nothing; 'unknown' prints a notice and
-// runs; 'behind' (an older hb built and activated the release), 'branch' (the project's integration branch has a
-// release of this hb that this checkout lacks) and 'ahead' (a newer hb built it) refuse with three lines (behind passes the
-// BEHIND_DECISIONS, the reads of hb task, and lane land, and says nothing for them), unless a
-// person passes one command with PASS_VAR=1, which is printed and recorded. The override needs a terminal: a command
-// with no agent session found is not therefore a person's (an agent behind an unlisted wrapper, or without /proc).
+// Exclusive creation lets only one concurrent command claim the notice.
+function alreadyToldBehind(key, me, release, env) {
+  try {
+    const dir = path.join(storeDir(env), 'release-notices');
+    const file = path.join(dir, sha256(JSON.stringify([key, me.version, me.source ?? me.fingerprint, release])));
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      fs.writeFileSync(file, '', { flag: 'wx' });
+    } catch (e) {
+      if (e.code !== 'EEXIST' || !fs.lstatSync(file).isFile()) return false;
+      fs.accessSync(file, fs.constants.R_OK);
+      return true;
+    }
+  } catch { /* Show the notice when the record is unavailable. */ }
+  return false;
+}
+
+// Gate 1. Only 'ahead' and 'branch' reject a known release mismatch. 'behind' passes with an update notice
+// ('landing' preserves the checked lane's host route). 'unknown' still prints a notice and runs. A person's
+// PASS_VAR=1 override needs a terminal and is printed and recorded when bypassing a refusal.
 export function releaseGate({ project, active, cmd, args = [], opts = {}, me, env = process.env, as, origin = () => null, agent = () => null,
   terminal = () => tty.isatty(0) || tty.isatty(1), record = (row) => recordOverride(project, row) }) {
   if (!active?.release) return { state: 'exempt', lines: [] };
@@ -227,16 +237,12 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
         `hb: this branch's skills, workflows and task script are older than the project's, so nothing runs here until the branch has them; nothing was written. Bring it up to date: git merge ${newer.name} (do not build or activate a release here: that would make a second release)`,
         `hb: who: whoever works on this branch (on a task branch, its claimant); then hb start --as ${you}`];
     } else {
-      // Only the behind state lets these through: ahead and branch refused above or in their own lines. Task commands that
-      // write nothing to the ledger (the PO's decision of 2026-11-12) pass with the decisions: a bound accept needs them.
-      if (cmd === 'task' && (BEHIND_DECISIONS.includes(args[0]) || readsOnly(cmd, args, opts))) return { state: 'decision', lines: [] };
-      // Only landing can finish a lane already checked on this release; host and lane proofs still apply.
-      if (cmd === 'lane' && args[0] === 'land') return { state: 'landing', lines: [] };
-      const linked = path.resolve(project, git(project, 'rev-parse', '--git-dir').stdout.trim()) !== projectKey(project);
+      state = cmd === 'lane' && args[0] === 'land' ? 'landing' : 'behind';
+      const key = projectKey(project);
+      if ((agent() || terminal()) && alreadyToldBehind(key, me, rel, env)) return { state, lines: [] };
+      const linked = path.resolve(project, git(project, 'rev-parse', '--git-dir').stdout.trim()) !== key;
       const holder = coordinatorOf(project);
-      state = 'behind';
-      lines = [head, `hb: its skills, workflows and task script are older than this hb, so new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions (${BEHIND_DECISIONS.join(', ')}) still run; nothing was written. The update: hb upgrade --bump patch${linked ? `, in the project's main checkout${branch ? ` on ${branch}` : ''}, not in this worktree` : ''} (it says itself when a run in progress holds it)`,
-        `hb: who: hb checks no role for it; by the shipped rules the project's coordinator${holder ? ` (${holder})` : ''} runs it. If that is not you, tell them: "hb ${me.version} refuses in this project because its release ${rel} is older; please run hb upgrade --bump patch". Then hb start --as ${you}`];
+      lines = [head, `hb: a newer hb is available. The project keeps working on its active release. The project's coordinator${holder ? ` (${holder})` : ''} can run hb upgrade --bump patch${linked ? ` in the project's main checkout${branch ? ` on ${branch}` : ''}` : ''} when ready.`];
     }
     const cutover = !newer || upstreamHasCurrentWorkflows(project, newer);
     if (cutover && (workflowLayout(releasePath(project, rel)) === OLD_WORKFLOW_LAYOUT || workflowLayout(project, 'installed') === OLD_WORKFLOW_LAYOUT)) {
@@ -244,6 +250,7 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
       if (newer) migration[migration.length - 1] = `Follow the merge step above to bring in the new release. Update project-owned references on this branch before retrying.`;
       lines.push(...migration);
     }
+    if (!newer) return { state, lines };
   }
   lines[2] += `. Before updating, ${localGuideAdvice(project, rel)}.`;
   if (pass !== '1') return { state, refuse: true, lines };

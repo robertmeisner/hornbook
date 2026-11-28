@@ -242,10 +242,6 @@ test('a project behind this hb: gate 1 refuses no command', () => {
     project, active: { release: 'fx-1.0.0', builder: OLD }, cmd, args,
     me: { version: '0.8.0', fingerprint: 'b'.repeat(64) }, env, terminal: () => false,
   });
-  const landing = gate('lane', ['land']);
-  assert.equal(landing.state, 'landing');
-  assert.equal(landing.refuse, undefined);
-  assert.ok(landing.lines.some((line) => NEWER_NOTICE.test(line)));
   const taskCommands = [...DECISIONS, 'list', 'show', 'status', 'history', 'who', 'findings', 'next-step', 'record', 'scope-change', 'paths', 'acceptx'];
   for (const [cmd, args] of [
     ...taskCommands.map((sub) => ['task', [sub, 'DH-1']]),
@@ -254,6 +250,10 @@ test('a project behind this hb: gate 1 refuses no command', () => {
   ]) {
     assert.equal(gate(cmd, args).refuse, undefined, `${cmd} ${args[0] ?? ''}`);
   }
+  const landing = gate('lane', ['land']);
+  assert.equal(landing.state, 'landing');
+  assert.equal(landing.refuse, undefined);
+  assert.ok(landing.lines.some((line) => NEWER_NOTICE.test(line)));
 });
 
 test('a project behind this hb is told once that a newer hb is available', () => {
@@ -281,6 +281,18 @@ test('a project behind this hb is told once that a newer hb is available', () =>
   assertNotice(read(agent));
   assert.doesNotMatch(read(agent), NEWER_NOTICE);
   assertNotice(read(unattended));
+
+  const terminalEnv = { ...cleanEnv(), HB_HOME: tmp('terminal-home') };
+  const terminalGate = (project, version, release) => releaseGate({
+    project, active: { release, builder: OLD }, cmd: 'task', args: ['list'],
+    me: { version }, env: terminalEnv, terminal: () => true,
+  }).lines.join('\n');
+  assert.match(terminalGate(project, '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);
+  assert.doesNotMatch(terminalGate(project, '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);
+  assert.match(terminalGate(project, '1.0.1', 'fx-1.0.0'), NEWER_NOTICE);
+  assert.match(terminalGate(project, '1.0.0', 'fx-1.0.1'), NEWER_NOTICE);
+  assert.match(terminalGate(tmp('another-project'), '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);
+  assert.doesNotMatch(terminalGate(project, '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);
 
   const blocked = withAgent();
   fs.writeFileSync(path.join(blocked.HB_HOME, '.hornbook'), 'a file where the store should be');
@@ -420,7 +432,7 @@ test('an unknown builder gives a notice only; an older hb against a newer releas
 function longLivedBranch(builder) {
   const { project } = releasedProject(OLD);
   const git = gitIn(project);
-  git('add', '-f', '.harness/active.json', '.harness/ledger.json');
+  git('add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin');
   git('commit', '-qm', 'release fx-1.0.0');
   const old = git('rev-parse', 'HEAD');
   git('checkout', '-q', '-b', 'develop');
@@ -444,9 +456,11 @@ test("the integration branch is the main worktree's: a worktree behind it is tol
 
 test('when the long-lived branch is behind this hb too, the worktree is told where the upgrade runs, not to merge', () => {
   const { project, wt } = longLivedBranch({ version: '0.0.2', fingerprint: 'd'.repeat(64) });
+  fs.mkdirSync(path.join(wt, '.archon/workflows/harness'), { recursive: true });
   const behind = hbIn(wt, noAgent())('task', 'list');
   assert.equal(behind.status, 0, behind.stderr);
   assert.match(behind.stderr, /hb upgrade --bump patch in the project's main checkout on develop/);
+  assert.match(behind.stderr, /Workflow rename: finish or stop affected runs before switching releases/);
   assert.doesNotMatch(behind.stderr, /git merge|origin\/main|refuse until the project is updated/);
   // The main checkout itself is behind as well: the upgrade runs there, with no worktree clause and no merge.
   const main = hbIn(project, noAgent())('task', 'list');
@@ -666,7 +680,7 @@ test('doctor states the versions, what holds when they differ, and what the comp
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'p-1.0.0', builder: { version: '0.0.1', fingerprint: 'a'.repeat(64) } }));
   const v = versionsOf(dir, { version: '0.8.0', fingerprint: 'b'.repeat(64) });
   assert.deepEqual([v.release, v.built, v.differs, v.order], ['p-1.0.0', '0.0.1 (aaaaaaaaaaaa)', true, 'newer']);
-  assert.match(v.note, /refuses new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write until the project is updated \(the reads of hb task and its ledger decisions accept, .*, save and new still run, and the update can run beside runs in progress\): its coordinator runs hb upgrade --bump patch/);
+  assert.match(v.note, /the project keeps working on its active release\. Runs, deliveries and lanes use its verified retained host, and hb task uses its installed task script\. To take the newer hb, its coordinator runs hb upgrade --bump patch when ready/);
   assert.match(v.limit, /an hb installed without git, or a release built from uncommitted hb files, has no commit/);
   assert.equal(versionsOf(dir, { version: '0.0.1', fingerprint: 'a'.repeat(64) }).differs, false);
 });

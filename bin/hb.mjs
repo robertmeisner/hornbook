@@ -213,10 +213,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
 
-// Every command in a project passes two gates (src/session.mjs). Gate 1: a project whose release an older or newer hb
-// built refuses every command but the way out, with nothing written. Gate 2: an agent session that has not run
-// hb start on this hb and release gets the notice on a reading command and a refusal on a writing one. It also records
-// the project in the hb home's list of projects (hb projects).
+// Gate 1 lets a project behind this hb keep working with a notice. An older hb or a checkout missing its integration
+// branch's release made by this hb still refuses. Gate 2 advises on reads and refuses writes until an agent session
+// runs hb start on this hb and release. The command also updates the user store's project list (hb projects).
 function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2), personOnly = false) {
   // The local gates run before route discovery. Even a promisor remote must stay untouched here.
   const local = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };

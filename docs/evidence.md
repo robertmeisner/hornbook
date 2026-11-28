@@ -1425,3 +1425,30 @@ Exit 0 in 155 s: 279 tests, 279 passed, 0 failed. The stand-in rewrote 205 hb st
 After the runs a scan of `/proc/*/exe` found no process left running from the binary, and `ls -d /tmp/hb-bun-*` no build folder.
 
 **What this leaves unmeasured.** The Windows binary, built and not started; macOS, not built; real Archon and agent CLI runs launched by the binary (the suite's fake Archon is a copy of Node); any Bun other than 1.4.2; the step boundary's runtime copy (`src/step-boundary.mjs:322`, excluded); a binary with no hb files beside it; and a hand-off to a host built before DH-1112, which no run here made. Read from the code, not run: `runHost` (`bin/hb.mjs`) starts a host snapshot's `bin/hb.mjs` with the switch, and a host whose `src/identity.mjs` predates this change (every release built before DH-1112 is integrated, 0.12.258 included) does not drop it, so its `archonEnv()` copies it to Archon, which then starts as the Bun command line (`BUN_BE_BUN=1 archon-linux-x64 --version` printed `1.4.2`). docs/guide/maintainers.md therefore limits the binary to releases and run hosts built from this change or later.
+
+## DH-1119: the 17 tests that failed only under the Bun-compiled hb pass under it too
+
+Measured on 2026-11-28 on Linux 6.18 (WSL2) x86_64 with Node v24.22.2 and 20 cores (claim baseline `2d02b55ec`, hornbook 0.12.259; load average about 4 to 11 at the end). "Before" is a binary built at the claim baseline in a separate worktree; "after" is a binary built from `9e5d9dee1`, the last commit before this section, which changes no file the binary or its identity reads. Criterion 2's "after" was also run on `4504dff91` (before the documentation commit) with the same counts.
+
+**Build.** `node scripts/build-hb-binary.mjs`, exit 0 each time: `temporary folder: /tmp/hb-bun-<random>`, `@oven/bun-linux-x64@1.4.2: 37119594 bytes, sha512-9/E/UXOTpSo3YsV5g+FhtTd/qTpiWoKuxS12cqtuYA1ssu9fRAoPQnipFgGyck3tWO63iUdxBiygq+kELFawng==`, `bundle 82 modules`, `hb-linux-x64: 82736608 bytes`. `./hb-linux-x64 --version` printed `hb 0.12.259 revision 2d02b55ec15c560beded9d28012d66c5e709cb35` before and `hb 0.12.259 revision 9e5d9dee1ebc8c688023ec8f887f5b948da5c3a3` after, the same line as `node bin/hb.mjs --version`. After the builds `ls -d /tmp/hb-bun-*` found no folder; no binary, tarball or cache is committed (`/hb-linux-x64` is in `.gitignore`).
+
+**What changed.** `test/hb-bin-stand-in.mjs` rewrites a start only when its `bin/hb.mjs`, resolved against the start's `cwd` and compared by real path, is this checkout's own; a start of another `bin/hb.mjs` runs under Node and is logged with `"node":true`. Under Bun, `checkExecution` (`src/integrate.mjs`) records as `node` the version the `node` on PATH prints, read once per process, and keeps `process.version` when that cannot be read. `test/workflow-plugins-preflight.test.mjs` names the CLI's step folder by the binary's runtime under `test:bin` (and keeps the Node folder for the in-process `prepareFixture`). The two preload tests are skipped while `HB_TEST_BIN` is set. `test/compiled-hb.test.mjs` gains the two tests of criterion 1; both fail on the baseline source (`npm test -- test/compiled-hb.test.mjs` with the new test file: `pass 9, fail 2`) and pass after (`tests 11, pass 11`).
+
+**Criterion 2.** `HB_TEST_BIN=$PWD/hb-linux-x64 npm run test:bin -- test/harness.test.mjs test/lane-shared-host.test.mjs test/legacy-names.test.mjs test/release-command.test.mjs test/shipped-pins.test.mjs test/integrate-ordinary-reuse.test.mjs test/integrate-tier-reuse.test.mjs test/workflow-plugins-preflight.test.mjs`:
+
+| | exit | node:test summary |
+|---|---|---|
+| before | 1 | `tests 128, pass 113, fail 15, skipped 0` (the 15 tests section DH-1112 lists) |
+| after | 0 | `tests 128, pass 128, fail 0, skipped 0` |
+| `npm test` on the same files | 0 | `tests 128, pass 128, fail 0, skipped 0` |
+
+**Criterion 3.** `HB_TEST_BIN=$PWD/hb-linux-x64 npm run test:bin -- test/run-retrospective.test.mjs test/tools-announce.test.mjs`: before exit 1, `tests 24, pass 22, fail 2, skipped 0`; after exit 0, `tests 24, pass 22, fail 0, skipped 2`, the two skipped with the reason `fakes a process through a Node --require preload, which a compiled hb does not load`:
+
+- `test/run-retrospective.test.mjs:125`: a stopped task script ends the filing in the CLI too: the passed run keeps its verdict and exit status 0, and the stop is printed.
+- `test/tools-announce.test.mjs:62`: AC 5, AC 6: hb tools announces each missing tool on stderr before downloading, leaves JSON on stdout, and is silent about installed ones.
+
+**Criterion 4.** `npm test --` with the ten files and `test/compiled-hb.test.mjs`: before exit 0, `tests 161, pass 161, skipped 0`; after exit 0, `tests 163, pass 163, skipped 0` (the two new tests).
+
+**Criterion 5.** `HB_TEST_BIN=$PWD/hb-linux-x64 HB_TEST_BIN_LOG=<log> HB_ALLOW_FULL_SUITE=1 npm run test:bin`: exit 0 in 467 s, `tests 4269, suites 171, pass 4258, fail 0, cancelled 0, skipped 11, todo 0` (section DH-1112: exit 1, `tests 4252, pass 4226, fail 17, skipped 9`). The 11 skipped are the nine that `npm test` skips on this machine (Windows-only tests and those whose own condition skips them) and the two preload tests above. The stand-in rewrote 1,134 hb starts (1,121 `spawnSync`, 13 `spawn`) against DH-1112's 1,177, and left 82 starts of another `bin/hb.mjs` to Node: `test/shipped-pins.test.mjs` 30, `test/lane-shared-host.test.mjs` 29, `test/release-command.test.mjs` 6, `test/run-cli-fallback.test.mjs` 6, `test/run-builder.test.mjs` 4, `test/harness.test.mjs` 2, `test/legacy-names.test.mjs` 2, `test/run-retrospective.test.mjs` 2 and `test/package-licence.test.mjs` 1.
+
+**What this leaves unmeasured.** The Windows and macOS binaries (not built or started here), and a real run integrated by the binary: the execution contract's `node` was checked through the suite's integration tests and a fake `node` on PATH, not on a live landing.

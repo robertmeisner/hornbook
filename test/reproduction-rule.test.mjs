@@ -36,6 +36,9 @@ test('review checks reproduction evidence and uses recorded checks for regressio
     'After correcting the record, make an empty commit naming the finding ID',
     'no regression', 'checks.json', 'test-changes.json', 'do not rerun tests against the baseline',
   ]) assert.ok(review.includes(phrase), `review names ${phrase}`);
+  assert.match(review, /Block if the record is missing or malformed \(including `\{\}`\)/);
+  assert.match(review, /requires nonblank `commit`, `command`, `red` and `green` strings and a nonempty `tests` list/);
+  assert.match(review, /Skip the red-run checks only for a `none` record with a nonblank reason/);
 });
 
 test('hb-testing requires seeing a reproduction fail for the defect before fixing it', () => {

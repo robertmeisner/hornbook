@@ -21,6 +21,7 @@ test('implement records a failing reproduction on unchanged source and a passing
     'only test code differs', 'scratch worktree', 'assertion that shows the defect',
     'run the same test', '"commit"', '"tests"', '"command"', '"red"', '"green"', '"none"',
   ]) assert.ok(implement.includes(phrase), `implement names ${phrase}`);
+  assert.match(implement, /Run at the red commit and watch the assertion that shows the defect fail before removing the scratch worktree/);
 });
 
 test('review checks reproduction evidence and uses recorded checks for regressions', () => {
@@ -31,6 +32,8 @@ test('review checks reproduction evidence and uses recorded checks for regressio
     'the `red` line does not show the task\'s defect',
     'git diff <commit> HEAD -- <tests>', 'the test at HEAD asserts less',
     'cite the fixed code\'s file:line and the record', 'advice',
+    'git show <commit>:<test path>', 'the named test and failing assertion exist',
+    'After correcting the record, make an empty commit naming the finding ID',
     'no regression', 'checks.json', 'test-changes.json', 'do not rerun tests against the baseline',
   ]) assert.ok(review.includes(phrase), `review names ${phrase}`);
 });

@@ -15,7 +15,7 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
-import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
+import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, improvementAnswers, improvementRequest, judgeCause, oneLine, receiptCite, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -951,6 +951,17 @@ function nextAction(model, t, d) {
   return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
 }
 
+// The coordinator's route for a pause a person lifts in the chat (DH-1116): its agent coordinator by field or handover
+// records the person's words; empty when no person or no agent coordinator qualifies.
+function chatResume(model, id) {
+  const t = task(model, id);
+  const roles = effectiveRoles(model, t);
+  const coordinator = roles.coordinator.holder;
+  const person = resumePerson(roles.po.holder, roles.owner.holder, handoverResumeOwner(countedReceipts(model, id).valid, withOwner(model, t)));
+  return person && coordinator && !coordinator.startsWith('human:')
+    ? ` When ${person} says in the chat to resume it, its coordinator records it: hb task resume ${id} ${wordsForm(person, coordinator)}.` : '';
+}
+
 function actionableTask(model, d) {
   const receipts = model.receipts.get(d.id) ?? [];
   const ref = (file) => model.files.has(file) ? [{ kind: 'ledger', value: `${model.commit}:${file}` }] : [];
@@ -973,7 +984,7 @@ function actionableTask(model, d) {
     }
   }
   const gate = d.gates.find((g) => !g.ok);
-  const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id} --channel "<channel>" --as <actor>; inspect hb task history --task ${d.id}.${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
+  const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id} --channel "<channel>" --as <actor>; inspect hb task history --task ${d.id}.${chatResume(model, d.id)}${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
     : d.children.length ? `Follow the status of children ${d.children.map((c) => c.id).join(', ')} with hb task status <id> --json.`
       : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.${d.open.owed?.length ? ` For an accepted finding whose repair is not code, run hb run hornbook-adjudicate --task ${d.id} --subject code --as <coordinator>.` : ''}` : null;
   const references = [...new Map(blockers.flatMap((b) => b.references).map((r) => [r.value, r])).values()];
@@ -1121,8 +1132,9 @@ function stepView(model, id, actor) {
   // A resume counts only from a person: the PO, the owner, a human delegate of the PO, or the human owner an accepted
   // handover names while agents hold po and owner (state.mjs, handoverResumeOwner).
   const owner = projection.owner.holder;
+  const handoverOwner = handoverResumeOwner(valid, tw);
   const canResume = !!actor && actor.kind === 'human' && (roleFor(model, t, 'po', actor.id) || owner === actor.id || delegated(all, 'po', actor, t)
-    || handoverResumeOwner(valid, tw) === actor.id);
+    || handoverOwner === actor.id);
   const gate = (into) => d.gates.find((g) => g.into === into);
   // The evidence accept takes: the last verify receipt or direct record (hb task direct).
   const verify = valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
@@ -1134,7 +1146,7 @@ function stepView(model, id, actor) {
   let nextReady = null;
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
   return {
-    id, stage: d.stage, paused: d.condition === 'PAUSED', children: model.children.get(id) ?? [], actor: actor?.id ?? null, roles, via, lead, canResume,
+    id, stage: d.stage, paused: d.condition === 'PAUSED', children: model.children.get(id) ?? [], actor: actor?.id ?? null, roles, via, lead, canResume, handoverOwner,
     po: projection.po.holder, owner, coordinator: projection.coordinator.holder, appointmentOwner: actor && appointedFor(model, t, actor.id) ? owner : null, implementer: projection.implementer.holder, claimant: d.claim?.actor.id ?? null,
     // No role default and no task naming a po, owner or coordinator: the first setup has not happened (role-default's test).
     unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),

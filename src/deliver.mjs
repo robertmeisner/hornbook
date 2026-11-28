@@ -356,10 +356,14 @@ export async function deliver(project, id, actor, {
       }
       try { sourceInventory = listing(); } catch { /* The normal source/admission read reports an unavailable inventory. */ }
       const counts = new Map();
-      for (const { id: run } of sourceInventory ?? []) counts.set(run, (counts.get(run) ?? 0) + 1);
+      const failed = new Set();
+      for (const { id: run, status } of sourceInventory ?? []) {
+        counts.set(run, (counts.get(run) ?? 0) + 1);
+        if (status === 'failed') failed.add(run);
+      }
       const checked = new Set(known.filter((row) => !row.operatorStopResolution).map((row) => row.run));
       for (const { run } of readProofs()) {
-        if (!run || abandoned.has(run) || checked.has(run) || counts.has(run)) continue;
+        if (!run || abandoned.has(run) || checked.has(run) || (counts.has(run) && !failed.has(run))) continue;
         const held = await inspect(run);
         if (held) return held;
         checked.add(run);

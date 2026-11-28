@@ -126,6 +126,21 @@ test('records the operator stop once across wait, check, refused resume and a ne
   assert.equal((await checkRun(f.project, ID, ACTOR)).operatorStop.reason, 'outcome_unknown');
   assert.equal(stops().length, 2);
   assert.match(f.record().operatorStop.cause, /outcome of node/);
+  const running = { ...f.row, status: 'running', completed_at: null, terminal_record: null, metadata: {} };
+  f.publish({ ...running, events: [...f.row.events, resumed] });
+  assert.equal((await checkRun(f.project, ID, ACTOR)).operatorStop?.reason, 'outcome_unknown');
+  f.publish({ ...running, events: [...stoppedAgain.events, { ...resumed, id: 4, created_at: '2026-11-28T18:12:00Z' }] });
+  assert.equal((await checkRun(f.project, ID, ACTOR)).verdict, 'running');
+});
+
+test('checks the exact bound source when REVIEW inventory omits its stop reason', async () => {
+  const f = fixture();
+  f.publish(f.row, [{ ...f.row, metadata: {} }]);
+  const review = delivery(f, 'REVIEW', {
+    resume: () => assert.fail('the exact stop must be detected before ordinary source recovery'),
+  });
+  assertHold(await review.run());
+  assert.equal(review.calls(), 0);
 });
 
 test('holds delivery on the source stop at unchanged REVIEW and IMPLEMENTING', async () => {

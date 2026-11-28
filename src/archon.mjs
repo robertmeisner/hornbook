@@ -496,7 +496,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   if (recovery && started.problems.length) throw new Error(`historical release evidence cannot be verified: ${started.problems.join('; ')}`);
   if (recordStops && isOperatorStop(detail) && workflow === expectedWorkflow) {
     recovery?.verify();
-    const hold = recordOperatorStop(project, runId, detail, started);
+    const hold = recordOperatorStop(project, runId, detail, query, started);
     if (hold) return operatorStopResult(project, hold, actor, detail);
   }
   const { release, ledger } = started;
@@ -823,6 +823,10 @@ export function operatorStops(project) {
   const stops = new Map();
   for (const row of journalLines(project)) {
     if (row.operatorStop?.reason === 'outcome_unknown') stops.set(row.run, row);
+    else if (row.operatorStopEvent && stops.get(row.run)?.operatorStop.occurrence === row.occurrence) {
+      const hold = stops.get(row.run);
+      stops.set(row.run, { ...hold, operatorStop: { ...hold.operatorStop, eventId: row.operatorStopEvent } });
+    }
     else if (row.operatorStopResolution && stops.get(row.run)?.operatorStop.occurrence === row.occurrence) {
       stops.set(row.run, { ...stops.get(row.run), operatorStopResolution: row.operatorStopResolution });
     }
@@ -833,9 +837,11 @@ export function operatorStops(project) {
 const sameCheckout = (one, two) => typeof one === 'string' && typeof two === 'string' && path.resolve(one) === path.resolve(two);
 const stopDisplay = (value) => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1200) : '';
 const stopTask = (value) => String(value ?? '').match(/^Backlog task ([\w-]+) /)?.[1] ?? null;
+const failedWithUnknownOutcome = (event) => event.event_type === 'workflow_failed' && event.data?.exit_reason === 'outcome_unknown';
+const stopOccurrence = (detail) => JSON.stringify([detail.completed_at ?? null, detail.metadata?.execution_claim ?? null]);
 
 // Called with the record lock held. Verify the run independently of how far its steps got through Hornbook's gates.
-function recordOperatorStop(project, runId, detail, started, known) {
+function recordOperatorStop(project, runId, detail, read, started, known) {
   const artifacts = RUN_UUID.test(runId) && runArtifactsOf(detail, runId);
   const baseline = detail.checkout_baseline?.commit;
   const provenance = artifacts && readJson(path.join(artifacts, 'provenance.json'), null);
@@ -855,8 +861,7 @@ function recordOperatorStop(project, runId, detail, started, known) {
   const prior = known ?? operatorStops(project).get(runId);
   if (prior && !matchesOperatorStop(prior, detail)) return null;
   const at = detail.completed_at;
-  const claim = detail.metadata?.execution_claim ?? null;
-  const occurrence = JSON.stringify([at ?? null, claim]);
+  const occurrence = stopOccurrence(detail);
   const terminal = detail.terminal_record?.run_id === runId ? detail.terminal_record : null;
   const cause = [terminal?.error, detail.metadata?.error, ...(Array.isArray(detail.reason) ? detail.reason : [])].map(stopDisplay).find(Boolean) ?? null;
   const steps = (Array.isArray(terminal?.nodes) ? terminal.nodes : []).filter((node) => node?.failure_kind === 'outcome_unknown')
@@ -865,18 +870,28 @@ function recordOperatorStop(project, runId, detail, started, known) {
     const step = stopDisplay(terminal?.first_failed_node ?? detail.current_step_name);
     if (step) steps.push(step);
   }
-  const row = { run: runId, workflow, task, release: release.id, baseline, artifacts, workingPath,
+  let row = { run: runId, workflow, task, release: release.id, baseline, artifacts, workingPath,
     branch: provenance.branch ?? detail.leave_behind?.branch ?? null, codebase: detail.codebase_id ?? null,
     noWorktree: sameCheckout(project, workingPath) && !detail.metadata?.owned_worktree,
     status: 'failed', verdict: 'blocked', at, operatorStop: { reason: 'outcome_unknown', occurrence, cause, steps } };
   const repeated = prior?.operatorStop.occurrence === occurrence;
+  if (repeated) row = prior;
+  if (!row.operatorStop.eventId && !row.operatorStopResolution) {
+    const history = operatorStopEvents(project, row, detail, read);
+    const failure = history?.events.findLast(failedWithUnknownOutcome);
+    if (failure?.id && isOperatorStop(history.detail) && stopOccurrence(history.detail) === occurrence) {
+      row.operatorStop.eventId = failure.id;
+      if (repeated) writeDeliveryLine(project, { run: runId, occurrence, operatorStopEvent: failure.id });
+    }
+  }
   if (!repeated) writeDeliveryLine(project, row);
   // The journal is written first so an interrupted record write can be retried without duplicating the stop.
   const file = path.join(artifacts, 'run-record.json');
-  if (!repeated || readJson(file, null)?.operatorStop?.occurrence !== occurrence) {
+  const saved = repeated ? readJson(file, null)?.operatorStop : null;
+  if (saved?.occurrence !== occurrence || saved?.eventId !== row.operatorStop.eventId) {
     writeJsonAtomic(file, { ...row, provenance });
   }
-  return repeated ? prior : row;
+  return row;
 }
 
 function matchesOperatorStop(hold, detail) {
@@ -886,17 +901,24 @@ function matchesOperatorStop(hold, detail) {
     && (currentWorkflow(hold.workflow) !== 'hornbook-task' || stopTask(detail.user_message) === hold.task);
 }
 
-function operatorStopResolution(project, hold, detail, read) {
-  if (detail.status !== 'cancelled' && (![...ACTIVE, 'paused', 'completed', 'failed'].includes(detail.status) || isOperatorStop(detail))) return null;
+function operatorStopEvents(project, hold, detail, read) {
   let evidence;
   try { evidence = read(project, ['workflow', 'get', hold.run, '--verbose', '--events'], STATUS_READ_MS); }
   catch (e) { if (e.recoveryBinding) throw e; return null; }
   if (!matchesOperatorStop(hold, evidence) || evidence.status !== detail.status
       || evidence.truncated || evidence.has_more || evidence.next_page || evidence.next_cursor || !Array.isArray(evidence.events)) return null;
+  return { detail: evidence, events: evidence.events.filter((event) => event?.workflow_run_id === hold.run) };
+}
+
+function operatorStopResolution(project, hold, detail, read) {
+  if (!hold.operatorStop.eventId
+      || (detail.status !== 'cancelled' && (![...ACTIVE, 'paused', 'completed', 'failed'].includes(detail.status) || isOperatorStop(detail)))) return null;
+  const history = operatorStopEvents(project, hold, detail, read);
+  if (!history) return null;
   // Archon returns these events in lifecycle order, even when they share a SQLite timestamp.
-  const events = evidence.events.filter((event) => event?.workflow_run_id === hold.run);
-  const stop = events.findLastIndex((event) => event.event_type === 'workflow_failed' && event.data?.exit_reason === 'outcome_unknown');
-  if (stop < 0) return null;
+  const { events } = history;
+  const stop = events.findLastIndex(failedWithUnknownOutcome);
+  if (events[stop]?.id !== hold.operatorStop.eventId) return null;
   if (detail.status === 'cancelled') {
     const cancelled = events.slice(stop + 1).findLast((event) => event.event_type === 'workflow_cancelled');
     if (cancelled?.data?.cancel_reason !== 'operator') return null;
@@ -958,7 +980,7 @@ export async function checkOperatorStop(project, runId, actor, { read = archonJs
     }
     if (isOperatorStop(detail) && (!task || (currentWorkflow(detail.workflow_name) === 'hornbook-task' && stopTask(detail.user_message) === task))) {
       recovery?.verify();
-      const hold = recordOperatorStop(project, runId, detail, undefined, prior);
+      const hold = recordOperatorStop(project, runId, detail, read, undefined, prior);
       if (hold && !hold.operatorStopResolution) return operatorStopResult(project, hold, actor, detail);
     }
     if (!prior) return null;

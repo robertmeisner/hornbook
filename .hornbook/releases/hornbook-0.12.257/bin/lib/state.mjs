@@ -45,9 +45,13 @@ const REQUIRED = {
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
 };
 
-const SAID_TYPES = new Set(['resume', 'po-decision', 'owner-decision']);
+const SAID_TYPES = new Set(['resume', 'po-decision', 'owner-decision', 'delegation']);
 // Who made a decision: the person whose words a coordinator recorded (`said`), else the receipt's actor (DH-1114).
 export const decider = (r) => (r.said ? { id: r.said.person, kind: 'human' } : r.actor);
+// A delegation for every task recorded from a person's words names its delegate in them (DH-1115): the delegate's id, or
+// its name after the colon, as a whole word, ignoring case, in the words or the source.
+export const namesDelegate = (said, delegate) => typeof delegate === 'string' && [delegate, delegate.slice(delegate.indexOf(':') + 1)]
+  .some((n) => n && new RegExp(`(?<![\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'i').test(`${said.words}\n${said.source}`));
 
 export function validateReceipt(r) {
   const problems = [];
@@ -83,7 +87,7 @@ export function validateReceipt(r) {
   }
   // A person's decision recorded from the chat (DH-1114): the person, a human, and their words and source, kept as given.
   if (r.said !== undefined && (!SAID_TYPES.has(r.type) || !r.said || typeof r.said !== 'object' || !/^human:\S+$/.test(r.said.person ?? '')
-    || !['words', 'source'].every((k) => typeof r.said[k] === 'string' && r.said[k].trim()))) problems.push('said must name a person human:<name> with nonblank words and source, on a resume, PO or owner decision');
+    || !['words', 'source'].every((k) => typeof r.said[k] === 'string' && r.said[k].trim()))) problems.push('said must name a person human:<name> with nonblank words and source, on a resume, PO or owner decision, or a delegation');
   if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
   if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
@@ -368,7 +372,14 @@ export function delegationHolds(delegations, r, role, actor, task, before = Infi
   if (handover && r.order <= handover.order) return false;
   const limit = r.type === 'appointment' ? before : delegationLimit(delegations, role, task, before);
   if ((limit !== Infinity && !(r.order < limit)) || r.delegate !== actor.id || !(r.scope === '*' || r.scope === task.id)) return false;
-  if (r.type === 'delegation') return r.role === role && r.actor.kind === 'human' && r.actor.id === roleHolder(delegations, role, task, before);
+  if (r.type === 'delegation') {
+    const by = decider(r);
+    if (r.role !== role || by.kind !== 'human' || by.id !== roleHolder(delegations, role, task, before)) return false;
+    // Recorded from the person's words (DH-1115): the recorder held the task's coordinator role, judged on the earlier
+    // receipts only so no delegation supports itself, and one for every task names its delegate.
+    return !r.said || (r.actor.kind === 'agent' && (r.scope !== '*' || namesDelegate(r.said, r.delegate))
+      && holdsRole(delegations.filter((d) => d.order < r.order), 'coordinator', r.actor, task, r.order));
+  }
   // An owner handover leaves an established coordinator appointment intact; only handing over coordinator retires it.
   if (role !== 'coordinator' || r.type !== 'appointment' || r.owner !== roleHolder(delegations, 'owner', task, r.order) || typeof r.channel !== 'string' || !r.channel.trim()) return false;
   if (r.actor.kind === 'human') return r.actor.id === r.owner;
@@ -1546,9 +1557,9 @@ export function guardInput(before, after, changes, derive = (m, id) => (m.derive
         added.push({ task: '*', type: r.type, outcome: r.outcome ?? null, file: f, counted: false, finished: false });
         // A delegation counts only for tasks whose role holder, a human, made it, and changes only those with receipts by the delegate.
         if (r.type !== 'delegation') everyTask = true;
-        else if (r.actor?.kind === 'human') {
+        else if (r.actor && decider(r).kind === 'human') {
           for (const m of [before, after]) for (const t of m.tasks.values()) {
-            if (t.meta[r.role] === r.actor.id && (m.receipts.get(t.id) ?? []).some((x) => x.actor?.id === r.delegate)) touched.add(t.id);
+            if (t.meta[r.role] === decider(r).id && (m.receipts.get(t.id) ?? []).some((x) => x.actor?.id === r.delegate)) touched.add(t.id);
           }
         }
         continue;

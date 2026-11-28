@@ -421,14 +421,27 @@ export function integrationReuse(record, { tree, head, release, checks, tiers = 
   return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
 }
 
+// The `node` that runs the workflow gate and the project's checks. Under Node that is this runtime; under Bun (a compiled
+// hb) it is the `node` on PATH, read once per process (DH-1119). When it cannot be read the contract keeps hb's own
+// version, so reuse is refused rather than granted on a guess.
+let pathNode;
+const nodeVersion = (bun) => {
+  if (!bun) return process.version;
+  if (pathNode === undefined) {
+    const r = spawnSync('node', ['--version'], { encoding: 'utf8', timeout: 30000, windowsHide: true });
+    pathNode = r.status === 0 && /^v\d+\.\d+\.\d+\S*$/.test(r.stdout.trim()) ? r.stdout.trim() : null;
+  }
+  return pathNode ?? process.version;
+};
+
 // The execution contract recorded with each host check (DH-678): the runtime and the release's check limit, by the same
 // check-limit.json/test-budget.json rule sourceChecks() applies, so a groom gate can hold a reused check to it.
-export function checkExecution(project, release) {
+export function checkExecution(project, release, { bun = !!process.versions.bun } = {}) {
   const shared = sharedWorkflowFile(releasePath(project, release), '');
   const limitFile = path.join(shared, 'check-limit.json');
   const budget = readJson(path.join(shared, 'test-budget.json'), {});
   const seconds = exists(limitFile) ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
-  return Number.isFinite(seconds) && seconds > 0 ? { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: seconds } : null;
+  return Number.isFinite(seconds) && seconds > 0 ? { node: nodeVersion(bun), platform: process.platform, arch: process.arch, limitSeconds: seconds } : null;
 }
 
 // One host check's record, written identically into the integration journal and the verify receipt (DH-678).

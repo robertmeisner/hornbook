@@ -122,7 +122,7 @@ test('a stalled task script ends its filing through the production filer: the bo
   assert.equal(out.retrospective.line, 'retrospective: failed: slow-step:harness-check:implement: task improvement: stopped before it finished');
 });
 
-test('a stopped task script ends the filing in the CLI too: the passed run keeps its verdict and exit status 0, and the stop is printed', () => {
+test('a stopped task script ends the filing in the CLI too: the passed run keeps its verdict and exit status 0, and the stop is printed', { skip: !!process.env.HB_TEST_BIN && 'fakes a process through a Node --require preload, which a compiled hb does not load' }, () => {
   // The stand-in Archon's shim stops the filing call (no clock, no timer); the production filer and hb run's exit code do the rest.
   const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' } });
   const stalled = checkRun(s, { HB_TEST_STOP_TASK: '1' });

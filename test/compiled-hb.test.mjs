@@ -10,8 +10,11 @@ import { TEST_TMP } from './temp-root.mjs';
 import { compiled, startEnv } from '../src/identity.mjs';
 import { hbShimDir } from '../src/node-env.mjs';
 import { startsScript } from '../src/bench.mjs';
+import { checkExecution } from '../src/integrate.mjs';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'compiled-hb-'));
+const hbFile = path.join(import.meta.dirname, '..', 'bin', 'hb.mjs');
+const standIn = path.join(import.meta.dirname, 'hb-bin-stand-in.mjs');
 
 test('under Node the helper adds nothing, so a start keeps its own options', () => {
   assert.equal(compiled, false);
@@ -87,10 +90,10 @@ test('the check and setup supervisors start the project command without the swit
 test('the stand-in runs the binary for an hb start with a proxy that keeps it off the network', { skip: process.platform === 'win32' && 'the stand-in binary is a POSIX shell script' }, () => {
   const binary = path.join(root, 'net-bin');
   fs.writeFileSync(binary, '#!/bin/sh\necho "$* proxy=${HTTPS_PROXY-none} ${http_proxy-none} no=${NO_PROXY-none} keep=${KEEP-none}"\n', { mode: 0o755 });
-  const standIn = path.join(import.meta.dirname, 'hb-bin-stand-in.mjs');
   const script = `import cp from 'node:child_process';
-process.stdout.write(cp.spawnSync(process.execPath, ['/x/bin/hb.mjs', '--version'], { env: { ...process.env, KEEP: '1' }, encoding: 'utf8', windowsHide: true }).stdout);
-process.stdout.write(cp.execFileSync(process.execPath, ['/x/bin/hb.mjs', 'brief'], { encoding: 'utf8', windowsHide: true }));`;
+const hbFile = ${JSON.stringify(hbFile)};
+process.stdout.write(cp.spawnSync(process.execPath, [hbFile, '--version'], { env: { ...process.env, KEEP: '1' }, encoding: 'utf8', windowsHide: true }).stdout);
+process.stdout.write(cp.execFileSync(process.execPath, [hbFile, 'brief'], { encoding: 'utf8', windowsHide: true }));`;
   const r = spawnSync(process.execPath, ['--import', standIn, '--input-type=module', '-e', script], { env: { ...process.env, HB_TEST_BIN: binary }, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, '--version proxy=http://127.0.0.1:9 http://127.0.0.1:9 no=localhost,127.0.0.1,::1 keep=1\nbrief proxy=http://127.0.0.1:9 http://127.0.0.1:9 no=localhost,127.0.0.1,::1 keep=none\n');
@@ -104,8 +107,47 @@ test('the stand-in hands Node the callback of exec, of execFile with options and
   assert.deepEqual(execFileArgs('/bin/sh', options, cb, undefined), ['/bin/sh', options, cb, undefined]);
   assert.deepEqual(execFileArgs('git', ['status'], options, cb), ['git', ['status'], options, cb]);
   assert.deepEqual(execFileArgs('git', cb, undefined, undefined), ['git', cb, undefined, undefined]);
-  const [, args, hbOptions, callback] = execFileArgs(process.execPath, ['/x/bin/hb.mjs', 'brief'], cb, undefined);
+  const [, args, hbOptions, callback] = execFileArgs(process.execPath, [hbFile, 'brief'], cb, undefined);
   assert.deepEqual(args, ['brief']);
   assert.equal(callback, cb);
   assert.equal(hbOptions.env.HTTPS_PROXY, 'http://127.0.0.1:9');
+});
+
+test('the stand-in runs the binary only for this checkout\'s bin/hb.mjs and leaves another folder\'s to Node', { skip: process.platform === 'win32' && 'the stand-in binary is a POSIX shell script' }, () => {
+  const binary = path.join(root, 'own-bin');
+  fs.writeFileSync(binary, '#!/bin/sh\necho "binary $*"\n', { mode: 0o755 });
+  const copy = path.join(root, 'copy');
+  fs.mkdirSync(path.join(copy, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(copy, 'bin', 'hb.mjs'), "console.log('node ' + process.argv.slice(2).join(' '));\n");
+  const log = path.join(root, 'own-bin.log');
+  const script = `import cp from 'node:child_process';
+const run = (args, cwd) => process.stdout.write(cp.spawnSync(process.execPath, args, { cwd, encoding: 'utf8', windowsHide: true }).stdout);
+run([${JSON.stringify(hbFile)}, 'absolute']);
+run(['bin/hb.mjs', 'relative'], ${JSON.stringify(path.dirname(import.meta.dirname))});
+run([${JSON.stringify(path.join(copy, 'bin', 'hb.mjs'))}, 'copy']);
+run(['bin/hb.mjs', 'clone'], ${JSON.stringify(copy)});`;
+  const r = spawnSync(process.execPath, ['--import', standIn, '--input-type=module', '-e', script], { env: { ...process.env, HB_TEST_BIN: binary, HB_TEST_BIN_LOG: log }, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'binary absolute\nbinary relative\nnode copy\nnode clone\n');
+  const lines = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines.filter((l) => l.node).map((l) => l.args), [`${path.join(copy, 'bin', 'hb.mjs')} copy`, 'bin/hb.mjs clone']);
+  assert.deepEqual(lines.filter((l) => !l.node).map((l) => l.args), ['absolute', 'relative']);
+});
+
+test('under Bun the execution contract names the node on PATH, which runs the gate and the checks, and under Node its own', { skip: process.platform === 'win32' && 'the fake node is a POSIX shell script' }, () => {
+  const bin = path.join(root, 'fake-node');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'node'), '#!/bin/sh\necho v99.1.2\n', { mode: 0o755 });
+  const project = path.join(root, 'project');
+  fs.mkdirSync(project);
+  assert.equal(checkExecution(project, 'r1', { bun: false }).node, process.version);
+  const saved = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${saved}`;
+  try {
+    assert.deepEqual(checkExecution(project, 'r1', { bun: true }), { node: 'v99.1.2', platform: process.platform, arch: process.arch, limitSeconds: 3600 });
+  } finally {
+    process.env.PATH = saved;
+  }
+  // Read once per process: the gate's node does not change under a running hb.
+  assert.equal(checkExecution(project, 'r1', { bun: true }).node, 'v99.1.2');
 });

@@ -1,7 +1,10 @@
 // Stands a compiled hb in for `node bin/hb.mjs` (DH-982's preload, DH-1112): loaded with --import, a start of
-// process.execPath whose first argument is a path ending in bin/hb.mjs becomes a start of the binary named by HB_TEST_BIN
-// with the other arguments. Every other start is untouched. With HB_TEST_BIN_LOG set, each rewritten start and its exit
-// status (and, for spawnSync, the first error line of stderr) is appended there as one JSON line.
+// process.execPath whose first argument is this checkout's bin/hb.mjs (resolved against the start's cwd, compared by real
+// path) becomes a start of the binary named by HB_TEST_BIN with the other arguments. The binary carries this checkout's
+// files and identity, so a start of any other bin/hb.mjs (a changed copy, an older clone, a release host) runs under Node
+// as in npm test (DH-1119). Every other start is untouched. With HB_TEST_BIN_LOG set, each rewritten start and its exit
+// status (and, for spawnSync, the first error line of stderr) is appended there as one JSON line, and so is each start of
+// another bin/hb.mjs, marked `node: true`.
 // Run as a script (npm run test:bin [-- files]) it puts itself on NODE_OPTIONS and runs the suite with those arguments.
 // A rewritten start gets a proxy that refuses every connection but to this machine: Bun ignores the Node --require
 // fetch fakes some tests use, and the task permits no download outside the build step, so the binary reaches no network.
@@ -25,8 +28,16 @@ if (path.resolve(process.argv[1] ?? '') === HERE) {
   process.exit(r.status ?? 1);
 }
 
-const isHb = (file, args) => file === process.execPath && Array.isArray(args) && typeof args[0] === 'string' && /(^|\W)bin\Whb\.mjs$/.test(args[0]);
 const log = (o) => LOG && fs.appendFileSync(LOG, JSON.stringify({ in: (process.argv[1] ?? '-e').split(/[\\/]/).pop(), ...o }) + '\n');
+const real = (file) => { try { return fs.realpathSync(file); } catch { return null; } };
+const OWN = real(path.join(path.dirname(HERE), '..', 'bin', 'hb.mjs'));
+const isHb = (file, args, options) => {
+  if (file !== process.execPath || !Array.isArray(args) || typeof args[0] !== 'string' || !/(^|\W)bin\Whb\.mjs$/.test(args[0])) return false;
+  const cwd = options?.cwd instanceof URL ? fileURLToPath(options.cwd) : (options?.cwd ?? process.cwd());
+  if (real(path.resolve(String(cwd), args[0])) === OWN) return true;
+  log({ fn: 'start', args: args.slice(0, 3).join(' '), node: true });
+  return false;
+};
 // Logs a rewritten start: a spawnSync's exit status and first error line now, a spawn's exit status when it closes.
 const logged = (fn, args, r) => {
   const at = { fn, args: args.slice(0, 3).join(' ') };
@@ -37,11 +48,11 @@ const logged = (fn, args, r) => {
 const NO_NETWORK = { HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9', http_proxy: 'http://127.0.0.1:9', NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1' };
 const guarded = (options) => ({ ...options, env: { ...(options?.env ?? process.env), ...NO_NETWORK } });
 // Each patch forwards its own parameters, as test/windows-hidden.test.mjs requires, after a rewrite of an hb start.
-const rewrite = (file, args, options) => (isHb(file, args) ? [BIN, args.slice(1), guarded(options), true] : [file, args, options, false]);
+const rewrite = (file, args, options) => (isHb(file, args, options) ? [BIN, args.slice(1), guarded(options), true] : [file, args, options, false]);
 // The arguments the execFile patch hands Node. Only an hb start (args an array) is rewritten, so only there does a callback in
 // the options slot move; any other form, such as exec's execFile(file, options, callback), reaches Node as it came.
 export function execFileArgs(file, args, options, callback) {
-  if (!isHb(file, args)) return [file, args, options, callback];
+  if (!isHb(file, args, typeof options === 'function' ? undefined : options)) return [file, args, options, callback];
   if (typeof options === 'function') [options, callback] = [undefined, options];
   return [...rewrite(file, args, options).slice(0, 3), callback];
 }

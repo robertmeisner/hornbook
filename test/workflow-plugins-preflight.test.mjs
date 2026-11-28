@@ -165,7 +165,9 @@ test('plugin listing uses the pinned-release step PATH without writing shims or 
   f.release.tools = { rtk };
   writeFile(toolPath('rtk', rtk, f.env), '');
   f.install(f.project);
-  const stepBin = stepEnv(f.env, { rtk }).PATH.split(path.delimiter)[0];
+  // Under npm run test:bin the hb under test is the binary, which names its step folder by its own runtime (DH-1119).
+  const runtime = process.env.HB_TEST_BIN ? { node: process.env.HB_TEST_BIN, compiled: true, bun: true } : {};
+  const stepBin = stepEnv(f.env, { rtk, ...runtime }).PATH.split(path.delimiter)[0];
   const stepClaude = path.join(stepBin, 'claude');
   writeFile(stepClaude, fs.readFileSync(f.script, 'utf8').replace(
     "fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8')", `'${JSON.stringify([{ id: 'hb-read-guard@skills-dir', enabled: true }])}'`));

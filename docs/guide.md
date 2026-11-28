@@ -90,7 +90,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Which workflow for which job](guide/runs.md#which-workflow-for-which-job)
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
-  - [Comparing local run counts with hb metrics](guide/runs.md#comparing-local-run-counts)
+  - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)

@@ -127,8 +127,9 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     ...(prep.view && { view: prep.view }),
   };
   let child;
-  const attempt = guardedTaskLaunch && beginTaskAttempt(project, guardedTaskLaunch.id, workflow, prep.message, guardedTaskLaunch.rows, log, prep.deliveryLaunch);
+  let attempt;
   try {
+    if (guardedTaskLaunch) attempt = beginTaskAttempt(project, guardedTaskLaunch.id, workflow, prep.message, guardedTaskLaunch.rows, log, prep.deliveryLaunch);
     const fd = fs.openSync(log, 'a');
     try {
       if (prep.boundary) fs.writeSync(fd, 'protected launch\n');
@@ -205,7 +206,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
       if (timeout > 1) confirmVisibility(line.run, Math.floor(timeout / 2));
       if (!visibility?.row) {
         if (visibility?.settled) return fail('Archon exited without a matching run', line.run);
-        await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
+        await sleep(Math.min(1000, Math.max(0, deadline - performance.now())));
         continue;
       }
     }

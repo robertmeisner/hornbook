@@ -1,4 +1,3 @@
-import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, spawnTaskArchon } from './task-launch.mjs';
 import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_LEGACY_COMMANDS } from './groom-proof-command.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
@@ -29,6 +28,7 @@ import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
+import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, spawnTaskArchon } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
@@ -1983,10 +1983,10 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     if (!attempt) named(runId);
     console.error(`hb: run ${runId} started`);
   };
-  const confirmVisibility = (noStart = false) => {
+  const confirmVisibility = () => {
     if (!attempt || visible) return;
     let result;
-    try { result = resolveTaskLaunch(project, guardedId, actor, guardedTaskLaunch.inventory, { named: runId, noStart }); }
+    try { result = resolveTaskLaunch(project, guardedId, actor, guardedTaskLaunch.inventory, { named: runId }); }
     catch { return; } // The attempt remains durable when Archon is unavailable.
     if (!result.settled) return;
     visible = true;
@@ -2074,7 +2074,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         if (status === null || ACTIVE.includes(status)) console.error(appendAdvice(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: "${bin}" workflow get ${runId}`, text));
       };
       poller = setInterval(poll, pollMs);
-      if (attempt) visibilityTimer = setInterval(confirmVisibility, 500);
+      if (attempt) visibilityTimer = setInterval(confirmVisibility, 1000);
       if (namingMs > 0) namingBound = namingTimer(onNamingBound, namingMs);
       for (const s of STOP_SIGNALS) signals.on(s, (handlers[s] = () => onSignal(s)));
       child.stdout.on('data', tail('stdout'));
@@ -2094,7 +2094,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     clearTimeout(namingBound);
     for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
   }
-  confirmVisibility(true);
+  confirmVisibility();
   if (bindingError ?? namedError) throw bindingError ?? namedError;
   if (stop) {
     const { signal } = stop;

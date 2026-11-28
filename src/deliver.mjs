@@ -350,11 +350,10 @@ export async function deliver(project, id, actor, {
       return resumeRun(run, 'source run');
     };
 
-    const currentActive = () => {
-      const inventory = listing();
+    const currentActive = (inventory = listing()) => {
       if (inventory.some((r) => typeof r?.id !== 'string' || !r.id || ![...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'].includes(r.status) || typeof r.workflow_name !== 'string' || !r.workflow_name))
         throw new Error('cannot establish the current active-run inventory; inspect Archon before admission');
-      return inventory.filter((r) => [...ACTIVE, 'paused'].includes(r.status))
+      return inventory.filter((r) => !r.attributionUnknown && [...ACTIVE, 'paused'].includes(r.status))
         .map((r) => ({ id: r.id, workflow: r.workflow_name, status: r.status }));
     };
     // The worktrees and run branches that ended runs left behind, shown before a new run is admitted: a project may
@@ -365,9 +364,9 @@ export async function deliver(project, id, actor, {
     // One typed admission covers one launch: the first new launch of the call. The integration that follows a build
     // under auto is admitted by the count, never by the build's typed text.
     let typed = typeof admission === 'string' ? admission.trim() : '';
-    const admit = (workflow, state) => {
+    const admit = (workflow, state, inventory) => {
       let activeRuns;
-      try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state); }
+      try { activeRuns = currentActive(inventory); } catch (e) { return stop(e.message, state); }
       let basis = typed;
       let limit = '';
       if (!basis && auto(state)) {
@@ -561,11 +560,11 @@ export async function deliver(project, id, actor, {
         return { outcome: 'fast-lane-proposed', task: id, version: state.show.version, status: state.status, reasons: proposal.reasons, command: proposal.command,
           nextAction: `Inspect each criterion, then confirm with ${proposal.command}. To decline, run hb task fast-lane ${taskArg} --full --as ${as}, then hb deliver ${taskArg} --as ${as}.` };
       }
-      const denied = admit('hornbook-groom', state);
-      if (denied) return denied;
       const fresh = await launchRows('hornbook-groom');
       if (fresh.stop) return fresh.stop;
       if (fresh.resumed) return fresh.resumed;
+      const denied = admit('hornbook-groom', state, fresh.inventory);
+      if (denied) return denied;
       return afterGroom(await launch(project, 'hornbook-groom', '', launchOptions(fresh)));
     };
 
@@ -733,10 +732,10 @@ export async function deliver(project, id, actor, {
         building();
         source = await resumeSource(attempt.run);
       } else {
-        const denied = admit('hornbook-task', state);
-        if (denied) return denied;
         const rows = await launchRows('hornbook-task');
         if (rows.stop) return rows.stop;
+        const denied = admit('hornbook-task', state, rows.inventory);
+        if (denied) return denied;
         source = await launch(project, 'hornbook-task', '', launchOptions(rows));
       }
       state = read();

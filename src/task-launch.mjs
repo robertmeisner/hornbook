@@ -195,9 +195,9 @@ export function taskLaunchInventory(project, id, read, { scopedOnly = false } = 
     throw new Error('cannot establish complete Archon run inventory; nothing launched');
   };
   const scoped = list(false);
-  const rows = new Map(scoped.runs.map((row) => [row.id, row]));
-  if (!scopedOnly) for (const row of list(true).runs) rows.set(row.id, row);
-  const localIds = new Set(scoped.scopeFallback === true ? [] : scoped.runs.map((row) => row.id));
+  const rows = new Map(scoped.runs.map((row) => [row?.id, row]));
+  if (!scopedOnly) for (const row of list(true).runs) rows.set(row?.id, row);
+  const localIds = new Set(scoped.scopeFallback === true ? [] : scoped.runs.map((row) => row?.id));
   const repositories = new Map();
   const repository = (dir) => {
     if (!repositories.has(dir)) repositories.set(dir, repositoryOf(dir));
@@ -221,11 +221,15 @@ export function taskLaunchInventory(project, id, read, { scopedOnly = false } = 
   return out;
 }
 
+function staleRun(row) {
+  const owner = row.metadata?.execution_owner;
+  return row.status === 'running' && owner?.host === os.hostname() && validPid(owner.pid) && liveness(owner.pid) === 'dead';
+}
+
 export function matchingTaskRun(rows, id, actor) {
-  const uncertain = rows.find((row) => row.possibleConflict);
+  const uncertain = rows.find((row) => row.possibleConflict && !staleRun(row));
   if (uncertain) throw deferredLaunch(`cannot attribute potentially conflicting run ${uncertain.id} for ${id}; inspect it with ${checkRunLine(uncertain.id, actor)}`);
-  const match = rows.find((row) => !row.attributionUnknown && taskWorkflow(row.workflow_name) && taskIdInRun(row.user_message) === id && active(row)
-    && !(row.status === 'running' && row.metadata?.execution_owner?.host === os.hostname() && validPid(row.metadata.execution_owner.pid) && liveness(row.metadata.execution_owner.pid) === 'dead'));
+  const match = rows.find((row) => !row.attributionUnknown && taskWorkflow(row.workflow_name) && taskIdInRun(row.user_message) === id && active(row) && !staleRun(row));
   return match && { run: match.id, reason: `${id} already has run ${match.id} (${match.workflow_name}, ${match.status}); inspect it with ${checkRunLine(match.id, actor)}` };
 }
 
@@ -247,7 +251,7 @@ function knownAttemptRun(dir, task) {
 
 const ownerOf = (pid, archon = false) => {
   const self = lockProcess(process.pid);
-  return { host: os.hostname(), pid, archon, platform: process.platform, identity: processStart(pid),
+  return { host: os.hostname(), pid, archon, platform: process.platform, identity: pid === process.pid ? self.identity ?? processStart(pid) : processStart(pid),
     pidNamespace: self.pidNamespace, timeNamespace: self.timeNamespace };
 };
 
@@ -275,8 +279,8 @@ export function beginTaskAttempt(project, task, workflow, message, rows, log, de
 }
 
 export function handoffTaskAttempt(attempt, pid, archon = false) {
-  const owner = validPid(pid) ? ownerOf(pid, archon) : null;
-  if (owner && !owner.identity && process.platform === 'linux') throw new Error(`cannot verify the launch process ${pid}`);
+  const owner = ownerOf(pid, archon);
+  if (!owner.identity && process.platform === 'linux') throw new Error(`cannot verify the launch process ${pid}`);
   writeJsonAtomic(attempt.file, { ...attempt, owner });
 }
 
@@ -285,7 +289,7 @@ export function handoffTaskAttempt(attempt, pid, archon = false) {
 // spawn/identity window leaves explicit uncertainty until the exact run can be established.
 export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached }) {
   const gated = attempt && process.platform !== 'win32';
-  if (attempt && !gated) handoffTaskAttempt(attempt, null);
+  if (attempt && !gated) writeJsonAtomic(attempt.file, { ...attempt, owner: ownerOf(process.pid), handoff: true });
   const child = spawn(gated ? '/bin/sh' : bin,
     gated ? ['-c', 'IFS= read -r ready <&3 && [ "$ready" = start ] || exit 1; exec 3<&-; exec "$@"', 'hb-launch', bin, ...args] : args,
     { cwd, env, detached, windowsHide: true, stdio: gated ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'] });
@@ -306,7 +310,7 @@ export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached }) {
 
 // A no-start read is ordered after the owner check. Recheck the attempt bytes after reading Archon so a handoff
 // from a launcher to a supervisor or to Archon cannot pass unnoticed.
-export function inspectTaskLaunch(project, task, actor, inventory, { named, noStart, settle, onlyPending = false } = {}) {
+export function inspectTaskLaunch(project, task, actor, inventory, { named, settle, onlyPending = false } = {}) {
   const file = attemptFile(path.join(repositoryOf(project), 'hb'), task);
   let saved;
   try { saved = readAttempt(file); } catch { throw deferredLaunch(`unreadable task launch attempt for ${task} at ${file}`); }
@@ -314,16 +318,20 @@ export function inspectTaskLaunch(project, task, actor, inventory, { named, noSt
   if (saved.task !== task || saved.file !== file || typeof saved.launch !== 'string' || !taskWorkflow(saved.workflow) || !Array.isArray(saved.before) || typeof saved.messageHash !== 'string')
     throw deferredLaunch(`invalid task launch attempt for ${task} at ${file}`);
   const run = named ?? printedRun(saved.log);
-  const pending = `launch attempt for ${task} may still register${run ? ` as run ${run}; inspect it with ${checkRunLine(run, actor)}` : saved.owner?.pid ? ` (process ${saved.owner.pid} on ${saved.owner.host})` : ''}; inspect ${file}`;
-  const gone = noStart || registrationImpossible(saved.owner);
+  const hint = run ? ` as run ${run}; inspect it with ${checkRunLine(run, actor)}`
+    : saved.owner?.pid ? ` (process ${saved.owner.pid} on ${saved.owner.host})` : '';
+  const pending = `launch attempt for ${task} may still register${hint}; inspect ${file}`;
+  const gone = !saved.handoff && registrationImpossible(saved.owner);
   let rows;
   try { rows = inventory(); } catch (error) { throw deferredLaunch(`${pending}; ${error.message}`); }
   const candidates = rows.filter((row) => row.id === run || (!saved.before.includes(row.id) && saved.owner?.archon &&
     row.metadata?.execution_owner?.host === saved.owner.host && row.metadata.execution_owner.pid === saved.owner.pid));
-  const matching = candidates.filter((row) => !saved.before.includes(row.id) && row.workflow_name === saved.workflow &&
-    typeof row.user_message === 'string' && sha256(row.user_message.trim()) === saved.messageHash);
-  const same = JSON.stringify(readAttempt(file)) === JSON.stringify(saved);
-  if (same && (matching.length === 1 && candidates.length === 1 || gone && candidates.length === 0 && !rows.some((row) => row.possibleConflict))) {
+  const sameMessage = (row) => !saved.before.includes(row.id) && row.workflow_name === saved.workflow &&
+    typeof row.user_message === 'string' && sha256(row.user_message.trim()) === saved.messageHash;
+  const matching = candidates.filter(sameMessage);
+  const matched = matching.length === 1 && candidates.length === 1;
+  const noStart = gone && candidates.length === 0 && !rows.some((row) => sameMessage(row) || row.possibleConflict && !staleRun(row));
+  if ((matched || noStart) && JSON.stringify(readAttempt(file)) === JSON.stringify(saved)) {
     const row = matching[0] ?? null;
     settle?.(saved, row);
     fs.unlinkSync(file);

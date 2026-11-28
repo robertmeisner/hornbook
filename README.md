@@ -51,6 +51,8 @@ In interactive Claude Code on Linux or macOS, use `hb-delegate` to read selected
 
 The default harness includes Hornbook's compact engineering guidance alongside hb-testing and hb-review; it no longer bundles DS skills. On upgrade, obsolete skill files owned by the harness are removed while user-owned and external copies remain.
 
+The offline prompt fixture checks that the rendered `hornbook-task` implement prompt fits within 25,000 characters for Claude and Codex. Shorter engineering and testing guidance gave each fixture at least 1,000 characters of reserve for future instructions within that cap. [Prompt size check](docs/guide.md#implement-prompt-size)
+
 Hornbook builds and installs a versioned AI coding harness for a software project. It is for people and coding agents who want a shared way to define tasks, run checks, review changes and record decisions. Integration reuses a trusted reviewed run's full-tier check for any task when the candidate tree, release and check and execution contracts match and the run's completed final gate printed that contract's key. Quick-only, afterFix, whole-suite-owed or invalid evidence, an incomplete final gate, and a different tree, release or contract run host checks.
 
 Archon runs the individual workflow steps; Hornbook supplies the project-specific releases, task records and gates around those runs. A review plugin can inspect a change; Hornbook also coordinates the work before and after review. See the [glossary](#glossary).

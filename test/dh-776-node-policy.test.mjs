@@ -165,6 +165,8 @@ for (const provider of ['claude', 'codex']) {
     assert.deepEqual(bare.without, ['implement', ...fixIds(provider)].map((id) => `hornbook-task.${id}`));
   });
 
+  // Shortening the engineering and testing guidance gave each fixture an initial reserve of at least 1,000 characters.
+  // Later instructions can use that reserve within the 25,000-character cap.
   test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 25,000 characters`, (t) => {
     const yaml = builds[provider].workflows['hornbook-task'];
     const lines = yaml.split('\n');

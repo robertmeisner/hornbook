@@ -167,6 +167,12 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - **Protections vary by tool and launch form.** The large-file read guard runs in Claude Code. An opt-in fresh Codex code recheck on Linux x64 can use the host's filesystem and credential boundary. Ordinary workflow runs and console starts use their usual provider access. [Protected code rechecks](guide/runs.md#protected-code-rechecks), [capability matrix](capabilities.md)
 - **The Claude Code guard covers only its listed forms.** An unsafe command outside them runs unchecked.
 
+## Implement prompt size
+
+The offline size check measures the rendered YAML prompt for the `hornbook-task` implement step in Claude and Codex fixtures. It uses the shipped engineering and testing skill bodies, a size stand-in for Ponytail and a fixed policy append. Shortening the two shipped bodies gave each fixture at least 1,000 characters of initial reserve. Later instructions can use that reserve within the 25,000-character cap.
+
+Run `npm test -- test/dh-776-node-policy.test.mjs` in the builder checkout to see the character count for each provider. [Fixture size check](../test/dh-776-node-policy.test.mjs)
+
 ## Where to read more
 
 - [README](../README.md): introduction and quickstart; [command reference](readme-reference.md): the longer routes.

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { importCommits, ledgerTip, makeProject, task, taskFile, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { importCommits, ledgerTip, makeProject, refine, task, taskFile, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 test('status proposes the fast lane only when the task meets every sign', () => {
   const { project, remote } = makeProject();
@@ -77,4 +77,11 @@ test('status proposes the fast lane only when the task meets every sign', () => 
   assert.equal(status().fastLaneProposal, null);
   save(card.replace('Do DH-1.', 'Change DH-1.'));
   assert.equal(status().fastLaneProposal, null);
+
+  task(project, ['new', 'Task 2'], { as: coordinator });
+  refine(project, 'DH-2', coordinator);
+  const edited = task(project, ['status', 'DH-2', '--json']);
+  assert.equal(edited.stage, 'REFINING');
+  assert.deepEqual(task(project, ['history', 'DH-2', '--json']).history.map((r) => r.type), ['draft']);
+  assert.equal(edited.fastLaneProposal, null);
 });

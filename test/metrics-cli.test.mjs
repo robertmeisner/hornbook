@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+
+const CLI = path.resolve('bin/hb.mjs');
+const current = ['--since', '2026-11-01T12:00Z', '--until', '2026-11-04T13:00+01:00'];
+const start = '2026-11-01T12:00:00.000Z';
+const end = '2026-11-04T12:00:00.000Z';
+const preceding = '2026-10-29T12:00:00.000Z';
+const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value));
+function fixture(name, layout = '.hornbook', active = { release: 'new', history: [] }) {
+  const project = path.join(TEST_TMP, name);
+  const state = path.join(project, layout);
+  fs.mkdirSync(state, { recursive: true });
+  if (active) write(path.join(state, 'active.json'), active);
+  const journal = path.join(state, 'runs.jsonl');
+  fs.writeFileSync(journal, '');
+  const append = (row) => fs.appendFileSync(journal, `${JSON.stringify(row)}\n`);
+  function run(id, startedAt, { workflow = 'harness-task', journalRow = {}, record = {} } = {}) {
+    const artifacts = fs.mkdtempSync(path.join(TEST_TMP, 'metrics-record-'));
+    write(path.join(artifacts, 'run-record.json'), { run: id, workflow, startedAt, ...record });
+    const row = { run: id, workflow, artifacts, verdict: 'passed', ...journalRow };
+    append(row);
+    return row;
+  }
+  return { project, state, journal, append, run };
+}
+function invoke(project, args, env = {}) {
+  return spawnSync(process.execPath, [CLI, 'metrics', ...args], {
+    cwd: project, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true,
+  });
+}
+function success(result) {
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+const json = (project, ...args) => JSON.parse(success(invoke(project, [...args, '--json'])));
+const rows = (window) => window.rows.map(({ dimensions, value }) => [dimensions, value]);
+
+test('window fixture counts starts once in adjacent UTC windows and clips day and Monday-week rows', () => {
+  const f = fixture('windows');
+  f.run('previous', preceding);
+  const boundary = f.run('boundary', start, { journalRow: { verdict: 'blocked' } });
+  f.append({ ...boundary, verdict: 'passed' });
+  f.run('monday', '2026-11-02T07:00:00Z', { workflow: 'custom-workflow' });
+  f.run('end', end);
+  f.append({ run: 'launch-only', workflow: 'hornbook-task', launch: 'launch', at: start });
+  f.run('paused', start, { record: { verdict: 'paused' }, journalRow: { verdict: 'paused' } });
+  const day = json(f.project, ...current, '--by', 'day');
+  assert.equal(day.schemaVersion, 1);
+  const [p] = day.projects;
+  assert.deepEqual([p.current.since, p.current.until, p.previous.since, p.previous.until], [start, end, preceding, start]);
+  const expectedDay = [
+    [{}, 2], [{ workflow: 'custom-workflow' }, 1], [{ workflow: 'hornbook-task' }, 1],
+    [{ since: start, until: '2026-11-02T00:00:00.000Z' }, 1],
+    [{ since: '2026-11-02T00:00:00.000Z', until: '2026-11-03T00:00:00.000Z' }, 1],
+  ];
+  assert.deepEqual(rows(p.current), expectedDay);
+  assert.deepEqual(rows(p.previous), [
+    [{}, 1], [{ workflow: 'hornbook-task' }, 1], [{ since: preceding, until: '2026-10-30T00:00:00.000Z' }, 1],
+  ]);
+  const [week] = json(f.project, ...current, '--by', 'week').projects;
+  assert.deepEqual(rows(week.current), [
+    ...expectedDay.slice(0, 3),
+    [{ since: start, until: '2026-11-02T00:00:00.000Z' }, 1],
+    [{ since: '2026-11-02T00:00:00.000Z', until: end }, 1],
+  ]);
+  assert.deepEqual(rows(week.previous), [[{}, 1], [{ workflow: 'hornbook-task' }, 1], [{ since: preceding, until: start }, 1]]);
+  const out = success(invoke(f.project, [...current, '--by', 'day']));
+  const table = out.split('\n').filter(line => line.startsWith('runs.count | '));
+  assert.deepEqual(table, [p.current, p.previous].flatMap(window => window.rows.map(row => {
+    const d = row.dimensions;
+    return `runs.count | ${d.workflow ?? (d.since ? `${d.since} to ${d.until}` : 'total')} | ${row.value} | ${row.sampleSize} | ${row.eligibleCount} | complete`;
+  })));
+});
+
+test('project fixture scopes shared IDs to each canonical checkout and reads both layouts', () => {
+  const a = fixture('project-a');
+  const b = fixture('project-b', '.harness');
+  a.run('shared', start);
+  b.run('shared', start);
+  b.run('second', start);
+  const alias = path.join(TEST_TMP, 'project-a-alias');
+  fs.symlinkSync(a.project, alias, 'junction');
+  const result = json(TEST_TMP, ...current, '--project', a.project, '--project', b.project, '--project', alias);
+  assert.deepEqual(result.projects.map(p => [p.project, p.current.rows[0].value]), [[a.project, 1], [b.project, 2]]);
+});
+
+test('release fixture uses starting provenance and leaves check-time-only or conflicting bindings unattributed', () => {
+  const f = fixture('releases', '.hornbook', {
+    release: 'new', history: [{ release: 'old', at: '2026-10-30T00:00Z' }, { release: 'new', at: '2026-11-02T00:00Z' }],
+  });
+  f.run('old', start, { record: { provenance: { release: 'old' } }, journalRow: { release: 'old', at: '2026-11-03T00:00Z' } });
+  f.run('unknown', start, { journalRow: { release: 'new', at: '2026-11-03T00:00Z' } });
+  const out = success(invoke(f.project, [...current, '--by', 'release']));
+  assert.match(out, /^runs.count \| old \| 1 \|/m);
+  assert.match(out, /^runs.count \| unattributed \| 1 \|/m);
+  f.run('conflict', start, { record: { provenance: { release: 'old' } }, journalRow: { release: 'new' } });
+  const [p] = json(f.project, ...current, '--by', 'release').projects;
+  assert.deepEqual(rows(p.current).slice(2), [[{ release: 'old' }, 1], [{ release: null }, 2]]);
+});
+
+test('coverage distinguishes observed zero, unavailable results and known counts with gaps', () => {
+  const f = fixture('coverage', '.hornbook', { release: 'new', history: [null] });
+  const read = () => json(f.project, ...current).projects[0];
+  assert.equal(read().current.rows[0].value, 0);
+  fs.unlinkSync(f.journal);
+  assert.equal(read().current.rows[0].value, null);
+  assert.equal(read().coverage.journal.status, 'missing');
+  fs.writeFileSync(f.journal, 'PRIVATE_DIAGNOSTIC{\n');
+  const bad = f.run('corrupt', start);
+  fs.writeFileSync(path.join(bad.artifacts, 'run-record.json'), 'PRIVATE_ARTIFACT');
+  f.run('mismatch', start, { record: { run: 'another' } });
+  f.run('workflow-mismatch', start, { record: { workflow: 'wrong-workflow' } });
+  f.run('pause-overwrite', start, { record: { verdict: 'paused', attempt: 2 }, journalRow: { attempt: 1 } });
+  f.append({ run: 'missing', workflow: 'hornbook-task', verdict: 'blocked' });
+  f.run('no-start', null);
+  fs.mkdirSync(path.join(f.state, 'unreferenced'));
+  write(path.join(f.state, 'unreferenced/run-record.json'), { startedAt: start, workflow: 'unreferenced' });
+  let p = read();
+  assert.equal(p.current.rows[0].value, null);
+  assert.equal(p.current.rows[0].sampleSize, 0);
+  assert.equal(p.current.rows[0].eligibleCount, null);
+  assert.equal(p.coverage.journal.invalid, 1);
+  assert.deepEqual(p.coverage.runRecords, { missing: 1, invalid: 2, mismatched: 3 });
+  assert.equal(p.coverage.activations.invalid, 1);
+  f.run('known', start);
+  p = read();
+  assert.equal(p.current.rows[0].value, 1);
+  assert.equal(p.current.rows[0].sourceCoverage, 'partial');
+  assert.equal(p.current.rows[0].eligibleCount, null);
+  for (const args of [[], ['--json']]) {
+    assert.doesNotMatch(success(invoke(f.project, [...current, ...args])), /PRIVATE_|wrong-workflow|unreferenced/);
+  }
+});
+
+test('default bounds are seven days ending at invocation time and invalid inputs are refused', () => {
+  const f = fixture('bounds');
+  const before = Date.now();
+  const [p] = json(f.project).projects;
+  const after = Date.now();
+  assert.ok(Date.parse(p.current.until) >= before && Date.parse(p.current.until) <= after);
+  assert.equal(Date.parse(p.current.until) - Date.parse(p.current.since), 7 * 86400000);
+  assert.equal(p.previous.until, p.current.since);
+  assert.equal(Date.parse(p.previous.until) - Date.parse(p.previous.since), 7 * 86400000);
+  assert.equal(json(f.project, '--until', '2026-11-04').projects[0].current.since, '2026-10-28T00:00:00.000Z');
+  for (const [args, error] of [
+    [['--since', '2026-02-30'], /--since/],
+    [['--until', '2026-11-04T12:00'], /--until/],
+    [['--since', '2026-11-04', '--until', '2026-11-04'], /range/],
+    [['--since', '-271821-04-20', '--until', '2026-11-04'], /preceding/],
+    [['--by', 'month'], /--by/],
+    [['--project', path.join(f.project, 'absent')], /project/],
+    [['--project', f.journal], /project/],
+  ]) {
+    const result = invoke(f.project, args);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, error);
+  }
+});
+
+test('read-boundary fixture works offline and checks each checkout without writing', () => {
+  const f = fixture('offline', '.hornbook', { release: 'older', builder: { version: '0.0.1' }, history: [] });
+  const gated = fixture('gated', '.harness', { release: 'future', builder: { version: '999.0.0' }, history: [] });
+  f.run('one', start);
+  const git = spawnSync('git', ['init', '-q', f.project], { encoding: 'utf8' });
+  assert.equal(git.status, 0, git.stderr);
+  const user = path.join(TEST_TMP, 'metrics-user');
+  fs.mkdirSync(user);
+  const binaries = path.join(TEST_TMP, 'metrics-bin');
+  fs.mkdirSync(binaries);
+  const found = spawnSync('which', ['git'], { encoding: 'utf8' });
+  assert.equal(found.status, 0, found.stderr);
+  fs.symlinkSync(found.stdout.trim(), path.join(binaries, 'git'));
+  const proc = path.join(TEST_TMP, 'metrics-proc');
+  const pid = path.join(proc, '3456');
+  fs.mkdirSync(pid, { recursive: true });
+  fs.writeFileSync(path.join(pid, 'cmdline'), 'codex\0');
+  fs.writeFileSync(path.join(pid, 'stat'), '3456 (codex) S 1');
+  const offline = path.join(TEST_TMP, 'offline.cjs');
+  fs.writeFileSync(offline, "require('node:net').Socket.prototype.connect = () => { throw Error('network unavailable'); };");
+  const env = { HB_HOME: user, HB_PROC_ROOT: proc, HB_PROC_START: '3456', PATH: binaries,
+    NODE_OPTIONS: `--require ${JSON.stringify(offline)}`, GIT_ALLOW_PROTOCOL: '', HB_PASS_OLD_RELEASE: undefined };
+  const snapshot = () => [f.project, gated.project, user].map(dir =>
+    fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map(e => {
+      const file = path.join(e.parentPath, e.name);
+      return [path.relative(dir, file), e.isFile() ? fs.readFileSync(file).toString('hex') : null];
+    }).sort());
+  const before = snapshot();
+  const ok = invoke(f.project, [...current, '--json'], env);
+  assert.equal(JSON.parse(success(ok)).projects[0].current.rows[0].value, 1);
+  assert.match(ok.stderr, /newer hb is available/);
+  const refused = invoke(f.project, [...current, '--project', gated.project, '--project', f.project], env);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, '');
+  assert.match(refused.stderr, /this hb is older/);
+  assert.deepEqual(snapshot(), before);
+});

@@ -20,14 +20,14 @@ test('hb --help exits 0 and prints the command list without a stack trace', () =
   assert.equal(result.status, 0);
   assert.equal(result.stderr, '');
   noTrace(result);
-  for (const command of ['init', 'apply', 'build', 'install', 'doctor', 'tools', 'sync', 'run', 'brief', 'version']) {
+  for (const command of ['init', 'apply', 'build', 'install', 'doctor', 'tools', 'sync', 'run', 'brief', 'metrics', 'version']) {
     assert.match(result.stdout, new RegExp(`^\\s+${command}\\b`, 'm'), command);
   }
   assert.match(result.stdout, /run <workflow> --preflight/);
 });
 
 test('hb <command> --help exits 0 and names that command', () => {
-  for (const command of ['run', 'doctor', 'tools', 'build', 'apply']) {
+  for (const command of ['run', 'doctor', 'tools', 'build', 'apply', 'metrics']) {
     const result = run(command, '--help');
     assert.equal(result.status, 0, command);
     assert.equal(result.stderr, '', command);

@@ -18,6 +18,7 @@ import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orien
 import { finishingLine, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { protectedControl, protectedLaunchOf } from '../src/archon.mjs';
+import { recordLaunchFailure } from '../src/launch-failure.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
 import { promote } from '../src/promote.mjs';
@@ -621,7 +622,8 @@ function hostForRun(id) {
   catch {
     // A run Archon still reports active may not have written it yet; only hb run --wait polls for it (untilStarted).
     // The starting error carries the run's detail and, only when Archon named an absolute transcript path, its file.
-    throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`), ACTIVE.includes(detail.status) ? { starting: file, detail } : {});
+    // An ended run's error carries the detail too, so --check and --wait can record a launch failure (DH-1128).
+    throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`), ACTIVE.includes(detail.status) ? { starting: file, detail } : { detail });
   }
   const baseline = detail.checkout_baseline?.commit;
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
@@ -1403,7 +1405,14 @@ if (asked) {
         const refusal = opts.wait !== undefined ? waitRefusal(actor) : null;
         if (refusal) throw new Error(refusal);
         // A valid --wait on a run that has not written its provenance yet waits for it; --check and --detach do not.
-        const selected = opts.wait !== undefined && !opts.detach ? await untilStarted(() => hostForRun(runId), { runId, actor, onStale: (detail) => staleReport(project, runId, detail) }) : hostForRun(runId);
+        let selected;
+        try {
+          selected = opts.wait !== undefined && !opts.detach ? await untilStarted(() => hostForRun(runId), { runId, actor, onStale: (detail) => staleReport(project, runId, detail) }) : hostForRun(runId);
+        } catch (err) {
+          // A run Archon failed at launch is recorded once and reported; every other run keeps the refusal.
+          const report = err.detail && err.starting === undefined && await recordLaunchFailure(project, runId, err.detail, actor);
+          throw report ? Object.assign(new Error(report), { exitCode: 1 }) : err;
+        }
         retainedDetail = selected.detail;
         snapshot = await verifiedHost(selected.bound);
         // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep

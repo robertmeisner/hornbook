@@ -182,7 +182,7 @@ export function takeTaskLaunchLock(project, id, actor) {
 // The scoped read supplies attribution when the run's original checkout has gone. The all-projects read covers
 // registrations made from linked worktrees with a different Archon project ID.
 export function taskLaunchInventory(project, id, read, { scopedOnly = false } = {}) {
-  const own = repositoryOf(project);
+  const own = repositoryOf(path.resolve(project));
   if (!own) throw new Error('cannot verify repository identity for Archon run inventory; nothing launched');
   const list = (all) => {
     for (let limit = 1000; limit <= 100000; limit *= 10) {
@@ -235,6 +235,7 @@ export function matchingTaskRun(rows, id, actor) {
 
 const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0;
 const attemptFile = (dir, task) => path.join(dir, `launch-${task.replace(/[^\w.-]/g, '_')}.json`);
+const projectAttempt = (project, task) => attemptFile(path.join(fs.realpathSync(commonDir(project)), 'hb'), task);
 const readAttempt = (file) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) {
     if (error.code !== 'ENOENT') throw error;
@@ -270,8 +271,8 @@ function registrationImpossible(owner) {
 }
 
 export function beginTaskAttempt(project, task, workflow, message, rows, log, deliveryLaunch) {
-  const file = attemptFile(path.join(repositoryOf(project), 'hb'), task);
-  const attempt = { file, launch: randomUUID(), task, workflow, project, log, messageHash: sha256(message.trim()),
+  const file = projectAttempt(project, task);
+  const attempt = { file, launch: randomUUID(), task, workflow, project: path.resolve(project), log: path.resolve(log), messageHash: sha256(message.trim()),
     before: rows.filter((row) => currentWorkflow(row.workflow_name) === currentWorkflow(workflow) && taskIdInRun(row.user_message) === task).map((row) => row.id),
     owner: ownerOf(process.pid), ...(deliveryLaunch && { deliveryLaunch }) };
   writeJsonAtomic(file, attempt);
@@ -311,7 +312,7 @@ export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached }) {
 // A no-start read is ordered after the owner check. Recheck the attempt bytes after reading Archon so a handoff
 // from a launcher to a supervisor or to Archon cannot pass unnoticed.
 export function inspectTaskLaunch(project, task, actor, inventory, { named, settle, onlyPending = false } = {}) {
-  const file = attemptFile(path.join(repositoryOf(project), 'hb'), task);
+  const file = projectAttempt(project, task);
   let saved;
   try { saved = readAttempt(file); } catch { throw deferredLaunch(`unreadable task launch attempt for ${task} at ${file}`); }
   if (!saved) return { rows: onlyPending ? [] : inventory() };

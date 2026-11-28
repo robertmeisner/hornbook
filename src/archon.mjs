@@ -28,7 +28,7 @@ import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
-import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, spawnTaskArchon } from './task-launch.mjs';
+import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
@@ -1921,7 +1921,7 @@ export function resolveTaskLaunch(project, task, actor, inventory, options = {})
     const save = (dir) => {
       if (!deliveryLines(dir, task).some((known) => known.run === row.id)) writeDeliveryLine(dir, entry);
     };
-    if (fs.existsSync(attempt.project)) save(attempt.project);
+    if (repositoryOf(attempt.project) === repositoryOf(path.resolve(project))) save(attempt.project);
     if (options.adopt && project !== attempt.project && attempt.deliveryLaunch.actor === actor) save(project);
   } });
 }

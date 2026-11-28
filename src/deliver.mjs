@@ -170,10 +170,11 @@ export async function deliver(project, id, actor, {
       nextAction: `run hb task status ${id} --json, fix what it reports, then run hb deliver ${id} --as ${actor} again`,
       ...extra,
     });
+    // Injected delivery adapters supply their own launch evidence. The CLI uses the real launcher.
     const guarded = launch === runWorkflow;
     const freshInventory = () => taskLaunchInventory(project, id, runs);
     const listing = () => {
-      if (guarded) return taskLaunchInventory(project, id, runs, { scopedOnly: true });
+      if (guarded) return taskLaunchInventory(project, id, runs, { scopedOnly: true }).filter((row) => !row.attributionUnknown);
       for (let limit = 1000; limit <= 100000; limit *= 10) {
         const res = runs(project, ['workflow', 'runs', '--limit', String(limit)]);
         if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length)
@@ -591,7 +592,8 @@ export async function deliver(project, id, actor, {
     };
     let recoveredLaunch;
     if (guarded && ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
-      try { recoveredLaunch = resolveTaskLaunch(project, id, actor, freshInventory, { adopt: true, onlyPending: true }); }
+      const adopt = state.status.claim?.actor?.id === actor && (taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor));
+      try { recoveredLaunch = resolveTaskLaunch(project, id, actor, freshInventory, { adopt, onlyPending: true }); }
       catch (e) { return stop(e.message, state); }
       if (recoveredLaunch.pending) return stop(recoveredLaunch.pending, state);
     }

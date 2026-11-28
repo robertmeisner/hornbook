@@ -106,7 +106,11 @@ const server = net.createServer((sock) => {
 });
 await new Promise((r) => server.listen(PIPE, r));
 after(() => { server.close(); for (const sock of sockets) sock.destroy(); });
-const peer = (role) => until(() => peers.find((x) => x.role === role && !x.taken), `the stand-in ${role}`).then((x) => { x.taken = true; return x; });
+const peer = (role, launcher) => until(() => {
+  const found = peers.find((x) => x.role === role && !x.taken);
+  if (!found && launcher?.result) throw new Error(JSON.stringify(launcher.result));
+  return found;
+}, `the stand-in ${role}`).then((x) => { x.taken = true; return x; });
 
 // Everything a test starts is ended at its end, so no process or folder is left behind. Each record a started process
 // wrote about itself in STATE is ended separately, even after an assertion failed; the supervisor records itself too.
@@ -343,11 +347,15 @@ const launchCli = (project, ...args) => {
   let stdout = '', stderr = '';
   child.stdout.on('data', (chunk) => { stdout += chunk; });
   child.stderr.on('data', (chunk) => { stderr += chunk; });
-  const done = new Promise((resolve, reject) => {
+  const launcher = { child };
+  launcher.done = new Promise((resolve, reject) => {
     child.on('error', reject);
-    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    child.on('close', (code) => {
+      launcher.result = { code, stdout, stderr };
+      resolve(launcher.result);
+    });
   });
-  return { child, done };
+  return launcher;
 };
 
 const positionalGroom = (project, id) => launchCli(project, 'run', 'hornbook-groom', id, '--as', 'claude:test', '--no-worktree', '--detach');
@@ -385,9 +393,14 @@ test('the task launch window stays locked before naming and until inventory visi
 
 function deliveryProject() {
   const { project } = setup();
-  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
-  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
-  installWorkflows(project, relDir);
+  const release = path.join(project, '.harness/releases/test');
+  fs.cpSync(relDir, release, { recursive: true });
+  fs.cpSync(path.join(project, '.harness/bin'), path.join(release, 'bin'), { recursive: true });
+  const releaseFile = path.join(release, 'release.json');
+  const installed = { ...JSON.parse(fs.readFileSync(releaseFile, 'utf8')), content: releaseContent(release) };
+  fs.writeFileSync(releaseFile, JSON.stringify(installed));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content: installed.content, lockFingerprint, builder }));
+  installWorkflows(project, release);
   const preexisting = Object.fromEntries(walk(path.join(project, '.harness/bin'))
     .map((file) => [`.harness/bin/${file}`, hashFile(path.join(project, '.harness/bin', file))]));
   fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), reused: {}, preexisting }));
@@ -406,7 +419,7 @@ for (const foreground of [true, false]) test(`the naming barrier covers ${foregr
   flag('print.none', 'run.unlisted');
   const first = start();
   t.after(() => endTree(first.child, { graceMs: 0 }));
-  const who = await Promise.race([peer('run'), first.done.then((result) => { throw new Error(JSON.stringify(result)); })]);
+  const who = await peer('run', first);
   allowAnotherRun();
   flag('run.completes');
   const early = await compete().done;

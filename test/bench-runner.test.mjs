@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { DEAD_PID } from './dead-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { BENCH_CHECK, releaseSteps } from '../src/bench.mjs';
 import { comparePairs, selectTasks } from '../benchmarks/heavy/analysis.mjs';
@@ -655,6 +657,30 @@ test('a resume refuses a second invocation for the same work folder', async () =
   assert.deepEqual(armCalls(batch.log(3)), []);
   assert.deepEqual(armStarts(batch.log(2)), startsFor(['epsilon-ok']));
   assert.ok(!fs.readdirSync(batch.work).some((name) => name.startsWith('epsilon-ok.interrupted-')));
+});
+
+test('resume recovers an interrupted lock takeover', async () => {
+  await prepareProject();
+  const batch = batchFixture('interrupted-recovery');
+  const first = batch.run(['--dataset-file', DATASET, '--instances', 'beta-ok,epsilon-ok', '--batch', '1'], batch.log(1));
+  assert.equal(first.status, 0, first.stderr);
+  const lock = path.join(batch.work, '.bench.lock');
+  const owner = { pid: DEAD_PID, host: os.hostname() };
+  writeJson(lock, owner);
+  fs.writeFileSync(`${lock}.recover`, String(process.pid));
+
+  const held = batch.run(['--resume'], batch.log(2));
+  assert.notEqual(held.status, 0);
+  assert.match(held.stderr, /work folder .* is already in use/);
+  assert.deepEqual(armCalls(batch.log(2)), []);
+
+  fs.writeFileSync(`${lock}.recover`, String(DEAD_PID));
+  writeJson(`${lock}.recover.recover`, owner);
+  const resumed = batch.run(['--resume'], batch.log(3));
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.deepEqual(armStarts(batch.log(3)), startsFor(['epsilon-ok']));
+  assert.match(batch.report(), /^\| beta-ok \| direct \| resolved \|/m);
+  assert.match(batch.report(), /^\| epsilon-ok \| direct \| resolved \|/m);
 });
 
 test('the grader summary can exclude a pair without a per-instance report', async () => {

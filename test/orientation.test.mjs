@@ -262,6 +262,7 @@ test('a project behind this hb is told once that a newer hb is available', () =>
   const agent = hbIn(project, env);
   const start = agent('start', '--as', 'claude:coord');
   assert.equal(start.status, 0, start.stderr);
+  assert.doesNotMatch(start.stderr, NEWER_NOTICE);
 
   const read = (hb) => {
     const res = hb('task', 'list');
@@ -278,7 +279,9 @@ test('a project behind this hb is told once that a newer hb is available', () =>
   const unattended = hbIn(project, { ...noAgent(), HB_HOME: env.HB_HOME });
   assertNotice(read(unattended));
   assertNotice(read(unattended));
-  assertNotice(read(agent));
+  const changes = agent('changes');
+  assert.equal(changes.status, 0, changes.stderr);
+  assertNotice(changes.stderr);
   assert.doesNotMatch(read(agent), NEWER_NOTICE);
   assertNotice(read(unattended));
 
@@ -289,6 +292,9 @@ test('a project behind this hb is told once that a newer hb is available', () =>
   }).lines.join('\n');
   assert.match(terminalGate(project, '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);
   assert.doesNotMatch(terminalGate(project, '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);
+  const alias = path.join(tmp('alias'), 'project');
+  fs.symlinkSync(project, alias, 'junction');
+  assert.doesNotMatch(terminalGate(alias, '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);
   assert.match(terminalGate(project, '1.0.1', 'fx-1.0.0'), NEWER_NOTICE);
   assert.match(terminalGate(project, '1.0.0', 'fx-1.0.1'), NEWER_NOTICE);
   assert.match(terminalGate(tmp('another-project'), '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);
@@ -299,6 +305,13 @@ test('a project behind this hb is told once that a newer hb is available', () =>
   const unrecordable = hbIn(project, blocked);
   assertNotice(read(unrecordable));
   assertNotice(read(unrecordable));
+
+  const waiting = releaseGate({
+    project, active: { release: 'fx-1.0.0', builder: OLD },
+    cmd: 'run', opts: { wait: 'run-id' }, me: thisHb(), env: cleanEnv(), terminal: () => false,
+  });
+  assert.equal(waiting.refuse, undefined);
+  assertNotice(waiting.lines.join('\n'));
 });
 
 test('the decisions pass only the behind state of gate 1: ahead and branch refuse them, and an agent session needs hb start first', () => {
@@ -452,6 +465,9 @@ test("the integration branch is the main worktree's: a worktree behind it is tol
   assert.match(lines[0], /^hb: this checkout is at release fx-1\.0\.0, .*; the project is at release fx-2\.0\.0 on develop$/);
   assert.match(lines[1], /Bring it up to date: git merge develop \(do not build or activate a release here/);
   assert.doesNotMatch(res.stderr, /hb upgrade|origin\/main/);
+  const doctor = hbIn(wt, noAgent())('doctor');
+  assert.match(doctor.stdout, /^versions: .*git merge develop/m);
+  assert.doesNotMatch(doctor.stdout, /the project keeps working on its active release/i);
 });
 
 test('when the long-lived branch is behind this hb too, the worktree is told where the upgrade runs, not to merge', () => {

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { compiled, startEnv } from '../src/identity.mjs';
+import { compiled, isCompiledUrl, startEnv } from '../src/identity.mjs';
 import { hbShimDir } from '../src/node-env.mjs';
 import { startsScript } from '../src/bench.mjs';
 import { checkExecution } from '../src/integrate.mjs';
@@ -24,6 +24,13 @@ test('under Node the helper adds nothing, so a start keeps its own options', () 
   assert.deepEqual({ cwd: '.', env, ...startEnv(env, { bun: false }), windowsHide: true }, { cwd: '.', env, windowsHide: true });
   // Without the option the runtime decides: this test runs on Node.
   assert.deepEqual(startEnv(env), {});
+});
+
+test('a Bun-compiled module URL is recognised on Linux and on Windows, the tilde encoded or not, and a source URL is not', () => {
+  for (const url of ['file:///B:/%7EBUN/root/hb-windows-x64.exe', 'file:///B:/%7eBUN/root/hb-windows-x64.exe',
+    'file:///B:/~BUN/root/hb-windows-x64.exe', 'file:///$bunfs/root/hb-linux-x64']) assert.equal(isCompiledUrl(url), true, url);
+  for (const url of ['file:///C:/hb/src/identity.mjs', 'file:///home/user/src/identity.mjs', 'file:///tmp/%7EBUN/x.mjs'])
+    assert.equal(isCompiledUrl(url), false, url);
 });
 
 test('under Bun a started script gets the switch, and hb started as a command never does', () => {

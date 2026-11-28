@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { git, readJson, sha256, storeDir, treeHash, walk, writeJsonAtomic } from './util.mjs';
 
 // In a Bun-compiled hb (scripts/build-hb-binary.mjs) every module's import.meta.url is the binary's entry under /$bunfs
-// (B:/~BUN on Windows), so hb's own files, the scripts it starts included, are read from the folder that holds the binary.
-export const compiled = /^file:\/\/\/(\$bunfs|B:\/~BUN)\//.test(import.meta.url);
+// (B:/~BUN on Windows, where the URL carries the tilde encoded as file:///B:/%7EBUN/), so hb's own files, the scripts it
+// starts included, are read from the folder that holds the binary.
+export const isCompiledUrl = (url) => /^file:\/\/\/(\$bunfs|B:\/(~|%7e)BUN)\//i.test(url);
+export const compiled = isCompiledUrl(import.meta.url);
 export const builderRoot = compiled ? path.dirname(process.execPath) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BUN = !!process.versions.bun;
 // Under Bun, process.execPath given a script runs it only with BUN_BE_BUN=1, and any Bun-compiled program (hb, Archon,

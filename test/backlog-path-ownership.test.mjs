@@ -126,6 +126,10 @@ test('a claimed path outside the repository is not compared and is listed only f
   assert.deepEqual(own.paths.map(({ path, status }) => [path, status]), [['src/free.mjs', 'clear']]);
   assert.deepEqual(own.outside, ['../sibling/manifest.json']);
   assert.equal(task(project, ['path-ownership', 'DH-2', 'src/free.mjs']), 'src/free.mjs: clear\nnote: ../sibling/manifest.json is outside the repository and is not compared\n');
+  // A wildcard entry is classified by the folder before its first wildcard segment.
+  const wild = siblingCase(() => '../sibling/*.json');
+  assert.deepEqual(task(wild, ['path-ownership', 'DH-1', 'src/held/inner.mjs', '--json']).paths.map((p) => p.status), ['blocked']);
+  assert.deepEqual(task(wild, ['path-ownership', 'DH-2', 'src/free.mjs', '--json']).outside, ['../sibling/*.json']);
 });
 
 test('a claimed path that leads back into the repository still makes ownership unknown', () => {
@@ -136,6 +140,7 @@ test('a claimed path that leads back into the repository still makes ownership u
   };
   const kind = process.platform === 'win32' ? 'junction' : 'dir';
   unknown(siblingCase((root) => `../${path.basename(root)}/src/held/`), 'through .. and the project folder');
+  unknown(siblingCase(() => '../*/package.json'), 'through .. and a wildcard that can match the project folder');
   const viaLink = siblingCase(() => '../hb-dh1121-alias/src/held/');
   const alias = path.join(path.dirname(fs.realpathSync(viaLink)), 'hb-dh1121-alias');
   fs.symlinkSync(fs.realpathSync(viaLink), alias, kind);

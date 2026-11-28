@@ -189,6 +189,9 @@ function checkOwnershipPath(project, value) {
 // repository file, so it is left out of the comparison. Neither the root, below it, nor a folder holding it is outside.
 function outsideRepository(root, value) {
   const outside = (p) => !within(p, root) && !within(root, p);
+  // A wildcard entry stands for the folder holding its first wildcard segment, so only the part before it is classified.
+  const parts = value.split(process.platform === 'win32' ? /[\\/]/ : '/'), cut = parts.findIndex((part) => /[*?\[\]]/.test(part));
+  if (cut >= 0) value = parts.slice(0, cut).join('/');
   if (!outside(path.resolve(root, value))) return false;
   // Unnormalised on purpose: each link is followed before the '..' after it. An unresolvable path stays checked.
   try { return outside(prospectiveRealpath(path.isAbsolute(value) ? value : `${root}${path.sep}${value}`)); } catch { return false; }

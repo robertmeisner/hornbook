@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, ch
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -3333,16 +3333,25 @@ const commands = {
   },
   delegate(opts) {
     const scope = opts._[0], actor = makeActor(opts, call.env), role = opts.role ?? 'coordinator';
+    // A person's delegation recorded from the chat (DH-1115), with DH-1114's limits; for * the words or source name the delegate.
+    const said = chatWords(opts);
     let receipt = null, tasks = [];
     write(opts, actor, (model) => {
-      if (scope !== '*') task(model, scope);
-      receipt = newReceipt('delegation', scope === '*' ? '*' : scope, { role, delegate: opts.delegate, scope, channel: opts.channel }, actor, role);
+      if (scope !== '*') {
+        const t = task(model, scope);
+        chatLimits(model, scope, actor, said);
+        const holder = said && roleHolder(roleReceipts(model, t), role, withOwner(model, t));
+        if (said && said.person !== holder) throw refuse(`limit (b): ${said.person} may not delegate the ${role} role of ${scope}; only its holder (${holder || 'unset'}) may; nothing recorded`);
+      } else if (said && !namesDelegate(said, opts.delegate)) throw refuse(`the delegate ${opts.delegate} is not named in the words or source: a delegation for every task recorded from a person's words names the one it is given to, by its id or its name after the colon; nothing recorded`);
+      receipt = newReceipt('delegation', scope === '*' ? '*' : scope, { role, delegate: opts.delegate, scope, channel: opts.channel ?? said?.source, ...(said && { said }) }, actor, role);
       return { message: `delegation ${scope}`, changes: [receipt], check: (after) => {
         tasks = [...after.tasks.values()].filter((t) => {
           if (scope !== '*' && t.id !== scope) return false;
           const authority = roleReceipts(after, t), recorded = authority.find((r) => r.file === receipt[0]);
           return recorded && delegationHolds(authority, recorded, role, { id: opts.delegate }, withOwner(after, t));
         }).map((t) => t.id).sort(idOrder);
+        // A words-form delegation that grants nothing would still read as the person's words, so it is refused.
+        if (said && !tasks.length) throw refuse(`${scope === '*' ? `limits (a) and (b): the delegation would count on no task: ${actor.id} holds the coordinator role on no task where ${said.person} holds the ${role} role` : `limit (a): the delegation would count on no task: ${actor.id} holds no coordinator role on ${scope} by the receipts before it`}; nothing recorded`);
       } };
     });
     const effective = tasks.length > 0;
@@ -4091,6 +4100,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        the task's coordinator records a person's decision from the chat; it counts as that
                                        person's when the recorder holds the coordinator role on the task (limit a) and the
                                        person holds the role the decision needs (limit b); --channel may then be omitted
+  delegate <task|*> --role R --delegate <actor> --person human:<name> --words "<their words>" --source "<where and when>"
+                                       the coordinator records a person's delegation from the chat: limits (a) and (b) as
+                                       above, the person holding the role; for * the words or source name the delegate
   close <id>... --kind declined|duplicate|obsolete|not-a-fit --reason "<one sentence>" [--of <id>]
                                        the PO closes tasks for good, in one write: stage CLOSED, out of list, next and
                                        the brief's open counts; --of names the task a duplicate repeats

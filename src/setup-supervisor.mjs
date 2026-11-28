@@ -3,6 +3,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { DETACHED, endTree, whenReady } from '../components/backlog/lib/process-tree.mjs';
 
+// Bun's switch (DH-1112) was for this script only: a Bun-compiled program the setup command starts must not inherit it.
+delete process.env.BUN_BE_BUN;
 const [resultFile, milliseconds, ...command] = process.argv.slice(2);
 const child = spawn(command[0], command.slice(1), { stdio: 'inherit', detached: DETACHED, windowsHide: true });
 let finished = false;

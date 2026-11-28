@@ -7,7 +7,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git, readJson, sha256, storeDir, treeHash, walk, writeJsonAtomic } from './util.mjs';
 
-export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// In a Bun-compiled hb (scripts/build-hb-binary.mjs) every module's import.meta.url is the binary's entry under /$bunfs
+// (B:/~BUN on Windows), so hb's own files, the scripts it starts included, are read from the folder that holds the binary.
+export const compiled = /^file:\/\/\/(\$bunfs|B:\/~BUN)\//.test(import.meta.url);
+export const builderRoot = compiled ? path.dirname(process.execPath) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BUN = !!process.versions.bun;
+// Under Bun, process.execPath given a script runs it only with BUN_BE_BUN=1, and any Bun-compiled program (hb, Archon,
+// the claude CLI) that inherits the switch starts as the Bun command line instead. So the switch reaches only the script
+// being started: this process drops the one it was started with, and startEnv sets it per start.
+if (BUN) delete process.env.BUN_BE_BUN;
+
+// The environment option of a process.execPath start, spread before `windowsHide: true`: under Node nothing, so the
+// start is unchanged; under Bun `env` (default process.env) with BUN_BE_BUN=1 for a JavaScript file or inline script,
+// and without it for hb started as a command (`script: false`), whatever switch the given environment holds.
+export function startEnv(env, { script = true, bun = BUN } = {}) {
+  if (!bun) return {};
+  const { BUN_BE_BUN, ...rest } = env ?? process.env;
+  return { env: script ? { ...rest, BUN_BE_BUN: '1' } : rest };
+}
 
 // Everything a release takes from this hb: its code, the components and profiles a release installs from, the model
 // sets its workflows take models from, the guide's sources (docs/guide.md and the topic files in docs/guide/) and the
@@ -60,9 +77,16 @@ function compute() {
   };
 }
 
+// A compiled hb is the source it was built from: the build computes that identity with Node and records it in the
+// binary (bun build --define), so a copy of the binary beside other files still names its own build. Rebuild after an
+// update of the files beside it. Undefined in source.
+/* global HB_BUILT_IDENTITY */
+const BUILT = typeof HB_BUILT_IDENTITY === 'undefined' ? null : HB_BUILT_IDENTITY;
+
 // Kept per process and per stamp: a call after a file or HEAD changed (a test that edits a copy) computes it again.
 let memo = null;
 export function builderIdentity() {
+  if (BUILT) return BUILT;
   const files = listed(SOURCE);
   const stamp = sha256(`${headOf(builderRoot)}\n${files.map((f) => { const s = fs.statSync(path.join(builderRoot, f)); return `${f} ${s.size} ${s.mtimeMs}`; }).join('\n')}`);
   if (memo?.stamp === stamp) return memo.identity;

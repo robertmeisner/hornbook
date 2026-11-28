@@ -63,6 +63,11 @@ export function whenReady(file, start, ceilingMs = 60000) {
 
 // The supervisor of runTimed's test seam: it runs the command with its own stdio and exit, and at the timeout ends the
 // command and then itself with SIGKILL, so runTimed sees the kill spawnSync's own timeout gives and ends the group.
+// The environment of a script started with process.execPath: under Bun, whose binary runs a script only with
+// BUN_BE_BUN=1 (DH-1112), with that switch; under Node the one given. shortcut: the test seam's supervisor passes the
+// switch on to the command it starts, which matters only for a Bun-compiled command; strip it there if one is supervised.
+export const scriptEnv = (env = process.env) => (process.versions.bun ? { ...env, BUN_BE_BUN: '1' } : env);
+
 const SUPERVISE = `const { spawn } = require('child_process'); const fs = require('fs');
 const [ready, ms, cmd, ...args] = process.argv.slice(1);
 const c = spawn(cmd, args, { stdio: 'inherit', windowsHide: true });
@@ -88,7 +93,7 @@ export function runTimed(cmd, args, options = {}) {
   let res;
   try {
     try {
-      res = spawnSync(file, argv, { ...options, timeout, stdio: [options.input === undefined ? 'ignore' : 'pipe', ...fds], killSignal: 'SIGKILL', detached, windowsHide: true });
+      res = spawnSync(file, argv, { ...options, ...(ready && { env: scriptEnv(options.env) }), timeout, stdio: [options.input === undefined ? 'ignore' : 'pipe', ...fds], killSignal: 'SIGKILL', detached, windowsHide: true });
     } finally {
       for (const fd of fds) fs.closeSync(fd);
     }

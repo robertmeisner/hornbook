@@ -15,7 +15,7 @@ import { partsOf, versionsOf } from './changes.mjs';
 export const SPLIT = 'hb itself (bin/hb.mjs and src/: init, apply, doctor, run, brief, start, help) is one program, shared on the machine or kept per project; the parts below (skills, workflows, policy, hooks, the task script that runs every hb task command, the lock) were installed into this project by its active release and are pinned by it, so a newer hb can meet an older release. While they are older than this hb, hb refuses new runs, hb lane commands other than land, hb deliver, hb pump and every hb task command that writes except the ledger decisions accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save and new (the reads of hb task run too), which still run through the installed task script of the project; hb lane land can finish a checked lane through the verified active-release host, subject to orientation and landing checks; the way out (apply, upgrade, install, activate, rollback, build, validate, diff, sync, doctor, changes, help, start, --version, projects and the hb run forms that wait for, check, resume or cancel a run) runs too, and an update can run while runs finish on the release they started on:';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { POLICY_PARTS_FILE, builderIdentity, builderRoot } from './build.mjs';
-import { compareVersions } from './identity.mjs';
+import { compareVersions, compiled, startEnv } from './identity.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
@@ -49,7 +49,8 @@ function backlogReport(project, { route, error } = routeOf(project)) {
   const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', route.ref('hb/backlog'), '--json']];
   const results = [];
   for (const args of calls) {
-    const result = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: path.resolve(project) }, windowsHide: true });
+    const env = { ...process.env, HB_PROJECT: path.resolve(project) };
+    const result = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', env, ...startEnv(env), windowsHide: true });
     const error = (result.stderr || result.error?.message || '').trim().split(/\r?\n/)[0];
     if (args[0] === 'list' && result.status !== 0 && /no ledger:/i.test(error)) return { state: 'no ledger' };
     if (result.error || (result.status !== 0 && args[0] !== 'verify')) return { state: 'unavailable', reason: error || `process failed: ${args[0]}` };
@@ -945,7 +946,7 @@ export const CODEX_QUESTION = {
 
 // Only what is known is said: hb run from inside its own repository is that checkout (no choice to report); a folder
 // with neither a harness nor a hornbook entry in package.json has recorded no choice yet.
-export function hbOrigin(project, argv1 = process.argv[1]) {
+export function hbOrigin(project, argv1 = compiled ? process.execPath : process.argv[1]) {
   const self = path.resolve(argv1 ?? '');
   const here = path.resolve(project);
   const inside = (dir, root) => dir === root || dir.startsWith(root + path.sep);

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { runEnv } from './archon.mjs';
 import { localRemotePath, NEW_PROJECT_LIMITS } from './edit.mjs';
 import { countStep } from './evidence.mjs';
-import { builderIdentity } from './identity.mjs';
+import { builderIdentity, compiled, startEnv } from './identity.mjs';
 import { EFFORTS, MODELS_FILE, parseNodes } from './models.mjs';
 import { manifestPath, statePath, workflowLayout } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -49,6 +49,8 @@ const repoUrl = (repo) => (/^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com
 
 // The hb program the harness arm runs: a JavaScript file runs on this node, anything else through PATH.
 const hbArgv = (hb) => (/\.(?:mjs|cjs|js)$/i.test(hb) ? [process.execPath, hb] : [hb]);
+// A start of this runtime with a JavaScript file is a script start; the compiled hb itself (no file) starts as a command.
+export const startsScript = (argv) => argv[0] === process.execPath && /\.(?:mjs|cjs|js)$/i.test(argv[1] ?? '');
 
 // The version a chosen `--hb` program reports; null when it prints none.
 function hbVersionOf(hb, env) {
@@ -83,7 +85,7 @@ export function wilson(resolved, total, z = 1.959963984540054) {
 }
 
 function execute(argv, { cwd, env, allowFail = false } = {}) {
-  const res = spawnSync(argv[0], argv.slice(1), { cwd, env, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_BUFFER });
+  const res = spawnSync(argv[0], argv.slice(1), { cwd, env, ...startEnv(env, { script: startsScript(argv) }), encoding: 'utf8', windowsHide: true, maxBuffer: MAX_BUFFER });
   if (res.error) {
     if (allowFail) return { code: null, stdout: '', stderr: '', error: res.error };
     fail(`${path.basename(argv[0])}: ${res.error.message}`);
@@ -526,7 +528,7 @@ export function bench(project, options = {}) {
   if (!EFFORTS.includes(effort)) fail(`bench --effort must be one of ${EFFORTS.join(', ')}`);
   const harnessEffort = release?.archon?.effort ?? effort;
   // A relative --hb is resolved where the person typed it, not in each throwaway project.
-  const hb = options.hb === undefined ? path.resolve(process.argv[1]) : (/[\\/]/.test(options.hb) ? path.resolve(options.hb) : options.hb);
+  const hb = options.hb === undefined ? (compiled ? process.execPath : path.resolve(process.argv[1])) : (/[\\/]/.test(options.hb) ? path.resolve(options.hb) : options.hb);
   const exit = execute(['python3', '-c', 'import swebench'], { env: env0, allowFail: true });
   if (exit.code !== 0) fail('bench needs python3 with the swebench package: run: python3 -m pip install swebench');
   const docker = execute(['docker', 'info'], { env: env0, allowFail: true });

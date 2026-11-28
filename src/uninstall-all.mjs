@@ -15,6 +15,7 @@ import { dirty, worktrees } from './clean.mjs';
 import { localRemotePath } from './edit.mjs';
 import { shellArg, uninstall, uninstallCounts } from './project.mjs';
 import { exists, git, storeDir, walk } from './util.mjs';
+import { startEnv } from './identity.mjs';
 
 const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
 const real = (p) => { try { return key(fs.realpathSync(p)); } catch { return key(p); } };
@@ -57,7 +58,7 @@ child.on('close', (status) => {
 child.stdin.write('start\\noption no-deref\\ndelete ' + ref + ' ' + sha + '\\nprepare\\n');
 `;
 const deleteDirect = (project, name, sha) => {
-  const r = spawnSync(process.execPath, ['--input-type=commonjs', '-e', DELETE_DIRECT, project, `refs/heads/${name}`, sha], { encoding: 'utf8', windowsHide: true });
+  const r = spawnSync(process.execPath, ['--input-type=commonjs', '-e', DELETE_DIRECT, project, `refs/heads/${name}`, sha], { encoding: 'utf8', ...startEnv(), windowsHide: true });
   if (r.status !== 0) return { ok: false, reason: r.error?.message || (r.stderr || '').trim() || `exited ${r.status}` };
   try { return JSON.parse(r.stdout); } catch { return { ok: false, reason: 'could not read Git transaction result' }; }
 };

@@ -12,6 +12,7 @@ import { callJev, MAX_REQUEST_CHARS, requestSize } from '../components/backlog/l
 import { parseNodes } from './models.mjs';
 import { assertStoreSeparate, lockPath, manifestPath, statePath } from './names.mjs';
 import { copyTree, exists, readJson, storeDir, userHome, writeJson } from './util.mjs';
+import { builderRoot, compiled, startEnv } from './identity.mjs';
 
 export const HISTORY_FILE = 'probe-history.jsonl';
 export const DEEPSEEK_MODEL = 'deepseek-flash';
@@ -323,7 +324,7 @@ const SECRET_KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_API_KE
 const stampOf = (date) => date.toISOString().replace(/[:.]/g, '-');
 
 function fixtureRoot(project) {
-  const here = path.join(import.meta.dirname, '..', 'test', 'fixtures', 'probe');
+  const here = path.join(builderRoot, 'test', 'fixtures', 'probe');
   if (exists(here)) return here;
   const there = path.join(project, 'test', 'fixtures', 'probe');
   return exists(there) ? there : null;
@@ -409,7 +410,7 @@ export function createContext(project, options = {}) {
   const archon = overrides.archon ?? {};
   const archonRun = archon.run ?? ((probeId, args, { cwd, timeout = probeTimeout(env) } = {}) => {
     const [cmd, ...pre] = archonCommand();
-    const res = spawnSync(cmd, [...pre, ...args], { cwd, env: archonEnv(probeId), encoding: 'utf8', timeout, windowsHide: true });
+    const res = spawnSync(cmd, [...pre, ...args], { cwd, env: archonEnv(probeId), ...startEnv(archonEnv(probeId), { script: pre.length > 0 }), encoding: 'utf8', timeout, windowsHide: true });
     if (res.error?.code === 'ETIMEDOUT') throw new Error(`${cmd} ${args.join(' ')} ran past its limit of ${timeout} ms, so it was ended`);
     return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', output: `${res.stdout ?? ''}${res.stderr ?? ''}`, error: res.error };
   });
@@ -421,7 +422,7 @@ export function createContext(project, options = {}) {
   });
   const archonSpawn = archon.spawn ?? ((probeId, args, { cwd, timeout = probeTimeout(env) } = {}) => {
     const [cmd, ...pre] = archonCommand();
-    const child = spawn(cmd, [...pre, ...args], { cwd, env: archonEnv(probeId), stdio: 'ignore', windowsHide: true, detached: true, timeout, killSignal: 'SIGKILL' });
+    const child = spawn(cmd, [...pre, ...args], { cwd, env: archonEnv(probeId), ...startEnv(archonEnv(probeId), { script: pre.length > 0 }), stdio: 'ignore', windowsHide: true, detached: true, timeout, killSignal: 'SIGKILL' });
     const alive = () => child.exitCode === null && child.signalCode === null;
     const stop = async () => {
       if (!alive()) return;
@@ -452,9 +453,9 @@ export function createContext(project, options = {}) {
 
   // DeepSeek: the key, the balance endpoint, a scratch project and the workflow command that runs there.
   const deepseek = overrides.deepseek ?? {};
-  const hbPath = options.hbPath ?? process.argv[1];
+  const hbPath = options.hbPath ?? (compiled ? path.join(builderRoot, 'bin/hb.mjs') : process.argv[1]);
   const hb = (cwd, args) => {
-    const res = spawnSync(process.execPath, [hbPath, ...args], { cwd, env: { ...env, HB_PROJECT: cwd }, encoding: 'utf8', timeout: 600_000, windowsHide: true, maxBuffer: 1 << 28 });
+    const res = spawnSync(process.execPath, [hbPath, ...args], { cwd, env: { ...env, HB_PROJECT: cwd }, ...startEnv({ ...env, HB_PROJECT: cwd }), encoding: 'utf8', timeout: 600_000, windowsHide: true, maxBuffer: 1 << 28 });
     if (res.error?.code === 'ETIMEDOUT') throw new Error(`hb ${args.join(' ')} ran past its limit of 600000 ms, so it was ended`);
     if (res.status !== 0) throw new Error(`hb ${args.join(' ')} failed: ${firstLines(res.stderr || res.stdout)}`);
     return res.stdout;

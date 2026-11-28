@@ -2,11 +2,11 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { sha256, storeDir } from './util.mjs';
+import { builderRoot, compiled, startEnv } from './identity.mjs';
 
-const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+const CLI = path.join(builderRoot, 'bin/hb.mjs');
 export const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
 
 // A folder that holds hb: this installation's CLI, run with the Node that started the run. It goes first on a step's PATH,
@@ -16,13 +16,19 @@ export const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() ===
 // still finds the pinned one. The folder is named by what its files hold, so two installations never share one, and its
 // name covers the pinned file's path only when hb-rtk is written, so a missing pin uses the plain folder, which holds none.
 // It lies under the home of the environment it is given (HB_HOME there, else the user's home), never another one.
-export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk, preview } = {}) {
+// Under Bun the start helper decides the switch: a compiled hb is started as a command (the binary with hb's arguments)
+// without BUN_BE_BUN, whatever the step's shell holds; an hb run from source under Bun is a script started with it.
+export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk, preview, bun, compiled: binary = compiled } = {}) {
   const rtkFile = rtk && toolInstalled('rtk', rtk, env) ? toolPath('rtk', rtk, env) : null;
-  const dir = path.join(storeDir(env), 'run-bin', sha256(`${node}\0${cli}${rtkFile ? `\0${rtkFile}` : ''}`).slice(0, 16));
+  const runtime = startEnv({}, { script: !binary, bun }).env;
+  const mode = !runtime ? null : runtime.BUN_BE_BUN ? 'set' : 'unset';
+  const dir = path.join(storeDir(env), 'run-bin', sha256(`${node}\0${cli}${rtkFile ? `\0${rtkFile}` : ''}${mode ? `\0${mode}` : ''}`).slice(0, 16));
   const sh = (p) => `'${p.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`;
   const win = process.platform === 'win32';
+  const [shPre, cmdPre] = mode === 'set' ? ['export BUN_BE_BUN=1\n', '@setlocal\r\n@set "BUN_BE_BUN=1"\r\n'] : mode === 'unset' ? ['unset BUN_BE_BUN\n', '@setlocal\r\n@set "BUN_BE_BUN="\r\n'] : ['', ''];
+  const [shHb, cmdHb] = binary && mode ? [sh(node), `"${node}"`] : [`${sh(node)} ${sh(cli)}`, `"${node}" "${cli}"`];
   const files = {
-    hb: `#!/bin/sh\nexec ${sh(node)} ${sh(cli)} "$@"\n`, ...(win && { 'hb.cmd': `@"${node}" "${cli}" %*\r\n` }),
+    hb: `#!/bin/sh\n${shPre}exec ${shHb} "$@"\n`, ...(win && { 'hb.cmd': `${cmdPre}@${cmdHb} %*\r\n` }),
     ...(rtkFile && { 'hb-rtk': `#!/bin/sh\nexec ${sh(rtkFile)} "$@"\n`, ...(win && { 'hb-rtk.cmd': `@"${rtkFile}" %*\r\n` }) }),
   };
   if (!preview) fs.mkdirSync(dir, { recursive: true });

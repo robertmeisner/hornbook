@@ -14,13 +14,14 @@ import { ensureIntegrationAllow, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
 import { forcedLines, install, readActive, readLedger, readPending, readRelease, shellArg, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
+import { startEnv } from './identity.mjs';
 import { gitVersion } from './git-version.mjs';
 import { assertPlatform, enabledTools, hostPlatform, toolInstalled } from './tools.mjs';
 
 export function adoptBacklog(dir) {
   const script = statePath(dir, 'bin/task.mjs');
   if (!exists(script)) return null;
-  const res = spawnSync(process.execPath, [script, 'init', '--adopt', '--json'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  const res = spawnSync(process.execPath, [script, 'init', '--adopt', '--json'], { cwd: dir, encoding: 'utf8', ...startEnv(), windowsHide: true });
   return res.status === 0 ? JSON.parse(res.stdout) : { warning: `backlog checkout not set up: ${res.stderr.trim()}` };
 }
 
@@ -322,7 +323,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   if (exists(script)) {
     // No fallback name: an existing ledger needs none, and a ledger task init creates refuses an unnamed first commit.
     const name = actor ?? process.env.HB_ACTOR;
-    const res = spawnSync(process.execPath, [script, 'init', '--initial-prefix', prefix(manifest.name ?? ''), ...(name ? ['--as', name] : []), '--json'], { cwd: project, encoding: 'utf8', windowsHide: true });
+    const res = spawnSync(process.execPath, [script, 'init', '--initial-prefix', prefix(manifest.name ?? ''), ...(name ? ['--as', name] : []), '--json'], { cwd: project, encoding: 'utf8', ...startEnv(), windowsHide: true });
     if (res.status !== 0) throw new Error(`backlog init failed: ${res.stderr.trim()}`);
     backlog = JSON.parse(res.stdout);
   }
@@ -352,7 +353,7 @@ function firstRoles(project, script, name) {
   const person = /^human:\S+$/.test(name);
   const values = person ? { po: name, owner: name, implementer: 'pool:agents' } : { coordinator: name, po: name, implementer: 'pool:agents' };
   const args = ['role-default', ...Object.entries(values).map(([r, v]) => `${r}=${v}`), ...(person ? ['--channel', `hb apply --as ${name}: this person set the harness up`] : []), '--as', name, '--json'];
-  const res = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', windowsHide: true });
+  const res = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', ...startEnv(), windowsHide: true });
   if (res.status !== 0) return { recorded: null, lines: [`Roles: not recorded (${res.stderr.trim().split('\n')[0]}); hb start --as ${name} shows how to record them`] };
   const change = 'a person changes any role with one command: hb task role-default po=<value> coordinator=<value> --channel "<their words and where>" --as human:<name>';
   return { recorded: values, lines: person

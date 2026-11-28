@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EFFORTS } from '../components/backlog/lib/format.mjs';
 import { exists } from './util.mjs';
+import { builderRoot } from './identity.mjs';
 
 // The levels a mapping value or a task card may name; one list, shared with the task script (DH-1032).
 export { EFFORTS };
@@ -62,7 +63,7 @@ export function keyNeeds(models, modelSource) {
   return needs;
 }
 
-export const SETS_DIR = path.resolve(import.meta.dirname, '../model-sets');
+export const SETS_DIR = path.join(builderRoot, 'model-sets');
 export const modelSets = () => fs.readdirSync(SETS_DIR).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5)).sort();
 
 export function readModels(dir, table) {

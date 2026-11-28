@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { setupSandbox, cleanupSandbox } from './trial-sandbox.mjs';
 import { STATE_DIRS } from './names.mjs';
+import { builderRoot, compiled } from './identity.mjs';
 
 export function parseOptions(args, data) {
   const names = ['candidate', 'source', 'scenarios', 'arms', 'output', 'max-usd', 'max-turns'];
@@ -470,7 +471,7 @@ export async function runSandboxedOfflineTrial(options, data, fixtures) {
   const handoff = { schema_version: 1, scenario_data_version: String(data.version), scenarios: options.scenarios, arms: options.arms, rows: [] };
   fs.mkdirSync(options.output, { recursive: false });
   let usd = options.maxUsd, turns = options.maxTurns, stopped = false;
-  const fixture = fileURLToPath(new URL('../fixtures/shop-api', import.meta.url));
+  const fixture = path.join(builderRoot, 'fixtures/shop-api');
   const buildDir = path.dirname(path.resolve(options.candidate));
   const parent = path.basename(buildDir) === 'build' && STATE_DIRS.includes(path.basename(path.dirname(buildDir))) ? path.dirname(path.dirname(buildDir)) : path.resolve(options.source);
   for (const scenario of options.scenarios) for (const arm of options.arms) {
@@ -510,7 +511,7 @@ export async function runSandboxedOfflineTrial(options, data, fixtures) {
   return handoff;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (!compiled && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const data = JSON.parse(fs.readFileSync(new URL('../fixtures/shop-api/scenarios.json', import.meta.url), 'utf8'));
     parseOptions(process.argv.slice(2), data);

@@ -5,7 +5,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
@@ -27,6 +26,7 @@ import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishInt
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
+import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
@@ -856,8 +856,9 @@ export function latestAttemptOf(project, runId) {
 export const taskScript = (project, args, { exec = run, script, ...opts } = {}) => {
   if (taskWritesWorkflowRefs(args)) guardWorkflowWrite(workflowConfig(project, routeGit));
   stillWorking(`task ${args[0]}`);
+  const env = script ? { ...(opts.env ?? process.env), HB_PROJECT: project } : opts.env;
   const res = exec(process.execPath, [script ?? statePath(project, 'bin/task.mjs'), ...args], {
-    cwd: project, allowFail: true, ...opts, ...(script && { env: { ...(opts.env ?? process.env), HB_PROJECT: project } }),
+    cwd: project, allowFail: true, ...opts, ...(script && { env }), ...startEnv(env),
   });
   if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
   return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
@@ -1589,7 +1590,7 @@ function taskSizeClass(project, task) {
 // integration branches; it is never inherited, so a step on the origin route reads refs/remotes/origin as before.
 export function runChildEnv(env, origin, integration, refs) {
   const { HB_STEP_BOUNDARY_SELECTION: _protectedInput, HB_WORKFLOW_REFS: _inherited, ...ordinary } = env;
-  return { ...ordinary, HB_READONLY: origin, HB_CLI: fileURLToPath(new URL('../bin/hb.mjs', import.meta.url)), ...(integration && { HB_INTEGRATION_BRANCH: integration }), ...(refs && { HB_WORKFLOW_REFS: refs }) };
+  return { ...ordinary, HB_READONLY: origin, HB_CLI: path.join(builderRoot, 'bin/hb.mjs'), ...(integration && { HB_INTEGRATION_BRANCH: integration }), ...(refs && { HB_WORKFLOW_REFS: refs }) };
 }
 
 // The HB_READONLY a run's steps get: origin's URL, or 1 without one; on a private route the route's opaque identity, which
@@ -3821,7 +3822,7 @@ const COSTS_END = /^<!-- hb:costs:end -->\r?$/m;
 function taskSizes(project) {
   const script = statePath(project, 'bin/task.mjs');
   if (!fs.existsSync(script)) return null;
-  const res = run(process.execPath, [script, 'sizes', '--json'], { cwd: project, allowFail: true });
+  const res = run(process.execPath, [script, 'sizes', '--json'], { cwd: project, allowFail: true, ...startEnv() });
   if (res.status === 1 && res.stdout.startsWith('usage: task.mjs')) return null;
   if (!res.ok) throw new Error(res.stderr.trim() || `task sizes exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }

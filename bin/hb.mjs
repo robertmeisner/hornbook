@@ -24,6 +24,7 @@ import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
+import { startEnv } from '../src/identity.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { platformLine } from '../src/tools.mjs';
 import { addComponent, hasUnmanagedOriginPushTarget, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
@@ -350,7 +351,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
     await new Promise((resolve) => process.stdout.write('', () => process.stderr.write('', resolve)));
     process.exit(res.status);
   }
-  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env, windowsHide: true });
+  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env, ...startEnv(env), windowsHide: true });
   process.exit(res.status ?? 1);
 }
 
@@ -518,7 +519,8 @@ const unreadOk = opts['ignore-unreadable-runs'] === true;
 // write: stdout, or stderr under --json, where stdout holds the start screen's JSON.
 function roleCard(script, write, plan) {
   const active = readActive(project);
-  const start = spawnSync(process.execPath, [script, 'start', '--as', opts.as, '--no-fetch', '--json'], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
+  const env = { ...process.env, HB_PROJECT: project };
+  const start = spawnSync(process.execPath, [script, 'start', '--as', opts.as, '--no-fetch', '--json'], { cwd: project, encoding: 'utf8', env, ...startEnv(env), windowsHide: true });
   let required = ['hb-guide'];
   try { required = JSON.parse(start.stdout).required ?? required; } catch { /* the screen above names them */ }
   const lines = ['role card: the rules of your roles in this release (read them; the skills named hold the detail)'];
@@ -689,7 +691,7 @@ function requireWorkflowPushGuard(snapshot, config = workflowConfig(project, rou
 }
 
 async function runHost(snapshot) {
-  const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true });
+  const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', ...startEnv(), windowsHide: true });
   const handlers = new Map();
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) {
     const forward = () => { if (!child.killed) child.kill(signal); };
@@ -1275,7 +1277,7 @@ const commands = {
     const script = statePath(project, 'bin/task.mjs');
     if (!exists(script)) throw new Error(`this project has no backlog component; add it to ${manifestName(project)} and activate`);
     const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
-      { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
+      { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, ...startEnv({ ...process.env, HB_PROJECT: project }), windowsHide: true });
     const legacyHelp = fs.readFileSync(script, 'utf8').match(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/)?.[1];
     if (res.status === 1 && !res.signal && !res.error && !res.stderr && legacyHelp && res.stdout === `${legacyHelp.replace(/\r\n?/g, '\n')}\n`) {
       const release = readActive(project).release;
@@ -1341,7 +1343,7 @@ if (asked) {
   const script = helpFor ? statePath(project, 'bin/task.mjs') : null;
   if (!helpFor) { console.log(USAGE); process.exitCode = 0; }
   else if (helpFor === 'task' && cmd === 'help' && args[1] && exists(script)) {
-    process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, windowsHide: true }).status ?? 1;
+    process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, ...startEnv({ ...process.env, HB_PROJECT: project }), windowsHide: true }).status ?? 1;
   } else if (Object.hasOwn(HELP, helpFor)) {
     // The command's own lines of USAGE follow: each form, what it does and who may run it (hornbook-integrate, --close ...).
     const lines = USAGE.split('\n');

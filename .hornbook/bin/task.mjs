@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, ch
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -951,13 +951,24 @@ function nextAction(model, t, d) {
   return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
 }
 
+// The person whose resume of a paused task counts beyond its po, owner and PO delegates: the human owner its own accepted
+// handover names while agents hold po and owner (DH-1021), else, for one such task, the project's human owner (DH-1071).
+// `project` is the one hb pins into the resume receipt.
+function resumeOwners(model, t, valid = countedReceipts(model, t.meta.id).valid) {
+  const tw = withOwner(model, t);
+  const handover = handoverResumeOwner(valid, tw);
+  const agents = !/^human:/.test(tw.meta.po ?? '') && !/^human:/.test(tw.meta.owner ?? '');
+  return { handover, project: agents && !handover ? projectOwner(model) : null };
+}
+
 // The coordinator's route for a pause a person lifts in the chat (DH-1116): its agent coordinator by field or handover
 // records the person's words; empty when no person or no agent coordinator qualifies.
 function chatResume(model, id) {
   const t = task(model, id);
   const roles = effectiveRoles(model, t);
   const coordinator = roles.coordinator.holder;
-  const person = resumePerson(roles.po.holder, roles.owner.holder, handoverResumeOwner(countedReceipts(model, id).valid, withOwner(model, t)));
+  const resumers = resumeOwners(model, t);
+  const person = resumePerson(roles.po.holder, roles.owner.holder, resumers.handover ?? resumers.project);
   return person && coordinator && !coordinator.startsWith('human:')
     ? ` When ${person} says in the chat to resume it, its coordinator records it: \`hb task resume ${id} ${wordsForm(person, coordinator)}\`.` : '';
 }
@@ -1130,9 +1141,10 @@ function stepView(model, id, actor) {
   // Delivery and integration use the same effective coordinator and PO authority.
   const lead = !!actor && (coordinatorFor(model, t, actor.id) || roleFor(model, t, 'po', actor.id));
   // A resume counts only from a person: the PO, the owner, a human delegate of the PO, or the human owner an accepted
-  // handover names while agents hold po and owner (state.mjs, handoverResumeOwner).
+  // handover names while agents hold po and owner (state.mjs, handoverResumeOwner), else the project's human owner.
   const owner = projection.owner.holder;
-  const handoverOwner = handoverResumeOwner(valid, tw);
+  const resumers = d.condition === 'PAUSED' ? resumeOwners(model, t, valid) : { handover: handoverResumeOwner(valid, tw) };
+  const handoverOwner = resumers.handover ?? resumers.project ?? null;
   const canResume = !!actor && actor.kind === 'human' && (roleFor(model, t, 'po', actor.id) || owner === actor.id || delegated(all, 'po', actor, t)
     || handoverOwner === actor.id);
   const gate = (into) => d.gates.find((g) => g.into === into);
@@ -3191,10 +3203,12 @@ const commands = {
     const said = chatWords(opts);
     control(opts, 'resume', (model, id, actor) => {
       chatLimits(model, id, actor, said);
-      return { channel: opts.channel ?? said?.source, ...ownerInForce(model, model.tasks.get(id)), ...(said && { said }) };
+      // The project's human owner is pinned for one agent-owned task its own handovers name no resumer for (DH-1071).
+      const pin = id !== '*' && resumeOwners(model, model.tasks.get(id)).project;
+      return { channel: opts.channel ?? said?.source, ...ownerInForce(model, model.tasks.get(id)), ...(pin && { projectOwner: pin }), ...(said && { said }) };
     }, undefined, (after, id, actor) => {
-      if (said && after.derived(id).condition === 'PAUSED') throw refuse(`limit (b): ${said.person} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names; nothing recorded and ${id} stays paused`);
-      if (id !== '*' && after.derived(id).condition === 'PAUSED') throw new Error(`${actor.id} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names; nothing recorded and ${id} stays paused`);
+      if (said && after.derived(id).condition === 'PAUSED') throw refuse(`limit (b): ${said.person} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names or, without one, the project's human owner; nothing recorded and ${id} stays paused`);
+      if (id !== '*' && after.derived(id).condition === 'PAUSED') throw new Error(`${actor.id} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names or, without one, the project's human owner; nothing recorded and ${id} stays paused`);
     });
   },
 

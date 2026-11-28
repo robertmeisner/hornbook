@@ -8,7 +8,8 @@
 //   hb lane land and hornbook-integrate require (a delegation does not do), canResume: whether a resume by the actor
 //   counts, advice (the count of should task findings, which do not block), po, owner, coordinator, implementer, claimant, waits, openTask, openCode, onlyPo, goalFit, reviewNeed,
 //   integration, version, verify, integrated, handoverOwner (the human owner an accepted handover names while agents hold po
-//   and owner, state.mjs handoverResumeOwner), peers: [id] (other VERIFY tasks the actor lands with this one),
+//   and owner, state.mjs handoverResumeOwner; on a paused task without one, the project's human owner, state.mjs
+//   projectOwner), peers: [id] (other VERIFY tasks the actor lands with this one),
 //   nextReady: the task a pool agent would claim next, once this one is DONE, file: the task's path in the checkout }
 // Returns { mine, lines }: mine is true when the actor is the one who acts. A line is either a command to paste, alone,
 // or a sentence; a sentence that leads into commands ends with a colon.
@@ -42,7 +43,8 @@ export const roleTableMarkdown = () => ['| Role | Decides | Who may hold it |', 
 // A person's decision given in the chat, recorded under the agent's own name with their words (DH-1114, DH-1116).
 export const wordsForm = (person, as) => `--person ${person} --words "<their exact words>" --source "<where and when they said them>" --as ${as}`;
 const human = (id) => /^human:/.test(id ?? '');
-// The person whose resume counts: the PO, else the owner, else the handover owner (DH-1021), when that one is a person.
+// The person whose resume counts: the PO, else the owner, else the handover owner (DH-1021) or, without one, the
+// project's human owner (DH-1071), when that one is a person.
 export const resumePerson = (po, owner, handoverOwner) => [po, owner, handoverOwner].find(human) ?? null;
 // Only an agent that coordinates the task by its field or a handover records a person's words (DH-1114, limit (a)); a
 // delegate or an appointed coordinator keeps today's lines.
@@ -113,7 +115,8 @@ function stepFor(v) {
     return wait(v.nextReady ? `${id} is done; the next task to build is ${v.nextReady}: hb task claim ${v.nextReady} --as <an implementer>`
       : `${id} is done; no task is ready to build now (hb task next --parallel 1 says why)`);
   }
-  // Only a person lifts a pause: the PO, the owner or a human delegate of the PO (state.mjs ignores any other resume).
+  // Only a person lifts a pause: the PO, the owner, a human delegate of the PO, or the handover owner or the project's
+  // human owner while agents hold po and owner (state.mjs ignores any other resume).
   if (v.paused) {
     if (v.canResume) return mine(`hb task resume ${id} --channel "<your words and where you said them>" --as ${as}`);
     // A pause stays a wait: the coordinator records the resume once the person decides, and does not ask again and again.

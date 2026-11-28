@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DETACHED, endTree, runTimed, whenReady } from './process-tree.mjs';
+import { DETACHED, endTree, runTimed, scriptEnv, whenReady } from './process-tree.mjs';
 import { spawnGit } from './ledger.mjs';
 import { statePath } from './names.mjs';
 
@@ -61,7 +61,7 @@ export function callJev(route, requestFile, env = process.env, { timeout = timeo
   if (missing) return { ok: false, started: false, cause: missing };
   // The timeout ends the launcher and what it started (DH-154). A gate stops its launcher through callJevAsync instead.
   const res = runTimed(process.execPath, [file, route, path.resolve(requestFile), '--live'], {
-    cwd, env, encoding: 'utf8', timeout, maxBuffer: 1 << 28, windowsHide: true,
+    cwd, env: scriptEnv(env), encoding: 'utf8', timeout, maxBuffer: 1 << 28, windowsHide: true,
   });
   return { ...answerOf(res, timeout), started: true };
 }
@@ -74,7 +74,7 @@ export function callJevAsync(route, requestFile, env = process.env, { timeout = 
   const missing = launcherProblem(file);
   if (missing) return Promise.resolve({ ok: false, started: false, cause: missing });
   return new Promise((resolve) => {
-    const c = spawn(process.execPath, [file, route, path.resolve(requestFile), '--live'], { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, detached: DETACHED });
+    const c = spawn(process.execPath, [file, route, path.resolve(requestFile), '--live'], { cwd, env: scriptEnv(env), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, detached: DETACHED });
     const out = [];
     let size = 0;
     let settled = false;

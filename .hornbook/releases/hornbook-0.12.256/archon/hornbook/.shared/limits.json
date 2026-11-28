@@ -8,12 +8,12 @@
     "hornbook-adjudicate": {
       "propose": {
         "usd": 5.47,
-        "samples": 14
+        "samples": 15
       }
     },
     "hornbook-groom": {
       "draft-r1": {
-        "usd": 8.57,
+        "usd": 8.22,
         "samples": 20
       },
       "grill-structure-r1": {
@@ -89,7 +89,7 @@
     "hornbook-recheck": {
       "review": {
         "usd": 15,
-        "samples": 6
+        "samples": 7
       }
     },
     "hornbook-selftest": {},

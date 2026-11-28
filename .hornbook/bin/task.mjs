@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, ch
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -2569,7 +2569,9 @@ const commands = {
   ready(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
-    if (!opts.channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
+    const said = chatWords(opts);
+    const channel = opts.channel ?? said?.source;
+    if (!channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
     let sizeWarning, goalFitMissing;
     let observations = [];
     const res = write(opts, actor, (model) => {
@@ -2582,7 +2584,8 @@ const commands = {
       const expected = expectedChildren(t);
       if (expected && !opts.decline) throw refuse(`${id} is a split parent that expects the children ${expected.join(', ')}; create and decide those instead, or empty expected_children when the task is delivered whole`);
       const globals = model.receipts.get('*') ?? [];
-      if (!roleFor(model, t, 'po', actor.id)) {
+      chatLimits(model, id, actor, said, 'po', 'decide');
+      if (!roleFor(model, t, 'po', decider({ actor, said }).id)) {
         throw refuse(t.meta.po
           ? `${actor.id} may not decide ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
           : `${actor.id} may not decide ${id}; the PO field is empty: ${EMPTY_PO(id)}; the task also still needs:${emptyLines(model, id)}`);
@@ -2609,7 +2612,7 @@ const commands = {
         if (reasons.length) throw refuse(notReady(id, reasons));
         for (const field of TARGET_FIELDS) assertTaskTarget(id, field, t.meta[field]);
       };
-      return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
+      return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel, ...(said && { said }) }, actor, 'po')] };
     });
     if (sizeWarning) out('stderr', `warning: ${id} ${sizeWarning}\n`);
     if (goalFitMissing) out('stderr', `warning: ${goalFitMissingText(id)}\n`);
@@ -3173,7 +3176,12 @@ const commands = {
   // A resume that would leave the task paused is refused and nothing is written: recorded, it would be ignored, and
   // exit 0 would read as a resumed task (DH-433).
   resume(opts) {
-    control(opts, 'resume', (model, id) => ({ channel: opts.channel, ...ownerInForce(model, model.tasks.get(id)) }), undefined, (after, id, actor) => {
+    const said = chatWords(opts);
+    control(opts, 'resume', (model, id, actor) => {
+      chatLimits(model, id, actor, said);
+      return { channel: opts.channel ?? said?.source, ...ownerInForce(model, model.tasks.get(id)), ...(said && { said }) };
+    }, undefined, (after, id, actor) => {
+      if (said && after.derived(id).condition === 'PAUSED') throw refuse(`limit (b): ${said.person} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names; nothing recorded and ${id} stays paused`);
       if (id !== '*' && after.derived(id).condition === 'PAUSED') throw new Error(`${actor.id} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names; nothing recorded and ${id} stays paused`);
     });
   },
@@ -3185,12 +3193,17 @@ const commands = {
     const bound = expected.version !== undefined || expected.verify !== undefined || expected.integrated !== undefined;
     if (bound && (!expected.version || !expected.verify)) throw new Error('a bound accept needs --expect-version and --expect-verify; --expect-integrated is optional');
     if (expected.integrated !== undefined && !/^[0-9a-f]{40}$/.test(expected.integrated)) throw new Error('--expect-integrated must be a full 40-character commit id');
+    const said = chatWords(opts);
+    const channel = opts.channel ?? said?.source;
+    // Who decides: the person whose words are recorded, else the actor (lib/state.mjs, decider).
+    const who = decider({ actor, said });
     let same = null;
     write(opts, actor, (model) => {
       task(model, id);
       // The owner field, or the project's owner default while the field is empty (lib/state.mjs, ownerOf).
       const t = withOwner(model, model.tasks.get(id));
       if (!effectiveRoles(model, t).owner.holder) throw new Error(`${id} has no owner yet: ${NO_OWNER}`);
+      chatLimits(model, id, actor, said, 'owner', 'decide');
       const globals = model.receipts.get('*') ?? [];
       const { valid } = countedReceipts(model, id);
       // A direct record (hb task direct) is accepted the way a verify receipt is.
@@ -3199,9 +3212,9 @@ const commands = {
       if (!verify) throw new Error(`${id} has no verify receipt to accept`);
       // Who recorded a direct delivery accepts it only as the owner or the owner's ledger-wide delegate, and says so.
       same = null;
-      if (verify.type === 'direct' && verify.actor.id === actor.id) {
-        if (actor.id !== roleHolder([...globals, ...valid], 'owner', t) && !ownerWide(globals, actor, t)) throw new Error(`${actor.id} recorded ${id} as delivered directly and may not also accept it; the owner (${roleHolder([...globals, ...valid], 'owner', t)}) or a delegate holding the owner's delegation for every task accepts it`);
-        same = `the direct record ${verify.file} and this acceptance are by the same ${actor.id === roleHolder([...globals, ...valid], 'owner', t) ? 'owner' : "ledger-wide delegate of the owner"}, ${actor.id}`;
+      if (verify.type === 'direct' && verify.actor.id === who.id) {
+        if (who.id !== roleHolder([...globals, ...valid], 'owner', t) && !ownerWide(globals, who, t)) throw new Error(`${who.id} recorded ${id} as delivered directly and may not also accept it; the owner (${roleHolder([...globals, ...valid], 'owner', t)}) or a delegate holding the owner's delegation for every task accepts it`);
+        same = `the direct record ${verify.file} and this acceptance are by the same ${who.id === roleHolder([...globals, ...valid], 'owner', t) ? 'owner' : "ledger-wide delegate of the owner"}, ${who.id}`;
       }
       // A bound decision names the task version and verify it assessed. Every check reads the base of this write
       // attempt, so a retry after another clone advanced the ledger refuses instead of deciding on unseen evidence.
@@ -3211,14 +3224,14 @@ const commands = {
         const matches = /^[0-9a-f]{40}$/.test(expected.verify) ? valid.filter((r) => evidence(r) && r.integrated === expected.verify) : valid.filter((r) => evidence(r) && r.file === expected.verify);
         if (matches.length !== 1 || matches[0].file !== verify.file) throw new Error(`the verify to accept is ${verify.file}, not the expected ${expected.verify}; read the current evidence and decide again`);
         if (expected.integrated !== undefined && verify.integrated !== expected.integrated) throw new Error(`the integrated result is ${verify.integrated}, not the expected ${expected.integrated}; read the current evidence and decide again`);
-        if (!roleFor(model, t, 'owner', actor.id)) throw new Error(`${actor.id} may not decide ${id}; ${onlyOwner(model, t)}`);
+        if (!roleFor(model, t, 'owner', who.id)) throw new Error(`${who.id} may not decide ${id}; ${onlyOwner(model, t)}`);
         const scope = opts.scope ?? 'as reviewed';
         const residuals = opts.residuals ?? 'none';
         // A retry of the same decision after its own write finds it and writes nothing twice.
-        if (valid.some((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.actor.id === actor.id && r.verify === verify.file
-          && r.taskVersion === expected.version && r.channel === opts.channel && (r.scope ?? 'as reviewed') === scope && (r.residuals ?? 'none') === residuals)) return null;
+        if (valid.some((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.actor.id === actor.id && JSON.stringify(r.said) === JSON.stringify(said ?? undefined) && r.verify === verify.file
+          && r.taskVersion === expected.version && r.channel === channel && (r.scope ?? 'as reviewed') === scope && (r.residuals ?? 'none') === residuals)) return null;
       }
-      return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: t.version, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none', ...ownerInForce(model, model.tasks.get(id)), ...(same && { note: same }) }, actor, 'owner')] };
+      return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: t.version, channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none', ...ownerInForce(model, model.tasks.get(id)), ...(same && { note: same }), ...(said && { said }) }, actor, 'owner')] };
     });
     if (same) out('stderr', `note: ${same}\n`);
     commands.status({ ...opts, _: [id], noFetch: true });
@@ -3251,10 +3264,12 @@ const commands = {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
     if (!STATUSES.slice(1).includes(opts.to)) throw new Error(`--to must be one of ${STATUSES.slice(1).join(', ')}`);
+    const said = chatWords(opts);
     write(opts, actor, (model) => {
-      decides(model, id, actor, ['owner'], 'reject');
+      chatLimits(model, id, actor, said, 'owner', 'reject');
+      decides(model, id, decider({ actor, said }), ['owner'], 'reject');
       const t = task(model, id);
-      return { message: `Owner rejects ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'reject', returnTo: opts.to, reason: opts.reason, channel: opts.channel, ...ownerInForce(model, t) }, actor, 'owner')] };
+      return { message: `Owner rejects ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'reject', returnTo: opts.to, reason: opts.reason, channel: opts.channel ?? said?.source, ...ownerInForce(model, t), ...(said && { said }) }, actor, 'owner')] };
     });
     commands.status({ ...opts, _: [id], noFetch: true });
     printNext(opts, [id], actor);
@@ -3318,16 +3333,25 @@ const commands = {
   },
   delegate(opts) {
     const scope = opts._[0], actor = makeActor(opts, call.env), role = opts.role ?? 'coordinator';
+    // A person's delegation recorded from the chat (DH-1115), with DH-1114's limits; for * the words or source name the delegate.
+    const said = chatWords(opts);
     let receipt = null, tasks = [];
     write(opts, actor, (model) => {
-      if (scope !== '*') task(model, scope);
-      receipt = newReceipt('delegation', scope === '*' ? '*' : scope, { role, delegate: opts.delegate, scope, channel: opts.channel }, actor, role);
+      if (scope !== '*') {
+        const t = task(model, scope);
+        chatLimits(model, scope, actor, said);
+        const holder = said && roleHolder(roleReceipts(model, t), role, withOwner(model, t));
+        if (said && said.person !== holder) throw refuse(`limit (b): ${said.person} may not delegate the ${role} role of ${scope}; only its holder (${holder || 'unset'}) may; nothing recorded`);
+      } else if (said && !namesDelegate(said, opts.delegate)) throw refuse(`the delegate ${opts.delegate} is not named in the words or source: a delegation for every task recorded from a person's words names the one it is given to, by its id or its name after the colon; nothing recorded`);
+      receipt = newReceipt('delegation', scope === '*' ? '*' : scope, { role, delegate: opts.delegate, scope, channel: opts.channel ?? said?.source, ...(said && { said }) }, actor, role);
       return { message: `delegation ${scope}`, changes: [receipt], check: (after) => {
         tasks = [...after.tasks.values()].filter((t) => {
           if (scope !== '*' && t.id !== scope) return false;
           const authority = roleReceipts(after, t), recorded = authority.find((r) => r.file === receipt[0]);
           return recorded && delegationHolds(authority, recorded, role, { id: opts.delegate }, withOwner(after, t));
         }).map((t) => t.id).sort(idOrder);
+        // A words-form delegation that grants nothing would still read as the person's words, so it is refused.
+        if (said && !tasks.length) throw refuse(`${scope === '*' ? `limits (a) and (b): the delegation would count on no task: ${actor.id} holds the coordinator role on no task where ${said.person} holds the ${role} role` : `limit (a): the delegation would count on no task: ${actor.id} holds no coordinator role on ${scope} by the receipts before it`}; nothing recorded`);
       } };
     });
     const effective = tasks.length > 0;
@@ -3640,10 +3664,10 @@ const commands = {
     if (only !== undefined && only !== '*') task(model, only);
     const { mismatches } = callerGroups(model);
     const differing = new Set(mismatches.map((m) => m.actor));
-    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? '') })))
+    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }) })))
       .filter((r) => (!only || r.task === only) && (!opts.actor || r.actor?.id === opts.actor))
       .sort((a, b) => a.order - b.order || (a.receipt < b.receipt ? -1 : 1)).map(({ order, ...r }) => r);
-    print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''} caller ${r.caller === null ? 'not recorded' : callerLabel(r.caller)}${r.outcome ? ` ${r.outcome}` : ''}${r.mismatch ? ' mismatch' : ''}`).join('\n') || 'no history');
+    print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''}${r.said ? ` for ${r.said.person} said ${JSON.stringify(r.said.words)} (${r.said.source})` : ''} caller ${r.caller === null ? 'not recorded' : callerLabel(r.caller)}${r.outcome ? ` ${r.outcome}` : ''}${r.mismatch ? ' mismatch' : ''}`).join('\n') || 'no history');
   },
 
   async groom(opts) {
@@ -3857,6 +3881,29 @@ function decides(model, id, actor, roles, verb) {
   throw refuse(`${actor.id} may not ${verb} ${id}; only ${who.join(' or ')} or a delegate ${who.length > 1 ? 'either' : 'it'} recorded may`);
 }
 
+// A person's decision recorded from the chat (DH-1114): --person, --words and --source come together, or not at all; the
+// words and source are kept as given, as evidence. Null when none is given.
+function chatWords(opts) {
+  const given = ['person', 'words', 'source'].filter((k) => opts[k] !== undefined);
+  if (!given.length) return null;
+  if (given.length < 3 || given.some((k) => typeof opts[k] !== 'string' || !opts[k].trim())) throw refuse('a person\'s decision from the chat needs --person human:<name>, --words "<their exact words>" and --source "<where and when they said them>" together, none blank; nothing recorded');
+  if (!/^human:\S+$/.test(opts.person)) throw refuse(`--person ${opts.person} is not a person: name them as human:<name>; nothing recorded`);
+  return { person: opts.person, words: opts.words, source: opts.source };
+}
+
+// The two limits on a recorded person's decision, checked before anything is written: (a) the recording agent holds the
+// coordinator role on the task; (b) the person holds `role`, the one the decision needs (a resume checks (b) itself).
+function chatLimits(model, id, actor, said, role, verb) {
+  if (!said) return;
+  if (id === '*') throw refuse('a person\'s decision from the chat is recorded for one task, never for the whole ledger (*); nothing recorded');
+  const t = task(model, id);
+  if (actor.kind !== 'agent' || !coordinatorFor(model, t, actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for ${id}; only an agent holding the coordinator role on ${id} (its coordinator field, a handover, a delegation or an appointment) may; nothing recorded`);
+  if (role && !roleFor(model, t, role, said.person)) {
+    const holder = role === 'owner' ? ownerHolder(model, t) : t.meta.po;
+    throw refuse(`limit (b): ${said.person} may not ${verb} ${id}; the decision needs the ${role === 'po' ? 'PO' : role} (${holder || 'unset'}) or a delegate it recorded; nothing recorded`);
+  }
+}
+
 // The derived task, for a close or a reopen: refused for a parent and for anyone but the task's PO or a delegate.
 function poDecides(model, id, actor, verb) {
   const t = task(model, id);
@@ -4049,6 +4096,13 @@ const HELP = `usage: task.mjs <command> [args]
                                        record a confirmed hornbook-recheck proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]
   ready <id> ... --expect-version V    refuses, writing nothing, if the task is no longer at version V
+  ready|accept|reject|resume <id> ... --person human:<name> --words "<their words>" --source "<where and when>"
+                                       the task's coordinator records a person's decision from the chat; it counts as that
+                                       person's when the recorder holds the coordinator role on the task (limit a) and the
+                                       person holds the role the decision needs (limit b); --channel may then be omitted
+  delegate <task|*> --role R --delegate <actor> --person human:<name> --words "<their words>" --source "<where and when>"
+                                       the coordinator records a person's delegation from the chat: limits (a) and (b) as
+                                       above, the person holding the role; for * the words or source name the delegate
   close <id>... --kind declined|duplicate|obsolete|not-a-fit --reason "<one sentence>" [--of <id>]
                                        the PO closes tasks for good, in one write: stage CLOSED, out of list, next and
                                        the brief's open counts; --of names the task a duplicate repeats

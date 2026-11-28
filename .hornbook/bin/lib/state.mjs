@@ -45,6 +45,14 @@ const REQUIRED = {
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
 };
 
+const SAID_TYPES = new Set(['resume', 'po-decision', 'owner-decision', 'delegation']);
+// Who made a decision: the person whose words a coordinator recorded (`said`), else the receipt's actor (DH-1114).
+export const decider = (r) => (r.said ? { id: r.said.person, kind: 'human' } : r.actor);
+// A delegation for every task recorded from a person's words names its delegate in them (DH-1115): the delegate's id, or
+// its name after the colon, as a whole word, ignoring case, in the words or the source.
+export const namesDelegate = (said, delegate) => typeof delegate === 'string' && [delegate, delegate.slice(delegate.indexOf(':') + 1)]
+  .some((n) => n && new RegExp(`(?<![\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'i').test(`${said.words}\n${said.source}`));
+
 export function validateReceipt(r) {
   const problems = [];
   if (!TYPES.has(r.type)) return [`unknown receipt type ${r.type}`];
@@ -77,6 +85,9 @@ export function validateReceipt(r) {
     if (typeof r.ownerInForce !== 'string') problems.push('ownerInForce must name the owner in force at the from version as text');
     if (typeof r.ownerAfter !== 'string') problems.push('ownerAfter must name the owner in force after the edit as text');
   }
+  // A person's decision recorded from the chat (DH-1114): the person, a human, and their words and source, kept as given.
+  if (r.said !== undefined && (!SAID_TYPES.has(r.type) || !r.said || typeof r.said !== 'object' || !/^human:\S+$/.test(r.said.person ?? '')
+    || !['words', 'source'].every((k) => typeof r.said[k] === 'string' && r.said[k].trim()))) problems.push('said must name a person human:<name> with nonblank words and source, on a resume, PO or owner decision, or a delegation');
   if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
   if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
@@ -361,7 +372,14 @@ export function delegationHolds(delegations, r, role, actor, task, before = Infi
   if (handover && r.order <= handover.order) return false;
   const limit = r.type === 'appointment' ? before : delegationLimit(delegations, role, task, before);
   if ((limit !== Infinity && !(r.order < limit)) || r.delegate !== actor.id || !(r.scope === '*' || r.scope === task.id)) return false;
-  if (r.type === 'delegation') return r.role === role && r.actor.kind === 'human' && r.actor.id === roleHolder(delegations, role, task, before);
+  if (r.type === 'delegation') {
+    const by = decider(r);
+    if (r.role !== role || by.kind !== 'human' || by.id !== roleHolder(delegations, role, task, before)) return false;
+    // Recorded from the person's words (DH-1115): the recorder held the task's coordinator role, judged on the earlier
+    // receipts only so no delegation supports itself, and one for every task names its delegate.
+    return !r.said || (r.actor.kind === 'agent' && (r.scope !== '*' || namesDelegate(r.said, r.delegate))
+      && holdsRole(delegations.filter((d) => d.order < r.order), 'coordinator', r.actor, task, r.order));
+  }
   // An owner handover leaves an established coordinator appointment intact; only handing over coordinator retires it.
   if (role !== 'coordinator' || r.type !== 'appointment' || r.owner !== roleHolder(delegations, 'owner', task, r.order) || typeof r.channel !== 'string' || !r.channel.trim()) return false;
   if (r.actor.kind === 'human') return r.actor.id === r.owner;
@@ -443,7 +461,8 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (role === 'coordinator' && delegations().some((a) => a.type === 'appointment' && a.delegate === r.actor.id && (a.scope === '*' || a.scope === t.id) && a.order < r.order)) {
       t = { ...t, meta: { ...t.meta, owner: ownerAt(r) } };
     }
-    return holdsRole(delegations(), role, r.actor, t, r.order);
+    // A PO or owner decision is the person's whose words it records; the coordinator role is judged on the recorder.
+    return holdsRole(delegations(), role, role === 'po' || role === 'owner' ? decider(r) : r.actor, t, r.order);
   };
   const drop = (stage) => { if (legacy && STAGE[legacy.legacyStage] >= STAGE[stage]) legacy = { ...legacy, legacyStage: STATUSES[STAGE[stage] - 1] }; };
   const skip = (r, reason) => ignored.push({ receipt: r.file, reason });
@@ -466,11 +485,14 @@ export function validReceipts(list, task, globals = [], { finished = () => false
       continue;
     }
     if (closed && r.type !== 'delegation') { skip(r, 'written while the task was closed'); continue; }
+    // Limit (a): only an agent holding the coordinator role on the task records a person's words (DH-1114).
+    if (r.said && !(r.actor.kind === 'agent' && holds('coordinator', r))) { skip(r, `limit (a): ${r.actor.id} recorded ${r.said.person}'s words but holds no coordinator role on the task`); continue; }
     if (r.type === 'resume') {
       // Only a person may lift a pause: the PO, the owner (the one in force when it was written, as for a decision), a
       // human delegate of the PO, or the human owner an accepted handover names while agents hold po and owner.
-      if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === (r.owner || meta.owner) || holds('po', r)
-        || r.actor.id === handoverResumeOwner(valid, task, r.order))) { skip(r, `${r.actor.id} may not resume`); continue; }
+      const who = decider(r);
+      if (who.kind !== 'human' || !(who.id === meta.po || who.id === (r.owner || meta.owner) || holds('po', r)
+        || who.id === handoverResumeOwner(valid, task, r.order))) { skip(r, `${who.id} may not resume`); continue; }
       paused = false;
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
     } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
@@ -1116,7 +1138,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // while it stands; this keeps the approvals given under the earlier rule. hb task ready needs an empty list first. It
   // stands only when the PO or a delegate gave it and no adjudication came after it.
   const standing = last(of('po-decision', (r) => reaches(r.taskVersion)));
-  const stands = standing?.outcome === 'approve' && holdsRole(delegations, 'po', standing.actor, at(standing), standing.order)
+  const stands = standing?.outcome === 'approve' && holdsRole(delegations, 'po', decider(standing), at(standing), standing.order)
     && standing.order > (last(taskAdjudications)?.order ?? -1);
   const since = stands ? standing.order : -1;
   const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => blockersOf({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
@@ -1151,7 +1173,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
       else {
         if (decision.order < (last(taskAdjudications)?.order ?? -1)) reasons.push('the PO approval predates the last adjudication');
-        if (!holdsRole(delegations, 'po', decision.actor, at(decision), decision.order)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
+        if (!holdsRole(delegations, 'po', decider(decision), at(decision), decision.order)) reasons.push(`${decider(decision).id} is not the PO (${task.meta.po}) or a delegate`);
       }
     } else {
       const grills = of('grill');
@@ -1174,7 +1196,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
         if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
         else {
           if (decision.order < lastAdj) reasons.push('the PO approval predates the last adjudication');
-          if (!holdsRole(delegations, 'po', decision.actor, at(decision), decision.order)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
+          if (!holdsRole(delegations, 'po', decider(decision), at(decision), decision.order)) reasons.push(`${decider(decision).id} is not the PO (${task.meta.po}) or a delegate`);
         }
       }
     }
@@ -1380,7 +1402,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       else {
         if (decision.order <= verify?.order) reasons.push('the acceptance must follow its verify receipt');
         if (decision.verify !== verify?.file) reasons.push('the acceptance does not bind the current verify receipt');
-        if (!holdsRole(delegations, 'owner', decision.actor, judge, decision.order)) reasons.push(`${decision.actor.id} is not the owner (${roleHolder(delegations, 'owner', judge, decision.order) || 'none named'}) or a delegate`);
+        if (!holdsRole(delegations, 'owner', decider(decision), judge, decision.order)) reasons.push(`${decider(decision).id} is not the owner (${roleHolder(delegations, 'owner', judge, decision.order) || 'none named'}) or a delegate`);
       }
       ok = gate('DONE', reasons);
     }
@@ -1410,9 +1432,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const reasons = [...(roleHolder(delegations, 'owner', judge, decision?.order) ? [] : [NO_OWNER]), ...(!decision ? ['no owner acceptance'] : [
       ...(decision.order <= direct.order ? ['the acceptance must follow its direct record'] : []),
       ...(decision.verify !== direct.file ? ['the acceptance does not bind the current direct record'] : []),
-      ...(!holdsRole(delegations, 'owner', decision.actor, judge, decision.order) ? [`${decision.actor.id} is not the owner (${roleHolder(delegations, 'owner', judge, decision.order) || 'none named'}) or a delegate`] : []),
+      ...(!holdsRole(delegations, 'owner', decider(decision), judge, decision.order) ? [`${decider(decision).id} is not the owner (${roleHolder(delegations, 'owner', judge, decision.order) || 'none named'}) or a delegate`] : []),
       // Who recorded the delivery accepts it only as the owner or the owner's ledger-wide delegate.
-      ...(decision.actor.id === direct.actor.id && decision.actor.id !== roleHolder(delegations, 'owner', judge, decision.order) && !ownerWide(delegations, decision.actor, judge, decision.order) ? [`${decision.actor.id} recorded the direct delivery and may not also accept it`] : []),
+      ...(decider(decision).id === direct.actor.id && decider(decision).id !== roleHolder(delegations, 'owner', judge, decision.order) && !ownerWide(delegations, decider(decision), judge, decision.order) ? [`${decider(decision).id} recorded the direct delivery and may not also accept it`] : []),
     ])];
     gates.push({ into: 'DONE', ok: !reasons.length, reasons, direct: true });
   }
@@ -1535,9 +1557,9 @@ export function guardInput(before, after, changes, derive = (m, id) => (m.derive
         added.push({ task: '*', type: r.type, outcome: r.outcome ?? null, file: f, counted: false, finished: false });
         // A delegation counts only for tasks whose role holder, a human, made it, and changes only those with receipts by the delegate.
         if (r.type !== 'delegation') everyTask = true;
-        else if (r.actor?.kind === 'human') {
+        else if (r.actor && decider(r).kind === 'human') {
           for (const m of [before, after]) for (const t of m.tasks.values()) {
-            if (t.meta[r.role] === r.actor.id && (m.receipts.get(t.id) ?? []).some((x) => x.actor?.id === r.delegate)) touched.add(t.id);
+            if (t.meta[r.role] === decider(r).id && (m.receipts.get(t.id) ?? []).some((x) => x.actor?.id === r.delegate)) touched.add(t.id);
           }
         }
         continue;

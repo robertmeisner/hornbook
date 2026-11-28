@@ -18,10 +18,11 @@ const env = { ...process.env };
 delete env.NODE_TEST_CONTEXT;
 delete env.NODE_OPTIONS;
 
-// Runs node --test on the hung fixture. On Windows the runner's tree is ended by taskkill /T, elsewhere its process group.
+// Runs node --test on the hung fixture, whose hung test has its own 500 ms limit; the run's --test-timeout, which Node 20 and
+// 22 also apply to the whole file, is set so far above it that only the test's limit fires. On Windows the runner's tree is ended by taskkill /T, elsewhere its process group.
 function runHung() {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ['--test', '--test-timeout=500', '--test-reporter=tap', 'test/fixtures/hung-test.mjs'],
+    const child = spawn(process.execPath, ['--test', '--test-timeout=30000', '--test-reporter=tap', 'test/fixtures/hung-test.mjs'],
       { cwd: root, env, windowsHide: true, detached: process.platform !== 'win32' });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });

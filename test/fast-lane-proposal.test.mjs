@@ -50,12 +50,17 @@ test('status proposes the fast lane only when the task meets every sign', async 
     save(original.replace('src/dh-1', path.join(project, '.hornbook', 'bin', 'task.mjs')));
     ineligible(/harness-managed/);
   });
+  await t.test('a support folder counts once against the support cap', () => {
+    save(original.replace('src/dh-1', 'src/widget.mjs\n  - docs/'));
+    assert.deepEqual(status().fastLaneProposal, proposal);
+  });
   for (const [text, reason] of [
     [original.replace('#1 It works', '#1 One\n- [ ] #2 Two\n- [ ] #3 Three\n- [ ] #4 Four'), /one to three/],
     [original.replace('#1 It works', '#2 It works'), /numbered consecutively/],
     [original.replace('src/dh-1', 'src/AuthToken/util.mjs'), /AuthToken/],
     [original.replace('src/dh-1', '.hornbook/bin/task.mjs'), /harness-managed/],
     [original.replace('src/dh-1', '.archon'), /harness-managed/],
+    [original.replace('src/dh-1', 'hornbook.lock.json/'), /harness-managed/],
     [original.replace('src/dh-1', 'src/one\n  - src/two'), /source cap/],
     [original.replace('src/dh-1', 'docs/one\n  - docs/two'), /support cap/],
     [original.replace('environment: local', 'environment: ""'), /environment/],

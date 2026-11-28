@@ -57,8 +57,11 @@ export function fastLaneProposal(task, limits, { project, stage, condition, clai
   if (!paths.length) reasons.push('field paths is empty');
   const files = { source: 0, support: 0 };
   for (const file of paths) {
-    const planned = relative(project, resolve(project, file.replaceAll('\\', '/'))).replaceAll(sep, '/');
-    const kind = HARNESS_DIRS.includes(planned) ? 'harness' : fastLanePathClass(planned);
+    const path = file.replaceAll('\\', '/');
+    const planned = relative(project, resolve(project, path)).replaceAll(sep, '/');
+    const kind = HARNESS_DIRS.includes(planned) || LOCK_NAMES.includes(planned)
+      ? 'harness'
+      : fastLanePathClass(path.endsWith('/') ? `${planned}/` : planned);
     if (kind === 'harness') reasons.push(`planned path is harness-managed: ${file}`);
     else files[kind]++;
     if (SENSITIVE_PATH.test(file)) reasons.push(`planned path names a sensitive area: ${file}`);

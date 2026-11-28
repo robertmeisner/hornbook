@@ -90,6 +90,8 @@ Use only the roles and tasks the owner actually authorized. The recipient must m
 
 For all current tasks, the owner statement must cover that scope, set `tasks` to `["*"]`, and run `hb task handover '*' --authorization handover.json --as codex:coordinator`. The command freezes the existing task IDs and ledger revision once. Every member must pass authorization before the single atomic ledger write; a failed member writes no appointments. Each receipt is bound to one selected task. CAS retries and reruns of the same authorization and selectors retain the original selection, so tasks created later gain nothing. A new scope needs a new explicit owner statement and source.
 
+After an accepted handover of the owner role, the texts about owner decisions name the owner in force, the handover's delegate, rather than the task's `owner` field: the brief's acceptance line and `next:` say who accepts, and a refused `hb task accept` or `hb task reject` names that owner and the handover receipt that moved the role from the field's owner.
+
 The appointment replaces only the selected roles for subsequent decisions and new claims. Original task fields and version, legitimate earlier approvals, reviews and exact verification remain intact; earlier unauthorized decisions remain ineffective. `show` and `status` report current `roles` beside the original contract. A claimant's actor, session and baseline never transfer: the new implementer must wait for the existing claim to finish or be released through the normal route. A pause or closed state stays in force. Permissions, integration allow-lists and independent review remain separate gates; appointment does not grant publication or spend.
 
 

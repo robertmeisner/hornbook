@@ -2034,7 +2034,8 @@ function carryOpenFindings(outDir, task) {
         draft = `previous/${f.run}/${k}/proposal.md`;
       }
     } catch (e) {
-      fs.rmSync(to, { recursive: true, force: true });
+      // The clean-up may fail the same way the copy did (ENOTDIR when previous/ is a file, which Node 22's force does not ignore).
+      try { fs.rmSync(to, { recursive: true, force: true }); } catch {}
       console.error(`the draft of run ${f.run} round ${k} was not copied to previous/: ${e.message}`);
     }
     copies.set(key, draft);

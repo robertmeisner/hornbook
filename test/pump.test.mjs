@@ -4,8 +4,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { launchingTasks, projectRuns, pump, pumpCycle, pumpLock, taskOf } from '../src/pump.mjs';
+import { launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
+import { releaseGate } from '../src/session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-11-11T12:00:00Z');
@@ -22,8 +23,9 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 // `running` is what hb's own run records list as running; null when they cannot be read. `launches` is what they show
 // being launched: { tasks, unnamed }, nothing by default; a test may change it between reads. `stages` is a task's
 // stage as read again just before its groom; REFINING with no condition by default.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {} } = {}) {
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {} } = {}) {
   const calls = [], lines = [];
+  const boundStarts = [];
   let n = 0;
   const io = {
     runs: () => (runs instanceof Error ? (() => { throw runs; })() : runs.map((r) => ({ ...r }))),
@@ -35,8 +37,9 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
       if (out.verdict !== 'running') recorded[id] = out.verdict;
       return out;
     },
-    start(workflow, task) {
+    start(workflow, task, receipt) {
       calls.push(`start ${workflow} ${task}`);
+      if (receipt) boundStarts.push({ task, receipt });
       // An array answers the starts of that task in turn; the last answer stays.
       const given = starts[`${workflow} ${task}`];
       const out = (Array.isArray(given) ? given.length > 1 ? given.shift() : given[0] : given) ?? { run: `new-run-${++n}` };
@@ -48,6 +51,7 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
     claim(id) {
       calls.push(`claim ${id}`);
       ready.splice(ready.indexOf(id), 1);
+      return claimReceipts[id];
     },
     refresh(id) {
       calls.push(`refresh ${id}`);
@@ -65,7 +69,7 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
   };
   const memo = { said: new Set(), tried: new Set() };
   const cycle = (builds, grooms) => pumpCycle({ actor: ACTOR, builds, grooms, io, memo, now: NOW, say: (line) => lines.push(line) });
-  return { io, calls, lines, cycle, launches, needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
+  return { io, calls, lines, cycle, launches, boundStarts, needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
 }
 
 test('a run message names its task in both forms hb writes, and nothing else does', () => {
@@ -212,6 +216,81 @@ test('a build that does not start keeps its claim and stops further claims for t
 });
 
 const REFUSED = { error: 'the branch names an older harness release' };
+
+function releaseRefusals() {
+  const project = path.join(TEST_TMP, 'pump-release-gate');
+  const hb = (version) => ({ version, fingerprint: version.startsWith('1') ? 'a'.repeat(64) : 'b'.repeat(64) });
+  return ['ahead', 'behind'].map((direction) => {
+    const [projectVersion, launcherVersion] = direction === 'ahead' ? ['2.0.0', '1.0.0'] : ['1.0.0', '2.0.0'];
+    const gate = releaseGate({
+      project, active: { release: `hornbook-${projectVersion}`, builder: hb(projectVersion) },
+      me: hb(launcherVersion), cmd: 'run', args: ['hornbook-task'], opts: { task: 'DH-10' }, env: {},
+    });
+    assert.equal(gate.state, direction);
+    assert.equal(gate.refuse, true);
+    return pumpStartResult({ ok: false, status: 1, stdout: '', stderr: gate.lines.join('\n') });
+  });
+}
+
+test('an older hb lets the next READY claim proceed while an older project still stops it', async () => {
+  const [ahead, behind] = releaseRefusals();
+  const olderProject = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': behind } });
+  await olderProject.cycle(2, 0);
+  assert.deepEqual(olderProject.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10']);
+  assert.match(olderProject.needs().join('\n'), /claims no further task/);
+
+  const olderHb = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': ahead }, claimReceipts: { 'DH-10': 'original' } });
+  assert.deepEqual(await olderHb.cycle(2, 0), { builds: 1, grooms: 0 });
+  assert.deepEqual(olderHb.calls, ['claim DH-10', 'start hornbook-task DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
+  assert.deepEqual(olderHb.needs(), []);
+});
+
+test('after a refresh and launcher wait only the original claim gets an early build, once', async () => {
+  const [ahead] = releaseRefusals();
+  const brief = { claims: [], next: [] }, stages = {};
+  const p = fake({
+    brief, stages, ready: ['DH-10', 'DH-11'], claimReceipts: { 'DH-10': 'original-10', 'DH-11': 'original-11' },
+    starts: { 'hornbook-task DH-10': [REFUSED, ahead, { run: 'run-10' }], 'hornbook-task DH-11': [ahead, { run: 'run-11' }] },
+    refreshes: { 'DH-10': { outcome: 'pushed', release: { from: 'old', to: 'new' } } },
+  });
+  await p.cycle(2, 0);
+  const firstCycle = p.calls.length;
+  for (const [id, receipt] of [['DH-10', 'original-10'], ['DH-11', 'replacement-11']]) {
+    const actor = { id: ACTOR };
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
+    stages[id] = { stage: 'IMPLEMENTING', claim: { receipt, actor } };
+  }
+  assert.deepEqual(await p.cycle(2, 0), { builds: 1, grooms: 0 });
+  await p.cycle(2, 0);
+  assert.deepEqual(p.calls.slice(firstCycle), ['start hornbook-task DH-10']);
+  assert.deepEqual(p.boundStarts, [{ task: 'DH-10', receipt: 'original-10' }]);
+});
+
+test('a groom refused by the older launcher starts in the first eligible cycle after catch-up', async () => {
+  const [ahead] = releaseRefusals();
+  const p = fake({ refining: ['DH-20'], starts: { 'hornbook-groom DH-20': [ahead, { run: 'groom-20' }] } });
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 0 });
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 1 });
+  await p.cycle(0, 1);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-20', 'start hornbook-groom DH-20']);
+  assert.deepEqual(p.needs(), []);
+});
+
+test('a persistent release mismatch across builds and grooms is reported once', async () => {
+  const [ahead] = releaseRefusals();
+  const p = fake({
+    ready: ['DH-10'], refining: ['DH-20'], starts: { 'hornbook-task DH-10': ahead, 'hornbook-groom DH-20': ahead },
+    claimReceipts: { 'DH-10': 'original' },
+  });
+  await p.cycle(2, 1);
+  await p.cycle(2, 1);
+  assert.equal(p.calls.filter((c) => c === 'start hornbook-groom DH-20').length, 2);
+  assert.deepEqual(p.lines.filter((l) => l.includes('waiting for hb itself')), [
+    "waiting for hb itself to be updated: this project's harness is release hornbook-2.0.0, built by hb 2.0.0 (bbbbbbbbbbbb); the hb you called is 1.0.0 (aaaaaaaaaaaa)",
+  ]);
+  assert.deepEqual(p.needs(), []);
+});
 
 test('a build that does not start is started again once its branch is refreshed, and the next READY task is claimed', async () => {
   const p = fake({

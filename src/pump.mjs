@@ -390,9 +390,18 @@ export function listRuns(project) {
 
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
+function reason(r) {
+  return (r.stderr.trim().split('\n').filter((l) => l.startsWith('hb: ')).pop() ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`)).replace(/^hb: /, '');
+}
+
+export function pumpStartResult(r) {
+  if (!r.ok) return { error: reason(r) };
+  // A started run prints its JSON; a run with nothing to do prints one plain line.
+  try { return { run: JSON.parse(r.stdout).run }; } catch { return { noWork: r.stdout.trim() }; }
+}
+
 function projectIo(project, actor) {
   const hb = (args, timeout) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, ...startEnv() });
-  const reason = (r) => (r.stderr.trim().split('\n').filter((l) => l.startsWith('hb: ')).pop() ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`)).replace(/^hb: /, '');
   return {
     runs: () => listRuns(project),
     recorded() {
@@ -410,9 +419,7 @@ function projectIo(project, actor) {
     },
     start(workflow, task) {
       const r = hb(['run', workflow, '--task', task, '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', 'task'] : [])], 10 * 60000);
-      if (!r.ok) return { error: reason(r) };
-      // A started run prints its JSON; a run with nothing to do prints one plain line.
-      try { return { run: JSON.parse(r.stdout).run }; } catch { return { noWork: r.stdout.trim() }; }
+      return pumpStartResult(r);
     },
     propose(n) {
       const p = taskScript(project, ['next', '--parallel', String(n), '--as', actor, '--no-fetch', '--json']);

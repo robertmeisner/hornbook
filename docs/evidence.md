@@ -958,9 +958,9 @@ The patched binary reads hb's own files from the folder that holds it. To see wh
 
 ## DH-1112: a Bun-compiled hb that passes the ten files and the whole suite but for listed causes
 
-Measured on 2026-11-28 on Linux 6.18 (WSL2) x86_64 with Node v24.22.2 and 20 cores, on hornbook 0.12.254 (claim baseline `c54a52a7e`), with the binary built from source commit `178bf284a`, the last commit before this section; this section changes no file the binary or its identity reads. The machine ran other work (load average 9 to 27), and the Windows executable was built and never started; macOS was not built (owner decision of 2026-11-28 in the task).
+Measured on 2026-11-28 on Linux 6.18 (WSL2) x86_64 with Node v24.22.2 and 20 cores (claim baseline `c54a52a7e`). The runs were made first on hornbook 0.12.254 with the binary built from source commit `178bf284a`, and repeated after the review repairs (R1 and R2 below) on hornbook 0.12.255 with the binary built from `2794451fc`, the last commit before this section's update; the numbers below are the repeat's unless named otherwise, and this section changes no file the binary or its identity reads. The machine ran other work (load average 9 to 27 in the first runs, higher in the repeat), and the Windows executable was built and never started; macOS was not built (owner decision of 2026-11-28 in the task).
 
-**What changed.** Before this task, `scripts/build-hb-binary.mjs` did not exist and `package.json` had no `test:bin` script, so criteria 1, 2, 3 and 5 failed at their first command (`git cat-file -e c54a52a7e:scripts/build-hb-binary.mjs`: no such path), and 33 lines in `bin/`, `src/` and `components/backlog/lib/` started a process with `process.execPath`. Now: DH-1092's startup changes are made again (the guards of `src/licences.mjs` and `src/trial.mjs` skip in a bundle, and `builderRoot` in `src/identity.mjs` is the binary's folder there, used by `src/guide.mjs`, `src/manifest.mjs`, `src/models.mjs`, `src/tools.mjs`, and for the paths of hb's scripts and CLI in `src/detach.mjs`, `src/integrate.mjs`, `src/node-env.mjs`, `src/archon.mjs`, `src/pump.mjs`, `src/probe.mjs` and `src/trial-sandbox.mjs`); every one of those starts but the step boundary's runtime copy goes through `startEnv` (`src/identity.mjs`), spread before `windowsHide: true`, which adds nothing under Node and under Bun gives a started script `BUN_BE_BUN=1` and removes it for hb started as a command; under Bun hb drops an inherited switch from its own environment, so the switch reaches only the script started; the step shim runs a compiled hb as `unset BUN_BE_BUN; exec <binary> "$@"` and an hb run from source under Bun with the switch; the task script's own starts (`components/backlog/lib/jev.mjs`, and the test seam of `runTimed` in both copies of `process-tree.mjs`) add the switch through `scriptEnv`; `src/detach.mjs` starts its supervisor at the binary's `src/detach.mjs` through the helper and calls `child.stdin.unref?.()`, which Bun 1.4.2 lacks; and a compiled hb returns the identity the build recorded with `--define HB_BUILT_IDENTITY=<builderIdentity() under Node>`.
+**What changed.** Before this task, `scripts/build-hb-binary.mjs` did not exist and `package.json` had no `test:bin` script, so criteria 1, 2, 3 and 5 failed at their first command (`git cat-file -e c54a52a7e:scripts/build-hb-binary.mjs`: no such path), and 33 lines in `bin/`, `src/` and `components/backlog/lib/` started a process with `process.execPath`. Now: DH-1092's startup changes are made again (the guards of `src/licences.mjs` and `src/trial.mjs` skip in a bundle, and `builderRoot` in `src/identity.mjs` is the binary's folder there, used by `src/guide.mjs`, `src/manifest.mjs`, `src/models.mjs`, `src/tools.mjs`, and for the paths of hb's scripts and CLI in `src/detach.mjs`, `src/integrate.mjs`, `src/node-env.mjs`, `src/archon.mjs`, `src/pump.mjs`, `src/probe.mjs` and `src/trial-sandbox.mjs`); every one of those starts but the step boundary's runtime copy goes through `startEnv` (`src/identity.mjs`), spread before `windowsHide: true`, which adds nothing under Node and under Bun gives a started script `BUN_BE_BUN=1` and removes it for hb started as a command; under Bun hb drops an inherited switch from its own environment, so the switch reaches only the script started; the step shim runs a compiled hb as `unset BUN_BE_BUN; exec <binary> "$@"` and an hb run from source under Bun with the switch; the task script's own starts (`components/backlog/lib/jev.mjs`, and the test seam of `runTimed` in both copies of `process-tree.mjs`) add the switch through `scriptEnv`; `src/detach.mjs` starts its supervisor at the binary's `src/detach.mjs` through the helper and calls `child.stdin.unref?.()`, which Bun 1.4.2 lacks; and a compiled hb returns the identity the build recorded with `--define HB_BUILT_IDENTITY=<builderIdentity() under Node>`. After review (R1), the check and setup supervisors (`components/backlog/lib/heavy-check-run.mjs`, `src/setup-supervisor.mjs`), which do not load `src/identity.mjs`, delete `BUN_BE_BUN` before they start the project's command, so a Bun-compiled program a check or setup starts (Archon here: `BUN_BE_BUN=1 archon-linux-x64 --version` prints `1.4.2`) runs as itself; `test/compiled-hb.test.mjs` checks both with the switch set (it fails without the change: `switch=1`). After review (R2), the stand-in gives every rewritten start `HTTPS_PROXY`, `HTTP_PROXY` and their lowercase forms at `http://127.0.0.1:9`, with `NO_PROXY` naming only this machine, so the binary reaches no network (docs/testing.md); a probe with a local listener as the proxy showed Bun 1.4.2's `fetch` sending `CONNECT hb-probe.invalid:443` and `HEAD http://hb-probe.invalid/b` to it, and git, which the binary starts, reports `Failed to connect to 127.0.0.1 port 9`.
 
 **Build (criteria 1 and 5).** From the checkout:
 
@@ -970,7 +970,7 @@ node scripts/build-hb-binary.mjs --target windows-x64   # exit 0
 file hb-windows-x64.exe
 ```
 
-Each build printed its folder (`temporary folder: /tmp/hb-bun-<random>`), then `@oven/bun-linux-x64@1.4.2: 37119594 bytes, sha512-9/E/UXOTpSo3YsV5g+FhtTd/qTpiWoKuxS12cqtuYA1ssu9fRAoPQnipFgGyck3tWO63iUdxBiygq+kELFawng==`, the integrity the registry gave (`npm view ... dist.integrity`) and the sha512 of the downloaded tarball reproduced, the same tarball as DH-982 and DH-1092; `bun --version` printed `1.4.2`. The Linux build: `[30ms] bundle 82 modules`, `[138ms] compile`, `hb-linux-x64: 82736608 bytes`, 4.5 s with the download. The Windows build: `[1.763s] compile .../hb-windows-x64.exe bun-windows-x64-v1.4.2` after Bun's download of its Windows runtime into the build's folder, `hb-windows-x64.exe: 87508480 bytes`, 12.3 s; `file` printed `PE32+ executable (console) x86-64, for MS Windows, 13 sections`; it was not started. After the builds `ls -d /tmp/hb-bun-*` found no folder, and `find ~/.bun -newer scripts/build-hb-binary.mjs` printed nothing. `./hb-linux-x64 --version` and `node bin/hb.mjs --version` both print `hb 0.12.254 revision 178bf284abe71e09a9dd2f2662c864e819a1d99e` (`cmp` of the two stdouts: same); a binary of the baseline exits 1 at startup (section DH-982).
+Each build printed its folder (`temporary folder: /tmp/hb-bun-<random>`), then `@oven/bun-linux-x64@1.4.2: 37119594 bytes, sha512-9/E/UXOTpSo3YsV5g+FhtTd/qTpiWoKuxS12cqtuYA1ssu9fRAoPQnipFgGyck3tWO63iUdxBiygq+kELFawng==`, the integrity the registry gave (`npm view ... dist.integrity`) and the sha512 of the downloaded tarball reproduced, the same tarball as DH-982 and DH-1092; `bun --version` printed `1.4.2`. The Linux build: `[28ms] bundle 82 modules`, `[199ms] compile`, `hb-linux-x64: 82736608 bytes`, 3.5 s with the download (4.5 s in the first run). The Windows build: `[1.99s] compile .../hb-windows-x64.exe bun-windows-x64-v1.4.2` after Bun's download of its Windows runtime into the build's folder, `hb-windows-x64.exe: 87508480 bytes` (12.3 s in the first run); `file` printed `PE32+ executable (console) x86-64, for MS Windows, 13 sections`; it was not started. After the builds `ls -d /tmp/hb-bun-*` found no folder, and `find ~/.bun -newer scripts/build-hb-binary.mjs` printed nothing. `./hb-linux-x64 --version` and `node bin/hb.mjs --version` both print `hb 0.12.255 revision 2794451fcf7671e665532115999e6f34a3c82de8` (`cmp` of the two stdouts: same; `hb 0.12.254 revision 178bf284a...` in the first run); a binary of the baseline exits 1 at startup (section DH-982).
 
 | What | Bytes |
 |---|---|
@@ -978,7 +978,7 @@ Each build printed its folder (`temporary folder: /tmp/hb-bun-<random>`), then `
 | `hb-windows-x64.exe` (not started) | 87,508,480 |
 | the `@oven/bun-linux-x64` 1.4.2 tarball | 37,119,594 |
 
-**Identity (criterion 4).** The fixture project of the DH-982 Timing paragraph (`project()` of `test/deliver-check.test.mjs`, release `test` with `builderIdentity()` of `node` at `178bf284a` as its builder), with the binary copied into a new folder with `components/`, `profiles/`, `model-sets/`, `docs/` (`guide.md`, `guide/`, `agent-guide.md`, `model-guidance.json`), `hornbook.json`, `hornbook.lock.json` and `package.json`, and no `bin/`, `src/` or `.git`. There `HB_HOME=<fixture home> HB_ACTOR= <copy>/hb-linux-x64 task status DH-1 --no-fetch` exits 0 and prints `DH-1 IMPLEMENTING`, with no `with other content` line (`grep -c`: 0); its stdout and stderr are byte-identical to `node bin/hb.mjs` of the checkout (`cmp`). The copy's `--version` names the same revision. DH-1092's patch added that line for the same layout. A compiled hb does not hash the files beside it, so after an update of those files it must be rebuilt (docs/guide/maintainers.md). Under Bun from source (`BUN_BE_BUN=1 ./hb-linux-x64 --input-type=module -e ...`, importing `src/archon.mjs`, `src/node-env.mjs` and `src/identity.mjs`), `BUN_BE_BUN` was absent from the process's own environment, from `archonEnv()` and from `stepEnv(...)`, and `startEnv().env.BUN_BE_BUN` was `1`: the Archon and agent CLI starts do not inherit the switch.
+**Identity (criterion 4).** The fixture project of the DH-982 Timing paragraph (`project()` of `test/deliver-check.test.mjs`, release `test` with `builderIdentity()` of `node` at `2794451fc` as its builder, `178bf284a` in the first run), with the binary copied into a new folder with `components/`, `profiles/`, `model-sets/`, `docs/` (`guide.md`, `guide/`, `agent-guide.md`, `model-guidance.json`), `hornbook.json`, `hornbook.lock.json` and `package.json`, and no `bin/`, `src/` or `.git`. There `HB_HOME=<fixture home> HB_ACTOR= <copy>/hb-linux-x64 task status DH-1 --no-fetch` exits 0 and prints `DH-1 IMPLEMENTING`, with no `with other content` line (`grep -c`: 0, also in the repeat); its stdout and stderr are byte-identical to `node bin/hb.mjs` of the checkout (`cmp`). The copy's `--version` names the same revision. DH-1092's patch added that line for the same layout. A compiled hb does not hash the files beside it, so after an update of those files it must be rebuilt (docs/guide/maintainers.md). Under Bun from source (`BUN_BE_BUN=1 ./hb-linux-x64 --input-type=module -e ...`, importing `src/archon.mjs`, `src/node-env.mjs` and `src/identity.mjs`), `BUN_BE_BUN` was absent from the process's own environment, from `archonEnv()` and from `stepEnv(...)`, and `startEnv().env.BUN_BE_BUN` was `1`: the Archon and agent CLI starts do not inherit the switch.
 
 **The ten files (criterion 2).** The FILES= line of section DH-1092, with the counting reporter of that section:
 
@@ -987,7 +987,7 @@ HB_TEST_BIN=$PWD/hb-linux-x64 HB_TEST_BIN_LOG=<log> NODE_OPTIONS="--test-reporte
   timeout 1200 npm run test:bin -- $FILES
 ```
 
-Exit 0 in 129 s: 279 tests, 279 passed, 0 failed. The stand-in rewrote 205 hb starts (199 `spawnSync`, of which 94 exit 0, 103 exit 1, 3 exit 2 and 1 exit 3, mostly refusals the tests expect; 4 `spawn`, 2 exit 0 and 2 exit 130, `run --wait` interrupted by its test). An earlier run on `4ba158084` gave the same counts.
+Exit 0 in 155 s: 279 tests, 279 passed, 0 failed. The stand-in rewrote 205 hb starts (199 `spawnSync`, of which 94 exit 0, 103 exit 1, 3 exit 2 and 1 exit 3, mostly refusals the tests expect; 4 `spawn`, 2 exit 0 and 2 exit 130, `run --wait` interrupted by its test). The runs on `4ba158084`, `178bf284a` (129 s) and `819ed2e5d` gave the same counts.
 
 | Test file | Binary: passed / failed |
 |---|---|
@@ -1003,36 +1003,398 @@ Exit 0 in 129 s: 279 tests, 279 passed, 0 failed. The stand-in rewrote 205 hb st
 | `test/orientation.test.mjs` | 33 / 0 |
 | Total | 279 / 0 |
 
-**The whole suite (criterion 3).** The same command with no file named and `HB_ALLOW_FULL_SUITE=1` (the run-suite refusal of a model step's own whole-suite run; this run is the task's measurement, which the checks gate does not make): exit 1 in 890 s, node:test summary `tests 4242, pass 4219, fail 14, skipped 9`; the counting reporter, which leaves suites out, counts 367 files, 4228 tests passed and 14 failed. The ten files above pass there with the same counts. 357 files have no failed test; the 10 that do are below, and an earlier run on `178bf284a` of only those files under the binary gave the same 14 tests. A first whole-suite run, made while this branch's documentation was uncommitted, failed 26 tests in 19 files: these 14 and 12 more, which all pass in the recorded run; most of the 12 printed `the same version 0.12.254 with other content`, because Node computed the release builder's identity from the uncommitted files while the binary reported the commit it was built from. That run is not counted. The stand-in rewrote 1,182 hb starts in the recorded run.
+**The whole suite (criterion 3).** The same command with no file named and `HB_ALLOW_FULL_SUITE=1` (the run-suite refusal of a model step's own whole-suite run; this run is the task's measurement, which the checks gate does not make): exit 1 in 1480 s, node:test summary `tests 4252, pass 4226, fail 17, skipped 9`; the counting reporter, which leaves suites out, counts 368 files, 4235 tests passed and 17 failed, every file below. The ten files above pass there with the same counts. 358 files have no failed test and 10 have; the stand-in rewrote 1,177 hb starts. The first run, on `178bf284a` before the network guard, gave exit 1 in 890 s, `tests 4242, pass 4219, fail 14`, 367 files: the same failures but three of `test/shipped-pins.test.mjs`, which passed there only because the binary ran `git ls-remote --tags https://github.com/coleam00/Archon` against github.com (inferred from the repeat's first error, below), and the same rows otherwise. A run made before that one, while this branch's documentation was uncommitted, failed 26 tests in 19 files: these and 12 more, which all pass in the recorded runs; most of the 12 printed `the same version 0.12.254 with other content`, because Node computed the release builder's identity from the uncommitted files while the binary reported the commit it was built from. That run is not counted.
+
+<details><summary>Passed and failed tests of each of the 368 files under the binary (repeat on <code>2794451fc</code>)</summary>
 
 | Test file | Binary: passed / failed |
 |---|---|
+| `test/adjudicate-confirmation.test.mjs` | 4 / 0 |
+| `test/adjudicate-deferred.test.mjs` | 1 / 0 |
+| `test/adjudicate-stale-gate.test.mjs` | 7 / 0 |
+| `test/adjudicate-task-file-citation.test.mjs` | 1 / 0 |
+| `test/adjudicate.test.mjs` | 5 / 0 |
+| `test/agent-guide-commands.test.mjs` | 5 / 0 |
+| `test/apply-check-proof.test.mjs` | 7 / 0 |
+| `test/archon-gitconfig-detach.test.mjs` | 4 / 0 |
+| `test/archon-gitconfig-stale.test.mjs` | 14 / 0 |
+| `test/archon-gitconfig.test.mjs` | 25 / 0 |
+| `test/archon-projects.test.mjs` | 9 / 0 |
+| `test/archon-stand-in-state.test.mjs` | 4 / 0 |
+| `test/backlog-acceptance.test.mjs` | 26 / 0 |
+| `test/backlog-accepted-findings.test.mjs` | 21 / 0 |
+| `test/backlog-additive.test.mjs` | 4 / 0 |
+| `test/backlog-authority-agents.test.mjs` | 3 / 0 |
+| `test/backlog-authority-claimed.test.mjs` | 4 / 0 |
+| `test/backlog-authority.test.mjs` | 14 / 0 |
+| `test/backlog-batch-contention.test.mjs` | 7 / 0 |
+| `test/backlog-batch-coverage.test.mjs` | 2 / 0 |
+| `test/backlog-branch-defaults.test.mjs` | 17 / 0 |
+| `test/backlog-builder.test.mjs` | 18 / 0 |
+| `test/backlog-cache.test.mjs` | 16 / 0 |
+| `test/backlog-candidate-recheck.test.mjs` | 2 / 0 |
+| `test/backlog-claim-restart.test.mjs` | 3 / 0 |
+| `test/backlog-claimed-groom.test.mjs` | 6 / 0 |
+| `test/backlog-claims-takeover.test.mjs` | 5 / 0 |
+| `test/backlog-claims.test.mjs` | 1 / 0 |
+| `test/backlog-close.test.mjs` | 7 / 0 |
+| `test/backlog-decision.test.mjs` | 10 / 0 |
+| `test/backlog-decisions.test.mjs` | 7 / 0 |
+| `test/backlog-delegation-guard.test.mjs` | 2 / 0 |
+| `test/backlog-direct.test.mjs` | 14 / 0 |
+| `test/backlog-documents.test.mjs` | 8 / 0 |
+| `test/backlog-exhausted-batch.test.mjs` | 13 / 0 |
+| `test/backlog-fetch-race.test.mjs` | 7 / 0 |
+| `test/backlog-fetch-window.test.mjs` | 1 / 0 |
+| `test/backlog-flow.test.mjs` | 8 / 0 |
+| `test/backlog-goal-fit.test.mjs` | 9 / 0 |
+| `test/backlog-guard-checkout.test.mjs` | 3 / 0 |
+| `test/backlog-guard-dry-run.test.mjs` | 2 / 0 |
+| `test/backlog-guard-reopen.test.mjs` | 1 / 0 |
+| `test/backlog-guard.test.mjs` | 1 / 0 |
+| `test/backlog-handover.test.mjs` | 20 / 0 |
+| `test/backlog-history-scale.test.mjs` | 9 / 0 |
+| `test/backlog-history-upgrade.test.mjs` | 1 / 0 |
+| `test/backlog-identity.test.mjs` | 6 / 0 |
+| `test/backlog-improvement.test.mjs` | 12 / 0 |
+| `test/backlog-invariants.test.mjs` | 6 / 0 |
+| `test/backlog-landed.test.mjs` | 13 / 0 |
+| `test/backlog-manifest.test.mjs` | 5 / 0 |
+| `test/backlog-newer-receipt.test.mjs` | 2 / 0 |
+| `test/backlog-next-order.test.mjs` | 6 / 0 |
+| `test/backlog-optimisation-race.test.mjs` | 3 / 0 |
+| `test/backlog-optimisation-release.test.mjs` | 6 / 0 |
+| `test/backlog-optimisation.test.mjs` | 13 / 0 |
+| `test/backlog-overlap-active.test.mjs` | 1 / 0 |
+| `test/backlog-overlap.test.mjs` | 2 / 0 |
+| `test/backlog-parallel.test.mjs` | 11 / 0 |
+| `test/backlog-parents.test.mjs` | 17 / 0 |
+| `test/backlog-path-change.test.mjs` | 15 / 0 |
+| `test/backlog-path-ownership.test.mjs` | 4 / 0 |
+| `test/backlog-priority.test.mjs` | 2 / 0 |
+| `test/backlog-readjudicate.test.mjs` | 5 / 0 |
+| `test/backlog-ready-rechecks.test.mjs` | 29 / 0 |
+| `test/backlog-ready.test.mjs` | 3 / 0 |
+| `test/backlog-record-evidence.test.mjs` | 2 / 0 |
+| `test/backlog-record-example.test.mjs` | 2 / 0 |
+| `test/backlog-refresh.test.mjs` | 18 / 0 |
+| `test/backlog-refusals.test.mjs` | 14 / 0 |
+| `test/backlog-related.test.mjs` | 4 / 0 |
+| `test/backlog-release-reopen.test.mjs` | 1 / 0 |
+| `test/backlog-release-restart.test.mjs` | 3 / 0 |
+| `test/backlog-release-verify.test.mjs` | 3 / 0 |
+| `test/backlog-release.test.mjs` | 2 / 0 |
+| `test/backlog-roles.test.mjs` | 30 / 0 |
+| `test/backlog-run.test.mjs` | 11 / 0 |
+| `test/backlog-settings-owner.test.mjs` | 16 / 0 |
+| `test/backlog-skeleton.test.mjs` | 42 / 0 |
+| `test/backlog-split-parent.test.mjs` | 1 / 0 |
+| `test/backlog-split.test.mjs` | 6 / 0 |
+| `test/backlog-workflow-remote.test.mjs` | 40 / 0 |
+| `test/backlog-write.test.mjs` | 7 / 0 |
+| `test/backlog.test.mjs` | 17 / 0 |
+| `test/bench-runner.test.mjs` | 11 / 0 |
+| `test/build-flow.test.mjs` | 21 / 0 |
+| `test/check-concurrency.test.mjs` | 7 / 0 |
+| `test/check-limit.test.mjs` | 37 / 0 |
+| `test/check-reuse-verify.test.mjs` | 7 / 0 |
+| `test/check-reuse.test.mjs` | 26 / 0 |
+| `test/check-setup.test.mjs` | 13 / 0 |
+| `test/check-tier-quick.test.mjs` | 18 / 0 |
+| `test/check-tiers.test.mjs` | 8 / 0 |
+| `test/check-times.test.mjs` | 7 / 0 |
+| `test/checks-cannot-start.test.mjs` | 8 / 0 |
+| `test/checks-none.test.mjs` | 9 / 0 |
+| `test/ci-workflow.test.mjs` | 7 / 0 |
+| `test/claude-config-dir.test.mjs` | 30 / 0 |
+| `test/claude-config-readers.test.mjs` | 19 / 0 |
+| `test/clean-baseline.test.mjs` | 3 / 0 |
+| `test/clean-retire.test.mjs` | 1 / 0 |
+| `test/clean.test.mjs` | 37 / 0 |
+| `test/cli-help.test.mjs` | 7 / 0 |
+| `test/compiled-hb.test.mjs` | 8 / 0 |
+| `test/continuation.test.mjs` | 7 / 0 |
+| `test/costs.test.mjs` | 29 / 0 |
+| `test/deepseek.test.mjs` | 7 / 0 |
+| `test/deliver-build-lock.test.mjs` | 7 / 0 |
+| `test/deliver-check.test.mjs` | 4 / 0 |
+| `test/deliver-stop.test.mjs` | 7 / 0 |
+| `test/deliver.test.mjs` | 8 / 0 |
+| `test/delivery-entry.test.mjs` | 186 / 0 |
+| `test/dh-1014-ui-line.test.mjs` | 5 / 0 |
+| `test/dh-1019-policy-vision.test.mjs` | 3 / 0 |
+| `test/dh-1021-resume-handover.test.mjs` | 5 / 0 |
+| `test/dh-1023-retired-drain.test.mjs` | 2 / 0 |
+| `test/dh-1029-security-md.test.mjs` | 4 / 0 |
+| `test/dh-1032-task-effort.test.mjs` | 7 / 0 |
+| `test/dh-1048-gitignore-keys.test.mjs` | 2 / 0 |
+| `test/dh-109-doctor-next-steps.test.mjs` | 11 / 0 |
+| `test/dh-1090-extract.test.mjs` | 4 / 0 |
+| `test/dh-1091-extend-guidance.test.mjs` | 2 / 0 |
+| `test/dh-1093-disabled-tool.test.mjs` | 6 / 0 |
+| `test/dh-1094-release-tag.test.mjs` | 2 / 0 |
+| `test/dh-1109-resume-refusal-wording.test.mjs` | 1 / 0 |
+| `test/dh-1110-owner-in-force.test.mjs` | 1 / 0 |
+| `test/dh-161-coordinator-playbook.test.mjs` | 3 / 0 |
+| `test/dh-17-git-start-retry.test.mjs` | 9 / 0 |
+| `test/dh-208-codex-hook-trust.test.mjs` | 8 / 0 |
+| `test/dh-227-guide-discovery.test.mjs` | 3 / 0 |
+| `test/dh-249-delegation.test.mjs` | 10 / 0 |
+| `test/dh-256-hb-on-path.test.mjs` | 5 / 0 |
+| `test/dh-29-guide.test.mjs` | 113 / 0 |
+| `test/dh-31-apply.test.mjs` | 15 / 0 |
+| `test/dh-358-status-failure-not-clean.test.mjs` | 1 / 0 |
+| `test/dh-383-claims-and-capacity.test.mjs` | 4 / 0 |
+| `test/dh-432-ui-update.test.mjs` | 8 / 0 |
+| `test/dh-455-cli-identity.test.mjs` | 5 / 0 |
+| `test/dh-455-doctor-hb.test.mjs` | 12 / 0 |
+| `test/dh-46-project-instructions.test.mjs` | 10 / 0 |
+| `test/dh-508-apply-fails-honestly.test.mjs` | 7 / 0 |
+| `test/dh-509-workflow-skill-component.test.mjs` | 8 / 0 |
+| `test/dh-51-brief.test.mjs` | 48 / 0 |
+| `test/dh-622-init-package-manager.test.mjs` | 9 / 0 |
+| `test/dh-624-policy-documentation.test.mjs` | 1 / 0 |
+| `test/dh-627-tracked-codex-hook.test.mjs` | 1 / 0 |
+| `test/dh-655-cache-weight.test.mjs` | 3 / 0 |
+| `test/dh-663-activation-blockers.test.mjs` | 8 / 0 |
+| `test/dh-669-init-backlog-conflict.test.mjs` | 7 / 0 |
+| `test/dh-704-apply-backlog-conflict.test.mjs` | 7 / 0 |
+| `test/dh-705-init-prefix.test.mjs` | 4 / 0 |
+| `test/dh-712-validation-cause.test.mjs` | 5 / 0 |
+| `test/dh-74-backlog-skill.test.mjs` | 11 / 0 |
+| `test/dh-776-node-policy.test.mjs` | 22 / 0 |
+| `test/dh-777-session-start-size.test.mjs` | 13 / 0 |
+| `test/dh-778-step-rtk.test.mjs` | 3 / 0 |
+| `test/dh-782-integration-branch.test.mjs` | 8 / 0 |
+| `test/dh-783-init-local-remote.test.mjs` | 6 / 0 |
+| `test/dh-785-doctor-model-source.test.mjs` | 6 / 0 |
+| `test/dh-785-init-limits.test.mjs` | 5 / 0 |
+| `test/dh-785-init-model-set.test.mjs` | 5 / 0 |
+| `test/dh-785-run-estimate.test.mjs` | 7 / 0 |
+| `test/dh-787-cli-first-run.test.mjs` | 7 / 0 |
+| `test/dh-787-doctor-first-run.test.mjs` | 8 / 0 |
+| `test/dh-787-required-fields.test.mjs` | 6 / 0 |
+| `test/dh-787-setup-messages.test.mjs` | 3 / 0 |
+| `test/dh-829-untracked-release-files.test.mjs` | 7 / 0 |
+| `test/dh-837-integration-main.test.mjs` | 4 / 0 |
+| `test/dh-849-cli-usage.test.mjs` | 1 / 0 |
+| `test/dh-849-projects-lock.test.mjs` | 4 / 0 |
+| `test/dh-898-release-followups.test.mjs` | 5 / 0 |
+| `test/dh-965-personal-instructions.test.mjs` | 6 / 0 |
+| `test/dh-996-backlog-thinning.test.mjs` | 7 / 0 |
+| `test/diff.test.mjs` | 6 / 0 |
+| `test/doctor-backlog.test.mjs` | 7 / 0 |
+| `test/doctor-evidence.test.mjs` | 21 / 0 |
+| `test/doctor-stale-claims.test.mjs` | 2 / 0 |
+| `test/doctor-tool-state.test.mjs` | 5 / 0 |
+| `test/effort-hint.test.mjs` | 3 / 0 |
+| `test/extends-git.test.mjs` | 19 / 0 |
+| `test/failed-check-report.test.mjs` | 5 / 0 |
+| `test/fast-lane-visible.test.mjs` | 2 / 0 |
+| `test/fast-lane.test.mjs` | 22 / 0 |
+| `test/fixtures-build.test.mjs` | 4 / 0 |
+| `test/gate-commits.test.mjs` | 23 / 0 |
+| `test/gate-core-digest.test.mjs` | 3 / 0 |
+| `test/gate-fetch-race.test.mjs` | 5 / 0 |
+| `test/gate-rounds.test.mjs` | 19 / 0 |
+| `test/gate-stop.test.mjs` | 9 / 0 |
+| `test/gate-timeout.test.mjs` | 10 / 0 |
+| `test/genuine-historical-recovery.test.mjs` | 2 / 0 |
+| `test/groom-baseline.test.mjs` | 29 / 0 |
+| `test/groom-budget.test.mjs` | 2 / 0 |
+| `test/groom-context-pack.test.mjs` | 5 / 0 |
+| `test/groom-criteria-rule.test.mjs` | 3 / 0 |
+| `test/groom-exhausted.test.mjs` | 7 / 0 |
+| `test/groom-facts.test.mjs` | 6 / 0 |
+| `test/groom-refusal-repaired.test.mjs` | 2 / 0 |
+| `test/groom-restart.test.mjs` | 15 / 0 |
+| `test/groom-rounds.test.mjs` | 50 / 0 |
+| `test/groom-settle.test.mjs` | 6 / 0 |
+| `test/groom-split-state.test.mjs` | 6 / 0 |
+| `test/guide-architecture.test.mjs` | 7 / 0 |
+| `test/guide-links.test.mjs` | 5 / 0 |
+| `test/guide-text.test.mjs` | 5 / 0 |
+| `test/guide-topics.test.mjs` | 3 / 0 |
 | `test/harness.test.mjs` | 50 / 1 |
+| `test/hb-archon.test.mjs` | 11 / 0 |
+| `test/hb-coordinator.test.mjs` | 4 / 0 |
+| `test/heavy-benchmark.test.mjs` | 36 / 0 |
+| `test/historical-recovery.test.mjs` | 1 / 0 |
+| `test/hornbook-move.test.mjs` | 8 / 0 |
+| `test/hornbook-names.test.mjs` | 8 / 0 |
+| `test/hornbook-state-folder.test.mjs` | 14 / 0 |
+| `test/hornbook-store.test.mjs` | 24 / 0 |
+| `test/hornbook-task-no-push.test.mjs` | 8 / 0 |
+| `test/hornbook-text.test.mjs` | 2 / 0 |
+| `test/hornbook-workflow-names.test.mjs` | 6 / 0 |
+| `test/host-release.test.mjs` | 6 / 0 |
+| `test/host.test.mjs` | 6 / 0 |
+| `test/implement-complete.test.mjs` | 16 / 0 |
+| `test/implement-config.test.mjs` | 1 / 0 |
+| `test/implement-exhaustion.test.mjs` | 10 / 0 |
+| `test/implement-fix-prompts.test.mjs` | 7 / 0 |
+| `test/init-local-remote.test.mjs` | 15 / 0 |
+| `test/instruction-pointer.test.mjs` | 9 / 0 |
+| `test/intake.test.mjs` | 6 / 0 |
+| `test/integrate-backlog.test.mjs` | 11 / 0 |
+| `test/integrate-candidates.test.mjs` | 5 / 0 |
+| `test/integrate-final-status.test.mjs` | 1 / 0 |
+| `test/integrate-finish.test.mjs` | 14 / 0 |
+| `test/integrate-fixture-publication.test.mjs` | 2 / 0 |
+| `test/integrate-launch.test.mjs` | 9 / 0 |
+| `test/integrate-ledger-race.test.mjs` | 4 / 0 |
 | `test/integrate-ordinary-reuse.test.mjs` | 2 / 2 |
+| `test/integrate-pins.test.mjs` | 9 / 0 |
+| `test/integrate-provenance.test.mjs` | 2 / 0 |
+| `test/integrate-real-archon.test.mjs` | 1 / 0 |
+| `test/integrate-recovery-2.test.mjs` | 9 / 0 |
+| `test/integrate-recovery.test.mjs` | 8 / 0 |
+| `test/integrate-runs.test.mjs` | 7 / 0 |
+| `test/integrate-tier-reuse-quick.test.mjs` | 1 / 0 |
 | `test/integrate-tier-reuse.test.mjs` | 1 / 1 |
+| `test/integrate-workflow-remote.test.mjs` | 3 / 0 |
+| `test/integrate-workflow.test.mjs` | 7 / 0 |
+| `test/integrate.test.mjs` | 2 / 0 |
+| `test/integration-branch.test.mjs` | 26 / 0 |
+| `test/isolation.test.mjs` | 3 / 0 |
+| `test/jev-build.test.mjs` | 4 / 0 |
+| `test/jev-evidence.test.mjs` | 15 / 0 |
+| `test/jev-requests.test.mjs` | 10 / 0 |
+| `test/jev.test.mjs` | 54 / 0 |
+| `test/lane-appointment.test.mjs` | 2 / 0 |
+| `test/lane-rerun.test.mjs` | 11 / 0 |
 | `test/lane-shared-host.test.mjs` | 4 / 3 |
+| `test/lane.test.mjs` | 31 / 0 |
+| `test/legacy-integration-sync.test.mjs` | 19 / 0 |
 | `test/legacy-names.test.mjs` | 4 / 1 |
+| `test/legacy-retired-reads.test.mjs` | 4 / 0 |
+| `test/model-set-sonnet.test.mjs` | 5 / 0 |
+| `test/model-sets.test.mjs` | 16 / 0 |
+| `test/models-run.test.mjs` | 4 / 0 |
+| `test/models.test.mjs` | 10 / 0 |
+| `test/next-step.test.mjs` | 91 / 0 |
+| `test/no-harness-guidance.test.mjs` | 8 / 0 |
+| `test/npm-test-script.test.mjs` | 1 / 0 |
+| `test/orientation.test.mjs` | 33 / 0 |
+| `test/outdated.test.mjs` | 10 / 0 |
+| `test/package-licence.test.mjs` | 6 / 0 |
+| `test/person-name.test.mjs` | 5 / 0 |
+| `test/platform-support.test.mjs` | 6 / 0 |
+| `test/plugin-prefix.test.mjs` | 6 / 0 |
+| `test/policy-planted-instructions.test.mjs` | 1 / 0 |
+| `test/private-workflow-project.test.mjs` | 2 / 0 |
+| `test/probe-trigger.test.mjs` | 11 / 0 |
+| `test/probe.test.mjs` | 30 / 0 |
+| `test/process-leaks-start-time.test.mjs` | 5 / 0 |
+| `test/process-leaks.test.mjs` | 6 / 0 |
+| `test/process-tree.test.mjs` | 18 / 0 |
+| `test/profile-backlog.test.mjs` | 3 / 0 |
+| `test/promote.test.mjs` | 14 / 0 |
+| `test/protected-integration.test.mjs` | 7 / 0 |
+| `test/providers.test.mjs` | 17 / 0 |
+| `test/public-export.test.mjs` | 9 / 0 |
+| `test/pump-confirm.test.mjs` | 6 / 0 |
+| `test/pump.test.mjs` | 41 / 0 |
+| `test/readme-quickstart.test.mjs` | 2 / 0 |
+| `test/readme-start.test.mjs` | 2 / 0 |
+| `test/recheck.test.mjs` | 28 / 0 |
+| `test/release-after.test.mjs` | 8 / 0 |
 | `test/release-command.test.mjs` | 19 / 1 |
+| `test/release-plan.test.mjs` | 5 / 0 |
+| `test/report.test.mjs` | 42 / 0 |
+| `test/resolve-source.test.mjs` | 12 / 0 |
+| `test/retrospect.test.mjs` | 57 / 0 |
+| `test/review-contract.test.mjs` | 4 / 0 |
+| `test/review-range.test.mjs` | 9 / 0 |
+| `test/round-wiring.test.mjs` | 19 / 0 |
+| `test/rule-contexts.test.mjs` | 28 / 0 |
+| `test/run-builder.test.mjs` | 2 / 0 |
+| `test/run-cancel.test.mjs` | 33 / 0 |
+| `test/run-cli-fallback.test.mjs` | 2 / 0 |
+| `test/run-detach.test.mjs` | 35 / 0 |
+| `test/run-message.test.mjs` | 13 / 0 |
+| `test/run-network-steps.test.mjs` | 9 / 0 |
+| `test/run-preflight-readiness.test.mjs` | 33 / 0 |
+| `test/run-preflight.test.mjs` | 32 / 0 |
+| `test/run-release.test.mjs` | 21 / 0 |
+| `test/run-resume.test.mjs` | 32 / 0 |
+| `test/run-retrospective-2.test.mjs` | 10 / 0 |
 | `test/run-retrospective.test.mjs` | 21 / 1 |
-| `test/shipped-pins.test.mjs` | 18 / 2 |
+| `test/run-reused-skills.test.mjs` | 6 / 0 |
+| `test/run-settled-check.test.mjs` | 10 / 0 |
+| `test/run-start-commit.test.mjs` | 7 / 0 |
+| `test/run-suggestions.test.mjs` | 21 / 0 |
+| `test/run-task-prefix.test.mjs` | 2 / 0 |
+| `test/run-wait.test.mjs` | 44 / 0 |
+| `test/run-workflow-remote.test.mjs` | 5 / 0 |
+| `test/running-suites.test.mjs` | 11 / 0 |
+| `test/runs-cache-share.test.mjs` | 2 / 0 |
+| `test/runs-recent.test.mjs` | 2 / 0 |
+| `test/runs-report.test.mjs` | 8 / 0 |
+| `test/security-manifest-data.test.mjs` | 5 / 0 |
+| `test/security-rule-ids.test.mjs` | 2 / 0 |
+| `test/sessions.test.mjs` | 13 / 0 |
+| `test/shell-guard.test.mjs` | 11 / 0 |
+| `test/shipped-pins.test.mjs` | 15 / 5 |
+| `test/shipped-text.test.mjs` | 7 / 0 |
+| `test/situation-skills.test.mjs` | 15 / 0 |
+| `test/skill-text.test.mjs` | 12 / 0 |
+| `test/snapshot.test.mjs` | 11 / 0 |
+| `test/source-release.test.mjs` | 13 / 0 |
+| `test/spend-limits.test.mjs` | 34 / 0 |
+| `test/split-drafts-reach-steps.test.mjs` | 3 / 0 |
+| `test/stale-run-checkpoint.test.mjs` | 24 / 0 |
+| `test/stall-dump.test.mjs` | 10 / 0 |
+| `test/start-changes.test.mjs` | 13 / 0 |
+| `test/step-boundary.test.mjs` | 6 / 0 |
+| `test/step-cap-samples.test.mjs` | 5 / 0 |
+| `test/step-cap.test.mjs` | 17 / 0 |
+| `test/suggestions-split.test.mjs` | 10 / 0 |
+| `test/suggestions.test.mjs` | 18 / 0 |
+| `test/suite-agent-guard.test.mjs` | 7 / 0 |
+| `test/suite-files.test.mjs` | 8 / 0 |
+| `test/task-size.test.mjs` | 34 / 0 |
+| `test/test-concurrency.test.mjs` | 3 / 0 |
+| `test/test-durations-reporter.test.mjs` | 6 / 0 |
+| `test/test-proof.test.mjs` | 7 / 0 |
+| `test/test-timeout.test.mjs` | 4 / 0 |
+| `test/tool-checksum-digest.test.mjs` | 8 / 0 |
 | `test/tools-announce.test.mjs` | 1 / 1 |
+| `test/trial-driver.test.mjs` | 47 / 0 |
+| `test/trial-fixture.test.mjs` | 6 / 0 |
+| `test/trial-sandbox.test.mjs` | 22 / 0 |
+| `test/trust.test.mjs` | 7 / 0 |
+| `test/ui-page.test.mjs` | 24 / 0 |
+| `test/uninstall-all-local.test.mjs` | 23 / 0 |
+| `test/uninstall-all.test.mjs` | 39 / 0 |
+| `test/uninstall-records.test.mjs` | 8 / 0 |
+| `test/upgrade-readiness.test.mjs` | 10 / 0 |
+| `test/validate.test.mjs` | 4 / 0 |
+| `test/windows-hidden.test.mjs` | 70 / 0 |
+| `test/wordmerge.test.mjs` | 4 / 0 |
 | `test/workflow-plugins-preflight.test.mjs` | 18 / 1 |
-| the other 357 files | 4,090 / 0 |
+| `test/workflow-plugins.test.mjs` | 15 / 0 |
+| `test/workflow-routing.test.mjs` | 3 / 0 |
+| `test/workflow-schema-validation.test.mjs` | 1 / 0 |
+| `test/workflows-doc.test.mjs` | 4 / 0 |
+| Total (368 files) | 4,235 / 17 |
 
-**Failures by cause.** All 14 pass under Node. None comes from Scope items 1 to 5 (the startup reads, the script starts, the hb started as a command, the supervisor launch or the identity), so none was fixed here; each is for a later task.
+</details>
 
-*The test starts another hb, and the stand-in runs this checkout's binary in its place (8 tests).* The test copies hb's files, changes them (another version, another profile, a lane module without an export) or clones an older commit, and starts that copy's `bin/hb.mjs`; the stand-in rewrites every start of a path ending in `bin/hb.mjs`, so the binary built from this checkout, with its own files and identity, answers instead. A stand-in limit, not a binary defect:
+**Failures by cause.** All 17 pass under Node. None comes from Scope items 1 to 5 (the startup reads, the script starts, the hb started as a command, the supervisor launch or the identity), so none was fixed here; each is for a later task.
 
-- `test/harness.test.mjs`: own release prepares one version and remains current after its inputs are committed. First error: `The input did not match the regular expression /^hb 1\.2\.3 /` (the copy's version; the binary prints `hb 0.12.254 revision 178bf284...`).
+*The test starts another hb, and the stand-in runs this checkout's binary in its place (11 tests).* The test copies hb's files, changes them (another version, another profile, a lane module without an export) or clones an older commit, and starts that copy's `bin/hb.mjs`; the stand-in rewrites every start of a path ending in `bin/hb.mjs`, so the binary built from this checkout, with its own files and identity, answers instead. A stand-in limit, not a binary defect:
+
+- `test/harness.test.mjs`: own release prepares one version and remains current after its inputs are committed. First error: `The input did not match the regular expression /^hb 1\.2\.3 /` (the copy's version; the binary prints `hb 0.12.255 revision 2794451f...`).
 - `test/lane-shared-host.test.mjs` (3; the copy of `newerCli`, version 99.0.0): a newer CLI lands the checked lane through the active release host without rerunning checks (`lane prep DH-1`, exit 0 where 1 was expected); an oriented agent lands through the newer CLI and the verified release host (`did not match the regular expression /hb changed from 99\.0\.0/`); a verified host without the supported lane export refuses without using the newer builder (`did not match ... /active release host does not support verified lane landing/`: not newer than the release, the binary hands the command to the host, whose `bin/hb.mjs` stops on `SyntaxError: Export named 'laneLand' not found`).
 - `test/legacy-names.test.mjs`: baseline release remains installed, activates, rolls back and verifies run provenance. First error: `Command failed: .../hb-linux-x64 build` with `hb: harness.json: ds: unknown kind undefined` (a clone at commit `97fe0b6bf`).
 - `test/release-command.test.mjs`: the command reads the ledger through the task script, prints the report and exits 1 on a failed step. First error: `did not match the regular expression /^preflight: failed - HEAD is on other, not main, .../m` (empty stdout; the copy is the project itself).
-- `test/shipped-pins.test.mjs` (2; copies with changed profiles): hb build, build --bump, update and upgrade refuse each bad shipped pin, name it, and change no file (`build with a range`: `hb: JSON Parse error: Unexpected identifier "sentinel"` where the pin refusal was expected); an exact pin stays at its version under update and upgrade when a newer release exists (`Expected values to be strictly deep-equal`).
+- `test/shipped-pins.test.mjs` (5; copies with changed profiles): hb build, build --bump, update and upgrade refuse each bad shipped pin, name it, and change no file (`build with a range`: `hb: JSON Parse error: Unexpected identifier "sentinel"` where the pin refusal was expected); and four tests whose copy pins only local fixtures but whose binary reads this checkout's profile, which pins Archon on GitHub: a range in a project harness.json builds through the command line, and the lock records the version it picked; an exact pin stays at its version under update and upgrade when a newer release exists; a moved release is refused by update and upgrade, and a build without refresh keeps the locked commit; a commit pin keeps its commit under update, and an edit to another commit is taken and recorded. First error of each: `hb: git ls-remote --tags https://github.com/coleam00/Archon exited 128: fatal: unable to access 'https://github.com/coleam00/Archon/': Failed to connect to 127.0.0.1 port 9` (`build`, exit 1): the network guard stopped the request. In the first run, without the guard, the last three passed by reaching github.com and the exact-pin test failed later (`Expected values to be strictly deep-equal`).
 
 *The test fakes a process hb starts with a Node `--require` preload, which a Bun binary does not load (2 tests).* Bun ignores the `NODE_OPTIONS` preload, so hb under the binary meets the real process:
 
 - `test/run-retrospective.test.mjs`: a stopped task script ends the filing in the CLI too: the passed run keeps its verdict and exit status 0, and the stop is printed. First error: `Expected values to be strictly equal` (`retrospective: 1 finding(s): ... filed DH-9 ...` against the expected `... task improvement: stopped before it finished`: the shim that stops the filing call never ran).
-- `test/tools-announce.test.mjs`: AC 5, AC 6: hb tools announces each missing tool on stderr before downloading, leaves JSON on stdout, and is silent about installed ones. First error: `hb: fetching rtk 0.48.0: rtk, size unknown, from https://github.com/rtk-ai/rtk/releases/download/v0.48.0/rtk ...`, then `HTTP 404`: the fake download shim never ran, so the binary made the real requests (one per run, to a missing asset) and exited 1.
+- `test/tools-announce.test.mjs`: AC 5, AC 6: hb tools announces each missing tool on stderr before downloading, leaves JSON on stdout, and is silent about installed ones. First error: `hb: fetching rtk 0.48.0: rtk, size unknown, from https://github.com/rtk-ai/rtk/releases/download/v0.48.0/rtk ...`, then `hb: Unable to connect. Is the computer able to access the url?`: the fake download shim never ran, and the network guard stopped the binary's request, so it exited 1. In the first run, without the guard, the binary made the real requests (one per run, to a missing asset, `HTTP 404`).
 
 *The check reuse key names the runtime's `process.version` (3 tests).* hb records a check's execution as `{ node: process.version, ... }` (`src/integrate.mjs:431`); Bun 1.4.2 reports `v26.3.0` where the Node that recorded the run reports `v24.22.2`, so integration under the binary does not reuse the run's pass and runs the host checks:
 
@@ -1043,6 +1405,6 @@ Exit 0 in 129 s: 279 tests, 279 passed, 0 failed. The stand-in rewrote 205 hb st
 
 - `test/workflow-plugins-preflight.test.mjs`: plugin listing uses the pinned-release step PATH without writing shims or starting Archon. First error: `preflight demo` (`status: 1`, and the plugin list came from the fixture's own `claude`, not from the planted `run-bin/<folder>/claude`).
 
-After the runs a scan of `/proc/*/exe` found no process left running from the binary.
+After the runs a scan of `/proc/*/exe` found no process left running from the binary, and `ls -d /tmp/hb-bun-*` no build folder.
 
 **What this leaves unmeasured.** The Windows binary, built and not started; macOS, not built; real Archon and agent CLI runs launched by the binary (the suite's fake Archon is a copy of Node); any Bun other than 1.4.2; the step boundary's runtime copy (`src/step-boundary.mjs:322`, excluded); and a binary with no hb files beside it.

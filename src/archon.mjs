@@ -1204,7 +1204,6 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   const originalMessage = message ?? '';
   if (task && kind === 'hornbook-task') {
     const show = taskScript(project, ['show', task, '--json']);
-    let selectedDecisions = [];
     const status = show.derived;
     if (status?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to run. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
     if (status?.condition === 'PAUSED') throw refused(`${task} is paused; nothing to run`, 'task-paused');
@@ -1232,11 +1231,11 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
       const runs = readRuns(RUNS(project));
       recovery = resumeDecision({
         task, version: show.version, branch: `hb/task/${task}`, provider: binding.provider, model: binding.model,
-        runInput: originalMessage, contextDigest: taskContentDigest(show), decisions: show.interpretations ?? [], onDecisions: (decisions) => { selectedDecisions = decisions; },
+        runInput: originalMessage, contextDigest: taskContentDigest(show), decisions: show.interpretations ?? [],
         lines: runs.lines, malformed: runs.malformed, mechanism: crossRunResume(release),
       });
       if (recovery.action === 'blocked') {
-        throw refused(`${task}'s latest run (${recovery.source.run}) stopped on a coordinator item: ${recovery.reason} Nothing has answered it since. Record the decision in the task's Implementation Notes (hb task save ${task} --as ${actor}) or pass it as this run's message, then start the rerun again; nothing launched.`, 'stop-unanswered');
+        throw refused(`${task}'s latest run (${recovery.source.run}) stopped on a coordinator item: ${recovery.reason} Nothing has answered it since. Record the decision in the task's Implementation Notes (hb task save ${task} --as ${actor}), have the PO record it with hb task interpret ${task} --run ${recovery.source.run}, or pass it as this run's message, then start the rerun again; nothing launched.`, 'stop-unanswered');
       }
     }
     const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
@@ -1246,8 +1245,6 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const runHead = noWorktree ? 'HEAD' : route.ref(`hb/task/${task}`);
     const merges = status.batchBaseline && git(project, 'rev-list', '--merges', runHead, '--not', status.batchBaseline, route.ref(integration));
     message += `\nPrior task-branch merges (review walk): ${!merges || !merges.ok ? 'unavailable; comparison could not be read' : merges.stdout.trim() || 'none'}`;
-    if (selectedDecisions.length) show.interpretations = selectedDecisions;
-    else delete show.interpretations;
     message += `\n\n${taskContext(project, show)}`;
     message += `\n${runInputLine([originalMessage, repairNotes, rejectionNotes].filter(Boolean))}`;
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
@@ -2750,11 +2747,10 @@ export function crossRunResume(release) {
 //   { action: 'fresh', code, reason, source }                     the rerun starts fresh for the stated reason
 //   { action: 'blocked', code: 'stop-unanswered', reason, source }  starting the rerun would retry an unanswered stop
 export function resumeDecision({
-  task, version, branch, provider, model, runInput = '', contextDigest = null, decisions = [], onDecisions = () => {},
+  task, version, branch, provider, model, runInput = '', contextDigest = null, decisions = [],
   lines = [], malformed = 0,
   readRecord = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'run-record.json'), null) : null),
   readDiagnostic = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'implement-diagnostic.json'), null) : null),
-  readPinnedContext = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'task-context.json'), null) : null),
   readContext = (artifacts) => {
     try { return taskContentDigest(JSON.parse(fs.readFileSync(path.join(artifacts, 'task-context.json'), 'utf8'))); } catch { return null; }
   },
@@ -2812,13 +2808,6 @@ export function resumeDecision({
   const base = { run: chosen.run };
   if (!chosen.record) return fresh('evidence-unavailable', 'the latest prior run for this task has no usable run record; no older run is searched', base);
   const record = chosen.record;
-  const priorContext = readPinnedContext(record.artifacts ?? null);
-  const carried = priorContext?.id === task && priorContext.version === version && Array.isArray(priorContext.interpretations)
-    ? priorContext.interpretations.flatMap((p) => {
-      const found = decisions.find((d) => Number.isInteger(d.criterion) && d.criterion > 0 && typeof d.answer === 'string' && d.answer.trim() && ['file', 'taskVersion', 'run', 'question', 'criterion', 'answer', 'at'].every((key) => d[key] === p[key]) && d.taskVersion === version);
-      return found ? [found] : [];
-    }) : [];
-  if (carried.length) onDecisions(carried);
   // A spend limit or a stop leaves a completed workflow unfinished: hb recorded the stop on the run.
   const halted = !!(record.stopped || record.status === 'cancelled');
   if (record.status === 'completed' && !halted) return fresh('prior-completed', 'the latest prior run completed', base);
@@ -2834,9 +2823,11 @@ export function resumeDecision({
     const stop = typeof diagnostic.message === 'string' && diagnostic.message.trim() ? diagnostic.message.trim() : 'coordinator-owned work stops retries';
     const pinned = contextDigest ? readContext(record.artifacts ?? null) : null;
     const questions = Array.isArray(diagnostic.coordinatorItems) ? diagnostic.coordinatorItems : stop.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? [];
-    const selected = questions.map((question) => decisions.find((d) => d.run === chosen.run && d.taskVersion === version && d.question === question && Date.parse(d.at) >= Date.parse(record.completedAt ?? record.provenance?.startedAt ?? '') && Number.isInteger(d.criterion) && d.criterion > 0 && typeof d.answer === 'string' && d.answer.trim()));
-    const answered = questions.length > 0 && selected.every(Boolean) && String(version).startsWith(record.provenance?.criteriaSnapshot?.version ?? '!');
-    if (answered) onDecisions([...carried, ...selected.filter((d) => !carried.some((p) => p.run === d.run && p.question === d.question))]);
+    // A PO decision for this run and item answers it: a criterion interpretation or a `--done` answer on the current
+    // version. Its time is not compared with the run's completion, which a resume of the run rewrites.
+    const answered = questions.length > 0 && questions.every((question) => decisions.some((d) => d.run === chosen.run && d.taskVersion === version && d.question === question
+      && (Number.isInteger(d.criterion) && d.criterion > 0 && typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())))
+      && String(version).startsWith(record.provenance?.criteriaSnapshot?.version ?? '!');
     if (!answered && String(runInput ?? '').trim() === '' && !(pinned && pinned !== contextDigest)) {
       return { action: 'blocked', code: 'stop-unanswered', reason: stop, source: { run: chosen.run } };
     }

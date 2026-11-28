@@ -68,10 +68,7 @@ test('retry requires every exact decision for the latest stopped version', () =>
   const options = { task: 'DH-1', version, branch: 'hb/task/DH-1', lines: [{ run: 'r1', workflow: 'hornbook-task', at: '2026-01-01T00:00:00Z', artifacts: '/r1' }], readRecord: () => record, readDiagnostic: () => ({ blocked: true, message: `coordinator-owned work stops retries; ${question}; ${second}` }) };
   const decision = (q) => ({ run: 'r1', taskVersion: version, question: q, criterion: 1, answer: 'A', at: '2026-01-02T00:00:00Z' });
   assert.equal(resumeDecision({ ...options, decisions: [decision(question)] }).action, 'blocked');
-  let selected;
-  const result = resumeDecision({ ...options, decisions: [decision(question), decision(second)], onDecisions: (d) => { selected = d; } });
-  assert.notEqual(result.action, 'blocked');
-  assert.deepEqual(selected.map((d) => d.question), [question, second]);
+  assert.notEqual(resumeDecision({ ...options, decisions: [decision(question), decision(second)] }).action, 'blocked');
   assert.equal(resumeDecision({ ...options, decisions: [decision(question), { ...decision(second), taskVersion: 'b'.repeat(64) }] }).action, 'blocked');
   const punctuated = 'coordinator: Explain this; coordinator: is part of the same question';
   const structured = { ...options, readDiagnostic: () => ({ blocked: true, message: `coordinator-owned work stops retries; ${punctuated}`, coordinatorItems: [punctuated] }) };
@@ -87,19 +84,6 @@ test('run evidence keeps the interpretations pinned in its task context', () => 
   const { batch } = buildBatch(record, { actor: 'claude:coord', artifacts: project, status: {}, head: 'x', tree: 'y' });
   assert.deepEqual(batch.receipts[0].interpretations, pinned);
 });
-
-test('a later stop adds its answers to earlier pinned interpretations without reviving stale decisions', () => {
-  const earlier = { file: 'old.json', run: 'old', taskVersion: version, question, criterion: 1, answer: 'A', at: '2026-01-01T00:00:00Z' };
-  const answer = { file: 'new.json', run: 'r1', taskVersion: version, question: second, criterion: 1, answer: 'B', at: '2026-01-03T00:00:00Z' };
-  const record = { run: 'r1', status: 'failed', artifacts: '/r1', completedAt: '2026-01-02T00:00:00Z', provenance: { criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } } };
-  const options = { task: 'DH-1', version, branch: 'hb/task/DH-1', decisions: [earlier, answer], lines: [{ run: 'r1', workflow: 'hornbook-task', at: '2026-01-02T00:00:00Z', artifacts: '/r1' }], readRecord: () => record, readDiagnostic: () => ({ blocked: true, coordinatorItems: [second] }), readPinnedContext: () => ({ id: 'DH-1', version, interpretations: [earlier] }) };
-  let pinned;
-  assert.notEqual(resumeDecision({ ...options, onDecisions: (d) => { pinned = d; } }).action, 'blocked');
-  assert.deepEqual(pinned, [earlier, answer]);
-  resumeDecision({ ...options, readPinnedContext: () => ({ id: 'DH-1', version: 'b'.repeat(64), interpretations: [earlier] }), onDecisions: (d) => { pinned = d; } });
-  assert.deepEqual(pinned, [answer]);
-});
-
 
 test('owner-backed coordinator appointment preserves a task and refuses unauthorized recordings', () => {
   const { project } = fixtures.ready();

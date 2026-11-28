@@ -51,8 +51,10 @@ test('status proposes the fast lane only when the task meets every sign', async 
     ineligible(/harness-managed/);
   });
   await t.test('a support folder counts once against the support cap', () => {
-    save(original.replace('src/dh-1', 'src/widget.mjs\n  - docs/'));
-    assert.deepEqual(status().fastLaneProposal, proposal);
+    for (const folder of ['docs/', 'docs']) {
+      save(original.replace('src/dh-1', `src/widget.mjs\n  - ${folder}`));
+      assert.deepEqual(status().fastLaneProposal, proposal, folder);
+    }
   });
   for (const [text, reason] of [
     [original.replace('#1 It works', '#1 One\n- [ ] #2 Two\n- [ ] #3 Three\n- [ ] #4 Four'), /one to three/],
@@ -130,4 +132,20 @@ test('status proposes the fast lane only when the task meets every sign', async 
   const revised = task(project, ['status', 'DH-2', '--json']);
   assert.notEqual(revised.version, reviewed.version);
   assert.equal(revised.fastLaneProposal, null);
+
+  await t.test('a PO-requested regrill takes precedence over proposing the fast lane', () => {
+    const id = 'DH-3', po = 'human:robert';
+    task(project, ['new', 'Task 3'], { as: coordinator });
+    refine(project, id, coordinator);
+    task(project, ['fast-lane', id, '--attest', 'observable'], { as: coordinator });
+    task(project, ['ready', id, '--channel', 'fixture PO approved'], { as: po });
+    task(project, ['scope-change', id, '--reason', 'fixture PO requests review of revised scope', '--regrill', '--channel', 'fixture PO requested a regrill'], { as: po });
+    const cardPath = taskPath(project, id);
+    fs.writeFileSync(cardPath, fs.readFileSync(cardPath, 'utf8').replace('Do DH-3.', 'Revise DH-3 after the PO requests a regrill.'));
+    task(project, ['save', id], { as: coordinator });
+    const revised = task(project, ['status', id, '--json']);
+    assert.equal(revised.stage, 'REFINING');
+    assert.ok(revised.regrill);
+    assert.equal(revised.fastLaneProposal, null);
+  });
 });

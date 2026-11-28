@@ -579,11 +579,28 @@ test('the pump tells the fast-lane confirmation once and grooms the task without
 test('the pump skips a groom when the fast lane was confirmed after the brief read', async () => {
   const p = fake({
     refining: ['DH-50', 'DH-51'],
-    stages: { 'DH-50': { fastLane: { selected: true, eligible: false }, fastLaneProposal: null } },
+    stages: { 'DH-50': {
+      fastLane: { selected: true, eligible: false },
+      fastLaneProposal: null,
+      gates: [{ into: 'READY', ok: false, reasons: ['no PO approval for the current version'] }],
+    } },
   });
   // The brief has no approval decision yet. The fresh status sees the selection while READY is still pending.
   assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
   assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
+});
+
+test('the pump grooms a selected fast-lane task that lacks a required field', async () => {
+  const p = fake({
+    refining: ['DH-50'],
+    stages: { 'DH-50': {
+      fastLane: { selected: true, eligible: false },
+      fastLaneProposal: null,
+      gates: [{ into: 'READY', ok: false, reasons: ['field environment is empty', 'no PO approval for the current version'] }],
+    } },
+  });
+  assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-50']);
 });
 
 test('the pump can groom a selected fast-lane task after the PO declines its version', async () => {

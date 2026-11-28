@@ -3686,16 +3686,15 @@ const commands = {
     if (opts.json) {
       const limits = fastLaneSettings(model.hb);
       const receipts = model.receipts.get(d.id) ?? [];
-      const proposalReceipt = (r) => r.type === 'fast-lane' || r.type === 'po-decision';
-      const current = limits.enabled && receipts.some(proposalReceipt)
-        ? countedReceipts(model, d.id).valid.filter((r) => proposalReceipt(r) && versionContinues(model, d.id, r.taskVersion))
-        : [];
+      const isSelection = (r) => r.type === 'fast-lane';
+      const hasSelection = limits.enabled && receipts.some(isSelection)
+        && countedReceipts(model, d.id).valid.some((r) => isSelection(r) && versionContinues(model, d.id, r.taskVersion));
       proposal = fastLaneProposal(t, limits, {
         ...d,
+        project: call.project,
         parent: d.children?.length || expectedChildren(t),
         groomed: receipts.some((r) => r.type === 'grill' || (r.type === 'draft' && /^archon:[^:]+:[^:]+$/.test(r.actor?.id))),
-        hasSelection: current.some((r) => r.type === 'fast-lane'),
-        declined: current.findLast((r) => r.type === 'po-decision')?.outcome === 'decline',
+        hasSelection,
         checksNone: limits.enabled && checksNoneDeclaration(),
       });
       if (proposal?.eligible) proposal.command = `hb task fast-lane ${shellArg(d.id)} --attest observable --as ${shellArg(d.roles.coordinator.holder)}`;

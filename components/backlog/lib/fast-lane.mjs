@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { posix } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import { openQuestions } from './format.mjs';
 import { git } from './ledger.mjs';
 import { LOCK_NAMES, STATE_DIRS } from './names.mjs';
@@ -43,8 +43,8 @@ export function fastLaneCriteriaProblem(task) {
   return null;
 }
 
-export function fastLaneProposal(task, limits, { stage, condition, claim, parent, groomed, hasSelection, declined, checksNone }) {
-  if (!limits.enabled || !['IDEA', 'REFINING'].includes(stage) || condition === 'PAUSED' || claim || parent || groomed || hasSelection || declined) return null;
+export function fastLaneProposal(task, limits, { project, stage, condition, claim, parent, groomed, hasSelection, checksNone }) {
+  if (!limits.enabled || !['IDEA', 'REFINING'].includes(stage) || condition === 'PAUSED' || claim || parent || groomed || hasSelection) return null;
   const reasons = [];
   if (checksNone) reasons.push('the active release declares checks: none');
   const criteria = fastLaneCriteriaProblem(task);
@@ -57,7 +57,7 @@ export function fastLaneProposal(task, limits, { stage, condition, claim, parent
   if (!paths.length) reasons.push('field paths is empty');
   const files = { source: 0, support: 0 };
   for (const file of paths) {
-    const planned = posix.normalize(file.replaceAll('\\', '/'));
+    const planned = relative(project, resolve(project, file.replaceAll('\\', '/'))).replaceAll(sep, '/');
     const kind = HARNESS_DIRS.includes(planned) ? 'harness' : fastLanePathClass(planned);
     if (kind === 'harness') reasons.push(`planned path is harness-managed: ${file}`);
     else files[kind]++;

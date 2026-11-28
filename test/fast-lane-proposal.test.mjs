@@ -46,6 +46,10 @@ test('status proposes the fast lane only when the task meets every sign', async 
     assert.equal(fastLaneProposal.reasons.length, 1);
     assert.match(fastLaneProposal.reasons[0], reason);
   };
+  await t.test('an absolute checkout path to harness state is ineligible', () => {
+    save(original.replace('src/dh-1', path.join(project, '.hornbook', 'bin', 'task.mjs')));
+    ineligible(/harness-managed/);
+  });
   for (const [text, reason] of [
     [original.replace('#1 It works', '#1 One\n- [ ] #2 Two\n- [ ] #3 Three\n- [ ] #4 Four'), /one to three/],
     [original.replace('#1 It works', '#2 It works'), /numbered consecutively/],
@@ -102,9 +106,13 @@ test('status proposes the fast lane only when the task meets every sign', async 
     ...proposal,
     command: `hb task fast-lane DH-2 --attest observable --as ${coordinator}`,
   });
-  await t.test('a current PO decline suppresses the proposal until the card changes', () => {
+  await t.test('a current PO decline still blocks READY after an eligible proposal is confirmed', () => {
     task(project, ['ready', 'DH-2', '--decline', '--channel', 'fixture PO declined this version'], { as: 'human:robert' });
-    assert.equal(task(project, ['status', 'DH-2', '--json']).fastLaneProposal, null);
+    assert.deepEqual(task(project, ['status', 'DH-2', '--json']).fastLaneProposal, edited.fastLaneProposal);
+    task(project, ['fast-lane', 'DH-2', '--attest', 'observable'], { as: coordinator });
+    const declined = task(project, ['status', 'DH-2', '--json']);
+    assert.equal(declined.fastLaneProposal, null);
+    assert.deepEqual(declined.gates.find((g) => g.into === 'READY').reasons, ['the PO declined this version']);
     const cardPath = taskPath(project, 'DH-2');
     fs.writeFileSync(cardPath, fs.readFileSync(cardPath, 'utf8').replace('Do DH-2.', 'Revise DH-2 after the decline.'));
     task(project, ['save', 'DH-2'], { as: coordinator });

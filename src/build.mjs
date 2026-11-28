@@ -959,13 +959,14 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     id, lockFingerprint: lock.fingerprint, builder: { version: builder.version }, components, gates, descriptions,
     checks: checksMap, checksNone,
   }, guideDocs);
-  writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
-  if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);
-  else copyFile(path.join(builderRoot, 'docs/guide.md'), path.join(tmp, GUIDE_DIR, 'guide.md'));
-  for (const [name, text] of Object.entries(guide.topics)) writeFile(path.join(tmp, GUIDE_DIR, 'guide', name), text);
+  // DH-1123: LF whatever the builder checkout's line endings (core.autocrlf), so every machine installs the same bytes.
+  const lf = (text) => text.replace(/\r\n/g, '\n');
+  writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), lf(guide.skill));
+  writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), lf(guide.guide));
+  for (const [name, text] of Object.entries(guide.topics)) writeFile(path.join(tmp, GUIDE_DIR, 'guide', name), lf(text));
   skills['hb-guide'] = { surfaces: agents, reuse: false };
 
-  copyFile(path.join(builderRoot, 'docs/model-guidance.json'), path.join(tmp, 'model-guidance.json'));
+  writeFile(path.join(tmp, 'model-guidance.json'), lf(fs.readFileSync(path.join(builderRoot, 'docs/model-guidance.json'), 'utf8')));
   if (manifest.taskRunLimit !== undefined) writeJson(path.join(tmp, 'task-run-limit.json'), manifest.taskRunLimit);
 
   const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));

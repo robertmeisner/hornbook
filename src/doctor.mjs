@@ -23,7 +23,7 @@ import { loadManifest } from './manifest.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
-import { RTK_SKIP, isConfigBlockSkip, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, trackedCodexHook, verify } from './project.mjs';
 import { sourceAgrees, sourceCheckout } from './source-release.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
@@ -754,6 +754,11 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const claudeDir = claude.error ? null : claude.named ?? path.join(userHome(), '.claude');
   report.warnings.push(...skillWarnings(project, ledger, claudeDir));
   report.warnings.push(...instructionWarnings(project));
+  // DH-1123: a warning only, since drift ignores line endings (core.autocrlf); an unreadable release adds none.
+  try {
+    const copies = lineEndingCopies(project);
+    if (copies.length) report.warnings.push(`${copies.length} harness file(s) differ from the active release's copy only in line endings, first ${copies[0][0]}; drift ignores line endings, and hb apply rewrites them with the release's bytes`);
+  } catch {}
   const unsaved = missingFromTree(project, 'HEAD');
   if (unsaved.length) report.warnings.push(`the committed tree (HEAD) lacks ${unsaved.length} file(s) the active release needs, so a run cut from it fails: ${missingText(unsaved)}`);
   // hb never writes the project's instruction files; it prints the lines that let an agent reading only them find hb.

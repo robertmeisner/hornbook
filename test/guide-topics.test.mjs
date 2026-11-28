@@ -11,8 +11,10 @@ import { readJson, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const policy = path.resolve(import.meta.dirname, '../components/policy');
 const AGENT = '---\nname: hb-guide\ndescription: seam\n---\n# Seam\n\n{{map}}\n';
-// Non-ASCII text and CRLF, so byte for byte is not the same as "looks alike".
+// Non-ASCII text and CRLF: the release and both surfaces hold each topic with every CRLF replaced by LF (DH-1123) and its
+// non-ASCII bytes unchanged, so byte for byte is not the same as "looks alike".
 const TOPICS = { 'b-topic.md': '# B é — ✓\r\nline two\r\n', 'a-topic.md': '# A\n\nbody\n' };
+const lf = (text) => text.replace(/\r\n/g, '\n');
 let project;
 let withTopics;
 
@@ -35,7 +37,7 @@ test('readGuideSources reads only the .md files directly inside docs/guide/, sor
 
 test('AC1: a release holds each topic byte for byte at skills/hb-guide/guide/<name>; with none, the folder holds what it did', async () => {
   for (const [name, text] of Object.entries(TOPICS)) {
-    assert.equal(Buffer.compare(fs.readFileSync(path.join(withTopics.dir, GUIDE_DIR, 'guide', name)), Buffer.from(text)), 0, name);
+    assert.equal(Buffer.compare(fs.readFileSync(path.join(withTopics.dir, GUIDE_DIR, 'guide', name)), Buffer.from(lf(text))), 0, name);
   }
   assert.deepEqual(walk(path.join(withTopics.dir, GUIDE_DIR)), ['SKILL.md', 'guide.md', 'guide/a-topic.md', 'guide/b-topic.md']);
   const none = await buildRelease(project, { outDir: path.join(TEST_TMP, 'none'), guideSources: { agent: AGENT, guide: 'seam guide\n' } });
@@ -51,7 +53,7 @@ test('AC2 and AC3: hb apply puts each topic on both surfaces, and the ledger che
   for (const surface of ['.claude', '.agents']) {
     for (const [name, text] of Object.entries(TOPICS)) {
       const key = `${surface}/skills/hb-guide/guide/${name}`;
-      assert.equal(Buffer.compare(fs.readFileSync(path.join(project, key)), Buffer.from(text)), 0, key);
+      assert.equal(Buffer.compare(fs.readFileSync(path.join(project, key)), Buffer.from(lf(text))), 0, key);
       keys.push(key);
     }
   }

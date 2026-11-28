@@ -707,7 +707,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // Files the project had before the harness (adopted, not owned): --force does not replace them, so drift says another way.
   report.preexisting = Object.keys(readJson(statePath(project, 'ledger.json'), {}).preexisting ?? {});
   // Where the running hb comes from, and whether it is the kind the project chose.
-  report.hb = hbOrigin(project);
+  report.hb = hbOrigin(project, undefined, { cli: probe.cli });
   if (report.hb.warning) report.warnings.push(report.hb.warning);
   // This hb, the hb that built the active release, and the release, with what holds when they differ.
   try { report.versions = versionsOf(project); } catch { report.versions = null; }
@@ -950,20 +950,27 @@ export const CODEX_QUESTION = {
 };
 
 // Only what is known is said: hb run from inside its own repository is that checkout (no choice to report); a folder
-// with neither a harness nor a hornbook entry in package.json has recorded no choice yet.
-export function hbOrigin(project, argv1 = compiled ? process.execPath : process.argv[1]) {
+// with neither a harness nor a hornbook entry in package.json has recorded no choice yet. hb started as this builder's
+// own bin/hb.mjs while the hb first on the PATH is not this builder (`cli`, read only then) is a clone run by path, for
+// which no central choice is known (DH-1126). A link or shim outside the builder stays shared, with no extra spawn.
+export function hbOrigin(project, argv1 = compiled ? process.execPath : process.argv[1], { cli = () => cliIdentity(process.env, CLI_TIMEOUT_MS) } = {}) {
   const self = path.resolve(argv1 ?? '');
   const here = path.resolve(project);
   const inside = (dir, root) => dir === root || dir.startsWith(root + path.sep);
-  const kind = inside(here, builderRoot) ? 'self' : self.startsWith(path.join(here, 'node_modules') + path.sep) ? 'project' : 'shared';
+  let kind = inside(here, builderRoot) ? 'self' : self.startsWith(path.join(here, 'node_modules') + path.sep) ? 'project' : 'shared';
+  // The folder by its real path and the file by its own name, so a link named hb is not this builder's bin/hb.mjs.
+  const real = (file) => { try { return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file)); } catch { return null; } };
+  // shortcut: a clone with the same files as the PATH's hb reads as shared, since `hb version` cannot tell them apart.
+  if (kind === 'shared' && real(self) === real(path.join(builderRoot, 'bin', 'hb.mjs')) && cli().state !== 'same') kind = 'path';
   let pinned = null;
   try { const pkg = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8')); pinned = pkg.devDependencies?.hornbook ?? pkg.dependencies?.hornbook ?? null; } catch { /* no package.json: the central route */ }
-  const chosen = kind === 'self' ? null : pinned ? 'project' : exists(manifestPath(project)) ? 'central' : null;
-  const warning = chosen === 'project' && kind === 'shared'
-    ? `this project keeps its own hb (package.json: hornbook ${pinned}), but the shared hb at ${builderRoot} ran; run the project's own: npx hb <command> (or ./node_modules/.bin/hb)` : null;
+  const chosen = kind === 'self' ? null : pinned ? 'project' : kind !== 'path' && exists(manifestPath(project)) ? 'central' : null;
+  const ran = kind === 'path' ? `the hb at ${builderRoot} (run by path)` : `the shared hb at ${builderRoot}`;
+  const warning = chosen === 'project' && (kind === 'shared' || kind === 'path')
+    ? `this project keeps its own hb (package.json: hornbook ${pinned}), but ${ran} ran; run the project's own: npx hb <command> (or ./node_modules/.bin/hb)` : null;
   return { path: builderRoot, kind, chosen, pinned, warning };
 }
-export const originLine = (o) => `hb from ${o.path} (${{ self: "this repository's own checkout", project: "this project's own", shared: 'shared: the hb on the PATH' }[o.kind]})${o.chosen === 'project' ? `; this project chose its own hb (package.json: hornbook ${o.pinned})` : o.chosen === 'central' ? '; this project chose the central hb' : ''}`;
+export const originLine = (o) => `hb from ${o.path} (${{ self: "this repository's own checkout", project: "this project's own", shared: 'shared: the hb on the PATH', path: "this project's own clone, run by path" }[o.kind]})${o.chosen === 'project' ? `; this project chose its own hb (package.json: hornbook ${o.pinned})` : o.chosen === 'central' ? '; this project chose the central hb' : ''}`;
 
 // A source checkout's upgrade that failed before the switch put its version records back but left the pending record
 // of its half-built candidate: activating that candidate directly would not match the records, so the checkout's own

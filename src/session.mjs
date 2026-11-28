@@ -211,10 +211,12 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
     const o = origin() ?? {};
     const how = o.chosen === 'project'
       ? `in the project, npm install --save-dev <the newer hornbook folder, or git+<its URL>#<commit>> moves its pin (package.json: hornbook ${o.pinned}), then run hb as npx hb`
-      : `${o.path && fs.existsSync(path.join(o.path, '.git')) ? `git -C ${o.path} pull, then ` : ''}npm install -g ${o.path ?? '<the newer hornbook folder>'}; hb --version checks it`;
+      : o.kind === 'path'
+        ? `git -C ${o.path} fetch --tags, then git -C ${o.path} checkout <${active.builder?.version ?? "the release builder's version"}, or a newer version tag>; hb --version checks it`
+        : `${o.path && fs.existsSync(path.join(o.path, '.git')) ? `git -C ${o.path} pull, then ` : ''}npm install -g ${o.path ?? '<the newer hornbook folder>'}; hb --version checks it`;
     state = 'ahead';
     lines = [head, `hb: this hb is older than the hb that built the release, so it does not know the release's skills, workflows and task script: nothing runs until hb itself is updated; nothing was written. The update: ${how}`,
-      `hb: who: ${o.chosen === 'project' ? 'whoever changes this project, since its package.json pins hb' : 'the person who installed hb on this machine (a central install changes the machine: ask them)'}; then hb start --as ${you}`];
+      `hb: who: ${o.chosen === 'project' ? 'whoever changes this project, since its package.json pins hb' : o.kind === 'path' ? `whoever keeps the clone at ${o.path}` : 'the person who installed hb on this machine (a central install changes the machine: ask them)'}; then hb start --as ${you}`];
   } else {
     const branch = integrationBranch(project, env);
     // Only a release this very hb built or activated is the way forward for this checkout; anything else is behind too.

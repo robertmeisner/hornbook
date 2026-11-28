@@ -14,6 +14,7 @@ import { agentSession, clearSession, markOriented, orientation, readsOnly, relea
 import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { noHbPath } from './path-tools.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -379,9 +380,13 @@ test('an unknown builder gives a notice only; an older hb against a newer releas
   const unknown = hbIn(releasedProject(null).project, noAgent())('task', 'list');
   assert.equal(unknown.status, 0, unknown.stderr);
   assert.match(unknown.stderr, /does not record which hb built it, so hb cannot tell whether it is older than this hb .*; nothing is refused/);
-  const ahead = hbIn(releasedProject({ version: '99.0.0', fingerprint: 'c'.repeat(64) }).project, noAgent())('task', 'list');
+  // Run by path with no hb on the PATH, this builder is a clone: it moves to a newer tag, not to a global install (DH-1126).
+  const ahead = hbIn(releasedProject({ version: '99.0.0', fingerprint: 'c'.repeat(64) }).project, { ...noAgent(), PATH: noHbPath(tmp('tools')) })('task', 'list');
   assert.equal(ahead.status, 1);
-  assert.match(ahead.stderr, /this hb is older than the hb that built the release, .*nothing runs until hb itself is updated; nothing was written\. The update: .*npm install -g /);
+  const clone = path.dirname(path.dirname(HB));
+  assert.ok(ahead.stderr.includes(`nothing runs until hb itself is updated; nothing was written. The update: git -C ${clone} fetch --tags, then git -C ${clone} checkout <99.0.0, or a newer version tag>; hb --version checks it`), ahead.stderr);
+  assert.ok(ahead.stderr.includes(`hb: who: whoever keeps the clone at ${clone}; then hb start`), ahead.stderr);
+  assert.doesNotMatch(ahead.stderr, /npm install -g/);
 });
 
 // A project whose main worktree integrates on develop, while origin's default branch is main and old; a worktree is

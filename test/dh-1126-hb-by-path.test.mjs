@@ -1,0 +1,74 @@
+// DH-1126: an hb started by path from a builder folder that is not the hb first on the PATH is that project's own
+// clone; npm's link to this builder on the PATH stays shared; a project that pins hb in package.json is still warned;
+// and the guide has the per-project clone route.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { hbOrigin, originLine } from '../src/doctor.mjs';
+import { builderRoot } from '../src/build.mjs';
+import { noHbPath } from './path-tools.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const REPO = path.resolve(import.meta.dirname, '..');
+const CLI = path.join(REPO, 'bin/hb.mjs');
+const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, `hb-1126-${name}-`));
+
+test("--version through npm's link to this builder, first on the PATH, stays shared with the central choice", () => {
+  const dir = tmp('link');
+  const project = path.join(dir, 'project');
+  fs.mkdirSync(project);
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  const env = { ...process.env, HB_HOME: path.join(dir, '.home'), PATH: [bin, noHbPath(path.join(dir, 'tools'))].join(path.delimiter) };
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: project, windowsHide: true });
+  const init = spawnSync(process.execPath, [CLI, 'init', '--local-remote', '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  assert.equal(init.status, 0, init.stderr);
+  let version;
+  if (process.platform === 'win32') {
+    // npm's hb.cmd on Windows runs node with the builder's bin/hb.mjs.
+    const shim = path.join(bin, 'hb.cmd');
+    fs.writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${CLI}" %*\r\n`);
+    version = spawnSync(env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `""${shim}" --version --project "${project}""`], { encoding: 'utf8', env, windowsHide: true, windowsVerbatimArguments: true });
+  } else {
+    fs.symlinkSync(CLI, path.join(bin, 'hb'));
+    fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+    version = spawnSync(path.join(bin, 'hb'), ['--version', '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  }
+  assert.equal(version.status, 0, version.stderr);
+  assert.match(version.stderr, / \(shared: the hb on the PATH\); this project chose the central hb\n$/);
+});
+
+test('the origin rule: only a start as this builder\'s bin/hb.mjs reads the PATH, and only the same builder there is shared', () => {
+  const project = tmp('rule');
+  const by = (state) => hbOrigin(project, path.join(builderRoot, 'bin', 'hb.mjs'), { cli: () => ({ state }) });
+  for (const state of ['absent', 'different', 'unverified']) assert.equal(by(state).kind, 'path', state);
+  assert.equal(by('same').kind, 'shared');
+  assert.equal(originLine(by('absent')), `hb from ${builderRoot} (this project's own clone, run by path)`);
+  // A link or shim outside the builder keeps today's report and starts nothing.
+  const link = hbOrigin(project, path.join(project, 'bin', 'hb'), { cli: () => { throw new Error('the PATH was read'); } });
+  assert.equal(link.kind, 'shared');
+});
+
+test('a project that pins hb in package.json warns an hb run by path to run its own', () => {
+  const project = tmp('pinned');
+  fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ devDependencies: { hornbook: 'file:../hornbook' } }));
+  const origin = hbOrigin(project, path.join(builderRoot, 'bin', 'hb.mjs'), { cli: () => ({ state: 'absent' }) });
+  assert.ok(origin.warning?.startsWith('this project keeps its own hb (package.json: hornbook file:../hornbook)'), origin.warning);
+  assert.ok(origin.warning.includes(builderRoot), 'it names the hb that ran');
+  assert.ok(origin.warning.includes('npx hb <command>'), origin.warning);
+});
+
+test('the guide has a section on a clone of hb for one project, and its index links it', () => {
+  const text = fs.readFileSync(path.join(REPO, 'docs/guide/getting-started.md'), 'utf8');
+  const start = text.search(/^### A clone of hb for one project$/m);
+  assert.ok(start >= 0, 'no section "A clone of hb for one project" in docs/guide/getting-started.md');
+  const rest = text.slice(text.indexOf('\n', start));
+  const end = rest.search(/^#{2,3} /m);
+  const section = end < 0 ? rest : rest.slice(0, end);
+  for (const needed of ['git clone --branch <version tag>', 'node <folder>/bin/hb.mjs', 'alias hb=', 'function hb', 'git -C <folder> fetch --tags', 'git -C <folder> checkout <newer tag>']) {
+    assert.ok(section.includes(needed), `the section names ${needed}`);
+  }
+  assert.ok(fs.readFileSync(path.join(REPO, 'docs/guide.md'), 'utf8').includes('(guide/getting-started.md#a-clone-of-hb-for-one-project)'), 'docs/guide.md links the section');
+});

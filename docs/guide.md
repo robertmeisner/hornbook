@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.267.
+Applies to builder 0.12.268.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -30,6 +30,8 @@ When setting up a project, `hb init` warns if an existing `origin` could expose 
 For task, integrate, adjudicate and recheck workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
 
 When an unclaimed task would otherwise be groomed, `hb deliver` can offer the fast lane for confirmation. See [Fast lane for small changes](guide/overview.md#fast-lane-for-small-changes) for the signs it checks.
+
+Use `hb bench` to compare harness and direct outcomes in resumable batches, with a seeded sample and per-step harness costs. [Benchmark comparison](guide/benchmark.md#the-command)
 
 The guide is this index and the topic files under `guide/`. Each topic file holds whole sections, and each section title below links to its section.
 
@@ -112,7 +114,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Goals and goal fit](guide/roles.md#goals-and-goal-fit)
   - [The optimisation log](guide/roles.md#the-optimisation-log)
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
-- [`guide/updating.md`](guide/updating.md): updates, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
+- [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date)
   - [Rename the built-in workflows](guide/updating.md#rename-the-built-in-workflows)
   - [Upgrading the Claude guards](guide/updating.md#upgrading-the-claude-guards)
@@ -168,6 +170,12 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed; its caller refuses after 60 seconds, records nothing and says so. Nothing else is locked: a run that is not waited for or checked is not recorded at all.
 - **Protections vary by tool and launch form.** The large-file read guard runs in Claude Code. An opt-in fresh Codex code recheck on Linux x64 can use the host's filesystem and credential boundary. Ordinary workflow runs and console starts use their usual provider access. [Protected code rechecks](guide/runs.md#protected-code-rechecks), [capability matrix](capabilities.md)
 - **The Claude Code guard covers only its listed forms.** An unsafe command outside them runs unchecked.
+
+## Implement prompt size
+
+The offline size check measures the rendered YAML prompt for the `hornbook-task` implement step in Claude and Codex fixtures. It uses the shipped engineering and testing skill bodies, a size stand-in for Ponytail and a fixed policy append. Shortening the two shipped bodies gave each fixture at least 1,000 characters of initial reserve. Later instructions can use that reserve within the 25,000-character cap.
+
+Run `npm test -- test/dh-776-node-policy.test.mjs` in the builder checkout to see the character count for each provider. [Fixture size check](../test/dh-776-node-policy.test.mjs)
 
 ## Where to read more
 

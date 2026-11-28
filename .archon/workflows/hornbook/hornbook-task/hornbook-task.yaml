@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.267 b0e1399e47c19a74bd8c79c28032c92b2c5e49140e32519f55396cbabb2aec8c
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.268 cd1ac44c0fbcf5066664c1c0dbfa6d696e86abcacfb49623b93ff26d49ef063c
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -135,25 +135,25 @@ nodes:
 
         # Engineering guidance
 
-        Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
+        Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
-        When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
+        When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 
-        Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
+        Follow your role and recorded delegation. Keep dirty or user-owned data in its owner's custody. Keep review independent. Respect spending, access and publication authority. Report exact commands and results with failures and limits. Claim only checks run.
 
         # Writing tests
 
-        - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
-        - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
-        - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
-        - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
-        - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
-        - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
-        - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
-        - Name each test file the way the project's own test command expects, and give a fixture or helper module a name that command does not run: the command runs only the files it matches, so a misnamed test is skipped without a word and a helper named like a test runs as one.
-        - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
-        - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
-        - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
+        - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+        - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+        - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
+        - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+        - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+        - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+        - Split test files by concern. Share no state between files.
+        - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+        - No network, sleeps or wall-clock time. Inject clocks and fakes.
+        - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+        - Run nearest tests while working and the full suite once before handoff unless a later step of your workflow runs it.
 
         Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
@@ -263,11 +263,11 @@ nodes:
       On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. On a private workflow route that line names the route's tracking ref of the integration branch (`refs/hb/workflow/<key>/<integration>`, also in $HB_WORKFLOW_REFS) instead of origin/<integration>, and the task branch is `refs/hb/workflow/<key>/hb/task/<task id>`: read those refs wherever this step names origin's. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use $hb-engineering. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
       # Engineering guidance
 
-      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
+      Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
-      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
+      When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 
-      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
+      Follow your role and recorded delegation. Keep dirty or user-owned data in its owner's custody. Keep review independent. Respect spending, access and publication authority. Report exact commands and results with failures and limits. Claim only checks run.
 
       Put leanness findings in advice only, never in blockers. Leanness means code that need not exist, a helper the project already has, or a smaller way to the same result. It never adds or removes a blocker: a leanness point that is also a defect under the blocker rule above (wrong or unrequested behaviour, a change the task excludes, a broken acceptance criterion, a weakened test, a risk to data or safety) stays a blocker for that defect. The rules below are the standard the change was written to; their reply-format and session lines do not apply, because your reply is the structured output.
 
@@ -316,17 +316,17 @@ nodes:
 
       # Writing tests
 
-      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
-      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
-      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
-      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
-      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
-      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
-      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
-      - Name each test file the way the project's own test command expects, and give a fixture or helper module a name that command does not run: the command runs only the files it matches, so a misnamed test is skipped without a word and a helper named like a test runs as one.
-      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
-      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
-      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
+      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Split test files by concern. Share no state between files.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless a later step of your workflow runs it.
 
       Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened.
 
@@ -455,25 +455,25 @@ nodes:
 
       # Engineering guidance
 
-      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
+      Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
-      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
+      When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 
-      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
+      Follow your role and recorded delegation. Keep dirty or user-owned data in its owner's custody. Keep review independent. Respect spending, access and publication authority. Report exact commands and results with failures and limits. Claim only checks run.
 
       # Writing tests
 
-      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
-      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
-      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
-      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
-      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
-      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
-      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
-      - Name each test file the way the project's own test command expects, and give a fixture or helper module a name that command does not run: the command runs only the files it matches, so a misnamed test is skipped without a word and a helper named like a test runs as one.
-      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
-      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
-      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
+      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Split test files by concern. Share no state between files.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless a later step of your workflow runs it.
 
       Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
@@ -585,11 +585,11 @@ nodes:
       On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. On a private workflow route that line names the route's tracking ref of the integration branch (`refs/hb/workflow/<key>/<integration>`, also in $HB_WORKFLOW_REFS) instead of origin/<integration>, and the task branch is `refs/hb/workflow/<key>/hb/task/<task id>`: read those refs wherever this step names origin's. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use $hb-engineering. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
       # Engineering guidance
 
-      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
+      Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
-      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
+      When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 
-      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
+      Follow your role and recorded delegation. Keep dirty or user-owned data in its owner's custody. Keep review independent. Respect spending, access and publication authority. Report exact commands and results with failures and limits. Claim only checks run.
 
       Put leanness findings in advice only, never in blockers. Leanness means code that need not exist, a helper the project already has, or a smaller way to the same result. It never adds or removes a blocker: a leanness point that is also a defect under the blocker rule above (wrong or unrequested behaviour, a change the task excludes, a broken acceptance criterion, a weakened test, a risk to data or safety) stays a blocker for that defect. The rules below are the standard the change was written to; their reply-format and session lines do not apply, because your reply is the structured output.
 
@@ -638,17 +638,17 @@ nodes:
 
       # Writing tests
 
-      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
-      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
-      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
-      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
-      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
-      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
-      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
-      - Name each test file the way the project's own test command expects, and give a fixture or helper module a name that command does not run: the command runs only the files it matches, so a misnamed test is skipped without a word and a helper named like a test runs as one.
-      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
-      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
-      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
+      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Split test files by concern. Share no state between files.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless a later step of your workflow runs it.
 
       Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened.
 
@@ -777,25 +777,25 @@ nodes:
 
       # Engineering guidance
 
-      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
+      Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
-      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
+      When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 
-      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
+      Follow your role and recorded delegation. Keep dirty or user-owned data in its owner's custody. Keep review independent. Respect spending, access and publication authority. Report exact commands and results with failures and limits. Claim only checks run.
 
       # Writing tests
 
-      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
-      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
-      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
-      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
-      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
-      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
-      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
-      - Name each test file the way the project's own test command expects, and give a fixture or helper module a name that command does not run: the command runs only the files it matches, so a misnamed test is skipped without a word and a helper named like a test runs as one.
-      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
-      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
-      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
+      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Split test files by concern. Share no state between files.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless a later step of your workflow runs it.
 
       Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
@@ -907,11 +907,11 @@ nodes:
       On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. On a private workflow route that line names the route's tracking ref of the integration branch (`refs/hb/workflow/<key>/<integration>`, also in $HB_WORKFLOW_REFS) instead of origin/<integration>, and the task branch is `refs/hb/workflow/<key>/hb/task/<task id>`: read those refs wherever this step names origin's. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use $hb-engineering. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
       # Engineering guidance
 
-      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
+      Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
-      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
+      When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 
-      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
+      Follow your role and recorded delegation. Keep dirty or user-owned data in its owner's custody. Keep review independent. Respect spending, access and publication authority. Report exact commands and results with failures and limits. Claim only checks run.
 
       Put leanness findings in advice only, never in blockers. Leanness means code that need not exist, a helper the project already has, or a smaller way to the same result. It never adds or removes a blocker: a leanness point that is also a defect under the blocker rule above (wrong or unrequested behaviour, a change the task excludes, a broken acceptance criterion, a weakened test, a risk to data or safety) stays a blocker for that defect. The rules below are the standard the change was written to; their reply-format and session lines do not apply, because your reply is the structured output.
 
@@ -960,17 +960,17 @@ nodes:
 
       # Writing tests
 
-      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
-      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
-      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
-      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
-      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
-      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
-      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
-      - Name each test file the way the project's own test command expects, and give a fixture or helper module a name that command does not run: the command runs only the files it matches, so a misnamed test is skipped without a word and a helper named like a test runs as one.
-      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
-      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
-      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
+      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Split test files by concern. Share no state between files.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless a later step of your workflow runs it.
 
       Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened.
 
@@ -1099,25 +1099,25 @@ nodes:
 
       # Engineering guidance
 
-      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
+      Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
-      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
+      When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 
-      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
+      Follow your role and recorded delegation. Keep dirty or user-owned data in its owner's custody. Keep review independent. Respect spending, access and publication authority. Report exact commands and results with failures and limits. Claim only checks run.
 
       # Writing tests
 
-      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
-      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
-      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
-      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
-      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
-      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
-      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
-      - Name each test file the way the project's own test command expects, and give a fixture or helper module a name that command does not run: the command runs only the files it matches, so a misnamed test is skipped without a word and a helper named like a test runs as one.
-      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
-      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
-      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A new test must fail without your change. Run it once with only non-test changes reverted in a scratch commit or separate worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
+      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Split test files by concern. Share no state between files.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless a later step of your workflow runs it.
 
       Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
 
@@ -1156,7 +1156,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.267 b0e1399e47c19a74bd8c79c28032c92b2c5e49140e32519f55396cbabb2aec8c
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.268 cd1ac44c0fbcf5066664c1c0dbfa6d696e86abcacfb49623b93ff26d49ef063c
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

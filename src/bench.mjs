@@ -49,6 +49,8 @@ const repoUrl = (repo) => (/^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com
 
 // The hb program the harness arm runs: a JavaScript file runs on this node, anything else through PATH.
 const hbArgv = (hb) => (/\.(?:mjs|cjs|js)$/i.test(hb) ? [process.execPath, hb] : [hb]);
+// A start of this runtime with a JavaScript file is a script start; the compiled hb itself (no file) starts as a command.
+export const startsScript = (argv) => argv[0] === process.execPath && /\.(?:mjs|cjs|js)$/i.test(argv[1] ?? '');
 
 // The version a chosen `--hb` program reports; null when it prints none.
 function hbVersionOf(hb, env) {
@@ -83,7 +85,7 @@ export function wilson(resolved, total, z = 1.959963984540054) {
 }
 
 function execute(argv, { cwd, env, allowFail = false } = {}) {
-  const res = spawnSync(argv[0], argv.slice(1), { cwd, env, ...startEnv(env, { script: argv[0] === process.execPath }), encoding: 'utf8', windowsHide: true, maxBuffer: MAX_BUFFER });
+  const res = spawnSync(argv[0], argv.slice(1), { cwd, env, ...startEnv(env, { script: startsScript(argv) }), encoding: 'utf8', windowsHide: true, maxBuffer: MAX_BUFFER });
   if (res.error) {
     if (allowFail) return { code: null, stdout: '', stderr: '', error: res.error };
     fail(`${path.basename(argv[0])}: ${res.error.message}`);

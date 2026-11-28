@@ -9,6 +9,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { compiled, startEnv } from '../src/identity.mjs';
 import { hbShimDir } from '../src/node-env.mjs';
+import { startsScript } from '../src/bench.mjs';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'compiled-hb-'));
 
@@ -33,6 +34,15 @@ test('under Bun a started script gets the switch, and hb started as a command ne
   assert.equal(startEnv(undefined, { bun: true }).env.BUN_BE_BUN, '1');
   // The supervisor of a protected launch starts with an empty environment; under Bun it holds only the switch.
   assert.deepEqual(startEnv({}, { bun: true }), { env: { BUN_BE_BUN: '1' } });
+});
+
+test('hb bench starts a JavaScript hb as a script and a compiled hb as a command, so only the script gets the switch', () => {
+  assert.equal(startsScript([process.execPath, '/hb/bin/hb.mjs', 'run']), true);
+  // Under a compiled hb, bench's default hb is process.execPath itself, started with hb's arguments.
+  assert.equal(startsScript([process.execPath, '--version']), false);
+  assert.equal(startsScript([process.execPath, 'init', '--local-remote']), false);
+  assert.equal(startsScript(['git', 'status']), false);
+  assert.deepEqual(startEnv({ BUN_BE_BUN: '1' }, { script: startsScript([process.execPath, '--version']), bun: true }), { env: {} });
 });
 
 // The shim a run's steps find as `hb`, written for the runtime and form of the hb that started the run.

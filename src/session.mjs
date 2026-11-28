@@ -212,7 +212,8 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
   // A bounded step runs on the release its run started on.
   if (step) return { state: 'exempt', lines: [] };
   const out = wayOut(cmd, args, opts) ? { state: 'way-out', lines: [] } : null;
-  if (out && cmd === 'start') return out;
+  // Let agents orient before consuming the notice on their next command.
+  if (out && cmd === 'start' && agent()) return out;
   const order = releaseOrder(me, active);
   if (out && order !== 'newer') return out;
   if (order === 'same') return { state: 'current', lines: [] };

@@ -48,6 +48,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Before you start](guide/getting-started.md#before-you-start)
     - [A private workflow remote](guide/getting-started.md#a-private-workflow-remote): setup, per-clone configuration, upgrades, the commands that stay refused, publication and landing on a private route
     - [Install and initialise](guide/getting-started.md#install-and-initialise)
+    - [Projects that use Git LFS](guide/getting-started.md#projects-that-use-git-lfs)
     - [What hb adds and never touches](guide/getting-started.md#what-hb-adds-and-never-touches)
     - [Checks](guide/getting-started.md#checks)
     - [Commit and push](guide/getting-started.md#commit-and-push)

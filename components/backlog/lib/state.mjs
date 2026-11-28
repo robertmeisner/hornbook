@@ -88,6 +88,8 @@ export function validateReceipt(r) {
   // A person's decision recorded from the chat (DH-1114): the person, a human, and their words and source, kept as given.
   if (r.said !== undefined && (!SAID_TYPES.has(r.type) || !r.said || typeof r.said !== 'object' || !/^human:\S+$/.test(r.said.person ?? '')
     || !['words', 'source'].every((k) => typeof r.said[k] === 'string' && r.said[k].trim()))) problems.push('said must name a person human:<name> with nonblank words and source, on a resume, PO or owner decision, or a delegation');
+  // The project's human owner pinned into a resume when it was written (DH-1071).
+  if (r.projectOwner !== undefined && (r.type !== 'resume' || !/^human:\S+$/.test(r.projectOwner ?? ''))) problems.push('projectOwner must name a person human:<name>, on a resume');
   if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
   if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
@@ -418,6 +420,35 @@ export function handoverResumeOwner(valid, task, before = Infinity) {
   return handover?.authorization.owner ?? null;
 }
 
+// The project's human owner (DH-1071): the person the owner role default names; else the one person every handover that
+// moves po or owner and counts on its own task names; null when there is no such handover or they name different people.
+// Memoized on the model; a person's handovers are derived only until one counts.
+export function projectOwner(model) {
+  if (model.projectOwner !== undefined) return model.projectOwner;
+  const fallback = () => {
+    if (/^human:\S+$/.test(model.defaults?.owner ?? '')) return model.defaults.owner;
+    const byPerson = new Map();
+    for (const [id, list] of model.receipts) {
+      if (!model.tasks.has(id)) continue;
+      for (const r of list) {
+        if (r.type !== 'handover' || !(r.authorization?.roles ?? []).some((role) => role === 'po' || role === 'owner')) continue;
+        const person = r.authorization.owner;
+        if (!byPerson.has(person)) byPerson.set(person, []);
+        byPerson.get(person).push(r);
+      }
+    }
+    const counted = new Map();
+    const counts = (r) => {
+      if (!counted.has(r.task)) counted.set(r.task, new Set(countedReceipts(model, r.task).valid.map((x) => x.file)));
+      return counted.get(r.task).has(r.file);
+    };
+    const named = [];
+    for (const [person, handovers] of byPerson) if (handovers.some(counts) && named.push(person) > 1) return null;
+    return named[0] ?? null;
+  };
+  return (model.projectOwner = fallback());
+}
+
 export function roleProjection(receipts, task) {
   return Object.fromEntries(HANDOVER_ROLES.map((role) => {
     const holder = roleHolder(receipts, role, task);
@@ -489,10 +520,11 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.said && !(r.actor.kind === 'agent' && holds('coordinator', r))) { skip(r, `limit (a): ${r.actor.id} recorded ${r.said.person}'s words but holds no coordinator role on the task`); continue; }
     if (r.type === 'resume') {
       // Only a person may lift a pause: the PO, the owner (the one in force when it was written, as for a decision), a
-      // human delegate of the PO, or the human owner an accepted handover names while agents hold po and owner.
+      // human delegate of the PO, the human owner an accepted handover names while agents hold po and owner, or the
+      // project's human owner hb pinned into the resume (projectOwner, DH-1071), judged by that pin alone.
       const who = decider(r);
       if (who.kind !== 'human' || !(who.id === meta.po || who.id === (r.owner || meta.owner) || holds('po', r)
-        || who.id === handoverResumeOwner(valid, task, r.order))) { skip(r, `${who.id} may not resume`); continue; }
+        || who.id === handoverResumeOwner(valid, task, r.order) || who.id === r.projectOwner)) { skip(r, `${who.id} may not resume`); continue; }
       paused = false;
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
     } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }

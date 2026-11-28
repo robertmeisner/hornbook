@@ -372,7 +372,7 @@ Not exercised, because the preload leaves these on Node: the `-e` wrapper at `te
   - † checking a failed run as text prints the folder its launch recorded
   - a waited harness-adjudicate run prints only its proposal bytes on stdout, with the digest of inspection on stderr, and records nothing
   - a running run without provenance.json is waited for with one still-starting line, then recorded once the file is readable
-  - a run Archon reports ended or paused with no readable provenance.json is refused at once, with nothing recorded
+  - a run Archon reports ended or paused with no readable provenance.json is refused at once, with nothing recorded; since DH-1128 this refusal applies to every run except one Archon marks failed at launch (`launch_failed`), which `hb run --check` and `--wait` record once as `launch-failed` with Archon's cause and report with its incomplete workspace and removal command, deleting nothing (`test/launch-failed-workspace.test.mjs`)
   - --check on a running run without provenance.json keeps refusing at once
   - records one retirement line and writes no verdict or run record
   - refuses a run that is not settled, writing nothing
@@ -407,9 +407,10 @@ Not exercised, because the preload leaves these on Node: the `-e` wrapper at `te
   - (q) --yes removes the listed run branches and worktrees, with a backlog
   - (t) a null head names no branch; another non-string head still stops the plan
   - (p) task branches stay with the no-backlog reason and merged run branches still go
-- `test/orientation.test.mjs` (17)
-  - a project behind this hb: a ledger command and hb run refuse in three lines, at once, and write nothing; the way out runs
-  - a project behind this hb: the 16 ledger decisions and the reads pass gate 1 and reach the task script; runs, lane, deliver, pump and the other task commands that write still refuse
+- `test/orientation.test.mjs` (18)
+  - a project behind this hb keeps working on its active release
+  - a project behind this hb: gate 1 refuses no command
+  - a project behind this hb is told once that a newer hb is available
   - the decisions pass only the behind state of gate 1: ahead and branch refuse them, and an agent session needs hb start first
   - the way out of a project behind, with a run in progress: every command until the first write passes
   - after a rollback by this hb, the older release counts as current: the command that files the failure works

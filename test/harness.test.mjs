@@ -860,7 +860,9 @@ test('own release prepares one version and remains current after its inputs are 
   const legacy = { version: '1.2.4', fingerprint: builderIdentity().fingerprint };
   assert.equal(compareHb(builderIdentity(), legacy), 'unknown');
   const old = { release: 'fixture-1.0.0', builder: release.builder };
-  assert.equal(releaseGate({ project: downstream, active: old, cmd: 'run', me: builderIdentity(), env: {} }).refuse, true);
+  const behind = releaseGate({ project: downstream, active: old, cmd: 'run', me: builderIdentity(), env: {}, terminal: () => false });
+  assert.equal(behind.refuse, undefined);
+  assert.match(behind.lines.join('\n'), /a newer hb is available/);
   const downstreamResult = await upgrade(downstream, { bump: 'patch', validate: () => ({ ok: true, results: [] }) });
   assert.equal(downstreamResult.release, 'fixture-1.0.1');
   assert.equal(readActive(downstream).builder.version, '1.2.4');

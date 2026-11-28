@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.266 c52ef3564da3284929782adc9811e86c8d43536e264bd23b1438051e6173152d
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.268 cd1ac44c0fbcf5066664c1c0dbfa6d696e86abcacfb49623b93ff26d49ef063c
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-groom "$ARGUMENTS"
 
   - id: load
@@ -50,11 +50,11 @@ nodes:
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/draft-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Engineering guidance
 
-      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
+      Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
-      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
+      When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 
-      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
+      Follow your role and recorded delegation. Keep dirty or user-owned data in its owner's custody. Keep review independent. Respect spending, access and publication authority. Report exact commands and results with failures and limits. Claim only checks run.
 
       Tool-call budget: 60. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
@@ -274,11 +274,11 @@ nodes:
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/draft-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Engineering guidance
 
-      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
+      Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
-      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
+      When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 
-      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
+      Follow your role and recorded delegation. Keep dirty or user-owned data in its owner's custody. Keep review independent. Respect spending, access and publication authority. Report exact commands and results with failures and limits. Claim only checks run.
 
       Tool-call budget: 60. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
@@ -647,11 +647,11 @@ nodes:
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/draft-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Engineering guidance
 
-      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
+      Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
 
-      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
+      When design choices matter, model data and states first, validate inputs at boundaries and keep it readable. Debug from evidence, find the first cause and verify actual behavior. Test observable outcomes with focused checks.
 
-      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
+      Follow your role and recorded delegation. Keep dirty or user-owned data in its owner's custody. Keep review independent. Respect spending, access and publication authority. Report exact commands and results with failures and limits. Claim only checks run.
 
       Tool-call budget: 60. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
@@ -1021,7 +1021,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.266 c52ef3564da3284929782adc9811e86c8d43536e264bd23b1438051e6173152d
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.268 cd1ac44c0fbcf5066664c1c0dbfa6d696e86abcacfb49623b93ff26d49ef063c
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

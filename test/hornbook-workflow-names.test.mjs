@@ -63,7 +63,7 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
   const before = releaseGate({ project, active: { release: legacy.id, builder: { version: '1.0.0' } }, me: { version: '1.0.0' }, cmd: 'run' });
   assert.doesNotMatch(before.lines.join('\n'), /Workflow rename/);
   const behind = releaseGate({ project, active: { release: legacy.id, builder: { version: '1.0.0' } }, me: { version: '2.0.0' }, cmd: 'run' });
-  assert.equal(behind.refuse, true);
+  assert.equal(behind.refuse, undefined);
   notices(behind.lines.join('\n'));
 
   saveMain(project, 'legacy activation');

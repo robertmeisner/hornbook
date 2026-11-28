@@ -5,13 +5,13 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, checkRun, deliveryLines, journalLines, RECOVERY_MODES, runArtifactsOf, runRoute, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, checkRun, deliveryLines, journalLines, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive, shellArg } from './project.mjs';
-import { processStart } from './retrospect.mjs';
+import { acquireDeliveryLock, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
 
@@ -98,116 +98,6 @@ const splitDrafts = (artifacts) => {
   } catch { return 0; }
 };
 
-// True only when this process cannot check the holder. A valid pid is live on success or EPERM and gone on ESRCH;
-// any other answer stays a refusal, so an unknown holder is never removed.
-const liveness = (pid) => {
-  try { process.kill(pid, 0); return 'live'; } catch (e) {
-    if (e.code === 'ESRCH') return 'dead';
-    return e.code === 'EPERM' ? 'live' : 'unknown';
-  }
-};
-
-const linuxIdentity = (value) => typeof value === 'string' && /^linux:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:(?:0|[1-9]\d*)$/.test(value);
-const pidNamespace = (value) => typeof value === 'string' && /^pid:\[[1-9]\d*\]$/.test(value);
-// Start ticks are counted in the reader's time namespace, so they only compare within one. A kernel without time
-// namespaces has no boot-time offset to compare and records `none`.
-const timeNamespace = (value) => typeof value === 'string' && /^(?:time:\[[1-9]\d*\]|none)$/.test(value);
-// Version 2 holds the time namespace in its proof. The builds 0.12.162 to 0.12.168 accept only version 1, so they refuse
-// these records; a version 1 record is never proof here, whoever wrote it.
-const LOCK_IDENTITY_VERSION = 2;
-const bootOf = (identity) => identity.split(':')[1];
-// Namespace inode labels can be reused after a reboot; the boot and every namespace must match.
-const sameNamespace = (a, b) => a.pidNamespace === b.pidNamespace && a.timeNamespace === b.timeNamespace && bootOf(a.identity) === bootOf(b.identity);
-const ownLink = (name) => { try { return fs.readlinkSync(`/proc/self/ns/${name}`); } catch (e) { return name === 'time' && e.code === 'ENOENT' ? 'none' : null; } };
-// A /proc mounted from an outer PID namespace lists this process once per namespace and numbers every other process in that
-// outer namespace, so a PID from this namespace could name another process. Exactly this process's own PID proves /proc is
-// this namespace's own view, even when an outer namespace gives it the same number.
-const ownView = () => {
-  try {
-    const ids = fs.readFileSync('/proc/self/status', 'utf8').match(/^NStgid:[ \t]*(.*)$/m)?.[1].trim().split(/\s+/);
-    return ids?.length === 1 && ids[0] === String(process.pid);
-  } catch { return false; }
-};
-const lockProcess = (pid) => {
-  const info = { platform: process.platform, state: liveness(pid) };
-  if (process.platform !== 'linux') return info;
-  const identity = processStart(pid);
-  // Another process's own namespace links need ptrace access (another user, not dumpable), so they are never required:
-  // once the record and this reader share boot and namespaces, this reader's /proc view of that PID is proof enough.
-  if (pid !== process.pid) return { ...info, identity };
-  if (!ownView()) return { ...info, identity: null, pidNamespace: null, timeNamespace: null };
-  return { ...info, identity, pidNamespace: ownLink('pid'), timeNamespace: ownLink('time') };
-};
-const inspectLock = (lock, id, actor, why, marker = null) => ({
-  outcome: 'blocked', task: id,
-  reason: `${why}; preserve ${lock} and any takeover marker`,
-  nextAction: `inspect ${marker ? `${marker} and ` : ''}${lock} and hb task status ${id} --json; preserve the lock and any takeover marker; ask the project coordinator to verify ownership and recovery before retrying hb deliver ${id} --as ${actor}`,
-});
-
-// A taker claims a marker and rechecks the exact bytes before renaming. Only proven replacement/absence reaches that
-// existing path; partial new-format proof never falls back to the weaker legacy same-host ESRCH assumption.
-function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, beforeTakeover = null }) {
-  const manual = (why) => inspectLock(lock, id, actor, why);
-  let pending = null;
-  for (let attempt = 0; attempt < 6; attempt++) {
-    try { fs.writeFileSync(lock, body, { flag: 'wx' }); return { tookOver: pending }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-    pending = null;
-    let raw;
-    try { raw = fs.readFileSync(lock, 'utf8'); } catch (e) {
-      if (e.code === 'ENOENT') continue;
-      return { blocked: manual(`the delivery lock ${lock} is unreadable`) };
-    }
-    if (/^\s*pid\s+\d+\s*$/.test(raw)) return { blocked: manual(`the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
-    let held;
-    try { held = JSON.parse(raw); } catch { return { blocked: manual(`the delivery lock ${lock} is unreadable`) }; }
-    if (held?.host !== os.hostname()) return { blocked: manual(held?.host
-      ? `the delivery lock ${lock} belongs to host ${held.host} (process ${held.pid ?? 'unknown'}, task ${held.task ?? 'unknown'}), which this process cannot check`
-      : `the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
-    if (!Number.isInteger(held.pid) || held.pid <= 0) return { blocked: manual(`the delivery lock ${lock} records no readable process id`) };
-    const legacy = !['identityVersion', 'identity', 'pidNamespace', 'timeNamespace'].some((key) => Object.hasOwn(held, key));
-    if (!legacy && (current.platform !== 'linux' || held.identityVersion !== LOCK_IDENTITY_VERSION || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace) || !timeNamespace(held.timeNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity, PID namespace or time namespace proof`) };
-    if (!legacy && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot, PID namespace or time namespace (a reboot, WSL shutdown, container restart, another container or a process started with its own time namespace), which this process cannot check`) };
-    let live;
-    try { live = readProcess(held.pid); } catch { live = null; }
-    if (!live || !['live', 'dead'].includes(live.state)) return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
-    if (live.state === 'live') {
-      if (!legacy && (live.platform !== 'linux' || !linuxIdentity(live.identity) || bootOf(live.identity) !== bootOf(current.identity))) return { blocked: manual(`cannot verify the Linux identity of delivery process ${held.pid}`) };
-      const status = `hb task status ${/^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/.test(held.task ?? '') ? held.task : id} --json`;
-      const reason = `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; inspect it with ${status}`;
-      if (legacy) return { blocked: manual(reason) };
-      // A matching identity is the delivery itself, still running: wait for it rather than escalate.
-      if (live.identity === held.identity) return { blocked: { outcome: 'blocked', task: id, reason, nextAction: `wait for that delivery to finish, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
-    }
-    // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
-    // only one taker rename this holder, and the re-read below guards the bytes that are actually renamed.
-    beforeTakeover?.();
-    const claim = `${lock}.${held.pid}.takeover`;
-    try { fs.writeFileSync(claim, JSON.stringify({ pid: process.pid, task: id }), { flag: 'wx' }); } catch (e) {
-      if (e.code !== 'EEXIST') return { blocked: manual(`a takeover claim for the stale delivery lock ${lock} could not be created (${e.code ?? e.message})`) };
-      let claimant = null;
-      try { claimant = JSON.parse(fs.readFileSync(claim, 'utf8')); } catch { /* an unreadable claim is named by its path */ }
-      return { blocked: inspectLock(lock, id, actor, `another delivery${claimant?.pid ? ` (process ${claimant.pid})` : ''} is taking over the stale delivery lock ${lock} for task ${held.task ?? 'unknown'}; wait for it to finish`, claim) };
-    }
-    try {
-      let now = null;
-      try { now = fs.readFileSync(lock, 'utf8'); } catch (e) {
-        if (e.code !== 'ENOENT') return { blocked: manual(`the delivery lock ${lock} is unreadable`) };
-      }
-      if (now !== raw) continue;
-      const stale = `${lock}.${process.pid}.stale`;
-      try { fs.renameSync(lock, stale); } catch (e) {
-        if (e.code === 'ENOENT') continue;
-        return { blocked: manual(`the stale delivery lock ${lock} from process ${held.pid} could not be taken over (${e.code ?? e.message})`) };
-      }
-      try { fs.rmSync(stale, { force: true }); } catch { /* a leftover stale file blocks nothing */ }
-      pending = held;
-    } finally {
-      try { fs.rmSync(claim, { force: true }); } catch { /* a leftover claim blocks only later takeovers, which say so */ }
-    }
-  }
-  return { blocked: manual(`the delivery lock ${lock} kept changing while it was being acquired`) };
-}
-
 // One task through the real workflows: groom a task nobody holds until it needs the PO's approval, claim a READY task nobody holds,
 // implement and review, integrate and verify, then either resume a known attempt of this delivery or start the next one. It never
 // repeats an unrecorded attempt, guesses an identity, approves READY or decides acceptance.
@@ -235,22 +125,12 @@ export async function deliver(project, id, actor, {
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
   const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  let current;
-  try { current = readLockProcess(process.pid); } catch { current = null; }
-  if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace) || !timeNamespace(current.timeNamespace))) return inspectLock(lock, id, actor, 'this delivery cannot establish its own process identity and namespaces');
-  const lockBody = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id,
-    ...(current.platform === 'linux' ? { identityVersion: LOCK_IDENTITY_VERSION, identity: current.identity, pidNamespace: current.pidNamespace, timeNamespace: current.timeNamespace } : {}) });
-  // Release only the lock this process wrote; a lock another delivery installed meanwhile is left alone.
-  const release = (file) => {
-    try {
-      if (fs.readFileSync(file, 'utf8') === lockBody) fs.unlinkSync(file);
-    } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
-    }
-  };
+  const record = lockRecord(lock, id, actor, readLockProcess);
+  if (record.blocked) return record.blocked;
+  const { current, body: lockBody, release } = record;
   // Two locks (DH-693). The task's own lock is held for the whole delivery, so one task is never delivered twice at
   // once. The project-wide lock is held only for the steps that cannot run side by side (reading the state, admission,
-  // integration into the shared target) and, for a new build, until Archon has named its run; it is released while the
+  // integration into the shared target) and, for a new build, until its run is visible in the inventory; it is released while the
   // build runs in its own worktree.
   const taskLock = path.join(common, 'hb', `delivery-${id.replace(/[^\w.-]/g, '_')}.lock`);
   const own = acquireDeliveryLock(taskLock, id, actor, lockBody, { current, readProcess: readLockProcess });
@@ -262,7 +142,7 @@ export async function deliver(project, id, actor, {
   try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }); } finally { if (!acquired || acquired.blocked) release(taskLock); }
   if (acquired.blocked) return acquired.blocked;
   const tookOver = (prior) => sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
-  // A build runs without the project-wide lock, which a new build's launch gives back when Archon names its run (onNamed).
+  // A build runs without the project-wide lock once the launch is visible in Archon's inventory (onNamed).
   // Under admission auto the call goes on from the build into the integration, so relock() takes the lock again for it
   // (and for the admission before it); otherwise the call ends by asking for an admission.
   let unlocked = false;
@@ -290,7 +170,10 @@ export async function deliver(project, id, actor, {
       nextAction: `run hb task status ${id} --json, fix what it reports, then run hb deliver ${id} --as ${actor} again`,
       ...extra,
     });
+    const guarded = launch === runWorkflow;
+    const freshInventory = () => taskLaunchInventory(project, id, runs);
     const listing = () => {
+      if (guarded) return taskLaunchInventory(project, id, runs, { scopedOnly: true });
       for (let limit = 1000; limit <= 100000; limit *= 10) {
         const res = runs(project, ['workflow', 'runs', '--limit', String(limit)]);
         if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length)
@@ -610,7 +493,7 @@ export async function deliver(project, id, actor, {
     const groomRuns = () => {
       const done = new Map();
       for (const row of journal(project)) { const settled = settledRunLine(row); if (settled) done.set(row.run, { verdict: settled.verdict, artifacts: row.artifacts ?? null }); }
-      return listing().filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-groom' && String(r.user_message ?? '').trim().split(/\s/, 1)[0] === id)
+      return listing().filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-groom' && taskIdInRun(r.user_message) === id)
         .sort((a, b) => (Date.parse(b.started_at) || 0) - (Date.parse(a.started_at) || 0)).map((r) => ({ id: r.id, status: r.status, ...done.get(r.id) }));
     };
     // The recorded groom run that produced the current version: its draft receipt names that version.
@@ -680,8 +563,10 @@ export async function deliver(project, id, actor, {
       }
       const denied = admit('hornbook-groom', state);
       if (denied) return denied;
-      // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
-      return afterGroom(await launch(project, 'hornbook-groom', '', { task: id, actor, onNamed: building, namingMs: NAMING_MS }));
+      const fresh = await launchRows('hornbook-groom');
+      if (fresh.stop) return fresh.stop;
+      if (fresh.resumed) return fresh.resumed;
+      return afterGroom(await launch(project, 'hornbook-groom', '', launchOptions(fresh)));
     };
 
     let state = read();
@@ -689,6 +574,28 @@ export async function deliver(project, id, actor, {
     let source = null;
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
+    const launchOptions = (rows) => ({ task: id, actor, onNamed: building, namingMs: NAMING_MS,
+      ...(guarded && { guardedTaskLaunch: { rows: rows.inventory, inventory: freshInventory } }) });
+    const launchRows = async (workflow) => {
+      if (!guarded) return {};
+      try {
+        const result = resolveTaskLaunch(project, id, actor, freshInventory, { adopt: true });
+        if (result.pending) return { stop: stop(result.pending, state) };
+        const conflict = matchingTaskRun(result.rows, id, actor);
+        if (conflict) {
+          const row = result.rows.find((row) => row.id === conflict.run);
+          const resumed = workflow === 'hornbook-groom' && currentWorkflow(row.workflow_name) === workflow && await inFlight([row]);
+          return resumed ? { resumed } : { stop: stop(conflict.reason, state, { run: conflict.run, nextAction: `hb run --check ${conflict.run} --as ${actor}` }) };
+        }
+        return { inventory: result.rows };
+      } catch (e) { return { stop: stop(e.message, state) }; }
+    };
+    let recoveredLaunch;
+    if (guarded && ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
+      try { recoveredLaunch = resolveTaskLaunch(project, id, actor, freshInventory, { adopt: true, onlyPending: true }); }
+      catch (e) { return stop(e.message, state); }
+      if (recoveredLaunch.pending) return stop(recoveredLaunch.pending, state);
+    }
     // An unclaimed READY task is claimed here by its coordinator or PO, through the claim command with all its own checks, and
     // the call goes on with the new claim. The claim is no launch: the build below is the call's one launch under one admission.
     // A refused claim launches nothing and gives the claim's own text; any other actor keeps the refusal below.
@@ -700,7 +607,11 @@ export async function deliver(project, id, actor, {
     const unready = ['IDEA', 'REFINING'].includes(state.status.stage) && !state.status.claim && actor !== 'pool:agents' && (taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor));
     let rows = [];
     if (unready) {
-      try { rows = groomRuns(); } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
+      try {
+        rows = groomRuns();
+        const row = recoveredLaunch?.row;
+        if (row && currentWorkflow(row.workflow_name) === 'hornbook-groom' && !rows.some((r) => r.id === row.id)) rows.unshift(row);
+      } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
       const waited = await inFlight(rows);
       if (waited) return waited;
     } else {
@@ -824,8 +735,9 @@ export async function deliver(project, id, actor, {
       } else {
         const denied = admit('hornbook-task', state);
         if (denied) return denied;
-        // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
-        source = await launch(project, 'hornbook-task', '', { task: id, actor, onNamed: building, namingMs: NAMING_MS });
+        const rows = await launchRows('hornbook-task');
+        if (rows.stop) return rows.stop;
+        source = await launch(project, 'hornbook-task', '', launchOptions(rows));
       }
       state = read();
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { source, nextAction: weighNext() });

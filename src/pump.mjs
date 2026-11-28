@@ -12,13 +12,13 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { launchesInProgress } from './activation.mjs';
-import { ACTIVE, archonJson, gone, taskScript } from './archon.mjs';
+import { ACTIVE, archonJson, gone, resolveTaskLaunch, taskScript } from './archon.mjs';
 import { run } from './util.mjs';
+import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
-const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
 // Checking one of these records receipts and decides nothing. An integration run is finished by its check, which
 // updates the integration branch, so that check stays with the coordinator.
@@ -43,20 +43,7 @@ const HELD = Symbol('competing launch');
 
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
 
-// The task a run message names: hb writes "Backlog task <id> ..." for a build and "<id> ..." for every other task run.
-export function taskOf(message) {
-  const words = String(message ?? '').trim().split(/\s+/);
-  const id = words[0] === 'Backlog' && words[1] === 'task' ? words[2] : words[0];
-  return TASK_ID.test(id ?? '') ? id : null;
-}
-
-// The repository a folder belongs to: its Git common directory, which every linked worktree shares; null when the
-// folder is not a checkout's top folder.
-function repositoryOf(dir) {
-  const common = commonDir(String(dir));
-  if (!common) return null;
-  try { return norm(fs.realpathSync(common)); } catch { return norm(common); }
-}
+export { taskIdInRun as taskOf } from './task-launch.mjs';
 
 // This project's runs. As everywhere in hb, a run belongs to the project whose folder Archon listed it for: the list
 // is the complete, project-scoped one. A run is dropped only when its recorded source is a checkout of another
@@ -77,7 +64,7 @@ export function projectRuns(runs, project, { isGone = gone, host = os.hostname()
     if (typeof r?.id !== 'string' || typeof r.workflow_name !== 'string' || !STATUSES.includes(r.status)) throw new Error(`Archon lists a run this pump cannot read (${r?.id ?? 'no id'}, status ${r?.status ?? 'none'})`);
     const owner = r.metadata?.execution_owner;
     const stale = r.status === 'running' && owner?.host === host && isGone(owner.pid);
-    out.push({ id: r.id, workflow: currentWorkflow(r.workflow_name), task: taskOf(r.user_message), status: r.status, stale, live: ACTIVE.includes(r.status) && !stale,
+    out.push({ id: r.id, workflow: currentWorkflow(r.workflow_name), task: taskIdInRun(r.user_message), status: r.status, stale, live: ACTIVE.includes(r.status) && !stale,
       started: Date.parse(r.started_at) || 0, ended: Date.parse(r.completed_at ?? r.started_at) || 0 });
   }
   return out;
@@ -195,7 +182,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   const started = async (what, workflow, task, retry, receipt) => {
     const start = () => io.start(workflow, task, receipt);
     let s = await start();
-    if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.claimChanged) {
+    if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged) {
       const next = retry();
       if (next === HELD) return HELD;
       if (next) s = await start();
@@ -204,6 +191,10 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       say(`${what} of ${task} started: run ${s.run}`);
       runs.push({ id: s.run, workflow, task, status: 'running', live: true, stale: false, started: now, ended: now });
       return true;
+    }
+    if (s?.deferred) {
+      tell(`launch-deferred:${task}:${s.error}`, `deferred ${what} of ${task}: ${s.error}`);
+      return WAITING;
     }
     if (s?.olderHb && what !== 'adjudication') {
       tell(`older-hb:${s.olderHb}`, `waiting for hb itself to be updated: ${s.olderHb}`);
@@ -222,6 +213,10 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (busy(task)) return false;
     let r;
     try { r = io.refresh(task); } catch (e) {
+      if (e.launchDeferred) {
+        tell(`refresh-deferred:${task}:${e.message}`, `deferred refresh of ${task}: ${e.message}`);
+        return HELD;
+      }
       if (/conflicts in/.test(e.message)) {
         conflicts.add(task);
         const why = e.message.split('\n')[0].replace(/^(task [a-z]+: )+/, '').split(';')[0].slice(0, 300);
@@ -237,14 +232,15 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     const refreshHeld = () => retrying && (!unlisted(task, attempt.fromReady) || held(task, 'build'));
     const retry = attempt.mayRefresh ? () => {
       if (refreshHeld()) return HELD;
+      const refreshedBranch = refreshed(task, retrying);
+      if (refreshedBranch === HELD) return HELD;
       attempt.mayRefresh = false;
-      if (!refreshed(task, retrying)) return false;
+      if (!refreshedBranch) return false;
       if (refreshHeld()) return HELD;
       return true;
     } : undefined;
     const result = await started('build', 'hornbook-task', task, retry, retrying ? attempt.receipt : undefined);
-    if (result === HELD) return result;
-    if (result === WAITING) {
+    if (result === WAITING || result === HELD) {
       if (attempt.receipt) deferred.set(task, attempt);
       else need(`claim-receipt:${task}`, `${task} stays claimed without an early build retry because this pump could not read its claim receipt`);
       return result;
@@ -413,9 +409,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       tell(`stage:${t.id}:${fresh?.stage}:${fresh?.condition ?? ''}`, `${t.id} is ${fresh?.stage ?? 'of no known stage'}${fresh?.condition ? ` and ${fresh.condition}` : ''} now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom`);
       continue;
     }
-    // A confirmed lane skips grooming when only the PO's approval is missing.
-    const ready = fresh.gates?.find((gate) => gate.into === 'READY');
-    if (fresh.fastLane?.selected && ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') continue;
+    if (fresh.fastLane?.selected) continue;
     if (fresh.fastLaneProposal?.eligible) {
       need(`fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}, then confirm with ${fresh.fastLaneProposal.command}`);
       continue;
@@ -477,6 +471,7 @@ export function pumpStartResult(r) {
       && lines[i + 1]?.startsWith("hb: this hb is older than the hb that built the release, so it does not know the release's skills, workflows and task script: nothing runs until hb itself is updated; nothing was written."));
     if (r.status === 1 && header) return { olderHb: header.slice(4), error: reason(r) };
     const error = reason(r);
+    if (r.status === 1 && error.startsWith('launch deferred: ')) return { error: error.slice('launch deferred: '.length), deferred: true };
     return { error, claimChanged: /^[A-Za-z][A-Za-z0-9]*-\d+ claim changed before its deferred pump start; nothing launched$/.test(error) };
   }
   // A started run prints its JSON; a run with nothing to do prints one plain line.
@@ -488,7 +483,11 @@ export function pumpStartResult(r) {
 function projectIo(project, actor) {
   const hb = (args, timeout, env) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
   return {
-    runs: () => listRuns(project),
+    runs() {
+      const rows = taskLaunchInventory(project, null, archonJson);
+      if (rows.some((row) => row.possibleConflict)) throw new Error('an active run cannot be attributed to a repository');
+      return projectRuns(rows.filter((row) => !row.attributionUnknown), project);
+    },
     recorded() {
       const out = new Map();
       let text = '';
@@ -534,7 +533,16 @@ function projectIo(project, actor) {
       if (!r.ok || !out?.recorded?.receipt) throw new Error(String(out?.problems?.[0] ?? reason(r)));
       return out;
     },
-    refresh: (id) => taskScript(project, ['refresh', id, '--as', actor, '--json'], { timeout: 5 * 60000 }),
+    refresh(id) {
+      const release = takeTaskLaunchLock(project, id, actor);
+      try {
+        const state = resolveTaskLaunch(project, id, actor, () => taskLaunchInventory(project, id, archonJson));
+        if (state.pending) throw deferredLaunch(state.pending);
+        const conflict = matchingTaskRun(state.rows, id, actor);
+        if (conflict) throw deferredLaunch(conflict.reason);
+        return taskScript(project, ['refresh', id, '--as', actor, '--json'], { timeout: 5 * 60000 });
+      } finally { release(); }
+    },
     ready: (id, version, channel) => taskScript(project, ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json']),
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),

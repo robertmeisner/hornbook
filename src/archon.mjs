@@ -1,3 +1,4 @@
+import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, spawnTaskArchon } from './task-launch.mjs';
 import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_LEGACY_COMMANDS } from './groom-proof-command.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
@@ -226,8 +227,7 @@ export function staleRuns(project, { timeout = 60000, env, bin = archonBin(proje
     .map((r) => ({ id: r.id, workflow: r.workflow_name, pid: r.metadata.execution_owner.pid }));
 }
 
-export const ACTIVE = ['running', 'pending', 'queued'];
-export const RUN_ID = /logs[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl/;
+export { ACTIVE, RUN_ID };
 
 // A stop at the naming bound (DH-938) carries a reason in place of the received signal.
 function stopMessage({ signal, id, status, reason }, bin, log) {
@@ -1773,7 +1773,7 @@ export function prepareRun(project, workflow, message, options) {
   return withProgress(() => prepareRunBody(project, workflow, message, options));
 }
 
-function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId } = {}) {
+function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch } = {}) {
   const kind = currentWorkflow(workflow);
   const route = runRoute(project);
   // The protected recheck still reads origin only; its private route belongs to a later slice. hornbook-integrate lands on
@@ -1840,7 +1840,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     if (warning) console.error(warning);
   }
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000'], undefined, release);
-  const baselineRuns = namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout, release), listing) : listing.runs;
+  const baselineRuns = guardedTaskLaunch?.rows ?? (namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout, release), listing) : listing.runs);
   const before = new Set(baselineRuns.map((r) => r.id));
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, release.id));
@@ -1887,7 +1887,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
-  if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
+  if (deliveryLaunch && !guardedTaskLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
   // Printed here, so every launcher shows the warning before the run it starts.
   for (const warning of prep.warnings) console.error(warning);
   // The step caps this run starts with (DH-1051); a release built before derived caps has no record and prints no line.
@@ -1913,10 +1913,23 @@ export function settleFailedLaunch(project, launch, workflow, error) {
   } catch { /* preserve the original error */ }
 }
 
+// Publish the usual delivery proof once the common launch attempt identifies its run.
+export function resolveTaskLaunch(project, task, actor, inventory, options = {}) {
+  return inspectTaskLaunch(project, task, actor, inventory, { ...options, settle: (attempt, row) => {
+    if (!attempt.deliveryLaunch || !row) return;
+    const entry = { workflow: attempt.workflow, deliveryLaunch: attempt.deliveryLaunch, run: row.id };
+    const save = (dir) => {
+      if (!deliveryLines(dir, task).some((known) => known.run === row.id)) writeDeliveryLine(dir, entry);
+    };
+    if (fs.existsSync(attempt.project)) save(attempt.project);
+    if (options.adopt && project !== attempt.project && attempt.deliveryLaunch.actor === actor) save(project);
+  } });
+}
+
 // namingMs bounds the wait for Archon to name the run (a launch that holds a lock until then); namingTimer is how the bound
 // is set, injected by tests the way signals is. Neither applies to a launch that does not pass namingMs.
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed, namingMs, namingTimer = setTimeout } = {}) {
-  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout, namingMs });
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed, namingMs, guardedTaskLaunch, namingTimer = setTimeout } = {}) {
+  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout, namingMs, guardedTaskLaunch });
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
   message = prep.message;
@@ -1931,7 +1944,9 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     restoreBaseView(project, prep.view, null, true);
   }
   async function startRun() {
-  const log = statePath(project, `last-run-${process.pid}.log`);
+  const log = statePath(project, `last-run-${process.pid}${guardedTaskLaunch ? `-${randomBytes(8).toString('hex')}` : ''}.log`);
+  const guardedId = guardedTaskLaunch && launchTaskId(workflow, task, message);
+  const attempt = guardedId && beginTaskAttempt(project, guardedId, workflow, message, guardedTaskLaunch.rows, log, prep.deliveryLaunch);
   let runId = null;
   let bindingError = null;
   let namedError = null;
@@ -1939,6 +1954,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   let limited = null;
   let poller;
   let namingBound;
+  let visibilityTimer;
+  let visible = false;
   const handlers = {};
   let code;
   if (launch) launch.started = true;
@@ -1963,12 +1980,26 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
     writeFoundRunLine(runId);
     restoreBaseView(project, prep.view, where[1]);
-    named(runId);
+    if (!attempt) named(runId);
     console.error(`hb: run ${runId} started`);
+  };
+  const confirmVisibility = (noStart = false) => {
+    if (!attempt || visible) return;
+    let result;
+    try { result = resolveTaskLaunch(project, guardedId, actor, guardedTaskLaunch.inventory, { named: runId, noStart }); }
+    catch { return; } // The attempt remains durable when Archon is unavailable.
+    if (!result.settled) return;
+    visible = true;
+    clearInterval(visibilityTimer);
+    if (result.row) {
+      if (!runId) nameRun(result.row.id);
+      named(result.row.id);
+    }
   };
   try {
     code = await new Promise((resolve, reject) => {
-      const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
+      const child = spawnTaskArchon(attempt, bin, ['workflow', 'run', workflow, ...where, prep.message],
+        { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig }, detached: DETACHED });
       const out = fs.createWriteStream(log);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {
@@ -1977,7 +2008,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         const text = carry[name] + d.toString();
         carry[name] = text.slice(-120);
         const id = runId ? null : text.match(RUN_ID)?.[1];
-        if (id) nameRun(id);
+        if (id) { nameRun(id); confirmVisibility(); }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
       };
       const exited = () => child.exitCode !== null || child.signalCode !== null;
@@ -1988,7 +2019,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       const own = () => {
         let runs;
         try {
-          runs = namingMs > 0
+          runs = attempt ? guardedTaskLaunch.inventory() : namingMs > 0
             ? completeRunListing((limit) => archonTry(bin, project, ['workflow', 'runs', '--limit', String(limit), '--json'], queryTimeout, plain))
             : archonTry(bin, project, ['workflow', 'runs', '--json'], queryTimeout, plain)?.runs;
         } catch { /* an incomplete inventory cannot prove ownership */ }
@@ -2043,6 +2074,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         if (status === null || ACTIVE.includes(status)) console.error(appendAdvice(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: "${bin}" workflow get ${runId}`, text));
       };
       poller = setInterval(poll, pollMs);
+      if (attempt) visibilityTimer = setInterval(confirmVisibility, 500);
       if (namingMs > 0) namingBound = namingTimer(onNamingBound, namingMs);
       for (const s of STOP_SIGNALS) signals.on(s, (handlers[s] = () => onSignal(s)));
       child.stdout.on('data', tail('stdout'));
@@ -2058,9 +2090,11 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     });
   } finally {
     clearInterval(poller);
+    clearInterval(visibilityTimer);
     clearTimeout(namingBound);
     for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
   }
+  confirmVisibility(true);
   if (bindingError ?? namedError) throw bindingError ?? namedError;
   if (stop) {
     const { signal } = stop;
@@ -2071,7 +2105,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   restoreBaseView(project, prep.view, null, true);
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
-  if (!runId && id) { writeFoundRunLine(id); named(id); }
+  if (!runId && id) { writeFoundRunLine(id); if (!attempt) named(id); }
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (namedError) throw namedError;
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);

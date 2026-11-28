@@ -92,7 +92,7 @@ A project can keep its own copy of hb in a folder of its own and call it by its 
 1. Clone the builder at a plain version tag, such as `0.12.262`, into a folder only this project uses, outside the project's repository:
 
    ```bash
-   git clone --branch <version tag> <hornbook repository URL or folder> <folder>
+   git clone --branch <version tag> "<hornbook repository URL or folder>" "<folder>"
    ```
 
    There is nothing to install: hb has no npm dependencies.
@@ -100,25 +100,26 @@ A project can keep its own copy of hb in a folder of its own and call it by its 
 2. Call it by its path, `node <folder>/bin/hb.mjs <command>`, or give your own shell a short name for it:
 
    ```bash
-   alias hb='node <folder>/bin/hb.mjs'
+   alias hb='node "<folder>/bin/hb.mjs"'
    ```
 
    ```powershell
-   function hb { node <folder>/bin/hb.mjs @args }
+   function hb { node "<folder>/bin/hb.mjs" @args }
    ```
 
-   An agent's shell reads no aliases or profile functions, so give the agent the path: `node <folder>/bin/hb.mjs <command>`.
+   An agent's shell reads no aliases or profile functions, so give it `node "<folder>/bin/hb.mjs" <command>`.
 
 3. Move it to a newer version when the project is ready:
 
    ```bash
-   git -C <folder> fetch --tags
-   git -C <folder> checkout <newer tag>
+   git -C "<folder>" fetch --tags
+   git -C "<folder>" checkout <newer tag>
+   node "<folder>/bin/hb.mjs" --version
    ```
 
-   Then `hb --version` shows the new version; bring the project's release up to it as [Keeping the harness up to date](updating.md#keeping-the-harness-up-to-date) says.
+   Keep using the same path for the commands in [Keeping the harness up to date](updating.md#keeping-the-harness-up-to-date) and to start the next session with `node "<folder>/bin/hb.mjs" start`.
 
-While the `hb` found first on the PATH is another builder, or there is none, `hb --version` (on stderr), the first line of `hb start` and `hb doctor` report `hb from <folder> (this project's own clone, run by path)` and name no central choice. When the `hb` first on the PATH is this same builder, it is reported as shared. In a project whose `package.json` pins `hornbook`, a clone run by path still gets the warning to run the project's own (`npx hb <command>`). When the clone is older than the hb that built the project's release, its refusal names the move: `git -C <folder> fetch --tags`, then a checkout of that hb's version tag or a newer one, by whoever keeps the clone.
+The example tag `0.12.262` predates by-path reporting and labels the clone as shared. With a builder that includes by-path reporting, `--version` (on stderr), `start` and `doctor` report `hb from <folder> (this project's own clone, run by path)` while the first `hb` on PATH is another builder or PATH has no `hb`. They report the builder as shared if it is also the first `hb` on PATH. In a project whose `package.json` pins `hornbook`, a clone run by path still gets the warning to run the project's own (`npx hb <command>`). When the clone is older than the hb that built the project's release, the refusal asks whoever keeps the clone to fetch the tags and check out that hb's version tag or a newer one.
 
 ## Adding it to a project that already has code
 

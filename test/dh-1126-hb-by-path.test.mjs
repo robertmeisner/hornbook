@@ -38,6 +38,24 @@ test("--version through npm's link to this builder, first on the PATH, stays sha
   }
   assert.equal(version.status, 0, version.stderr);
   assert.match(version.stderr, / \(shared: the hb on the PATH\); this project chose the central hb\n$/);
+  const direct = spawnSync(process.execPath, [CLI, '--version', '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  assert.equal(direct.status, 0, direct.stderr);
+  assert.match(direct.stderr, / \(shared: the hb on the PATH\); this project chose the central hb\n$/);
+});
+
+test('a by-path version call on Windows ignores a shim in the working directory and accepts the entry point case', {
+  skip: process.platform !== 'win32' && 'requires Windows command resolution and a case-insensitive filesystem',
+}, () => {
+  const project = tmp('cwd');
+  const marker = path.join(project, 'shim-ran');
+  fs.writeFileSync(path.join(project, 'hb.cmd'), '@echo ran>shim-ran\r\n');
+  const env = { ...process.env, HB_HOME: path.join(project, '.home'), PATH: noHbPath(path.join(project, 'tools')) };
+  for (const entry of [CLI, path.join(path.dirname(CLI), 'HB.MJS')]) {
+    const result = spawnSync(process.execPath, [entry, '--version', '--project', project], { cwd: project, encoding: 'utf8', env, windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!fs.existsSync(marker), 'the shim outside PATH ran');
+    assert.match(result.stderr, / \(this project's own clone, run by path\)\n$/);
+  }
 });
 
 test('the origin rule: only a start as this builder\'s bin/hb.mjs reads the PATH, and only the same builder there is shared', () => {
@@ -67,8 +85,9 @@ test('the guide has a section on a clone of hb for one project, and its index li
   const rest = text.slice(text.indexOf('\n', start));
   const end = rest.search(/^#{2,3} /m);
   const section = end < 0 ? rest : rest.slice(0, end);
-  for (const needed of ['git clone --branch <version tag>', 'node <folder>/bin/hb.mjs', 'alias hb=', 'function hb', 'git -C <folder> fetch --tags', 'git -C <folder> checkout <newer tag>']) {
+  for (const needed of ['git clone --branch <version tag>', 'node <folder>/bin/hb.mjs', 'alias hb=', 'function hb', 'git -C "<folder>" fetch --tags', 'git -C "<folder>" checkout <newer tag>', 'node "<folder>/bin/hb.mjs" --version']) {
     assert.ok(section.includes(needed), `the section names ${needed}`);
   }
+  assert.match(section, /The example tag `0\.12\.262` predates by-path reporting/);
   assert.ok(fs.readFileSync(path.join(REPO, 'docs/guide.md'), 'utf8').includes('(guide/getting-started.md#a-clone-of-hb-for-one-project)'), 'docs/guide.md links the section');
 });

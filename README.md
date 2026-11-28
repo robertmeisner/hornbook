@@ -17,6 +17,8 @@ Hornbook runs each task through the same recorded workflow: it is groomed into a
 
 From the parent directory of an existing Git project with a test command, clone Hornbook locally and use its CLI. Replace the clone URL and actor with your own. This setup does not run an AI workflow; review the generated checks and model set before applying.
 
+To keep this project's builder on a specific version and update it by tag, see [A clone of hb for one project](docs/guide/getting-started.md#a-clone-of-hb-for-one-project).
+
 ```sh
 git clone <hornbook-url> hornbook
 cd your-project

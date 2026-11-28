@@ -442,12 +442,18 @@ export function cliInvocation(command, { platform = process.platform, env = proc
 
 const CLI_TIMEOUT_MS = 5000;
 
-// The hb on PATH, read from its `version` JSON: absent when it cannot be resolved or `which`/`where` cannot be spawned.
+// The hb on PATH, read from its `version` JSON.
 function cliIdentity(env, timeout) {
-  const found = run(process.platform === 'win32' ? 'where' : 'which', ['hb'], { allowFail: true, env });
+  const windows = process.platform === 'win32';
+  const root = process.env.SystemRoot ?? '';
+  if (windows && !path.isAbsolute(root)) return { state: 'absent' };
+  // An unqualified Windows lookup also searches the working directory, including for where.exe itself.
+  const found = run(windows ? path.join(root, 'System32', 'where.exe') : 'which', [windows ? '$PATH:hb' : 'hb'], { allowFail: true, env });
   const command = found.ok ? cliTarget(found.stdout.split(/\r?\n/), process.platform) : null;
   if (!command) return { state: 'absent' };
-  const invocation = cliInvocation(command, { env });
+  const invocation = cliInvocation(command, {
+    env: windows && !path.isAbsolute(env.ComSpec ?? '') ? { ...env, ComSpec: path.join(root, 'System32', 'cmd.exe') } : env,
+  });
   const result = run(invocation.file, invocation.args, { allowFail: true, timeout, windowsVerbatimArguments: invocation.windowsVerbatimArguments, env });
   let builder;
   try { builder = JSON.parse(result.stdout).builder; } catch { /* unreadable identity */ }
@@ -967,8 +973,10 @@ export function hbOrigin(project, argv1 = compiled ? process.execPath : process.
   let kind = inside(here, builderRoot) ? 'self' : self.startsWith(path.join(here, 'node_modules') + path.sep) ? 'project' : 'shared';
   // The folder by its real path and the file by its own name, so a link named hb is not this builder's bin/hb.mjs.
   const real = (file) => { try { return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file)); } catch { return null; } };
+  const entry = kind === 'shared' && real(self);
+  const own = entry && real(path.join(builderRoot, 'bin', 'hb.mjs'));
   // shortcut: a clone with the same files as the PATH's hb reads as shared, since `hb version` cannot tell them apart.
-  if (kind === 'shared' && real(self) === real(path.join(builderRoot, 'bin', 'hb.mjs')) && cli().state !== 'same') kind = 'path';
+  if (own && path.relative(own, entry) === '' && cli().state !== 'same') kind = 'path';
   let pinned = null;
   try { const pkg = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8')); pinned = pkg.devDependencies?.hornbook ?? pkg.dependencies?.hornbook ?? null; } catch { /* no package.json: the central route */ }
   const chosen = kind === 'self' ? null : pinned ? 'project' : kind !== 'path' && exists(manifestPath(project)) ? 'central' : null;

@@ -164,7 +164,7 @@ for (const [input, reader, edit, pattern, diagnostic] of missedReaders) {
     if (!readersFixture) {
       readersFixture = fixture({ [QUICK_ONLY]: true });
       for (const file of ['src', 'bin', 'components', 'docs', 'package.json', 'README.md',
-        ...['backlog-helpers', 'release-fixture', 'guide-text', 'temp-root', 'test-root', 'run-suite', 'process-leaks',
+        ...['backlog-helpers', 'release-fixture', 'guide-text', 'path-tools', 'temp-root', 'test-root', 'run-suite', 'process-leaks',
           ...missedReaders.map(([, name]) => `${name}.test`)].map((name) => `test/${name}.mjs`)]) {
         fs.cpSync(path.join(repo, file), path.join(readersFixture, file), { recursive: true });
       }

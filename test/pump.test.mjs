@@ -339,6 +339,16 @@ test('the pump tells the fast-lane confirmation once and grooms the task without
   assert.equal(p.lines.filter((line) => line.includes(command)).length, 1);
 });
 
+test('the pump skips a groom when the fast lane was confirmed after the brief read', async () => {
+  const p = fake({
+    refining: ['DH-50', 'DH-51'],
+    stages: { 'DH-50': { fastLane: { selected: true, eligible: false }, fastLaneProposal: null } },
+  });
+  // The brief has no approval decision yet. The fresh status sees the selection while READY is still pending.
+  assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
+});
+
 test('a REFINING task whose launch proof appears while the pump reads its stage again is not groomed, and the next one is', async () => {
   const p = fake({ refining: ['DH-53', 'DH-54'] });
   // The coordinator's hand launch of DH-53 writes its proof while the pump's stage read of DH-53 runs.

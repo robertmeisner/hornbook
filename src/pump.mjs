@@ -345,6 +345,8 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       tell(`stage:${t.id}:${fresh?.stage}:${fresh?.condition ?? ''}`, `${t.id} is ${fresh?.stage ?? 'of no known stage'}${fresh?.condition ? ` and ${fresh.condition}` : ''} now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom`);
       continue;
     }
+    // A lane confirmed since the brief read is still REFINING while the PO's approval is pending.
+    if (fresh.fastLane?.selected) continue;
     if (fresh.fastLaneProposal?.eligible) {
       need(`fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}, then confirm with ${fresh.fastLaneProposal.command}`);
       continue;

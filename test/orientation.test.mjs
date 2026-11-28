@@ -286,12 +286,12 @@ test('a project behind this hb is told once that a newer hb is available', () =>
   assertNotice(read(unattended));
 
   const terminalEnv = { ...cleanEnv(), HB_HOME: tmp('terminal-home') };
-  const terminalGate = (project, version, release) => releaseGate({
-    project, active: { release, builder: OLD }, cmd: 'task', args: ['list'],
+  const terminalGate = (project, version, release, cmd = 'task') => releaseGate({
+    project, active: { release, builder: OLD }, cmd, args: cmd === 'task' ? ['list'] : [],
     me: { version }, env: terminalEnv, terminal: () => true,
   }).lines.join('\n');
-  assert.match(terminalGate(project, '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);
-  assert.doesNotMatch(terminalGate(project, '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);
+  assert.match(terminalGate(project, '1.0.0', 'fx-1.0.0', 'start'), NEWER_NOTICE);
+  assert.doesNotMatch(terminalGate(project, '1.0.0', 'fx-1.0.0', 'changes'), NEWER_NOTICE);
   const alias = path.join(tmp('alias'), 'project');
   fs.symlinkSync(project, alias, 'junction');
   assert.doesNotMatch(terminalGate(alias, '1.0.0', 'fx-1.0.0'), NEWER_NOTICE);

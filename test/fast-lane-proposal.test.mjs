@@ -12,7 +12,6 @@ test('status proposes the fast lane only when the task meets every sign', () => 
   task(project, ['init', '--prefix', 'DH'], { as: coordinator });
   const [file, card] = taskFile(id, { title: 'Task 1' });
   const original = card.replace('status: REFINING', 'status: IDEA');
-  // Supply a complete, never-drafted card: ordinary normative saves themselves record a draft receipt.
   const save = (text) => importCommits(remote, 'refs/heads/hb/backlog', [{ files: { [file]: text } }]);
   save(original);
   const proposal = {
@@ -73,7 +72,12 @@ test('status proposes the fast lane only when the task meets every sign', () => 
   const changed = status();
   assert.equal(changed.stage, 'REFINING');
   assert.deepEqual(changed.fastLaneProposal, proposal);
-  task(project, ['record', id, 'draft', '--file', writeJsonFile(tmp(), 'draft.json', {})], { as: coordinator });
+  const run = 'groom-run', node = 'draft-r1';
+  const draft = {
+    task: id, type: 'draft', run, node, role: 'drafter', taskVersion: changed.version,
+    actor: { id: `archon:${run}:${node}`, kind: 'workflow-node', host: 'codex', model: 'test', session: run },
+  };
+  task(project, ['record-batch', '--file', writeJsonFile(tmp(), 'groom.json', { receipts: [draft] })], { as: coordinator });
   assert.equal(status().fastLaneProposal, null);
   save(card.replace('Do DH-1.', 'Change DH-1.'));
   assert.equal(status().fastLaneProposal, null);
@@ -83,5 +87,15 @@ test('status proposes the fast lane only when the task meets every sign', () => 
   const edited = task(project, ['status', 'DH-2', '--json']);
   assert.equal(edited.stage, 'REFINING');
   assert.deepEqual(task(project, ['history', 'DH-2', '--json']).history.map((r) => r.type), ['draft']);
-  assert.equal(edited.fastLaneProposal, null);
+  assert.deepEqual(edited.fastLaneProposal, {
+    ...proposal,
+    command: `hb task fast-lane DH-2 --attest observable --as ${coordinator}`,
+  });
+  task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'grill.json', { findings: [] })], { as: 'claude:reviewer' });
+  const reviewed = task(project, ['status', 'DH-2', '--json']);
+  assert.equal(reviewed.fastLaneProposal, null);
+  refine(project, 'DH-2', coordinator, { description: 'Change DH-2.' });
+  const revised = task(project, ['status', 'DH-2', '--json']);
+  assert.notEqual(revised.version, reviewed.version);
+  assert.equal(revised.fastLaneProposal, null);
 });

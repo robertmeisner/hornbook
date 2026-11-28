@@ -59,7 +59,7 @@ globalThis.fetch = async (url, options = {}) => {
 };
 `;
 
-test('AC 5, AC 6: hb tools announces each missing tool on stderr before downloading, leaves JSON on stdout, and is silent about installed ones', () => {
+test('AC 5, AC 6: hb tools announces each missing tool on stderr before downloading, leaves JSON on stdout, and is silent about installed ones', { skip: !!process.env.HB_TEST_BIN && 'fakes a process through a Node --require preload, which a compiled hb does not load' }, () => {
   const w = world();
   const shim = path.join(w.root, 'fetch-shim.cjs');
   const log = path.join(w.root, 'fetch.log');

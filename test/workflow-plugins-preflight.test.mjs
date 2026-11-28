@@ -165,13 +165,19 @@ test('plugin listing uses the pinned-release step PATH without writing shims or 
   f.release.tools = { rtk };
   writeFile(toolPath('rtk', rtk, f.env), '');
   f.install(f.project);
-  const stepBin = stepEnv(f.env, { rtk }).PATH.split(path.delimiter)[0];
-  const stepClaude = path.join(stepBin, 'claude');
-  writeFile(stepClaude, fs.readFileSync(f.script, 'utf8').replace(
-    "fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8')", `'${JSON.stringify([{ id: 'hb-read-guard@skills-dir', enabled: true }])}'`));
-  fs.chmodSync(stepClaude, 0o755);
-  const shim = path.join(stepBin, 'hb');
-  fs.unlinkSync(shim);
+  // The CLI's step folder is named by the runtime of the hb under test: under npm run test:bin the binary (DH-1119), while
+  // prepareFixture runs in this Node process. Under npm test the two folders are one.
+  const runtime = process.env.HB_TEST_BIN ? { node: process.env.HB_TEST_BIN, compiled: true, bun: true } : {};
+  const stepBin = stepEnv(f.env, { rtk, ...runtime }).PATH.split(path.delimiter)[0];
+  const nodeBin = stepEnv(f.env, { rtk }).PATH.split(path.delimiter)[0];
+  const [stepClaude, nodeClaude] = [stepBin, nodeBin].map((dir) => path.join(dir, 'claude'));
+  for (const file of new Set([stepClaude, nodeClaude])) {
+    writeFile(file, fs.readFileSync(f.script, 'utf8').replace(
+      "fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8')", `'${JSON.stringify([{ id: 'hb-read-guard@skills-dir', enabled: true }])}'`));
+    fs.chmodSync(file, 0o755);
+  }
+  const [shim, nodeShim] = [stepBin, nodeBin].map((dir) => path.join(dir, 'hb'));
+  for (const file of new Set([shim, nodeShim])) fs.unlinkSync(file);
   const result = cliPreflight(f);
   const lists = () => f.readCalls().filter((call) => call.args[0] === 'plugin').map((call) => call.stub);
   assert.deepEqual({ status: result.status, lists: lists() }, { status: 0, lists: [stepClaude] }, result.stdout);
@@ -179,8 +185,8 @@ test('plugin listing uses the pinned-release step PATH without writing shims or 
   assert.ok(!fs.existsSync(f.env.ARCHON_HOME));
   assert.ok(!fs.existsSync(path.join(f.project, '.harness/runs.jsonl')));
   assert.throws(() => prepareFixture(f), /pins no Archon tool/);
-  assert.deepEqual(lists(), [stepClaude, stepClaude]);
-  assert.ok(fs.existsSync(shim));
+  assert.deepEqual(lists(), [stepClaude, nodeClaude]);
+  assert.ok(fs.existsSync(nodeShim));
 });
 
 test('preflight reports a step PATH setup failure before listing any plugin', () => {

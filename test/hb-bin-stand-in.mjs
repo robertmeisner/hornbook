@@ -3,6 +3,8 @@
 // with the other arguments. Every other start is untouched. With HB_TEST_BIN_LOG set, each rewritten start and its exit
 // status (and, for spawnSync, the first error line of stderr) is appended there as one JSON line.
 // Run as a script (npm run test:bin [-- files]) it puts itself on NODE_OPTIONS and runs the suite with those arguments.
+// A rewritten start gets a proxy that refuses every connection but to this machine: Bun ignores the Node --require
+// fetch fakes some tests use, and the task permits no download outside the build step, so the binary reaches no network.
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
@@ -32,31 +34,34 @@ const logged = (fn, args, r) => {
   else if (fn === 'spawn') r.on('close', (status, signal) => log({ ...at, status, signal }));
   return r;
 };
+const NO_NETWORK = { HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9', http_proxy: 'http://127.0.0.1:9', NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1' };
+const guarded = (options) => ({ ...options, env: { ...(options?.env ?? process.env), ...NO_NETWORK } });
 // Each patch forwards its own parameters, as test/windows-hidden.test.mjs requires, after a rewrite of an hb start.
-const rewrite = (file, args) => (isHb(file, args) ? [BIN, args.slice(1), true] : [file, args, false]);
+const rewrite = (file, args, options) => (isHb(file, args) ? [BIN, args.slice(1), guarded(options), true] : [file, args, options, false]);
 if (BIN) {
   const originalSpawn = cp.spawn;
   cp.spawn = function spawn(file, args, options) {
     let hb;
-    [file, args, hb] = rewrite(file, args);
+    [file, args, options, hb] = rewrite(file, args, options);
     const r = originalSpawn.call(this, file, args, options);
     return hb ? logged('spawn', args, r) : r;
   };
   const originalSpawnSync = cp.spawnSync;
   cp.spawnSync = function spawnSync(file, args, options) {
     let hb;
-    [file, args, hb] = rewrite(file, args);
+    [file, args, options, hb] = rewrite(file, args, options);
     const r = originalSpawnSync.call(this, file, args, options);
     return hb ? logged('spawnSync', args, r) : r;
   };
   const originalExecFile = cp.execFile;
   cp.execFile = function execFile(file, args, options, callback) {
-    [file, args] = rewrite(file, args);
+    if (typeof options === 'function') [options, callback] = [undefined, options];
+    [file, args, options] = rewrite(file, args, options);
     return originalExecFile.call(this, file, args, options, callback);
   };
   const originalExecFileSync = cp.execFileSync;
   cp.execFileSync = function execFileSync(file, args, options) {
-    [file, args] = rewrite(file, args);
+    [file, args, options] = rewrite(file, args, options);
     return originalExecFileSync.call(this, file, args, options);
   };
   syncBuiltinESMExports();

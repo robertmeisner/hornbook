@@ -64,6 +64,8 @@ try {
 try { fs.writeFileSync(handoff, `${JSON.stringify({ loadAverage: loadAverage(), note })}\n`); } catch { /* the host records null */ }
 if (refused) process.exit(1);
 
+// Bun's switch (DH-1112) was for this script only: a Bun-compiled program the project's check starts must not inherit it.
+delete process.env.BUN_BE_BUN;
 // The check joins this process's group (the host spawned this process detached), so the group led by the recorded
 // supervisor reaches the check and everything it starts.
 const env = !note && held?.custody ? { ...process.env, [CUSTODY_ENV]: held.custody } : process.env;

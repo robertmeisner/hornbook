@@ -70,3 +70,28 @@ test('the build step refuses an unknown target before it downloads anything', ()
   assert.equal(r.stdout, '');
   assert.equal(r.stderr, 'build-hb-binary: --target must be one of linux-x64, windows-x64\n');
 });
+
+test('the check and setup supervisors start the project command without the switch they were started with', { skip: process.platform === 'win32' && 'the command is a POSIX shell line' }, () => {
+  const env = { ...process.env, BUN_BE_BUN: '1' };
+  const src = path.join(import.meta.dirname, '..');
+  const check = spawnSync(process.execPath, [path.join(src, 'components/backlog/lib/heavy-check-run.mjs'), '', '', path.join(root, 'handoff.json'), 'echo switch=${BUN_BE_BUN-none}'], { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(check.status, 0, check.stderr);
+  assert.equal(check.stdout, 'switch=none\n');
+  const result = path.join(root, 'setup.json');
+  const setup = spawnSync(process.execPath, [path.join(src, 'src/setup-supervisor.mjs'), result, '60000', 'sh', '-c', 'echo switch=${BUN_BE_BUN-none}'], { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(setup.status, 0, setup.stderr);
+  assert.equal(setup.stdout, 'switch=none\n');
+  assert.equal(JSON.parse(fs.readFileSync(result, 'utf8')).status, 0);
+});
+
+test('the stand-in runs the binary for an hb start with a proxy that keeps it off the network', { skip: process.platform === 'win32' && 'the stand-in binary is a POSIX shell script' }, () => {
+  const binary = path.join(root, 'net-bin');
+  fs.writeFileSync(binary, '#!/bin/sh\necho "$* proxy=${HTTPS_PROXY-none} ${http_proxy-none} no=${NO_PROXY-none} keep=${KEEP-none}"\n', { mode: 0o755 });
+  const standIn = path.join(import.meta.dirname, 'hb-bin-stand-in.mjs');
+  const script = `import cp from 'node:child_process';
+process.stdout.write(cp.spawnSync(process.execPath, ['/x/bin/hb.mjs', '--version'], { env: { ...process.env, KEEP: '1' }, encoding: 'utf8' }).stdout);
+process.stdout.write(cp.execFileSync(process.execPath, ['/x/bin/hb.mjs', 'brief'], { encoding: 'utf8' }));`;
+  const r = spawnSync(process.execPath, ['--import', standIn, '--input-type=module', '-e', script], { env: { ...process.env, HB_TEST_BIN: binary }, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '--version proxy=http://127.0.0.1:9 http://127.0.0.1:9 no=localhost,127.0.0.1,::1 keep=1\nbrief proxy=http://127.0.0.1:9 http://127.0.0.1:9 no=localhost,127.0.0.1,::1 keep=none\n');
+});

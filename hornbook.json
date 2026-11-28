@@ -93,5 +93,12 @@
     "claude",
     "codex",
     "pi"
-  ]
+  ],
+  "providers": {
+    "pi": {
+      "keys": {
+        "google": "GEMINI_API_KEY"
+      }
+    }
+  }
 }

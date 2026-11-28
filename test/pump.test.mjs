@@ -220,36 +220,36 @@ test('a build that does not start keeps its claim and stops further claims for t
 
 const REFUSED = { error: 'the branch names an older harness release' };
 
-function releaseRefusals() {
-  const project = path.join(TEST_TMP, 'pump-release-gate');
-  const hb = (version) => ({ version, fingerprint: version.startsWith('1') ? 'a'.repeat(64) : 'b'.repeat(64) });
-  return ['ahead', 'behind'].map((direction) => {
-    const [projectVersion, launcherVersion] = direction === 'ahead' ? ['2.0.0', '1.0.0'] : ['1.0.0', '2.0.0'];
-    const gate = releaseGate({
-      project, active: { release: `hornbook-${projectVersion}`, builder: hb(projectVersion) },
-      me: hb(launcherVersion), cmd: 'run', args: ['hornbook-task'], opts: { task: 'DH-10' }, env: {},
-    });
-    assert.equal(gate.state, direction);
-    assert.equal(gate.refuse, true);
-    return pumpStartResult({ ok: false, status: 1, stdout: '', stderr: gate.lines.join('\n') });
+function olderHbRefusal() {
+  const gate = releaseGate({
+    project: path.join(TEST_TMP, 'pump-release-gate'),
+    active: { release: 'hornbook-2.0.0', builder: { version: '2.0.0', fingerprint: 'b'.repeat(64) } },
+    me: { version: '1.0.0', fingerprint: 'a'.repeat(64) },
+    cmd: 'run', args: ['hornbook-task'], opts: { task: 'DH-10' }, env: {},
   });
+  assert.equal(gate.state, 'ahead');
+  assert.equal(gate.refuse, true);
+  return pumpStartResult({ ok: false, status: 1, stdout: '', stderr: gate.lines.join('\n') });
 }
 
-test('an older hb lets the next READY claim proceed while an older project still stops it', async () => {
-  const [ahead, behind] = releaseRefusals();
+test('an older hb lets the next READY claim proceed while a legacy older-project refusal stops it', async () => {
+  // Captured from releaseGate at ad8d431d898e. DH-1130 made this direction advisory.
+  const behind = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: this project's harness is release hornbook-1.0.0, built by hb 1.0.0 (aaaaaaaaaaaa); the hb you called is 2.0.0 (bbbbbbbbbbbb)
+hb: its skills, workflows and task script are older than this hb, so new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions (accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save, new) still run; nothing was written. The update: hb upgrade --bump patch (it says itself when a run in progress holds it)
+hb: who: hb checks no role for it; by the shipped rules the project's coordinator runs it. If that is not you, tell them: "hb 2.0.0 refuses in this project because its release hornbook-1.0.0 is older; please run hb upgrade --bump patch". Then hb start --as <host>:<name>. Before updating, local guide for active hornbook-1.0.0 is missing, empty or unreadable; keep the supported update and start sequence above.` });
   const olderProject = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': behind } });
   await olderProject.cycle(2, 0);
   assert.deepEqual(olderProject.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10']);
   assert.match(olderProject.needs().join('\n'), /claims no further task/);
 
-  const olderHb = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': ahead }, claimReceipts: { 'DH-10': 'original' } });
+  const olderHb = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': olderHbRefusal() }, claimReceipts: { 'DH-10': 'original' } });
   assert.deepEqual(await olderHb.cycle(2, 0), { builds: 1, grooms: 0 });
   assert.deepEqual(olderHb.calls, ['claim DH-10', 'start hornbook-task DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
   assert.deepEqual(olderHb.needs(), []);
 });
 
 test('after a refresh and launcher wait only the original claim gets an early build, once', async () => {
-  const [ahead] = releaseRefusals();
+  const ahead = olderHbRefusal();
   const brief = { claims: [], next: [] }, stages = {};
   const p = fake({
     brief, stages, ready: ['DH-10', 'DH-11'], claimReceipts: { 'DH-10': 'original-10', 'DH-11': 'original-11' },
@@ -297,7 +297,7 @@ test('the launcher refuses a replacement that arrives after the pump checked the
 });
 
 test('a deferred build rereads running and launch records after refreshing', async () => {
-  const [ahead] = releaseRefusals();
+  const ahead = olderHbRefusal();
   for (const competingRecord of ['running', 'launch']) {
     const id = 'DH-10', actor = { id: ACTOR };
     const brief = { claims: [], next: [] };
@@ -329,7 +329,7 @@ test('a deferred build rereads running and launch records after refreshing', asy
 });
 
 test('a generic refusal after the launcher wait uses only the READY path’s remaining refresh allowance', async () => {
-  const [ahead] = releaseRefusals();
+  const ahead = olderHbRefusal();
   for (const refreshed of [false, true]) {
     const brief = { claims: [], next: [] }, stages = {}, ready = ['DH-10'];
     const actor = { id: ACTOR };
@@ -353,7 +353,7 @@ test('a generic refusal after the launcher wait uses only the READY path’s rem
 });
 
 test('a groom refused by the older launcher starts in the first eligible cycle after catch-up', async () => {
-  const [ahead] = releaseRefusals();
+  const ahead = olderHbRefusal();
   const p = fake({ refining: ['DH-20'], starts: { 'hornbook-groom DH-20': [ahead, { run: 'groom-20' }] } });
   assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 0 });
   assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 1 });
@@ -363,7 +363,7 @@ test('a groom refused by the older launcher starts in the first eligible cycle a
 });
 
 test('a persistent release mismatch across builds and grooms is reported once', async () => {
-  const [ahead] = releaseRefusals();
+  const ahead = olderHbRefusal();
   const p = fake({
     ready: ['DH-10'], refining: ['DH-20'], starts: { 'hornbook-task DH-10': ahead, 'hornbook-groom DH-20': ahead },
     claimReceipts: { 'DH-10': 'original' },

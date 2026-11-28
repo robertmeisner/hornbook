@@ -3389,8 +3389,8 @@ function groomStepTools(nodeId, { steps, folder, budgets }) {
 const sameBytes = (a, b) => exists(a) && exists(b) && fs.readFileSync(a).equals(fs.readFileSync(b));
 
 // The limit outcome of a failed groom run: null unless the cycle node failed with its limit message. The returned
-// problems then say why the run's record and artifacts do not show a run that used every round and kept every round's
-// evidence; the caller applies a proposal only when the list is empty and nothing else is wrong.
+// problems then say why the run's record and artifacts do not account for every round; the caller applies a proposal
+// only when the list is empty and nothing else is wrong.
 export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expected }) {
   const byId = new Map(nodes.map((n) => [n.nodeId, n]));
   // Archon 0.14 gives a failed exec node no outputPreview: its last output line is the tail of the node's error,
@@ -3412,13 +3412,21 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
   const missing = expected.filter((id) => !byId.has(id));
   if (extra.length) add(`unexpected node ${extra.join(', ')}`);
   if (missing.length) add(`node ${missing.join(', ')} is missing`);
+  const rounds = Array.from({ length: limit }, (_, i) => i + 1);
+  const refused = new Set(rounds.slice(0, -1).filter((n) =>
+    byId.get(`check-proposal-r${n}`)?.state === 'failed' && proposalRefusal(artifacts, n)));
   for (const id of expected) {
     const state = byId.get(id)?.state;
-    const want = id === cycle || id === 'final-gate' ? 'failed' : 'completed';
+    const [, step, round] = id.match(/^(.+)-r([1-9]\d*)$/) ?? [];
+    let want = id === cycle || id === 'final-gate' ? 'failed' : 'completed';
+    if (refused.has(Number(round))) {
+      if (step === 'check-proposal') want = 'failed';
+      if (/^(?:resume-route|grill-(?:structure|risk)(?:-fresh)?|save-grills|synthesis-route|synthesize(?:-fresh)?|save-synthesis)$/.test(step)) want = 'skipped';
+    }
     // The route runs exactly one of a node and its fresh twin; the other is skipped.
     const twin = id.replace(/^(.+?)(-fresh)?-r(\d+)$/, (_, base, fresh, n) => `${base}${fresh ? '' : '-fresh'}-r${n}`);
     const pair = twin !== id && expected.includes(twin);
-    if (state === 'skipped' && pair && byId.get(twin)?.state === 'completed') continue;
+    if (want === 'completed' && state === 'skipped' && pair && byId.get(twin)?.state === 'completed') continue;
     if (state !== want) add(`${id} is ${state ?? 'absent'}, expected ${want}`);
   }
   const dir = path.join(artifacts, 'rounds');
@@ -3427,9 +3435,11 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
     if (ROUND.test(name)) numbers.push(Number(name));
     else add(`folder rounds/${name} is not a round number`);
   }
-  const rounds = Array.from({ length: limit }, (_, i) => i + 1);
   for (const n of numbers) if (!rounds.includes(n)) add(`rounds/${n} is beyond the limit of ${limit}`);
   for (const n of rounds) {
+    const tick = output(`${cycle}-check-r${n}`).trim();
+    if (tick !== 'open') add(`${cycle}-check-r${n} printed ${JSON.stringify(tick)}, not "open"`);
+    if (refused.has(n)) continue;
     const at = (f) => path.join(dir, String(n), f);
     if (!numbers.includes(n)) { add(`round ${n} is missing`); continue; }
     const round = jsonOrNull(at('round.json'));
@@ -3459,8 +3469,6 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
     const printedHash = output(`save-synthesis-r${n}`).match(new RegExp(`^save-synthesis round ${n} sha256 ([0-9a-f]{32})$`, 'm'));
     if (!printedHash) add(`save-synthesis-r${n} did not print the hash of its saved synthesis`);
     else if (!exists(at('synthesis.json')) || hash32(at('synthesis.json')) !== printedHash[1]) add(`round ${n}'s synthesis.json does not match the hash save-synthesis-r${n} printed`);
-    const tick = output(`${cycle}-check-r${n}`).trim();
-    if (tick !== 'open') add(`${cycle}-check-r${n} printed ${JSON.stringify(tick)}, not "open"`);
   }
   const last = rounds[rounds.length - 1];
   if (!sameBytes(path.join(artifacts, 'synthesis.json'), path.join(dir, String(last), 'synthesis.json'))) add(`the top-level synthesis.json is not round ${last}'s copy`);
@@ -3471,6 +3479,12 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
   const findings = Array.isArray(final?.findings) ? final.findings : [];
   if (!findings.some((f) => f && (f.severity === 'blocker' || f.severity === 'should'))) add(`round ${last}'s synthesis has no blocker or should finding`);
   return { limit, problems };
+}
+
+function proposalRefusal(artifacts, round) {
+  let text;
+  try { text = fs.readFileSync(path.join(artifacts, 'refusals', `${round}.txt`), 'utf8'); } catch { return null; }
+  return text.split('\n').find((line) => line.startsWith('GATE FAILED:')) ?? null;
 }
 
 // The refused rounds a settled groom run repaired: Archon marks a run failed when any node fails, and a refused proposal
@@ -3486,9 +3500,7 @@ export function refusedRounds(nodes, artifacts, { status, cycle }) {
   for (const { nodeId } of failed) {
     const round = Number(nodeId.match(/^check-proposal-r([1-9]\d*)$/)?.[1]);
     if (!round) return null;
-    let text;
-    try { text = fs.readFileSync(path.join(artifacts, 'refusals', `${round}.txt`), 'utf8'); } catch { return null; }
-    const line = text.split('\n').find((l) => l.startsWith('GATE FAILED:'));
+    const line = proposalRefusal(artifacts, round);
     if (!line) return null;
     rounds.push({ round, reason: line.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 300) });
   }

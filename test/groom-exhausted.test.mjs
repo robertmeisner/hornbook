@@ -28,24 +28,21 @@ function gate(cwd, args, caller = {}, input = '') {
   return spawnSync(process.execPath, [GATE, ...args], { cwd, env, input, encoding: 'utf8', windowsHide: true });
 }
 
-// Every node the expanded workflow holds for a run of `limit` rounds: the two opening nodes, each round's eight nodes
-// (from round 2 also the resume route and the fresh twins of the reviewers and the synthesis), then the failed cycle and
-// the two gates after it.
+// The round nodes from the expanded workflow, including the resume route and fresh twins from round 2.
 function expectedFor(limit) {
   const ids = ['provenance', 'load'];
   for (let n = 1; n <= limit; n++) {
     ids.push(`draft-r${n}`, `check-proposal-r${n}`, ...(n > 1 ? [`resume-route-r${n}`] : []), `grill-structure-r${n}`, ...(n > 1 ? [`grill-structure-fresh-r${n}`] : []), `grill-risk-r${n}`, ...(n > 1 ? [`grill-risk-fresh-r${n}`] : []),
-      `save-grills-r${n}`, `synthesize-r${n}`, ...(n > 1 ? [`synthesize-fresh-r${n}`] : []), `save-synthesis-r${n}`, `${CYCLE}-check-r${n}`);
+      `save-grills-r${n}`, `synthesis-route-r${n}`, `synthesize-r${n}`, ...(n > 1 ? [`synthesize-fresh-r${n}`] : []), `save-synthesis-r${n}`, `${CYCLE}-check-r${n}`);
   }
   ids.push(CYCLE, 'integrity', 'final-gate');
   return ids;
 }
 
-// The real round files the gate writes, and the node outputs it prints for them: a complete, honest run of 2 rounds
-// that never settled, so the cycle and final-gate failed.
-let base;
-function baseRun() {
-  if (base) return base;
+// Build each fixture once with the real gate. The rounds never settle, so the cycle and final-gate fail.
+const bases = new Map();
+function baseRun(limit = 2) {
+  if (bases.has(limit)) return bases.get(limit);
   const cwd = tmp('hb-exhausted-');
   fs.mkdirSync(path.join(cwd, '.harness/bin/lib'), { recursive: true });
   fs.copyFileSync(path.join(repoRoot, 'components/backlog/lib/format.mjs'), path.join(cwd, '.harness/bin/lib/format.mjs'));
@@ -60,7 +57,6 @@ function baseRun() {
     { nodeId: 'load', state: 'completed', outputPreview: `DH-33 version ${task.version.slice(0, 12)} at ledger ${'a'.repeat(12)}` },
   ];
   const add = (nodeId, state, outputPreview = null) => nodes.push({ nodeId, state, outputPreview });
-  const limit = 2;
   for (let n = 1; n <= limit; n++) {
     const proposal = gate(cwd, ['proposal', 'art', String(n)], as(`check-proposal-r${n}`));
     assert.equal(proposal.status, 0, proposal.stderr);
@@ -76,6 +72,7 @@ function baseRun() {
       add(`${g}-r${n}`, 'completed');
     }
     add(`save-grills-r${n}`, 'completed', saved.join('\n'));
+    add(`synthesis-route-r${n}`, 'completed', 'merge');
     add(`synthesize-r${n}`, 'completed');
     const synth = gate(cwd, ['save-synthesis', 'art', String(n)], as(`save-synthesis-r${n}`), JSON.stringify({ findings: [{ id: 'S1', severity: 'should', text: 'still open' }] }));
     assert.equal(synth.status, 0, synth.stderr);
@@ -85,13 +82,14 @@ function baseRun() {
   add(CYCLE, 'failed', `${CYCLE} reached its limit of ${limit} rounds without settling`);
   add('integrity', 'completed');
   add('final-gate', 'failed');
-  base = { art, nodes, limit };
-  return base;
+  const run = { art, nodes, limit };
+  bases.set(limit, run);
+  return run;
 }
 
 // A copy a case may damage: its own artifact tree and a deep copy of the node record.
-function copyOf() {
-  const { art, nodes, limit } = baseRun();
+function copyOf(rounds) {
+  const { art, nodes, limit } = baseRun(rounds);
   const dir = tmp('hb-exhausted-case-');
   fs.cpSync(art, path.join(dir, 'art'), { recursive: true });
   return { art: path.join(dir, 'art'), nodes: structuredClone(nodes), limit };
@@ -99,6 +97,54 @@ function copyOf() {
 
 const outcomeOf = (run, patch = {}) => limitOutcome(run.nodes, run.art, {
   run: RUN, status: 'failed', cycle: CYCLE, limit: run.limit, expected: expectedFor(run.limit), ...patch,
+});
+
+function refuseRound(run, n) {
+  const refusal = 'GATE FAILED: proposal.md refused: text outside any section';
+  writeFile(path.join(run.art, 'refusals', `${n}.txt`), `${refusal}\n`);
+  fs.rmSync(path.join(run.art, 'rounds', String(n)), { recursive: true });
+  Object.assign(node(run.nodes, `check-proposal-r${n}`), {
+    state: 'failed', outputPreview: null, error: `Bash node 'check-proposal-r${n}' failed [exit 1]: ${refusal}`,
+  });
+  for (const step of run.nodes) {
+    if (!step.nodeId.endsWith(`-r${n}`) || [`draft-r${n}`, `check-proposal-r${n}`, `${CYCLE}-check-r${n}`].includes(step.nodeId)) continue;
+    Object.assign(step, { state: 'skipped', outputPreview: null });
+  }
+  // After a refusal the remaining reviewers and synthesis use their fresh twins.
+  for (let next = n + 1; next <= run.limit; next++) {
+    node(run.nodes, `resume-route-r${next}`).outputPreview = 'fresh';
+    for (const step of ['grill-structure', 'grill-risk', 'synthesize']) {
+      node(run.nodes, `${step}-r${next}`).state = 'skipped';
+      node(run.nodes, `${step}-fresh-r${next}`).state = 'completed';
+    }
+  }
+  if (n === run.limit) {
+    for (const file of ['proposal.md', 'synthesis.json']) {
+      fs.copyFileSync(path.join(run.art, 'rounds', String(n - 1), file), path.join(run.art, file));
+    }
+  }
+}
+
+test('a limit run keeps its final proposal after an earlier format refusal', () => {
+  const run = copyOf(3);
+  refuseRound(run, 1);
+  const outcome = outcomeOf(run);
+  assert.deepEqual(outcome, { limit: 3, problems: [] }, outcome.problems.join('\n'));
+  assert.deepEqual(limitVerdict(['gate final-gate is failed'], outcome), { limit: 3 });
+
+  node(run.nodes, 'save-grills-r1').state = 'failed';
+  assert.ok(outcomeOf(run).problems.includes('limit outcome: save-grills-r1 is failed, expected skipped'));
+  node(run.nodes, 'save-grills-r1').state = 'skipped';
+  writeFile(path.join(run.art, 'refusals/1.txt'), 'no format refusal\n');
+  assert.ok(outcomeOf(run).problems.includes('limit outcome: round 1 is missing'));
+});
+
+test('a limit run with its last round refused keeps no proposal', () => {
+  const run = copyOf(3);
+  refuseRound(run, 3);
+  const outcome = outcomeOf(run);
+  assert.ok(outcome.problems.includes('limit outcome: round 3 is missing'));
+  assert.deepEqual(limitVerdict(['gate final-gate is failed'], outcome), { problems: outcome.problems });
 });
 
 // Rewrite a rounding synthesis the way the gate does: both copies are the same bytes.

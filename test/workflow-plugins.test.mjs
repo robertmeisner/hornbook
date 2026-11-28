@@ -9,7 +9,7 @@ import { buildRelease } from '../src/build.mjs';
 import { workflowPluginWarnings } from '../src/doctor.mjs';
 import { install } from '../src/project.mjs';
 import { parseNodes } from '../src/models.mjs';
-import { readJson, walk, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, storeDir, walk, writeFile, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -18,8 +18,9 @@ const fixture = (...p) => path.join(import.meta.dirname, 'fixtures/plugins', ...
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
 
-// The test process has an isolated HOME (test/temp-root.mjs); the installed tools and Archon providers are in the person's own.
-const HOME = os.userInfo().homedir;
+// The test process has an isolated HOME (test/temp-root.mjs); the installed tools and Archon providers are in the account's
+// own, HB_TEST_REAL_HOME (test/run-suite.mjs), which the fresh-clone reproduction points at its empty home.
+const HOME = process.env.HB_TEST_REAL_HOME || os.userInfo().homedir;
 const WORKFLOWS = ['hornbook-groom', 'hornbook-task', 'hornbook-adjudicate'];
 const ARCHON = { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] };
 const local = (p) => ({ kind: 'plugin', source: { type: 'local', path: p } });
@@ -290,7 +291,7 @@ test('doctor warns about a plugin folder only for a release with a Claude step',
 // The CLI pinned in hornbook.lock.json, from the shared tool store; a missing one fails the test below, it never skips.
 function archonBin() {
   const { version, assets } = readJson(path.join(repoRoot, 'hornbook.lock.json')).components.archon;
-  return path.join(HOME, '.dev-harness/tools/archon', version, assets[`${process.platform}-${process.arch}`].name);
+  return path.join(storeDir({ HB_HOME: HOME }), 'tools/archon', version, assets[`${process.platform}-${process.arch}`].name);
 }
 
 // A validation of the claude and mixed releases runs in the probe's own Archon home, with the installed provider plugins linked in, so nothing is registered in the person's home.
@@ -298,7 +299,7 @@ test('the pinned Archon validates every generated workflow of the claude and mix
   const bin = archonBin();
   assert.ok(fs.existsSync(bin), `the Archon CLI pinned in hornbook.lock.json is not installed: ${bin} (run: hb tools)`);
   const plugins = path.join(HOME, '.archon/plugins');
-  assert.ok(fs.existsSync(plugins), 'no Archon provider plugins are installed in ~/.archon/plugins (run: hb tools)');
+  assert.ok(fs.existsSync(plugins), `no Archon provider plugins are installed in ${plugins} (run: hb tools)`);
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'archon-home-'));
   fs.symlinkSync(plugins, path.join(home, 'plugins'), 'junction');
   const env = { ...process.env, HOME, USERPROFILE: HOME, ARCHON_HOME: home, DO_NOT_TRACK: '1' };

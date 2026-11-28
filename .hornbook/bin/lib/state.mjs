@@ -1380,7 +1380,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       else {
         if (decision.order <= verify?.order) reasons.push('the acceptance must follow its verify receipt');
         if (decision.verify !== verify?.file) reasons.push('the acceptance does not bind the current verify receipt');
-        if (!holdsRole(delegations, 'owner', decision.actor, judge, decision.order)) reasons.push(`${decision.actor.id} is not the owner (${judge.meta.owner || 'none named'}) or a delegate`);
+        if (!holdsRole(delegations, 'owner', decision.actor, judge, decision.order)) reasons.push(`${decision.actor.id} is not the owner (${roleHolder(delegations, 'owner', judge, decision.order) || 'none named'}) or a delegate`);
       }
       ok = gate('DONE', reasons);
     }
@@ -1410,7 +1410,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const reasons = [...(roleHolder(delegations, 'owner', judge, decision?.order) ? [] : [NO_OWNER]), ...(!decision ? ['no owner acceptance'] : [
       ...(decision.order <= direct.order ? ['the acceptance must follow its direct record'] : []),
       ...(decision.verify !== direct.file ? ['the acceptance does not bind the current direct record'] : []),
-      ...(!holdsRole(delegations, 'owner', decision.actor, judge, decision.order) ? [`${decision.actor.id} is not the owner (${judge.meta.owner || 'none named'}) or a delegate`] : []),
+      ...(!holdsRole(delegations, 'owner', decision.actor, judge, decision.order) ? [`${decision.actor.id} is not the owner (${roleHolder(delegations, 'owner', judge, decision.order) || 'none named'}) or a delegate`] : []),
       // Who recorded the delivery accepts it only as the owner or the owner's ledger-wide delegate.
       ...(decision.actor.id === direct.actor.id && decision.actor.id !== roleHolder(delegations, 'owner', judge, decision.order) && !ownerWide(delegations, decision.actor, judge, decision.order) ? [`${decision.actor.id} recorded the direct delivery and may not also accept it`] : []),
     ])];

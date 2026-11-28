@@ -50,3 +50,21 @@ test('the smoke script runs init, apply, doctor and run hornbook-selftest in ord
   assert.deepEqual(at, [...at].sort((a, b) => a - b));
   assert.match(smoke, /ci-smoke: failed at step: \$\{failed\}[\s\S]*process\.exit\(1\)/);
 });
+
+// DH-1111: a fresh runner lacks the pinned tools and Archon providers, so every leg prepares them before the suite.
+test('every leg runs the preparation script unconditionally, after setup-node and before npm test', () => {
+  const steps = block('jobs').split(/^ {6}- /m).slice(1);
+  const at = (pattern) => steps.findIndex((s) => pattern.test(s));
+  const prepare = at(/^ {8}run: node scripts\/ci-prepare\.mjs$/m);
+  assert.ok(prepare >= 0, 'no step runs node scripts/ci-prepare.mjs');
+  assert.doesNotMatch(steps[prepare], /^\s*if:/m);
+  assert.ok(at(/^uses: actions\/setup-node@/) < prepare, 'the preparation runs after setup-node');
+  assert.ok(prepare < at(/^ {8}run: npm test$/m), 'the preparation runs before npm test');
+});
+
+test('the fresh-clone reproduction runs the same preparation unless --no-prepare is given, then npm test', () => {
+  const fresh = fs.readFileSync(new URL('../scripts/ci-fresh-clone.mjs', import.meta.url), 'utf8');
+  const prep = fresh.indexOf("'scripts/ci-prepare.mjs'");
+  assert.ok(prep >= 0 && prep < fresh.indexOf("'npm', ['test'"), 'the preparation runs before npm test');
+  assert.match(fresh, /const prepare = !args\.includes\('--no-prepare'\);/);
+});

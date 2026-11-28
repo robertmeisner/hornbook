@@ -144,7 +144,7 @@ The coordinator sets priority at creation and reviews it before each batch and a
    hb deliver APP-1 --as claude:me
    ```
 
-   For a task nobody has claimed at IDEA or REFINING the call launches the `hornbook-groom` workflow, waits for it, records its result and returns `approval-required` with the groomed Description, Scope, Excluded and Acceptance Criteria and the exact `hb task ready` command of step 4, in place of the separate groom, wait and record steps; [the trial driver section](maintainers.md#trial-driver) has the whole decision order and every stop. The workflow is also the by-hand route (the form for a task someone holds, with `--claimed`, and for a run-local message):
+   For a task nobody has claimed at IDEA or REFINING, the call returns `fast-lane-proposed` with the confirmation and decline commands if an eligible task would otherwise be groomed. On the ordinary groom route, the call launches `hornbook-groom`, waits for it and records its result. When only PO approval remains, `approval-required` carries the Description, Scope, Excluded and Acceptance Criteria and the exact `hb task ready` command of step 4. See [the trial driver section](maintainers.md#trial-driver) for the decision order and each stop. The workflow is also the by-hand route (the form for a task someone holds, with `--claimed`, and for a run-local message):
 
    ```bash
    hb run hornbook-groom --task APP-1 --as claude:me

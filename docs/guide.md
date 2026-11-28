@@ -29,6 +29,8 @@ When setting up a project, `hb init` warns if an existing `origin` could expose 
 
 For task, integrate, adjudicate and recheck workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
 
+When an unclaimed task would otherwise be groomed, `hb deliver` can offer the fast lane for confirmation. See [Fast lane for small changes](guide/overview.md#fast-lane-for-small-changes) for the signs it checks.
+
 The guide is this index and the topic files under `guide/`. Each topic file holds whole sections, and each section title below links to its section.
 
 - [`guide/overview.md`](guide/overview.md): what Hornbook is, why it is worth having and how it works.

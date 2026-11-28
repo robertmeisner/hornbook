@@ -161,7 +161,7 @@ Every run has spend limits, set under `limits` in `hornbook.json` and described 
 
 `hb run --check <run-id>` reports the same reason: it reads the `stopped` line `hb run` wrote to `.hornbook/runs.jsonl`, or, without that file, Archon's node error and the run's final spend.
 
-For an [operator stop](guide/runs.md#operator-stops), Archon reports `failed` and `metadata.stop_reason.reason: outcome_unknown`. Wait and check record the blocked result once per occurrence and print the exact run’s recovery. Inspect the step’s effects before explicitly resuming the same run if eligible or preserving the checkout before explicit abandonment. Delivery and the brief show the hold, and automatic retirement and bulk cleanup keep the recorded checkout and branch until resolution is verified.
+For an [operator stop](guide/runs.md#operator-stops), Archon reports `failed` and `metadata.stop_reason.reason: outcome_unknown`. Wait and check record the blocked result once per occurrence and print the exact run’s recovery. They leave uncommitted edits in the checkout. Copy them out before abandoning the run. Inspect the step’s effects before explicitly resuming the same run if eligible or preserving the checkout before explicit abandonment. Delivery and the brief show the hold, and automatic retirement and bulk cleanup keep the recorded checkout and branch until resolution is verified.
 
 ### Continuing a stopped `hornbook-task` run
 

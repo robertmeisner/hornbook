@@ -3,14 +3,14 @@
 // graded by the official SWE-bench harness, and one Markdown report holds the per-instance results and aggregates.
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { runEnv } from './archon.mjs';
+import { gone, runEnv } from './archon.mjs';
 import { comparePairs, selectTasks } from './bench-stats.mjs';
 import { localRemotePath, NEW_PROJECT_LIMITS } from './edit.mjs';
 import { countStep } from './evidence.mjs';
 import { builderIdentity, compiled, startEnv } from './identity.mjs';
-import { Refusal, withLock } from './integrate.mjs';
 import { EFFORTS, MODELS_FILE, parseNodes } from './models.mjs';
 import { manifestPath, statePath, workflowLayout } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -36,6 +36,7 @@ const ARMS = ['harness', 'direct'];
 const STEPS = ['groom', 'build', 'review', 'other'];
 const BATCH_FILE = 'batch.json';
 const BATCH_LOCK = '.bench.lock';
+const BATCH_CLAIMS = '.bench-claims';
 // The Claude Code direct session of one instance is one process; its stream can be large.
 const MAX_BUFFER = 256 * 1024 * 1024;
 
@@ -628,7 +629,7 @@ function checkFolders(ids) {
   const folders = ids.map(folderOf);
   if (new Set(folders.map((f) => f.toLowerCase())).size !== ids.length) fail('bench: two selected instance ids name one work folder');
   for (const folder of folders) {
-    if (!bareFileName(folder) || [BATCH_FILE, BATCH_LOCK, `${BATCH_LOCK}.recover`, 'report.md', 'archon-home'].includes(folder.toLowerCase())) {
+    if (!bareFileName(folder) || [BATCH_FILE, BATCH_LOCK, `${BATCH_LOCK}.recover`, BATCH_CLAIMS, 'report.md', 'archon-home'].includes(folder.toLowerCase())) {
       fail(`bench: instance folder "${folder}" is reserved`);
     }
   }
@@ -677,6 +678,39 @@ function runInstance({ dir, work, instance, settings, env, choice, print, archiv
   return result;
 }
 
+function withBatchClaim(work, run) {
+  const hostname = os.hostname();
+  const host = Buffer.from(hostname).toString('hex');
+  const claims = path.join(work, BATCH_CLAIMS);
+  const name = `${host}.${process.pid}.${randomUUID()}`;
+  const mine = path.join(claims, name);
+  const refuse = (detail) => fail(`bench: work folder ${work} is already in use; ${detail}`);
+  fs.mkdirSync(claims, { recursive: true });
+  fs.mkdirSync(mine);
+  try {
+    // Publish before checking peers. A later claimant sees the earlier one while it holds the work folder.
+    for (const peer of fs.readdirSync(claims)) {
+      if (peer === name) continue;
+      const [peerHost, pid] = peer.split('.');
+      if (peerHost !== host || !gone(Number(pid))) refuse(`check claim ${path.join(claims, peer)} before resuming`);
+    }
+    // Earlier builds left a PID-only recovery marker. Preserve both records and require local evidence of absence.
+    for (const suffix of ['', '.recover']) {
+      const file = path.join(work, BATCH_LOCK + suffix);
+      let owner;
+      try { owner = readJson(file); } catch (err) {
+        if (err.code === 'ENOENT') continue;
+        refuse(`cannot read ${file}; verify its owner before resuming`);
+      }
+      const stale = suffix && typeof owner === 'number' ? gone(owner) : owner?.host === hostname && gone(owner.pid);
+      if (!stale) refuse(`check lock ${file} before resuming`);
+    }
+    return run();
+  } finally {
+    fs.rmdirSync(mine);
+  }
+}
+
 export function bench(project, options = {}) {
   const env0 = options.env ?? process.env;
   if (options.batch !== undefined && (!/^[1-9]\d*$/.test(String(options.batch)) || !Number.isSafeInteger(Number(options.batch)))) {
@@ -685,15 +719,7 @@ export function bench(project, options = {}) {
   const work = path.resolve(options.work ?? path.join(project, '..', 'bench-work'));
   const tree = insideCheckout(work, env0);
   if (tree) fail(`bench: the work folder ${work} is inside the git work tree ${tree}; --work must be outside every checkout`);
-  // Hold the work folder through result discovery, archive, grading and report writes.
-  try {
-    return withLock(path.join(work, BATCH_LOCK), () => runBatch(project, work, options, env0));
-  } catch (err) {
-    if (err instanceof Refusal && err.code === 'lock-held') {
-      fail(`bench: work folder ${work} is already in use; wait for the other invocation before resuming`);
-    }
-    throw err;
-  }
+  return withBatchClaim(work, () => runBatch(project, work, options, env0));
 }
 
 function runBatch(project, work, options, env0) {

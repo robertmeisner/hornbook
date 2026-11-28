@@ -114,7 +114,8 @@ grader's container runs.
 
 All of the command's artifacts (clones, throwaway projects, streams, predictions, grade folders and the report) live
 under the one work folder, kept for inspection. The batch settings are written before the first instance and each
-result is written after grading. Resume rebuilds the report from saved results and renames unfinished instance folders
+result is written after grading. Resume can proceed past work-folder claims whose owners have exited on this machine.
+It rebuilds the report from saved results and renames unfinished instance folders
 aside before retrying them. The retry uses a fresh harness path and Archon home under the work folder, preserving
 the interrupted files. Each other throwaway project also runs with an `ARCHON_HOME` under the work folder. It uses
 the local bare origin `hb init` creates and the shared store and tool cache as any project does, and it removes

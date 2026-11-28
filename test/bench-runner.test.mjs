@@ -675,7 +675,8 @@ test('resume recovers an interrupted lock takeover', async () => {
   assert.deepEqual(armCalls(batch.log(2)), []);
 
   fs.writeFileSync(`${lock}.recover`, String(DEAD_PID));
-  writeJson(`${lock}.recover.recover`, owner);
+  const host = Buffer.from(os.hostname()).toString('hex');
+  fs.mkdirSync(path.join(batch.work, '.bench-claims', `${host}.${DEAD_PID}.abandoned`), { recursive: true });
   const resumed = batch.run(['--resume'], batch.log(3));
   assert.equal(resumed.status, 0, resumed.stderr);
   assert.deepEqual(armStarts(batch.log(3)), startsFor(['epsilon-ok']));

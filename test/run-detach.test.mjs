@@ -57,7 +57,7 @@ fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test',
 spawnSync('git', ['add', '-f', '.harness/active.json', '.harness/ledger.json'], { cwd: p, windowsHide: true });
 spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
 const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
-importHost(ROOT, builder, { HB_HOME: home });
+const host = importHost(ROOT, builder, { HB_HOME: home });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER }));
 const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, process.env[k]]));
@@ -336,7 +336,7 @@ process.stdin.resume();`;
 });
 
 const launchCli = (project, ...args) => {
-  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', project], {
+  const child = spawn(process.execPath, [path.join(host, 'bin/hb.mjs'), ...args, '--project', project], {
     env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '', stderr = '';
@@ -380,6 +380,52 @@ test('the task launch window stays locked before naming and until inventory visi
   assert.equal(unrelated.code, 0, unrelated.stderr);
   assert.equal(JSON.parse(unrelated.stdout).run, otherId);
   assert.equal(calls('run').length, 2);
+});
+
+function deliveryProject() {
+  const { project } = setup();
+  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
+  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+  git(project, 'add', '-f', '.harness/ledger.json');
+  git(project, 'commit', '-qm', 'activate test release');
+  git(project, 'push', '-q', 'origin', 'main');
+  return project;
+}
+
+for (const foreground of [true, false]) test(`the naming barrier covers ${foreground ? 'delivery before run' : 'run before delivery'}`, async (t) => {
+  t.after(cleanup);
+  const project = deliveryProject();
+  const ledgerGroom = () => launchCli(project, 'run', 'hornbook-groom', '--task', 'DH-1', '--as', 'claude:coord');
+  const deliverGroom = () => launchCli(project, 'deliver', 'DH-1', '--as', 'claude:coord', '--admission', 'fixture capacity');
+  const [start, compete] = foreground ? [deliverGroom, ledgerGroom] : [ledgerGroom, deliverGroom];
+  flag('print.none', 'run.unlisted');
+  const first = start();
+  t.after(() => endTree(first.child, { graceMs: 0 }));
+  const who = await Promise.race([peer('run'), first.done.then((result) => { throw new Error(JSON.stringify(result)); })]);
+  allowAnotherRun();
+  flag('run.completes');
+  const early = await compete().done;
+  assert.match(early.stderr + early.stdout, /delivery lock.*DH-1/);
+  assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the ID is printed');
+  who.sock.write('name');
+  const journal = path.join(project, '.harness/runs.jsonl');
+  await until(() => fs.existsSync(journal) && fs.readFileSync(journal, 'utf8').includes(UUID), 'the printed ID to be journaled');
+  const named = await compete().done;
+  assert.match(named.stderr + named.stdout, new RegExp(UUID));
+  assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the printed ID is listed');
+  const message = calls('run')[0].at(-1);
+  publishStandInState(fs, STATE, { runs: [{ id: UUID, workflow_name: 'hornbook-groom', user_message: message, status: 'running',
+    metadata: { execution_owner: { host: os.hostname(), pid: who.pid }, workflow_source: { origin: project } } }] });
+  if (foreground) {
+    await until(() => !fs.existsSync(path.join(project, '.git/hb/delivery.lock')), 'the project lock to be released');
+  } else assert.equal((await first.done).code, 0);
+  assert.equal((await positionalGroom(project, 'DH-2').done).code, 0);
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  state.runs.find((row) => row.id === UUID).status = 'completed';
+  publishStandInState(fs, STATE, state);
+  who.sock.end();
+  await first.done;
 });
 
 test('a complete scope fallback distinguishes a linked worktree from a foreign task and refuses an incomplete list', async (t) => {
@@ -697,14 +743,8 @@ for (const remaining of [0.5, 0]) {
 }
 
 test('expired confirmation preserves the actual task delivery launch proof', async (t) => {
-  const { project } = setup();
+  const project = deliveryProject();
   t.after(cleanup);
-  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
-  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
-  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
-  git(project, 'add', '-f', '.harness/ledger.json');
-  git(project, 'commit', '-qm', 'activate test release');
-  git(project, 'push', '-q', 'origin', 'main');
   makeReady(project, 'DH-1');
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   const journal = path.join(project, '.harness/runs.jsonl');

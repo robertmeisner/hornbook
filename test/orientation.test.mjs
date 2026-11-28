@@ -306,12 +306,17 @@ test('a project behind this hb is told once that a newer hb is available', () =>
   assertNotice(read(unrecordable));
   assertNotice(read(unrecordable));
 
-  const waiting = releaseGate({
+  const waitGate = () => releaseGate({
     project, active: { release: 'fx-1.0.0', builder: OLD },
     cmd: 'run', opts: { wait: 'run-id' }, me: thisHb(), env: cleanEnv(), terminal: () => false,
   });
+  const waiting = waitGate();
   assert.equal(waiting.refuse, undefined);
   assertNotice(waiting.lines.join('\n'));
+  const archon = path.join(project, '.harness/releases/fx-1.0.0/archon');
+  fs.mkdirSync(archon, { recursive: true });
+  fs.writeFileSync(path.join(archon, 'harness'), 'unreadable workflow layout');
+  assert.equal(waitGate().refuse, undefined);
 });
 
 test('the decisions pass only the behind state of gate 1: ahead and branch refuse them, and an agent session needs hb start first', () => {
@@ -467,6 +472,8 @@ test("the integration branch is the main worktree's: a worktree behind it is tol
   assert.doesNotMatch(res.stderr, /hb upgrade|origin\/main/);
   const doctor = hbIn(wt, noAgent())('doctor');
   assert.match(doctor.stdout, /^versions: .*git merge develop/m);
+  assert.match(doctor.stdout, /^next: git merge develop/m);
+  assert.doesNotMatch(doctor.stdout, /^next: hb upgrade --bump patch/m);
   assert.doesNotMatch(doctor.stdout, /the project keeps working on its active release/i);
 });
 

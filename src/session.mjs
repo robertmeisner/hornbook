@@ -12,7 +12,7 @@ import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/
 import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
-import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
+import { git, run, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { releasePath } from './project.mjs';
 
@@ -100,13 +100,16 @@ export function integrationBranch(project, env = process.env) {
 // fetched): [{ name, release, builder, activatedBy, contained, fetched }]. contained: this checkout has that commit.
 export function upstreamReleases(project, branch) {
   if (!branch) return [];
+  const localGit = (...args) => run('git', args, {
+    cwd: project, allowFail: true, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
+  });
   const out = [];
   const files = STATE_DIRS.map((dir) => `${dir}/active.json`);
   for (const [ref, name, fetched] of [[`refs/heads/${branch}`, branch, false], [`refs/remotes/origin/${branch}`, `origin/${branch}`, true]]) {
     const unavailable = () => new Error(`cannot read activation from ${name}; make its Git objects available locally and retry; nothing was written`);
-    const tree = git(project, 'ls-tree', '--full-tree', ref, '--', ...files);
+    const tree = localGit('ls-tree', '--full-tree', ref, '--', ...files);
     if (!tree.ok) {
-      if (git(project, 'show-ref', '--verify', '--quiet', ref).status === 1) continue;
+      if (localGit('show-ref', '--verify', '--quiet', ref).status === 1) continue;
       throw unavailable();
     }
     // A path in the tree can still name an object that a partial clone has never downloaded.
@@ -116,14 +119,19 @@ export function upstreamReleases(project, branch) {
     }));
     const blob = files.map((file) => entries.get(file)).find(Boolean);
     if (!blob) continue;
-    const shown = git(project, 'cat-file', 'blob', blob);
+    const shown = localGit('cat-file', 'blob', blob);
     if (!shown.ok) throw unavailable();
     let a = null;
     try { a = shown.ok ? JSON.parse(shown.stdout) : null; } catch { a = null; }
     if (!a?.release) continue;
-    out.push({ name, release: a.release, builder: a.builder ?? null, activatedBy: a.activatedBy ?? null, fetched, contained: git(project, 'merge-base', '--is-ancestor', ref, 'HEAD').ok });
+    out.push({ name, release: a.release, builder: a.builder ?? null, activatedBy: a.activatedBy ?? null, fetched, contained: localGit('merge-base', '--is-ancestor', ref, 'HEAD').ok });
   }
   return out;
+}
+
+export function pendingIntegrationRelease(project, branch, release, me) {
+  return upstreamReleases(project, branch).find((upstream) =>
+    !upstream.contained && upstream.release !== release && releaseOrder(me, upstream) === 'same');
 }
 
 function upstreamHasCurrentWorkflows(project, target) {
@@ -174,7 +182,7 @@ function localGuideAdvice(project, release) {
 function alreadyToldBehind(key, me, release, env) {
   try {
     const dir = path.join(storeDir(env), 'release-notices');
-    const file = path.join(dir, sha256(JSON.stringify([key, me.version, me.source ?? me.fingerprint, release])));
+    const file = path.join(dir, sha256(JSON.stringify([fs.realpathSync(key), me.version, me.source ?? me.fingerprint, release])));
     fs.mkdirSync(dir, { recursive: true });
     try {
       fs.writeFileSync(file, '', { flag: 'wx' });
@@ -203,8 +211,10 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
   }
   // A bounded step runs on the release its run started on.
   if (step) return { state: 'exempt', lines: [] };
-  if (wayOut(cmd, args, opts)) return { state: 'way-out', lines: [] };
+  const out = wayOut(cmd, args, opts) ? { state: 'way-out', lines: [] } : null;
+  if (out && cmd === 'start') return out;
   const order = releaseOrder(me, active);
+  if (out && order !== 'newer') return out;
   if (order === 'same') return { state: 'current', lines: [] };
   const rel = active.release;
   if (order === 'unknown') {
@@ -229,15 +239,16 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
     const branch = integrationBranch(project, env);
     // Only a release this very hb built or activated is the way forward for this checkout; anything else is behind too.
     let newer;
-    try { newer = upstreamReleases(project, branch).find((u) => !u.contained && u.release !== rel && releaseOrder(me, u) === 'same'); }
-    catch (e) { return { state: 'refused', refuse: true, lines: [`hb: ${e.message}`] }; }
+    try { newer = pendingIntegrationRelease(project, branch, rel, me); }
+    catch (e) { return out ?? { state: 'refused', refuse: true, lines: [`hb: ${e.message}`] }; }
     if (newer) {
+      if (out) return out;
       state = 'branch';
       lines = [`hb: this checkout is at release ${rel}, built by hb ${hbId(active.builder)}; the hb you called is ${hbId(me)}; the project is at release ${newer.release} on ${newer.name}${newer.fetched ? ' (as of the last fetch)' : ''}`,
         `hb: this branch's skills, workflows and task script are older than the project's, so nothing runs here until the branch has them; nothing was written. Bring it up to date: git merge ${newer.name} (do not build or activate a release here: that would make a second release)`,
         `hb: who: whoever works on this branch (on a task branch, its claimant); then hb start --as ${you}`];
     } else {
-      state = cmd === 'lane' && args[0] === 'land' ? 'landing' : 'behind';
+      state = out?.state ?? (cmd === 'lane' && args[0] === 'land' ? 'landing' : 'behind');
       const key = projectKey(project);
       if ((agent() || terminal()) && alreadyToldBehind(key, me, rel, env)) return { state, lines: [] };
       const linked = path.resolve(project, git(project, 'rev-parse', '--git-dir').stdout.trim()) !== key;
@@ -245,7 +256,13 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
       lines = [head, `hb: a newer hb is available. The project keeps working on its active release. The project's coordinator${holder ? ` (${holder})` : ''} can run hb upgrade --bump patch${linked ? ` in the project's main checkout${branch ? ` on ${branch}` : ''}` : ''} when ready.`];
     }
     const cutover = !newer || upstreamHasCurrentWorkflows(project, newer);
-    if (cutover && (workflowLayout(releasePath(project, rel)) === OLD_WORKFLOW_LAYOUT || workflowLayout(project, 'installed') === OLD_WORKFLOW_LAYOUT)) {
+    let oldLayout;
+    try {
+      oldLayout = cutover && (workflowLayout(releasePath(project, rel)) === OLD_WORKFLOW_LAYOUT || workflowLayout(project, 'installed') === OLD_WORKFLOW_LAYOUT);
+    } catch (e) {
+      if (!out) throw e;
+    }
+    if (oldLayout) {
       const migration = workflowMigration(manifestName(project));
       if (newer) migration[migration.length - 1] = `Follow the merge step above to bring in the new release. Update project-owned references on this branch before retrying.`;
       lines.push(...migration);

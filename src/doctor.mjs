@@ -10,10 +10,11 @@ import { boundaryLine } from './step-boundary.mjs';
 import { lfsEnv } from './integrate.mjs';
 import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
-import { partsOf, versionsOf } from './changes.mjs';
+import { partsOf, thisHb, versionsOf } from './changes.mjs';
+import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
 
 // What is shared and what the project pins, said where the versions are shown.
-export const SPLIT = 'hb itself (bin/hb.mjs and src/: init, apply, doctor, run, brief, start, help) is one program, shared on the machine or kept per project; the parts below (skills, workflows, policy, hooks, the task script that runs every hb task command, the lock) were installed into this project by its active release and are pinned by it, so a newer hb can meet an older release. In that case the project keeps working on its active release. Runs, deliveries and lanes use its verified retained host, and every hb task command uses its installed task script. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks. The project coordinator can run hb upgrade --bump patch when ready, while runs finish on the release they started on:';
+export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { POLICY_PARTS_FILE, builderIdentity, builderRoot } from './build.mjs';
 import { compareVersions, compiled, startEnv } from './identity.mjs';
@@ -711,7 +712,22 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.hb = hbOrigin(project);
   if (report.hb.warning) report.warnings.push(report.hb.warning);
   // This hb, the hb that built the active release, and the release, with what holds when they differ.
-  try { report.versions = versionsOf(project); } catch { report.versions = null; }
+  try {
+    const me = thisHb();
+    report.versions = versionsOf(project, me);
+    if (report.versions?.order === 'newer') {
+      try {
+        const target = pendingIntegrationRelease(project, integrationBranch(project, env), active.release, me);
+        if (target) {
+          report.versions.merge = `git merge ${target.name}`;
+          report.versions.note = `this checkout needs release ${target.release} from ${target.name}${target.fetched ? ' (as of the last fetch)' : ''}. Bring it up to date with ${report.versions.merge}`;
+        }
+      } catch (e) {
+        report.versions.integrationError = e.message;
+        report.versions.note = e.message;
+      }
+    }
+  } catch { report.versions = null; }
   // Each part the release installed into the project, current or older than this hb, so "up to date" is not a guess.
   try { report.parts = partsOf(project, { drift: report.drift ?? [] }); } catch { report.parts = []; }
   report.claimReleases = claimReleases(project, report.backlog, active.release, route);
@@ -1000,7 +1016,9 @@ export function doctorNext(r) {
     else if (/^\S+ changed since \S+ was built/.test(w)) out.push('hb build --bump patch, then hb apply');
     else if (w.startsWith('this project keeps its own hb')) out.push('npx hb doctor');
   }
-  if (r.versions?.order === 'newer') out.push("hb upgrade --bump patch (the project's coordinator, in its main checkout), then hb changes and hb start --as <host>:<name>");
+  if (r.versions?.merge) out.push(`${r.versions.merge}, then hb changes and hb start --as <host>:<name>`);
+  else if (r.versions?.integrationError) out.push(r.versions.integrationError);
+  else if (r.versions?.order === 'newer') out.push("hb upgrade --bump patch (the project's coordinator, in its main checkout), then hb changes and hb start --as <host>:<name>");
   else if (r.versions?.order === 'older') out.push('update hb itself to the hb that built this release (any hb command here prints how), then hb doctor again');
   else if (r.versions?.differs) out.push('hb changes, then hb start --as <host>:<name>');
   // One command per kind of drift, each one that works for that kind (hb apply --force replaces edited or missing

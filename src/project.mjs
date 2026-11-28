@@ -132,6 +132,7 @@ function plan(project, desired, ledger, force, pending, release) {
   const preexisting = {};
   const conflicts = [];
   const adopt = new Set();
+  const rewrite = new Set();
   const roots = new Set();
   const owned = new Set([...Object.keys(ledger.files), ...Object.keys(pending?.files ?? {})]);
   const matches = (rel, hash) => [ledger.files[rel], ...[pending?.files?.[rel] ?? []].flat()].includes(hash);
@@ -143,6 +144,8 @@ function plan(project, desired, ledger, force, pending, release) {
     if (!exists(target)) continue;
     const have = hashFile(target);
     if (have === want) {
+      // DH-1123: an owned copy that differs only in line endings is written with the release's bytes, not adopted.
+      if (owned.has(rel) && !ledger.preexisting?.[rel] && !sameBytes(src, target)) { rewrite.add(rel); continue; }
       adopt.add(rel);
       if (ledger.preexisting?.[rel] || (!ledger.files[rel] && !pending?.files?.[rel])) preexisting[rel] = want;
       continue;
@@ -160,8 +163,10 @@ function plan(project, desired, ledger, force, pending, release) {
   for (const rel of stale) {
     if (!matches(rel, hashFile(path.join(project, rel))) && !force) conflicts.push(`modified: ${rel} was edited after activation`);
   }
-  return { conflicts, stale, adopt, preexisting };
+  return { conflicts, stale, adopt, rewrite, preexisting };
 }
+
+const sameBytes = (a, b) => fs.readFileSync(a).equals(fs.readFileSync(b));
 
 function applyCodexConfig(project, policy, skipped) {
   const file = path.join(project, '.codex/config.toml');
@@ -489,7 +494,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const { files: desired, reused } = desiredFiles(release, dir, project);
   const prior = readPending(project);
   if (prior) prior.files = reconcilePaths(prior.files, state, 'pending.json files');
-  const { conflicts, stale, adopt, preexisting } = plan(project, desired, ledger, force, prior, release);
+  const { conflicts, stale, adopt, rewrite, preexisting } = plan(project, desired, ledger, force, prior, release);
   if (conflicts.length) throw new Error(`activation refused, nothing written:\n  ${conflicts.join('\n  ')}`);
 
   const active = readActive(project);
@@ -503,7 +508,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const lastWritten = (rel) => [ledger.files[rel], ...[prior?.files?.[rel] ?? []].flat()];
   const edited = (rel) => exists(path.join(project, rel)) && !lastWritten(rel).includes(hashFile(path.join(project, rel)));
   // Owned through the ledger or through an interrupted activation's pending record: either way, an edit is kept first.
-  const forced = { replaced: [...desired.keys()].filter((rel) => (ledger.files[rel] || prior?.files?.[rel]) && !adopt.has(rel) && edited(rel)), removed: stale.filter(edited) };
+  const forced = { replaced: [...desired.keys()].filter((rel) => (ledger.files[rel] || prior?.files?.[rel]) && !adopt.has(rel) && !rewrite.has(rel) && edited(rel)), removed: stale.filter(edited) };
   let kept = null;
   if (forced.replaced.length || forced.removed.length) {
     kept = path.join(stateDir(project), 'replaced', new Date().toISOString().replace(/[:.]/g, '-'));
@@ -571,6 +576,12 @@ export function install(project, releaseDir, { activateNow = true, force = false
     guardPayloadRouting(project, found.dir, release.id);
     // Re-activating the same release is a no-op for project files, but not for the machine-local entries: a tool
     // installed since the last activation (hb tools) must get its hook now, and an old skip must stop being reported.
+    // DH-1123: a copy differing only in line endings gets the release's bytes in place; no ledger hash changes, so no activation.
+    for (const [rel, src] of lineEndingCopies(project)) {
+      const target = path.join(project, rel);
+      fs.copyFileSync(src, `${target}.hb-tmp`);
+      fs.renameSync(`${target}.hb-tmp`, target);
+    }
     applyLocal(project, found.release, found.dir);
     return { id: release.id, activated: true, noop: true };
   }
@@ -675,6 +686,20 @@ export function verifyReused(ledger, claudeSkills = claudeSkillsRoot(undefined))
     const [surface, name] = key.split(':');
     return userSkillHash(surface, name, claudeSkills) !== hash
       ? [`reused skill ${skillFolder(surface)}/${name}: your own copy changed or is missing; run hb apply`] : [];
+  });
+}
+
+// DH-1123: the owned files (the ledger's files) whose bytes differ from the active release's copy while their line-ending-blind
+// hashes match, as [project path, release file] pairs; [] without a readable active release. Drift stays blind to them.
+export function lineEndingCopies(project) {
+  const { release: id } = readActive(project);
+  const found = id ? readRelease(project, id) : {};
+  if (!found.release) return [];
+  const { files } = desiredFiles(found.release, found.dir, project);
+  return Object.keys(readLedger(project).files).flatMap((rel) => {
+    const src = files.get(rel);
+    const target = path.join(project, rel);
+    return src && exists(target) && !sameBytes(src, target) && hashFile(src) === hashFile(target) ? [[rel, src]] : [];
   });
 }
 

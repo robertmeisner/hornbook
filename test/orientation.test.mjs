@@ -380,13 +380,27 @@ test('an unknown builder gives a notice only; an older hb against a newer releas
   const unknown = hbIn(releasedProject(null).project, noAgent())('task', 'list');
   assert.equal(unknown.status, 0, unknown.stderr);
   assert.match(unknown.stderr, /does not record which hb built it, so hb cannot tell whether it is older than this hb .*; nothing is refused/);
-  // Run by path with no hb on the PATH, this builder is a clone: it moves to a newer tag, not to a global install (DH-1126).
-  const ahead = hbIn(releasedProject({ version: '99.0.0', fingerprint: 'c'.repeat(64) }).project, { ...noAgent(), PATH: noHbPath(tmp('tools')) })('task', 'list');
+  const { project } = releasedProject({ version: '99.0.0', fingerprint: 'c'.repeat(64) });
+  fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ devDependencies: { hornbook: 'file:../hornbook' } }));
+  const ahead = hbIn(project, { ...noAgent(), PATH: noHbPath(tmp('tools')) })('task', 'list');
   assert.equal(ahead.status, 1);
   const clone = path.dirname(path.dirname(HB));
-  assert.ok(ahead.stderr.includes(`nothing runs until hb itself is updated; nothing was written. The update: git -C ${clone} fetch --tags, then git -C ${clone} checkout <99.0.0, or a newer version tag>; hb --version checks it`), ahead.stderr);
-  assert.ok(ahead.stderr.includes(`hb: who: whoever keeps the clone at ${clone}; then hb start`), ahead.stderr);
-  assert.doesNotMatch(ahead.stderr, /npm install -g/);
+  assert.ok(ahead.stderr.includes(`nothing runs until hb itself is updated; nothing was written. The update: git -C '${clone}' fetch --tags, then git -C '${clone}' checkout '99.0.0' (or a newer version tag). Check with node '${HB}' --version`), ahead.stderr);
+  assert.ok(ahead.stderr.includes(`hb: who: whoever keeps the clone at ${clone}; then node '${HB}' start`), ahead.stderr);
+  assert.doesNotMatch(ahead.stderr, /npm install/);
+});
+
+test('the older-hb refusal quotes a clone directory containing spaces in each command', () => {
+  const clone = path.join(TEST_TMP, 'project tools', 'hornbook clone');
+  const script = path.join(clone, 'bin', 'hb.mjs');
+  const result = releaseGate({
+    project: TEST_TMP, cmd: 'task', args: ['list'], env: {}, as: 'codex:builder',
+    active: { release: 'fixture-1.0.0', builder: { version: '99.0.0' } }, me: OLD,
+    origin: () => ({ kind: 'path', path: clone }),
+  });
+  assert.equal(result.refuse, true);
+  assert.ok(result.lines[1].includes(`git -C '${clone}' fetch --tags, then git -C '${clone}' checkout '99.0.0' (or a newer version tag). Check with node '${script}' --version`), result.lines[1]);
+  assert.ok(result.lines[2].includes(`then node '${script}' start --as codex:builder. Before updating,`), result.lines[2]);
 });
 
 // A project whose main worktree integrates on develop, while origin's default branch is main and old; a worktree is

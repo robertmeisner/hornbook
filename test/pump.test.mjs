@@ -4,7 +4,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/archon.mjs';
+import { recordRefusal } from '../src/retrospect.mjs';
 import { launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
@@ -262,6 +264,12 @@ test('after a refresh and launcher wait only the original claim gets an early bu
     brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
     stages[id] = { stage: 'IMPLEMENTING', claim: { receipt, actor } };
   }
+  const project = path.join(TEST_TMP, 'first-build-journal');
+  const journal = statePath(project, 'runs.jsonl');
+  p.io.running = (options) => runningTasks(project, options)?.running ?? null;
+  fs.mkdirSync(journal, { recursive: true });
+  assert.deepEqual(await p.cycle(2, 0), { builds: 0, grooms: 0 });
+  fs.rmdirSync(journal);
   assert.deepEqual(await p.cycle(2, 0), { builds: 1, grooms: 0 });
   await p.cycle(2, 0);
   assert.deepEqual(p.calls.slice(firstCycle), ['start hornbook-task DH-10']);
@@ -273,11 +281,51 @@ test('the launcher refuses a replacement that arrives after the pump checked the
   const script = statePath(project, 'bin/task.mjs');
   fs.mkdirSync(path.dirname(script), { recursive: true });
   const show = { derived: { claim: { receipt: 'replacement', actor: { id: ACTOR } } } };
-  fs.writeFileSync(script, `console.log(${JSON.stringify(JSON.stringify(show))});\n`);
+  fs.writeFileSync(script, `
+    const show = ${JSON.stringify(show)};
+    if (process.env.HB_FETCH_WINDOW !== '0') show.derived.claim.receipt = 'original';
+    console.log(JSON.stringify(show));
+  `);
   assert.throws(
     () => preflightRun(project, 'hornbook-task', '', { task: 'DH-10', actor: ACTOR, env: { HB_PUMP_CLAIM_RECEIPT: 'original' } }),
-    /DH-10 claim changed before its deferred pump start; nothing launched/,
+    (err) => {
+      assert.match(err.message, /DH-10 claim changed before its deferred pump start; nothing launched/);
+      assert.deepEqual(recordRefusal(project, err), { skipped: 'caller-step' });
+      return true;
+    },
   );
+});
+
+test('a deferred build rereads running and launch records after refreshing', async () => {
+  const [ahead] = releaseRefusals();
+  for (const competingRecord of ['running', 'launch']) {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const brief = { claims: [], next: [] };
+    const p = fake({
+      brief, ready: [id], claimReceipts: { [id]: 'original' },
+      stages: { [id]: { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } } },
+      starts: { [`hornbook-task ${id}`]: [ahead, REFUSED, { run: 'run-10' }] },
+      refreshes: { [id]: { outcome: 'pushed', release: { from: 'old', to: 'new' } } },
+    });
+    let competing = false;
+    p.io.running = () => competing && competingRecord === 'running' ? [id] : [];
+    const refresh = p.io.refresh;
+    p.io.refresh = (task) => {
+      const result = refresh(task);
+      competing = true;
+      if (competingRecord === 'launch') p.launches.tasks = [id];
+      return result;
+    };
+    await p.cycle(1, 0);
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
+    assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 }, competingRecord);
+    assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'start hornbook-task DH-10', 'refresh DH-10']);
+    competing = false;
+    p.launches.tasks = [];
+    assert.deepEqual(await p.cycle(1, 0), { builds: 1, grooms: 0 });
+    assert.deepEqual(p.needs(), []);
+  }
 });
 
 test('a generic refusal after the launcher wait uses only the READY path’s remaining refresh allowance', async () => {

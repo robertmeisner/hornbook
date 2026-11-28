@@ -39,6 +39,7 @@ const GROOMS = 2;
 const CYCLES = 360;
 const WAITING = Symbol('waiting for hb');
 const CLAIM_CHANGED = Symbol('claim changed');
+const HELD = Symbol('competing launch');
 
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
 
@@ -110,7 +111,7 @@ export function launchingTasks(project, since) {
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
 //   refining() -> [{ id, condition, priority, regrill }] in the ledger's order (priority and regrill are missing from the
 //   rows of an older task script)    brief() -> the ledger's brief
-//   running() -> the tasks hb's own run records list as running, or null when those records are not known
+//   running(options?) -> the tasks hb's own run records list as running, or null when those records are not known
 //   launches(since) -> { tasks, unnamed }: launchingTasks(since), and the launches Archon has not named yet as { name, pid }
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing.
@@ -194,7 +195,11 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   const started = async (what, workflow, task, retry, receipt) => {
     const start = () => io.start(workflow, task, receipt);
     let s = await start();
-    if (!s?.run && !s?.noWork && !s?.olderHb && !s?.claimChanged && retry?.()) s = await start();
+    if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.claimChanged) {
+      const next = retry();
+      if (next === HELD) return HELD;
+      if (next) s = await start();
+    }
     if (s?.run) {
       say(`${what} of ${task} started: run ${s.run}`);
       runs.push({ id: s.run, workflow, task, status: 'running', live: true, stale: false, started: now, ended: now });
@@ -213,7 +218,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   // never while a run of the task is live (that run's own publish refuses a branch that moved). True when it pushed.
   // A merge conflict concerns this task alone and is named once; every other refusal may concern every task, so the
   // caller keeps its stop.
-  const refreshed = (task) => {
+  const refreshed = (task, deferredStart) => {
     if (busy(task)) return false;
     let r;
     try { r = io.refresh(task); } catch (e) {
@@ -225,15 +230,18 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       return false;
     }
     if (r?.outcome !== 'pushed') return false;
-    say(`${task} refreshed from harness ${r.release?.from} to ${r.release?.to} and pushed; starting its build again`);
+    say(`${task} refreshed from harness ${r.release?.from} to ${r.release?.to} and pushed${deferredStart ? '' : '; starting its build again'}`);
     return true;
   };
   const startBuild = async (task, attempt, retrying = false) => {
     const retry = attempt.mayRefresh ? () => {
       attempt.mayRefresh = false;
-      return refreshed(task);
+      if (!refreshed(task, retrying)) return false;
+      if (retrying && (!unlisted(task, attempt.fromReady) || held(task, 'build'))) return HELD;
+      return true;
     } : undefined;
     const result = await started('build', 'hornbook-task', task, retry, retrying ? attempt.receipt : undefined);
+    if (result === HELD) return result;
     if (result === WAITING) {
       if (attempt.receipt) deferred.set(task, attempt);
       else need(`claim-receipt:${task}`, `${task} stays claimed without an early build retry because this pump could not read its claim receipt`);
@@ -263,9 +271,9 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   // claim, and hb's own run records read afresh and not listing it. Unreadable times or records are not idle.
   const quiet = (ms) => now - ms >= IDLE_MS;
   const buildPending = (n) => n.stage === 'IMPLEMENTING' ? n.action?.startsWith('run:') : n.stage === 'REVIEW' && n.action?.startsWith('review: no review covering the batch');
-  const unlisted = (id) => {
+  const unlisted = (id, missingIsEmpty = false) => {
     let listed = null;
-    try { listed = io.running(); } catch { /* the records are not known */ }
+    try { listed = io.running({ missingIsEmpty }); } catch { /* the records are not known */ }
     return Array.isArray(listed) && !listed.includes(id);
   };
   const idle = (n) => {
@@ -291,7 +299,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
         const since = Date.parse(claims.get(n.id)?.since);
         if (Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since)) deferred.delete(n.id);
         else {
-          if (!Number.isFinite(since) || live('hornbook-task').length >= builds || !mine(n.id, 'its build') || !unlisted(n.id) || held(n.id, 'build')) continue;
+          if (!Number.isFinite(since) || live('hornbook-task').length >= builds || !mine(n.id, 'its build') || !unlisted(n.id, pending.fromReady) || held(n.id, 'build')) continue;
           const result = await startBuild(n.id, pending, true);
           if (result !== false || pending.fromReady) continue;
           once(`idle:${n.id}`);
@@ -518,7 +526,7 @@ function projectIo(project, actor) {
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,
     // One task's current stage and condition, from the same local ledger the list read.
     status: (id) => taskScript(project, ['status', id, '--no-fetch', '--json']),
-    running: () => runningTasks(project)?.running ?? null,
+    running: (options) => runningTasks(project, options)?.running ?? null,
     launches: (since) => ({ tasks: launchingTasks(project, since), unnamed: launchesInProgress(project) }),
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
   };

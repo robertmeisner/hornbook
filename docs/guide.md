@@ -111,7 +111,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [The optimisation log](guide/roles.md#the-optimisation-log)
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
 - [`guide/updating.md`](guide/updating.md): updates, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
-  - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers [source releases](guide/updating.md#releasing-a-source-checkout-with-one-command), including the post-push command order and its approval.
+  - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.
   - [Rename the built-in workflows](guide/updating.md#rename-the-built-in-workflows)
   - [Upgrading the Claude guards](guide/updating.md#upgrading-the-claude-guards)
   - [Move an existing project to the Hornbook names](guide/updating.md#move-an-existing-project-to-the-hornbook-names)

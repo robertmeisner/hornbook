@@ -346,6 +346,37 @@ test('a deferred build holds its refresh if a competing run or launch appears du
   }
 });
 
+for (const diagnostic of ['delivery lock held by process 10 on host for task DH-10', 'launch attempt for DH-10 may still register']) {
+  test(`the CLI defers and retries the same claimed build after ${diagnostic}`, async () => {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const brief = { claims: [], next: [] };
+    const deferred = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: launch deferred: ${diagnostic}\n` });
+    const p = fake({
+      brief, ready: [id], claimReceipts: { [id]: 'original' },
+      stages: { [id]: { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } } },
+      starts: { [`hornbook-task ${id}`]: [deferred, deferred, { run: 'run-10' }] },
+    });
+    await p.cycle(1, 0);
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
+    assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10']);
+    await p.cycle(1, 0);
+    assert.deepEqual(p.calls.slice(2), ['start hornbook-task DH-10']);
+    assert.deepEqual(await p.cycle(1, 0), { builds: 1, grooms: 0 });
+    assert.deepEqual(p.boundStarts, [{ task: id, receipt: 'original' }, { task: id, receipt: 'original' }]);
+    assert.deepEqual(p.needs(), []);
+  });
+}
+
+test('a groom deferred by the launcher is reconsidered in the next cycle', async () => {
+  const deferred = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: 'hb: launch deferred: delivery lock held by process 10 on host for task DH-10' });
+  const p = fake({ refining: ['DH-10'], starts: { 'hornbook-groom DH-10': [deferred, { run: 'run-10' }] } });
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 0 });
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-10', 'start hornbook-groom DH-10']);
+  assert.deepEqual(p.needs(), []);
+});
+
 test('a deferred REVIEW build uses the latest findings and review gate', async () => {
   const id = 'DH-10', actor = { id: ACTOR };
   const brief = { claims: [], next: [] }, stages = {};
@@ -588,6 +619,21 @@ test('the pump skips a groom when the fast lane was confirmed after the brief re
   // The brief has no approval decision yet. The fresh status sees the selection while READY is still pending.
   assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
   assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
+});
+
+test('fresh fast-lane selection defers a groom until the task returns to the full route', async () => {
+  const id = 'DH-50', stages = {};
+  const p = fake({ refining: [id], stages });
+  const refining = p.io.refining;
+  p.io.refining = () => {
+    const rows = refining();
+    stages[id] ??= { fastLane: { selected: true }, gates: [{ into: 'READY', reasons: ['no PO approval for the current version'] }] };
+    return rows;
+  };
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 0 });
+  stages[id] = { fastLane: { selected: false } };
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-50']);
 });
 
 test('the pump grooms a selected fast-lane task that lacks a required field', async () => {

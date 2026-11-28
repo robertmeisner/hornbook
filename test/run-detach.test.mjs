@@ -335,6 +335,101 @@ process.stdin.resume();`;
   assert.ok(fs.existsSync(path.join(artifacts, 'run-record.json')));
 });
 
+const launchCli = (project, ...args) => {
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', project], {
+    env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const done = new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+  return { child, done };
+};
+
+const positionalGroom = (project, id) => launchCli(project, 'run', 'hornbook-groom', id, '--as', 'claude:test', '--no-worktree', '--detach');
+const otherId = 'fedcba98-7654-4321-abcd-0123456789ab';
+const allowAnotherRun = () => {
+  for (const name of ['print.none', 'run.unlisted']) fs.rmSync(path.join(STATE, name), { force: true });
+  fs.writeFileSync(path.join(STATE, 'run.id'), otherId);
+};
+
+test('the task launch window stays locked before naming and until inventory visibility', async (t) => {
+  t.after(cleanup);
+  flag('print.none', 'run.unlisted');
+  const first = positionalGroom(p, 'DH-71');
+  t.after(() => endTree(first.child, { graceMs: 0 }));
+  const run = await peer('run');
+  allowAnotherRun();
+  const blocked = await positionalGroom(p, 'DH-71').done;
+  assert.equal(blocked.code, 1, 'a competing launch must refuse before Archon prints an ID');
+  assert.match(blocked.stderr, /delivery lock.*DH-71/);
+  assert.equal(calls('run').length, 1);
+  run.sock.write('name');
+  await until(() => runsLines().some((line) => line.run === UUID), 'the printed ID to be journaled');
+  const named = await positionalGroom(p, 'DH-71').done;
+  assert.equal(named.code, 1);
+  assert.match(named.stderr, new RegExp(UUID));
+  assert.equal(calls('run').length, 1, 'the printed ID does not release the lock');
+  publishStandInState(fs, STATE, { runs: [{ id: UUID, workflow_name: 'hornbook-groom', user_message: 'DH-71', status: 'running',
+    metadata: { execution_owner: { host: os.hostname(), pid: run.pid }, workflow_source: { origin: p } } }] });
+  assert.equal((await first.done).code, 0);
+  const unrelated = await positionalGroom(p, 'DH-72').done;
+  assert.equal(unrelated.code, 0, unrelated.stderr);
+  assert.equal(JSON.parse(unrelated.stdout).run, otherId);
+  assert.equal(calls('run').length, 2);
+});
+
+test('a complete scope fallback distinguishes a linked worktree from a foreign task and refuses an incomplete list', async (t) => {
+  t.after(cleanup);
+  const linked = path.join(root, 'inventory-link'), foreign = path.join(root, 'inventory-foreign');
+  git(p, 'worktree', 'add', '--detach', linked, 'HEAD');
+  fs.mkdirSync(foreign);
+  git(foreign, 'init', '-q');
+  flag('runs.fallback');
+  const row = (origin, workflow_name) => ({ id: otherId, workflow_name, status: 'paused', user_message: 'DH-73', metadata: { workflow_source: { origin } } });
+  publishStandInState(fs, STATE, { runs: [row(linked, 'hornbook-task')] });
+  let answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 1, 'a paused build of the same task blocks a groom across linked worktrees');
+  assert.match(answer.stderr, new RegExp(`hb run --check ${otherId}`));
+  assert.equal(calls('run').length, 0);
+  publishStandInState(fs, STATE, { runs: [row(foreign, 'hornbook-groom')] });
+  flag('runs.incomplete');
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 1);
+  assert.match(answer.stderr, /complete Archon run inventory/);
+  assert.equal(calls('run').length, 0);
+  fs.unlinkSync(path.join(STATE, 'runs.incomplete'));
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 0, answer.stderr);
+  assert.equal(calls('run').length, 1, 'the same task ID in another repository does not block a launch');
+});
+
+test('a linked worktree cannot race an attempt after its detached launcher exits', async (t) => {
+  t.after(cleanup);
+  const linked = path.join(root, 'attempt-link');
+  git(p, 'worktree', 'add', '--detach', linked, 'HEAD');
+  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(linked, '.harness/releases/test'), { recursive: true });
+  flag('print.none', 'run.unlisted', 'runs.fallback');
+  const first = positionalGroom(p, 'DH-74');
+  t.after(() => endTree(first.child, { graceMs: 0 }));
+  const run = await peer('run');
+  await endTree(first.child, { graceMs: 0 });
+  await first.done;
+  allowAnotherRun();
+  const held = await positionalGroom(linked, 'DH-74').done;
+  assert.equal(held.code, 1, 'the first Archon process can still register');
+  assert.match(held.stderr, /launch.*may still register/);
+  assert.equal(calls('run').length, 1);
+  run.sock.end();
+  await until(() => startTimeOf(run.pid) !== run.startTime, 'the unnamed Archon process to exit');
+  const retry = await positionalGroom(linked, 'DH-74').done;
+  assert.equal(retry.code, 0, retry.stderr);
+  assert.equal(calls('run').length, 2);
+});
+
 // The record a stand-in process wrote about itself in STATE: a bounded wait, so a missing record fails the case.
 const recordOf = async (name) => until(() => { try { return JSON.parse(fs.readFileSync(path.join(STATE, name), 'utf8')); } catch { return null; } }, `the record in ${name}`, 60000);
 

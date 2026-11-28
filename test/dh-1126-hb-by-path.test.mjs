@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { hbOrigin, originLine } from '../src/doctor.mjs';
+import { cliIdentity, hbOrigin, originLine } from '../src/doctor.mjs';
 import { builderRoot } from '../src/build.mjs';
 import { noHbPath } from './path-tools.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -46,14 +46,15 @@ test("--version through npm's link to this builder, first on the PATH, stays sha
 });
 
 test('a by-path version call on Windows ignores a shim in the working directory and accepts the entry point case', {
-  skip: process.platform !== 'win32' && 'requires Windows command resolution and a case-insensitive filesystem',
+  skip: process.platform !== 'win32' && 'requires Windows command resolution',
 }, () => {
   const project = tmp('cwd');
   const marker = path.join(project, 'shim-ran');
   fs.writeFileSync(path.join(project, 'hb.cmd'), '@echo ran>shim-ran\r\n');
   const env = { ...process.env, HB_HOME: path.join(project, '.home'), PATH: noHbPath(path.join(project, 'tools')) };
   // Node requires the lowercase .mjs extension even on a case-insensitive volume.
-  for (const entry of [CLI, path.join(path.dirname(CLI), 'HB.mjs')]) {
+  const alternate = path.join(path.dirname(CLI), 'HB.mjs');
+  for (const entry of fs.existsSync(alternate) ? [CLI, alternate] : [CLI]) {
     const result = spawnSync(process.execPath, [entry, '--version', '--project', project], { cwd: project, encoding: 'utf8', env, windowsHide: true });
     assert.equal(result.status, 0, result.stderr);
     assert.ok(!fs.existsSync(marker), 'the shim outside PATH ran');
@@ -74,6 +75,28 @@ test('the Windows PATH probe does not let a shim find node in the working direct
   assert.equal(result.status, 0, result.stderr);
   assert.ok(!fs.existsSync(path.join(project, 'node-ran')), 'the node outside PATH ran');
   assert.match(result.stderr, / \(this project's own clone, run by path\)\n$/);
+});
+
+test('the Windows probe passes the working-directory lookup restriction to the shim process', () => {
+  const env = { PATH: 'C:\\tools' };
+  const shim = 'C:\\tools\\hb.cmd';
+  const calls = [];
+  const cli = cliIdentity(env, 5000, {
+    platform: 'win32',
+    systemRoot: 'C:\\Windows',
+    runCommand(file, args, options) {
+      calls.push({ file, args, env: options.env });
+      if (file.endsWith('where.exe')) return { ok: true, stdout: shim };
+      return { ok: true, stdout: JSON.stringify({ builder: { version: '0.0.1', fingerprint: 'other' } }) };
+    },
+  });
+  assert.deepEqual(calls.map(({ file, args }) => [file, args]), [
+    ['C:\\Windows\\System32\\where.exe', ['$PATH:hb']],
+    ['C:\\Windows\\System32\\cmd.exe', ['/d', '/s', '/c', `""${shim}" version"`]],
+  ]);
+  assert.equal(calls[1].env.NoDefaultCurrentDirectoryInExePath, '1');
+  assert.equal(calls[1].env.PATH, env.PATH);
+  assert.equal(cli.state, 'different');
 });
 
 test('the origin rule: only a start as this builder\'s bin/hb.mjs reads the PATH, and only the same builder there is shared', () => {

@@ -443,19 +443,18 @@ export function cliInvocation(command, { platform = process.platform, env = proc
 const CLI_TIMEOUT_MS = 5000;
 
 // The hb on PATH, read from its `version` JSON.
-function cliIdentity(env, timeout) {
-  const windows = process.platform === 'win32';
+export function cliIdentity(env, timeout, { platform = process.platform, systemRoot = process.env.SystemRoot, runCommand = run } = {}) {
+  const windows = platform === 'win32';
   let command;
   let probeEnv = env;
   if (windows) {
-    const root = process.env.SystemRoot ?? '';
-    if (!path.isAbsolute(root)) return { state: 'absent' };
-    const system = path.join(root, 'System32');
+    if (!path.win32.isAbsolute(systemRoot ?? '')) return { state: 'absent' };
+    const system = path.win32.join(systemRoot, 'System32');
     // An unqualified lookup searches the working directory, including for where.exe itself.
-    const found = run(path.join(system, 'where.exe'), ['$PATH:hb'], { allowFail: true, env });
-    if (found.ok) command = cliTarget(found.stdout.split(/\r?\n/), process.platform);
+    const found = runCommand(path.win32.join(system, 'where.exe'), ['$PATH:hb'], { allowFail: true, env });
+    if (found.ok) command = cliTarget(found.stdout.split(/\r?\n/), platform);
     // An npm shim can invoke bare node. Keep cmd.exe from implicitly searching the caller's directory.
-    probeEnv = { ...env, ComSpec: path.isAbsolute(env.ComSpec ?? '') ? env.ComSpec : path.join(system, 'cmd.exe'), NoDefaultCurrentDirectoryInExePath: '1' };
+    probeEnv = { ...env, ComSpec: path.win32.isAbsolute(env.ComSpec ?? '') ? env.ComSpec : path.win32.join(system, 'cmd.exe'), NoDefaultCurrentDirectoryInExePath: '1' };
   } else {
     for (const dir of (env.PATH ?? '/usr/bin:/bin').split(path.delimiter)) {
       const file = path.resolve(dir, 'hb');
@@ -468,8 +467,8 @@ function cliIdentity(env, timeout) {
     }
   }
   if (!command) return { state: 'absent' };
-  const invocation = cliInvocation(command, { env: probeEnv });
-  const result = run(invocation.file, invocation.args, { allowFail: true, timeout, windowsVerbatimArguments: invocation.windowsVerbatimArguments, env: probeEnv });
+  const invocation = cliInvocation(command, { platform, env: probeEnv });
+  const result = runCommand(invocation.file, invocation.args, { allowFail: true, timeout, windowsVerbatimArguments: invocation.windowsVerbatimArguments, env: probeEnv });
   let builder;
   try { builder = JSON.parse(result.stdout).builder; } catch { /* unreadable identity */ }
   if (!result.ok || typeof builder?.version !== 'string' || typeof builder?.fingerprint !== 'string') return { state: 'unverified', command };

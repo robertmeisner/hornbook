@@ -27,14 +27,15 @@ export function selectionOf(derived, subject) {
 }
 
 // Merges the proposer's dispositions with the selection; the proposer names only receipt, finding, disposition, reason, evidence.
-export function buildProposal(selection, output, run, onDrop) {
+export function buildProposal(selection, output, run, { onDrop, normalizeReference } = {}) {
   const byKey = new Map(selection.findings.map((f) => [key(f), f]));
   const findings = [];
   for (const d of Array.isArray(output?.findings) ? output.findings : []) {
     const id = key(d ?? {});
     const f = byKey.get(id);
     if (!f) { onDrop?.(id); continue; }
-    findings.push({ receipt: d.receipt, finding: d.finding, ...Object.fromEntries(BOUND.map((k) => [k, f[k] ?? null])), disposition: d.disposition, reason: d.reason, evidence: d.evidence });
+    const evidence = normalizeReference && Array.isArray(d.evidence) ? d.evidence.map(normalizeReference) : d.evidence;
+    findings.push({ receipt: d.receipt, finding: d.finding, ...Object.fromEntries(BOUND.map((k) => [k, f[k] ?? null])), disposition: d.disposition, reason: d.reason, evidence });
   }
   const proposal = { run, task: selection.id, subject: selection.subject, taskVersion: selection.taskVersion, ledger: selection.ledger, findings };
   return Buffer.from(`${JSON.stringify(proposal, null, 2)}\n`);

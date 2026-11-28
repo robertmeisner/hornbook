@@ -2473,11 +2473,10 @@ async function saveAdjudication(outDir) {
   // Without a readable copy of the task there is no task file name to compare with, and references stay as written.
   let taskFile;
   try { taskFile = readJson(path.join(outDir, 'evidence', 'task.json')).file; } catch { /* checked as written */ }
-  for (const f of typeof taskFile === 'string' && Array.isArray(output?.findings) ? output.findings : []) {
-    if (Array.isArray(f?.evidence)) f.evidence = f.evidence.map((ref) => taskFileReference(ref, taskFile, outDir));
-  }
-  const bytes = buildProposal(readJson(path.join(outDir, 'selection.json')), output, readJson(path.join(outDir, 'provenance.json')).run,
-    (id) => console.log(`dropped ${JSON.stringify(id).slice(1, -1)}: not selected`));
+  const bytes = buildProposal(readJson(path.join(outDir, 'selection.json')), output, readJson(path.join(outDir, 'provenance.json')).run, {
+    onDrop: (id) => console.log(`dropped ${JSON.stringify(id).slice(1, -1)}: not selected`),
+    normalizeReference: typeof taskFile === 'string' ? (ref) => taskFileReference(ref, taskFile, outDir) : undefined,
+  });
   const digest = await checkAdjudication(outDir, bytes);
   fs.writeFileSync(file, bytes);
   console.log(`proposal sha256 ${digest}`);

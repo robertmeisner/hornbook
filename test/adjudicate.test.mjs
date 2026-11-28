@@ -138,10 +138,14 @@ describe('hornbook-adjudicate proposal gate', () => {
     assert.match(gateRun(p, ['check-adjudication', good.art]).stderr, /hash differs from the selection/);
     const wrong = checkProposal(good.bytes, { run: 'other', task: 'DH-1', subject: 'code', taskVersion: 'v', selection: good.selection.findings });
     assert.match(wrong.problems.join(), /run run-1, expected other.*subject task, expected code.*taskVersion/);
-    const extra = save(p, good, { findings: [f1, f2, { ...f1, finding: 'Z9' }] });
-    assert.equal(extra.res.status, 0, extra.res.stderr);
-    assert.deepEqual(JSON.parse(extra.bytes).findings, proposal.findings);
-    assert.ok(extra.res.stdout.split('\n').includes(`dropped ${f1.receipt}#Z9: not selected`), extra.res.stdout);
+    const taskFile = taskCopy(p, good);
+    const unselected = { ...f1, finding: 'Z9' };
+    for (const entry of [unselected, { ...unselected, evidence: [`${main}:${taskFile}\0`] }]) {
+      const extra = save(p, good, { findings: [f1, f2, entry] });
+      assert.equal(extra.res.status, 0, extra.res.stderr);
+      assert.deepEqual(JSON.parse(extra.bytes).findings, proposal.findings);
+      assert.ok(extra.res.stdout.split('\n').includes(`dropped ${f1.receipt}#Z9: not selected`), extra.res.stdout);
+    }
     // Load refuses an empty selection and a paused task.
     assert.match(propose(p, 'code', 'run-2').load.stderr, /no open material code findings/);
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });

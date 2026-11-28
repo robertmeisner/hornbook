@@ -911,14 +911,25 @@ function operatorStopEvents(project, hold, detail, read) {
 }
 
 function operatorStopResolution(project, hold, detail, read) {
-  if (!hold.operatorStop.eventId
-      || (detail.status !== 'cancelled' && (![...ACTIVE, 'paused', 'completed', 'failed'].includes(detail.status) || isOperatorStop(detail)))) return null;
+  if (detail.status !== 'cancelled' && (![...ACTIVE, 'paused', 'completed', 'failed'].includes(detail.status) || isOperatorStop(detail))) return null;
   const history = operatorStopEvents(project, hold, detail, read);
   if (!history) return null;
   // Archon returns these events in lifecycle order, even when they share a SQLite timestamp.
   const { events } = history;
   const stop = events.findLastIndex(failedWithUnknownOutcome);
-  if (events[stop]?.id !== hold.operatorStop.eventId) return null;
+  const failure = events[stop];
+  if (!failure?.id) return null;
+  if (hold.operatorStop.eventId) {
+    if (failure.id !== hold.operatorStop.eventId) return null;
+  } else {
+    // A failed history read can leave only the run's completion time. Require a unique matching failure.
+    const timestamp = (value) => typeof value === 'string'
+      ? Date.parse(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value) ? `${value.replace(' ', 'T')}Z` : value)
+      : NaN;
+    const at = timestamp(hold.at);
+    if (timestamp(failure.created_at) !== at
+        || events.slice(0, stop).some((event) => failedWithUnknownOutcome(event) && timestamp(event.created_at) === at)) return null;
+  }
   if (detail.status === 'cancelled') {
     const cancelled = events.slice(stop + 1).findLast((event) => event.event_type === 'workflow_cancelled');
     if (cancelled?.data?.cancel_reason !== 'operator') return null;

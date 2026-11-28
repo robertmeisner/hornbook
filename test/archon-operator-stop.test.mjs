@@ -60,7 +60,8 @@ function fixture({ bind = true, checkout = true, workflow = 'hornbook-task' } = 
     const command = require('path').basename(script ?? '');
     const state = JSON.parse(require('fs').readFileSync(${JSON.stringify(source)}, 'utf8'));
     if (command === 'workflow' && sub === 'runs') console.log(JSON.stringify({ runs: state.rows, total: state.rows.length }));
-    else if (command === 'workflow' && sub === 'get' && process.argv[3] === state.detail?.id) console.log(JSON.stringify(state.detail));
+    else if (command === 'workflow' && sub === 'get' && process.argv[3] === state.detail?.id
+        && (!process.argv.includes('--events') || state.detail.events)) console.log(JSON.stringify(state.detail));
     else if ((command === 'workflow' && sub === 'abandon' && process.argv[3] === state.detail?.id) || command === 'complete') {
       require('child_process').execFileSync('git', ['worktree', 'remove', ${JSON.stringify(wt)}], { windowsHide: true });
       console.log(JSON.stringify({ ok: true, status: 'cancelled', releasedWorktrees: [{ path: ${JSON.stringify(wt)} }] }));
@@ -210,7 +211,9 @@ test('shows the stopped run in the brief even when the inventory omits it', asyn
 test('clears the hold after confirmed resolution and keeps it through cancellation with a retained checkout or adoption', async () => {
   const f = fixture();
   const build = delivery(f, 'REVIEW');
+  f.publish({ ...f.row, events: undefined });
   assertHold(await build.run());
+  assert.equal(f.record().operatorStop.eventId, undefined);
   const cancelled = { ...f.row, status: 'cancelled', terminal_record: null, metadata: {} };
   f.publish(cancelled);
   assertHold(await build.run());
@@ -228,10 +231,15 @@ test('clears the hold after confirmed resolution and keeps it through cancellati
   assert.match(f.record().operatorStop.cause, /outcome of node/);
 
   const resumed = fixture();
+  resumed.publish({ ...resumed.row, events: undefined });
   await checkRun(resumed.project, ID, ACTOR);
-  resumed.publish({ ...resumed.row, status: 'running', completed_at: null, terminal_record: null, metadata: {},
-    events: [...resumed.row.events, { id: 2, workflow_run_id: ID, event_type: 'workflow_resumed',
-      created_at: '2026-11-28 18:10:00', data: { error: CAUSE } }] });
+  assert.equal(resumed.record().operatorStop.eventId, undefined);
+  const running = { ...resumed.row, status: 'running', completed_at: null, terminal_record: null, metadata: {} };
+  const failure = { ...resumed.row.events[0], created_at: '2026-11-28 18:10:00' };
+  const resume = { id: 2, workflow_run_id: ID, event_type: 'workflow_resumed', created_at: failure.created_at, data: { error: CAUSE } };
+  resumed.publish({ ...running, events: [{ ...failure, created_at: '2026-11-28 18:09:00' }, resume] });
+  assert.equal((await checkRun(resumed.project, ID, ACTOR)).operatorStop?.reason, 'outcome_unknown');
+  resumed.publish({ ...running, events: [failure, resume] });
   assert.equal((await checkRun(resumed.project, ID, ACTOR)).verdict, 'running');
   assert.match(resumed.record().operatorStop.cause, /outcome of node/);
 

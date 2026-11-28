@@ -43,8 +43,8 @@ export function fastLaneCriteriaProblem(task) {
   return null;
 }
 
-export function fastLaneProposal(task, limits, { stage, condition, claim, children, hasDraft, hasSelection, checksNone }) {
-  if (!limits.enabled || !['IDEA', 'REFINING'].includes(stage) || condition === 'PAUSED' || claim || children.length || hasDraft || hasSelection) return null;
+export function fastLaneProposal(task, limits, { stage, condition, claim, children, groomed, hasSelection, checksNone }) {
+  if (!limits.enabled || !['IDEA', 'REFINING'].includes(stage) || condition === 'PAUSED' || claim || children.length || groomed || hasSelection) return null;
   const reasons = [];
   if (checksNone) reasons.push('the active release declares checks: none');
   const criteria = fastLaneCriteriaProblem(task);

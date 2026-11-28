@@ -3688,7 +3688,7 @@ const commands = {
       const receipts = model.receipts.get(d.id) ?? [];
       proposal = fastLaneProposal(t, limits, {
         ...d,
-        hasDraft: receipts.some((r) => r.type === 'draft'),
+        groomed: receipts.some((r) => r.type === 'grill' || (r.type === 'draft' && /^archon:[^:]+:[^:]+$/.test(r.actor?.id))),
         hasSelection: limits.enabled && receipts.some((r) => r.type === 'fast-lane')
           && countedReceipts(model, d.id).valid.some((r) => r.type === 'fast-lane' && versionContinues(model, d.id, r.taskVersion)),
         checksNone: limits.enabled && checksNoneDeclaration(),

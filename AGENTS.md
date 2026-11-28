@@ -8,7 +8,7 @@ Every task is refined with `hb run harness-groom --task <id>`, and every code ch
 
 Eligible tasks may use the owner-approved fast lane in place of the full groom; approval, independent review and owner acceptance remain required. All other tasks use the mandatory workflows above.
 
-Owner rule of 2026-11-26 (`human:robert`, in the coordinator session: "file the fast lane task and use it for small fixes - MAYBE LOOSEN UP SMALL TASK DEFNITION ?"): small fixes use the fast lane. Before the groom of a small fix, the coordinator considers the lane: when the fix fits the lane's caps, it writes the card with one to three observable acceptance criteria, records `hb task fast-lane <id> --attest observable`, and the PO approves READY without harness-groom. On any doubt the coordinator falls back with `hb task fast-lane <id> --full`, which sends the task to the ordinary groom route. The rule covers tasks not yet groomed only; a task that has been through harness-groom keeps the full route. Tracked by DH-1087.
+Use the fast lane for small fixes that meet its caps and have yet to be groomed. Before grooming, the coordinator checks eligibility, writes one to three observable acceptance criteria for an eligible fix, and records `hb task fast-lane <id> --attest observable`. The PO then approves READY without harness-groom. On any doubt, the coordinator sends the task through the ordinary groom route with `hb task fast-lane <id> --full`. A task that has already been through harness-groom keeps the full route. `human:robert` set this rule in the coordinator session on 2026-11-26. Tracked by DH-1087.
 
 ## Workflow nodes are bounded
 
@@ -54,7 +54,7 @@ After a batch of workflow runs the coordinator regenerates `docs/costs.md` (time
 
 At least daily and after each batch of acceptances the coordinator runs `hb runs report`, compares it with the previous period, records changes worth acting on with evidence, proposes and tests adjustments, and measures each against the report before keeping it. Here the coordinator may change shipped workflows and components through tasks to make them faster. After each batch of acceptances the coordinator updates the optimisation log with `hb task optimise` and `--as claude:dh-coordinator`: each option the batch shows, with its evidence (wall time, suite time, review rounds, pass rate and cost from `docs/costs.md`); one or two unclear entries measured a day; entries below weight 0.25 re-tested or archived. An entry that becomes a binding rule moves into this file or a task, and is archived with that reason. A measurement that needs a paid run beyond the accepted work is asked of `human:robert` first. The rule is in the shipped hb-delivery skill's "Optimisation log" section, and the commands in docs/guide.md. Tracked by DH-145.
 
-For provider or model comparisons, pair models of the same class (for example, Codex gpt-6.2-sol and Claude Opus 5.5) using the same thinking-effort map, name the class and each model's effort, and keep cheaper classes such as DeepSeek Flash or Haiku out of frontier comparisons. In the coordinator session on 2026-11-28, `human:robert` said "important: when we compare we need to compare similar classes of models and thinking efforts" (first recorded in optimisation entry O58).
+For provider or model comparisons, pair models of the same class (for example, Codex gpt-6.2-sol and Claude Opus 5.5) using the same thinking-effort map. Name the class and each model's effort, and keep cheaper classes such as DeepSeek Flash or Haiku out of frontier comparisons. `human:robert` set this rule in the coordinator session on 2026-11-28. It was first recorded in optimisation entry O58 and is tracked by DH-1150.
 
 ## Capturing a new rule
 
@@ -62,10 +62,10 @@ A new binding rule from the owner is recorded at once in the notes of the task i
 
 ## Backlog thinning is every agent's work
 
-The owner (`human:robert`, 2026-11-19, in the coordinator session after a merge of overlapping tasks) said: "such general backlog thinning and grooming should be part of every agents work". Overlapping tasks collided in lanes on 2026-11-18 (DH-972/973, DH-974/983 and DH-959/805). The rule has four parts:
+Every agent helps thin and groom the backlog within the bounds of its role. `human:robert` set this rule in the coordinator session on 2026-11-19 after a merge of overlapping tasks. Overlapping tasks collided in lanes on 2026-11-18 (DH-972/973, DH-974/983 and DH-959/805).
 
 1. **Filing.** An agent about to file a task (`hb task new`, `hb task lesson` without `--task`, `hb task improvement`) first looks for an open task with the same purpose or the same files and adds its context to it with `hb task lesson <text> --task <id>`. A lesson is context and never new scope; new scope for a READY or later task is the PO's `hb task scope-change <id> --reason ... --regrill`.
-2. **The groom's overlap line.** The `draft` step of harness-groom lists the open tasks that overlap the groomed one in paths or purpose, with a proposal for each (merge, close, or keep both and say which lands first), in one `Backlog overlap:` line of the proposal's Implementation Notes, for the PO to decide. The owner's "in its synthesis" is read as the groom's own output: the synthesize step only merges reviewer findings and adds none of its own.
+2. **The groom's overlap line.** The `draft` step of harness-groom lists the open tasks that overlap the groomed one in paths or purpose, with a proposal for each (merge, close, or keep both and say which lands first), in one `Backlog overlap:` line of the proposal's Implementation Notes, for the PO to decide. The synthesize step only merges reviewer findings.
 3. **The coordinator's thinning after every batch.** The coordinator merges tasks with the same outcome or the same change to the same code into the one that goes on (tasks that only share a file are put in order, not merged), puts duplicates and obsolete ideas to the PO to close, and pauses work that waits on an owner decision. A duplicate is closed only after its outcome is in the survivor's criteria.
 4. **The shipped text.** The shipped policy (the `Friction` rule), the hb-coordinator skill (`Keep the backlog worth working from`) and the hb-delivery skill (`backlog.md` and `coordinator-playbook.md`) state it, so agents in every project do it; this section states it for this project.
 
@@ -73,9 +73,9 @@ Workflow steps keep their bounds: they propose, and only the coordinator or PO w
 
 ## Lessons from the 2026-11-08 incident
 
-From [docs/incidents/2026-11-08-builds-stopped-finishing.md](docs/incidents/2026-11-08-builds-stopped-finishing.md), recorded at the owner's request ("Yes, record it"):
+`human:robert` asked on 2026-11-08 to make the lessons from the [incident report](docs/incidents/2026-11-08-builds-stopped-finishing.md) project rules. Follow-up work is tracked in that report, including DH-260 for the implement loop and task sizing.
 
-1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate (DH-789; `hb runs report` shows it per release), and stop new builds when it falls. The stop-builds alarm and the canary build are deferred (owner, 2026-11-09).
+1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate (DH-789; `hb runs report` shows it per release), and stop new builds when it falls. `human:robert` deferred the stop-builds alarm and the canary build on 2026-11-09.
 2. **An agent that cannot finish stops the line.** When an implementer reports a `coordinator:` item, the task is never relaunched unchanged. The coordinator fixes the task first, and changes the acceptance criteria themselves when they are the problem; implementers treat criteria as binding over notes.
 3. **Gate on defects, not opinions.** Only blocker findings, each citing file:line and how it fails, stop a build. Should and nit findings go to adjudication.
 4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY unless the coordinator records a keep-whole decision with its reason. A claimed task, or one whose branch already holds its own commits, is fixed and is never split: groom tightens it and moves what does not fit to Excluded, and needs no coordinator decision.
@@ -89,7 +89,9 @@ For an authorized task, agents choose the files, helpers, methods and proportion
 
 ## Owner rule: decisions in the chat
 
-The owner (`human:robert`, 2026-11-27, in the coordinator session) said: "in future agents should not ask users to use comand line but everything should happen here in a chat approval given in chat allows you to execute commands as coordinator". A person's decision (a READY approval, an acceptance or rejection, a resume, a delegation) is asked in the chat, never handed to them as a command to type: the task's coordinator records it under its own name with their words, `--person human:<name> --words "<their exact words>" --source "<where and when they said them>" --as <coordinator>` (DH-1114 and DH-1115). Where hb still needs the person's own command, the owner decided on 2026-11-28, in the coordinator session: "Never ask; wait and file". The agent does not ask for that command: it records the gap as a task (`hb task lesson <text> --task <id>` or a new task) so a words form is added, tells the person in the chat what waits on it, and waits. Tracked by DH-1116.
+Ask for a person's decision in chat, including READY approval, acceptance or rejection, resume, and delegation. The task's coordinator handles command entry and records the decision under its own name with the person's exact words, using `--person human:<name> --words "<their exact words>" --source "<where and when they said them>" --as <coordinator>`. `human:robert` set this rule in the coordinator session on 2026-11-27. Tracked by DH-1114 and DH-1115.
+
+If hb still requires the person's own command, the agent must leave it pending without asking the person to run it. Record the gap with `hb task lesson <text> --task <id>` or in a new task so a words form can be added, tell the person in chat what is waiting, and wait. `human:robert` set this follow-up rule in the coordinator session on 2026-11-28. Tracked by DH-1116.
 
 ## Current owner reservation on publication
 
@@ -113,7 +115,7 @@ For every project blocker, consider the harness, its instructions, policies and 
 
 ## A healthy balance, not a perfect process
 
-A perfect process is not possible, because the language models that do the work make mistakes; the project keeps a healthy balance between checks and speed instead of closing every gap with another gate. A gate, check or rule is added only where its measured value is worth its cost in time and runs. Some defects are accepted: they are found in review, at acceptance or in a later task, and fixed there. This does not weaken the existing quality, authority or publication gates, which stay as they are. It records the owner's words of 2026-11-17, in Polish: "wpisz w zasady projektu ze zrobienie diealnego procesu nie ejst mozliwe z pwoodu bledow popelnianych przez llmy - potrzebuejmy zdrowego balansu" (put in the project rules that making an ideal process is not possible because of the mistakes LLMs make; we need a healthy balance). Tracked by DH-922.
+Language model mistakes make a perfect process impossible. Balance checks against speed and add a gate, check or rule only when its measured value is worth its cost in time and runs. Accept that some defects are found and fixed in review, at acceptance or in a later task. Keep the existing quality, authority and publication gates in force. `human:robert` set this rule in the Claude Code desktop session on 2026-11-17. Tracked by DH-922.
 
 ## Standing facts about this machine and setup (DH-929)
 

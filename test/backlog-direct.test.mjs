@@ -423,3 +423,32 @@ test('direct task answers preserve chronology and never settle code findings or 
   const accepted = { type: 'adjudication', subject: 'code', order: 3, repairEvidenceRule: 1, dispositions: [{ receipt: 'code-review', finding: 'F', disposition: 'accepted' }] };
   assert.match(directGaps(task, [code, codeAnswer, accepted]).join(' '), /accepted findings need independent repair evidence.*code-review#F/);
 });
+
+// DH-1129: direct counts a groom finding settled as the READY gate does, when a later round's reviewer of the current
+// version names it in `rechecked` by its full reference and does not report its id again; the others still refuse.
+test('direct leaves out groom findings a later round settled and refuses on the ones still open', () => {
+  const p = project(1);
+  const RUN = 'run-1129';
+  const taskVersion = task(p.project, ['status', 'DH-1', '--json']).version;
+  // A groom run's receipt for one reviewer and round, as the host records it from the round files.
+  const groomReceipt = (reviewer, round, findings, extra = {}) => ({
+    type: round === 1 ? 'grill' : 'recheck', ...(round > 1 && { subject: 'task' }), task: 'DH-1', run: RUN, node: `${reviewer}-r${round}`, role: 'reviewer',
+    actor: { kind: 'agent', id: `archon:${RUN}:${reviewer}-r${round}`, host: 'archon', model: 'unknown', session: RUN }, taskVersion, findings, round, ...extra,
+  });
+  const batch = (receipts) => task(p.project, ['record-batch', '--file', p.json(`batch-${receipts[0].node}.json`, { receipts })], { as: 'claude:coord' });
+  const blocker = (id) => ({ id, severity: 'blocker', text: `${id} is open` });
+  batch([groomReceipt('grill-structure', 1, [blocker('S1')]), groomReceipt('grill-risk', 1, [blocker('R1')])]);
+  batch([groomReceipt('grill-structure', 2, [], { rechecked: [`run:${RUN}:grill-structure-r1#S1`] })]);
+  p.review('DH-1', 1);
+  const before = ledgerCommits(p);
+  const open = direct(p, ['DH-1', ...range(p, 1)]);
+  assert.equal(open.status, 1, open.stdout);
+  assert.match(open.stderr, /DH-1: unadjudicated material findings [^\n]*#R1/);
+  assert.doesNotMatch(open.stderr, /#S1/);
+  assert.equal(ledgerCommits(p), before);
+
+  batch([groomReceipt('grill-risk', 2, [], { rechecked: [`run:${RUN}:grill-risk-r1#R1`] })]);
+  const settled = direct(p, ['DH-1', ...range(p, 1)]);
+  assert.equal(settled.status, 0, settled.stderr);
+  assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
+});

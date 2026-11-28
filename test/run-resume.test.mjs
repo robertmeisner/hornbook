@@ -234,6 +234,27 @@ describe('refusals land before anything is written or started', () => {
   refusal('a deleted worktree', { prepare: (r) => fs.rmSync(r.wt, { recursive: true, force: true }) }, /has no worktree at .*a deleted one is not recoverable/);
   refusal('a worktree on another branch', { prepare: (r) => git(r.wt, 'checkout', '-q', '--detach') }, /is on a detached HEAD, not its recorded branch/);
 
+  // DH-1122: a resume reruns the gates only, so a criterion interpretation of the pending item sends the stop to a fresh run.
+  const answer = (r, item, kind) => {
+    // The stop evidence hb task interpret reads: the recorded run, its pinned task version and its exact item.
+    fs.appendFileSync(journalFile, JSON.stringify({ run: r.run, workflow: 'hornbook-task', artifacts: r.art }) + '\n');
+    fs.writeFileSync(path.join(r.art, 'run-record.json'), JSON.stringify({ run: r.run, status: 'failed', verdict: 'blocked', completedAt: '2026-11-10T01:00:00.000Z', provenance: { criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) } } }));
+    fs.writeFileSync(path.join(r.art, 'task-context.json'), JSON.stringify({ id: 'DH-1', version: show.version }));
+    fs.writeFileSync(path.join(r.art, 'implement-diagnostic.json'), JSON.stringify({ blocked: true, message: `coordinator-owned work stops retries; ${item}`, coordinatorItems: [item] }));
+    task(p, ['interpret', 'DH-1', '--run', r.run, '--question', item, ...(kind === 'done' ? ['--done', 'Done in the named checkout.'] : ['--criterion', '1', '--answer', 'Keep the approved behaviour.', '--widen-scope', 'no'])], { as: 'human:robert' });
+  };
+  refusal('a pending item answered by a criterion interpretation', { prepare: (r) => answer(r, 'coordinator: which shape?', 'criterion') },
+    /answered by a criterion interpretation.*--resume does not run it again.*hb run hornbook-task --task DH-1 --as codex:w1/);
+  test('a pending item answered only by --done resumes as before', async () => {
+    fresh();
+    flag('resume.completes');
+    const r = sourceRun();
+    answer(r, 'coordinator: run the migration', 'done');
+    const result = await recover('resume', r.run);
+    assert.deepEqual([result.started.mode, result.started.status], ['resume', 'completed']);
+    assert.deepEqual(calls('resume'), [['resume', r.run]]);
+  });
+
   test('a changed active release is refused rather than migrated', async () => {
     fresh();
     const r = sourceRun();

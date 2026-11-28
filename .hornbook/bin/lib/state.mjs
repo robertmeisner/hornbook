@@ -902,8 +902,9 @@ const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferre
 const taskFindingDecisions = (valid) => [...valid.filter((r) => r.type === 'adjudication' && r.subject === 'task'),
   ...valid.filter((r) => r.type === 'answer').map((a) => ({ order: a.order, dispositions: [{ receipt: a.receipt, finding: a.finding, disposition: 'answered' }] }))].sort((a, b) => a.order - b.order);
 
-// Direct delivery also recognizes exact-range coverage of unadjudicated legacy code findings.
-export function directGaps(task, valid, implementers = new Set(), range) {
+// Direct delivery also recognizes exact-range coverage of unadjudicated legacy code findings, and leaves out the Grill and
+// task recheck findings `settled(r, f)` says a later groom round settled: the READY gate's own rule, passed in (DH-1129).
+export function directGaps(task, valid, implementers = new Set(), range, settled = () => false) {
   const gaps = [];
   if (!task.sections.description) gaps.push('its Description is empty');
   const sources = valid.filter((r) => ['grill', 'review', 'recheck'].includes(r.type)).map(blockersOf);
@@ -915,7 +916,7 @@ export function directGaps(task, valid, implementers = new Set(), range) {
     return r.head === range.head && (r.base ?? reviewedRange?.base) === range.base;
   }) : [];
   const open = sources.flatMap((r) => taskSource(r)
-    ? materialUnresolved([r], taskDecisions)
+    ? materialUnresolved([{ ...r, findings: r.findings.filter((f) => !settled(r, f)) }], taskDecisions)
     : materialUnresolved([r], adjudications).filter((e) => e.deferred || coverageResult(r, e.finding, evidence, implementers)?.result !== 'resolved'));
   if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run hornbook-adjudicate --task ${task.id} --as <coordinator>) or resolve code findings with no disposition through independent exact-range coverage`);
   const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers, { held: valid }).filter((r) => !r.repair);
@@ -1451,7 +1452,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const direct = last(of('direct', (r) => reaches(r.taskVersion)));
   const directOn = !!direct && !(verify && verify.order > direct.order);
   const directTarget = directOn && repo ? integrationSha(model, ask, direct.integration) : null;
-  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers]), direct.range), ...dependencyReasons(),
+  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers]), direct.range, settled), ...dependencyReasons(),
     ...(valid.some((r) => r.file === direct.review.receipt && approves(r)) ? [] : [`the review ${direct.review.receipt} no longer counts`]),
     ...(repo ? reachReasons({ ask }, directTarget, direct) : [])];
   const directed = directOn && !directMissing.length;
@@ -1510,6 +1511,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const scopeChange = valid.findLast((r) => r.type === 'scope-change');
   const regrill = scopeChange?.regrill ? scopeChange.at : null;
   const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }) };
+  // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
+  Object.defineProperty(result, 'settled', { value: settled });
   stack.delete(id);
   memo.set(id, result);
   return result;

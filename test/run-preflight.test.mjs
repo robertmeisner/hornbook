@@ -261,6 +261,8 @@ test('an unanswered coordinator stop refuses the managed rerun before Archon sta
   const refused = refusal(() => preflightRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR }));
   assert.match(refused, /coordinator-owned work stops retries; choose the storage shape/);
   assert.match(refused, new RegExp(`hb task save ${ID}`));
+  // The PO's own route is named beside the notes and the run message.
+  assert.ok(refused.includes(`hb task interpret ${ID} --run prior-run`), refused);
   // A decision recorded in the task's own content answers the stop with no rerun message. Implementation Notes are
   // outside the task version, so only comparing the content itself sees it.
   stub.show.sections = { ...stub.show.sections, notes: 'Use the flat storage shape for the new store.' };
@@ -613,6 +615,54 @@ test('matching PO interpretations admit a message-free rerun and are pinned to i
   const invalidated = preflightRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR });
   const invalidatedContext = JSON.parse(fs.readFileSync(JSON.parse(invalidated.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
   assert.equal(invalidatedContext.interpretations, undefined);
+});
+
+// A stopped run of the stub task with the given coordinator items, and the stub ledger's current-version decisions.
+function stoppedWithDecisions(name, items, decisions, completedAt) {
+  const fx = setup();
+  git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const artifacts = path.join(fx.root, 'artifacts', name);
+  fs.mkdirSync(artifacts, { recursive: true });
+  const version = 'f'.repeat(64);
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: name, workflow: 'hornbook-task', status: 'failed', completedAt, artifacts, provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) } } }));
+  fs.writeFileSync(path.join(artifacts, 'implement-diagnostic.json'), JSON.stringify({ blocked: true, message: `coordinator-owned work stops retries; ${items.join('; ')}`, coordinatorItems: items }));
+  fs.writeFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: name, workflow: 'hornbook-task', deliveryLaunch: { task: ID, taskBranch: BRANCH } },
+    { run: name, workflow: 'hornbook-task', at: completedAt, artifacts },
+  ].map(JSON.stringify).join('\n') + '\n');
+  const stubFile = path.join(fx.project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubFile, 'utf8'));
+  stub.show.interpretations = decisions.map((d) => ({ run: name, taskVersion: version, ...d }));
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const prepared = preflightRun(fx.project, 'hornbook-task', '', { task: ID, actor: ACTOR });
+  const context = JSON.parse(fs.readFileSync(JSON.parse(prepared.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
+  return { prepared, context, pinned: stub.show.interpretations };
+}
+
+test('a stop answered by one done and two criterion decisions admits a message-free rerun that pins all three', () => {
+  // As for run 2534e0b0: three items, one done by the PO and two interpreted.
+  const items = ['coordinator: run the migration', 'coordinator: which storage shape?', 'coordinator: which name?'];
+  const { prepared, context, pinned } = stoppedWithDecisions('mixed-stop', items, [
+    { question: items[0], done: 'Ran it in the named checkout.', at: '2026-11-06T10:02:00Z' },
+    { question: items[1], criterion: 1, answer: 'The flat shape.', at: '2026-11-06T10:02:10Z' },
+    { question: items[2], criterion: 2, answer: 'The existing name.', at: '2026-11-06T10:02:20Z' },
+  ], '2026-11-06T10:00:00Z');
+  assert.deepEqual(runInput(prepared.message), []);
+  assert.notEqual(prepared.recovery.action, 'blocked');
+  assert.deepEqual(context.interpretations, pinned);
+  assert.deepEqual(context.interpretations.filter((d) => d.criterion).map((d) => d.answer), ['The flat shape.', 'The existing name.']);
+  // The done answer reaches the fresh run with the run it names.
+  assert.deepEqual(context.interpretations.filter((d) => d.done).map((d) => [d.run, d.done]), [['mixed-stop', 'Ran it in the named checkout.']]);
+});
+
+test('an answer recorded before a resume rewrote its run\'s completion still admits a message-free rerun and is pinned', () => {
+  const item = 'coordinator: which storage shape?';
+  // hb run --resume of the run moved its recorded completion past the answer.
+  const { prepared, context, pinned } = stoppedWithDecisions('resumed-stop', [item], [
+    { question: item, criterion: 1, answer: 'The flat shape.', at: '2026-11-06T09:00:00Z' },
+  ], '2026-11-06T10:00:00Z');
+  assert.notEqual(prepared.recovery.action, 'blocked');
+  assert.deepEqual(context.interpretations, pinned);
 });
 
 test('task run limit counts a complete project inventory and handles unknown counts', () => {

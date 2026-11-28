@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ownershipOverlap } from '../components/backlog/task.mjs';
 import test from 'node:test';
-import { advance, fixtures, git, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
+import { advance, fixtures, git, makeReady, refine, run, setup, snapshot, task } from './backlog-helpers.mjs';
 
 test('ownership comparison folds Windows aliases but keeps Linux case-sensitive', () => {
   assert.equal(ownershipOverlap(['PACKAGE.JSON'], ['package.json'], ['package.json'], 'win32').blocking.length, 1);
@@ -97,4 +97,52 @@ test('the repository root is clear when only the requested task holds paths', ()
   const res = task(project, ['path-ownership', 'DH-1', '.', './', '--json']);
   assert.deepEqual(res.paths.map(({ path, status }) => [path, status]), [['.', 'clear'], ['.', 'clear']]);
   assert.equal(task(project, ['path-ownership', 'DH-1', '.']), '.: clear\n');
+});
+
+// DH-1121: DH-1 holds src/own.mjs; each case claims DH-2 on src/held/ and one more path, given the project folder.
+const siblingCase = (extra) => {
+  const { project } = snapshot('DH-1121 DH-1 claimed', () => {
+    const p = setup(2);
+    refine(p.project, 'DH-1', 'claude:coord', { path: "'src/own.mjs'" });
+    makeReady(p.project, 'DH-1');
+    task(p.project, ['claim', 'DH-1'], { as: 'codex:a' });
+    return p;
+  });
+  refine(project, 'DH-2', 'claude:coord', { path: `'src/held/'\n  - '${extra(fs.realpathSync(project))}'` });
+  makeReady(project, 'DH-2');
+  task(project, ['claim', 'DH-2'], { as: 'codex:b' });
+  return project;
+};
+
+test('a claimed path outside the repository is not compared and is listed only for its own task', () => {
+  const project = siblingCase(() => '../sibling/manifest.json');
+  const res = task(project, ['path-ownership', 'DH-1', 'src/free.mjs', 'src/held/inner.mjs', '--json']);
+  assert.deepEqual(res.paths.map(({ path, status, holders }) => [path, status, holders]), [
+    ['src/free.mjs', 'clear', []], ['src/held/inner.mjs', 'blocked', [{ task: 'DH-2', status: 'blocked' }]],
+  ]);
+  assert.deepEqual(res.outside, []);
+  assert.equal(task(project, ['path-ownership', 'DH-1', 'src/free.mjs', 'src/held/inner.mjs']), 'src/free.mjs: clear\nsrc/held/inner.mjs: blocked DH-2:blocked\n');
+  const own = task(project, ['path-ownership', 'DH-2', 'src/free.mjs', '--json']);
+  assert.deepEqual(own.paths.map(({ path, status }) => [path, status]), [['src/free.mjs', 'clear']]);
+  assert.deepEqual(own.outside, ['../sibling/manifest.json']);
+  assert.equal(task(project, ['path-ownership', 'DH-2', 'src/free.mjs']), 'src/free.mjs: clear\nnote: ../sibling/manifest.json is outside the repository and is not compared\n');
+});
+
+test('a claimed path that leads back into the repository still makes ownership unknown', () => {
+  const unknown = (project, label) => {
+    const res = run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--json']);
+    assert.equal(res.status, 1, label);
+    assert.match(res.stderr, /cannot resolve path/, label);
+  };
+  const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  unknown(siblingCase((root) => `../${path.basename(root)}/src/held/`), 'through .. and the project folder');
+  const viaLink = siblingCase(() => '../hb-dh1121-alias/src/held/');
+  const alias = path.join(path.dirname(fs.realpathSync(viaLink)), 'hb-dh1121-alias');
+  fs.symlinkSync(fs.realpathSync(viaLink), alias, kind);
+  try { unknown(viaLink, 'through a link beside the project folder'); } finally { fs.unlinkSync(alias); }
+  // A link inside the repository is followed before the '..' after it, also while the named file does not exist.
+  const back = siblingCase(() => 'ln/../../x');
+  fs.mkdirSync(path.join(back, 'deep', 'dir'), { recursive: true });
+  fs.symlinkSync(path.join(fs.realpathSync(back), 'deep', 'dir'), path.join(back, 'ln'), kind);
+  try { unknown(back, 'through a link and ..'); } finally { fs.unlinkSync(path.join(back, 'ln')); }
 });

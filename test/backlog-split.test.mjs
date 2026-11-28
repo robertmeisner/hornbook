@@ -73,12 +73,12 @@ function writeRun(project, id, { drafts = 2, version, status = 'completed', verd
 
 const receiptOf = (project, rel) => JSON.parse(fs.readFileSync(path.join(project, 'backlog', rel), 'utf8'));
 
-// One refusal with nothing written: the ledger tip and the task list stay as they were.
-function refuses(project, args, pattern) {
-  const before = ledgerTip(project.remote);
+// One refusal with nothing written: the fixture remote's ledger tip stays as it was.
+function refuses({ project, remote }, args, pattern) {
+  const before = ledgerTip(remote);
   const message = task(project, args, { as: PO, fail: true });
   assert.match(message, pattern);
-  assert.equal(ledgerTip(project.remote), before, 'a refusal writes nothing');
+  assert.equal(ledgerTip(remote), before, 'a refusal writes nothing');
   return message;
 }
 
@@ -158,7 +158,7 @@ test('split creates one child per draft in one commit, rewrites every placeholde
   }
 
   // A parent with children refuses a second split.
-  refuses(p.project, ['split', 'DH-1', '--run', runId], /already has children/);
+  refuses(p, ['split', 'DH-1', '--run', runId], /already has children/);
 });
 
 // DH-711: split takes no person's words, so an agent's split keeps the parent's owner; a person's may name another.
@@ -179,30 +179,30 @@ test('split refuses an ineligible run, changed evidence, a moved parent and an u
   prepareParent(p.project, 'DH-1');
   const version = task(p.project, ['status', 'DH-1', '--json']).version;
 
-  refuses(p.project, ['split', 'DH-1', '--run', 'no-such-run'], /cannot find hornbook-groom run no-such-run/);
+  refuses(p, ['split', 'DH-1', '--run', 'no-such-run'], /cannot find hornbook-groom run no-such-run/);
 
   const failed = writeRun(p.project, 'DH-1', { version, status: 'failed', verdict: 'blocked' });
-  refuses(p.project, ['split', 'DH-1', '--run', failed.run], /only a completed, passed run/);
+  refuses(p, ['split', 'DH-1', '--run', failed.run], /only a completed, passed run/);
 
   const problems = writeRun(p.project, 'DH-1', { version, problems: ['gate final-gate is failed'] });
-  refuses(p.project, ['split', 'DH-1', '--run', problems.run], /recorded problems: gate final-gate is failed/);
+  refuses(p, ['split', 'DH-1', '--run', problems.run], /recorded problems: gate final-gate is failed/);
 
   const other = writeRun(p.project, 'DH-1', { version, taskId: 'DH-999' });
-  refuses(p.project, ['split', 'DH-1', '--run', other.run], /groomed DH-999, not DH-1/);
+  refuses(p, ['split', 'DH-1', '--run', other.run], /groomed DH-999, not DH-1/);
 
   const noDrafts = writeRun(p.project, 'DH-1', { version, drafts: 0 });
-  refuses(p.project, ['split', 'DH-1', '--run', noDrafts.run], /holds no split drafts/);
+  refuses(p, ['split', 'DH-1', '--run', noDrafts.run], /holds no split drafts/);
 
   const moved = writeRun(p.project, 'DH-1', { version: 'a'.repeat(64) });
-  refuses(p.project, ['split', 'DH-1', '--run', moved.run], /last round settled at aaaaaaaaaaaa.*hb run --check/s);
+  refuses(p, ['split', 'DH-1', '--run', moved.run], /last round settled at aaaaaaaaaaaa.*hb run --check/s);
 
   // Changed evidence: the proposal, one draft and one grill no longer hash to what the run recorded.
   const changedProposal = writeRun(p.project, 'DH-1', { version, mutate: (round) => fs.appendFileSync(path.join(round, 'proposal.md'), '\n') });
-  refuses(p.project, ['split', 'DH-1', '--run', changedProposal.run], /proposal changed since the run recorded it/);
+  refuses(p, ['split', 'DH-1', '--run', changedProposal.run], /proposal changed since the run recorded it/);
   const changedDraft = writeRun(p.project, 'DH-1', { version, mutate: (round) => fs.appendFileSync(path.join(round, 'split', '2.md'), '\n') });
-  refuses(p.project, ['split', 'DH-1', '--run', changedDraft.run], /split drafts changed since the run recorded them/);
+  refuses(p, ['split', 'DH-1', '--run', changedDraft.run], /split drafts changed since the run recorded them/);
   const changedGrill = writeRun(p.project, 'DH-1', { version, mutate: (round) => fs.appendFileSync(path.join(round, 'grill-risk.json'), ' ') });
-  refuses(p.project, ['split', 'DH-1', '--run', changedGrill.run], /grill-risk evidence changed since the run recorded it/);
+  refuses(p, ['split', 'DH-1', '--run', changedGrill.run], /grill-risk evidence changed since the run recorded it/);
 
   // Authority: the parent's PO, coordinator or a recorded delegate, not anyone else.
   const good = writeRun(p.project, 'DH-1', { version });

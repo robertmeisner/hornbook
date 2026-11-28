@@ -9,6 +9,7 @@ import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
 import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel, workflowFile, currentWorkflow } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
+import { startEnv } from './identity.mjs';
 import { uiStateText } from './ui-state.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
@@ -47,7 +48,7 @@ function backlogScript(project) {
 export const NO_START = 'the active release has no start screen; build and activate a release with this builder (hb upgrade --bump patch)';
 
 function taskJson(project, args, env) {
-  const res = run(process.execPath, [backlogScript(project), ...args], { cwd: project, allowFail: true, ...(env && { env }) });
+  const res = run(process.execPath, [backlogScript(project), ...args], { cwd: project, allowFail: true, ...(env && { env }), ...startEnv(env) });
   if (!res.ok && args[0] === 'start' && String(res.stdout).startsWith('usage: task.mjs')) throw new Error(NO_START);
   if (!res.ok) throw new Error(firstLine(res.stderr) || `the backlog script exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch { throw new Error('the backlog script printed no JSON'); }

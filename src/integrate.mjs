@@ -7,11 +7,11 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { acquireHeavyCheckSync, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { configEnv, git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { builderRoot, startEnv } from './identity.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, routeId, runRoute, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
@@ -470,7 +470,7 @@ function sourceChecks(project, j, candidate) {
 }
 
 // The host check supervisor ships beside the builder's host files, so it exists in the host snapshot this runs from.
-const HEAVY_RUN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'components/backlog/lib/heavy-check-run.mjs');
+const HEAVY_RUN = path.join(builderRoot, 'components/backlog/lib/heavy-check-run.mjs');
 
 // One host check, admitted to the shared heavy-check limit and run under a supervisor that outlives this host when it
 // is killed (DH-636). Admission waits before the check starts, so the wait is outside the recorded duration; the load
@@ -491,7 +491,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
       const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot, custody: holder.custody }) : '';
       // The supervisor leads the check's process group, so the identity the slot records names the whole tree even
       // after this host is killed (DH-636).
-      const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command], { cwd, stdio: ['ignore', fd, fd], windowsHide: true, detached: process.platform !== 'win32', env });
+      const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command], { cwd, stdio: ['ignore', fd, fd], env, ...startEnv(env), windowsHide: true, detached: process.platform !== 'win32' });
       status = res.status ?? 1;
     } finally {
       fs.closeSync(fd);
@@ -523,7 +523,7 @@ export function keptHostSetup(project, run, { command, cwd, candidate, execution
   fs.mkdirSync(folder, { recursive: true });
   const id = randomBytes(16).toString('hex'), resultFile = path.join(path.dirname(cwd), `setup-${id}.json`);
   const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(execution.limitSeconds * 1000)));
-  const res = runTimed(process.execPath, [path.join(import.meta.dirname, 'setup-supervisor.mjs'), resultFile, String(ms), ...command], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const res = runTimed(process.execPath, [path.join(builderRoot, 'src/setup-supervisor.mjs'), resultFile, String(ms), ...command], { cwd, encoding: 'utf8', maxBuffer: 1 << 28, ...startEnv() });
   const result = readJson(resultFile, null), output = stateRel(project, `integration/host-checks/${run}/${id}.log`);
   const bytes = Buffer.from(`${res.stdout ?? ''}${res.stderr ?? ''}`);
   fs.writeFileSync(path.join(project, output), bytes, { flag: 'wx' });

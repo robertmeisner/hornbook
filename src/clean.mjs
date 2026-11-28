@@ -10,6 +10,7 @@ import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { archonBin, archonEnv, gone } from './archon.mjs';
 import { exists, git, run, storeDir } from './util.mjs';
+import { startEnv } from './identity.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
@@ -252,7 +253,8 @@ function backlog(project, L) {
   // the repository through GIT_DIR) keeps that cache in memory, so this read writes no file.
   const gitDir = must(project, ['rev-parse', '--absolute-git-dir'], 'git rev-parse failed').trim();
   const bin = path.dirname(script);
-  const r = run(process.execPath, [script, 'list', '--json', '--ref', L], { cwd: bin, env: { ...process.env, HB_PROJECT: bin, GIT_DIR: gitDir }, allowFail: true });
+  const env = { ...process.env, HB_PROJECT: bin, GIT_DIR: gitDir };
+  const r = run(process.execPath, [script, 'list', '--json', '--ref', L], { cwd: bin, env, ...startEnv(env), allowFail: true });
   if (!r.ok) throw new Error(`task list failed: ${tail(r)}`);
   let list;
   try { list = JSON.parse(r.stdout); } catch { throw new Error('task list did not print JSON'); }

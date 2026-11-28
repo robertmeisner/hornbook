@@ -1,14 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { exists, treeHash } from './util.mjs';
+import { builderRoot } from './identity.mjs';
 
 // The agent guide ships as one built-in skill in every release. Its files sit under this folder, which the
 // release content hash leaves out, so a rebuilt guide does not change what a release is. That also means the
 // content hash does not authenticate the guide: `hb guide` prints the copy in the release folder unchecked.
 export const GUIDE_DIR = 'skills/hb-guide/';
 
-const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCES = { agent: 'docs/agent-guide.md', guide: 'docs/guide.md' };
 const TOPICS = 'docs/guide';
 

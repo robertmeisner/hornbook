@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { treeHash, walk } from './util.mjs';
+import { builderRoot, startEnv } from './identity.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { spawn } from 'node:child_process';
 import { checkSourceUrl, lockFingerprint, resolveComponent } from './resolve.mjs';
@@ -142,7 +143,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   const script = `import { buildRelease } from ${JSON.stringify(moduleUrl)}; const result = await buildRelease(process.argv[1], { outDir: process.argv[2], recovery: true, stepCaps: ${JSON.stringify(release.stepCaps ?? null)} }); process.stdout.write(JSON.stringify(result))`;
   let result;
   try {
-    result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project, output], { env })).stdout);
+    result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project, output], { env, ...startEnv(env) })).stdout);
   } catch (error) { throw new Error(`sandbox: candidate scratch rebuild failed: ${error.message}`, { cause: error }); }
   const rebuilt = JSON.parse(await fs.readFile(path.join(result.dir, 'release.json'), 'utf8'));
   const rebuiltLock = JSON.parse(await fs.readFile(path.join(result.dir, RELEASE_LOCK), 'utf8'));
@@ -194,10 +195,10 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
   const buildUrl = pathToFileURL(path.join(path.resolve(source), 'src/build.mjs')).href;
   const projectUrl = pathToFileURL(path.join(path.resolve(source), 'src/project.mjs')).href;
   const script = `import { buildRelease } from ${JSON.stringify(buildUrl)}; import { install } from ${JSON.stringify(projectUrl)}; const r = await buildRelease(process.argv[1]); install(process.argv[1], r.dir); process.stdout.write(JSON.stringify(r))`;
-  const result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project], { cwd: project, env })).stdout);
+  const result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project], { cwd: project, env, ...startEnv(env) })).stdout);
   const derived = JSON.parse(await fs.readFile(path.join(result.dir, 'release.json'), 'utf8'));
   const taskScript = statePath(project, 'bin', 'task.mjs');
-  const task = (args, as = 'claude:trial-setup', extraEnv = {}) => execFileAsync(process.execPath, [taskScript, ...args, '--as', as], { cwd: project, env: { ...env, HB_ACTOR: '', HB_SESSION: '', ...extraEnv } });
+  const task = (args, as = 'claude:trial-setup', extraEnv = {}) => execFileAsync(process.execPath, [taskScript, ...args, '--as', as], { cwd: project, env: { ...env, HB_ACTOR: '', HB_SESSION: '', ...extraEnv }, ...startEnv({ ...env, HB_ACTOR: '', HB_SESSION: '', ...extraEnv }) });
   await task(['init', '--prefix', 'SHOP']);
   const tasks = JSON.parse(await fs.readFile(path.join(fixture, 'tasks.json'), 'utf8'));
   const count = Math.max(3, Number(selected.task?.split('-')[1]));
@@ -298,9 +299,9 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
       } catch {}
       sourceIdentity = { version, fingerprint: treeHash(source, files), hostFingerprint: treeHash(source, hostFiles), revision };
     } catch (error) { throw new Error(`sandbox: cannot identify source builder: ${error.message}`); }
-    const builderUrl = new URL('./build.mjs', import.meta.url).href;
+    const builderUrl = pathToFileURL(path.join(builderRoot, 'src/build.mjs')).href;
     const identityScript = `import { builderIdentity } from ${JSON.stringify(builderUrl)}; process.stdout.write(JSON.stringify(builderIdentity()))`;
-    const runningIdentity = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', identityScript], { env, windowsHide: true })).stdout);
+    const runningIdentity = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', identityScript], { env, ...startEnv(env), windowsHide: true })).stdout);
     // The host code's identity only: the builder's source fingerprint also covers components a sparse source lacks.
     const host = (b) => ({ version: b?.version, fingerprint: b?.fingerprint, hostFingerprint: b?.hostFingerprint, revision: b?.revision });
     if (!isDeepStrictEqual(sourceIdentity, host(release.builder)) || !isDeepStrictEqual(sourceIdentity, host(runningIdentity))) {
@@ -320,9 +321,9 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     await verifyBases(lock, env);
     let manifest;
     try {
-      const moduleUrl = new URL('./manifest.mjs', import.meta.url).href;
+      const moduleUrl = pathToFileURL(path.join(builderRoot, 'src/manifest.mjs')).href;
       const script = `import { loadManifest } from ${JSON.stringify(moduleUrl)}; process.stdout.write(JSON.stringify(loadManifest(process.argv[1])))`;
-      const result = await execFileAsync(process.execPath, ['--input-type=module', '-e', script, parentProject], { env, windowsHide: true });
+      const result = await execFileAsync(process.execPath, ['--input-type=module', '-e', script, parentProject], { env, ...startEnv(env), windowsHide: true });
       manifest = JSON.parse(result.stdout);
     } catch (error) { throw new Error(`sandbox: cannot load candidate manifest: ${error.message}`, { cause: error }); }
     if (!isDeepStrictEqual(Object.keys(manifest.components).sort(), Object.keys(lock.components).sort())) {

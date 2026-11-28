@@ -9,15 +9,15 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { ACTIVE, archonJson, gone, taskScript } from './archon.mjs';
 import { run } from './util.mjs';
+import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 
-const HB = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+const HB = path.join(builderRoot, 'bin/hb.mjs');
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
 // Checking one of these records receipts and decides nothing. An integration run is finished by its check, which
@@ -391,7 +391,7 @@ export function listRuns(project) {
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
 function projectIo(project, actor) {
-  const hb = (args, timeout) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout });
+  const hb = (args, timeout) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, ...startEnv() });
   const reason = (r) => (r.stderr.trim().split('\n').filter((l) => l.startsWith('hb: ')).pop() ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`)).replace(/^hb: /, '');
   return {
     runs: () => listRuns(project),

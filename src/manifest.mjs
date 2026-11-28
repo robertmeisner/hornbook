@@ -6,12 +6,12 @@ import { ALLOWED } from './retrospect.mjs';
 import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
 import { baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
 import { bareFileName, exists, readJson, writeJson } from './util.mjs';
+import { builderRoot } from './identity.mjs';
 
 const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules']);
 const GIT = 'git:';
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 const SHA = /^[0-9a-f]{40}$/;
-const builderRoot = path.resolve(import.meta.dirname, '..');
 const PROFILES = path.join(builderRoot, 'profiles');
 
 function absolutize(components, baseDir) {

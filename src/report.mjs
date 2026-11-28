@@ -9,6 +9,7 @@ import { settleLine } from '../components/backlog/lib/format.mjs';
 import { archonBin, archonEnv, taskScript } from './archon.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, writeJsonAtomic } from './util.mjs';
+import { startEnv } from './identity.mjs';
 import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
 import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
 
@@ -125,7 +126,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   if (!fs.existsSync(script)) ledgerError = 'no backlog in this project';
   else {
     const res = spawnSync(process.execPath, [script, 'report', '--json', '--no-fetch', '--now', now, '--since', since], {
-      cwd: project, encoding: 'utf8', env: { ...env, HB_ACTOR: '', HB_SESSION: '' }, windowsHide: true,
+      cwd: project, encoding: 'utf8', env: { ...env, HB_ACTOR: '', HB_SESSION: '' }, ...startEnv({ ...env, HB_ACTOR: '', HB_SESSION: '' }), windowsHide: true,
     });
     if (res.status !== 0) ledgerError = (res.stderr ?? '').trim() || `the task script exited ${res.status}`;
     else {

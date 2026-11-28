@@ -17,8 +17,9 @@ import { restoreBaseView } from './archon-gitconfig.mjs';
 import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
 import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
+import { builderRoot, compiled, startEnv } from './identity.mjs';
 
-const HERE = fileURLToPath(import.meta.url);
+const HERE = compiled ? path.join(builderRoot, 'src/detach.mjs') : fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // How long a launch may take to be confirmed. It only guesses how fast Archon names a run: on a busy machine Archon's own
 // store has waited over 40 seconds, so the limit is generous; a supervisor that exits ends the wait at once (DH-695).
@@ -112,7 +113,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
       if (prep.boundary) fs.writeSync(fd, 'protected launch\n');
       // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
       const env = prep.boundary ? {} : { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig };
-      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, ...startEnv(env), detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(prep.messageFile?.dir);
@@ -136,8 +137,8 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   child.on('error', (e) => { exit = { error: e.message }; removeUnowned(); });
   child.stdin.on('error', () => {});
   child.stdin.end(JSON.stringify(spec));
-  // The pipe must not keep this command alive once the run is confirmed.
-  child.stdin.unref();
+  // The pipe must not keep this command alive once the run is confirmed. Bun's pipe has no unref; it closes once written.
+  child.stdin.unref?.();
   child.unref();
   const fail = (reason, id = idInLog(log)) => ({
     error: `${reason}; the run may have started; log: ${log}${id ? `; once it is confirmed, wait for it with: hb run --wait ${id} --as ${opts.actor ?? '<you>'}` : ''}${prep.launch ? `; recover the integration launch with: hb run --recover-launch ${prep.launch.launch} --as ${opts.actor ?? '<you>'}` : ''}`,
@@ -242,7 +243,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       // A continued run gets what a new run gets: the read-only backlog, HB_CLI and hb on PATH (envForRun).
       // A resumed run learns its attempt from HB_RESUME_ATTEMPT: its implement gate judges a coordinator stop again only then.
       const env = { ...(prep.envForRun ?? prep.env), HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig, ...(!adopt && { HB_RESUME_ATTEMPT: String(attempt) }) };
-      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, ...startEnv(env), detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(messageFile?.dir);
@@ -259,7 +260,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   child.on('error', (e) => { exit = { error: e.message }; removeUnownedMessage(); });
   child.stdin.on('error', () => {});
   child.stdin.end(JSON.stringify(spec));
-  child.stdin.unref();
+  child.stdin.unref?.();
   child.unref();
   const deadline = performance.now() + timing.confirmMs;
   const remaining = (cap) => Math.max(1, Math.floor(Math.min(cap, deadline - performance.now())));

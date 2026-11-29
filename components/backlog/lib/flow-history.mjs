@@ -485,6 +485,9 @@ export function readLedgerHistory(project) {
     route,
     refs: new Map(),
     releaseClass: new Map(),
+    // The replay marks an unreadable task file or receipt as a data gap; deriving a snapshot must not abort the report,
+    // so a historical point read leaves missing owner evidence unknown instead of throwing.
+    pointLenient: true,
     pointState: { memo: new Map(), prefetched: true, receipts },
   };
 

@@ -649,9 +649,11 @@ function pointRead(model, requests, lenient) {
     const res = results[i];
     if (!res) return;
     // A task file that does not parse: the version is none, as always; the owner is unknown, so a strict read throws.
+    // A historical replay (model.pointLenient) stays readable: the unreadable evidence is already a coverage gap, so it
+    // leaves the owner unknown there instead of aborting the whole report.
     if (res.broken) {
       keep(pointKey('v', q.commit, q.id, q.file), null);
-      if (lenient || q.kind === 'v') return;
+      if (lenient || model.pointLenient || q.kind === 'v') return;
       throw new Error(`cannot parse the task file of ${q.id} at ledger commit ${q.commit}`);
     }
     let defaults = {};

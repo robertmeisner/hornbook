@@ -3,13 +3,20 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { advance, fixtures, git, importCommits, ledgerTip, makeReady, refine, task, tmp } from './backlog-helpers.mjs';
+import { advance, git, importCommits, ledgerTip, makeProject, snapshot, task, taskFile, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const coordinator = 'claude:coord';
 const po = 'human:robert';
+const firstCard = taskFile('DH-1');
+const fixture = () => snapshot('signs selection', () => {
+  const p = makeProject();
+  task(p.project, ['init', '--prefix', 'DH'], { as: coordinator });
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: Object.fromEntries([firstCard, taskFile('DH-2')]) }]);
+  return p;
+});
 
 test('signs selection is refused without auto or an eligible proposal', () => {
-  const { project, remote } = fixtures.tasks(2);
+  const { project, remote } = fixture();
   const assertRefused = (reason, as = coordinator) => {
     const before = ledgerTip(remote);
     assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'signs'], { as, fail: true }), reason);
@@ -23,12 +30,13 @@ test('signs selection is refused without auto or an eligible proposal', () => {
   assert.equal(fastLaneProposal.auto, false);
   task(project, ['set', 'fastLane', '{"enabled":true,"auto":true}'], { as: po });
   assertRefused(/only the coordinator or PO/, 'codex:w1');
-  refine(project, 'DH-1', coordinator, { path: 'src/auth.mjs' });
+  const [file, card] = firstCard;
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: { [file]: card.replace('src/dh-1', 'src/auth.mjs') } }]);
   assertRefused(/sensitive area: src\/auth\.mjs/);
 });
 
 test('an eligible signs selection reaches READY approval and exact diff attestation', async () => {
-  const { project, remote } = fixtures.tasks(2);
+  const { project, remote } = fixture();
   const status = () => task(project, ['status', 'DH-1', '--json']);
   // Seed the setting to exercise the selection command itself against the baseline.
   importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': '{"fastLane":{"enabled":true,"auto":true}}' } }]);
@@ -42,7 +50,8 @@ test('an eligible signs selection reaches READY approval and exact diff attestat
   const history = task(project, ['history', 'DH-1', '--json']);
   const selection = history.history.find((entry) => entry.type === 'fast-lane');
 
-  makeReady(project, 'DH-2');
+  task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'grill.json', { findings: [] })], { as: 'claude:reviewer' });
+  task(project, ['ready', 'DH-2', '--channel', 'approved'], { as: po });
   task(project, ['claim', 'DH-2'], { as: 'codex:w1' });
   const previous = tmp();
   const cwd = fileURLToPath(new URL('..', import.meta.url));

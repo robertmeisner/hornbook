@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { renderTask, taskFileName, taskVersion, parseTask } from '../components/backlog/lib/format.mjs';
+import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -784,4 +785,44 @@ test('replay judges a dropped recheck head by Git ancestry and reports a gap onl
   const unknown = rewrittenBranch('b1-unknown-recheck', () => 'f'.repeat(40));
   assert.equal(findRow(unknown.current, 'flow.throughput').value, 1);
   assert.ok(unknown.coverage.ledger.branchFactGaps >= 1, 'an unanswerable branch fact must be reported as a gap');
+});
+
+// Review R1: a task blob missing at a commit whose receipts need the historical owner is a coverage gap, not an abort.
+test('a missing task blob at a commit with an appointment is a coverage gap, not an abort', () => {
+  const f = makeLedgerFixture('r1-missing-blob-appointment');
+  f.ledger.init('2026-11-01T00:00:00Z');
+  const t1 = f.ledger.taskSpec('APP-1', { created_date: '2026-11-02 01:00' });
+  // Commit 1 records the task file and an owner-backed appointment of claude:coord.
+  f.ledger.commit('2026-11-02T02:00:00Z', [
+    [t1.file, t1.raw],
+    f.ledger.receipt('APP-1', 'appointment', 'human:alice', 'owner', '2026-11-02T02:00:00Z', {
+      delegate: 'claude:coord', scope: 'APP-1', owner: 'human:alice', channel: 'chat: appointed',
+    }),
+  ]);
+  // Commit 2 rewrites the task file (a new blob) and records the appointee's goal-fit, which asks for the owner at that commit.
+  const t1b = f.ledger.taskSpec('APP-1', { created_date: '2026-11-02 01:00', paths: ['src/b.mjs'] });
+  assert.notEqual(t1b.version, t1.version);
+  f.ledger.commit('2026-11-02T03:00:00Z', [
+    [t1.file, t1b.raw],
+    f.ledger.receipt('APP-1', 'goal-fit', 'claude:coord', 'coordinator', '2026-11-02T03:00:00Z', {
+      taskVersion: t1b.version, verdict: 'yes', reason: 'G1: fixture serves the flow measures',
+    }),
+  ]);
+  // The commit-2 task blob is locally unavailable, as in a partial clone; the commit-1 blob stays readable.
+  const blobOid = gitRun(f.project, ['rev-parse', `${f.ledgerRef}:${t1b.file}`]);
+  const blobFile = path.join(f.project, '.git', 'objects', blobOid.slice(0, 2), blobOid.slice(2));
+  fs.rmSync(blobFile);
+  assert.equal(fs.existsSync(blobFile), false, 'blob removed locally before metrics read');
+
+  const res = invoke(f.project, ['--json', '--since', '2026-11-02T00:00:00Z', '--until', '2026-11-03T00:00:00Z']);
+  assert.equal(res.status, 0, `hb metrics must report a gap instead of aborting:\n${res.stderr}`);
+  const [p] = JSON.parse(res.stdout).projects;
+  assert.ok(p.coverage.ledger.missingObjects >= 1, 'the missing task blob must be reported as a coverage gap');
+  assert.ok(p.current.rows.some((r) => r.measureId === 'flow.wip' && r.sourceCoverage === 'partial'),
+    'the affected window must report partial flow coverage');
+  // The unreadable commit itself is inside a recorded data-gap span, not silently treated as known.
+  const at = BigInt(Date.parse('2026-11-02T03:00:00Z')) * 1_000_000n;
+  const history = readLedgerHistory(f.project);
+  assert.ok(history.dataGapSpans.some(([start, end]) => start <= at && (end === null || at < end)),
+    'the commit with the unreadable task file must be inside a data-gap span');
 });

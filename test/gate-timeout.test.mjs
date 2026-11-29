@@ -1,5 +1,5 @@
 // DH-166: a check that runs past its limit is ended and recorded as failed, on Windows and Linux. The gate runs in a
-// temporary git repository with a 2 s limit. Each check is a small script that records the processes it starts, so every
+// temporary git repository with a 0.5 s limit. Each check is a small script that records the processes it starts, so every
 // case ends only what this file started: each recorded pid, and only while its command line still holds the test's token.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,9 +14,12 @@ const WINDOWS = process.platform === 'win32';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
 const SHARED = '.archon/workflows/hornbook/.shared';
-const LIMIT = 2;
+const LIMIT = 0.5;
+// The supervisor's grace above the 200 ms its stubborn case needs between the stop and its own exit; this case is the
+// stop path under test, so it keeps a grace instead of the 0 the other fixtures set.
+const GRACE = 500;
 const LIMIT_TEXT = `timed out after ${LIMIT} s`;
-// This progress bound covers check startup, the 1 s supervisor grace and the 500 ms output drain. LIMIT governs check
+// This progress bound covers check startup, the 500 ms supervisor grace and the 500 ms output drain. LIMIT governs check
 // execution, not that full lifecycle; an excessive drain must still fail even while the detached grandchild is alive.
 // The grandchild holds the output for 120 s, so 30 s leaves a slow start on a busy machine its room and still fails a wait for it.
 const LEAK_PROGRESS_MS = 30000;
@@ -47,7 +50,7 @@ if (mode === 'tree' || mode === 'sleep') {
   for (;;) {}
 } else if (mode === 'stubborn') {
   // Exits with 0 once the gate's stop has begun (Windows cannot catch the stop, so it ends by force with another status).
-  process.on('SIGTERM', () => setTimeout(() => process.exit(0), 500));
+  process.on('SIGTERM', () => setTimeout(() => process.exit(0), 200));
   ready();
   setTimeout(() => {}, 120000);
 } else if (mode === 'probe') {
@@ -155,7 +158,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const began = performance.now();
     let r;
     try {
-      r = spawnSync(process.execPath, [GATE, 'checks', out, ...step], { cwd: repo, env: { ...process.env, HB_TEST_CHECK_READY: dir, HB_HEAVY_CHECKS: '0' }, stdio: ['ignore', ...fds], windowsHide: true, timeout: GATE_MS });
+      r = spawnSync(process.execPath, [GATE, 'checks', out, ...step], { cwd: repo, env: { ...process.env, HB_TEST_CHECK_READY: dir, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: String(GRACE) }, stdio: ['ignore', ...fds], windowsHide: true, timeout: GATE_MS });
     } finally {
       for (const fd of fds) fs.closeSync(fd);
     }

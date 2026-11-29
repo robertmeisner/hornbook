@@ -37,8 +37,9 @@ export function mkRepo() {
   setConfig(config);
   write(`${SHARED}/identity.json`, { release: 'r1' });
   write(`.harness/releases/r1/${SHARED.replace('.archon/workflows/', 'archon/')}/checks.json`, config);
-  // This fixture is its own run, even when the suite runs inside an outer harness node.
-  const env = { ...process.env, WORKFLOW_ID: 'run' };
+  // This fixture is its own run, even when the suite runs inside an outer harness node. None of these cases tests the
+  // stop path or slot admission, so they do not wait out the check grace or scan the busy machine for a heavy slot.
+  const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' };
   delete env.ARCHON_NODE_EXECUTION;
   const gate = (...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8', env, windowsHide: true });
   const marks = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
@@ -52,7 +53,7 @@ export function postFixAt(r, n, extraEnv = {}) {
   const tree = r.git('rev-parse', 'HEAD^{tree}');
   fs.mkdirSync(path.join(r.out, 'fixes'), { recursive: true });
   fs.writeFileSync(path.join(r.out, 'fixes', `${String(n).padStart(2, '0')}.json`), JSON.stringify({ n, reviewed: head, head, tree }));
-  const env = { ...process.env, WORKFLOW_ID: 'run', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: `fix-check-r${n}` }), ...extraEnv };
+  const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: `fix-check-r${n}` }), ...extraEnv };
   const result = spawnSync(process.execPath, [GATE, 'post-fix', r.out, String(n), String(n)], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   return path.join(r.out, 'post-fix', String(n), 'checks.json');

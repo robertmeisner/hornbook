@@ -177,6 +177,20 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.equal(supervisionOf(p, UUID).state, 'supervised');
   });
 
+  // DH-1152 B1: the supervisor is started with the launch environment, whose ARCHON_HOME is the selected engine's home.
+  // Its own reads must keep that home; deriving the legacy base pairs the selected engine with the 0.14.0 store.
+  test("the supervisor reads through the run's own engine home", async () => {
+    fs.writeFileSync(path.join(STATE, 'home.log'), '');
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const engineHome = path.join(process.env.ARCHON_HOME, 'hornbook-engines', 'test');
+    // Only the supervisor polls with --verbose; the launcher's confirmation is a plain get. Wait for a poll, then every
+    // run-list or spend read it made must name the engine home.
+    await until(() => jsonLines(path.join(STATE, 'homes.jsonl')).some((h) => h.argv.includes('--verbose')), 'a supervisor spend poll');
+    const reads = jsonLines(path.join(STATE, 'homes.jsonl')).filter((h) => h.argv[0] === 'runs' || h.argv.includes('--verbose'));
+    for (const row of reads) assert.equal(row.home, engineHome, JSON.stringify(row));
+  });
+
   test('polling survives a forward wall clock jump after it starts', async () => {
     const now = Date.now;
     let ready = false;

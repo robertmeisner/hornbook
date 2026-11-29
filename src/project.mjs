@@ -7,6 +7,7 @@ import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
+import { hbOrigin } from './cli-origin.mjs';
 import { shellArg } from '../components/backlog/lib/format.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting, workflowConfig } from '../components/backlog/lib/remotes.mjs';
@@ -464,6 +465,19 @@ function guardPayloadRouting(project, dir, id) {
   }
 }
 
+// The update of a project's own hb clone, run by path: fetch its tags and move it to the release builder's plain version
+// tag, or a newer one, in that clone, then check with the clone's own CLI (DH-1140). Quoting follows the shell: Git
+// Bash's single quote, or PowerShell's doubled one.
+function cloneUpdate(clone, tag) {
+  const commands = (escaped) => {
+    const quote = (value) => `'${String(value).replaceAll("'", escaped)}'`;
+    return `git -C ${quote(clone)} fetch --tags, then git -C ${quote(clone)} checkout ${quote(tag)} (or a newer version tag). Check with node ${quote(path.join(clone, 'bin', 'hb.mjs'))} --version`;
+  };
+  const gitBash = commands("'\\''");
+  if (process.platform !== 'win32' || (!clone.includes("'") && !String(tag).includes("'"))) return gitBash;
+  return `In Git Bash, ${gitBash}. In PowerShell, ${commands("''")}`;
+}
+
 export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false, onSwitch = () => {}, expectedActive } = {}) {
   const found = readRelease(project, id);
   if (found.missing) throw new Error(`release ${id} is not installed in ${project}`);
@@ -481,8 +495,14 @@ export function activate(project, id, { force = false, action = 'activate', igno
   // with skills, workflows and a task script it does not know: refused, with the way to the newer hb.
   const by = activatingHb();
   if (by && compareHb(by, found.release.builder) === 'older') {
-    const how = exists(path.join(builderRoot, '.git')) ? `git -C ${builderRoot} pull, then npm install -g ${builderRoot}` : `install the newer hornbook where this one comes from (${builderRoot})`;
-    throw new Error(`release ${id} was built by hb ${hbId(found.release.builder)}, which is newer than this hb ${hbId(by)}; nothing was written. Update hb itself first (${how}; hb --version checks it), then run this again`);
+    // A clone run by path updates itself by tag and leaves any shared install alone; an unreadable origin keeps the
+    // shared advice.
+    let origin = null;
+    try { origin = hbOrigin(project); } catch { /* the PATH probe failed: give the shared advice */ }
+    const clone = origin?.kind === 'path' && exists(path.join(origin.path, '.git'));
+    const how = clone ? cloneUpdate(origin.path, found.release.builder.version)
+      : exists(path.join(builderRoot, '.git')) ? `git -C ${builderRoot} pull, then npm install -g ${builderRoot}` : `install the newer hornbook where this one comes from (${builderRoot})`;
+    throw new Error(`release ${id} was built by hb ${hbId(found.release.builder)}, which is newer than this hb ${hbId(by)}; nothing was written. Update hb itself first (${how}${clone ? '' : '; hb --version checks it'}), then run this again`);
   }
   guardPayloadRouting(project, found.dir, id);
   const unreadRuns = guardActivation(project, { ignoreUnreadableRuns });

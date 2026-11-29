@@ -28,8 +28,12 @@ test('signs selection is refused without auto or an eligible proposal', () => {
   const { fastLaneProposal } = task(project, ['status', 'DH-1', '--json']);
   assert.equal(fastLaneProposal?.eligible, true);
   assert.equal(fastLaneProposal.auto, false);
+  assertRefused(/auto selection/);
   task(project, ['set', 'fastLane', '{"enabled":true,"auto":true}'], { as: po });
   assertRefused(/only the coordinator or PO/, 'codex:w1');
+  const beforeOther = ledgerTip(remote);
+  assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'other'], { as: coordinator, fail: true }), /use --attest observable after inspecting every criterion/);
+  assert.equal(ledgerTip(remote), beforeOther);
   const [file, card] = firstCard;
   importCommits(remote, 'refs/heads/hb/backlog', [{ files: { [file]: card.replace('src/dh-1', 'src/auth.mjs') } }]);
   assertRefused(/sensitive area: src\/auth\.mjs/);
@@ -67,6 +71,7 @@ test('an eligible signs selection reaches READY approval and exact diff attestat
   };
   const ownership = oldTask('path-ownership', 'DH-2', 'src/dh-2');
   assert.deepEqual(ownership.paths, [{ path: 'src/dh-2', status: 'clear', holders: [], reason: null }]);
+  assert.equal(oldTask('status', 'DH-1').id, 'DH-1');
   const oldHistory = oldTask('history', 'DH-1');
   assert.ok(oldHistory.history.some((entry) => entry.receipt === selection.receipt));
   const { attestation, basis } = JSON.parse(git(project, 'show', `${history.ledger}:${selection.receipt}`));

@@ -72,7 +72,7 @@ export function fastLaneProposal(task, limits, { project, stage, condition, clai
   }
   if (files.source > limits.maxFiles) reasons.push(`planned paths exceed the source cap of ${limits.maxFiles}`);
   if (files.support > limits.maxSupportFiles) reasons.push(`planned paths exceed the support cap of ${limits.maxSupportFiles}`);
-  return { eligible: reasons.length === 0, reasons, auto: limits.auto };
+  return { eligible: reasons.length === 0, reasons, auto: limits.auto === true };
 }
 
 export function fastLaneDiff(repo, base, head, limits, run = (cwd, args) => git(cwd, args).out) {

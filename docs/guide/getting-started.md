@@ -251,11 +251,11 @@ Run `hb doctor` after the push. The header lines in the test copy:
 
 ```
 active  copy-a-0.1.0  previous none
-spend today $0.00 of $1000.00, 0 of 4000000000 tokens, 0 runs
+spend today $0.00 charged, $0.00 estimate of $1000.00, 0 of 4000000000 tokens, 0 runs
 backlog ledger dd08ad41975735a6840de8a9885692c40fe36a16 stages {} parents 0 claims 0
 ```
 
-`active` names the release in use and the one before it. `spend today` shows the spend against the limits in `hornbook.json` and the token count. `backlog` names the ledger `hb apply` created, with a prefix derived from the project name; `hb task init` then prints `ledger <id>; checkout current`, and `hb task init --prefix <P>` first sets the prefix to P while the ledger holds no task. After the spend line come one `probe <service> <time> <version> <result>` line per service, or `probe <service> never`, from the local `.hornbook/probe-history.jsonl`, and a `probe due:` line when no successful DeepSeek observation is recorded or the last one is over 7 days old. A nonempty model mapping that excludes DeepSeek suppresses its line and reminder; with no mapping they remain, and Archon and Jev remain visible in either case. Doctor never calls a service and spends nothing. [Behaviour probes](updating.md#behaviour-probes) describes the command.
+`active` names the release in use and the one before it. `spend today` shows today's charged USD and list-price estimate against the `dayUsd` limit in `hornbook.json`, and the token count against `dayTokens`. `backlog` names the ledger `hb apply` created, with a prefix derived from the project name; `hb task init` then prints `ledger <id>; checkout current`, and `hb task init --prefix <P>` first sets the prefix to P while the ledger holds no task. After the spend line come one `probe <service> <time> <version> <result>` line per service, or `probe <service> never`, from the local `.hornbook/probe-history.jsonl`, and a `probe due:` line when no successful DeepSeek observation is recorded or the last one is over 7 days old. A nonempty model mapping that excludes DeepSeek suppresses its line and reminder; with no mapping they remain, and Archon and Jev remain visible in either case. Doctor never calls a service and spends nothing. [Behaviour probes](updating.md#behaviour-probes) describes the command.
 
 Each component has one row, with the columns `id version enabled installed auth active exercised`:
 

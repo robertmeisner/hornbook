@@ -147,7 +147,8 @@ function worktree(edits = {}) {
 const head = (wt) => sh(wt, 'rev-parse', 'HEAD');
 // The porcelain status of a worktree as sorted file names (the command's output is trimmed, which can eat the first line's space).
 const dirty = (wt) => sh(wt, 'status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).map((l) => l.replace(/^\s*\S+ /, '')).sort();
-const advise = () => abandonAdvice(bin, p, UUID, process.env, 30000);
+// The advice's result without the internal delivery note, which only a cancel answer carries.
+const advise = () => { const { safe, text } = abandonAdvice(bin, p, UUID, process.env, 30000); return { safe, text }; };
 const KEEP = 'hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.';
 const listed = (wt, files) => `Uncommitted in the run's worktree ${wt} (${files.length} file${files.length === 1 ? '' : 's'}): ${files.join(', ')}. ${KEEP}`;
 
@@ -156,6 +157,13 @@ beforeEach(() => {
   claim({ claim: { paths: ['src/'], branch: 'hb/task/DH-7' } });
   fs.rmSync(RUNS_FILE, { force: true });
   fs.rmSync(ARTIFACTS, { recursive: true, force: true });
+  // Each case starts from the same claimed branch, so a commit an earlier case delivered reaches neither this one nor
+  // the divergence helper.
+  const taskwt = path.join(root, 'task-wt');
+  spawnSync('git', ['worktree', 'remove', '--force', taskwt], { cwd: repo, windowsHide: true });
+  fs.rmSync(taskwt, { recursive: true, force: true });
+  sh(repo, 'branch', '-f', 'hb/task/DH-7', 'main');
+  sh(repo, 'push', '-q', '--force', 'origin', 'hb/task/DH-7');
   runs();
 });
 
@@ -352,6 +360,22 @@ describe('abandonAdvice for a hornbook-task run', () => {
   });
 
   describe('the text is bounded', () => {
+    test('30 undelivered commits: the first 20 are named, the rest counted, all within 4000 characters', () => {
+      diverge();
+      const { wt, branch } = worktree();
+      for (let i = 0; i < 30; i += 1) {
+        write(wt, `src/c${String(i).padStart(2, '0')}.txt`, `${i}\n`);
+        sh(wt, 'add', `src/c${String(i).padStart(2, '0')}.txt`);
+        sh(wt, 'commit', '-qm', `commit ${String(i).padStart(2, '0')} ${'x'.repeat(150)}`);
+      }
+      prove(branch);
+      runs(taskRun(wt));
+      const { safe, text } = advise();
+      assert.equal(safe, false);
+      assert.equal(text.length <= 4000, true);
+      assert.match(text, /and 10 more/);
+    });
+
     test('30 left-over files: the first 20 are named and the rest counted', () => {
       const names = Array.from({ length: 30 }, (_, i) => `extra/f${String(i + 1).padStart(2, '0')}.txt`);
       const { wt } = worktree(Object.fromEntries(names.map((n) => [n, 'x\n'])));

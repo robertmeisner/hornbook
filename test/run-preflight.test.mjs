@@ -65,7 +65,7 @@ function commit(dir, msg) {
 // hold older release source. `.harness/.gitignore` names releases/ as hb writes it, so only `git add -f` entries count.
 // Each set of options is built once per file; every test gets its own copy.
 const setup = (opts = {}) => snapshot(`preflight ${JSON.stringify(opts)}`, () => build(opts));
-function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true, releaseSource = [], cut = 'a' } = {}) {
+function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true, releaseSource = [], cut = 'a', stage = null, owed = [] } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -107,7 +107,7 @@ process.stdout.write(JSON.stringify(stub[process.argv[2]]));
 `);
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({
     status: { id: ID, claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a },
-    show: { id: ID, version: 'f'.repeat(64), derived: { version: 'f'.repeat(64), claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a, gates: [{ into: 'IMPLEMENTING', ok: true }] }, meta: { title: 'Stub task', integration, ...(roles && { po: 'human:po', owner: 'human:po' }) }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
+    show: { id: ID, version: 'f'.repeat(64), derived: { version: 'f'.repeat(64), stage, claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a, gates: [{ into: 'IMPLEMENTING', ok: true }], open: { task: [], code: [], owed } }, meta: { title: 'Stub task', integration, ...(roles && { po: 'human:po', owner: 'human:po' }) }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
   }));
   return { root, remote, project, other, a, b };
 }
@@ -126,6 +126,7 @@ const commands = (msg) => msg.split('\n').filter((l) => /^(git|hb) /.test(l));
 const tmp = `"${TMP.replace(/\\/g, '/')}"`;
 const MERGE = ['git fetch origin', `git worktree add --detach ${tmp} origin/${BRANCH}`, `git -C ${tmp} merge --no-edit origin/main`,
   `git -C ${tmp} push origin HEAD:${BRANCH}`, `git worktree remove ${tmp}`];
+const REFRESH = `hb task refresh ${ID} --as ${ACTOR}`;
 const RESTART = [`hb task release ${ID} --reason "stale harness branch" --as ${ACTOR}`, `hb task claim ${ID} --as ${ACTOR}`];
 
 test('a stale task branch with no own commits offers release-and-claim-again before the merge route', () => {
@@ -139,15 +140,21 @@ test('a stale task branch with no own commits offers release-and-claim-again bef
   assert.ok(msg.indexOf(`hb task ready ${ID}`) < msg.indexOf(`hb task release ${ID}`));
   assert.ok(msg.indexOf(`hb task release ${ID}`) < msg.indexOf(`hb task claim ${ID}`));
   assert.ok(msg.indexOf(`hb task claim ${ID}`) < msg.indexOf(`Or merge origin/main`));
+  // The one-step form of the merge alternative is offered after release-and-claim and before any git command.
+  assert.ok(msg.indexOf(`hb task claim ${ID}`) < msg.indexOf(REFRESH));
+  assert.ok(msg.indexOf(REFRESH) < msg.indexOf('git fetch origin'));
   assert.match(msg, /leave this checkout's branch and files unchanged/);
   assert.match(msg, new RegExp(`resolve and commit it in ${tmp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, then continue with the push`));
-  assert.deepEqual(commands(msg), [...RESTART, ...MERGE]);
+  assert.deepEqual(commands(msg), [...RESTART, REFRESH, ...MERGE]);
 });
 
 test('a stale task branch with its own commits gets only the merge route', () => {
   const msg = refusal(() => stale(setup({ ownCommit: true }).project));
   assert.doesNotMatch(msg, /has no commits of its own|PO's approval again|old claim baseline/);
-  assert.deepEqual(commands(msg), MERGE);
+  assert.match(msg, /hb task refresh/);
+  // The refresh line is the first fix command, before any git line.
+  assert.ok(msg.indexOf(REFRESH) < msg.indexOf('git fetch origin'));
+  assert.deepEqual(commands(msg), [REFRESH, ...MERGE]);
 });
 
 test('the printed merge route, run as printed, fixes origin and leaves this checkout alone', () => {
@@ -157,12 +164,42 @@ test('the printed merge route, run as printed, fixes origin and leaves this chec
   fs.appendFileSync(path.join(project, 'README.md'), 'uncommitted\n');
   const state = () => [git(project, 'branch', '--show-current'), git(project, 'status', '--porcelain'), git(project, 'worktree', 'list', '--porcelain')];
   const before = state();
-  for (const line of commands(refusal(() => stale(project)))) execSync(line, { cwd: project, stdio: 'pipe', windowsHide: true });
+  // Only the git lines: a printed hb command would start whatever hb the test machine has.
+  for (const line of commands(refusal(() => stale(project))).filter((l) => l.startsWith('git '))) execSync(line, { cwd: project, stdio: 'pipe', windowsHide: true });
   assert.deepEqual(state(), before);
   assert.match(before[1], /README\.md/);
   assert.equal(fs.existsSync(TMP), false);
   assert.doesNotThrow(() => checkTaskBranch(project, ID, { integration: 'main', actor: ACTOR }));
   assert.ok(git(project, 'ls-remote', 'origin', `refs/heads/${BRANCH}`));
+});
+
+// A task past building is refused before the claim and branch checks, with the route that lands or accepts it.
+const stageRefusal = (opts) => refusal(() => preflightRun(setup(opts).project, 'hornbook-task', '', { task: ID, actor: ACTOR }));
+const LANE_ROUTE = ['hb lane prep', 'hb lane check', 'hb lane land', 'hb run hornbook-integrate'];
+
+test('a task at VERIFY is refused with the lane route before the claim and branch checks', () => {
+  // Unclaimed before the change printed the claim-missing refusal; claimed with a stale branch printed the stale refusal.
+  for (const opts of [{ stage: 'VERIFY', claim: null }, { stage: 'VERIFY' }]) {
+    const msg = stageRefusal(opts);
+    for (const part of LANE_ROUTE) assert.ok(msg.includes(part), `${part} missing: ${msg}`);
+    assert.doesNotMatch(msg, /must be claimed by|holds harness rel-A|has no commits of its own/);
+  }
+});
+
+test('a VERIFY task with an accepted finding still owed keeps its repair run', () => {
+  const { project } = setup({ stage: 'VERIFY', cut: 'b', owed: [{ receipt: 'receipts/recheck-1.json', finding: 'F1', text: 'fix it' }] });
+  assert.doesNotThrow(() => preflightRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }));
+});
+
+test('a task at ACCEPTANCE is refused with the owner decision, and DONE says the work is accepted', () => {
+  const acceptance = stageRefusal({ stage: 'ACCEPTANCE', claim: null });
+  assert.match(acceptance, /hb task accept/);
+  assert.match(acceptance, /hb task reject/);
+  const done = stageRefusal({ stage: 'DONE', claim: null });
+  assert.match(done, /accepted/);
+  for (const msg of [acceptance, done]) {
+    assert.doesNotMatch(msg, /must be claimed by|claim|task branch/);
+  }
 });
 
 test('when origin/<integration> does not hold the active release, neither route is offered', () => {

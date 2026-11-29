@@ -55,6 +55,11 @@ test('two tasks at VERIFY are prepared, checked once and landed: origin holds th
   assert.equal(fs.existsSync(path.join(p.project, '.harness/integration/lane', landed.lane, 'lane.json')), true);
   assert.equal(fs.existsSync(worktree), false);
   assert.equal(git(p.project, 'worktree', 'list').includes(worktree), false);
+  // DH-1189: the reviewed heads are already on origin/main, yet the REVIEW gate keeps its count, so the stages stay
+  // ACCEPTANCE; a rejection back to REVIEW after that real merge stays at REVIEW rather than dropping to IMPLEMENTING.
+  for (const s of prep.steps) assert.doesNotThrow(() => git(p.project, 'merge-base', '--is-ancestor', s.reviewedHead, 'origin/main'));
+  task(p.project, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', 'more work', '--channel', 'chat: rejected'], { as: 'human:robert' });
+  assert.equal(stageOf(p.project, 'DH-1'), 'REVIEW');
 });
 
 // DH-969: a build whose first verify ran the afterFix tier owes the whole suite to the lane. The lane reads no build evidence: with no

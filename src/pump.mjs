@@ -530,7 +530,7 @@ function projectIo(project, actor) {
       const items = artifacts ? decisionItems(artifacts) : [];
       const task = taskOf(detail.user_message);
       let interpretations = [];
-      if (task) { try { interpretations = taskScript(project, ['status', task, '--no-fetch', '--json']).interpretations ?? []; } catch { /* no answer is known */ } }
+      if (task) { try { interpretations = taskScript(project, ['show', task, '--no-fetch', '--json']).interpretations ?? []; } catch { /* no answer is known */ } }
       const answered = items.filter((item) => interpretations.some((d) => d?.question === item && d.run === id && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())));
       return { decision: true, task, items, answered };
     },

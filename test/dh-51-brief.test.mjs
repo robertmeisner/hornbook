@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STATUSES } from '../components/backlog/lib/format.mjs';
 import { briefOf } from '../components/backlog/task.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import {
   advance, clone, commitOnTaskBranch, git, ledgerTip, link, makeProject, makeReady, refine, run, setup, snapshot,
@@ -481,6 +482,24 @@ describe('hb brief: the whole project', () => {
     assert.match(briefText(broken), /runs in progress\nunavailable: archon exploded/);
     const fallback = brief(project, { fetch: false, now: NOW, archon: archon({ runs: [], scopeFallback: true }) });
     assert.equal(fallback.runs.active.unavailable, "Archon's run list fell back to another scope");
+  });
+
+  test('a paused decision run shows its task, run, every item and the next command', () => {
+    const { project } = fixtures.empty();
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'brief-decision-'));
+    const transcript = path.join(dir, 'logs', 'run-decision.jsonl');
+    const art = path.join(dir, 'artifacts/runs/run-decision');
+    fs.mkdirSync(art, { recursive: true });
+    fs.writeFileSync(path.join(art, 'implement-stop.json'), JSON.stringify({ coordinatorItems: ['coordinator: choose one', 'coordinator: confirm the path'], remaining: [] }));
+    const result = brief(project, { fetch: false, now: NOW, archon: archon([runRow('run-decision', {
+      user_message: 'Backlog task DH-7 - do it', status: 'paused', started_at: NOW, transcript_path: transcript,
+      metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ' } },
+    })]) });
+    const active = result.runs.active[0];
+    assert.equal(active.decision, true);
+    assert.deepEqual(active.items, ['coordinator: choose one', 'coordinator: confirm the path']);
+    assert.equal(active.next, 'hb run --answer run-decision --as <you>');
+    assert.match(briefText(result), /runs in progress\n {2}run-deci hornbook-task DH-7 paused decision: coordinator: choose one; coordinator: confirm the path; next: hb run --answer run-decision --as <you>/);
   });
 
   test('runs to record lists finished workflow runs, a checked adjudication, and ignores a paused or untimed check line', () => {

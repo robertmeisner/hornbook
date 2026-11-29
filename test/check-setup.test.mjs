@@ -137,7 +137,8 @@ test('setup instruction checks reject moving either instruction into the other p
     const anchor = id === 'implement' ? "The verify step's setup evidence is in" : 'Failure evidence: setup evidence is in';
     const padding = id === 'implement' ? '            ' : '        ';
     moved = moved.replace(anchor, SETUP_SENTENCE + '\n\n' + padding + anchor);
-    assert.equal(moved.split(SETUP_SENTENCE).length - 1, 2, 'whole-YAML count still passes');
+    // Three prompts run closest checks: implement, the continued try, and fix.
+    assert.equal(moved.split(SETUP_SENTENCE).length - 1, 3, 'whole-YAML count still passes');
     assert.throws(() => assertPromptSetup(moved, id), new RegExp(id));
   }
 });

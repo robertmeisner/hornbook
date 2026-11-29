@@ -26,13 +26,23 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 // `running` is what hb's own run records list as running; null when they cannot be read. `launches` is what they show
 // being launched: { tasks, unnamed }, nothing by default; a test may change it between reads. `stages` is a task's
 // stage as read again just before its groom; REFINING with no condition by default.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {} } = {}) {
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {} } = {}) {
   const calls = [], lines = [];
   const boundStarts = [];
   let n = 0;
   const io = {
     runs: () => (runs instanceof Error ? (() => { throw runs; })() : runs.map((r) => ({ ...r }))),
     recorded: () => new Map(Object.entries(recorded)),
+    // A paused decision run: its items and the ones already answered, per run id; false when it is another pause.
+    decision(id) {
+      const d = decisions[id];
+      if (d instanceof Error) throw d;
+      return d ?? { decision: false };
+    },
+    answer(id) {
+      calls.push(`answer ${id}`);
+      return { run: id, answers: 1 };
+    },
     check(id) {
       calls.push(`check ${id}`);
       const out = checks[id] ?? { verdict: 'passed' };
@@ -963,4 +973,25 @@ test('the launch reader returns unbound build proofs and recent launch lines fro
     fs.writeFileSync(statePath(project, 'runs.jsonl'), `${lines.join('\n')}\n{"run":"part`);
     assert.deepEqual(launchingTasks(project, NOW - 5 * 60000).sort(), ['A', 'C']);
   } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test('a paused decision run names every item and the exact command, and the pump answers once each item is recorded', async () => {
+  const item = 'coordinator: choose the migration path';
+  const p = fake({
+    runs: [run('decision-run', 'task', 'DH-1', 'paused'), run('answered-run', 'task', 'DH-2', 'paused')],
+    decisions: {
+      'decision-run': { decision: true, task: 'DH-1', items: [item], answered: [] },
+      'answered-run': { decision: true, task: 'DH-2', items: [item], answered: [item] },
+    },
+  });
+  await p.cycle(0, 0);
+  const needs = p.needs().join('\n');
+  assert.match(needs, new RegExp(`run decision-run of DH-1 is paused for a coordinator decision: ${item}; record each answer with hb task interpret DH-1 --run decision-run`));
+  assert.match(needs, new RegExp(`then continue with hb run --answer decision-run --as ${ACTOR}`));
+  assert.doesNotMatch(needs, /run answered-run of DH-2 is paused for a coordinator decision/);
+  assert.deepEqual(p.calls, ['answer answered-run']);
+  assert.ok(p.lines.some((line) => line === 'answered run answered-run of DH-2: every item already had a recorded answer, and the same run continues'), p.lines.join('\n'));
+  await p.cycle(0, 0);
+  assert.equal(p.needs().length, 1, 'the decision line is said once per run');
+  assert.deepEqual(p.calls, ['answer answered-run'], 'the answer is sent once');
 });

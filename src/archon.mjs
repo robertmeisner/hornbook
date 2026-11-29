@@ -3272,7 +3272,7 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
 // and one journal line keeps the wait's form, item count, times and duration. Archon's answer command runs the rest of the
 // workflow itself, so it is started detached; hb waits only until the pause lifts.
 export async function answerRun(project, runId, actor, {
-  read = archonJson, exec = spawn, now = () => new Date().toISOString(),
+  read = archonJson, exec = spawn, bin, now = () => new Date().toISOString(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), answerMs = 5 * 60 * 1000, pollMs = 500,
 } = {}) {
   if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');
@@ -3289,7 +3289,7 @@ export async function answerRun(project, runId, actor, {
   if (typeof pinned?.id !== 'string' || typeof pinned?.version !== 'string') throw new Error(`run ${runId} has no pinned task in provenance.json; nothing recorded`);
   const items = decisionItems(artifacts);
   if (!items.length) throw new Error(`run ${runId} is paused at the decision wait but implement-stop.json names no items; nothing recorded`);
-  const status = taskScript(project, ['status', pinned.id, '--no-fetch', '--json'], { timeout: STATUS_READ_MS });
+  const status = taskScript(project, ['show', pinned.id, '--no-fetch', '--json'], { timeout: STATUS_READ_MS });
   if (String(status?.version ?? '').slice(0, 12) !== pinned.version.slice(0, 12)) {
     throw new Error(`${pinned.id} moved to another version since run ${runId} was pinned to ${pinned.version.slice(0, 12)}; nothing recorded`);
   }
@@ -3312,8 +3312,8 @@ export async function answerRun(project, runId, actor, {
   writeJsonAtomic(inputFile, [...input, ...appended]);
   const occurrence = wait.pauseId;
   if (typeof occurrence !== 'string' || !occurrence) throw new Error(`run ${runId} has no wait occurrence in Archon's record; nothing recorded`);
-  const summary = `Coordinator answered ${items.length} item${items.length === 1 ? '' : 's'} of run ${runId}: ${appended.map((line) => line.slice(line.indexOf(' -> ') + 4)).join('; ')}`.slice(0, 4000);
-  const child = exec(archonBin(project), ['workflow', 'answer', runId, '--occurrence', occurrence, '--text', summary],
+  const summary = `Coordinator answered ${items.length} item${items.length === 1 ? '' : 's'} of run ${runId}: ${appended.join('; ')}`.slice(0, 4000);
+  const child = exec(bin ?? archonBin(project), ['workflow', 'answer', runId, '--occurrence', occurrence, '--text', summary],
     { cwd: project, env: archonEnv(), detached: true, stdio: 'ignore', windowsHide: true });
   await new Promise((resolve, reject) => {
     let settled = false;

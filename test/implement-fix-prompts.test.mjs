@@ -20,7 +20,8 @@ function section(src, from, to) {
 }
 
 const nodes = (src) => ({
-  implement: section(src, '  - id: implement', '  - id: verify'),
+  // The implement node alone: the decision, wait and continued-try nodes that follow it have prompts of their own.
+  implement: section(src, '  - id: implement', '  - id: implement-decision'),
   fix: section(src, '        - id: fix', '  - id: final-gate'),
 });
 

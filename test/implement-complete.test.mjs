@@ -37,6 +37,7 @@ fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance())
 const config = (command) => fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: command }));
 config('node -e "process.exit(0)"');
 const run = (...args) => spawnSync(process.execPath, [gate, 'implement-complete', dir, ...args], { cwd: repo, env: { ...process.env, HB_INTEGRATION_BRANCH: 'main' }, encoding: 'utf8', windowsHide: true });
+const gateRun = (command, ...args) => spawnSync(process.execPath, [gate, command, dir, ...args], { cwd: repo, env: { ...process.env, HB_INTEGRATION_BRANCH: 'main' }, encoding: 'utf8', windowsHide: true });
 const write = (value) => fs.writeFileSync(path.join(dir, 'implement-status.json'), value);
 const clear = () => { for (const f of ['implement-diagnostic.json', 'implement-progress.json']) fs.rmSync(path.join(dir, f), { force: true }); };
 
@@ -84,7 +85,8 @@ test('workflow consumes status before gates and preserves bounded repair scope',
   assert.match(gateSource, /'commits', outDir/);
   assert.match(gateSource, /'checks', outDir, 'implement'/);
   assert.match(yaml, /trigger_rule: all_done[\s\S]*implement-complete "\$ARTIFACTS_DIR" final/);
-  assert.match(yaml, /depends_on: \[implement, implement-result\]/);
+  assert.match(yaml, /id: implement-result\s+depends_on: \[implement, implement-continue-check\]\s+trigger_rule: all_done/);
+  assert.match(yaml, /id: verify[^\n]*\n    depends_on: \[implement-result\]\n    trigger_rule: all_done/);
   assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
   assert.match(yaml, /required behaviour that review reports missing/);
 });
@@ -116,7 +118,7 @@ test('a failed commit or check cannot reuse completion on the next try', () => {
   }
 });
 
-test('a coordinator item ends the implement loop at once and fails the run with all items', () => {
+test('a coordinator item is a pending decision that fails the run only at the final gate', () => {
   for (const [remaining, items] of [
     [['run: finish tests', '  Coordinator: approve the new path', 'verify: Windows suite'], 'Coordinator: approve the new path; run: finish tests; verify: Windows suite'],
     [['coordinator: a child task', 'COORDINATOR: an approval'], 'coordinator: a child task; COORDINATOR: an approval'],
@@ -126,6 +128,15 @@ test('a coordinator item ends the implement loop at once and fails the run with 
     const loop = run();
     assert.equal(loop.status, 0, loop.stderr);
     assert.equal(loop.stdout.trim(), `coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree); ${items}`);
+    // The stop check leaves a pending decision with its exact items, and the decision node prints each of them.
+    const diagnostic = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
+    assert.equal(diagnostic.blocked, true);
+    assert.equal(diagnostic.pendingDecision, true);
+    assert.deepEqual(diagnostic.coordinatorItems, remaining.filter((x) => /^coordinator:/i.test(x.trim())).map((x) => x.trim()));
+    const decision = gateRun('implement-decision');
+    assert.equal(decision.status, 0, decision.stderr);
+    for (const item of diagnostic.coordinatorItems) assert.ok(decision.stdout.includes(item), decision.stdout);
+    assert.doesNotMatch(decision.stdout, /^none$/m);
     const result = run('final');
     assert.equal(result.status, 1);
     assert.equal(result.stderr.trim(), `GATE FAILED: coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree); ${items}`);
@@ -135,9 +146,17 @@ test('a coordinator item ends the implement loop at once and fails the run with 
   write('{"complete":"no","remaining":["coordinator: approve"]}');
   assert.equal(run().status, 0);
   assert.match(run('final').stderr, /coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place \(main checkout means the main checkout, not the run worktree\); coordinator: approve; run: invalid/);
+  // No pending stop prints the literal `none`, which the wait's `when:` compares against.
   clear();
   write('{"complete":true,"remaining":["  verify: three full-suite passes"]}');
   assert.equal(run().status, 0);
+  assert.equal(gateRun('implement-decision').stdout.trim(), 'none');
+  assert.equal(run('final').status, 0);
+  const yaml = fs.readFileSync('components/workflows/hornbook-task/hornbook-task.yaml', 'utf8');
+  assert.match(yaml, /- id: implement-decision\s+depends_on: \[implement\]\s+trigger_rule: all_done\s+bash: \|\s+set -euo pipefail\s+node .*implement-decision "\$ARTIFACTS_DIR"/);
+  assert.match(yaml, /- id: implement-decision-wait\s+depends_on: \[implement-decision\]\s+when: "\$implement-decision\.output != 'none'"\s+wait:\s+attention: \$implement-decision\.output\s+form: message/);
+  assert.match(yaml, /- id: implement-continue\s+depends_on: \[implement-decision-wait\]\s+when: "\$implement-decision\.output != 'none'"\s+context: \{ resume: implement \}/);
+  assert.match(yaml, /- id: implement-continue-check\s+depends_on: \[implement-continue\]\s+when: "\$implement-decision\.output != 'none'"\s+bash: \|\s+set -euo pipefail\s+node .*implement-complete "\$ARTIFACTS_DIR"\n/);
   fs.writeFileSync(path.join(dir, 'implement-diagnostic.json'), JSON.stringify({ ok: false, blocked: true, message: 'coordinator: x' }));
   const verify = spawnSync(process.execPath, [gate, 'checks', dir, 'verify', '--reuse'], { cwd: repo, encoding: 'utf8', windowsHide: true });
   assert.equal(verify.status, 0);
@@ -362,8 +381,8 @@ test('built workflow retains completion and repair instructions', async () => {
   assert.match(yaml, /implement-complete \"\$ARTIFACTS_DIR\" final 20/);
   assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
   assert.match(yaml, /Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff/);
-  assert.match(yaml, /id: implement-result\s+depends_on: \[implement\]\s+trigger_rule: all_done/);
-  assert.match(yaml, /id: verify[^\n]*\n    depends_on: \[implement, implement-result\]/);
+  assert.match(yaml, /id: implement-result\s+depends_on: \[implement, implement-continue-check\]\s+trigger_rule: all_done/);
+  assert.match(yaml, /id: verify[^\n]*\n    depends_on: \[implement-result\]\n    trigger_rule: all_done/);
   const manifestFile = path.join(project, 'harness.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
   manifest.implementMaxTries = 7;

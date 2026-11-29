@@ -667,7 +667,8 @@ describe('builds beside runs', { concurrency: true }, () => {
         useLimits({ runTokens: 1000 });
         put('cancel.fail', true);
         put('abandon.fail', true);
-        put('statuses.json', ['running', 'running']);
+        // cancelRun reads the run before the cancel, then reads it again after.
+        put('statuses.json', ['running', 'running', 'running']);
         const nodes = [agent('review', null, 1200)];
         const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: detail('completed', [...nodes, gate]), hold: true });
         const reason = 'run limit 1200 of 1000 tokens reached after step review';
@@ -754,7 +755,8 @@ describe('builds beside runs', { concurrency: true }, () => {
         put('listing.json', { runs: [today('earlier', 990)] });
         // As Archon 0.13.2 does with a foreground run: the cancel is refused, the abandon cancels it.
         put('cancel.fail', true);
-        put('statuses.json', ['running']);
+        // cancelRun reads the run before the cancel, then reads it again after.
+        put('statuses.json', ['running', 'running']);
         const nodes = [agent('first', 15, 10)];
         const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: detail('cancelled', nodes), hold: true });
         assert.deepEqual(stopped, ['hb: stopped: daily limit $1005.00 of $1000.00 reached after step first']);

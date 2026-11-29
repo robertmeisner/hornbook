@@ -211,6 +211,30 @@ test('a build with no workflows component records no stepCaps key', async () => 
   assert.equal(readJson(path.join(out, LIMITS_FILE)).stepCaps, undefined);
 });
 
+test('DH-1186: a DeepSeek step gets no maxBudgetUsd, no stepCaps entry and no caps: line', async () => {
+  const dir = project();
+  writeFile(path.join(dir, 'workflow-models.yaml'), 'default: claude/deepseek-flash\n');
+  const out = await build(dir);
+  const text = builtText(dir, out);
+  assert.ok(!text.includes('maxBudgetUsd'), 'no rendered step carries a cap');
+  assert.equal(capOf(text, 'draft'), null);
+  assert.equal(capOf(text, 'judge'), null);
+  const stepCaps = readJson(path.join(out, LIMITS_FILE)).stepCaps;
+  assert.deepEqual(stepCaps, { demo: {} });
+  assert.equal(capsLine('demo', stepCaps), null);
+});
+
+test('DH-1186: a maxBudgetUsd the workflow sets on a DeepSeek step stays', async () => {
+  const dir = project();
+  writeFile(path.join(dir, 'workflow-models.yaml'), 'default: claude/deepseek-flash\n');
+  writeFile(path.join(dir, 'flows/demo/demo.yaml'), WORKFLOW.replace('    prompt: write it', '    maxBudgetUsd: 50\n    prompt: write it'));
+  const out = await build(dir);
+  const text = builtText(dir, out);
+  assert.equal(capOf(text, 'draft'), 'maxBudgetUsd: 50', 'the workflow’s own cap is left in place');
+  assert.equal(capOf(text, 'judge'), null, 'hb writes none on another DeepSeek step');
+  assert.deepEqual(readJson(path.join(out, LIMITS_FILE)).stepCaps, { demo: {} });
+});
+
 test('AC5: a recovery rebuild keeps the caps the release recorded after the project gains runs', async () => {
   const dir = project();
   ten.forEach((usd, i) => passedRun(dir, `r${i}`, { draft: usd }));

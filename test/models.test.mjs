@@ -169,6 +169,25 @@ test('a mixed mapping renders node lines and per-node skill syntax in every roun
   assert.match(text, /^provider: claude\nmodel: opus\neffort: high$/m);
 });
 
+test('a non-loop pi step waits a minute and retries a provider error; a pi loop step and a codex step carry no retry', async () => {
+  const rel = await build(project({
+    agents: ['claude', 'codex', 'pi'],
+    models: 'default: pi/openai/gemini-4-neon\nreview: codex/gpt-6.1-sol\n',
+  }));
+  const nodes = nodesOf(flow(rel));
+  const retry = '^    retry: \\{ max_attempts: 3, on_error: all, delay_ms: 60000 \\}$';
+  // A provider's error arrives unclassified (coleam00/Archon#6337), so only on_error: all retries it.
+  assert.match(nodes.plan, new RegExp(retry, 'm'));
+  assert.match(nodes['review-security-r1'], new RegExp(retry, 'm'));
+  assert.match(nodes.plan, /^    pi: \{ enableExtensions: false \}$/m);
+  // Archon 0.14.0 refuses on_error: all on a loop step, so the build leaves the retry off.
+  assert.match(nodes.build, /^    provider: pi$/m);
+  assert.doesNotMatch(nodes.build, /^\s+retry:/m);
+  assert.match(nodes.build, /^    pi: \{ enableExtensions: false \}$/m);
+  assert.match(nodes['review-r1'], /^    provider: codex$/m);
+  assert.doesNotMatch(nodes['review-r1'], /^\s+retry:/m);
+});
+
 test('release.json lists the mapping and providers; a changed value changes the content hash', async () => {
   const dir = project({ models: MIXED });
   const rel = await build(dir);

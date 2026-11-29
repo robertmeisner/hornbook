@@ -1,8 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 80" role="img">
-  <rect width="740" height="80" fill="#fff"/>
-  <g fill="#eaf2ff" stroke="#16437a" stroke-width="2"><rect x="10" y="15" width="150" height="50" rx="8"/><text x="85" y="46">Builder</text><path d="M165 40h30"/>
-  <rect x="200" y="15" width="150" height="50" rx="8"/><text x="275" y="46">Release</text><path d="M355 40h30"/>
-  <rect x="390" y="15" width="150" height="50" rx="8"/><text x="465" y="46">Workflows</text><path d="M545 40h30"/>
-  <rect x="580" y="15" width="150" height="50" rx="8"/><text x="655" y="46">Backlog</text></g>
-  <style>text { fill: #102b50; stroke: none; text-anchor: middle; font: 16px sans-serif }</style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 402" width="740" height="402" role="img" aria-labelledby="title">
+  <title id="title">Hornbook architecture: the builder produces a versioned release, the release ships the workflows, and the workflows read task and receipt records from the hb/backlog Git ledger.</title>
+  <style>
+    text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1b2a41 }
+    .heading { font-size: 17px; font-weight: 700 }
+    .stage, .node { fill: #1b2a41; stroke: #7a4e22; stroke-width: 2 }
+    .stage-label, .node-label { fill: #f8f1e1; font-weight: 700; text-anchor: middle }
+    .stage-label { font-size: 13px; letter-spacing: 0.5px }
+    .node-label { font-size: 15px }
+    .shared, .full { fill: #efe3c6; stroke: #b08d57; stroke-width: 1.5 }
+    .fast { fill: #f8f1e1; stroke: #7a4e22; stroke-width: 1.5; stroke-dasharray: 5 3 }
+    .tag { font-weight: 700; fill: #7a4e22 }
+    .gate { font-style: italic; fill: #7a4e22; font-weight: 600 }
+    .link { stroke: #7a4e22; stroke-width: 2; fill: none }
+  </style>
+  <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7a4e22"/></marker></defs>
+  <rect x="1" y="1" width="738" height="400" rx="14" fill="#f8f1e1" stroke="#b08d57" stroke-width="2"/>
+  <text x="20" y="34" class="heading"><tspan x="20" dy="0">How Hornbook fits together</tspan></text>
+  <rect class="node" x="30" y="54" width="230" height="50" rx="8"/>
+  <text x="145" y="84" class="node-label"><tspan x="145" dy="0">Builder</tspan></text>
+  <text x="290" y="83"><tspan x="290" dy="0">The Hornbook repository and its hb command.</tspan></text>
+  <path class="link" d="M145 106L145 144" marker-end="url(#head)"/>
+  <text x="159" y="129" class="gate"><tspan x="159" dy="0">produces a versioned release</tspan></text>
+  <rect class="node" x="30" y="146" width="230" height="50" rx="8"/>
+  <text x="145" y="176" class="node-label"><tspan x="145" dy="0">Versioned release</tspan></text>
+  <text x="290" y="168"><tspan x="290" dy="0">Pinned skills, hooks, policy and workflows,</tspan><tspan x="290" dy="15">installed in your project.</tspan></text>
+  <path class="link" d="M145 198L145 236" marker-end="url(#head)"/>
+  <text x="159" y="221" class="gate"><tspan x="159" dy="0">ships the workflows</tspan></text>
+  <rect class="node" x="30" y="238" width="230" height="50" rx="8"/>
+  <text x="145" y="268" class="node-label"><tspan x="145" dy="0">Workflows</tspan></text>
+  <text x="290" y="260"><tspan x="290" dy="0">Archon runs each step: groom, build, review,</tspan><tspan x="290" dy="15">integrate.</tspan></text>
+  <path class="link" d="M145 290L145 328" marker-end="url(#head)"/>
+  <text x="159" y="313" class="gate"><tspan x="159" dy="0">read task and receipt records from</tspan></text>
+  <rect class="node" x="30" y="330" width="230" height="50" rx="8"/>
+  <text x="145" y="360" class="node-label"><tspan x="145" dy="0">hb/backlog Git ledger</tspan></text>
+  <text x="290" y="352"><tspan x="290" dy="0">Tasks, decisions and receipts on the</tspan><tspan x="290" dy="15">hb/backlog branch.</tspan></text>
 </svg>

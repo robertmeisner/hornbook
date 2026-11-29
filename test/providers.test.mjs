@@ -49,7 +49,7 @@ const flowOf = (rel) => read(path.join(rel, 'archon/hornbook/fixture-flow/fixtur
 const nodeFacts = (text) => {
   const { lines, nodes } = parseNodes(text);
   const value = (n, name) => { const k = n.keys.find((x) => x.name === name); return k && lines[k.line].slice(lines[k.line].indexOf(':') + 1).trim(); };
-  return Object.fromEntries(nodes.filter((n) => n.ai).map((n) => [n.id, { provider: value(n, 'provider'), model: value(n, 'model'), effort: value(n, 'effort'), pi: value(n, 'pi'), keys: n.keys.map((k) => k.name) }]));
+  return Object.fromEntries(nodes.filter((n) => n.ai).map((n) => [n.id, { provider: value(n, 'provider'), model: value(n, 'model'), effort: value(n, 'effort'), retry: value(n, 'retry'), pi: value(n, 'pi'), keys: n.keys.map((k) => k.name) }]));
 };
 
 test('the shipped table has claude, codex and pi, and a project adds vendors to pi only', () => {
@@ -84,6 +84,8 @@ test("AC 2: the owner's mapping builds every shipped workflow on pi, with the no
       assert.deepEqual([b.provider, b.model, b.pi], ['pi', JSON.stringify(model), '{ enableExtensions: false }'], `${w}.${id}`);
       // A loop node takes no effort line, because Archon ignores it there.
       assert.equal(b.effort, node.loop ? undefined : got.effort, `${w}.${id}`);
+      // Nor a retry: Archon 0.14.0 refuses on_error: all on a loop node, so implement keeps only the pi line.
+      assert.equal(b.retry, node.loop ? undefined : '{ max_attempts: 3, on_error: all, delay_ms: 60000 }', `${w}.${id}`);
       assert.deepEqual(b.keys.filter((k) => PROVIDER_TABLE.pi.unsupported.includes(k)), [], `${w}.${id} keeps no key pi cannot load`);
     }
   }
@@ -102,7 +104,8 @@ test('AC 2: a built release lists pi, records each pick key as a variable name, 
   });
   const facts = nodeFacts(flowOf(rel));
   const { keys, ...review } = facts['review-r1'];
-  assert.deepEqual(review, { provider: 'pi', model: '"openai/gpt-6.2-sol"', effort: 'xhigh', pi: '{ enableExtensions: false }' });
+  assert.deepEqual(review, { provider: 'pi', model: '"openai/gpt-6.2-sol"', effort: 'xhigh', retry: '{ max_attempts: 3, on_error: all, delay_ms: 60000 }', pi: '{ enableExtensions: false }' });
+  assert.equal(facts.build.retry, undefined, 'Archon 0.14.0 refuses on_error: all on a loop step');
   assert.deepEqual(keys.filter((k) => k === 'skills' || k === 'hooks'), []);
   assert.equal(facts.build.effort, undefined, 'a loop node takes no effort');
   assert.equal(facts.build.pi, '{ enableExtensions: false }');

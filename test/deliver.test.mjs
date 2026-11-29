@@ -215,6 +215,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
     detail.nodes.find((n) => n.nodeId === 'review-r1').execution.spend = spend(2500, 1500, 80).spend;
     fs.writeFileSync(fixture, JSON.stringify(detail));
+    fs.unlinkSync(fixture + '.run'); // The retained detail can be checked even when the project list is empty.
     const r2 = hb('--check', one.run, '--as', 'claude:coord');
     assert.equal(r2.status, 0, r2.stderr);
     assert.deepEqual(runReceipts(one.run), stored);

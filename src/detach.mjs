@@ -63,10 +63,11 @@ export async function cancelDetached(project, run) {
 // is a run that had ended under another name; the command still fails, because nothing here confirms the process
 // cleanup, but its message says what is true (the `ended` mark keeps it from being worded as an unconfirmed
 // cancellation). A run Archon still reports active, or no status at all, is the unconfirmed case; the supervisor's advice
-// text (what it saved, what is left, what abandon does, DH-934) follows its message, and an empty text adds nothing.
+// text (what it saved, what is left, what abandon does, DH-934) follows its message, and an empty text adds nothing. A
+// confirmed cancellation carries the delivery note of the commits its run branch held, when the supervisor gave one.
 export function cancelOutcome(run, status, result, text) {
   const cleanup = result ?? unconfirmedCleanup();
-  if (status === 'cancelled') return { run, status, cleanup: result ?? 'unknown' };
+  if (status === 'cancelled') return { run, status, cleanup: result ?? 'unknown', ...(text ? { text } : {}) };
   if (status === 'failed' || status === 'completed') {
     throw Object.assign(new Error(`the run had already ended as ${status}: Archon reports run ${run} ${status}, not cancelled; ${cleanup}`), { ended: true });
   }

@@ -2529,18 +2529,29 @@ const commands = {
       const criterion = Number(opts.criterion);
       if (opts.done === undefined && !t.sections.acceptance?.[criterion - 1]) throw refuse('criterion does not exist on the current task version');
       if (valid.some((r) => r.type === 'interpretation' && r.run === opts.run && r.question === opts.question)) throw refuse('this question already has a decision; use scope-change for a new answer');
-      let lines, record, diagnostic, context, pending = [];
+      let lines, record, provenance, diagnostic, context, pending = [], paused = false;
       try {
         lines = fs.readFileSync(statePath(call.project, 'runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
         const line = lines.filter((r) => r.run === opts.run && currentWorkflow(r.workflow) === 'hornbook-task' && r.artifacts).at(-1);
-        record = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'run-record.json'), 'utf8'));
-        diagnostic = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'implement-diagnostic.json'), 'utf8'));
+        if (!line) throw new Error('no run line');
+        let recordError = null;
+        try { record = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'run-record.json'), 'utf8')); } catch (e) { recordError = e; record = null; }
+        try { provenance = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'provenance.json'), 'utf8')); } catch { provenance = null; }
+        // A paused run has no terminal run record; its provenance and the pending stop are its evidence, and the journal
+        // line its pause wrote says so.
+        paused = record ? record.status === 'paused' : line.verdict === 'paused' && !!recordError;
+        if (!paused && !record) throw recordError ?? new Error('no run record');
+        try { diagnostic = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'implement-diagnostic.json'), 'utf8')); } catch { diagnostic = null; }
         context = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'task-context.json'), 'utf8'));
         // The stop still pending after a resumed evaluation was cut short and left an interim verdict.
         try { pending = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'implement-stop.json'), 'utf8')).coordinatorItems ?? []; } catch { /* no pending stop */ }
       } catch { throw refuse('cannot read the named run and its stop evidence'); }
       const questions = [...(diagnostic?.blocked !== true ? [] : Array.isArray(diagnostic.coordinatorItems) ? diagnostic.coordinatorItems : diagnostic.message?.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? []), ...(Array.isArray(pending) ? pending : [])];
-      if (context.id !== id || context.version !== t.version || record.run !== opts.run || !['failed', 'completed', 'cancelled'].includes(record.status) || !Number.isFinite(Date.parse(record.completedAt)) || record.provenance?.criteriaSnapshot?.id !== id || record.provenance?.criteriaSnapshot?.version !== t.version.slice(0, 12) || !questions.includes(opts.question)) throw refuse('the run does not contain that coordinator item on the current task version');
+      const criteria = paused ? provenance?.criteriaSnapshot : record?.provenance?.criteriaSnapshot;
+      const identified = paused
+        ? provenance?.run === opts.run && criteria?.id === id && criteria?.version === t.version.slice(0, 12)
+        : record.run === opts.run && ['failed', 'completed', 'cancelled'].includes(record.status) && Number.isFinite(Date.parse(record.completedAt)) && criteria?.id === id && criteria?.version === t.version.slice(0, 12);
+      if (context.id !== id || context.version !== t.version || !identified || !questions.includes(opts.question)) throw refuse('the run does not contain that coordinator item on the current task version');
       return { message: `Interpret criterion for ${id}`, changes: [newReceipt('interpretation', id, { taskVersion: t.version, run: opts.run, question: opts.question, ...(opts.done === undefined ? { criterion, answer: opts.answer } : { done: opts.done }) }, actor, 'po')] };
     });
     print(opts, { id, ledger: res.commit }, `Interpretation recorded for ${id}.`);

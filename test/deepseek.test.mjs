@@ -56,14 +56,16 @@ test("deepseek-only puts every AI step of this repository's workflows on claude/
   await build(project({ modelSet: 'deepseek-only', agents: ['claude'] }));
 });
 
-test('a deepseek-only build maps every fixture step to claude/deepseek-flash and renders only the model differently', async () => {
+test('a deepseek-only build maps every fixture step to claude/deepseek-flash, renders no step cap and changes only the model', async () => {
   const ds = await build(project({ modelSet: 'deepseek-only' }));
   const rel = releaseOf(ds.dir);
   assert.deepEqual(rel.archon.models, every(DS));
   assert.deepEqual(rel.archon.providers, ['claude']);
   assert.equal(rel.archon.modelSource, 'set:deepseek-only');
   const claude = await build(project({ modelSet: 'claude-only' }));
-  const expected = flowOf(claude.dir).replaceAll('model: "opus"', 'model: "deepseek-flash"');
+  const expected = flowOf(claude.dir)
+    .replaceAll('model: "opus"', 'model: "deepseek-flash"')
+    .replace(/^ *maxBudgetUsd: .*\n/gm, '');
   assert.notEqual(expected, flowOf(claude.dir));
   assert.equal(flowOf(ds.dir), expected);
 });

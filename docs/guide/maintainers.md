@@ -30,6 +30,8 @@ Run `hb task docs refresh --as <actor>` to copy the project documents from the c
 
 Grooming proposes a parent and complete inline-list child drafts when criteria or plan steps exceed 10 (L or XL by that measure), independent of characters and paths, unless Implementation Notes record a coordinator decision to keep the task whole or the task is fixed, which is never split and needs no such decision. Smaller tasks retain the split decision and budget rules.
 
+Run evidence is read through the engine home that owns each run: the legacy base for 0.14.0, and `<base>/hornbook-engines/<version>` for another pinned engine. A run started on either engine keeps its original id, baseline, host and attribution after a cutover or a rollback, and `hb run --check`/`--wait` find it by id through that home. `hb ui` shows the selected engine's console; `hb ui --legacy-console` shows the legacy one. See [Archon engines and their homes](models.md#engines-and-their-homes).
+
 ### Trial driver
 
 `node src/trial.mjs --candidate <release-dir> --source <candidate-source-dir> --scenarios all --arms claude,codex --output <artifact-dir> --max-usd <amount> --max-turns <n>` validates the selected scenarios, arms and positive limits, then refuses live launches. Scenario and arm lists may be comma-separated subsets. A comparison requires all five scenarios and both arms. The offline simulator records redacted partial evidence and flags incomplete accounting; simulated limits do not establish a hard limit on live descendants. Live coverage and spending remain pending independent enforcement and owner approval. A fixture without `tasks.json` is refused with an error naming the missing file, and the partial sandbox root is removed.

@@ -800,6 +800,21 @@ test('the hornbook-groom drafter and synthesis prompts state the size budget and
   ]) assert.ok(synthPrompt.includes(s), s);
 });
 
+// DH-1193: the settle rule counts only blockers, so both grill prompts must file a build-failing defect as one.
+test('the grill prompts and their doc rows call a defect that would fail the build or leave the builder guessing a blocker', () => {
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const rule = 'A defect that would make the build fail, be unsafe or leave the builder to guess a decision (for example a criterion or Excluded line that contradicts the code) is a blocker; should is advice the build can proceed without';
+  assert.equal(yaml.split(rule).length, 3, 'both grill prompts state the rule');
+  assert.equal(yaml.split('leave the builder to guess a decision').length - 1, 2, 'the rule is in both grill prompts and nowhere else');
+  assert.ok(!yaml.includes('Severity blocker or should is for a defect'), 'no grill prompt leaves the severity open');
+  const docs = fs.readFileSync(path.join(repoRoot, 'docs/workflows.md'), 'utf8').replace(/\s+/g, ' ');
+  for (const id of ['grill-structure', 'grill-risk']) {
+    const start = docs.indexOf(`| \`${id}\` |`);
+    const row = docs.slice(start, docs.indexOf('\n', start));
+    assert.ok(row.includes(rule), `${id} row states the rule`);
+  }
+});
+
 test('groom asks for meaningful checks without treating the path inventory as exhaustive', () => {
   const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
   for (const phrase of ['not an exhaustive file or method restriction', 'Specify meaningful checks for the outcome', 'Scope, Excluded, explicit user and file restrictions', 'notes alone grant no authority', 'missing meaningful check is a should finding']) assert.ok(yaml.includes(phrase), phrase);

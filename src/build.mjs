@@ -7,7 +7,7 @@ import { checkLimitSeconds, loadManifest, PROTOTYPE_KEYS, readProjectManifest, w
 import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, currentWorkflow, workflowMigration } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
-import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
+import { MODELS_FILE, applyModels, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
@@ -526,16 +526,30 @@ const scalar = (v) => {
 const stepBody = (n) => n.keys.find((k) => !k.claudeOnly && ['prompt', 'command'].includes(k.name));
 // A node's own provider: line wins over the workflow's.
 const stepProvider = (lines, n, provider) => scalar(keyValue(lines, n, 'provider')) || provider;
-// The steps capSteps caps: a prompt or command node that is not a loop, on Claude.
-const claudeStep = (lines, n, provider) => !n.loop && Boolean(stepBody(n)) && stepProvider(lines, n, provider) === 'claude';
+// The workflow's own provider, model and effort lines, which a node without its own inherits.
+function topKeys(lines) {
+  const top = {};
+  for (const line of lines) {
+    const m = /^(provider|model|effort):\s*(.*)$/.exec(line);
+    if (m) top[m[1]] = scalar(m[2]);
+  }
+  return top;
+}
+// A rendered node's model: its own model: line, else the workflow's top-level one.
+const stepModel = (lines, n, top) => scalar(keyValue(lines, n, 'model')) ?? top.model ?? '';
+// The steps capSteps caps: a prompt or command node that is not a loop, on Claude, and not on a DeepSeek model.
+// Claude Code bills a DeepSeek step at Anthropic rates, so a dollar cap there is not its price (DH-1186).
+const claudeStep = (lines, n, provider, top) => !n.loop && Boolean(stepBody(n)) && stepProvider(lines, n, provider) === 'claude'
+  && !onDeepseek({ provider: 'claude', model: stepModel(lines, n, top) });
 
 // Claude stops a step at its maxBudgetUsd. Loop nodes do not get it: `archon validate workflows` on the pinned 0.14.0 says "'maxBudgetUsd' is not supported on this node type (loop) —
 // it is ignored at run time" (checked 2026-11-17, no run made; an earlier read of the binary suggested otherwise, and the shipped-workflows test fails on that warning). A stepUsd cap would also cut implement steps that finish above it today (owner's decision, DH-740).
 // `caps` holds the cap derived for each rendered node (DH-1051); a node it does not name keeps stepUsd. A lower cap a node already sets is kept.
 export function capSteps(text, provider, stepUsd, caps = {}) {
   const { lines, nodes } = parseNodes(text);
+  const top = topKeys(lines);
   for (const n of [...nodes].reverse()) {
-    if (!claudeStep(lines, n, provider)) continue;
+    if (!claudeStep(lines, n, provider, top)) continue;
     const cap = caps[n.id] ?? stepUsd;
     const line = `${' '.repeat(n.keyIndent)}maxBudgetUsd: ${cap}`;
     const own = n.keys.find((k) => k.name === 'maxBudgetUsd' && !k.claudeOnly);
@@ -550,12 +564,8 @@ export function capSteps(text, provider, stepUsd, caps = {}) {
 // provider, model and effort, and the cap the workflow itself sets, if any.
 function cappedSteps(text, provider) {
   const { lines, nodes } = parseNodes(text);
-  const top = {};
-  for (const line of lines) {
-    const m = /^(provider|model|effort):\s*(.*)$/.exec(line);
-    if (m) top[m[1]] = scalar(m[2]);
-  }
-  return nodes.filter((n) => claudeStep(lines, n, provider)).map((n) => {
+  const top = topKeys(lines);
+  return nodes.filter((n) => claudeStep(lines, n, provider, top)).map((n) => {
     const cap = Number(scalar(keyValue(lines, n, 'maxBudgetUsd')));
     return { node: n.id, provider: 'claude', model: scalar(keyValue(lines, n, 'model')) ?? top.model ?? null,
       effort: scalar(keyValue(lines, n, 'effort')) ?? top.effort ?? null, ...(Number.isFinite(cap) && cap > 0 && { capUsd: cap }) };

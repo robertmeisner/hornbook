@@ -79,7 +79,15 @@ const calls = (sub) => {
 const attempts = (run) => journalLines(p).filter((r) => r.run === run && r.recovery && r.state);
 
 // Every test starts from an empty Archon state and run journal; the project, claim and release stay as they are.
-function fresh() {
+// A supervisor from the previous test may still be recording the ended run, and its git writes race this test's, so
+// wait for the run record locks to clear and then stop whatever a test left running.
+async function fresh() {
+  for (let end = Date.now() + 60000; Date.now() < end && git(p, 'for-each-ref', '--format=%(refname)', 'refs/hb/record').trim();) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  for (const f of fs.existsSync(STATE) ? fs.readdirSync(STATE).filter((n) => /\.pid$/.test(n)) : []) {
+    try { const record = JSON.parse(fs.readFileSync(path.join(STATE, f), 'utf8')); await endRecordedPid(record.pid, record.startTime, { graceMs: 0 }); } catch { /* ended already */ }
+  }
   resetStandInDirectory(fs, STATE);
   fs.rmSync(journalFile, { force: true });
   writeState([]);
@@ -132,8 +140,8 @@ after(async () => {
 });
 
 describe('continuing a stopped task run', () => {
-  test('--resume continues the same run through the CLI, keeps the worktree and its uncommitted file, and records the actor and attempt', () => {
-    fresh();
+  test('--resume continues the same run through the CLI, keeps the worktree and its uncommitted file, and records the actor and attempt', async () => {
+    await fresh();
     flag('resume.completes');
     const r = sourceRun();
     const before = uncommitted(r.wt);
@@ -155,7 +163,7 @@ describe('continuing a stopped task run', () => {
   });
 
   test('--adopt starts a new run on the original worktree, and the source now reports its continuation instead of recording again', async () => {
-    fresh();
+    await fresh();
     flag('adopt.completes');
     const r = sourceRun();
     const before = uncommitted(r.wt);
@@ -182,7 +190,7 @@ describe('continuing a stopped task run', () => {
   });
 
   test('an adopted source is not resumed while the adopting run works in its worktree', async () => {
-    fresh();
+    await fresh();
     const r = sourceRun();
     const result = await recover('adopt', r.run);
     assert.deepEqual([result.started.run, result.started.mode, state().runs.find((x) => x.id === ADOPTED).status], [ADOPTED, 'adopt', 'running']);
@@ -198,7 +206,7 @@ describe('continuing a stopped task run', () => {
 
 describe('refusals land before anything is written or started', () => {
   const refusal = (name, opts, expect) => test(`${name}`, async () => {
-    fresh();
+    await fresh();
     const r = sourceRun(opts.source ?? {});
     if (opts.prepare) opts.prepare(r);
     const journalBefore = fs.existsSync(journalFile) ? fs.readFileSync(journalFile, 'utf8') : '';
@@ -246,7 +254,7 @@ describe('refusals land before anything is written or started', () => {
   refusal('a pending item answered by a criterion interpretation', { prepare: (r) => answer(r, 'coordinator: which shape?', 'criterion') },
     /answered by a criterion interpretation.*--resume does not run it again.*hb run hornbook-task --task DH-1 --as codex:w1/);
   test('a pending item answered only by --done resumes as before', async () => {
-    fresh();
+    await fresh();
     flag('resume.completes');
     const r = sourceRun();
     answer(r, 'coordinator: run the migration', 'done');
@@ -256,7 +264,7 @@ describe('refusals land before anything is written or started', () => {
   });
 
   test('a changed active release is refused rather than migrated', async () => {
-    fresh();
+    await fresh();
     const r = sourceRun();
     const activeFile = path.join(p, '.harness/active.json');
     const saved = fs.readFileSync(activeFile, 'utf8');
@@ -276,7 +284,7 @@ describe('refusals land before anything is written or started', () => {
   });
 
   test('a spend-stopped run is refused with its reason and keeps its limit record', async () => {
-    fresh();
+    await fresh();
     const r = sourceRun();
     const reason = 'run limit $5.00 of $5.00 reached after step build';
     fs.appendFileSync(journalFile, JSON.stringify({ run: r.run, workflow: 'hornbook-task', stopped: reason, at: '2026-11-10T02:00:00.000Z' }) + '\n');
@@ -290,7 +298,7 @@ describe('refusals land before anything is written or started', () => {
 
 describe('attempts, dedupe and the shared run lock', () => {
   test('a recorded failure is followed by a successful attempt; the receipts name that attempt and a repeated check records nothing', async () => {
-    fresh();
+    await fresh();
     flag('resume.refuse');
     const r = sourceRun();
     const failed = await recover('resume', r.run);
@@ -313,8 +321,8 @@ describe('attempts, dedupe and the shared run lock', () => {
     assert.deepEqual([record.attempt, record.continuation.mode, record.continuation.actor, record.continuation.originalActor], [2, 'resume', 'codex:w1', 'codex:w1']);
     const history = task(p, ['history', '--task', 'DH-1', '--json']);
     const stored = history.history.map((h) => JSON.parse(git(p, 'show', `${history.ledger}:${h.receipt}`))).filter((x) => x.type === 'run' && x.run === r.run);
-    assert.equal(stored.length, 1);
-    assert.deepEqual([stored[0].attempt, stored[0].recovery, stored[0].originalActor], [2, 'resume', 'codex:w1']);
+    // Every attempt records its own result now: the failed attempt by its supervisor, the completed one by this check.
+    assert.deepEqual(stored.map((x) => [x.attempt, x.recovery, x.originalActor]), [[1, 'resume', 'codex:w1'], [2, 'resume', 'codex:w1']]);
     const again = await checkRun(p, r.run, 'claude:coord');
     assert.equal(again.recorded.unchanged, true, 'repeating the check records no second receipt');
     const after_ = task(p, ['history', '--task', 'DH-1', '--json']);
@@ -322,7 +330,7 @@ describe('attempts, dedupe and the shared run lock', () => {
   });
 
   test('a run whose resumed attempt stopped stays adoptable, and the adoption becomes its next attempt', async () => {
-    fresh();
+    await fresh();
     const r = sourceRun();
     const first = await recover('resume', r.run);
     assert.deepEqual([first.started.attempt, first.started.status], [1, 'running']);
@@ -344,7 +352,7 @@ describe('attempts, dedupe and the shared run lock', () => {
   });
 
   test('a check racing a failing recovery waits for the lock and records the failed attempt once', async () => {
-    fresh();
+    await fresh();
     flag('resume.keep');
     const r = sourceRun();
     const recovery = recover('resume', r.run);
@@ -353,7 +361,8 @@ describe('attempts, dedupe and the shared run lock', () => {
     const [rec, chk] = await Promise.all([recovery, check]);
     assert.match(rec.error, /was not accepted: Archon exited/);
     assert.equal(chk.status, 'failed', 'the check saw the settled run, not the starting one');
-    assert.ok(chk.recorded?.receipts >= 1);
+    // The supervisor now records the ended run itself, so whichever recorder takes the lock first, one receipt is written.
+    assert.ok(chk.recorded?.receipts >= 1 || chk.recorded?.unchanged === true, JSON.stringify(chk.recorded));
     const record = JSON.parse(fs.readFileSync(path.join(r.art, 'run-record.json'), 'utf8'));
     assert.deepEqual([record.attempt, record.continuation.mode], [1, 'resume']);
     assert.deepEqual(attempts(r.run).map((x) => x.state), ['starting', 'failed'], 'the failed attempt and the check did not add each other');
@@ -362,7 +371,7 @@ describe('attempts, dedupe and the shared run lock', () => {
   });
 
   test('two recoveries of one run started together cannot both start', async () => {
-    fresh();
+    await fresh();
     flag('resume.completes');
     const r = sourceRun();
     const settled = await Promise.allSettled([recover('resume', r.run), recover('resume', r.run)]);
@@ -401,7 +410,7 @@ test('record-batch keeps each attempt of a run receipt and skips a repeated atte
 // DH-1074: a launch on a private workflow route records the route's opaque key. A retry after the private remote was
 // repointed at another repository refuses: no continuation starts, and nothing is delivered or recorded.
 test('changed route on retry: a resume or check of a run bound to a private route refuses once its endpoint was repointed', async () => {
-  fresh();
+  await fresh();
   const privateRepo = path.join(root, 'private.git');
   const moved = path.join(root, 'moved.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', privateRepo);
@@ -434,7 +443,7 @@ test('changed route on retry: a resume or check of a run bound to a private rout
 });
 
 test('a released claim cannot be continued, and recovery does not create one', async () => {
-  fresh();
+  await fresh();
   const r = sourceRun();
   task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
   await assert.rejects(recover('resume', r.run), /DH-1 is not claimed; recovery does not create or transfer a claim/);

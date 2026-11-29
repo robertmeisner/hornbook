@@ -135,6 +135,15 @@ test('an ended run is recorded once; a cancelled, an old, a recorded and an inte
   assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: integration run integrate of DH-6 ended; finish it with hb run --check integrate --as ${ACTOR}`]);
 });
 
+// DoD #2: one pump cycle records an ended run it did not start whose supervisor is gone (nothing live watches it).
+test('one pump cycle records an ended run it did not start whose supervisor is gone', async () => {
+  const orphan = { ...run('orphan', 'task', 'DH-1', 'completed'), live: false, stale: false };
+  const p = fake({ runs: [orphan] });
+  await p.cycle(1, 0);
+  assert.deepEqual(p.calls, ['check orphan']);
+  assert.deepEqual(p.lines.filter((l) => l.startsWith('recorded DH-1')), ['recorded DH-1 hornbook-task orphan: passed']);
+});
+
 test('a run that cannot be recorded, a paused run and a stale run each need the coordinator, once', async () => {
   const p = fake({
     runs: [run('broken', 'task', 'DH-1', 'failed'), run('paused', 'groom', 'DH-2', 'paused'), { ...run('stale', 'task', 'DH-3'), live: false, stale: true }],

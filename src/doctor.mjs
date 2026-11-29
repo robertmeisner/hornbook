@@ -17,7 +17,11 @@ import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { POLICY_PARTS_FILE, builderIdentity, builderRoot } from './build.mjs';
-import { compareVersions, compiled, startEnv } from './identity.mjs';
+import { compareVersions, startEnv } from './identity.mjs';
+import { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, originLine } from './cli-origin.mjs';
+
+// Doctor's callers keep importing these from here; the origin reader lives in cli-origin.mjs so activation can share it.
+export { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, originLine };
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
@@ -32,7 +36,7 @@ import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
-import { manifestName, manifestPath, showState, statePath, stateRel, currentWorkflow, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
+import { manifestName, showState, statePath, stateRel, currentWorkflow, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
 
 // A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
 const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
@@ -427,66 +431,6 @@ export function gitSnapshotWarnings(version) {
   return ['Git 2.43 was observed to leave a copied backlog fixture worktree pointing at the original after git worktree repair, so backlog test files that use fixture snapshots fail there; Git 2.56 was observed to pass. No other release was measured, so hb states no minimum Git version for this'];
 }
 
-// The command the resolver output names: the first executable line, and on Windows the first line whose extension
-// PATHEXT searches, in the resolver's order, because npm's hb.cmd shim works where its extensionless shell shim does not.
-export function cliTarget(lines, platform = process.platform, pathext = process.env.PATHEXT) {
-  const found = lines.map((line) => line.trim()).filter(Boolean);
-  if (platform !== 'win32') return found[0] ?? null;
-  const extensions = (pathext || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((extension) => extension.toLowerCase());
-  return found.find((line) => extensions.includes(path.win32.extname(line).toLowerCase())) ?? found[0] ?? null;
-}
-
-// How to run the resolved hb's `version` command. On Windows through cmd.exe, so npm's hb.cmd shim works; the command
-// goes in the environment because cmd.exe expands a %name% inside a quoted string, and the quoted path keeps the current
-// directory from shadowing it.
-export function cliInvocation(command, { platform = process.platform, env = process.env } = {}) {
-  if (platform !== 'win32') return { file: command, args: ['version'] };
-  return { file: env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', '""%HB_CLI%" version"'], windowsVerbatimArguments: true, env: { ...env, HB_CLI: command } };
-}
-
-const CLI_TIMEOUT_MS = 5000;
-
-// The hb on PATH, read from its `version` JSON.
-export function cliIdentity(env, timeout, { platform = process.platform, systemRoot = process.env.SystemRoot, runCommand = run } = {}) {
-  const windows = platform === 'win32';
-  let command;
-  let probeEnv = env;
-  if (windows) {
-    if (!path.win32.isAbsolute(systemRoot ?? '')) return { state: 'absent' };
-    const system = path.win32.join(systemRoot, 'System32');
-    // An unqualified lookup searches the working directory, including for where.exe itself.
-    const found = runCommand(path.win32.join(system, 'where.exe'), ['$PATH:hb'], { allowFail: true, env });
-    if (found.ok) command = cliTarget(found.stdout.split(/\r?\n/), platform, env.PATHEXT);
-    // An npm shim can invoke bare node. Keep cmd.exe from implicitly searching the caller's directory.
-    probeEnv = { ...env, ComSpec: path.win32.isAbsolute(env.ComSpec ?? '') ? env.ComSpec : path.win32.join(system, 'cmd.exe'), NoDefaultCurrentDirectoryInExePath: '1' };
-  } else {
-    // Concatenating rather than resolving keeps `..` for the filesystem, as the shell resolves it through a symlink.
-    for (const dir of (env.PATH ?? '/usr/bin:/bin').split(path.delimiter)) {
-      const file = dir ? `${dir}/hb` : 'hb';
-      try {
-        if (!fs.statSync(file).isFile()) continue;
-        fs.accessSync(file, fs.constants.X_OK);
-        command = file;
-        break;
-      } catch { /* not an executable in this PATH directory */ }
-    }
-  }
-  if (!command) return { state: 'absent' };
-  const invocation = cliInvocation(command, { platform, env: probeEnv });
-  let result;
-  // A probe whose temporary output cannot be written is unknown, never a reason to fail the command that asked.
-  try { result = runCommand(invocation.file, invocation.args, { allowFail: true, timeout, windowsVerbatimArguments: invocation.windowsVerbatimArguments, env: invocation.env ?? probeEnv }); }
-  catch { return { state: 'unverified', command }; }
-  let builder;
-  try { builder = JSON.parse(result.stdout).builder; } catch { /* unreadable identity */ }
-  if (!result.ok || typeof builder?.version !== 'string' || typeof builder?.fingerprint !== 'string') return { state: 'unverified', command };
-  // The code fingerprint alone cannot tell two builders apart when their other sources differ (DH-1126).
-  const mine = builderIdentity();
-  const same = builder.fingerprint === mine.fingerprint
-    && (typeof builder.sourceContent !== 'string' || builder.sourceContent === mine.sourceContent);
-  return { state: same ? 'same' : 'different', command, version: builder.version, revision: typeof builder.revision === 'string' ? builder.revision : null, fingerprint: builder.fingerprint };
-}
-
 // The release's Archon facts, or those of harness.json before a release: what claudeConfig reads to tell whether a Claude step runs.
 function archonFacts(project) {
   try {
@@ -522,13 +466,16 @@ export function doctorProbe(project, env = process.env, { home = userHome(env), 
       return { config, named: namedFolder(config), env: chosen.env, removed: chosen.removed, dir: namedFolder(config) ?? path.join(home, '.claude') };
     } catch (e) { return { error: e.message }; }
   });
+  const cli = once(() => cliIdentity(env, cliTimeout));
   return {
     platform,
     onPath: (cmd) => {
       if (!paths.has(cmd)) paths.set(cmd, run(process.platform === 'win32' ? 'where' : 'which', [cmd], { allowFail: true, env }).ok);
       return paths.get(cmd);
     },
-    cli: once(() => cliIdentity(env, cliTimeout)),
+    cli,
+    // The origin read once for the whole report, so doctor and its next steps share the one PATH probe.
+    origin: once(() => hbOrigin(project, undefined, { cli })),
     claude,
     auth: once(() => agentAuth(env, claude().error ? null : claude().env)),
     plugins: once(() => (claude().error ? null : claudePlugins(project, claude().env))),
@@ -701,7 +648,9 @@ export function nextSteps(project, { probe, env = process.env, manifestOnly = fa
   const steps = file && exists(file) ? releaseNextSteps(project, id, readJson(file), probe, env) : manifestNextSteps(project, probe, env);
   // `hb init` lists only what exists before a release, so the hb on PATH is not its concern.
   const cli = manifestOnly ? null : probe.cli?.();
-  if (cli?.state === 'different' || cli?.state === 'unverified') steps.items.unshift(cliStep(builderIdentity()));
+  // A clone run by path updates by tag, never by a global install, so its next steps leave the shared step out (DH-1140).
+  const origin = manifestOnly ? null : (probe.origin ? probe.origin() : hbOrigin(project, undefined, { cli: probe.cli }));
+  if ((cli?.state === 'different' || cli?.state === 'unverified') && origin?.kind !== 'path') steps.items.unshift(cliStep(builderIdentity()));
   return steps;
 }
 
@@ -740,7 +689,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // Files the project had before the harness (adopted, not owned): --force does not replace them, so drift says another way.
   report.preexisting = Object.keys(readJson(statePath(project, 'ledger.json'), {}).preexisting ?? {});
   // Where the running hb comes from, and whether it is the kind the project chose.
-  report.hb = hbOrigin(project, undefined, { cli: probe.cli });
+  report.hb = probe.origin ? probe.origin() : hbOrigin(project, undefined, { cli: probe.cli });
   if (report.hb.warning) report.warnings.push(report.hb.warning);
   // This hb, the hb that built the active release, and the release, with what holds when they differ.
   try {
@@ -1014,33 +963,6 @@ export const CODEX_QUESTION = {
   before: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in (see its models line); to change it, edit "modelSet" in the manifest now; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
   after: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in; to run on Claude Code only, set "modelSet" in the manifest (hb init writes "sonnet-only" when only Claude Code is signed in), then hb build --bump patch and hb apply, and the Codex step above is gone; Codex too: the Codex step above is the person\'s (install and sign in)',
 };
-
-// Only what is known is said: hb run from inside its own repository is that checkout (no choice to report); a folder
-// with neither a harness nor a hornbook entry in package.json has recorded no choice yet. hb started as this builder's
-// own bin/hb.mjs while the hb first on the PATH is not this builder (`cli`, read only then) is a clone run by path, for
-// which no central choice is known (DH-1126). A link or shim outside the builder stays shared, with no extra spawn.
-export function hbOrigin(project, argv1 = compiled ? process.execPath : process.argv[1], { cli = () => cliIdentity(process.env, CLI_TIMEOUT_MS), platform = process.platform } = {}) {
-  const self = path.resolve(argv1 ?? '');
-  const here = path.resolve(project);
-  const inside = (dir, root) => dir === root || dir.startsWith(root + path.sep);
-  let kind = inside(here, builderRoot) ? 'self' : self.startsWith(path.join(here, 'node_modules') + path.sep) ? 'project' : 'shared';
-  // The folder by its real path and the file by its own name, so a link named hb is not this builder's bin/hb.mjs; a
-  // case-insensitive volume accepts the same file spelled in another case.
-  const real = (file) => { try { return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file)); } catch { return null; } };
-  const entry = kind === 'shared' && real(self);
-  const own = entry && real(path.join(builderRoot, 'bin', 'hb.mjs'));
-  const sameEntry = own && (own === entry || ((platform === 'win32' || platform === 'darwin') && own.toLowerCase() === entry.toLowerCase()));
-  // shortcut: a clone with the same files as the PATH's hb reads as shared, since `hb version` cannot tell them apart.
-  if (sameEntry && cli().state !== 'same') kind = 'path';
-  let pinned = null;
-  try { const pkg = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8')); pinned = pkg.devDependencies?.hornbook ?? pkg.dependencies?.hornbook ?? null; } catch { /* no package.json: the central route */ }
-  const chosen = kind === 'self' ? null : pinned ? 'project' : kind !== 'path' && exists(manifestPath(project)) ? 'central' : null;
-  const ran = kind === 'path' ? `the hb at ${builderRoot} (run by path)` : `the shared hb at ${builderRoot}`;
-  const warning = chosen === 'project' && (kind === 'shared' || kind === 'path')
-    ? `this project keeps its own hb (package.json: hornbook ${pinned}), but ${ran} ran; run the project's own: npx hb <command> (or ./node_modules/.bin/hb)` : null;
-  return { path: builderRoot, kind, chosen, pinned, warning };
-}
-export const originLine = (o) => `hb from ${o.path} (${{ self: "this repository's own checkout", project: "this project's own", shared: 'shared: the hb on the PATH', path: "this project's own clone, run by path" }[o.kind]})${o.chosen === 'project' ? `; this project chose its own hb (package.json: hornbook ${o.pinned})` : o.chosen === 'central' ? '; this project chose the central hb' : ''}`;
 
 // A source checkout's upgrade that failed before the switch put its version records back but left the pending record
 // of its half-built candidate: activating that candidate directly would not match the records, so the checkout's own

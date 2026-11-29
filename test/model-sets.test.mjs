@@ -33,7 +33,7 @@ const MIX = {
   'hornbook-integrate': {},
   'hornbook-recheck': { review: sol('high') },
   'hornbook-selftest': {},
-  'hornbook-task': { implement: repo(OPUS), review: sol('high'), fix: repo(OPUS) },
+  'hornbook-task': { implement: repo(OPUS), 'implement-continue': repo(OPUS), review: sol('high'), fix: repo(OPUS) },
 };
 
 // A copy of the fixture project; modelSet undefined leaves harness.json without the key.
@@ -124,7 +124,7 @@ test("each set resolves against this repository's workflows; mix gives the mix s
     'hornbook-integrate': {},
     'hornbook-recheck': { review: wc('claude-opus-5-5', 'high') },
     'hornbook-selftest': {},
-    'hornbook-task': { implement: wc('claude-sonnet-5-5', manifest.archon.effort), review: wc('claude-opus-5-5', 'high'), fix: wc('claude-haiku-5-5', manifest.archon.effort) },
+    'hornbook-task': { implement: wc('claude-sonnet-5-5', manifest.archon.effort), 'implement-continue': wc('claude-sonnet-5-5', manifest.archon.effort), review: wc('claude-opus-5-5', 'high'), fix: wc('claude-haiku-5-5', manifest.archon.effort) },
   });
   const openai = resolve(readModelSet('openai-only'));
   all(repo(SOL), openai);
@@ -189,7 +189,7 @@ test('terra-sol-api builds shipped workflows like an independent file and record
     'hornbook-integrate': {},
     'hornbook-recheck': { review: sol },
     'hornbook-selftest': {},
-    'hornbook-task': { implement: terra(), review: sol, fix: terra() },
+    'hornbook-task': { implement: terra(), 'implement-continue': terra(), review: sol, fix: terra() },
   });
   await assert.rejects(build(shippedProject(['claude', 'codex'], 'terra-sol-api')), /model set terra-sol-api:2: default: provider pi is not in the manifest's agents/);
 });
@@ -216,7 +216,7 @@ test('the work-claude set builds on the work Claude account and passes its ambie
   assert.equal(rel.archon.modelSource, 'set:work-claude');
   assert.deepEqual(rel.archon.providers, ['claude']);
   const pick = (model, effort = 'high') => ({ provider: 'claude', model, effort });
-  assert.deepEqual(rel.archon.models['hornbook-task'], { implement: pick('claude-sonnet-5-5'), review: pick('claude-opus-5-5'), fix: pick('claude-haiku-5-5') });
+  assert.deepEqual(rel.archon.models['hornbook-task'], { implement: pick('claude-sonnet-5-5'), 'implement-continue': pick('claude-sonnet-5-5'), review: pick('claude-opus-5-5'), fix: pick('claude-haiku-5-5') });
   assert.deepEqual(rel.archon.models['hornbook-groom'].synthesize, pick('claude-haiku-5-5', 'medium'));
   assert.deepEqual(rel.archon.models['hornbook-recheck'].review, pick('claude-opus-5-5'));
   assert.deepEqual(rel.archon.models['hornbook-adjudicate'].propose, pick('claude-haiku-5-5'));

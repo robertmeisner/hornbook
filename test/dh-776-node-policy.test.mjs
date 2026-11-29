@@ -162,7 +162,7 @@ for (const provider of ['claude', 'codex']) {
     // Without the core's closing line the implement and fix steps are the gap, so the cell reads the core and nothing else.
     const bare = policyStep({ ...workflows, 'hornbook-task': workflows['hornbook-task'].replaceAll(NODE_CORE_MARK, 'a file') });
     assert.equal(bare.state, 'partial');
-    assert.deepEqual(bare.without, ['implement', ...fixIds(provider)].map((id) => `hornbook-task.${id}`));
+    assert.deepEqual(bare.without, ['implement', 'implement-continue', ...fixIds(provider)].map((id) => `hornbook-task.${id}`));
   });
 
   // Shortening the engineering and testing guidance gave each fixture an initial reserve of at least 1,000 characters.

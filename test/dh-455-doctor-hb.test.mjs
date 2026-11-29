@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { nodeByPath } from './path-tools.mjs';
 import { builderIdentity, builderRoot } from '../src/build.mjs';
 import { doctor, doctorProbe, nextSteps, printDoctor } from '../src/doctor.mjs';
 import { writeJson } from '../src/util.mjs';
@@ -180,22 +181,29 @@ test('AC 5: an hb that cannot be run gives one warning and returns normally', { 
   assert.equal(r.nextSteps[0].id, 'hb-cli');
 });
 
-test('AC 6: hb doctor --json carries the warning and the step first with no active release, and exits 0', () => {
+test('AC 1/AC 2: a by-path doctor, for both mismatch states, keeps the warning with both identities and no hb-cli step', () => {
   const project = path.join(TEST_TMP, 'no-release');
   fs.mkdirSync(project, { recursive: true });
-  const { dir, env } = hbOnPath(DIFFERENT);
-  const run = spawnSync(NODE, [CLI, 'doctor', '--json', '--project', project], { encoding: 'utf8', env, windowsHide: true });
-  assert.equal(run.error, undefined);
-  assert.equal(run.status, 0, run.stderr);
-  const json = JSON.parse(run.stdout);
-  assert.deepEqual(json.drift, []);
-  assert.equal(json.nextSteps[0].id, 'hb-cli');
-  const warnings = json.warnings.filter((w) => w.startsWith('the hb on PATH'));
-  assert.equal(warnings.length, 1);
-  assert.ok(warnings[0].includes(dir), warnings[0]);
-  const text = captured(() => printDoctor(json));
-  assert.ok(text.includes(`warn  ${warnings[0]}`), text);
-  assert.ok(text.includes('hb-cli —'), text);
+  const running = builderIdentity();
+  for (const [standIn, identity] of [[DIFFERENT, /version 0\.0\.1 revision a{40}/], [UNREADABLE, /version unknown revision unknown/]]) {
+    const { dir, env } = hbOnPath(standIn);
+    const run = spawnSync(nodeByPath(TEST_TMP), [CLI, 'doctor', '--json', '--project', project], { encoding: 'utf8', env, windowsHide: true });
+    assert.equal(run.error, undefined);
+    assert.equal(run.status, 0, run.stderr);
+    const json = JSON.parse(run.stdout);
+    assert.deepEqual(json.drift, []);
+    // A clone run by path still warns about the other hb: the resolved command and both identities, unknown where unreadable.
+    const warnings = json.warnings.filter((w) => w.startsWith('the hb on PATH'));
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0].includes(dir), warnings[0]);
+    assert.match(warnings[0], identity);
+    assert.ok(warnings[0].includes(`version ${running.version}`), warnings[0]);
+    // The clone updates by tag, so the shared global-install step is not offered.
+    assert.equal(json.nextSteps.some((i) => i.id === 'hb-cli'), false);
+    const text = captured(() => printDoctor(json));
+    assert.ok(text.includes(`warn  ${warnings[0]}`), text);
+    assert.equal(text.includes('hb-cli —'), false, text);
+  }
 });
 
 test('AC 6: with an active release the step comes before the provider steps, and manifestOnly leaves it out', () => {
@@ -222,7 +230,7 @@ test('AC 6: with an active release the step comes before the provider steps, and
   assert.equal(nextSteps(project, { probe, env: ENV, manifestOnly: true }).items.some((i) => i.id === 'hb-cli'), false);
 });
 
-test('AC 6: hb apply --json carries the step; plain hb apply and hb init do not', () => {
+test('AC 5: a by-path hb apply --json lists no hb-cli step; plain hb apply and hb init never list it', () => {
   const { env } = hbOnPath(DIFFERENT);
   const project = path.join(TEST_TMP, 'apply-project');
   writeJson(path.join(project, 'harness.json'), {
@@ -237,14 +245,14 @@ test('AC 6: hb apply --json carries the step; plain hb apply and hb init do not'
   assert.equal(spawnSync('git', ['init', '-q', project], { windowsHide: true }).status, 0);
   assert.equal(spawnSync('git', ['-C', project, 'remote', 'add', 'origin', remote], { windowsHide: true }).status, 0);
 
-  const json = spawnSync(NODE, [CLI, 'apply', '--json', '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  const json = spawnSync(nodeByPath(TEST_TMP), [CLI, 'apply', '--json', '--project', project], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(json.error, undefined);
   assert.equal(json.status, 0, json.stderr);
   const applied = JSON.parse(json.stdout);
-  assert.equal(applied.nextSteps[0].id, 'hb-cli');
-  assert.equal(applied.nextSteps[0].actor, 'person');
+  // This apply ran by path from the project's own clone, so its next steps leave out the shared global-install step.
+  assert.equal(applied.nextSteps.some((i) => i.id === 'hb-cli'), false);
 
-  const plain = spawnSync(NODE, [CLI, 'apply', '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  const plain = spawnSync(nodeByPath(TEST_TMP), [CLI, 'apply', '--project', project], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(plain.error, undefined);
   assert.equal(plain.status, 0, plain.stderr);
   assert.equal(plain.stdout.includes('hb-cli'), false);
@@ -253,7 +261,7 @@ test('AC 6: hb apply --json carries the step; plain hb apply and hb init do not'
   const initProject = path.join(TEST_TMP, 'init-project');
   fs.mkdirSync(initProject, { recursive: true });
   assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', initProject], { windowsHide: true }).status, 0);
-  const init = spawnSync(NODE, [CLI, 'init', '--project', initProject], { encoding: 'utf8', env, windowsHide: true });
+  const init = spawnSync(nodeByPath(TEST_TMP), [CLI, 'init', '--project', initProject], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(init.error, undefined);
   assert.equal(init.status, 0, init.stderr);
   const initialised = JSON.parse(init.stdout);

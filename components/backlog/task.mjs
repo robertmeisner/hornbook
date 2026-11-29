@@ -3706,7 +3706,7 @@ const commands = {
     if (opts.json) {
       const limits = fastLaneSettings(model.hb);
       proposal = fastLaneProposalOf(model, t, d, limits, limits.enabled && checksNoneDeclaration());
-      if (proposal && limits.auto) proposal.auto = true;
+      if (proposal && Object.hasOwn(model.hb.fastLane, 'auto')) proposal.auto = limits.auto;
       if (proposal?.eligible) proposal.command = `hb task fast-lane ${shellArg(d.id)} --attest observable --as ${shellArg(d.roles.coordinator.holder)}`;
     }
     // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with; and the goal-fit

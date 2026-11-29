@@ -14,6 +14,10 @@ test('signs selection is refused without auto or an eligible proposal', () => {
   };
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: po });
   assertRefused(/auto selection/);
+  task(project, ['set', 'fastLane', '{"enabled":true,"auto":false}'], { as: po });
+  const { fastLaneProposal } = task(project, ['status', 'DH-1', '--json']);
+  assert.equal(fastLaneProposal?.eligible, true);
+  assert.equal(fastLaneProposal.auto, false);
   task(project, ['set', 'fastLane', '{"enabled":true,"auto":true}'], { as: po });
   assertRefused(/only the coordinator or PO/, 'codex:w1');
   refine(project, 'DH-1', coordinator, { path: 'src/auth.mjs' });

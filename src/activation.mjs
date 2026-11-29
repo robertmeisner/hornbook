@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ACTIVE, RUN_ID, archonBin, archonTry, gone, journalLines, protectedControl } from './archon.mjs';
+import { ACTIVE, RUN_ID, engineListings, gone, journalLines, protectedControl } from './archon.mjs';
 import { INTEGRATE } from './integrate.mjs';
 import { git } from './util.mjs';
 import { currentWorkflow, statePath, stateRel } from './names.mjs';
@@ -93,36 +93,48 @@ export function runsHolding(project, { list } = {}) {
 function scanRuns(project, { list } = {}) {
   const ids = [];
   const held = launchesInProgress(project).map(({ name, pid }) => `a run is being launched by process ${pid} and Archon has not named it yet (log: ${stateRel(project, name)}). Look at that log: run this command again once it names the run or the process has ended; if the launch is stuck, end process ${pid}; if that process is not an hb launch, the log is left from an old launch, so move it out of ${stateRel(project)}`);
-  let listing = null;
-  if (list) { try { listing = list(); } catch { /* unreadable, below */ } }
-  else {
-    let bin;
-    try { bin = archonBin(project); } catch (e) {
+  let entries;
+  if (list) {
+    let listing = null;
+    try { listing = list(); } catch { /* unreadable, below */ }
+    entries = [{ home: null, selected: true, listing }];
+  } else {
+    try {
+      // Both known homes: a paused run in the legacy home still holds an activation after cutover (DH-1152).
+      entries = engineListings(project, { limit: 100000, timeout: 30000 });
+    } catch (e) {
       // hb starts runs only through the active release's installed Archon; any other failure is not a pass.
       if (/^(no active harness|Archon is not installed)/.test(e.message)) return { held, unreadable: null, count: null, ids };
       return { held, unreadable: `the active release's Archon could not be found (${e.message})`, count: null, ids };
     }
-    // The complete list, as hb clean reads it: an old paused run beyond a short page still holds.
-    listing = archonTry(bin, project, ['workflow', 'runs', '--limit', '100000', '--json'], 30000);
   }
-  if (!Array.isArray(listing?.runs)) return { held, unreadable: 'Archon did not answer within 30 seconds, failed, or printed no run list', count: null, ids };
   const here = real(project);
   // A list Archon could not scope to this project holds every project's runs; only those started from this repository count.
   const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const checkout = common.ok ? real(path.dirname(common.stdout.trim())) : here;
-  const ours = (r) => !listing.scopeFallback || (typeof r.metadata?.workflow_source?.origin === 'string' && real(r.metadata.workflow_source.origin) === checkout);
   let count = 0;
-  for (const r of listing.runs) {
-    if (!r || !holding(r.status)) continue;
-    const owner = r.metadata?.execution_owner;
-    if (r.status !== 'paused' && owner?.host === os.hostname() && gone(owner.pid)) continue;
-    if (ours(r)) { count++; ids.push(r.id); }
-    const state = r.status === 'paused' ? 'paused' : 'in progress';
-    if (typeof r.working_path === 'string' && r.working_path && real(r.working_path) === here) held.push(`run ${r.id} (${r.workflow_name}) is ${state} and works in this checkout, not in a worktree of its own, so it is checked against the files an activation replaces`);
-    else if (currentWorkflow(r.workflow_name) === INTEGRATE && ours(r)) held.push(`integration run ${r.id} is ${state}, and an integration is finished against the active release`);
+  const failures = [];
+  for (const entry of entries) {
+    const listing = entry.listing;
+    const label = entry.home ? ` in ${entry.home}` : '';
+    if (!Array.isArray(listing?.runs)) {
+      failures.push(entry.selected || !entry.home ? 'Archon did not answer within 30 seconds, failed, or printed no run list' : `Archon did not answer for ${entry.home}, failed, or printed no run list`);
+      continue;
+    }
+    const ours = (r) => !listing.scopeFallback || (typeof r.metadata?.workflow_source?.origin === 'string' && real(r.metadata.workflow_source.origin) === checkout);
+    for (const r of listing.runs) {
+      if (!r || !holding(r.status)) continue;
+      const owner = r.metadata?.execution_owner;
+      if (r.status !== 'paused' && owner?.host === os.hostname() && gone(owner.pid)) continue;
+      if (ours(r)) { count++; ids.push(r.id); }
+      const state = r.status === 'paused' ? 'paused' : 'in progress';
+      if (typeof r.working_path === 'string' && r.working_path && real(r.working_path) === here) held.push(`run ${r.id} (${r.workflow_name}) is ${state} and works in this checkout, not in a worktree of its own, so it is checked against the files an activation replaces`);
+      else if (currentWorkflow(r.workflow_name) === INTEGRATE && ours(r)) held.push(`integration run ${r.id} is ${state}, and an integration is finished against the active release`);
+    }
+    // The listed runs are judged first, so a run that is seen holds even when the list is short.
+    if (listing.runs.length < (listing.total ?? listing.runs.length)) failures.push(`Archon listed ${listing.runs.length} of ${listing.total} runs${label}`);
   }
-  // The listed runs are judged first, so a run that is seen holds even when the list is short.
-  if (listing.runs.length < listing.total) return { held, unreadable: `Archon listed ${listing.runs.length} of ${listing.total} runs`, count, ids };
+  if (failures.length) return { held, unreadable: failures.join('; '), count, ids };
   return { held, unreadable: null, count, ids };
 }
 

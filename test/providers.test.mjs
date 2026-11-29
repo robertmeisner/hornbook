@@ -270,7 +270,8 @@ test('AC 4 and 5: hb tools registers pi, and hb run stops before Archon without 
   const registered = setup(withProvider.archon);
   const seen = [];
   await installTools(registered.p, { exec: (bin, args) => { assert.equal(bin, registered.tool); seen.push(args.join(' ')); } });
-  assert.deepEqual(seen, ['provider add claude', 'provider add pi']);
+  // The configured providers, then the maintained set this transition carries (codex was not configured here).
+  assert.deepEqual(seen, ['provider add claude', 'provider add pi', 'provider add codex']);
 
   const previous = { NODE_OPTIONS: process.env.NODE_OPTIONS };
   // The stand-in Archon (the copied node binary runs this first) records its subcommand and whether the key reached it, never the value.

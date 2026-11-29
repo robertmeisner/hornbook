@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { ACTIVE, answerRun, archonEnv, archonJson, checkRun, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
@@ -204,7 +204,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   metrics [--since <date or timestamp>] [--until <date or timestamp>] [--by day|week|release] [--project <path>]... [--json]
     compare recorded runs across two adjacent UTC periods
   guide                                 print the hb-guide skill for the active release
-  ui [--project <dir>]... [--port <n>]  open one page with Archon's Web UI and each named project's backlog board
+  ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with Archon's Web UI and each named project's backlog board
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only
@@ -407,7 +407,7 @@ const HELP = {
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>"',
   guide: 'hb guide',
-  ui: 'hb ui [--project <dir>]... [--port <n>]',
+  ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
@@ -483,7 +483,7 @@ try {
     days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
     builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' },
@@ -665,7 +665,10 @@ function hostForRun(id) {
   // historical route: the host recorded for its own release.
   const query = hostRelease(project, { query: true });
   releaseTools(query.release, query.dir);
-  const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
+  // A pre-cutover run stays in the legacy home, so its owning home is found before the run is read (DH-1152). Without
+  // one, the selected route answers and its refusal stands, as before.
+  const found = runHomeFor(project, id);
+  const detail = found ? found.detail : archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
   const artifacts = runArtifactsOf(detail, id);
   const file = artifacts && path.join(artifacts, 'provenance.json');
   let provenance;
@@ -1191,7 +1194,7 @@ const commands = {
     if (opts.head !== undefined && opts.check) throw new Error('--head goes with a new run; --check takes the captured head from the run');
     if (opts['recover-launch'] !== undefined) {
       if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'preflight'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
-      return show(recoverLaunch(project, opts['recover-launch'], actor, () => archonJson(project, ['workflow', 'runs', '--limit', '1000'])));
+      return show(recoverLaunch(project, opts['recover-launch'], actor, () => allRunsJson(project, ['workflow', 'runs', '--limit', '1000'])));
     }
     if (opts.preflight) {
       // Read only: the release's rendered workflows and shipped estimate, the injected sign-in probe and the same
@@ -1359,7 +1362,7 @@ const commands = {
     if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of ${stateRel(project, 'releases')} (keep it for review), then run hb sync: it rebuilds the release for the current commit from the manifest and the lock, and checks it against the active release.`);
     process.stdout.write(readGuide(found.dir));
   },
-  async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port) }); },
+  async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']) }); },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {
     const now = isoTime('--now', opts.now);

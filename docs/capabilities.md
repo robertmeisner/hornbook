@@ -27,6 +27,7 @@ The rows below are for Windows with the Windows-side evidence; platform rows are
 | Fresh `git clone` + `hb sync` + selftest, Windows default `autocrlf=true` | Tested and supported | Run `867a39cd`, own `ARCHON_HOME` |
 | Archon Web UI on Windows | Tested | `hb ui`, port 3090 |
 | Build, install, activate, rollback, uninstall in temp projects | Tested | `npm test`, acceptance run |
+| Archon `0.14.0` and `0.17.1` side by side, each engine's own home and providers | Tested offline and in a model-free rehearsal | `0.14.0` keeps the effective `ARCHON_HOME`; `0.17.1` uses `<base>/hornbook-engines/0.17.1`. Protocol 3 (`v0.14.0`) and 4 (`v0.17.1`) receipts validate in their own homes and a shared home fails on the mismatch. `test/archon-provider-move.test.mjs`, `test/dh-663-activation-blockers.test.mjs`, `test/ui-page.test.mjs`; see [Archon engines and their homes](guide/models.md#engines-and-their-homes) |
 | Archon + Claude provider | Blocked | `claude auth status` is logged out. Run `claude auth login`, set `archon.provider` to `claude`, rebuild |
 | Interactive Codex policy block | Untested in a session | Needs the project trusted in Codex |
 | Project `.codex/hooks.json` RTK hook | Untested in a session | Needs `/hooks` trust per hash; Archon has no bypass |

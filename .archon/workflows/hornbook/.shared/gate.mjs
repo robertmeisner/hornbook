@@ -1253,6 +1253,35 @@ const diagnostic = (outDir) => { try { return readJson(path.join(outDir, 'implem
 // implement-complete wrote a blocked diagnostic: the implement loop ends, and implement-result fails the run.
 const blocked = (outDir) => diagnostic(outDir).blocked === true;
 
+// The coordinator stop the stop check is waiting on, in the one file every reader uses: the decision node's output, the
+// final gate's judgement and the --resume judgement all read it, so they cannot disagree about the pending items.
+const STOP_FILE = 'implement-stop.json';
+function pendingStop(outDir) {
+  try {
+    const stop = readJson(path.join(outDir, STOP_FILE));
+    if (Array.isArray(stop?.coordinatorItems) && Array.isArray(stop?.remaining)) return stop;
+  } catch { /* no stop is pending */ }
+  return null;
+}
+
+// The items of the pending stop, or none. A stop with no items is no decision to ask for.
+const stopItems = (outDir) => pendingStop(outDir)?.coordinatorItems.filter((x) => typeof x === 'string' && x.trim()) ?? [];
+
+// verify starts after implement-result whatever happened (its conditional ancestor needs all_done); a failed implement
+// leaves the checks unspent rather than running them on work the run will not deliver.
+function implementPassed(outDir) {
+  if (diagnostic(outDir).ok !== true) die(`implement did not pass: ${diagnostic(outDir).message ?? 'status was not evaluated'}`);
+}
+
+// The decision node's output. Archon splices it into the wait's attention text, and its literal `none` is what the wait's
+// `when:` compares against, so the run pauses only when the stop check really left a coordinator item.
+function implementDecision(outDir) {
+  const items = stopItems(outDir);
+  if (!items.length) return console.log('none');
+  console.log(`Coordinator decision needed for run ${process.env.WORKFLOW_ID ?? '(unknown run)'}:`);
+  for (const item of items) console.log(`- ${item}`);
+}
+
 // A rerun whose branch already holds the task's work: the batch baseline the run message names (provenance.json
 // keeps the message as task), used only when the implementer reported the work complete.
 function batchBaseline(outDir) {
@@ -2568,7 +2597,7 @@ async function checkRecheck(outDir, bytes) {
   const selection = readJson(path.join(outDir, 'selection.json'));
   const { run } = readJson(path.join(outDir, 'provenance.json'));
   const { problems, digest } = checkProposal(bytes, { run, task: selection.id, subject: selection.subject,
-    ...(selection.subject === 'task' ? { taskVersion: selection.taskVersion } : { head: selection.head }), selection: selection.findings });
+    ...(selection.subject === 'task' ? { taskVersion: selection.taskVersion } : { head: selection.head }), selection });
   if (problems.length) die(`proposal refused: ${problems.join('; ')}`);
   return digest;
 }
@@ -2823,13 +2852,11 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   // A coordinator stop still waiting for its answer. It is kept apart from the verdict, which an evaluation overwrites
   // while it runs, so an evaluation cut short (cancel, reboot, node timeout) never loses it. Only a resumed judgement that
   // found every item answered and passed removes it, or the next implement try, which only a new run starts.
-  const stopFile = path.join(outDir, 'implement-stop.json');
+  const stopFile = path.join(outDir, STOP_FILE);
   const resumed = /^[1-9][0-9]*$/.test(process.env.HB_RESUME_ATTEMPT ?? '');
   if (final) {
     let result = diagnostic(outDir);
-    let stop = null;
-    try { stop = readJson(stopFile); } catch { /* no coordinator stop is pending */ }
-    if (!Array.isArray(stop?.coordinatorItems) || !Array.isArray(stop.remaining)) stop = null;
+    let stop = pendingStop(outDir);
     // A resume is known only from hb run --resume, which hands the run its attempt number (src/detach.mjs). The stop is
     // judged again once per attempt: a node that Archon retries, or a later node of the same attempt, reads that verdict.
     const attempt = process.env.HB_RESUME_ATTEMPT;
@@ -2907,7 +2934,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   const stop = cannot && !rule ? `${blockedText(cannot)}; this is not a result about the change, so no further try, review or check is spent on it. Fix the cause, then start the run again` : '';
   const message = [rule || stop, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
-  const result = { ok, blocked: !!rule, ...(stop && { cannotStart: cannot.cause }), message, count: items.length, checks: checksState, ...(decisions.length ? { coordinatorItems: decisions } : {}) };
+  const result = { ok, blocked: !!rule, ...(decisions.length && { pendingDecision: true }), ...(stop && { cannotStart: cannot.cause }), message, count: items.length, checks: checksState, ...(decisions.length ? { coordinatorItems: decisions } : {}) };
   writeJson(saved, result);
   const run = process.env.WORKFLOW_ID;
   let evaluation;
@@ -2958,6 +2985,8 @@ try { assertStoreSeparate('.', home); } catch (e) {
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'check-supervisor') await superviseCheck(JSON.parse(args[0]));
 else if (cmd === 'implement-complete') await implementComplete(...args);
+else if (cmd === 'implement-decision') implementDecision(...args);
+else if (cmd === 'implement-passed') implementPassed(...args);
 else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
 else if (cmd === 'groom-baseline') await groomBaseline(...args);

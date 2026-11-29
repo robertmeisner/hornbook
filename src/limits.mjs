@@ -107,23 +107,27 @@ export function weighedRunTokens(detail) {
 // run (running, cancelled, failed early) is summed from its nodes. A scope fallback lists other projects' runs: none count.
 // `billingOf` gives each run's charge mode from its launch line; a run with no such record counts as charged. The day
 // counts raw tokens: its limit is not weighed.
-export function daySpend(listing, getDetail, now = new Date(), billingOf = () => 'charged') {
+export function daySpend(listings, getDetail, now = new Date(), billingOf = () => 'charged') {
   const day = { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, runs: 0 };
   const add = (value, billing) => { if (billing === 'estimate') day.estimateUsd += value; else day.chargedUsd += value; };
-  if (listing?.scopeFallback) return day;
   const today = new Date(now).toDateString();
-  for (const r of listing?.runs ?? []) {
-    if (!r?.started_at || new Date(r.started_at).toDateString() !== today) continue;
-    day.runs += 1;
-    const billing = billingOf(r.id);
-    const m = r.metadata ?? {};
-    if (typeof m.total_tokens_in === 'number') {
-      add(Number(m.total_cost_usd) || 0, billing);
-      day.tokens += m.total_tokens_in + (Number(m.total_tokens_out) || 0);
-    } else {
-      const s = runSpend(getDetail(r.id), billing);
-      add(s.usd, billing);
-      day.tokens += s.tokens;
+  // Both known homes' listings count together: the day's spend belongs to the project, whichever engine ran it. A row
+  // carries `_home` when it came from a two-home read, so a detail query goes to the owning route.
+  for (const listing of Array.isArray(listings) ? listings : [listings]) {
+    if (listing?.scopeFallback) continue;
+    for (const r of listing?.runs ?? []) {
+      if (!r?.started_at || new Date(r.started_at).toDateString() !== today) continue;
+      day.runs += 1;
+      const billing = billingOf(r.id);
+      const m = r.metadata ?? {};
+      if (typeof m.total_tokens_in === 'number') {
+        add(Number(m.total_cost_usd) || 0, billing);
+        day.tokens += m.total_tokens_in + (Number(m.total_tokens_out) || 0);
+      } else {
+        const s = runSpend(getDetail(r.id, r._home), billing);
+        add(s.usd, billing);
+        day.tokens += s.tokens;
+      }
     }
   }
   day.usd = day.chargedUsd + day.estimateUsd;

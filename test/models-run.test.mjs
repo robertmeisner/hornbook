@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildBatch, installTools, verifyRun } from '../src/archon.mjs';
+import { engineHome, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
@@ -18,6 +19,8 @@ const MODELS = { 'hornbook-task': { plan: { provider: 'claude', model: 'opus', e
 function setup(archon) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'models-run-'));
   process.env.HB_HOME = path.join(root, 'home');
+  // A home of its own per setup, so a receipt one test writes is not reused by the next.
+  process.env.ARCHON_HOME = path.join(root, 'archon-home');
   const p = path.join(root, 'p');
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', gates: { 'hornbook-task': ['final-gate'] }, tools: { archon: archonTool }, archon });
@@ -31,14 +34,52 @@ function setup(archon) {
   return { root, p, tool };
 }
 
+// A verified receipt for one tag and protocol, written into the home installTools uses. The executable stays inside the
+// home, as Archon 0.17.1 installs it.
+function receipt(home, provider, { tag = 'vtest', protocol = 3, target = null } = {}) {
+  const dir = path.join(home, ...PROVIDER_RECEIPTS, `provider-${provider}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const executable = target ?? path.join(dir, `archon-provider-${provider}`);
+  if (!target) fs.writeFileSync(executable, 'provider');
+  writeJson(path.join(dir, 'receipt.json'), {
+    descriptor: { id: provider, protocol }, tag,
+    manifest: { name: `provider-${provider}`, kind: 'provider', executable: path.relative(dir, executable) || path.basename(executable) },
+  });
+}
+
 test('hb tools registers each provider the release uses once, or the harness.json provider without a list', async () => {
   const calls = (archon) => {
     const { p, tool } = setup(archon);
     const seen = [];
     return installTools(p, { exec: (bin, args) => { assert.equal(bin, tool); seen.push(args.join(' ')); } }).then(() => seen);
   };
-  assert.deepEqual(await calls({ provider: 'claude', providers: ['claude', 'codex'], models: MODELS }), ['provider add claude', 'provider add codex']);
-  assert.deepEqual(await calls({ provider: 'claude' }), ['provider add claude']);
+  // The maintained providers are carried for this transition; with no receipt every one is missing.
+  assert.deepEqual(await calls({ provider: 'claude', providers: ['claude', 'codex'], models: MODELS }), ['provider add claude', 'provider add codex', 'provider add pi']);
+  assert.deepEqual(await calls({ provider: 'claude' }), ['provider add claude', 'provider add codex', 'provider add pi']);
+});
+
+test('hb tools reuses a verified receipt for the selected tag and registers only the missing providers', async () => {
+  const archon = { provider: 'claude', providers: ['claude', 'codex'], models: MODELS };
+  const { p, tool } = setup(archon);
+  const home = engineHome('test');
+  receipt(home, 'claude', { tag: 'vtest', protocol: 3 });
+  const seen = [];
+  await installTools(p, { exec: (bin, args) => { assert.equal(bin, tool); seen.push(args.join(' ')); } });
+  assert.deepEqual(seen, ['provider add codex', 'provider add pi'], 'the matching receipt is reused and only missing providers are registered');
+});
+
+test('hb tools refuses a mixed or ambiguous destination before registering anything', async () => {
+  // A configured community provider from an older engine is left in its own home; hb never replaces it in the selected home.
+  const first = setup({ provider: 'community', models: MODELS });
+  receipt(engineHome('test'), 'community', { tag: 'volder' });
+  await assert.rejects(installTools(first.p, { exec: () => { throw new Error('registered'); } }), /provider community in .* is not one of the maintained providers/);
+  // A receipt whose executable lives outside the selected home is ambiguous.
+  const second = setup({ provider: 'claude', models: MODELS });
+  const outside = path.join(second.root, 'elsewhere');
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(outside, 'archon-provider-claude'), 'provider');
+  receipt(engineHome('test'), 'claude', { tag: 'vtest', target: path.join(outside, 'archon-provider-claude') });
+  await assert.rejects(installTools(second.p, { exec: () => { throw new Error('registered'); } }), /outside that home/);
 });
 
 test('reports each successful provider before a later registration fails', async () => {

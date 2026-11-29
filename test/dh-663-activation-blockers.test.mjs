@@ -146,7 +146,9 @@ const PLATFORM = `${process.platform}-${process.arch}`;
 const TOOL = { version: 'test', bin: { [PLATFORM]: EXE } };
 const SHIM = path.join(TEST_TMP, 'dh663-archon.cjs');
 fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
-  const fs = require('fs'), path = require('path'), file = process.env.DH663_RUNS;
+  const fs = require('fs'), path = require('path');
+  const version = (/[\\\\/]tools[\\\\/]archon[\\\\/]([^\\\\/]+)[\\\\/]/.exec(process.execPath) || [])[1];
+  const file = process.env['DH663_RUNS_' + version] || process.env.DH663_RUNS;
   if (path.basename(process.argv[1] ?? '') === 'workflow' && process.argv[2] === 'runs' && file && fs.existsSync(file)) { process.stdout.write(fs.readFileSync(file, 'utf8')); process.exit(0); }
   process.exit(1);
 }
@@ -268,4 +270,42 @@ test('apply, upgrade, install, activate and rollback all meet the guard; --force
   assert.equal(noRuns.status, 0, noRuns.stderr);
   assert.match(noRuns.stderr, /limits: dayUsd \$300\.00 -> \$60\.00/);
   assert.doesNotMatch(noRuns.stderr, /run r-(?:new|old)/);
+});
+
+// DH-1152 AC 4: with 0.17.1 selected, a paused integration run that the legacy 0.14.0 home still holds blocks an
+// activation. A single-home read (the baseline) misses it; the two-home guard names it.
+test('a paused integration run in the legacy home holds an activation after 0.17.1 is selected', () => {
+  const previous = Object.fromEntries(['HB_HOME', 'ARCHON_HOME', 'NODE_OPTIONS', 'DH663_RUNS_0.17.1', 'DH663_RUNS_0.14.0'].map((k) => [k, process.env[k]]));
+  const base = fresh('two-home-base');
+  const project = fresh('two-home-project');
+  const home = path.join(TEST_TMP, 'two-home-hb');
+  try {
+    process.env.HB_HOME = home;
+    process.env.ARCHON_HOME = base;
+    process.env.NODE_OPTIONS = `--require="${SHIM.replaceAll('\\', '/')}"`;
+    for (const version of ['0.17.1', '0.14.0']) {
+      const bin = path.join(home, '.dev-harness/tools/archon', version, EXE);
+      fs.mkdirSync(path.dirname(bin), { recursive: true });
+      fs.copyFileSync(process.execPath, bin);
+    }
+    const tool = { version: '0.17.1', bin: { [PLATFORM]: EXE }, assets: { [PLATFORM]: { name: EXE, sha256: 'x' } } };
+    writeJson(path.join(project, '.harness/active.json'), { release: 'shop-1.0.0' });
+    writeJson(path.join(project, '.harness/releases/shop-1.0.0/release.json'), { id: 'shop-1.0.0', gates: {}, tools: { archon: tool } });
+    writeJson(path.join(project, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
+    const paused = { id: 'legacy-merge', workflow_name: 'hornbook-integrate', status: 'paused', metadata: { workflow_source: { origin: project } } };
+    const empty = path.join(TEST_TMP, 'dh663-two-home-empty.json');
+    const legacy = path.join(TEST_TMP, 'dh663-two-home-legacy.json');
+    fs.writeFileSync(empty, JSON.stringify({ runs: [], total: 0 }));
+    fs.writeFileSync(legacy, JSON.stringify({ runs: [paused], total: 1 }));
+    process.env['DH663_RUNS_0.17.1'] = empty;
+    process.env['DH663_RUNS_0.14.0'] = legacy;
+    // The baseline reads only the selected engine's home and sees nothing to hold.
+    assert.deepEqual(activationBlockers(project, { list: () => JSON.parse(fs.readFileSync(empty, 'utf8')) }).held, []);
+    const both = activationBlockers(project);
+    assert.equal(both.held.length, 1);
+    assert.match(both.held[0], /^integration run legacy-merge is paused, and an integration is finished against the active release$/);
+    assert.equal(runsInProgress(project), 1);
+  } finally {
+    for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
 });

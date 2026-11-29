@@ -24,6 +24,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 - A backlog in your own repository, on the `hb/backlog` Git branch, with every approval, review and acceptance recorded.
 - Ready-made workflows that refine a task, build it, review it and land it, with checks between the steps.
 - A choice of model for each step, and spend limits per run, per step and per day.
+- `hb metrics` compares delivery between periods: run counts, interruptions and time lost, lead and cycle time, time by stage, waits on a person's decision, work in progress and throughput. See [measuring task flow](docs/guide/runs.md#measuring-task-flow-from-ledger-history) and [comparing local run counts](docs/guide/runs.md#comparing-local-run-counts).
 - One command, `hb`, to set it up, run the work and keep the harness up to date.
 
 ## How work moves

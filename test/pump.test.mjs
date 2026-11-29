@@ -7,7 +7,7 @@ import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
-import { launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
+import { inventoryRuns, launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -125,6 +125,24 @@ test("only this project's runs are counted, and a run whose process is gone is n
   assert.deepEqual(runs.filter((r) => r.stale).map((r) => r.id), ['d']);
   assert.equal(runs.find((r) => r.id === 'e').ended, Date.parse(at(60)));
   assert.throws(() => projectRuns([{ id: 'x', workflow_name: 'hornbook-task', status: 'mystery' }], checkout), /cannot read \(x, status mystery\)/);
+});
+
+test('an active run left by a moved or deleted checkout is named once and does not stop the cycle', async () => {
+  const project = path.join(TEST_TMP, 'inventory-project');
+  fs.mkdirSync(path.join(project, '.git'), { recursive: true });
+  const own = { id: 'own', workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-1 (version 1): x', started_at: at(5), metadata: { workflow_source: { origin: project } } };
+  // Another project's paused groom whose checkout is gone: Archon's all-projects list shows it, no repository claims it.
+  const leftover = { id: 'leftover', workflow_name: 'hornbook-groom', status: 'paused', user_message: 'DH-7', started_at: at(50), working_path: path.join(TEST_TMP, 'inventory-gone') };
+  const read = (_dir, args) => { const runs = args.includes('--all') ? [own, leftover] : [own]; return { runs, total: runs.length }; };
+  const runs = inventoryRuns(project, read);
+  assert.deepEqual(runs.map((r) => r.id), ['own']);
+  assert.deepEqual(runs.unattributed, ['leftover']);
+  const p = fake({ ready: ['DH-2'] });
+  p.io.runs = () => inventoryRuns(project, read);
+  assert.deepEqual(await p.cycle(2, 0), { builds: 2, grooms: 0 });
+  assert.deepEqual(p.calls, ['claim DH-2', 'start hornbook-task DH-2']);
+  await p.cycle(2, 0);
+  assert.equal(p.lines.filter((l) => l.startsWith('run leftover is active but cannot be attributed')).length, 1, p.lines.join('\n'));
 });
 
 test('an ended run is recorded once; a cancelled, an old, a recorded and an integration run are not', async () => {
@@ -354,6 +372,37 @@ test('a deferred build holds its refresh if a competing run or launch appears du
     assert.deepEqual(p.calls.slice(3), ['start hornbook-task DH-10', 'refresh DH-10', 'start hornbook-task DH-10']);
     assert.deepEqual(p.needs(), []);
   }
+});
+
+for (const diagnostic of ['delivery lock held by process 10 on host for task DH-10', 'launch attempt for DH-10 may still register']) {
+  test(`the CLI defers and retries the same claimed build after ${diagnostic}`, async () => {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const brief = { claims: [], next: [] };
+    const deferred = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: launch deferred: ${diagnostic}\n` });
+    const p = fake({
+      brief, ready: [id], claimReceipts: { [id]: 'original' },
+      stages: { [id]: { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } } },
+      starts: { [`hornbook-task ${id}`]: [deferred, deferred, { run: 'run-10' }] },
+    });
+    await p.cycle(1, 0);
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
+    assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10']);
+    await p.cycle(1, 0);
+    assert.deepEqual(p.calls.slice(2), ['start hornbook-task DH-10']);
+    assert.deepEqual(await p.cycle(1, 0), { builds: 1, grooms: 0 });
+    assert.deepEqual(p.boundStarts, [{ task: id, receipt: 'original' }, { task: id, receipt: 'original' }]);
+    assert.deepEqual(p.needs(), []);
+  });
+}
+
+test('a groom deferred by the launcher is reconsidered in the next cycle', async () => {
+  const deferred = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: 'hb: launch deferred: delivery lock held by process 10 on host for task DH-10' });
+  const p = fake({ refining: ['DH-10'], starts: { 'hornbook-groom DH-10': [deferred, { run: 'run-10' }] } });
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 0 });
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-10', 'start hornbook-groom DH-10']);
+  assert.deepEqual(p.needs(), []);
 });
 
 test('a deferred REVIEW build uses the latest findings and review gate', async () => {
@@ -598,6 +647,21 @@ test('the pump skips a groom when the fast lane was confirmed after the brief re
   // The brief has no approval decision yet. The fresh status sees the selection while READY is still pending.
   assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
   assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
+});
+
+test('fresh fast-lane selection defers a groom until the task returns to the full route', async () => {
+  const id = 'DH-50', stages = {};
+  const p = fake({ refining: [id], stages });
+  const refining = p.io.refining;
+  p.io.refining = () => {
+    const rows = refining();
+    stages[id] ??= { fastLane: { selected: true }, gates: [{ into: 'READY', reasons: ['no PO approval for the current version'] }] };
+    return rows;
+  };
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 0 });
+  stages[id] = { fastLane: { selected: false } };
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-50']);
 });
 
 test('the pump grooms a selected fast-lane task that lacks a required field', async () => {

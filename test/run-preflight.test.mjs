@@ -65,7 +65,7 @@ function commit(dir, msg) {
 // hold older release source. `.harness/.gitignore` names releases/ as hb writes it, so only `git add -f` entries count.
 // Each set of options is built once per file; every test gets its own copy.
 const setup = (opts = {}) => snapshot(`preflight ${JSON.stringify(opts)}`, () => build(opts));
-function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true, releaseSource = [], cut = 'a' } = {}) {
+function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true, releaseSource = [], cut = 'a', settingsOnly = false } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -74,10 +74,14 @@ function build({ ownCommit = false, claim = ACTOR, integration = '', roles = tru
   fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/bin/\n.harness/stub.json\n.harness/active.json\n');
   fs.writeFileSync(path.join(project, 'README.md'), 'readme\n');
   fs.writeFileSync(path.join(project, '.harness/.gitignore'), 'releases/\n');
+  // A settings-only release: the two release commits differ only in the recorded provider and model, plus the release name.
+  const settings = (provider, model) => settingsOnly && fs.writeFileSync(path.join(project, '.harness/settings.json'), JSON.stringify({ provider, model }));
+  settings('claude', 'opus');
   ledger(project, 'rel-A');
   const a = commit(project, 'release A');
   git(project, 'push', '-q', 'origin', 'main', `main:refs/heads/${BRANCH}`);
   ledger(project, 'rel-B');
+  settings('deepseek', 'deepseek-chat');
   for (const id of releaseSource) {
     const marker = path.join(project, `.harness/releases/${id}/marker.txt`);
     fs.mkdirSync(path.dirname(marker), { recursive: true });
@@ -100,10 +104,41 @@ function build({ ownCommit = false, claim = ACTOR, integration = '', roles = tru
     commit(other, 'own work');
     git(other, 'push', '-q', 'origin', BRANCH);
   }
-  // A stub task script answers status and show from .harness/stub.json.
+  // A stub task script answers status and show from .harness/stub.json. Its refresh reply merges origin/main into the task
+  // branch and pushes it, as hb task refresh does, and records each refresh call so a test can see the gate skipped it.
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
 const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'));
-process.stdout.write(JSON.stringify(stub[process.argv[2]]));
+const cmd = process.argv[2];
+if (cmd === 'refresh') {
+  fs.appendFileSync(new URL('../refresh.jsonl', import.meta.url), JSON.stringify(process.argv.slice(2)) + '\\n');
+  const r = stub.refresh;
+  if (!r) { process.stderr.write('task: the stub has no refresh reply\\n'); process.exit(1); }
+  const branch = 'hb/task/' + r.id;
+  const id = ['-c', 'user.name=tester', '-c', 'user.email=tester@example.com', '-c', 'commit.gpgsign=false'];
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-refresh-'));
+  const dir = path.join(parent, 'wt');
+  let files = null;
+  try {
+    execFileSync('git', [...id, 'fetch', '-q', 'origin'], { cwd: process.cwd() });
+    execFileSync('git', [...id, 'worktree', 'add', '-q', '--detach', dir, 'origin/' + branch], { cwd: process.cwd() });
+    const merged = spawnSync('git', [...id, 'merge', '--no-edit', 'origin/main'], { cwd: dir, encoding: 'utf8' });
+    if (merged.status === 0) execFileSync('git', [...id, 'push', '-q', 'origin', 'HEAD:refs/heads/' + branch], { cwd: dir });
+    else files = execFileSync('git', [...id, 'diff', '--name-only', '--diff-filter=U'], { cwd: dir, encoding: 'utf8' }).trim().split('\\n').filter(Boolean);
+  } finally {
+    spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: process.cwd() });
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+  if (files) {
+    process.stderr.write('task: merging origin/main into ' + branch + ' conflicts in ' + files.join(', ') + '; nothing was pushed and ' + branch + ' is unchanged.\\n');
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify({ id: r.id, stage: 'IMPLEMENTING', integration: 'main', outcome: 'pushed', release: { from: r.from, to: r.to } }));
+  process.exit(0);
+}
+process.stdout.write(JSON.stringify(stub[cmd]));
 `);
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({
     status: { id: ID, claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a },
@@ -123,6 +158,18 @@ const refusal = (fn) => {
   assert.fail('expected a refusal');
 };
 const commands = (msg) => msg.split('\n').filter((l) => /^(git|hb) /.test(l));
+// The refresh reply the stub gives, and how many times the preflight asked for it.
+const stubRefresh = (project, reply) => {
+  const file = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stub.refresh = reply;
+  fs.writeFileSync(file, JSON.stringify(stub));
+};
+const emptyRuns = (project) => fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), '');
+const refreshCalls = (project) => {
+  const file = path.join(project, '.harness/refresh.jsonl');
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).length : 0;
+};
 const tmp = `"${TMP.replace(/\\/g, '/')}"`;
 const MERGE = ['git fetch origin', `git worktree add --detach ${tmp} origin/${BRANCH}`, `git -C ${tmp} merge --no-edit origin/main`,
   `git -C ${tmp} push origin HEAD:${BRANCH}`, `git worktree remove ${tmp}`];
@@ -163,6 +210,85 @@ test('the printed merge route, run as printed, fixes origin and leaves this chec
   assert.equal(fs.existsSync(TMP), false);
   assert.doesNotThrow(() => checkTaskBranch(project, ID, { integration: 'main', actor: ACTOR }));
   assert.ok(git(project, 'ls-remote', 'origin', `refs/heads/${BRANCH}`));
+});
+
+test('a task branch built on a settings-only release is refreshed before its run starts', async () => {
+  // The two release commits differ only in their recorded provider and model, and hb's own run records are readable and
+  // hold no run of the task, so the stale branch is brought to the active release instead of refused.
+  const fx = setup({ settingsOnly: true });
+  emptyRuns(fx.project);
+  stubRefresh(fx.project, { id: ID, from: 'rel-A', to: 'rel-B' });
+  const mainHead = git(fx.project, 'rev-parse', 'origin/main');
+  assert.notEqual(git(fx.project, 'rev-parse', `origin/${BRANCH}`), mainHead);
+  const plan = stale(fx.project);
+  assert.equal(plan.base, BRANCH);
+  assert.equal(plan.warnings.filter((w) => /refreshed/.test(w)).length, 1, plan.warnings.join('\n'));
+  assert.match(plan.warnings.find((w) => /refreshed/.test(w)), /rel-A.*rel-B/);
+  assert.equal(git(fx.project, 'rev-parse', `origin/${BRANCH}`), mainHead);
+  assert.equal(git(fx.project, 'rev-parse', 'origin/main'), mainHead);
+  assert.equal(refreshCalls(fx.project), 1);
+
+  // runWorkflow takes the same route: it refreshes, then starts the launch on the active release.
+  const started = setup({ settingsOnly: true });
+  emptyRuns(started.project);
+  stubRefresh(started.project, { id: ID, from: 'rel-A', to: 'rel-B' });
+  const startedMain = git(started.project, 'rev-parse', 'origin/main');
+  fs.rmSync(STATE, { recursive: true, force: true });
+  fs.mkdirSync(STATE);
+  const cap = captureErrors();
+  try {
+    // No run is listed, so runWorkflow ends by refusing to name it; the child has already recorded its environment.
+    await assert.rejects(runWorkflow(started.project, 'hornbook-task', '', { task: ID, actor: ACTOR }), /cannot tell which run this was/);
+  } finally { cap.restore(); }
+  assert.equal(cap.errs.filter((e) => /refreshed/.test(e)).length, 1, cap.errs.join('\n'));
+  assert.equal(git(started.project, 'rev-parse', `origin/${BRANCH}`), startedMain);
+  const recorded = fs.readFileSync(path.join(STATE, 'env.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(recorded, [{ HB_INTEGRATION_BRANCH: 'main' }]);
+});
+
+test('a conflicting refresh stops the run, names the files and leaves the branch alone', () => {
+  const fx = setup();
+  // The task branch and origin/main change the same line, so the refresh's merge conflicts.
+  git(fx.other, 'checkout', '-q', BRANCH);
+  fs.writeFileSync(path.join(fx.other, 'README.md'), 'task side\n');
+  commit(fx.other, 'task change');
+  git(fx.other, 'push', '-q', 'origin', BRANCH);
+  fs.writeFileSync(path.join(fx.project, 'README.md'), 'main side\n');
+  commit(fx.project, 'main change');
+  git(fx.project, 'push', '-q', 'origin', 'main');
+  emptyRuns(fx.project);
+  stubRefresh(fx.project, { id: ID, from: 'rel-A', to: 'rel-B' });
+  git(fx.project, 'fetch', '-q', 'origin');
+  const before = git(fx.project, 'rev-parse', `origin/${BRANCH}`);
+  const msg = refusal(() => stale(fx.project));
+  assert.match(msg, /holds harness rel-A, but this project's active harness is rel-B/);
+  assert.match(msg, /README\.md/);
+  assert.match(msg, /The automatic refresh conflicts in README\.md/);
+  // The manual route still prints, and the branch did not move.
+  assert.deepEqual(commands(msg), MERGE);
+  assert.equal(refreshCalls(fx.project), 1);
+  assert.equal(git(fx.project, 'rev-parse', `origin/${BRANCH}`), before);
+  assert.equal(fs.readFileSync(path.join(fx.project, '.harness/runs.jsonl'), 'utf8'), '');
+});
+
+test('a live run of the task, or unreadable run records, keeps the stale refusal and moves nothing', () => {
+  // The records show a live hornbook-task run of this task: the branch is not refreshed under it.
+  const live = setup();
+  fs.writeFileSync(path.join(live.project, '.harness/runs.jsonl'), `${JSON.stringify({ run: 'live-1', workflow: 'hornbook-task', task: ID })}\n`);
+  stubRefresh(live.project, { id: ID, from: 'rel-A', to: 'rel-B' });
+  const before = git(live.project, 'rev-parse', `origin/${BRANCH}`);
+  const msg = refusal(() => stale(live.project));
+  assert.match(msg, new RegExp(`origin's ${BRANCH} holds harness rel-A, but this project's active harness is rel-B`));
+  assert.equal(refreshCalls(live.project), 0);
+  assert.equal(git(live.project, 'rev-parse', `origin/${BRANCH}`), before);
+
+  // No run record file at all cannot be read, so the stale refusal stands there too.
+  const unreadable = setup();
+  stubRefresh(unreadable.project, { id: ID, from: 'rel-A', to: 'rel-B' });
+  const unreadableBefore = git(unreadable.project, 'rev-parse', `origin/${BRANCH}`);
+  assert.match(refusal(() => stale(unreadable.project)), /holds harness rel-A, but this project's active harness is rel-B/);
+  assert.equal(refreshCalls(unreadable.project), 0);
+  assert.equal(git(unreadable.project, 'rev-parse', `origin/${BRANCH}`), unreadableBefore);
 });
 
 test('when origin/<integration> does not hold the active release, neither route is offered', () => {

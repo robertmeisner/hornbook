@@ -241,7 +241,7 @@ The ledger setting `admission` defaults to `auto` when absent, on existing and n
 
 Fresh task builds and grooms from `hb run`, `hb pump` and `hb deliver` share the project delivery lock across linked worktrees. The lock covers the inventory check and confirmation until Archon lists the run or Hornbook proves that the attempt ended without a run. Another launch of the same task is refused with `hb run --check <run-id>` when the run ID is known. Once Archon lists it, other tasks can start while it runs.
 
-The pump defers contested or unresolved launches, preserves the claim and waits to refresh its branch. It retries still-eligible work in a later cycle with a free place and the original claim, if any. The pump skips a groom when its fresh status read shows a selected fast lane and reconsiders the task after it returns to the full route.
+The pump defers contested or unresolved launches, preserves the claim and waits to refresh its branch. It retries still-eligible work in a later cycle with a free place and the original claim, if any. The pump skips a groom when its fresh status read shows a selected fast lane waiting only for PO approval, and reconsiders the task once another READY reason appears or it returns to the full route.
 
 When a build or groom is refused because the launcher hb is older than the active release, `hb pump` reports the version mismatch once and keeps taking eligible READY claims within the ledger limit. In later cycles it retries eligible starts with a free place. A waiting build keeps its claim and can retry before the ordinary idle interval under that same receipt. See [keeping the places full](docs/guide/parallel.md#keeping-the-places-full).
 

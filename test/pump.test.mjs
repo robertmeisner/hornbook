@@ -636,7 +636,7 @@ test('fresh fast-lane selection defers a groom until the task returns to the ful
   assert.deepEqual(p.calls, ['start hornbook-groom DH-50']);
 });
 
-test('the pump holds a selected fast-lane task that lacks a required field', async () => {
+test('the pump grooms a selected fast-lane task that lacks a required field', async () => {
   const p = fake({
     refining: ['DH-50'],
     stages: { 'DH-50': {
@@ -645,11 +645,11 @@ test('the pump holds a selected fast-lane task that lacks a required field', asy
       gates: [{ into: 'READY', ok: false, reasons: ['field environment is empty', 'no PO approval for the current version'] }],
     } },
   });
-  assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 0 });
-  assert.deepEqual(p.calls, []);
+  assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-50']);
 });
 
-test('the pump holds a selected fast-lane task after the PO declines its version', async () => {
+test('the pump can groom a selected fast-lane task after the PO declines its version', async () => {
   const p = fake({
     refining: ['DH-50'],
     stages: { 'DH-50': {
@@ -658,8 +658,8 @@ test('the pump holds a selected fast-lane task after the PO declines its version
       gates: [{ into: 'READY', ok: false, reasons: ['the PO declined this version'] }],
     } },
   });
-  assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 0 });
-  assert.deepEqual(p.calls, []);
+  assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-50']);
 });
 
 test('a REFINING task whose launch proof appears while the pump reads its stage again is not groomed, and the next one is', async () => {

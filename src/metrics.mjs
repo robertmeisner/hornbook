@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { computeFlowWindow, flowCatalogue } from './metrics-flow.mjs';
+import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
@@ -159,9 +160,10 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release });
   }
   const ledger = readLedgerHistory(project);
+  const reliability = readReliability(content, { timestamp, readRecord });
   return {
-    runs, launches, statuses, activations: activation.activations, ledger,
-    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage },
+    runs, launches, statuses, activations: activation.activations, ledger, reliability,
+    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, reliability: { undated: reliability.undated } },
   };
 }
 
@@ -174,6 +176,7 @@ export const metricCatalogue = {
     calculate(runs) { return runs.length; },
   },
   ...flowCatalogue,
+  ...reliabilityCatalogue,
 };
 
 function countWindow(sources, [since, until], by) {
@@ -215,6 +218,7 @@ function countWindow(sources, [since, until], by) {
     rows.push(row(dimensions, groups.get(key)));
   }
   rows.push(...computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, iso }));
+  rows.push(...reliabilityRows(sources, [since, until]));
   return { since: iso(since), until: iso(until), rows };
 }
 
@@ -234,12 +238,12 @@ export function formatMetrics(report) {
     lines.push(`${measure.name} (${id}) | ${measure.definition} | Unit ${measure.unit} | Source ${measure.source}`);
   }
   for (const p of report.projects) {
-    const { journal, runRecords, activations, ledger } = p.coverage;
+    const { journal, runRecords, activations, ledger, reliability } = p.coverage;
     const ledgerSummary = ledger
       ? ` | ledger ${ledger.status}${ledger.route ? ` (${textLabel(ledger.route)})` : ''}, ${ledger.commits} commits${ledger.incompleteHistory ? ', incomplete history' : ''}, ${ledger.missingObjects} missing objects, ${ledger.parseErrors} parse errors, ${ledger.branchFactGaps} branch gaps, ${ledger.authorityGaps} authority gaps, ${ledger.backwardTimestamps} backward timestamps`
       : '';
     lines.push('', textLabel(p.project),
-      `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries${ledgerSummary}`);
+      `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries${ledgerSummary} | reliability ${reliability.undated} undated incidents`);
     for (const period of ['current', 'previous']) {
       const { since, until, rows } = p[period];
       lines.push(`${period} [${since}, ${until})`, 'Measure | Group | Scope | Value | Sample size | Eligible count | Coverage');
@@ -258,8 +262,8 @@ export function formatMetrics(report) {
             scope = d.stage;
           }
         } else {
-          group = d.workflow ? 'Workflow' : Object.hasOwn(d, 'release') ? 'Release' : d.since ? 'UTC bucket' : 'Total';
-          scope = d.workflow ?? (group === 'Release' ? d.release ?? 'unattributed' : d.since ? `${d.since} to ${d.until}` : (measureId === 'runs.count' ? 'all runs' : 'all tasks'));
+          group = d.workflow ? 'Workflow' : d.outcome ? 'Outcome' : d.cause ? 'Cause' : Object.hasOwn(d, 'release') ? 'Release' : d.since ? 'UTC bucket' : 'Total';
+          scope = d.workflow ?? d.outcome ?? d.cause ?? (group === 'Release' ? d.release ?? 'unattributed' : d.since ? `${d.since} to ${d.until}` : (measureId.startsWith('flow.') ? 'all tasks' : 'all runs'));
         }
         lines.push([measureId, group, textLabel(scope), value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage].join(' | '));
       }

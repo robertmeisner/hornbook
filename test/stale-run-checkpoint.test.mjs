@@ -479,7 +479,7 @@ describe('cancelRun', () => {
     assert.deepEqual(subs(), ['get', 'cancel', 'get']);
   });
 
-  test('still cancels when delivery fails, and the answer names the commit', () => {
+  test('still cancels when delivery fails', () => {
     flag('cancel.succeeds');
     diverge();
     const { wt, branch } = worktree();

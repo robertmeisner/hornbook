@@ -498,6 +498,78 @@ test('AC 3: Observed harness components record lifecycle, outcomes, safe block r
   }
 });
 
+test('B1: session-hook firings are unavailable without a retained record, so firings coverage is partial', () => {
+  const fireRow = (data) => data.projects[0].current.rows.find((r) => r.measureId === 'components.firings');
+  const stepCov = (data) => data.projects[0].current.evidenceCoverage[0].componentFiringCoverage;
+
+  // A real-shaped Claude step retains PreToolUse attachments only: no SessionStart record exists,
+  // so policy and Ponytail firings cannot be reported as an observed absence.
+  const claudeF = makeFixture('b1-claude');
+  const SID = 'SID_B1_CLAUDE';
+  claudeF.addRun('run-b1-claude', CUR_TS, {
+    task: 'APP-81',
+    steps: { implement: { provider: 'claude', model: 'sonnet', state: 'completed', sessionIds: [SID], origin: 'fresh', resumeFrom: null } },
+    bindings: { implement: { provider: 'claude', requestedModel: 'sonnet', effort: 'high' } },
+    claudeSessions: {
+      [SID]: [
+        claudeAssistant('c-a1', '2026-11-03T10:00:01.000Z', [
+          { type: 'tool_use', id: 'c-t1', name: 'Bash', input: { command: 'git status' } },
+        ], SID),
+        claudeHook('c-h1', {
+          type: 'hook_success', hookEvent: 'PreToolUse', toolUseID: 'c-t1', command: 'rtk hook claude',
+          stdout: JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: 'RTK auto-rewrite', updatedInput: { command: 'rtk git status' } } }),
+        }, SID),
+        claudeUser('c-u1', '2026-11-03T10:00:01.050Z', [
+          { type: 'tool_result', tool_use_id: 'c-t1', is_error: false, content: 'ok' },
+        ], SID),
+      ],
+    },
+  });
+  const claude = runBoth(claudeF.project, CURRENT).data;
+  assert.deepEqual(stepCov(claude), { preTool: 'complete', session: 'unavailable' });
+  assert.equal(fireRow(claude).value, 1);
+  assert.equal(fireRow(claude).sourceCoverage, 'partial');
+  assert.equal(fireRow(claude).eligibleCount, null);
+
+  // The same rule for a Codex step read from Archon's PreToolUse hook events.
+  const archonF = makeFixture('b1-archon');
+  archonF.addRun('run-b1-archon', CUR_TS, {
+    task: 'APP-82',
+    steps: { implement: { provider: 'codex', model: 'gpt-6.2-sol', state: 'completed', sessionIds: [], origin: 'fresh', resumeFrom: null } },
+    bindings: { implement: { provider: 'codex', requestedModel: 'gpt-6.2-sol', effort: 'high' } },
+    archonEvents: [
+      { type: 'workflow_start', workflow_id: 'run-b1-archon', workflow_name: 'hornbook-task' },
+      { type: 'provider_event', workflow_id: 'run-b1-archon', step: 'implement', attemptId: 'a1', ts: '2026-11-03T10:00:01.000Z',
+        event: { type: 'hook', hookId: 'hk1', hookEvent: 'PreToolUse', command: 'rtk hook claude', status: 'succeeded' } },
+    ],
+  });
+  const archon = runBoth(archonF.project, CURRENT).data;
+  assert.deepEqual(stepCov(archon), { preTool: 'complete', session: 'unavailable' });
+  assert.equal(fireRow(archon).value, 1);
+  assert.equal(fireRow(archon).sourceCoverage, 'partial');
+
+  // A retained SessionStart record establishes the firing, so the same measure is complete.
+  const sessionF = makeFixture('b1-session');
+  const S2 = 'SID_B1_SESSION';
+  sessionF.addRun('run-b1-session', CUR_TS, {
+    task: 'APP-83',
+    steps: { implement: { provider: 'claude', model: 'sonnet', state: 'completed', sessionIds: [S2], origin: 'fresh', resumeFrom: null } },
+    bindings: { implement: { provider: 'claude', requestedModel: 'sonnet', effort: 'high' } },
+    claudeSessions: {
+      [S2]: [
+        claudeHook('s-h1', {
+          type: 'hook_success', hookEvent: 'SessionStart', command: 'node .claude/skills/hb-core/hooks/session-start.mjs',
+          stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: '# Effective harness policy' } }),
+        }, S2),
+      ],
+    },
+  });
+  const session = runBoth(sessionF.project, CURRENT).data;
+  assert.deepEqual(stepCov(session), { preTool: 'complete', session: 'complete' });
+  assert.equal(fireRow(session).value, 1);
+  assert.equal(fireRow(session).sourceCoverage, 'complete');
+});
+
 test('AC 4: Period attribution separates current and previous windows, steps, bindings, tasks and shared run IDs across checkouts', () => {
   const a = makeFixture('periods-a');
   const b = makeFixture('periods-b');

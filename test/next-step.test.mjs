@@ -13,6 +13,7 @@ import { flowOf, flowText } from '../src/report.mjs';
 import { advance, fixtures, git, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { guideText } from './guide-text.mjs';
+import { noHbPath } from './path-tools.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 test('recorded exact interpretation and done decisions reach claimant next-step through the real ledger', () => {
@@ -547,15 +548,18 @@ test('hb init ends with its next lines; hb doctor --pointer prints the block alo
     'next: ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in (see its models line); to change it, edit "modelSet" in the manifest now; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
     'next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)']);
   assert.equal(hb('doctor', '--pointer').stdout, `${POINTER_LINES.join('\n')}\n`);
-  // The version on stdout, and again on stderr with where hb comes from: either stream alone shows it.
-  const version = hb('--version');
+  // The version on stdout, and again on stderr with where hb comes from: either stream alone shows it. Run by path with
+  // no hb on the PATH, this builder is the project's own clone and no central choice is claimed (DH-1126).
+  const noHb = { ...process.env, HB_HOME: path.join(dir, '.home'), PATH: noHbPath(path.join(dir, '.tools')) };
+  const version = spawnSync(process.execPath, [HB, '--version', '--project', dir], { encoding: 'utf8', env: noHb, windowsHide: true });
   const line = version.stdout.trim();
   assert.match(line, /^hb \S+ revision \S+$/);
-  assert.match(version.stderr, new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} from .* \\(shared: the hb on the PATH\\); this project chose the central hb\\n$`));
+  const builder = path.dirname(path.dirname(HB)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(version.stderr, new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} from ${builder} \\(this project's own clone, run by path\\)\\n$`));
   // Only what is known: a folder with no harness records no choice; inside hb's own repository hb is that checkout.
   const empty = fs.mkdtempSync(path.join(TEST_TMP, 'hb-version-none-'));
-  const none = spawnSync(process.execPath, [HB, '--version', '--project', empty], { encoding: 'utf8', windowsHide: true }).stderr;
-  assert.match(none, /\(shared: the hb on the PATH\)\n$/);
+  const none = spawnSync(process.execPath, [HB, '--version', '--project', empty], { encoding: 'utf8', env: noHb, windowsHide: true }).stderr;
+  assert.match(none, /\(this project's own clone, run by path\)\n$/);
   assert.doesNotMatch(none, /chose/);
   const own = spawnSync(process.execPath, [HB, '--version', '--project', REPO], { encoding: 'utf8', windowsHide: true }).stderr;
   assert.match(own, /\(this repository's own checkout\)\n$/);
@@ -600,6 +604,14 @@ test('hb brief --as under a release whose task script has no start screen says w
   assert.equal(start.status, 0, start.stderr);
   assert.match(start.stdout, /active release: .+\nThis release has no start screen/);
   assert.doesNotMatch(start.stdout, /role card:/);
+  // By path with no hb on the PATH, this screen names the clone first too (DH-1126).
+  const tools = noHbPath(fs.mkdtempSync(path.join(TEST_TMP, 'hb-legacy-tools-')));
+  const byPath = spawnSync(process.execPath, [HB, 'start', '--as', 'codex:w1', '--project', project], {
+    encoding: 'utf8', env: { ...process.env, HB_HOME: path.join(project, '.home'), PATH: tools }, windowsHide: true,
+  });
+  assert.equal(byPath.status, 0, byPath.stderr);
+  assert.match(byPath.stdout.split('\n')[0], / \(this project's own clone, run by path\)$/);
+  assert.match(byPath.stdout, /active release: .+\nThis release has no start screen/);
 });
 
 test('under a release older than this hb, brief and start name no role skill and give the update in one line', () => {

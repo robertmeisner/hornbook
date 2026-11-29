@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.276 466b15a64f688fb08fe9660d797831111d4b8f2e2e356df113065336bbfec636
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.280 b6ddc986a0825de29d35e72c054700d65fc1363b35fd8e32acd051d6a2e1309e
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -52,7 +52,6 @@ nodes:
         wholeChangeRead: { type: boolean }
       required: [selected, newFindings, wholeChangeRead]
       additionalProperties: false
-    maxBudgetUsd: 15
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You have no earlier context and you decide nothing: you recheck, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It names the recheck target, the selected findings and why the target needs a recheck. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/, the task is in $ARTIFACTS_DIR/evidence/task.json, and the task file itself is copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
@@ -70,7 +69,8 @@ nodes:
       "wholeChangeRead": answer true only for "subject": "code", only when you read the whole change from <batchBaseline> to <head>, inspected every merge in "merges" and found nothing unreadable; otherwise, and for "subject": "task", answer false.
 
       For each entry in "findings" (the selected findings), decide unresolved: true when it is still a real problem for this target, false when it is fixed or does not apply. Give a short note with each answer: what still fails when true, or why it is fixed or does not apply when false. Keep its receipt and finding id unchanged.
-      For "newFindings", add a blocker or should finding the target itself has, with a new id and the text that a reader needs. Do not repeat an unresolved selected finding's id, and do not report nits. Return every selected finding exactly once and every new finding with id, severity and text. Do not edit anything.
+      For "newFindings", add a blocker or should finding the target itself has, with a new id and the text that a reader needs. A blocker is a defect that the task's acceptance criteria or a normal supported use reaches, one that weakens the tests guarding the change, or one that loses data, breaks security or breaks the build.
+      A defect that only a rare case reaches — a platform or route the project does not test, a corrupted or partial repository, or an unusual input nobody reported — is a should finding with a proposed follow-up title, not a blocker; data loss, security loss and a broken build still block. Where the covered rule above already decides severity, it still decides, and this bar applies wherever it leaves severity open. Do not repeat an unresolved selected finding's id, and do not report nits. Return every selected finding exactly once and every new finding with id, severity and text. Do not edit anything.
   - id: save-proposal
     depends_on: [review]
     bash: |
@@ -85,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.276 466b15a64f688fb08fe9660d797831111d4b8f2e2e356df113065336bbfec636
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.280 b6ddc986a0825de29d35e72c054700d65fc1363b35fd8e32acd051d6a2e1309e
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

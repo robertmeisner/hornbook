@@ -23,7 +23,7 @@ test('diagrams regenerate byte for byte', () => {
 });
 
 // The visible text of a generated diagram: every <text> and <tspan> body, entities decoded.
-const visibleText = (svg) => [...svg.matchAll(/<(text|tspan)\b[^>]*>([^<]*)</g)].map(match => match[2]
+const visibleText = (svg) => [...svg.matchAll(/<(text|tspan)\b[^>]*>([^<]*)(?=<)/g)].map(match => match[2]
   .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')).join(' ');
 
 test('the workflow diagram shows the eight stages in order and the fast lane', () => {

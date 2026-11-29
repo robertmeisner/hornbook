@@ -14,6 +14,7 @@ import { agentSession, clearSession, markOriented, orientation, readsOnly, relea
 import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { noHbPath } from './path-tools.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -440,9 +441,69 @@ test('an unknown builder gives a notice only; an older hb against a newer releas
   const unknown = hbIn(releasedProject(null).project, noAgent())('task', 'list');
   assert.equal(unknown.status, 0, unknown.stderr);
   assert.match(unknown.stderr, /does not record which hb built it, so hb cannot tell whether it is older than this hb .*; nothing is refused/);
-  const ahead = hbIn(releasedProject(NEW).project, noAgent())('task', 'list');
+  const { project } = releasedProject(NEW);
+  fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ devDependencies: { hornbook: 'file:../hornbook' } }));
+  const ahead = hbIn(project, { ...noAgent(), PATH: noHbPath(tmp('tools')) })('task', 'list');
   assert.equal(ahead.status, 1);
-  assert.match(ahead.stderr, /this hb is older than the hb that built the release, .*nothing runs until hb itself is updated; nothing was written\. The update: .*npm install -g /);
+  const clone = path.dirname(path.dirname(HB));
+  assert.ok(ahead.stderr.includes(`nothing runs until hb itself is updated; nothing was written. The update: git -C '${clone}' fetch --tags, then git -C '${clone}' checkout '99.0.0' (or a newer version tag). Check with node '${HB}' --version`), ahead.stderr);
+  assert.ok(ahead.stderr.includes(`hb: who: whoever keeps the clone at ${clone}; then node '${HB}' start`), ahead.stderr);
+  assert.doesNotMatch(ahead.stderr, /npm install/);
+});
+
+test('the older-hb refusal quotes a clone directory containing spaces in each command', () => {
+  const clone = path.join(TEST_TMP, 'project tools', 'hornbook clone');
+  const script = path.join(clone, 'bin', 'hb.mjs');
+  const result = releaseGate({
+    project: TEST_TMP, cmd: 'task', args: ['list'], env: {}, as: 'codex:builder',
+    active: { release: 'fixture-1.0.0', builder: { version: '99.0.0' } }, me: OLD,
+    origin: () => ({ kind: 'path', path: clone }),
+  });
+  assert.equal(result.refuse, true);
+  assert.ok(result.lines[1].includes(`git -C '${clone}' fetch --tags, then git -C '${clone}' checkout '99.0.0' (or a newer version tag). Check with node '${script}' --version`), result.lines[1]);
+  assert.ok(result.lines[2].includes(`then node '${script}' start --as codex:builder. Before updating,`), result.lines[2]);
+});
+
+test('the older-hb refusal keeps the shared install and pinned-project update texts', () => {
+  const active = { release: 'fixture-1.0.0', builder: { version: '99.0.0' } };
+  const shared = releaseGate({
+    project: TEST_TMP, cmd: 'task', args: ['list'], env: {}, as: 'codex:builder', active, me: OLD,
+    origin: () => ({ kind: 'shared', path: '/opt/hornbook' }),
+  });
+  assert.equal(shared.refuse, true);
+  assert.ok(shared.lines[1].includes('npm install -g /opt/hornbook'), shared.lines[1]);
+  assert.ok(shared.lines[2].startsWith('hb: who: the person who installed hb on this machine'), shared.lines[2]);
+  const pinned = releaseGate({
+    project: TEST_TMP, cmd: 'task', args: ['list'], env: {}, as: 'codex:builder', active, me: OLD,
+    origin: () => ({ kind: 'shared', path: '/opt/hornbook', chosen: 'project', pinned: 'file:../hornbook' }),
+  });
+  assert.equal(pinned.refuse, true);
+  assert.ok(pinned.lines[1].includes('npm install --save-dev'), pinned.lines[1]);
+  assert.ok(pinned.lines[2].startsWith('hb: who: whoever changes this project, since its package.json pins hb'), pinned.lines[2]);
+});
+
+test('the older-hb refusal quotes an apostrophe for both Git Bash and PowerShell on Windows', () => {
+  const clone = path.join(TEST_TMP, "O'Connor's tools", 'hornbook clone');
+  const script = path.join(clone, 'bin', 'hb.mjs');
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  let result;
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    result = releaseGate({
+      project: TEST_TMP, cmd: 'task', args: ['list'], env: {}, as: 'codex:builder',
+      active: { release: 'fixture-1.0.0', builder: { version: '99.0.0' } }, me: OLD,
+      origin: () => ({ kind: 'path', path: clone }),
+    });
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+  assert.equal(result.refuse, true);
+  for (const [shell, escape] of [['Git Bash', "'\\''"], ['PowerShell', "''"]]) {
+    const folder = clone.replaceAll("'", escape);
+    const entry = script.replaceAll("'", escape);
+    assert.ok(result.lines[1].includes(`In ${shell}, git -C '${folder}' fetch --tags, then git -C '${folder}' checkout '99.0.0' (or a newer version tag). Check with node '${entry}' --version`), result.lines[1]);
+    assert.ok(result.lines[2].includes(`in ${shell}, node '${entry}' start --as codex:builder`), result.lines[2]);
+  }
 });
 
 // A project whose main worktree integrates on develop, while origin's default branch is main and old; a worktree is

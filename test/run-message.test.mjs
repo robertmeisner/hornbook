@@ -63,7 +63,12 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
   const state = process.env.HB59_STATE || ${JSON.stringify(STATE)};
   const out = (o) => fs.writeSync(1, JSON.stringify(o));
   const uuid = () => crypto.randomUUID();
-  if (sub === 'runs' || sub === 'status') { out({ runs: [], total: 0 }); process.exit(0); }
+  const registration = path.join(state, 'registered-run.json');
+  if (sub === 'runs' || sub === 'status') {
+    const runs = fs.existsSync(registration) ? [JSON.parse(fs.readFileSync(registration, 'utf8'))] : [];
+    out({ runs, total: runs.length });
+    process.exit(0);
+  }
   if (sub === 'get') {
     const id = process.argv[4];
     let user = process.env.HB59_USER_MESSAGE_BASE64 ? Buffer.from(process.env.HB59_USER_MESSAGE_BASE64, 'base64').toString('utf8') : null;
@@ -92,7 +97,12 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
       } catch { record.exists = false; }
     }
     fs.appendFileSync(path.join(state, 'runs.jsonl'), JSON.stringify(record) + '\\n');
-    fs.writeSync(1, 'run log logs/' + uuid() + '.jsonl\\n');
+    const id = uuid();
+    const pending = registration + '.' + process.pid;
+    fs.writeFileSync(pending, JSON.stringify({ id, workflow_name: argv[1], status: 'completed', user_message: message,
+      metadata: { workflow_source: { origin: process.cwd() } } }));
+    fs.renameSync(pending, registration);
+    fs.writeSync(1, 'run log logs/' + id + '.jsonl\\n');
     if (process.env.HB59_GATE_FILE) {
       const until = Date.now() + 15000;
       while (!fs.existsSync(process.env.HB59_GATE_FILE) && Date.now() < until) {
@@ -117,6 +127,7 @@ const resetState = () => {
   process.env.HB59_STATE = STATE;
   fs.rmSync(path.join(STATE, 'runs.jsonl'), { force: true });
   fs.rmSync(path.join(STATE, 'last-message.json'), { force: true });
+  fs.rmSync(path.join(STATE, 'registered-run.json'), { force: true });
 };
 const stateRuns = () => (fs.existsSync(path.join(STATE, 'runs.jsonl'))
   ? fs.readFileSync(path.join(STATE, 'runs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);

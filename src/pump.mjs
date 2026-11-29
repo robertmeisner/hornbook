@@ -12,7 +12,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { launchesInProgress } from './activation.mjs';
-import { ACTIVE, allRunsJson, archonJson, gone, resolveTaskLaunch, taskScript } from './archon.mjs';
+import { ACTIVE, allRunsJson, archonJson, decisionItems, decisionWaitOf, gone, resolveTaskLaunch, runArtifactsOf, taskScript } from './archon.mjs';
 import { run } from './util.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -148,7 +148,29 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   // (a) Record what ended.
   for (const r of runs) {
     if (r.stale) need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone; end it with hb run --cancel ${r.id}, or continue a build with hb run --resume ${r.id} --as ${actor}`);
-    if (r.status === 'paused') need(`paused:${r.id}`, `run ${r.id}${of(r)} is paused; open it in hb ui, then run hb run --check ${r.id} --as ${actor}`);
+    if (r.status === 'paused') {
+      // A hornbook-task run paused at its decision wait is the coordinator's: it names the items and the exact command,
+      // and once every item already has a recorded answer the pump makes the mechanical answer itself. It decides nothing.
+      let decision = null;
+      try { decision = io.decision?.(r.id) ?? null; } catch (e) { need(`decision:${r.id}:error`, `run ${r.id}${of(r)} is paused and its decision could not be read: ${String(e.message).slice(0, 300)}; inspect it with hb run --check ${r.id} --as ${actor}`); continue; }
+      if (decision?.decision) {
+        // A paused run records no receipt, but its check writes the artifacts line and run record that `hb task interpret`
+        // reads, so the coordinator's answers can be recorded before anyone waits on the run. It records nothing else.
+        if (once(`artifacts:${r.id}`) && io.check) { try { await io.check(r.id); } catch (e) { need(`artifacts:${r.id}`, `run ${r.id}${of(r)} is paused and its artifacts were not recorded: ${String(e.message).slice(0, 300)}; inspect it with hb run --check ${r.id} --as ${actor}`); } }
+        const open = decision.items.filter((item) => !(decision.answered ?? []).includes(item));
+        if (!open.length) {
+          if (once(`answer:${r.id}`)) {
+            try { await io.answer(r.id); say(`answered run ${r.id}${of(r)}: every item already had a recorded answer, and the same run continues`); }
+            catch (e) { need(`answer:${r.id}:refused`, `run ${r.id}${of(r)} has every item answered, but the answer was refused: ${String(e.message).slice(0, 300)}; inspect it with hb run --check ${r.id} --as ${actor}`); }
+          }
+        } else {
+          need(`decision:${r.id}`, `run ${r.id}${of(r)} is paused for a coordinator decision: ${open.join('; ')}; record each answer with hb task interpret ${decision.task ?? '<task>'} --run ${r.id} --question '<item>' --as <po> (then --criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>'), then continue with hb run --answer ${r.id} --as ${actor}`);
+        }
+        continue;
+      }
+      need(`paused:${r.id}`, `run ${r.id}${of(r)} is paused; open it in hb ui, then run hb run --check ${r.id} --as ${actor}`);
+      continue;
+    }
     if (!['completed', 'failed'].includes(r.status) || recorded.has(r.id) || now - r.ended > RECENT_MS) continue;
     if (r.workflow === 'hornbook-integrate') need(`integrate:${r.id}`, `integration run ${r.id}${of(r)} ended; finish it with hb run --check ${r.id} --as ${actor}`);
     if (!RECORDED.includes(r.workflow) || memo.tried.has(`check:${r.id}`)) continue;
@@ -489,6 +511,16 @@ export function inventoryRuns(project, read = archonJson) {
   return Object.assign(projectRuns(rows.filter((row) => !row.attributionUnknown), project), { unattributed: rows.filter((row) => row.possibleConflict).map((row) => row.id) });
 }
 
+// The decision a paused run's Archon detail describes: its task from the message, its items from the artifacts, and the
+// ones already answered. Pure, so the pump's real decision path is tested without an Archon stand-in.
+export function decisionOf(detail, id, interpretations = []) {
+  const artifacts = runArtifactsOf(detail, id);
+  const items = artifacts ? decisionItems(artifacts) : [];
+  const task = taskIdInRun(detail?.user_message);
+  const answered = items.filter((item) => interpretations.some((d) => d?.question === item && d.run === id && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())));
+  return { decision: true, task, items, answered };
+}
+
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
 function projectIo(project, actor) {
@@ -506,6 +538,20 @@ function projectIo(project, actor) {
     },
     check(id) {
       const r = hb(['run', '--check', id, '--as', actor, '--json'], 30 * 60000);
+      try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+    },
+    // A paused hornbook-task run at the decision wait: its items from the artifacts, and which of them already have the
+    // PO's recorded answer for this run. Read only; the answer itself is hb run --answer.
+    decision(id) {
+      const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], 60000);
+      if (!decisionWaitOf(detail)) return { decision: false };
+      const task = taskIdInRun(detail.user_message);
+      let interpretations = [];
+      if (task) { try { interpretations = taskScript(project, ['show', task, '--no-fetch', '--json']).interpretations ?? []; } catch { /* no answer is known */ } }
+      return decisionOf(detail, id, interpretations);
+    },
+    answer(id) {
+      const r = hb(['run', '--answer', id, '--as', actor, '--json'], 10 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     start(workflow, task, receipt) {

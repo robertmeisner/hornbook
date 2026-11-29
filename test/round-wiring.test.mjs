@@ -53,6 +53,8 @@ function whenTrue(when, output) {
   if (m) return output.get(m[1]) === m[2];
   m = expr.match(/^\$([\w-]+)\.output\.verdict == '(\w+)'$/);
   if (m) return output.get(m[1]) === m[2];
+  m = expr.match(/^\$([\w-]+)\.output != '(\w+)'$/);
+  if (m) return output.get(m[1]) !== m[2];
   throw new Error(`unknown when expression: ${when}`);
 }
 
@@ -199,6 +201,8 @@ function taskScenario(scenario) {
       return { state: guard.status === 0 && done.status === 0 && clean(cwd) ? 'completed' : 'failed' };
     }
     if (id === 'verify') return { state: scenario.verify ?? 'completed' };
+    // These scenarios report no coordinator stop, so the decision node prints `none` and the wait is skipped.
+    if (id === 'implement-decision') return { state: 'completed', output: 'none' };
     return { state: 'completed' };
   };
   const result = simulate(parseNodes(TASK), run, (id) => scenario.after?.(id, { cwd, art }));

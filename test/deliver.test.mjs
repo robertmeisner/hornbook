@@ -11,6 +11,7 @@ import { deliver } from '../src/deliver.mjs';
 import { hashFile } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
+import { writeDeliveryArchonShim } from './deliver-fixture.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflow, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -58,7 +59,7 @@ function project() {
   const fixture = path.join(root, 'detail.json');
   const launches = path.join(root, 'provider-launches');
   const shim = path.join(root, 'archon-shim.cjs');
-  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (process.argv[1] === 'workflow' && process.argv[2] === 'run') require('fs').appendFileSync(${JSON.stringify(launches)}, 'launch\\n'); if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
+  writeDeliveryArchonShim(shim, fixture, { launches });
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   let proof;
   const hb = (...args) => {
@@ -215,6 +216,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
     detail.nodes.find((n) => n.nodeId === 'review-r1').execution.spend = spend(2500, 1500, 80).spend;
     fs.writeFileSync(fixture, JSON.stringify(detail));
+    fs.unlinkSync(fixture + '.run'); // The retained detail can be checked even when the project list is empty.
     const r2 = hb('--check', one.run, '--as', 'claude:coord');
     assert.equal(r2.status, 0, r2.stderr);
     assert.deepEqual(runReceipts(one.run), stored);

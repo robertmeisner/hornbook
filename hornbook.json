@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.270",
+  "version": "0.12.271",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -55,7 +55,8 @@
   "limits": {
     "dayTokens": 4000000000,
     "stepUsd": 15,
-    "runUsd": 50
+    "runUsd": 50,
+    "dayUsd": 60
   },
   "implementMaxTries": 15,
   "release": {

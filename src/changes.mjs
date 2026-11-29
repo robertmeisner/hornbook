@@ -279,9 +279,9 @@ export function changesText(c) {
 
 // This hb: its version, a hash of its own code (bin, src, package.json), its commit when its code is committed and the
 // source fingerprint of everything a release takes from it (src/identity.mjs): what a release records as its builder.
-export function thisHb() {
+export function thisHb(options) {
   try {
-    const { version, fingerprint, revision, source, sourceContent } = builderIdentity();
+    const { version, fingerprint, revision, source, sourceContent } = builderIdentity(options);
     return { version, fingerprint, revision, source, sourceContent };
   } catch { return { version: null, fingerprint: null, revision: null, source: null }; } // a copy without package.json: unknown
 }

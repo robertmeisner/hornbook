@@ -62,11 +62,12 @@ function headOf(root) {
 // hash of HEAD's ids for the SOURCE paths when no tracked file of them has changed, so files git does not track (an
 // editor's swap file, ignored or not) do not count; else 'files:' and a hash of their files (an hb without git, or with
 // uncommitted changes). revision keeps counting untracked code files, as src/host.mjs and the trial sandbox expect.
-function compute() {
+function compute({ writeCache }) {
+  const statusCommand = writeCache ? ['status'] : ['-c', 'core.fsmonitor=false', 'status'];
   const head = git(builderRoot, 'rev-parse', 'HEAD');
-  const status = head.ok ? git(builderRoot, 'status', '--porcelain', '--untracked-files=no', '--', ...SOURCE) : null;
+  const status = head.ok ? git(builderRoot, ...statusCommand, '--porcelain', '--untracked-files=no', '--', ...SOURCE) : null;
   const tracked = !!status?.ok && status.stdout.trim() === '';
-  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', ...CODE).stdout.trim() === '';
+  const clean = head.ok && git(builderRoot, ...statusCommand, '--porcelain', '--', ...CODE).stdout.trim() === '';
   // Only the SOURCE paths this checkout holds: a builder without docs/guide/ has no HEAD:docs/guide id to ask for.
   const ids = tracked ? git(builderRoot, 'rev-parse', ...SOURCE.filter((p) => fs.existsSync(path.join(builderRoot, p))).map((p) => `HEAD:${p}`)) : null;
   return {
@@ -87,7 +88,7 @@ const BUILT = typeof HB_BUILT_IDENTITY === 'undefined' ? null : HB_BUILT_IDENTIT
 
 // Kept per process and per stamp: a call after a file or HEAD changed (a test that edits a copy) computes it again.
 let memo = null;
-export function builderIdentity() {
+export function builderIdentity({ writeCache = true } = {}) {
   if (BUILT) return BUILT;
   const files = listed(SOURCE);
   const stamp = sha256(`${headOf(builderRoot)}\n${files.map((f) => { const s = fs.statSync(path.join(builderRoot, f)); return `${f} ${s.size} ${s.mtimeMs}`; }).join('\n')}`);
@@ -96,8 +97,8 @@ export function builderIdentity() {
   let cache = {};
   try { cache = readJson(file, {}); } catch { cache = {}; }
   const hit = cache[builderRoot];
-  const identity = hit?.stamp === stamp && hit.identity?.version && hit.identity.source && hit.identity.sourceContent ? hit.identity : compute();
-  if (identity !== hit?.identity) {
+  const identity = hit?.stamp === stamp && hit.identity?.version && hit.identity.source && hit.identity.sourceContent ? hit.identity : compute({ writeCache });
+  if (writeCache && identity !== hit?.identity) {
     try { fs.mkdirSync(path.dirname(file), { recursive: true }); writeJsonAtomic(file, { ...cache, [builderRoot]: { stamp, identity } }); } catch { /* the next process computes it again */ }
   }
   memo = { stamp, identity };

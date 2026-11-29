@@ -1,0 +1,12 @@
+# Owner choice of 2026-11-29 (coordinator session): Codex (99% used, resets 2026-12-01 00:22 CET) and the
+# work Claude account (resets 2026-11-30 22:00) are out, so every AI step runs on Google Gemini 4 Neon
+# through Pi, with the codex-sol effort map (high by default, max for groom, review, recheck and
+# adjudication) and a 60 USD daily spend cap. Revert: delete this file (modelSet codex-sol applies again).
+default: pi/google/gemini-4-neon high
+hornbook-groom.draft: pi/google/gemini-4-neon max
+hornbook-groom.grill-structure: pi/google/gemini-4-neon max
+hornbook-groom.grill-risk: pi/google/gemini-4-neon max
+hornbook-groom.synthesize: pi/google/gemini-4-neon max
+hornbook-task.review: pi/google/gemini-4-neon max
+hornbook-recheck.review: pi/google/gemini-4-neon max
+hornbook-adjudicate.propose: pi/google/gemini-4-neon max

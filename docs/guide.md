@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.274.
+Applies to builder 0.12.276.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -93,12 +93,14 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
   - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
+  - [Run interruptions and time lost](guide/runs.md#run-interruptions-and-time-lost) counts failures, pauses and stops by outcome and cause, sums the elapsed milliseconds they account for with the number of measured intervals, and names interruptions without a start, end or time.
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
   - [Protected code rechecks](guide/runs.md#protected-code-rechecks) covers Linux confinement and session keyring requirements, cancellation, uninstall and daily admission when provider token usage is unknown.
   - [Long run messages and the message file](guide/runs.md#long-run-messages-and-the-message-file)
   - [Starting a run in the background, and waiting for it](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it)
+  - [Operator stops](guide/runs.md#operator-stops) and the [cleanup exception](guide/runs.md#seeing-what-is-going-on)
   - [Continuing a stopped task run](guide/runs.md#continuing-a-stopped-task-run)
 - [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
   - [Several agents at once](guide/parallel.md#several-agents-at-once)

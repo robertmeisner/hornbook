@@ -122,13 +122,13 @@ if (cmd === 'refresh') {
   const dir = path.join(parent, 'wt');
   let files = null;
   try {
-    execFileSync('git', [...id, 'fetch', '-q', 'origin'], { cwd: process.cwd() });
-    execFileSync('git', [...id, 'worktree', 'add', '-q', '--detach', dir, 'origin/' + branch], { cwd: process.cwd() });
-    const merged = spawnSync('git', [...id, 'merge', '--no-edit', 'origin/main'], { cwd: dir, encoding: 'utf8' });
-    if (merged.status === 0) execFileSync('git', [...id, 'push', '-q', 'origin', 'HEAD:refs/heads/' + branch], { cwd: dir });
-    else files = execFileSync('git', [...id, 'diff', '--name-only', '--diff-filter=U'], { cwd: dir, encoding: 'utf8' }).trim().split('\\n').filter(Boolean);
+    execFileSync('git', [...id, 'fetch', '-q', 'origin'], { cwd: process.cwd(), windowsHide: true });
+    execFileSync('git', [...id, 'worktree', 'add', '-q', '--detach', dir, 'origin/' + branch], { cwd: process.cwd(), windowsHide: true });
+    const merged = spawnSync('git', [...id, 'merge', '--no-edit', 'origin/main'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+    if (merged.status === 0) execFileSync('git', [...id, 'push', '-q', 'origin', 'HEAD:refs/heads/' + branch], { cwd: dir, windowsHide: true });
+    else files = execFileSync('git', [...id, 'diff', '--name-only', '--diff-filter=U'], { cwd: dir, encoding: 'utf8', windowsHide: true }).trim().split('\\n').filter(Boolean);
   } finally {
-    spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: process.cwd() });
+    spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: process.cwd(), windowsHide: true });
     fs.rmSync(parent, { recursive: true, force: true });
   }
   if (files) {

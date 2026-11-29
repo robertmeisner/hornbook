@@ -211,6 +211,16 @@ describe('limits', () => {
     assert.deepEqual(day, { usd: 7.5, chargedUsd: 2.5, estimateUsd: 5, tokens: 411, runs: 3 });
   });
 
+  // DH-1180: both engine homes can list one run (a run in the project's own run log is evidence for each home), and the
+  // day must count it once. Two distinct runs in two homes both count, which test/archon-provider-move.test.mjs pins.
+  test('a run both engine homes list is counted once in the day', () => {
+    const now = new Date(2026, 10, 5, 15, 0);
+    const at = new Date(2026, 10, 5, 9, 0).toISOString();
+    const row = { id: 'shared', started_at: at, metadata: { total_tokens_in: 100, total_tokens_out: 10, total_cost_usd: 2 } };
+    const detail = () => assert.fail('a recorded total needs no detail read');
+    assert.deepEqual(daySpend([{ runs: [row] }, { runs: [row] }], detail, now), { usd: 2, chargedUsd: 2, estimateUsd: 0, tokens: 110, runs: 1 });
+  });
+
   test('overLimit, capStop, dayRefusal and the doctor line', () => {
     const L = DEFAULT_LIMITS;
     const run = (usd, tokens, last = 'x') => ({ usd, tokens, last });

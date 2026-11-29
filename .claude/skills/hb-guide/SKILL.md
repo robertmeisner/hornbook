@@ -11,6 +11,8 @@ Load this skill before you start work and after a command refuses or a run block
 
 Words: the *ledger* is `hb/backlog`, holding tasks and their *receipts* (step records); a *gate* is a stage prerequisite; a *claim* holds a task for its builder; the *PO* approves READY; the *owner* accepts the result.
 
+Archon engines keep separate homes; see the guide.
+
 | Role | Decides | Who may hold it |
 | --- | --- | --- |
 | product owner (po) | decides what is built: approves READY, declines a version, changes scope, closes what will not be done | by default the agent that set the harness up; a person can take it back |
@@ -73,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.282`.
-- Lock fingerprint: `29824ee359a1b8075b1e0e05c0468e9335a3c694194a3d72f73180660b5e6fbc`.
-- Builder version: `0.12.282`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.283`.
+- Lock fingerprint: `1e0a53a2ae240506a99316708c1bc5b2d0c5767574d3a541f9cbcbd246673c41`.
+- Builder version: `0.12.283`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -87,9 +89,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-f4018fb8f7e9, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-1950fc3a1343, enabled.
-- `backlog`: backlog, version local-ad96a464e73f, enabled.
-- `delivery`: plugin, version local-ad273eb23fba, enabled.
-- `workflows`: workflows, version local-2d68e748378d, enabled.
+- `backlog`: backlog, version local-6f9f5eb26ef2, enabled.
+- `delivery`: plugin, version local-afda29209710, enabled.
+- `workflows`: workflows, version local-8b6ea698a5dd, enabled.
 - `authoring`: skills, version local-d95368ba3dd5, enabled.
 
 ### Workflows

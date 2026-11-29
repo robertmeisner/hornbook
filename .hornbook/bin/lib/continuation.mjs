@@ -74,6 +74,14 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     && fs.existsSync(path.join(s.artifacts, 'implement-stop.json')) && !interpreted(s.run, itemsOf(s.artifacts)));
   if (otherStops.length) return blocked(`more than one stopped source could belong to this claim: ${[...otherStops.map((s) => s.run), run].join(', ')}; check each run before choosing`, run);
   if (proof.version !== version) return fresh('the task version changed; the old run cannot resume; use a fresh run after current READY and claim gates pass', run);
+  // A run paused at the decision wait is not a stopped run: it continues in place once every item is answered.
+  if (record.status === 'paused') {
+    const open = questions.filter((question) => !answer(run, question));
+    const next = `hb run --answer ${run} --as ${actor}`;
+    return blocked(open.length
+      ? `the run is paused for a coordinator decision; unanswered items: ${open.join('; ')}; the PO records each with hb task interpret ${id} --run ${run} --question '<item>'`
+      : 'the run is paused for a coordinator decision and every item is answered; answer the wait to continue the same run', run, next);
+  }
   const spent = record.stopped || rows.some((r) => r.run === run && r.stopped);
   // hb run hornbook-task applies its own gates in place of the resume-only checks below.
   if (!spent && interpreted(run, questions)) return fresh('every exact coordinator item is answered and one by a criterion interpretation, which only the implement step applies; --resume reruns the gates only, so a fresh run pins the answers and applies them', run);

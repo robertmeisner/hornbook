@@ -20,14 +20,14 @@ test('hb --help exits 0 and prints the command list without a stack trace', () =
   assert.equal(result.status, 0);
   assert.equal(result.stderr, '');
   noTrace(result);
-  for (const command of ['init', 'apply', 'build', 'install', 'doctor', 'tools', 'sync', 'run', 'brief', 'version']) {
+  for (const command of ['init', 'apply', 'build', 'install', 'doctor', 'tools', 'sync', 'run', 'brief', 'metrics', 'version']) {
     assert.match(result.stdout, new RegExp(`^\\s+${command}\\b`, 'm'), command);
   }
   assert.match(result.stdout, /run <workflow> --preflight/);
 });
 
 test('hb <command> --help exits 0 and names that command', () => {
-  for (const command of ['run', 'doctor', 'tools', 'build', 'apply']) {
+  for (const command of ['run', 'doctor', 'tools', 'build', 'apply', 'metrics']) {
     const result = run(command, '--help');
     assert.equal(result.status, 0, command);
     assert.equal(result.stderr, '', command);
@@ -80,4 +80,13 @@ test('an unknown command with --help exits 2 with one line', () => {
   assert.equal(lines(result.stderr).length, 1);
   assert.match(result.stderr, /unknown command 'nope'.*hb --help/);
   noTrace(result);
+});
+
+test('metrics options are rejected before other commands dispatch', () => {
+  for (const [command, option, value] of [['help', '--by', 'day'], ['version', '--until', '2026-11-04']]) {
+    const result = run(command, option, value);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, new RegExp(`unknown option '${option}'`));
+  }
 });

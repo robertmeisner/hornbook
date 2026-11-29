@@ -105,6 +105,23 @@ Reads such as `list`, `status` and `who` reuse a fetch of the backlog made in th
 
 A malformed argument, for example `--as` with no value, prints `task: <message>` on stderr (here `task: --as needs a value`) and exits 1.
 
+### Comparing local run counts
+
+`hb metrics` compares a selected period with the immediately preceding period of the same duration. Run it from the project directory or repeat `--project <path>` to select multiple local projects. Paths that resolve to the same checkout appear once. A checkout with a retained run journal can still be reported after uninstall.
+
+```bash
+hb metrics --since 2026-11-01 --until 2026-11-08 --by day
+hb metrics --until 2026-11-08T15:00:00+01:00 --by release --project . --project ../other --json
+```
+
+Dates mean midnight UTC. Timestamps need a zone, such as `Z` or `+01:00`, and support up to nine fractional second digits. Both periods include their start and exclude their end. The end defaults to the invocation time, and the start defaults to seven days before the end. Each project and period has a total and one row per observed workflow. Optional group totals cover observed UTC days, Monday-starting UTC weeks, or starting releases. Day and week bounds are clipped to the period.
+
+`runs.count` counts each project-scoped run ID once, using its latest recorded final verdict and the start time in the matching run record. Launches without a start and pauses without a final verdict are excluded. Workflow aliases appear under their current names and custom workflows retain their names. The release group uses recorded launch bindings and run provenance. When those records lack a starting release or the bindings conflict, the group appears as `unattributed` in text and as a null release dimension in JSON.
+
+Counts reflect the journal and its referenced run records retained at report time. The report lists source gaps per checkout, including missing journals, unreadable or mismatched run records and incomplete activation history. Activation history and journal observation times are collected separately from the run starts used for the count. With usable evidence and no starts in a period, the count is zero. If gaps could hide starts in a period, a count with observations is partial and a count without observations is unavailable. The sample size is the number of counted records. The eligible count is unknown when gaps prevent determining it.
+
+Text and JSON show the same rows. JSON uses `schemaVersion: 1`, measure definitions, and per-project `current` and `previous` windows with UTC bounds. Each row has a measure ID, dimensions, value, sample size, eligible count and source coverage. JSON uses `null` for unavailable values and unknown eligible counts. Metrics applies the local project and release checks and reads records without running Archon, using the network or writing project or user state.
+
 ### Runs on a private workflow remote
 
 These directions apply to a release that supports them (DH-1074 and later; setup and the other commands from DH-1076, [A private workflow remote](getting-started.md#a-private-workflow-remote)). Before hb hands `hb run --check`, `--wait`, `hb deliver` or `hb lane` to a retained host on this route, including a proposal inspection, the host must carry the workflow push guard and the split-routing marker; an older host is refused before it runs. When the primary checkout's manifest sets `workflowRemote` ([Private workflow remote](tasks.md#private-workflow-remote)), `hb run` works on that route; from DH-1075 `hb deliver`, `hornbook-integrate` and `hb lane` land there too ([Landing on a private workflow remote](landing.md#landing-on-a-private-workflow-remote)), and the protected recheck still refuses there.

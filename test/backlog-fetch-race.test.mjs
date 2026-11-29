@@ -9,18 +9,30 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { isLockRace } from '../components/backlog/lib/ledger.mjs';
-import { clone, git, ledgerTip, makeReady, run, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
+import { clone, git, ledgerTip, run, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const COUNTER = ['--import', pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'count-git.mjs')).href];
 const REF = 'refs/remotes/origin/hb/backlog';
 const MAIN = '+refs/heads/main:refs/remotes/origin/main';
 const AS = 'claude:coord';
 
-// DH-1 READY, DH-2 a draft, and a second clone `other` of the same remote.
+// DH-1 READY, DH-2 a draft, and a second clone `other` of the same remote. One migrate write makes the two tasks:
+// the fetches, ref updates and claims below are what this file checks, not how DH-1 became READY.
 const race = () => snapshot('race', () => {
-  const p = setup(1);
-  makeReady(p.project, 'DH-1');
-  task(p.project, ['new', 'Task 2'], { as: AS });
+  const p = setup(0);
+  const entry = (id, legacyStage) => ({
+    meta: {
+      id, title: id === 'DH-1' ? 'Task 1' : 'Task 2', labels: [], dependencies: [], ordinal: Number(id.split('-')[1]),
+      po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents',
+      baseline: 'main', integration: 'main', environment: 'local', paths: [`src/${id.toLowerCase()}`], permissions: 'none',
+    },
+    sections: {
+      description: `Do ${id}.`, scope: 'The change.', excluded: 'Everything else.',
+      acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: 'Build it',
+    },
+    legacyStage, history: `migrated test fixture ${id}`,
+  });
+  task(p.project, ['migrate', '--manifest', writeJsonFile(tmp(), 'race.json', { schema: 1, tasks: [entry('DH-1', 'READY'), entry('DH-2', 'REFINING')] }), '--json'], { as: AS });
   const other = clone(p.root, p.remote, 'o');
   task(other, ['list', '--json']);
   return { ...p, other };

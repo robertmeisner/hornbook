@@ -75,7 +75,7 @@ if (process.argv.includes('--supervise')) {
     const at = process.argv.indexOf('--limit');
     const limit = has('runs.cap') || at < 0 ? 20 : Number(process.argv[at + 1]);
     const rows = has('runs.limit') ? rs.slice().reverse().slice(0, limit) : rs;
-    out({ runs: rows, total: rs.length });
+    out({ runs: rows, total: rs.length + Number(has('runs.incomplete')), ...(has('runs.fallback') && { scopeFallback: true }) });
   }
   // spend.hang and spend.grandchild act on the spend reads only (--verbose): the read hangs, and spend.grandchild starts a
   // descendant that inherits its output, so the output stays open until the descendant ends.
@@ -129,7 +129,7 @@ if (process.argv.includes('--supervise')) {
     if (adopting && (has('adopt.refuse') || !source)) { fs.writeSync(2, 'Error: cannot adopt run ' + adopting + '\\n'); process.exit(1); }
     // An adopted run is a new run, never a resume: it must not see a resume attempt.
     if (adopting) fs.writeFileSync(f('adopt.attempt'), process.env.HB_RESUME_ATTEMPT ?? '(none)');
-    const runId = adopting ? ${JSON.stringify(ADOPTED)} : ${JSON.stringify(UUID)};
+    const runId = adopting ? ${JSON.stringify(ADOPTED)} : has('run.id') ? fs.readFileSync(f('run.id'), 'utf8') : ${JSON.stringify(UUID)};
     // detached: on Windows libuv's job object would otherwise end the descendant with this process. It runs the real node
     // outside the temporary folder, so it locks nothing there.
     // grandchild.tree: on Linux the descendant stays in this process's group, so a stop of the group reaches it; grandchild.resists
@@ -146,9 +146,10 @@ if (process.argv.includes('--supervise')) {
       });
     }
     const owner = has('owner.pid') ? Number(fs.readFileSync(f('owner.pid'), 'utf8')) : process.pid;
-    if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: runId, workflow_name: has('name.other') ? 'harness-other' : process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner } }, ...(has('run.wt') && { working_path: fs.readFileSync(f('run.wt'), 'utf8') }), nodes: has('spend.over') ? [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] : [], ...(adopting && { user_message: process.argv[4], working_path: has('adopt.wrongpath') ? path.join(stateDir, 'elsewhere') : source.working_path, adopted_from_run_id: adopting, transcript_path: path.join(stateDir, 'logs', runId + '.jsonl') }) }); save(s); }
+    if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: runId, workflow_name: has('name.other') ? 'harness-other' : process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner }, workflow_source: { origin: process.cwd() } }, ...(['hornbook-groom', 'hornbook-task'].includes(process.argv[3]) && !adopting && { user_message: process.argv.at(-1) }), ...(has('run.wt') && { working_path: fs.readFileSync(f('run.wt'), 'utf8') }), nodes: has('spend.over') ? [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] : [], ...(adopting && { user_message: process.argv[4], working_path: has('adopt.wrongpath') ? path.join(stateDir, 'elsewhere') : source.working_path, adopted_from_run_id: adopting, transcript_path: path.join(stateDir, 'logs', runId + '.jsonl') }) }); save(s); }
     const line = 'logs/' + runId + '.jsonl\\n';
-    if (has('print.split')) fs.writeSync(1, '[stand-in] Started\\nrun log ' + line.slice(0, 20));
+    const split = has('print.split');
+    if (split) fs.writeSync(1, '[stand-in] Started\\nrun log ' + line.slice(0, 20));
     else if (!has('print.none')) fs.writeSync(1, 'run log ' + line);
     // The run records its own pid and start time, then says hello with the same record.
     import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => {
@@ -158,7 +159,7 @@ if (process.argv.includes('--supervise')) {
       const sock = require('net').connect(${JSON.stringify(PIPE)});
       if (!has('run.nohello')) sock.write(JSON.stringify({ role: 'run', ...record }) + '\\n');
       if (has('run.exits')) sock.end(() => process.exit(0));
-      else sock.on('data', () => { if (has('complete.on.signal')) { set(runId, 'completed'); sock.end(() => process.exit(0)); } else fs.writeSync(1, line.slice(20)); });
+      else sock.on('data', () => { if (has('complete.on.signal')) { set(runId, 'completed'); sock.end(() => process.exit(0)); } else fs.writeSync(1, split ? line.slice(20) : 'run log ' + line); });
     });
     // The arguments name no script: Node is kept from loading one, and the open connection keeps the run alive.
     require('module').runMain = () => {};

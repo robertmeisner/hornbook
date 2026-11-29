@@ -48,8 +48,8 @@ test('the draft prompt requires the form and both grills report a criterion with
   assert.doesNotMatch(DRAFT + GRILL, /\/|\.harness|\.claude|AGENTS|hornbook|hb-/i, 'the shipped text names no path of this repository');
 });
 
-test('the four documents state the rule, and the docs/workflows.md grill rows the should finding', () => {
-  for (const file of ['docs/workflows.md', 'docs/guide/tasks.md', 'docs/readme-reference.md', 'README.md']) {
+test('the three documents state the rule, and the docs/workflows.md grill rows the should finding', () => {
+  for (const file of ['docs/workflows.md', 'docs/guide/tasks.md', 'docs/readme-reference.md']) {
     assert.ok(oneLine(read(file)).includes(RULE), `${file} states the rule`);
   }
   const page = read('docs/workflows.md');

@@ -1,8 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 80" role="img">
-  <rect width="740" height="80" fill="#fff"/>
-  <g fill="#eaf2ff" stroke="#16437a" stroke-width="2"><rect x="10" y="15" width="150" height="50" rx="8"/><text x="85" y="46">Groom</text><path d="M165 40h30"/>
-  <rect x="200" y="15" width="150" height="50" rx="8"/><text x="275" y="46">Build</text><path d="M355 40h30"/>
-  <rect x="390" y="15" width="150" height="50" rx="8"/><text x="465" y="46">Review</text><path d="M545 40h30"/>
-  <rect x="580" y="15" width="150" height="50" rx="8"/><text x="655" y="46">Accept</text></g>
-  <style>text { fill: #102b50; stroke: none; text-anchor: middle; font: 16px sans-serif }</style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 631" width="740" height="631" role="img" aria-labelledby="title">
+  <title id="title">Hornbook task stages: IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE and DONE. The full route drafts and grills in REFINING; the fast lane records its selection there instead. Both need the same product owner approval into READY, and the fast lane needs a reviewed-diff attestation before landing.</title>
+  <style>
+    text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1b2a41 }
+    .heading { font-size: 17px; font-weight: 700 }
+    .stage, .node { fill: #1b2a41; stroke: #7a4e22; stroke-width: 2 }
+    .stage-label, .node-label { fill: #f8f1e1; font-weight: 700; text-anchor: middle }
+    .stage-label { font-size: 13px; letter-spacing: 0.5px }
+    .node-label { font-size: 15px }
+    .shared, .full { fill: #efe3c6; stroke: #b08d57; stroke-width: 1.5 }
+    .fast { fill: #f8f1e1; stroke: #7a4e22; stroke-width: 1.5; stroke-dasharray: 5 3 }
+    .tag { font-weight: 700; fill: #7a4e22 }
+    .gate { font-style: italic; fill: #7a4e22; font-weight: 600 }
+    .link { stroke: #7a4e22; stroke-width: 2; fill: none }
+  </style>
+  <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7a4e22"/></marker></defs>
+  <rect x="1" y="1" width="738" height="629" rx="14" fill="#f8f1e1" stroke="#b08d57" stroke-width="2"/>
+  <text x="20" y="34" class="heading"><tspan x="20" dy="0">How a task moves from an idea to an accepted change</tspan></text>
+  <text x="202" y="62" class="tag"><tspan x="202" dy="0">Full route</tspan></text>
+  <text x="466" y="62" class="tag"><tspan x="466" dy="0">Fast lane, for an eligible small fix</tspan></text>
+  <rect class="stage" x="20" y="74" width="150" height="35" rx="8"/>
+  <text x="95" y="96" class="stage-label"><tspan x="95" dy="0">IDEA</tspan></text>
+  <rect class="shared" x="190" y="74" width="526" height="35" rx="8"/>
+  <text x="202" y="96"><tspan x="202" dy="0">A person or an agent files the task.</tspan></text>
+  <path class="link" d="M95 111L95 133" marker-end="url(#head)"/>
+  <rect class="stage" x="20" y="135" width="150" height="65" rx="8"/>
+  <text x="95" y="172" class="stage-label"><tspan x="95" dy="0">REFINING</tspan></text>
+  <rect class="full" x="190" y="135" width="256" height="65" rx="8"/>
+  <text x="202" y="157"><tspan x="202" dy="0">Drafted, then checked by</tspan><tspan x="202" dy="15">two independent grills.</tspan></text>
+  <rect class="fast" x="454" y="135" width="262" height="65" rx="8"/>
+  <text x="466" y="157"><tspan x="466" dy="0">Fast-lane selection recorded for an</tspan><tspan x="466" dy="15">eligible small fix: no full groom</tspan><tspan x="466" dy="15">and no grills.</tspan></text>
+  <path class="link" d="M95 202L95 224" marker-end="url(#head)"/>
+  <text x="109" y="217" class="gate"><tspan x="109" dy="0">Gate: product owner approval, the same for both routes</tspan></text>
+  <rect class="stage" x="20" y="226" width="150" height="35" rx="8"/>
+  <text x="95" y="248" class="stage-label"><tspan x="95" dy="0">READY</tspan></text>
+  <rect class="shared" x="190" y="226" width="526" height="35" rx="8"/>
+  <text x="202" y="248"><tspan x="202" dy="0">Approved and waiting for its claim.</tspan></text>
+  <path class="link" d="M95 263L95 285" marker-end="url(#head)"/>
+  <text x="109" y="278" class="gate"><tspan x="109" dy="0">Gate: claim</tspan></text>
+  <rect class="stage" x="20" y="287" width="150" height="35" rx="8"/>
+  <text x="95" y="309" class="stage-label"><tspan x="95" dy="0">IMPLEMENTING</tspan></text>
+  <rect class="shared" x="190" y="287" width="526" height="35" rx="8"/>
+  <text x="202" y="309"><tspan x="202" dy="0">The claimant builds the change against its acceptance criteria.</tspan></text>
+  <path class="link" d="M95 324L95 346" marker-end="url(#head)"/>
+  <rect class="stage" x="20" y="348" width="150" height="65" rx="8"/>
+  <text x="95" y="385" class="stage-label"><tspan x="95" dy="0">REVIEW</tspan></text>
+  <rect class="full" x="190" y="348" width="256" height="65" rx="8"/>
+  <text x="202" y="370"><tspan x="202" dy="0">An independent reviewer checks</tspan><tspan x="202" dy="15">the change.</tspan></text>
+  <rect class="fast" x="454" y="348" width="262" height="65" rx="8"/>
+  <text x="466" y="370"><tspan x="466" dy="0">An independent reviewer checks it,</tspan><tspan x="466" dy="15">and the coordinator or PO attests the</tspan><tspan x="466" dy="15">reviewed diff before it lands.</tspan></text>
+  <path class="link" d="M95 415L95 437" marker-end="url(#head)"/>
+  <rect class="stage" x="20" y="439" width="150" height="50" rx="8"/>
+  <text x="95" y="468.5" class="stage-label"><tspan x="95" dy="0">VERIFY</tspan></text>
+  <rect class="shared" x="190" y="439" width="526" height="50" rx="8"/>
+  <text x="202" y="461"><tspan x="202" dy="0">The coordinator or PO verifies and lands a checked candidate: one task,</tspan><tspan x="202" dy="15">or a batch with one check run on the combined candidate.</tspan></text>
+  <path class="link" d="M95 491L95 513" marker-end="url(#head)"/>
+  <text x="109" y="506" class="gate"><tspan x="109" dy="0">Landed</tspan></text>
+  <rect class="stage" x="20" y="515" width="150" height="35" rx="8"/>
+  <text x="95" y="537" class="stage-label"><tspan x="95" dy="0">ACCEPTANCE</tspan></text>
+  <rect class="shared" x="190" y="515" width="526" height="35" rx="8"/>
+  <text x="202" y="537"><tspan x="202" dy="0">The owner decides whether to accept the change.</tspan></text>
+  <path class="link" d="M95 552L95 574" marker-end="url(#head)"/>
+  <text x="109" y="567" class="gate"><tspan x="109" dy="0">Gate: owner accepts</tspan></text>
+  <rect class="stage" x="20" y="576" width="150" height="35" rx="8"/>
+  <text x="95" y="598" class="stage-label"><tspan x="95" dy="0">DONE</tspan></text>
+  <rect class="shared" x="190" y="576" width="526" height="35" rx="8"/>
+  <text x="202" y="598"><tspan x="202" dy="0">Accepted and closed.</tspan></text>
 </svg>

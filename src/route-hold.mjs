@@ -15,27 +15,41 @@ export const HOLD_MS = 5 * 60 * 1000;
 // balance does not refill on a timer. A broader match would also catch Codex's "purchase more credits" usage-limit text.
 export const CREDITS_WORDINGS = ['Credit balance is too low', 'Insufficient Balance', 'prepayment credits are depleted'];
 // A 429 is matched by its status wording, never by a bare number: a token count or a date that happens to contain 429
-// holds nothing.
-const TOO_MANY = /\b(?:http|status|code|error)\s*[:=]?\s*429\b|\b429\s+(?:too many requests|resource exhausted|rate[ -]?limit(?:ed)?)\b/i;
-const USAGE_LIMIT = /\b(?:usage[ -]?limit|quota exceeded|insufficient quota|resource[ _]exhausted|resource has been exhausted)\b/i;
-// The reset time an error text names: an ISO 8601 date and time, with or without a zone. A text without a zone is read
-// as UTC, as providers quote these limits.
+// holds nothing. A provider may quote the status in a JSON message, where the keyword's quotes are escaped (`\"code\": 429`).
+const TOO_MANY = /\b(?:http|status|code|error)["'\\]{0,2}\s*[:=]?\s*429\b|\b429\s+(?:too many requests|resource exhausted|rate[ -]?limit(?:ed)?)\b/i;
+// The wordings the recorded provider limits carry: Archon's wrapper names a usage or credit limit, and the providers name
+// a weekly limit or an exceeded quota.
+const USAGE_LIMIT = /\b(?:usage[ -]?limit|usage or credit limit|weekly limit|quota exceeded|insufficient quota|exceeded your (?:current )?quota|resource[ _]exhausted|resource has been exhausted)\b/i;
+// The reset time an error text names: an ISO 8601 date and time, with or without a zone, or a month name with a year and
+// an am/pm time. A text without a zone is read as UTC, as providers quote these limits.
 const RESET = /\b(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)(Z|[+-]\d{2}:?\d{2})?\b/;
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+const NAMED_RESET = /\b([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\s+(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\b/i;
 
 export const routeKey = (provider, model) => (provider && model ? `${provider}/${model}` : null);
+
+// The reset time a text names, or null.
+function resetTime(text) {
+  const m = text.match(RESET);
+  if (m) {
+    const at = Date.parse(`${m[1]}T${m[2]}${m[3] ?? 'Z'}`);
+    if (Number.isFinite(at)) return new Date(at).toISOString();
+  }
+  const n = text.match(NAMED_RESET);
+  if (!n) return null;
+  const month = MONTHS[n[1].toLowerCase()];
+  if (month === undefined) return null;
+  const hour = (Number(n[4]) % 12) + (n[6].toLowerCase() === 'p' ? 12 : 0);
+  const at = Date.UTC(Number(n[3]), month, Number(n[2]), hour, Number(n[5] ?? 0));
+  return Number.isFinite(at) ? new Date(at).toISOString() : null;
+}
 
 // What one recorded failure says: a credits hold, or a limit with an optional reset time. null for any other error.
 export function classifyFailure(text) {
   const t = String(text ?? '');
   if (CREDITS_WORDINGS.some((w) => t.includes(w))) return { kind: 'credits', reset: null };
   if (!TOO_MANY.test(t) && !USAGE_LIMIT.test(t)) return null;
-  const m = t.match(RESET);
-  let reset = null;
-  if (m) {
-    const at = Date.parse(`${m[1]}T${m[2]}${m[3] ?? 'Z'}`);
-    if (Number.isFinite(at)) reset = new Date(at).toISOString();
-  }
-  return { kind: 'limited', reset };
+  return { kind: 'limited', reset: resetTime(t) };
 }
 
 const holdsFile = (project) => statePath(project, 'route-holds.json');

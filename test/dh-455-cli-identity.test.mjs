@@ -81,8 +81,9 @@ test('AC 5: the Windows resolution picks the .cmd shim and quotes an absolute pa
   const invocation = cliInvocation('C:\\Program Files\\nodejs\\hb.cmd', { platform: 'win32', env: { ComSpec: 'C:\\Windows\\system32\\cmd.exe' } });
   assert.deepEqual(invocation, {
     file: 'C:\\Windows\\system32\\cmd.exe',
-    args: ['/d', '/s', '/c', '""C:\\Program Files\\nodejs\\hb.cmd" version"'],
+    args: ['/d', '/s', '/c', '""%HB_CLI%" version"'],
     windowsVerbatimArguments: true,
+    env: { ComSpec: 'C:\\Windows\\system32\\cmd.exe', HB_CLI: 'C:\\Program Files\\nodejs\\hb.cmd' },
   });
   assert.deepEqual(cliInvocation('/usr/local/bin/hb', { platform: 'linux' }), { file: '/usr/local/bin/hb', args: ['version'] });
 });

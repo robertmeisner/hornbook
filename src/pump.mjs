@@ -12,7 +12,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { launchesInProgress } from './activation.mjs';
-import { ACTIVE, allRunsJson, archonJson, decisionItems, decisionWaitOf, gone, resolveTaskLaunch, runArtifactsOf, taskScript } from './archon.mjs';
+import { ACTIVE, allRunsJson, appendRunsLine, archonJson, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, taskScript } from './archon.mjs';
 import { run } from './util.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -40,6 +40,7 @@ const CYCLES = 360;
 const WAITING = Symbol('waiting for hb');
 const CLAIM_CHANGED = Symbol('claim changed');
 const HELD = Symbol('competing launch');
+const REFUSED = Symbol('launch refused');
 
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
 
@@ -90,6 +91,19 @@ export function launchingTasks(project, since) {
   return [...new Set([...proofs.values(), ...recent])];
 }
 
+// The launch outcome the state folder's runs.jsonl records last for each task: the row the pump appended when it
+// deferred a claimed build (with the claim receipt, reason and time), or when a later retry was refused. Rows of other
+// kinds are ignored, so no existing reader of the journal changes its answer.
+export function launchOutcomes(project) {
+  const out = new Map();
+  for (const row of journalLines(project)) {
+    if (typeof row?.task !== 'string' || !row.task) continue;
+    if (typeof row.deferred !== 'string' && typeof row.launchRefused !== 'string') continue;
+    out.set(row.task, row);
+  }
+  return out;
+}
+
 // One cycle. io supplies the facts and the actions, so the decisions here are tested with fakes:
 //   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked')
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?) -> { run } | { noWork } | refusal
@@ -100,6 +114,7 @@ export function launchingTasks(project, since) {
 //   rows of an older task script)    brief() -> the ledger's brief
 //   running(options?) -> the tasks hb's own run records list as running, or null when those records are not known
 //   launches(since) -> { tasks, unnamed }: launchingTasks(since), and the launches Archon has not named yet as { name, pid }
+//   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing.
 export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now() }) {
@@ -201,8 +216,13 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication.
   const last = (workflow, task) => runs.filter((r) => r.workflow === workflow && r.task === task && r.status !== 'cancelled').sort((a, b) => b.started - a.started)[0] ?? null;
   const conflicts = new Set();
-  // A start that fails is tried once more when retry() says so; the other results are final.
-  const started = async (what, workflow, task, retry, receipt) => {
+  // The reason the last start gave for a launcher deferral or an ordinary refusal, so its caller can record it.
+  let deferredReason = null, startError = null;
+  // A start that fails is tried once more when retry() says so; the other results are final. `quiet` suppresses the
+  // generic NEEDS COORDINATOR line: a refused retry of a deferred build is recorded and named once, in a later cycle.
+  const started = async (what, workflow, task, retry, receipt, quiet = false) => {
+    deferredReason = null;
+    startError = null;
     const start = () => io.start(workflow, task, receipt);
     let s = await start();
     if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged) {
@@ -216,6 +236,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       return true;
     }
     if (s?.deferred) {
+      deferredReason = String(s.error ?? 'the launch was deferred');
       tell(`launch-deferred:${task}:${s.error}`, `deferred ${what} of ${task}: ${s.error}`);
       return WAITING;
     }
@@ -224,7 +245,9 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       return WAITING;
     }
     if (s?.claimChanged && receipt) return CLAIM_CHANGED;
-    if (!s?.noWork && !conflicts.has(task)) need(`start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${String(s?.error ?? 'no reason given').slice(0, 300)}`);
+    const why = String(s?.error ?? 'no reason given');
+    if (!s?.noWork) startError = why;
+    if (!quiet && !s?.noWork && !conflicts.has(task)) need(`start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${why.slice(0, 300)}`);
     return false;
   };
   // A build usually fails to start because its branch still names an older release. hb task refresh merges origin's
@@ -262,10 +285,14 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       if (refreshHeld()) return HELD;
       return true;
     } : undefined;
-    const result = await started('build', 'hornbook-task', task, retry, retrying ? attempt.receipt : undefined);
+    const result = await started('build', 'hornbook-task', task, retry, retrying ? attempt.receipt : undefined, retrying && !attempt.fromReady);
     if (result === WAITING || result === HELD) {
-      if (attempt.receipt) deferred.set(task, attempt);
-      else need(`claim-receipt:${task}`, `${task} stays claimed without an early build retry because this pump could not read its claim receipt`);
+      if (attempt.receipt) {
+        // A launcher deferral is recorded so a later pump, also a restarted one, starts this claimed build again.
+        if (deferredReason !== null) attempt.reason = deferredReason;
+        deferred.set(task, attempt);
+        if (deferredReason !== null) io.recordOutcome?.({ workflow: 'hornbook-task', task, deferred: deferredReason, actor, at: new Date(now).toISOString(), receipt: attempt.receipt });
+      } else need(`claim-receipt:${task}`, `${task} stays claimed without an early build retry because this pump could not read its claim receipt`);
       return result;
     }
     deferred.delete(task);
@@ -273,6 +300,11 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       // A start that fails may fail for every task, so this pump claims no further task.
       memo.tried.add('build-start-failed');
       need(`claimed:${task}`, `${task} stays claimed by ${actor} without a build, and this pump claims no further task; start the build with hb run hornbook-task --task ${task} --as ${actor}, then start the pump again`);
+    }
+    if (retrying && !attempt.fromReady && result === false && startError) {
+      // The refused retry is recorded as its own row; the next cycle names it once and stops the retry.
+      io.recordOutcome?.({ workflow: 'hornbook-task', task, launchRefused: startError, actor, at: new Date(now).toISOString(), receipt: attempt.receipt, stage: attempt.stage });
+      return REFUSED;
     }
     return result;
   };
@@ -305,11 +337,31 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     return unlisted(n.id);
   };
   const readStatus = (id) => { try { return io.status(id); } catch { return null; } };
+  // A deferred launch this project's journal records is pending again for a new pump process; a build run of the task
+  // started since the record supersedes it. The same claim, stage and place checks below decide whether it starts.
+  const outcomes = io.outcomes?.() ?? new Map();
+  for (const [id, o] of outcomes) {
+    if (o.actor !== actor || !o.receipt || typeof o.launchRefused === 'string' || deferred.has(id)) continue;
+    if (runs.some((r) => r.task === id && r.workflow === 'hornbook-task' && r.started >= Date.parse(o.at))) continue;
+    deferred.set(id, { receipt: o.receipt, reason: o.deferred });
+  }
   for (const id of deferred.keys()) if (holders.get(id) !== actor) deferred.delete(id);
   for (const n of brief.next ?? []) {
     if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
     // Another actor's claimed work is that actor's to run.
     if (n.stage === 'IMPLEMENTING' && holders.has(n.id) && holders.get(n.id) !== actor) continue;
+    // A refused launch recorded after the deferral is named once and stops the retry while the claim and stage stand.
+    const refused = outcomes.get(n.id);
+    if (refused && typeof refused.launchRefused === 'string' && buildPending(n)) {
+      const since = Date.parse(claims.get(n.id)?.since);
+      const ran = Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since);
+      const fresh = ran ? null : readStatus(n.id);
+      if (fresh && fresh.claim?.receipt === refused.receipt && fresh.claim?.actor?.id === actor && (!refused.stage || refused.stage === n.stage)) {
+        need(`launchRefused:${n.id}:${refused.at}`, `the deferred build of ${n.id} was refused: ${refused.launchRefused}; start it with hb run hornbook-task --task ${n.id} --as ${actor}`);
+        deferred.delete(n.id);
+        continue;
+      }
+    }
     const pending = deferred.get(n.id);
     if (pending && buildPending(n)) {
       const fresh = readStatus(n.id);
@@ -327,6 +379,8 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       const since = Date.parse(claims.get(n.id)?.since);
       if (Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since)) deferred.delete(n.id);
       else {
+        if (pending.reason) tell(`retrying:${n.id}:${pending.receipt}`, `retrying the deferred build of ${n.id}: ${pending.reason}`);
+        pending.stage = fresh.stage;
         if (!Number.isFinite(since) || live('hornbook-task').length >= builds || !mine(n.id, 'its build') || !unlisted(n.id, pending.fromReady) || held(n.id, 'build')) continue;
         const result = await startBuild(n.id, pending, true);
         if (result !== false || pending.fromReady) continue;
@@ -604,6 +658,8 @@ function projectIo(project, actor) {
     status: (id) => taskScript(project, ['status', id, '--no-fetch', '--json']),
     running: (options) => runningTasks(project, options)?.running ?? null,
     launches: (since) => ({ tasks: launchingTasks(project, since), unnamed: launchesInProgress(project) }),
+    outcomes: () => launchOutcomes(project),
+    recordOutcome: (row) => appendRunsLine(project, row),
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
   };
 }

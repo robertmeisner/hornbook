@@ -164,6 +164,20 @@ describe('limits', () => {
     assert.deepEqual([runSpend(detail).chargedUsd, runSpend(detail).estimateUsd], [3.75, 0]);
   });
 
+  // DH-1180: the launch-time decision itself, not only the billing parameter the other cases pass.
+  test('chargeMode calls a Claude step on a per-token API route charged and a subscription login an estimate', async () => {
+    const { chargeMode, CLAUDE_CHARGE_VARS } = await import('../src/limits.mjs');
+    const { runChargeMode } = await import('../src/archon.mjs');
+    assert.equal(chargeMode(['claude'], {}), 'estimate');
+    for (const key of CLAUDE_CHARGE_VARS) assert.equal(chargeMode(['claude'], { [key]: 'x' }), 'charged', key);
+    assert.equal(chargeMode(['pi'], {}), 'charged');
+    assert.equal(chargeMode(['codex'], {}), 'charged');
+    assert.equal(chargeMode(['claude', 'pi'], {}), 'charged');
+    assert.equal(runChargeMode({ archon: { models: { w: { a: { provider: 'claude' } } } } }, {}), 'estimate');
+    assert.equal(runChargeMode({ archon: { models: { w: { a: { provider: 'claude' }, b: { provider: 'pi' } } } } }, {}), 'charged');
+    assert.equal(runChargeMode({ archon: { provider: 'claude' } }, { ANTHROPIC_API_KEY: 'key' }), 'charged');
+  });
+
   test('daySpend counts this local day only, sums runs without totals from their nodes, and none on a scope fallback', () => {
     const now = new Date(2026, 10, 5, 15, 0);
     const day = (h, m = 0, s = 0, d = 5) => new Date(2026, 10, d, h, m, s).toISOString();

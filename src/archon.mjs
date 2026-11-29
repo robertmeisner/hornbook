@@ -2782,9 +2782,7 @@ function finishRecord(project, { result, record, retro, stepsError, suggestions,
 // Today's spend of this project against the active release's daily limits, for hb doctor and hb brief. `listing` and
 // `get` let a caller that already read Archon's runs reuse them.
 export function todaySpend(project, { listing, get } = {}) {
-  const { release } = readActive(project);
-  if (!release) throw new Error('no active harness in this project');
-  const limits = releaseLimits(releasePath(project, release));
+  const limits = releaseLimits(releasePath(project, activeRelease(project).id));
   const list = listing ?? archonJson(project, ['workflow', 'runs', '--limit', '1000']);
   const detail = get ?? ((id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
   const billings = runBillings(project);

@@ -480,7 +480,8 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     const fetched = git(project, 'fetch', '-q', 'origin');
     if (!fetched.ok) fetchErr = `origin fetch: ${firstLine(fetched.stderr) || `git exited ${fetched.status}`}`;
   }
-  const client = archon ?? defaultArchon(project);
+  // The same inventory hb doctor's today's-spend read uses, so the brief and the doctor never count different runs.
+  const client = archon ?? defaultArchon(project, 1000);
   const backlog = part(() => backlogOf(project, { fetch, now }));
   const heldActions = new Map();
   for (const hold of operatorStops(project).values()) {

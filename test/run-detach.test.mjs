@@ -352,6 +352,25 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.deepEqual(verdictLines().map((l) => l.verdict), ['blocked']);
   });
 
+  test('a checked decision-pause still records its final verdict when the run ends', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    // The run pauses at a coordinator decision and a check records the pause, as the coordinator's playbook does.
+    const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(state.runs.find((row) => row.id === UUID), { status: 'paused', ...recordable() });
+    publishStandInState(fs, STATE, state);
+    const check = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:test', '--project', p], { encoding: 'utf8', env: process.env, windowsHide: true });
+    assert.deepEqual(verdictLines().map((l) => l.verdict), ['paused'], check.stderr || check.stdout);
+    // The answer resumes the same run and attempt; when the run then ends, the supervisor records the final verdict.
+    const answered = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(answered.runs.find((row) => row.id === UUID), { status: 'completed', completed_at: new Date().toISOString() });
+    publishStandInState(fs, STATE, answered);
+    const run = await peer('run');
+    run.sock.end();
+    await until(() => verdictLines().some((l) => l.verdict !== 'paused'), 'the supervisor to record the final verdict', 120000);
+    assert.deepEqual(verdictLines().map((l) => l.verdict), ['paused', 'blocked']);
+  });
+
   test('the supervisor stops a detached run at its spend limit after the launch has returned, with the reason in runs.jsonl', async () => {
     flag('spend.over');
     const r = await launch();

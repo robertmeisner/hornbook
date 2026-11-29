@@ -197,8 +197,9 @@ test('a task at ACCEPTANCE is refused with the owner decision, and DONE says the
   assert.match(acceptance, /hb task reject/);
   const done = stageRefusal({ stage: 'DONE', claim: null });
   assert.match(done, /accepted/);
+  // The refusal's own words, not the hb brief pointer's "current claims".
   for (const msg of [acceptance, done]) {
-    assert.doesNotMatch(msg, /must be claimed by|claim|task branch/);
+    assert.doesNotMatch(msg.slice(0, msg.lastIndexOf(POINTER)), /claim|task branch/);
   }
 });
 

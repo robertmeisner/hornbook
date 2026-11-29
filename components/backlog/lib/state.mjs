@@ -948,8 +948,8 @@ function integrationSha(model, ask, branch) {
 // time git gives it; a question with another argument, or one git could not answer (a missing object), is asked again.
 const memoryStore = () => { const m = new Map(); return { answer: (k) => m.get(k), remember: (k, v) => m.set(k, v) }; };
 export function asker(repo, store = memoryStore()) {
-  const ask = (kind, a, b, query) => {
-    const key = isId(a) && isId(b) ? `${kind}:${a}:${b}` : null;
+  const ask = (kind, a, b, query, extra = '') => {
+    const key = isId(a) && isId(b) ? `${kind}:${a}:${b}${extra}` : null;
     const known = key ? store.answer(key) : undefined;
     if (known !== undefined) return known;
     const { value, keep } = query();
@@ -966,11 +966,11 @@ export function asker(repo, store = memoryStore()) {
       const res = git(repo, ['merge-base', a, b], { allowFail: true });
       return { value: res.ok ? res.out.trim() : null, keep: res.status === 0 || res.status === 1 };
     }),
-    // The number of commits in a..b, or null when git cannot count them.
-    revCount: (a, b) => ask('c', a, b, () => {
-      const res = git(repo, ['rev-list', '--count', `${a}..${b}`], { allowFail: true });
+    // The number of commits in a..b that `not` does not reach, or null when git cannot count them.
+    revCount: (a, b, not) => ask('c', a, b, () => {
+      const res = git(repo, ['rev-list', '--count', `${a}..${b}`, ...(not ? ['--not', not] : [])], { allowFail: true });
       return { value: res.ok ? Number(res.out) : null, keep: res.ok };
-    }),
+    }, isId(not) ? `:${not}` : ''),
     // The first-parent line of a..b, newest first, each entry the commit id and then its parents, or null when git cannot read it.
     firstParents: (a, b) => ask('f', a, b, () => {
       const res = git(repo, ['rev-list', '--first-parent', '--parents', `${a}..${b}`], { allowFail: true });
@@ -1273,13 +1273,21 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const runHead = last(of('run'))?.head ?? null;
   const reviewedHeads = () => [...of('review'), ...of('recheck', (r) => r.subject === 'code')].sort((a, b) => a.order - b.order);
   const taskHead = ledgerOnly ? runHead ?? last(reviewedHeads())?.head ?? null : gitSha(model, branchRef) || runHead;
+  const integrationBranch = task.meta.integration || model.hb?.integration || 'main';
+  const integrationTip = integrationSha(model, ask, integrationBranch);
   inputs.taskBranch = taskHead;
   if (ok) {
     const reasons = [];
     if (!batchBaseline) reasons.push('no batch baseline');
     else if (!taskHead) reasons.push('no task branch head');
     else if (repo) {
-      const count = ask().revCount(batchBaseline, taskHead);
+      // Work never integrated (no verify or direct receipt, no migrated VERIFY stage) is not yet on the integration
+      // branch: commits that tip already holds are not the task's own, so leave them out. A verify a later rejection
+      // invalidated still means the work was integrated. Once integrated, or when the tip cannot be read, today's
+      // count stays, so a landed task still reaches ACCEPTANCE.
+      const integrated = legacyAt('VERIFY') || list.some((r) => (r.type === 'verify' || r.type === 'direct')
+        && !ignored.some((x) => x.receipt === r.file));
+      const count = ask().revCount(batchBaseline, taskHead, !integrated && integrationTip ? integrationTip : null);
       if (count === null) reasons.push(`cannot compare ${batchBaseline}..${taskHead}`);
       else if (count === 0) reasons.push('no commits after the batch baseline');
     }
@@ -1308,8 +1316,6 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A branch-raised accepted finding may be repaired after its task was integrated: an independent recheck on the task's
   // integration branch that records the finding resolved closes it at VERIFY (DH-771). Only resolved results count here,
   // so an unresolved integration recheck still reopens the finding at ACCEPTANCE, never at VERIFY.
-  const integrationBranch = task.meta.integration || model.hb?.integration || 'main';
-  const integrationTip = integrationSha(model, ask, integrationBranch);
   // Clean merges of the integration branch after the reviewed head keep its review (DH-1103); readers outside this
   // derivation test inputs.refreshMerges?.[0] === inputs.taskBranch.
   const refreshMerges = !ledgerOnly && repo && taskHead && reviewedHead && reviewedHead !== taskHead

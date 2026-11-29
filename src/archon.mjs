@@ -1217,19 +1217,24 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
       `Commit and push the activation of ${active} to ${integration}${route.key ? ` on ${remote}` : ''}, or bring this checkout to the release ${remote}/${integration} holds, then run again.`].join('\n'));
   }
   const tmp = `"${path.join(os.tmpdir(), `hb-fix-${id}`).replace(/\\/g, '/')}"`;
+  // One command does the merge alternative below (DH-644); the hand route stays as the fallback.
+  const refresh = `hb task refresh ${id} --as ${actor}`;
   const merge = ['Run these in this checkout; they merge in a temporary worktree and leave this checkout\'s branch and files unchanged:',
     route.key ? `hb task list --json (it fetches ${remote}'s branches into ${route.prefix}/)` : 'git fetch origin', `git worktree add --detach ${tmp} ${shown(branch)}`, `git -C ${tmp} merge --no-edit ${shown(integration)}`,
     `git -C ${tmp} push ${remote} HEAD:${branch}`, `git worktree remove ${tmp}`,
     `If the merge stops on a conflict, resolve and commit it in ${tmp}, then continue with the push.`];
   // true: the branch has no commit that origin/<integration> lacks; false or an error keeps the merge-only route.
   if (ancestor(project, task.ref, main.ref) !== true) {
-    throw stale([head, `${remote}/${integration} holds ${active}. Merge it into the task branch and push.`, ...merge].join('\n'));
+    throw stale([head, `${remote}/${integration} holds ${active}. Merge it into the task branch and push, or let one command do it:`, refresh,
+      'The merge route by hand, if you need it:', ...merge].join('\n'));
   }
   throw stale([head,
     `${branch} has no commits of its own, so release it and claim again: the new claim moves it to ${remote}/${integration} and starts its baseline there. A released task needs the PO's approval again, with hb task ready ${id} --channel "<the PO's words>", before the claim.`,
     `hb task release ${id} --reason "stale harness branch" --as ${actor}`,
     `hb task claim ${id} --as ${actor}`,
-    `Or merge ${remote}/${integration} into the task branch and push it. A merge keeps the old claim baseline; the commits which came in with the merge are left out of the review:`,
+    `Or merge ${remote}/${integration} into the task branch and push it; one command does the merge alternative:`,
+    refresh,
+    `A merge keeps the old claim baseline; the commits which came in with the merge are left out of the review:`,
     ...merge].join('\n'));
 }
 
@@ -1424,6 +1429,14 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     }
     if (status?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to run. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
     if (status?.condition === 'PAUSED') throw refused(`${task} is paused; nothing to run`, 'task-paused');
+    // A task past building is not built again: its work is integrated and waits to land or be accepted (DH-1189). A
+    // VERIFY task with an accepted finding still owed keeps the repair run hb deliver names.
+    const stageRoute = {
+      VERIFY: `${task} is at VERIFY, so its reviewed work is integrated rather than built again: run the lane with hb lane prep ${task}, hb lane check and hb lane land --as <coordinator>, or hb run hornbook-integrate --task ${task} --as ${actor}. The owner then records hb task accept ${task} --as <owner> or hb task reject ${task} --to REVIEW --as <owner>.`,
+      ACCEPTANCE: `${task} is at ACCEPTANCE, so its work is integrated and waits for the owner's decision: hb task accept ${task} --as <owner>, or hb task reject ${task} --to REVIEW --reason <reason> --as <owner>.`,
+      DONE: `${task} is DONE; its work is accepted, so there is nothing to build.`,
+    }[status?.stage];
+    if (stageRoute && !(status.stage === 'VERIFY' && (status.open?.owed ?? []).length)) throw new Error(stageRoute);
     if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');
     if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
     integration = show.meta.integration || 'main';

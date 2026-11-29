@@ -7,7 +7,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, positionalTaskHint, preflightReport, refuseObsoleteWorkflow, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
-import { storedRunVerdict } from '../src/archon.mjs';
+import { operatorStopResult, operatorStops, storedRunVerdict } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
@@ -533,6 +533,12 @@ function readMessageFile() {
   }
 }
 const show = (o) => console.log(JSON.stringify(o, null, 2));
+function showOperatorStop(r) {
+  const references = [{ kind: 'run', value: `${r.run}:run-record.json` }];
+  show({ ...r, actionable: { blockers: r.problems.map((message) => ({ message, references })), next_action: r.nextAction, references } });
+  if (!opts.json) console.error(`hb: blocked: ${r.reason}\nnext: ${r.nextAction}`);
+  process.exitCode = 1;
+}
 const toStderr = (line) => console.error(line);
 const unreadOk = opts['ignore-unreadable-runs'] === true;
 
@@ -1180,6 +1186,7 @@ const commands = {
     }
     const r = readOnlyResult ?? (opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
       : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery }));
+    if (r.operatorStop) return showOperatorStop(r);
     const recoveryCosts = recovery && r.tokens ? updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify) : null;
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
@@ -1460,6 +1467,10 @@ if (asked) {
         try {
           selected = opts.wait !== undefined && !opts.detach ? await untilStarted(() => hostForRun(runId), { runId, actor, onStale: (detail) => staleReport(project, runId, detail) }) : hostForRun(runId);
         } catch (err) {
+          const hold = operatorStops(project).get(runId);
+          if (hold && !hold.operatorStopResolution && !args.length && opts.digest === undefined && !opts.close && !opts.reconcile && !opts.reverify) {
+            throw Object.assign(err, { operatorStopResult: operatorStopResult(project, hold, actor) });
+          }
           // A run Archon failed at launch is recorded once and reported; every other run keeps the refusal.
           const report = err.detail && err.starting === undefined && await recordLaunchFailure(project, runId, err.detail, actor);
           throw report ? Object.assign(new Error(report), { exitCode: 1 }) : err;
@@ -1540,8 +1551,11 @@ if (asked) {
       } else await handler();
     } else await handler();
   } catch (err) {
-    if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
-    console.error(`hb: ${err.message}`);
-    process.exitCode = err.exitCode ?? 1;
+    if (err.operatorStopResult) showOperatorStop(err.operatorStopResult);
+    else {
+      if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
+      console.error(`hb: ${err.message}`);
+      process.exitCode = err.exitCode ?? 1;
+    }
   }
 }

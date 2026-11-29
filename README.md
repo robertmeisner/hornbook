@@ -77,5 +77,6 @@ If Hornbook makes your project delivery faster, give the repo a star: it helps o
 - [The operating reference](docs/readme-reference.md#operating-guidance) — exact setup, checks, limits, model, backlog and maintenance instructions.
 - [What the harness is and where work goes](docs/guide/overview.md).
 - [Capabilities](docs/capabilities.md) — what works, what is blocked, and the support matrix.
+- [Token and USD usage](docs/guide/runs.md#comparing-token-and-usd-usage) — the `hb metrics` cost example, with its units, attribution, record gaps and stopped-run lower bounds.
 - [Moving a project's own harness into a domain harness](docs/guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness) — `hb extract` and the route that lets other projects reuse what this one added.
 - [AGENTS.md](AGENTS.md) — this repository's rules for anyone working here.

@@ -2579,8 +2579,8 @@ const listCommits = (commits) => commits.slice(0, COMMITS_SHOWN)
 // from the run's provenance, so a gone worktree is covered too. Never throws. Returns { note, delivery, unsafe }: note is
 // the advice sentence (what was delivered or why not), delivery is that sentence for a cancel answer, and unsafe is true
 // when a commit stays undelivered or a branch or route cannot be read. status is the task's parsed status when already
-// read; undefined reads it here.
-function deliverBeforeAbandon(project, id, detail, task, status) {
+// read; undefined reads it here, bounded by timeout.
+function deliverBeforeAbandon(project, id, detail, task, status, timeout) {
   if (!task) return { note: '', delivery: '', unsafe: false };
   const taskBranch = `hb/task/${task}`;
   let route;
@@ -2598,7 +2598,7 @@ function deliverBeforeAbandon(project, id, detail, task, status) {
   if (!head) return { note: `hb could not read the run branch ${branch}, so it cannot tell which commits ${taskBranch} lacks.`, delivery: '', unsafe: true };
   let claim = status;
   if (claim === undefined) {
-    try { claim = taskScript(project, ['status', task, '--no-fetch', '--json']); } catch { claim = null; }
+    try { claim = taskScript(project, ['status', task, '--no-fetch', '--json'], { timeout }); } catch { claim = null; }
   }
   const namedTask = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] ?? null;
   let pushed;
@@ -2652,7 +2652,7 @@ export function abandonAdvice(bin, project, id, env, timeout) {
       }
     }
     // A cancel answers with the delivery note alone; the abandon advice carries it after the checkpoint sentence.
-    const shipped = deliverBeforeAbandon(project, id, detail, task, status);
+    const shipped = deliverBeforeAbandon(project, id, detail, task, status, timeout);
     if (shipped.note) lead.push(shipped.note);
     delivery = shipped.delivery;
     if (shipped.unsafe) safe = false;
@@ -2680,7 +2680,7 @@ export function cancelRun(bin, project, id, env, timeout) {
   try {
     const before = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env);
     const task = String(before?.user_message ?? '').trim().match(/^Backlog task (\S+)/)?.[1];
-    if (before && task && currentWorkflow(before.workflow_name) === 'hornbook-task') note = deliverBeforeAbandon(project, id, before, task, undefined).delivery;
+    if (before && task && currentWorkflow(before.workflow_name) === 'hornbook-task') note = deliverBeforeAbandon(project, id, before, task, undefined, timeout).delivery;
   } catch { /* a cancel never waits on the delivery */ }
   archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
   const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;

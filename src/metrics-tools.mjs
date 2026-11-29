@@ -792,7 +792,7 @@ function finalizeComponentBucket(bucket) {
     : bucket.outcomes > 0 ? 'partial' : 'unavailable';
   const timingCoverage = events === 0 || timingSamples === events ? 'complete'
     : timingSamples > 0 ? 'partial' : 'unavailable';
-  const blockReasons = Object.fromEntries(Object.entries(bucket.blockReasons).sort(([a], [b]) => a.localeCompare(b)));
+  const blockReasons = Object.fromEntries(Object.entries(bucket.blockReasons).sort(([a], [b]) => cmpStr(a, b)));
   return {
     kind: bucket.kind,
     component: bucket.component,
@@ -816,11 +816,12 @@ function finalizeComponentBucket(bucket) {
   };
 }
 
+const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const compareNullable = (a, b) => {
   if (a === b) return 0;
   if (a === null) return 1;
   if (b === null) return -1;
-  return String(a).localeCompare(String(b));
+  return cmpStr(String(a), String(b));
 };
 
 export function summarizeProjectEvidence(runs) {
@@ -1020,11 +1021,11 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
   }
 
   const tools = [...byTool.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => cmpStr(a, b))
     .map(([tool, bucket]) => ({ tool, ...finalizeCallBucket(bucket) }));
 
   const runsRollup = [...byRun.values()]
-    .sort((a, b) => a.run.localeCompare(b.run))
+    .sort((a, b) => cmpStr(a.run, b.run))
     .map(({ run, workflow, task, bucket }) => ({ run, workflow, task, ...finalizeCallBucket(bucket) }));
 
   const tasksRollup = [...byTask.values()]
@@ -1032,7 +1033,7 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
     .map(({ task, bucket }) => ({ task, ...finalizeCallBucket(bucket) }));
 
   const stepsRollup = [...byStep.values()]
-    .sort((a, b) => a.workflow.localeCompare(b.workflow)
+    .sort((a, b) => cmpStr(a.workflow, b.workflow)
       || compareNullable(a.step, b.step)
       || compareNullable(a.provider, b.provider)
       || compareNullable(a.model, b.model)
@@ -1042,12 +1043,12 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
     }));
 
   const stepToolsRollup = [...byStepTool.values()]
-    .sort((a, b) => a.workflow.localeCompare(b.workflow)
+    .sort((a, b) => cmpStr(a.workflow, b.workflow)
       || compareNullable(a.step, b.step)
       || compareNullable(a.provider, b.provider)
       || compareNullable(a.model, b.model)
       || compareNullable(a.effort, b.effort)
-      || a.tool.localeCompare(b.tool))
+      || cmpStr(a.tool, b.tool))
     .map(({ workflow, step, provider, model, effort, tool, bucket }) => ({
       workflow, step, provider, model, effort, tool, ...finalizeCallBucket(bucket),
     }));
@@ -1073,10 +1074,10 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
   const components = [...componentBuckets.values()]
     .map(finalizeComponentBucket)
     .sort((a, b) => (kindOrder[a.kind] ?? 9) - (kindOrder[b.kind] ?? 9)
-      || a.component.localeCompare(b.component)
+      || cmpStr(a.component, b.component)
       || compareNullable(a.plugin, b.plugin));
 
-  evidenceCoverage.sort((a, b) => a.run.localeCompare(b.run) || compareNullable(a.step, b.step));
+  evidenceCoverage.sort((a, b) => cmpStr(a.run, b.run) || compareNullable(a.step, b.step));
 
   // Catalogue scalar rows (Total, Workflow, and --by groups) for DH-1161's unified window.rows
   const catalogueRows = [];

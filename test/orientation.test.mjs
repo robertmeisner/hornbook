@@ -464,6 +464,24 @@ test('the older-hb refusal quotes a clone directory containing spaces in each co
   assert.ok(result.lines[2].includes(`then node '${script}' start --as codex:builder. Before updating,`), result.lines[2]);
 });
 
+test('the older-hb refusal keeps the shared install and pinned-project update texts', () => {
+  const active = { release: 'fixture-1.0.0', builder: { version: '99.0.0' } };
+  const shared = releaseGate({
+    project: TEST_TMP, cmd: 'task', args: ['list'], env: {}, as: 'codex:builder', active, me: OLD,
+    origin: () => ({ kind: 'shared', path: '/opt/hornbook' }),
+  });
+  assert.equal(shared.refuse, true);
+  assert.ok(shared.lines[1].includes('npm install -g /opt/hornbook'), shared.lines[1]);
+  assert.ok(shared.lines[2].startsWith('hb: who: the person who installed hb on this machine'), shared.lines[2]);
+  const pinned = releaseGate({
+    project: TEST_TMP, cmd: 'task', args: ['list'], env: {}, as: 'codex:builder', active, me: OLD,
+    origin: () => ({ kind: 'shared', path: '/opt/hornbook', chosen: 'project', pinned: 'file:../hornbook' }),
+  });
+  assert.equal(pinned.refuse, true);
+  assert.ok(pinned.lines[1].includes('npm install --save-dev'), pinned.lines[1]);
+  assert.ok(pinned.lines[2].startsWith('hb: who: whoever changes this project, since its package.json pins hb'), pinned.lines[2]);
+});
+
 test('the older-hb refusal quotes an apostrophe for both Git Bash and PowerShell on Windows', () => {
   const clone = path.join(TEST_TMP, "O'Connor's tools", 'hornbook clone');
   const script = path.join(clone, 'bin', 'hb.mjs');

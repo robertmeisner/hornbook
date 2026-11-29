@@ -353,8 +353,11 @@ test('missing or unreadable installed guide entries keep the update/start route 
   const missing = hb('guide');
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /local guide for active fx-1\.0\.0 is missing, empty or unreadable/);
-  assert.match(missing.stderr, /npm install -g/);
-  assert.match(missing.stderr, /then hb start/);
+  // Run by path with no hb on the PATH, the update and restart name this clone, not a global install (DH-1126).
+  const clone = path.dirname(path.dirname(HB));
+  assert.ok(missing.stderr.includes(`The update: git -C '${clone}' fetch --tags, then git -C '${clone}' checkout '99.0.0' (or a newer version tag). Check with node '${HB}' --version`), missing.stderr);
+  assert.doesNotMatch(missing.stderr, /npm install -g/);
+  assert.ok(missing.stderr.includes(`then node '${HB}' start --as <host>:<name>.`), missing.stderr);
   for (const surface of ['.claude', '.agents']) fs.mkdirSync(path.join(project, surface, 'skills/hb-guide/SKILL.md'));
   fs.mkdirSync(stored);
   const unreadable = hb('guide');

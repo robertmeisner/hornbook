@@ -2048,10 +2048,14 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     release = activeRelease(project);
     // Warn about and release stale runs before the launch reads its base: the delivery a warning makes moves the
     // claimed task branch this managed run is cut from, and the review walk must span the delivered commits (DH-1187).
-    // A missing Archon is named later, after the preflight refusals that need no Archon.
+    // A missing Archon is named later, after the preflight refusals that need no Archon. A release whose key or step
+    // credential is missing refuses in launchEnv, as before, so its launch starts no Archon read for the warning first.
     let staleBin = null;
     try { staleBin = archonBinFor(release); } catch { /* preflight or the launch names the missing tool */ }
-    if (staleBin) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
+    const unbound = kind === INTEGRATE && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length;
+    let launchReady = true;
+    try { launchEnv(release, plain, unbound); } catch { launchReady = false; }
+    if (staleBin && launchReady) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
       const { text } = abandonAdvice(staleBin, project, s.id, plain, queryTimeout);
       console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${staleBin}" workflow abandon ${s.id}`, text));
     }

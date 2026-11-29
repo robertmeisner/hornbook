@@ -12,12 +12,16 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { activeRelease, allRunsJson, archonJson, engineListings, homeDay, retireSettledRun, runHomeFor, runsReader, updateCostRecord } from '../src/archon.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { SETTINGS_FILE } from '../src/project.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { engineHome, engineHomes, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { dayRefusal, daySpend } from '../src/limits.mjs';
 import { storeDir, writeFile, writeJson } from '../src/util.mjs';
 
 const PLATFORM = `${process.platform}-${process.arch}`;
 const EXE = path.basename(process.execPath);
+const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const TODAY = new Date().toISOString();
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
 const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -35,25 +39,29 @@ const LIMITS = { dayUsd: 10, dayTokens: 1000000000 };
 // PM_ROOT, distinguishes versions by the tool folder it was started from, and like Archon only answers for the home its
 // own engine uses: the legacy base for 0.14.0, its versioned folder for the others.
 const SHIM = `const fs = require('fs'), path = require('path');
-// The copied node binary is started as \`node workflow runs ...\`, so Node takes the first word as the script path.
-const cmd = path.basename(process.argv[1] || '');
-const sub = process.argv[2];
-const root = process.env.PM_ROOT;
-const version = (/[\\\\/]tools[\\\\/]archon[\\\\/]([^\\\\/]+)[\\\\/]/.exec(process.execPath) || [])[1];
-const expected = version === '0.14.0' ? path.join(root, 'archon-base') : path.join(root, 'archon-base', 'hornbook-engines', version);
-if (path.resolve(process.env.ARCHON_HOME ?? '') !== path.resolve(expected)) process.exit(1);
-const read = (name) => JSON.parse(fs.readFileSync(path.join(root, name), 'utf8'));
-if (cmd === 'project' && sub === 'list') { process.stdout.write('{"projects":[]}'); process.exit(0); }
-if (cmd === 'workflow' && sub === 'runs') {
-  const data = read(version === '0.14.0' ? 'legacy.json' : 'selected.json');
-  if (data.error) process.exit(1);
-  process.stdout.write(JSON.stringify(data)); process.exit(0);
+// Only the copied Archon stand-in is shimmed; a real node process (the test runner, hb itself) runs unchanged.
+if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+  // The copied node binary is started as \`node workflow runs ...\`, so Node takes the first word as the script path.
+  const cmd = path.basename(process.argv[1] || '');
+  const sub = process.argv[2];
+  const root = process.env.PM_ROOT;
+  const base = process.env.PM_BASE || path.join(root, 'archon-base');
+  const version = (/[\\\\/]tools[\\\\/]archon[\\\\/]([^\\\\/]+)[\\\\/]/.exec(process.execPath) || [])[1];
+  const expected = version === '0.14.0' ? base : path.join(base, 'hornbook-engines', version);
+  if (path.resolve(process.env.ARCHON_HOME ?? '') !== path.resolve(expected)) process.exit(1);
+  const read = (name) => JSON.parse(fs.readFileSync(path.join(root, name), 'utf8'));
+  if (cmd === 'project' && sub === 'list') { process.stdout.write('{"projects":[]}'); process.exit(0); }
+  if (cmd === 'workflow' && (sub === 'runs' || sub === 'status')) {
+    const data = read(version === '0.14.0' ? 'legacy.json' : 'selected.json');
+    if (data.error) process.exit(1);
+    process.stdout.write(JSON.stringify(data)); process.exit(0);
+  }
+  if (cmd === 'workflow' && sub === 'get') {
+    if (version !== '0.14.0') process.exit(1);
+    process.stdout.write(JSON.stringify(read('detail.json'))); process.exit(0);
+  }
+  process.exit(1);
 }
-if (cmd === 'workflow' && sub === 'get') {
-  if (version !== '0.14.0') process.exit(1);
-  process.stdout.write(JSON.stringify(read('detail.json'))); process.exit(0);
-}
-process.exit(1);
 `;
 
 // A project whose active release pins `version`, with fake engines for it and 0.14.0 in the tool store.
@@ -186,6 +194,91 @@ test('the cost record lists the runs of both homes after a switch', () => {
     const result = updateCostRecord(f.project);
     assert.equal(result.updated, 2, JSON.stringify(result));
   } finally { f.restore(); }
+});
+
+// DH-1152 recheck N1: the documented command itself settles a run that stays in the legacy home. A model-free run is
+// started on a verified 0.14.0 release before the scratch cutover; after the project moves to 0.17.1, hb run --wait must
+// discover the run's owning home before reading it and record the run's original id, baseline, release and verdict.
+test('hb run --wait settles a pre-cutover run found in the legacy home after a switch', () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'provider-move-wait-'));
+  const home = path.join(root, 'hb-home');
+  const base = path.join(root, 'archon-base');
+  const project = path.join(root, 'p');
+  const previous = { HB_HOME: process.env.HB_HOME, ARCHON_HOME: process.env.ARCHON_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS, PM_ROOT: process.env.PM_ROOT, PM_BASE: process.env.PM_BASE };
+  const builder = builderIdentity();
+  // A release whose release.json facts are derived from the files it records, as a build writes them.
+  const install = (id, version) => {
+    const dir = path.join(project, '.harness/releases', id);
+    fs.mkdirSync(dir, { recursive: true });
+    const facts = writeWorkflows(dir, { pm: ['ok'] }, { pm: 'name: pm\nprovider: claude\nnodes:\n  - id: ok # hb:gate\n    bash: "true"\n' });
+    writeJson(path.join(dir, SETTINGS_FILE), { improvement: {}, jev: false });
+    const tool = { version, bin: { [PLATFORM]: EXE }, assets: { [PLATFORM]: { name: EXE, sha256: sha256(process.execPath) } } };
+    const lockFingerprint = writeLock(dir, { archon: tool });
+    const content = releaseContent(dir);
+    writeJson(path.join(dir, 'release.json'), { id, content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, improvement: {}, jev: false, tools: { archon: tool }, archon: { provider: 'claude' } });
+    installWorkflows(project, dir);
+    const active = { release: id, content, lockFingerprint, builder, history: [] };
+    writeJson(path.join(project, '.harness/active.json'), active);
+    writeJson(path.join(project, '.harness/ledger.json'), { release: id, files: ledgerFiles(dir), preexisting: {}, reused: {} });
+    return { id, dir, active };
+  };
+  try {
+    process.env.HB_HOME = home;
+    process.env.ARCHON_HOME = base;
+    process.env.PM_ROOT = root;
+    process.env.PM_BASE = base;
+    fs.mkdirSync(base, { recursive: true });
+    fs.mkdirSync(project, { recursive: true });
+    git(project, 'init', '-q', '-b', 'main');
+    git(project, 'config', 'user.email', 'tests@example.invalid');
+    git(project, 'config', 'user.name', 'hb tests');
+    const legacy = install('legacy-1.0.0', '0.14.0');
+    writeFile(path.join(project, 'a.txt'), 'x\n');
+    git(project, 'add', '-A');
+    git(project, 'commit', '-qm', 'legacy release');
+    const baseline = git(project, 'rev-parse', 'HEAD').trim();
+    const run = '4b0e1a2c-0000-4000-8000-000000000001';
+    // The model-free run the pre-routing 0.14.0 host started: its provenance, worktree and detail are those of the run.
+    const wt = path.join(root, 'wt');
+    fs.mkdirSync(wt);
+    installWorkflows(wt, legacy.dir);
+    const artifacts = path.join(root, 'artifacts/runs', run);
+    writeJson(path.join(artifacts, 'provenance.json'), { run, workflow: 'pm', task: '', release: legacy.id, lockFingerprint: legacy.active.lockFingerprint, builder, baseline });
+    writeFile(path.join(root, 'detail.json'), JSON.stringify({
+      id: run, workflow_name: 'pm', status: 'completed', user_message: 'legacy run', working_path: wt,
+      transcript_path: path.join(root, 'logs', `${run}.jsonl`), started_at: '2026-11-29T10:00:00.000Z',
+      completed_at: '2026-11-29T10:01:00.000Z', checkout_baseline: { commit: baseline }, nodes: [{ nodeId: 'ok', state: 'completed', outputPreview: 'ok' }],
+    }));
+    writeFile(path.join(root, 'legacy.json'), JSON.stringify({ runs: [{ id: run, workflow_name: 'pm', status: 'completed', user_message: 'legacy run', started_at: '2026-11-29T10:00:00.000Z' }], total: 1 }));
+    writeFile(path.join(root, 'selected.json'), JSON.stringify({ runs: [], total: 0 }));
+    const shim = path.join(root, 'shim.cjs');
+    writeFile(shim, SHIM);
+    process.env.NODE_OPTIONS = `${previous.NODE_OPTIONS ?? ''} --require=${JSON.stringify(shim)}`.trim();
+    // The scratch cutover: the project now pins 0.17.1, and each engine has its own home.
+    install('candidate-1.0.0', '0.17.1');
+    git(project, 'add', '-A');
+    git(project, 'commit', '-qm', 'candidate release');
+    for (const version of ['0.14.0', '0.17.1']) {
+      const bin = path.join(home, '.dev-harness/tools/archon', version, EXE);
+      fs.mkdirSync(path.dirname(bin), { recursive: true });
+      fs.copyFileSync(process.execPath, bin);
+    }
+    const waited = spawnSync(process.execPath, [HB, 'run', '--wait', run, '--as', 'fixture:actor', '--project', project, '--json'], {
+      cwd: project, encoding: 'utf8', env: process.env, windowsHide: true, timeout: 120000,
+    });
+    assert.equal(waited.status, 0, `${waited.stdout}\n${waited.stderr}`);
+    const summary = JSON.parse(waited.stdout);
+    assert.deepEqual([summary.run, summary.status, summary.verdict], [run, 'completed', 'passed']);
+    // The run keeps its original identity: id, baseline and the release it started on.
+    const record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8'));
+    assert.deepEqual([record.run, record.baseline, record.verdict], [run, baseline, 'passed']);
+    assert.equal(record.provenance.release, legacy.id);
+    const lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.ok(lines.some((l) => l.run === run && l.verdict === 'passed' && l.release === legacy.id), lines.join('\n'));
+  } finally {
+    for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // The real rehearsal. Both engines come from the read-only source store and are verified by digest; every Archon home is

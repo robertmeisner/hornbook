@@ -15,7 +15,9 @@ import { branchName, leftoverCommand, supervisionOf, unconfirmedCleanup } from '
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { builderIdentity } from '../src/build.mjs';
+import { hashFile, walk } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
@@ -57,7 +59,7 @@ fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test',
 spawnSync('git', ['add', '-f', '.harness/active.json', '.harness/ledger.json'], { cwd: p, windowsHide: true });
 spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
 const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
-importHost(ROOT, builder, { HB_HOME: home });
+const host = importHost(ROOT, builder, { HB_HOME: home });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER }));
 const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, process.env[k]]));
@@ -65,9 +67,10 @@ Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.rep
 after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
+// A record file read while its writer appends can end mid-line; an unparsable line is simply not written yet.
+const jsonLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }) : []);
 const calls = (sub) => {
-  const f = path.join(STATE, 'argv.jsonl');
-  const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const all = jsonLines(path.join(STATE, 'argv.jsonl'));
   return sub ? all.filter((a) => a[0] === sub) : all;
 };
 // The supervisor's spend poll is a --verbose get; a launcher's confirmation read never is, so a launch that stops at
@@ -75,7 +78,7 @@ const calls = (sub) => {
 const launcherGets = () => calls('get').filter((a) => !a.includes('--verbose'));
 // EPERM means a process exists that this one may not signal; only ESRCH means it is gone.
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
-const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+const runsLines = () => jsonLines(path.join(p, '.harness/runs.jsonl'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Polls a condition the code reaches on its own; the limit only turns a missing event into a failure. It is generous
 // because the stand-in Archon starts in about a second on Windows and several suite files share the machine.
@@ -105,7 +108,11 @@ const server = net.createServer((sock) => {
 });
 await new Promise((r) => server.listen(PIPE, r));
 after(() => { server.close(); for (const sock of sockets) sock.destroy(); });
-const peer = (role) => until(() => peers.find((x) => x.role === role && !x.taken), `the stand-in ${role}`).then((x) => { x.taken = true; return x; });
+const peer = (role, launcher) => until(() => {
+  const found = peers.find((x) => x.role === role && !x.taken);
+  if (!found && launcher?.result) throw new Error(JSON.stringify(launcher.result));
+  return found;
+}, `the stand-in ${role}`).then((x) => { x.taken = true; return x; });
 
 // Everything a test starts is ended at its end, so no process or folder is left behind. Each record a started process
 // wrote about itself in STATE is ended separately, even after an assertion failed; the supervisor records itself too.
@@ -333,6 +340,180 @@ process.stdin.resume();`;
   assert.equal(summary.status, 'completed');
   assert.notEqual(summary.verdict, 'running');
   assert.ok(fs.existsSync(path.join(artifacts, 'run-record.json')));
+});
+
+const launchCli = (project, ...args) => {
+  const child = spawn(process.execPath, [path.join(host, 'bin/hb.mjs'), ...args, '--project', project], {
+    env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const launcher = { child };
+  launcher.done = new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code) => {
+      launcher.result = { code, stdout, stderr };
+      resolve(launcher.result);
+    });
+  });
+  return launcher;
+};
+
+const positionalGroom = (project, id) => launchCli(project, 'run', 'hornbook-groom', id, '--as', 'claude:test', '--no-worktree', '--detach');
+const otherId = 'fedcba98-7654-4321-abcd-0123456789ab';
+const allowAnotherRun = () => {
+  for (const name of ['print.none', 'run.unlisted']) fs.rmSync(path.join(STATE, name), { force: true });
+  fs.writeFileSync(path.join(STATE, 'run.id'), otherId);
+};
+
+test('the task launch window stays locked before naming and until inventory visibility', async (t) => {
+  t.after(cleanup);
+  flag('print.none', 'run.unlisted');
+  const first = positionalGroom(p, 'DH-71');
+  t.after(() => endTree(first.child, { graceMs: 0 }));
+  const run = await peer('run');
+  allowAnotherRun();
+  const blocked = await positionalGroom(p, 'DH-71').done;
+  assert.equal(blocked.code, 1, 'a competing launch must refuse before Archon prints an ID');
+  assert.match(blocked.stderr, /delivery lock.*DH-71/);
+  assert.equal(calls('run').length, 1);
+  run.sock.write('name');
+  await until(() => runsLines().some((line) => line.run === UUID), 'the printed ID to be journaled');
+  const named = await positionalGroom(p, 'DH-71').done;
+  assert.equal(named.code, 1);
+  assert.match(named.stderr, new RegExp(UUID));
+  assert.equal(calls('run').length, 1, 'the printed ID does not release the lock');
+  publishStandInState(fs, STATE, { runs: [{ id: UUID, workflow_name: 'hornbook-groom', user_message: 'DH-71', status: 'running',
+    metadata: { execution_owner: { host: os.hostname(), pid: run.pid }, workflow_source: { origin: p } } }] });
+  assert.equal((await first.done).code, 0);
+  const unrelated = await positionalGroom(p, 'DH-72').done;
+  assert.equal(unrelated.code, 0, unrelated.stderr);
+  assert.equal(JSON.parse(unrelated.stdout).run, otherId);
+  assert.equal(calls('run').length, 2);
+});
+
+function deliveryProject() {
+  const { project } = setup();
+  const release = path.join(project, '.harness/releases/test');
+  fs.cpSync(relDir, release, { recursive: true });
+  fs.cpSync(path.join(project, '.harness/bin'), path.join(release, 'bin'), { recursive: true });
+  const releaseFile = path.join(release, 'release.json');
+  const installed = { ...JSON.parse(fs.readFileSync(releaseFile, 'utf8')), content: releaseContent(release) };
+  fs.writeFileSync(releaseFile, JSON.stringify(installed));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content: installed.content, lockFingerprint, builder }));
+  installWorkflows(project, release);
+  const preexisting = Object.fromEntries(walk(path.join(project, '.harness/bin'))
+    .map((file) => [`.harness/bin/${file}`, hashFile(path.join(project, '.harness/bin', file))]));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), reused: {}, preexisting }));
+  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin', '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml');
+  git(project, 'commit', '-qm', 'activate test release');
+  git(project, 'push', '-q', 'origin', 'main');
+  return project;
+}
+
+for (const foreground of [true, false]) test(`the naming barrier covers ${foreground ? 'delivery before run' : 'run before delivery'}`, async (t) => {
+  t.after(cleanup);
+  const project = deliveryProject();
+  const ledgerGroom = () => launchCli(project, 'run', 'hornbook-groom', '--task', 'DH-1', '--as', 'claude:coord');
+  const deliverGroom = () => launchCli(project, 'deliver', 'DH-1', '--as', 'claude:coord', '--admission', 'fixture capacity');
+  const [start, compete] = foreground ? [deliverGroom, ledgerGroom] : [ledgerGroom, deliverGroom];
+  flag('print.none', 'run.unlisted');
+  const first = start();
+  t.after(() => endTree(first.child, { graceMs: 0 }));
+  const who = await peer('run', first);
+  allowAnotherRun();
+  flag('run.completes');
+  const early = await compete().done;
+  assert.match(early.stderr + early.stdout, /delivery lock.*DH-1/);
+  assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the ID is printed');
+  who.sock.write('name');
+  const journal = path.join(project, '.harness/runs.jsonl');
+  await until(() => fs.existsSync(journal) && fs.readFileSync(journal, 'utf8').includes(UUID), 'the printed ID to be journaled');
+  const named = await compete().done;
+  assert.match(named.stderr + named.stdout, new RegExp(UUID));
+  assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the printed ID is listed');
+  const message = calls('run')[0].at(-1);
+  publishStandInState(fs, STATE, { runs: [{ id: UUID, workflow_name: 'hornbook-groom', user_message: message, status: 'running',
+    metadata: { execution_owner: { host: os.hostname(), pid: who.pid }, workflow_source: { origin: project } } }] });
+  if (foreground) {
+    await until(() => !fs.existsSync(path.join(project, '.git/hb/delivery.lock')), 'the project lock to be released');
+  } else assert.equal((await first.done).code, 0);
+  assert.equal((await positionalGroom(project, 'DH-2').done).code, 0);
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  state.runs.find((row) => row.id === UUID).status = 'completed';
+  publishStandInState(fs, STATE, state);
+  who.sock.end();
+  await first.done;
+});
+
+test('a complete scope fallback distinguishes a linked worktree from a foreign task and refuses an incomplete list', async (t) => {
+  t.after(cleanup);
+  const linked = path.join(root, 'inventory-link'), foreign = path.join(root, 'inventory-foreign');
+  git(p, 'worktree', 'add', '--detach', linked, 'HEAD');
+  fs.mkdirSync(foreign);
+  git(foreign, 'init', '-q');
+  flag('runs.fallback');
+  let answer = await positionalGroom(p, 'DH-77').done;
+  assert.equal(answer.code, 0, answer.stderr);
+  assert.equal(calls('run').length, 1, 'a first task groom succeeds on an empty scope fallback');
+  const row = (origin, workflow_name) => ({ id: otherId, workflow_name, status: 'paused', user_message: 'DH-73', metadata: { workflow_source: { origin } } });
+  publishStandInState(fs, STATE, { runs: [row(linked, 'hornbook-task')] });
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 1, 'a paused build of the same task blocks a groom across linked worktrees');
+  assert.match(answer.stderr, new RegExp(`hb run --check ${otherId}`));
+  assert.equal(calls('run').length, 1);
+  publishStandInState(fs, STATE, { runs: [row(path.join(root, 'unknown-checkout'), 'hornbook-groom')] });
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 1);
+  assert.match(answer.stderr, /cannot attribute potentially conflicting run/);
+  assert.equal(calls('run').length, 1);
+  const liveBuild = { ...row(linked, 'hornbook-task'), id: '01234567-89ab-4cde-abcd-0123456789ab',
+    status: 'running', user_message: 'Backlog task DH-75 (version abc): Other task' };
+  const staleBuild = { id: '22222222-3333-4444-8555-666666666666', workflow_name: 'hornbook-task', status: 'running',
+    user_message: 'Backlog task DH-73 (version abc): Stale task',
+    metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID }, workflow_source: { origin: linked } } };
+  publishStandInState(fs, STATE, { runs: [row(foreign, 'hornbook-groom'), liveBuild, staleBuild] });
+  flag('runs.incomplete');
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 1);
+  assert.match(answer.stderr, /complete Archon run inventory/);
+  assert.equal(calls('run').length, 1);
+  fs.unlinkSync(path.join(STATE, 'runs.incomplete'));
+  fs.writeFileSync(path.join(STATE, 'run.id'), '33333333-4444-4555-8666-777777777777');
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 0, answer.stderr);
+  assert.equal(calls('run').length, 2, 'a foreign groom, unrelated live build and proven stale run do not block a launch');
+  const invalid = path.join(p, '.git/hb/launch-DH-76.json');
+  fs.writeFileSync(invalid, 'null');
+  t.after(() => fs.rmSync(invalid, { force: true }));
+  answer = await positionalGroom(p, 'DH-76').done;
+  assert.equal(answer.code, 1);
+  assert.match(answer.stderr, /invalid task launch attempt/);
+  assert.equal(calls('run').length, 2, 'invalid attempt evidence cannot be treated as absence');
+});
+
+test('a linked worktree cannot race an attempt after its detached launcher exits', async (t) => {
+  t.after(cleanup);
+  const linked = path.join(root, 'attempt-link');
+  git(p, 'worktree', 'add', '--detach', linked, 'HEAD');
+  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(linked, '.harness/releases/test'), { recursive: true });
+  flag('print.none', 'run.unlisted', 'runs.fallback');
+  const first = positionalGroom(p, 'DH-74');
+  t.after(() => endTree(first.child, { graceMs: 0 }));
+  const run = await peer('run');
+  assert.equal(first.child.kill('SIGKILL'), true, 'only the original launcher exits');
+  await first.done;
+  allowAnotherRun();
+  const held = await positionalGroom(linked, 'DH-74').done;
+  assert.equal(held.code, 1, 'the first Archon process can still register');
+  assert.match(held.stderr, /^hb: launch deferred: launch attempt for DH-74 may still register/m);
+  assert.equal(calls('run').length, 1);
+  run.sock.end();
+  await until(() => startTimeOf(run.pid) !== run.startTime, 'the unnamed Archon process to exit');
+  const retry = await positionalGroom(linked, 'DH-74').done;
+  assert.equal(retry.code, 0, retry.stderr);
+  assert.equal(calls('run').length, 2);
 });
 
 // The record a stand-in process wrote about itself in STATE: a bounded wait, so a missing record fails the case.
@@ -602,14 +783,8 @@ for (const remaining of [0.5, 0]) {
 }
 
 test('expired confirmation preserves the actual task delivery launch proof', async (t) => {
-  const { project } = setup();
+  const project = deliveryProject();
   t.after(cleanup);
-  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
-  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
-  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
-  git(project, 'add', '-f', '.harness/ledger.json');
-  git(project, 'commit', '-qm', 'activate test release');
-  git(project, 'push', '-q', 'origin', 'main');
   makeReady(project, 'DH-1');
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   const journal = path.join(project, '.harness/runs.jsonl');

@@ -36,7 +36,7 @@ function docRow(text, name) {
 }
 
 const CASE = 'a task that adds or changes a ledger receipt, a field or a record shape';
-const SEVERITY = 'a statement the reader contradicts is a blocker';
+const SEVERITY = 'statement the reader contradicts is a blocker';
 
 test('the grill-risk prompt requires the previous release reader check for a ledger change', () => {
   const body = nodeBody(read('components/workflows/hornbook-groom/hornbook-groom.yaml'), 'grill-risk');

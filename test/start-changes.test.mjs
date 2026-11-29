@@ -11,6 +11,7 @@ import { markOriented } from '../src/session.mjs';
 import { activate, readActive } from '../src/project.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
+import { noHbPath } from './path-tools.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -342,7 +343,8 @@ test('older-project guidance can be read locally before activation; current star
 
 test('missing or unreadable installed guide entries keep the update/start route for an older hb', () => {
   const project = navigationProject({ version: '99.0.0', fingerprint: HASH('d') });
-  const hb = hbIn(project, envOf(scriptTree));
+  // No hb on the PATH, so the origin is this clone by path whatever this machine has installed.
+  const hb = hbIn(project, { ...envOf(scriptTree), PATH: noHbPath(tmp('tools')) });
   const stored = path.join(project, '.harness/releases', R1, 'skills/hb-guide/SKILL.md');
   fs.unlinkSync(stored);
   const fallback = hb('guide');

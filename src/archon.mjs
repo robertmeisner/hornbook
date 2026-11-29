@@ -740,11 +740,13 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     // in the runs report. A failed node with no error text is left out.
     nodeErrors: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string').map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 300)]).filter(([, text]) => text)),
   };
-  recovery?.verify();
-  if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   // A credits-exhausted failure, or a limit whose reset is later than the five-minute window, is kept in the project
-  // state folder from the check that recorded it: a launch-time read of the journal cannot see either later.
-  recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [] });
+  // state folder by the check that first records the run: a launch-time read of the journal cannot see either later, and
+  // a later re-check of an old run must not re-add a hold the coordinator has cleared.
+  const firstRecord = !exists(path.join(artifacts, 'run-record.json'));
+  recovery?.verify();
+  if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [] });
+  if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
   appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
   return record;

@@ -100,7 +100,8 @@ export function clearHold(project, route) {
 }
 
 // The failures of the blocked runs this project recorded in the last five minutes, from the journal row and the run
-// record it links. A later reset time in the error text wins over the window.
+// record it links. A later reset time in the error text wins over the window. A credits failure is left to the stored
+// hold: its journal row must not keep a route held once the coordinator has cleared that hold.
 function journalHolds(project, now) {
   let text;
   try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
@@ -124,11 +125,11 @@ function journalHolds(project, now) {
       const route = routeKey(binding?.provider, binding?.requestedModel ?? binding?.model);
       if (!route) continue;
       const failure = classifyFailure(error);
-      if (!failure) continue;
+      if (!failure || failure.kind === 'credits') continue;
       const reset = failure.reset ? Date.parse(failure.reset) : NaN;
       const untilMs = Math.max(recorded + HOLD_MS, Number.isFinite(reset) ? reset : 0);
       if (untilMs <= now) continue;
-      out.push({ route, credits: failure.kind === 'credits', until: new Date(untilMs).toISOString(),
+      out.push({ route, credits: false, until: new Date(untilMs).toISOString(),
         at: row.at ?? null, error: error.replace(/\s+/g, ' ').trim().slice(0, 300), run: row.run, source: 'journal' });
     }
   }

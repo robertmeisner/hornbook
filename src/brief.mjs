@@ -157,8 +157,9 @@ function elapsed(start, now) {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
-// A hornbook-task run paused at its decision wait: every coordinator item and the exact command that answers the pause.
-// A pause anywhere else, or one whose evidence cannot be read, adds nothing and keeps the plain row.
+// A hornbook-task run paused at its decision wait: every coordinator item and the next command. The check records the
+// paused run's artifacts, which `hb task interpret` reads before the coordinator answers the wait; the brief writes
+// nothing itself, so a coordinator who saw the pause here runs that check first.
 function decisionOf(r, client) {
   if (currentWorkflow(r.workflow_name) !== 'hornbook-task' || r.status !== 'paused') return {};
   let detail = r;
@@ -166,7 +167,7 @@ function decisionOf(r, client) {
   const wait = decisionWaitOf(detail);
   if (!wait) return {};
   const artifacts = runArtifactsOf(detail, r.id);
-  return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --answer ${r.id} --as <you>` };
+  return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --check ${r.id} --as <you>` };
 }
 
 const activeRow = (r, now, client) => ({

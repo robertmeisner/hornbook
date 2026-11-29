@@ -1314,7 +1314,11 @@ const commands = {
       process.exitCode = 1;
     }
     for (const w of r.ledgerWrites ?? []) console.log(`ledger written during the run: ${w}`);
-    if (r.verdict === 'paused' && r.decisionWait) console.log(`paused for a coordinator decision${r.decisionWait.items?.length ? `: ${r.decisionWait.items.join('; ')}` : ''}; record every answer, then continue with: hb run --answer ${r.run} --as ${actor ?? '<you>'}`);
+    if (r.verdict === 'paused' && r.decisionWait) {
+      // The check also records the paused run's artifacts, so the coordinator can record each answer here and continue.
+      const task = String(r.provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
+      console.log(`paused for a coordinator decision${r.decisionWait.items?.length ? `: ${r.decisionWait.items.join('; ')}` : ''}; record each answer with hb task interpret ${task ?? '<ID>'} --run ${r.run} --question '<item>' (then --criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>'), then continue with: hb run --answer ${r.run} --as ${actor ?? '<you>'}`);
+    }
     else if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;
     // The recorded task's next step for this actor, as every write words it; on stderr, so stdout keeps the run's JSON.

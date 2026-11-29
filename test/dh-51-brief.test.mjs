@@ -498,8 +498,9 @@ describe('hb brief: the whole project', () => {
     const active = result.runs.active[0];
     assert.equal(active.decision, true);
     assert.deepEqual(active.items, ['coordinator: choose one', 'coordinator: confirm the path']);
-    assert.equal(active.next, 'hb run --answer run-decision --as <you>');
-    assert.match(briefText(result), /runs in progress\n {2}run-deci hornbook-task DH-7 paused decision: coordinator: choose one; coordinator: confirm the path; next: hb run --answer run-decision --as <you>/);
+    // The brief writes nothing; hb run --check records the pause so hb task interpret can find the run.
+    assert.equal(active.next, 'hb run --check run-decision --as <you>');
+    assert.match(briefText(result), /runs in progress\n {2}run-deci hornbook-task DH-7 paused decision: coordinator: choose one; coordinator: confirm the path; next: hb run --check run-decision --as <you>/);
   });
 
   test('runs to record lists finished workflow runs, a checked adjudication, and ignores a paused or untimed check line', () => {

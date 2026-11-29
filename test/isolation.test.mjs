@@ -46,10 +46,11 @@ test('isolatedEnv removes the launching shell\'s hb, Claude and provider variabl
     CLAUDE_CONFIG_DIR: 'C:/claude', ANTHROPIC_API_KEY: 'made-up', ANTHROPIC_BASE_URL: 'https://example.invalid',
     CLAUDE_API_KEY: 'made-up', CLAUDE_CODE_OAUTH_TOKEN: 'made-up', DEEPSEEK_API_KEY: 'made-up', OPENAI_API_KEY: 'made-up', GEMINI_API_KEY: 'made-up',
   }, dir);
-  for (const k of ['HB_CLAUDE_CONFIG_DIR', 'HB_ACTOR', 'HB_READONLY', 'HB_HOME', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL',
+  for (const k of ['HB_CLAUDE_CONFIG_DIR', 'HB_ACTOR', 'HB_READONLY', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL',
     'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY']) {
     assert.equal(env[k], undefined, k);
   }
+  assert.equal(env.HB_HOME, path.join(dir, 'iso-hb-home'), 'the launcher HB_HOME is replaced by the isolated one');
   assert.equal(env.PATH, 'kept');
   assert.equal(env.HB_TEST_RESULTS, 'results.json');
   assert.equal(env.HB_TEST_REAL_HOME, 'C:/account');

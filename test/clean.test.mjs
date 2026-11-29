@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { clone, git, makeProject, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { git, importCommits, makeProject, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { hashFile, walk } from '../src/util.mjs';
@@ -207,19 +207,17 @@ function integrationFixture({ receipt = true } = {}) {
   return { ...f, p, target, launch, branch, run, journal, journalFile, receiptFile, receiptBody };
 }
 
-// Commits files (path -> text) on origin's hb/backlog from a fresh clone and pushes them; drives a concurrent ledger
-// writer. A file that is not valid JSON makes a malformed receipt.
+// Commits files (path -> text) on origin's hb/backlog with one fast-import; a file that is not valid JSON makes a
+// malformed receipt.
 function pushLedger(f, files) {
-  const dir = clone(tmp(), f.remote, 'ledger');
-  const has = spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/remotes/origin/hb/backlog'], { cwd: dir, windowsHide: true });
-  git(dir, 'checkout', '-q', '-B', 'hb/backlog', has.status === 0 ? 'origin/hb/backlog' : 'origin/main');
-  for (const [name, text] of Object.entries(files)) {
-    fs.mkdirSync(path.join(dir, path.dirname(name)), { recursive: true });
-    fs.writeFileSync(path.join(dir, name), text);
+  try {
+    const has = spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/heads/hb/backlog'], { cwd: f.remote, windowsHide: true });
+    if (has.status !== 0) execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'refs/heads/main'], { cwd: f.remote, windowsHide: true });
+    importCommits(f.remote, 'refs/heads/hb/backlog', [{ files, message: 'ledger update' }]);
+    return { status: 0, stderr: '' };
+  } catch (e) {
+    return { status: 1, stderr: String(e.message) };
   }
-  git(dir, 'add', '--', ...Object.keys(files));
-  git(dir, 'commit', '-qm', 'ledger update');
-  return spawnSync('git', ['push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog'], { cwd: dir, encoding: 'utf8', windowsHide: true });
 }
 
 // origin's hb/backlog commit, or null.

@@ -26,24 +26,34 @@ const gateRun = (p, args, input) => spawnSync(process.execPath, [GATE, ...args],
 const rechecks = (p) => history(p).filter((r) => r.type === 'recheck');
 const receiptOf = (p, file) => JSON.parse(blob(p, `origin/hb/backlog:${file}`).toString('utf8'));
 
-// Rewrites a ledger receipt in a new commit on the origin backlog branch, as a rewritten ledger would.
+// Rewrites a ledger receipt in a new commit on the origin backlog branch, as a rewritten ledger would. The bare remote
+// is read and extended in place (one fast-import), then one fetch brings the commit to the clone, where later reads look.
+const remotes = new Map();
+const remoteOf = (p) => {
+  if (!remotes.has(p)) remotes.set(p, git(p, 'remote', 'get-url', 'origin'));
+  return remotes.get(p);
+};
+const remoteGit = (remote, ...args) => {
+  const r = spawnSync('git', ['--git-dir', remote, ...args], { encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
 function rewriteReceipt(p, file, mutate) {
-  git(p, 'fetch', '-q', 'origin');
-  const parent = git(p, 'rev-parse', 'origin/hb/backlog');
-  const receipt = JSON.parse(blob(p, `${parent}:${file}`).toString('utf8'));
+  const remote = remoteOf(p);
+  const parent = remoteGit(remote, 'rev-parse', 'refs/heads/hb/backlog');
+  const receipt = JSON.parse(remoteGit(remote, 'cat-file', 'blob', `${parent}:${file}`));
   mutate(receipt);
-  const env = { ...process.env, GIT_INDEX_FILE: path.join(fs.mkdtempSync(path.join(TEST_TMP, 'hb-index-')), 'index') };
-  const plumbing = (args, input) => {
-    const r = spawnSync('git', args, { cwd: p, env, input, encoding: 'utf8', windowsHide: true });
-    assert.equal(r.status, 0, r.stderr);
-    return r.stdout.trim();
-  };
-  plumbing(['read-tree', parent]);
-  const object = plumbing(['hash-object', '-w', '--stdin'], JSON.stringify(receipt));
-  plumbing(['update-index', '--add', '--cacheinfo', `100644,${object},${file}`]);
-  const tree = plumbing(['write-tree']);
-  const commit = plumbing(['commit-tree', tree, '-p', parent, '-m', 'rewrite receipt']);
-  plumbing(['push', '-q', 'origin', `${commit}:refs/heads/hb/backlog`]);
+  const data = (bytes) => Buffer.concat([Buffer.from(`data ${bytes.length}\n`), bytes, Buffer.from('\n')]);
+  const stream = Buffer.concat([
+    Buffer.from('commit refs/heads/hb/backlog\nmark :1\ncommitter t <t@example.com> 1760000000 +0000\n'),
+    data(Buffer.from('rewrite receipt\n')), Buffer.from(`from ${parent}\n`),
+    Buffer.from(`M 100644 inline ${file}\n`), data(Buffer.from(JSON.stringify(receipt))),
+    Buffer.from('get-mark :1\ndone\n'),
+  ]);
+  const res = spawnSync('git', ['--git-dir', remote, 'fast-import', '--quiet', '--done'], { input: stream, encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr);
+  git(p, 'fetch', '-q', 'origin');
+  return res.stdout.trim().split('\n').find((line) => /^[0-9a-f]{40}$/.test(line));
 }
 
 function grill(p, findings, as = 'claude:reviewer') {
@@ -109,7 +119,8 @@ function fakeArchon(p, root, run, prop, subject) {
   const plat = `${process.platform}-${process.arch}`;
   const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(archon), { recursive: true });
-  fs.copyFileSync(process.execPath, archon);
+  // A hard link is the same executable without copying the whole binary; another filesystem falls back to a copy.
+  try { fs.linkSync(process.execPath, archon); } catch { fs.copyFileSync(process.execPath, archon); }
   const relDir = path.join(p, '.harness/releases/test');
   fs.mkdirSync(relDir, { recursive: true });
   const gates = { 'hornbook-recheck': ['provenance', 'final-gate'] };

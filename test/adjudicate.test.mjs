@@ -183,7 +183,8 @@ function fakeArchon(p, root, run, prop, subject) {
   const plat = `${process.platform}-${process.arch}`;
   const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(archon), { recursive: true });
-  fs.copyFileSync(process.execPath, archon);
+  // A hard link is the same executable without copying the whole binary; another filesystem falls back to a copy.
+  try { fs.linkSync(process.execPath, archon); } catch { fs.copyFileSync(process.execPath, archon); }
   const relDir = path.join(p, '.harness/releases/test');
   fs.mkdirSync(relDir, { recursive: true });
   const gates = { 'hornbook-adjudicate': ['provenance', 'final-gate'] };

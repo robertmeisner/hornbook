@@ -238,7 +238,42 @@ test('AC #1 completion cohort fixture reports lead and cycle medians with usable
   f.ledger.init('2026-11-01T00:00:00Z');
 
   // Regular completion 1: lead 2h (02:00 -> 04:00), cycle 1h (03:00 -> 04:00)
+  // Regular completion 2: lead 9h (01:00 -> 10:00), cycle 3h (07:00 -> 10:00)
+  // Direct delivery 3: lead 6h (06:00 -> 12:00), no READY start
+  // Open import 4: migrated at READY (08:00), completed at 14:00 -> missing lead & cycle starts
+  // Import already at DONE 5: snapshot only (09:00), seeded for deduplication -> contributes 0
   const t1 = f.ledger.taskSpec('APP-1', { created_date: '2026-11-02 02:00' });
+  const t2 = f.ledger.taskSpec('APP-2', { created_date: '2026-11-02 01:00' });
+  const t3 = f.ledger.taskSpec('APP-3', { created_date: '2026-11-02 06:00' });
+  const t4 = f.ledger.taskSpec('APP-4', { created_date: '2026-10-20', status: 'READY' });
+  const t5 = f.ledger.taskSpec('APP-5', { created_date: '2026-10-10', status: 'DONE' });
+
+  const c1 = f.makeCodeCommit(f.baseCommit, 'app-1');
+  const c2 = f.makeCodeCommit(f.baseCommit, 'app-2');
+  const c3 = f.makeCodeCommit(f.baseCommit, 'app-3');
+  const c4 = f.makeCodeCommit(f.baseCommit, 'app-4');
+
+  const v1 = f.ledger.receipt('APP-1', 'verify', 'claude:coord', 'coordinator', '2026-11-02T03:30:00Z', {
+    integrated: c1, integration: 'main', range: { base: f.baseCommit, head: c1 }, reviewedHead: c1, checks: [{ name: 'test', exitCode: 0 }],
+  });
+  const v2 = f.ledger.receipt('APP-2', 'verify', 'claude:coord', 'coordinator', '2026-11-02T09:00:00Z', {
+    integrated: c2, integration: 'main', range: { base: f.baseCommit, head: c2 }, reviewedHead: c2, checks: [{ name: 'test', exitCode: 0 }],
+  });
+  const rev3 = f.ledger.receipt('APP-3', 'review', 'claude:rev', 'coordinator', '2026-11-02T11:00:00Z', {
+    base: f.baseCommit, head: c3, verdict: 'approve', findings: [],
+  });
+  const dir3 = f.ledger.receipt('APP-3', 'direct', 'human:alice', 'owner', '2026-11-02T11:00:00Z', {
+    route: 'direct', taskVersion: t3.version, integrated: c3, integration: 'main',
+    range: { base: f.baseCommit, head: c3 }, files: ['app-3.txt'], implementers: ['codex:w1'],
+    review: { receipt: rev3[0], reviewer: 'claude:rev' },
+    checks: [{ name: 'test', command: 'npm test', exitCode: 0 }], checksCommit: c3, channel: 'direct fix',
+  });
+  const v4 = f.ledger.receipt('APP-4', 'verify', 'claude:coord', 'coordinator', '2026-11-02T13:00:00Z', {
+    integrated: c4, integration: 'main', range: { base: f.baseCommit, head: c4 }, reviewedHead: c4, checks: [{ name: 'test', exitCode: 0 }],
+  });
+
+  // Commits in chronological first-parent order:
+  f.ledger.commit('2026-11-02T01:00:00Z', [[t2.file, t2.raw]]);
   f.ledger.commit('2026-11-02T02:00:00Z', [[t1.file, t1.raw]]);
   f.ledger.commit('2026-11-02T02:30:00Z', [
     f.ledger.receipt('APP-1', 'draft', 'claude:drafter', 'coordinator', '2026-11-02T02:30:00Z', { taskVersion: t1.version }),
@@ -247,10 +282,6 @@ test('AC #1 completion cohort fixture reports lead and cycle medians with usable
   f.ledger.commit('2026-11-02T03:00:00Z', [
     f.ledger.receipt('APP-1', 'po-decision', 'human:alice', 'po', '2026-11-02T03:00:00Z', { outcome: 'approve', taskVersion: t1.version, channel: 'approved' }),
   ]);
-  const c1 = f.makeCodeCommit(f.baseCommit, 'app-1');
-  const v1 = f.ledger.receipt('APP-1', 'verify', 'claude:coord', 'coordinator', '2026-11-02T03:30:00Z', {
-    integrated: c1, integration: 'main', range: { base: f.baseCommit, head: c1 }, reviewedHead: c1, checks: [{ name: 'test', exitCode: 0 }],
-  });
   f.ledger.commit('2026-11-02T03:30:00Z', [
     f.ledger.receipt('APP-1', 'claim', 'codex:w1', 'implementer', '2026-11-02T03:10:00Z', { taskVersion: t1.version, branch: 'hb/task/APP-1', baseline: f.baseCommit }),
     f.ledger.receipt('APP-1', 'run', 'codex:w1', 'implementer', '2026-11-02T03:20:00Z', { run: 'r1', head: c1, verdict: 'passed' }),
@@ -260,59 +291,33 @@ test('AC #1 completion cohort fixture reports lead and cycle medians with usable
   f.ledger.commit('2026-11-02T04:00:00Z', [
     f.ledger.receipt('APP-1', 'owner-decision', 'human:alice', 'owner', '2026-11-02T04:00:00Z', { outcome: 'accept', verify: v1[0], channel: 'ok' }),
   ]);
-
-  // Regular completion 2: lead 9h (01:00 -> 10:00), cycle 3h (07:00 -> 10:00)
-  const t2 = f.ledger.taskSpec('APP-2', { created_date: '2026-11-02 01:00' });
-  f.ledger.commit('2026-11-02T01:00:00Z', [[t2.file, t2.raw]]);
   f.ledger.commit('2026-11-02T05:00:00Z', [
     f.ledger.receipt('APP-2', 'draft', 'claude:drafter', 'coordinator', '2026-11-02T05:00:00Z', { taskVersion: t2.version }),
     f.ledger.receipt('APP-2', 'grill', 'codex:reviewer', 'coordinator', '2026-11-02T05:00:00Z', { taskVersion: t2.version, findings: [] }),
   ]);
+  f.ledger.commit('2026-11-02T06:00:00Z', [[t3.file, t3.raw]]);
   f.ledger.commit('2026-11-02T07:00:00Z', [
     f.ledger.receipt('APP-2', 'po-decision', 'human:alice', 'po', '2026-11-02T07:00:00Z', { outcome: 'approve', taskVersion: t2.version, channel: 'approved' }),
   ]);
-  const c2 = f.makeCodeCommit(f.baseCommit, 'app-2');
-  const v2 = f.ledger.receipt('APP-2', 'verify', 'claude:coord', 'coordinator', '2026-11-02T09:00:00Z', {
-    integrated: c2, integration: 'main', range: { base: f.baseCommit, head: c2 }, reviewedHead: c2, checks: [{ name: 'test', exitCode: 0 }],
-  });
+  f.ledger.commit('2026-11-02T08:00:00Z', [
+    [t4.file, t4.raw],
+    f.ledger.receipt('APP-4', 'migrated', 'claude:coord', 'coordinator', '2026-11-02T08:00:00Z', { legacyStage: 'READY', history: 'old.md#APP-4', taskVersion: t4.version }),
+  ]);
   f.ledger.commit('2026-11-02T09:00:00Z', [
     f.ledger.receipt('APP-2', 'claim', 'codex:w1', 'implementer', '2026-11-02T08:00:00Z', { taskVersion: t2.version, branch: 'hb/task/APP-2', baseline: f.baseCommit }),
     f.ledger.receipt('APP-2', 'run', 'codex:w1', 'implementer', '2026-11-02T08:30:00Z', { run: 'r2', head: c2, verdict: 'passed' }),
     f.ledger.receipt('APP-2', 'review', 'claude:rev', 'coordinator', '2026-11-02T08:45:00Z', { base: f.baseCommit, head: c2, findings: [] }),
     v2,
+    [t5.file, t5.raw],
+    f.ledger.receipt('APP-5', 'migrated', 'claude:coord', 'coordinator', '2026-11-02T09:00:00Z', { legacyStage: 'DONE', history: 'old.md#APP-5', taskVersion: t5.version }),
   ]);
   f.ledger.commit('2026-11-02T10:00:00Z', [
     f.ledger.receipt('APP-2', 'owner-decision', 'human:alice', 'owner', '2026-11-02T10:00:00Z', { outcome: 'accept', verify: v2[0], channel: 'ok' }),
   ]);
-
-  // Direct delivery 3: lead 6h (06:00 -> 12:00), no READY start
-  const t3 = f.ledger.taskSpec('APP-3', { created_date: '2026-11-02 06:00' });
-  f.ledger.commit('2026-11-02T06:00:00Z', [[t3.file, t3.raw]]);
-  const c3 = f.makeCodeCommit(f.baseCommit, 'app-3');
-  const rev3 = f.ledger.receipt('APP-3', 'review', 'claude:rev', 'coordinator', '2026-11-02T11:00:00Z', {
-    base: f.baseCommit, head: c3, verdict: 'approve', findings: [],
-  });
-  const dir3 = f.ledger.receipt('APP-3', 'direct', 'claude:coord', 'coordinator', '2026-11-02T11:00:00Z', {
-    route: 'direct', taskVersion: t3.version, integrated: c3, integration: 'main',
-    range: { base: f.baseCommit, head: c3 }, files: ['app-3.txt'], implementers: ['codex:w1'],
-    review: { receipt: rev3[0], reviewer: 'claude:rev' },
-    checks: [{ name: 'test', command: 'npm test', exitCode: 0 }], checksCommit: c3, channel: 'direct fix',
-  });
   f.ledger.commit('2026-11-02T11:00:00Z', [rev3, dir3]);
   f.ledger.commit('2026-11-02T12:00:00Z', [
     f.ledger.receipt('APP-3', 'owner-decision', 'human:alice', 'owner', '2026-11-02T12:00:00Z', { outcome: 'accept', verify: dir3[0], channel: 'ok' }),
   ]);
-
-  // Open import 4: migrated at READY, completed at 14:00 -> missing lead & cycle starts
-  const t4 = f.ledger.taskSpec('APP-4', { created_date: '2026-10-20', status: 'READY' });
-  f.ledger.commit('2026-11-02T08:00:00Z', [
-    [t4.file, t4.raw],
-    f.ledger.receipt('APP-4', 'migrated', 'claude:coord', 'coordinator', '2026-11-02T08:00:00Z', { legacyStage: 'READY', history: 'old.md#APP-4', taskVersion: t4.version }),
-  ]);
-  const c4 = f.makeCodeCommit(f.baseCommit, 'app-4');
-  const v4 = f.ledger.receipt('APP-4', 'verify', 'claude:coord', 'coordinator', '2026-11-02T13:00:00Z', {
-    integrated: c4, integration: 'main', range: { base: f.baseCommit, head: c4 }, reviewedHead: c4, checks: [{ name: 'test', exitCode: 0 }],
-  });
   f.ledger.commit('2026-11-02T13:00:00Z', [
     f.ledger.receipt('APP-4', 'claim', 'codex:w1', 'implementer', '2026-11-02T12:10:00Z', { taskVersion: t4.version, branch: 'hb/task/APP-4', baseline: f.baseCommit }),
     f.ledger.receipt('APP-4', 'run', 'codex:w1', 'implementer', '2026-11-02T12:30:00Z', { run: 'r4', head: c4, verdict: 'passed' }),
@@ -321,13 +326,6 @@ test('AC #1 completion cohort fixture reports lead and cycle medians with usable
   ]);
   f.ledger.commit('2026-11-02T14:00:00Z', [
     f.ledger.receipt('APP-4', 'owner-decision', 'human:alice', 'owner', '2026-11-02T14:00:00Z', { outcome: 'accept', verify: v4[0], channel: 'ok' }),
-  ]);
-
-  // Import already at DONE: snapshot only, seeded for deduplication (contributes 0)
-  const t5 = f.ledger.taskSpec('APP-5', { created_date: '2026-10-10', status: 'DONE' });
-  f.ledger.commit('2026-11-02T09:00:00Z', [
-    [t5.file, t5.raw],
-    f.ledger.receipt('APP-5', 'migrated', 'claude:coord', 'coordinator', '2026-11-02T09:00:00Z', { legacyStage: 'DONE', history: 'old.md#APP-5', taskVersion: t5.version }),
   ]);
 
   const report = metricsJson(f.project, '--since', '2026-11-02T00:00:00Z', '--until', '2026-11-03T00:00:00Z');
@@ -427,18 +425,30 @@ test('AC #3 human wait union fixture sums overlapping human queues once per task
   const w1d = f.ledger.taskSpec('APP-1', { created_date: '2026-11-02 01:00', questions: bothDone });
   assert.equal(w1a.version, w1d.version, 'question-only saves preserve task version');
 
+  // Task W-2: agent-authorized PO and owner -> contributes 0 ms (interleaved in chronological order)
+  const w2a = f.ledger.taskSpec('APP-2', {
+    created_date: '2026-11-02 01:00', po: 'claude:po', owner: 'claude:owner', questions: q1Open,
+  });
+  const w2b = f.ledger.taskSpec('APP-2', {
+    created_date: '2026-11-02 01:00', po: 'claude:po', owner: 'claude:owner', questions: '- [x] material: owner: Question one? Settled.',
+  });
+
   // 01:00 - 03:00 Q1 open (2h); 02:00 - 04:00 Q2 open (2h, overlaps Q1 by 1h) => union 3h (10,800,000 ms)
   f.ledger.commit('2026-11-02T01:00:00Z', [
     [w1a.file, w1a.raw],
     f.ledger.receipt('APP-1', 'draft', 'claude:drafter', 'coordinator', '2026-11-02T01:00:00Z', { taskVersion: w1a.version }),
     f.ledger.receipt('APP-1', 'grill', 'codex:rev', 'coordinator', '2026-11-02T01:00:00Z', { taskVersion: w1a.version, findings: [] }),
+    [w2a.file, w2a.raw],
+    f.ledger.receipt('APP-2', 'draft', 'claude:drafter', 'coordinator', '2026-11-02T01:00:00Z', { taskVersion: w2a.version }),
+    f.ledger.receipt('APP-2', 'grill', 'codex:rev', 'coordinator', '2026-11-02T01:00:00Z', { taskVersion: w2a.version, findings: [] }),
   ]);
   f.ledger.commit('2026-11-02T02:00:00Z', [[w1b.file, w1b.raw]]);
-  f.ledger.commit('2026-11-02T03:00:00Z', [[w1c.file, w1c.raw]]);
+  f.ledger.commit('2026-11-02T03:00:00Z', [[w1c.file, w1c.raw], [w2b.file, w2b.raw]]);
   // 04:00 both questions settled -> enters REFINING with only PO approval missing (1h: 04:00 - 05:00)
   f.ledger.commit('2026-11-02T04:00:00Z', [[w1d.file, w1d.raw]]);
   f.ledger.commit('2026-11-02T05:00:00Z', [
     f.ledger.receipt('APP-1', 'po-decision', 'human:alice', 'po', '2026-11-02T05:00:00Z', { outcome: 'approve', taskVersion: w1d.version, channel: 'approved' }),
+    f.ledger.receipt('APP-2', 'po-decision', 'claude:po', 'po', '2026-11-02T05:00:00Z', { outcome: 'approve', taskVersion: w2b.version, channel: 'ok' }),
   ]);
   // 06:00 reaches ACCEPTANCE -> human acceptance wait (1h: 06:00 - 07:00)
   const c1 = f.makeCodeCommit(f.baseCommit, 'w1');
@@ -453,23 +463,6 @@ test('AC #3 human wait union fixture sums overlapping human queues once per task
   ]);
   f.ledger.commit('2026-11-02T07:00:00Z', [
     f.ledger.receipt('APP-1', 'owner-decision', 'human:alice', 'owner', '2026-11-02T07:00:00Z', { outcome: 'accept', verify: v1[0], channel: 'ok' }),
-  ]);
-
-  // Task W-2: agent-authorized PO and owner (via agent role / delegation) -> contributes 0 ms
-  const w2a = f.ledger.taskSpec('APP-2', {
-    created_date: '2026-11-02 01:00', po: 'claude:po', owner: 'claude:owner', questions: q1Open,
-  });
-  const w2b = f.ledger.taskSpec('APP-2', {
-    created_date: '2026-11-02 01:00', po: 'claude:po', owner: 'claude:owner', questions: '- [x] material: owner: Question one? Settled.',
-  });
-  f.ledger.commit('2026-11-02T01:00:00Z', [
-    [w2a.file, w2a.raw],
-    f.ledger.receipt('APP-2', 'draft', 'claude:drafter', 'coordinator', '2026-11-02T01:00:00Z', { taskVersion: w2a.version }),
-    f.ledger.receipt('APP-2', 'grill', 'codex:rev', 'coordinator', '2026-11-02T01:00:00Z', { taskVersion: w2a.version, findings: [] }),
-  ]);
-  f.ledger.commit('2026-11-02T03:00:00Z', [[w2b.file, w2b.raw]]);
-  f.ledger.commit('2026-11-02T05:00:00Z', [
-    f.ledger.receipt('APP-2', 'po-decision', 'claude:po', 'po', '2026-11-02T05:00:00Z', { outcome: 'approve', taskVersion: w2b.version, channel: 'ok' }),
   ]);
 
   const report = metricsJson(f.project, '--since', '2026-11-02T00:00:00Z', '--until', '2026-11-02T12:00:00Z');

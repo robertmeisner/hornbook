@@ -11,9 +11,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ACTIVE, appendAdvice, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, gone, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
-import { settleLaunch } from './integrate.mjs';
+import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { statePath } from './names.mjs';
+import { currentWorkflow, statePath } from './names.mjs';
 import { restoreBaseView } from './archon-gitconfig.mjs';
 import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
@@ -666,8 +666,10 @@ export async function supervise() {
     ]);
     // A run Archon reports ended records its own result through the verified check, with the launch's actor when given.
     // The record lock makes a concurrent wait or check harmless; an already recorded run changes nothing. A refusal stays
-    // in the log for the coordinator.
-    if (!boundary && runId && actor && ['completed', 'failed', 'cancelled'].includes(detail?.status) && !recordedVerdict()) {
+    // in the log for the coordinator. An integration is never recorded here: finishing it pushes the candidate to the
+    // integration branch, which stays the coordinator's explicit `hb run --check`.
+    if (!boundary && runId && actor && currentWorkflow(detail?.workflow_name) !== INTEGRATE &&
+        ['completed', 'failed', 'cancelled'].includes(detail?.status) && !recordedVerdict()) {
       try { await checkRun(project, runId, actor); }
       catch (e) { out(`hb: recording run ${runId} was refused: ${e.message}; run hb run --check ${runId} --as ${actor} to verify and record the result\n`); }
     }

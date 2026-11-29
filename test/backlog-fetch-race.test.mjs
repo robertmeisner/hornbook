@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { isLockRace } from '../components/backlog/lib/ledger.mjs';
-import { clone, git, ledgerTip, run, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, git, ledgerTip, run, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const COUNTER = ['--import', pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'count-git.mjs')).href];
 const REF = 'refs/remotes/origin/hb/backlog';
@@ -18,7 +18,7 @@ const AS = 'claude:coord';
 
 // DH-1 READY, DH-2 a draft, and a second clone `other` of the same remote. One migrate write makes the two tasks:
 // the fetches, ref updates and claims below are what this file checks, not how DH-1 became READY.
-const race = () => snapshot('race', () => {
+const race = () => sharedSnapshot('fetch-race race', () => {
   const p = setup(0);
   const entry = (id, legacyStage) => ({
     meta: {

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
 import { addedOrder, casWrite, fetchLedger, readLedger, readTree, refs, staleRefs } from '../components/backlog/lib/ledger.mjs';
-import { clone, fixtures, git, makeProject, makeReady, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, fixtures, git, makeProject, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COUNTER = ['--import', pathToFileURL(path.join(HERE, 'count-git.mjs')).href];
@@ -59,9 +59,8 @@ function gitCalls(cwd, fn) {
 
 describe('ledger cache', () => {
   test('a cold and a warm read print the same, and a warm read starts no ls-tree, cat-file or log', () => {
-    const { project } = fixtures.tasks(2);
-    makeReady(project, 'DH-1');
-    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const { project } = fixtures.claimed();
+    task(project, ['new', 'DH-2'], { as: 'claude:coord' });
     fs.rmSync(cacheRoot(project), { recursive: true, force: true });
     const cold = ['list', 'status DH-1'].map((c) => counted(project, [...c.split(' '), '--json', ...NOW]));
     const warm = ['list', 'status DH-1'].map((c) => counted(project, [...c.split(' '), '--json', ...NOW]));

@@ -218,7 +218,8 @@ test('clears the hold after confirmed resolution and keeps it through cancellati
   f.publish(cancelled);
   assertHold(await build.run());
   const abandoned = { ...cancelled, metadata: f.row.metadata,
-    events: [...f.row.events, { workflow_run_id: ID, event_type: 'workflow_cancelled', data: { cancel_reason: 'operator' } }] };
+    events: [{ ...f.row.events[0], created_at: '2026-11-28 18:10:01' },
+      { workflow_run_id: ID, event_type: 'workflow_cancelled', data: { cancel_reason: 'operator' } }] };
   f.publish(abandoned);
   const retained = await build.run();
   assertHold(retained);
@@ -235,9 +236,13 @@ test('clears the hold after confirmed resolution and keeps it through cancellati
   await checkRun(resumed.project, ID, ACTOR);
   assert.equal(resumed.record().operatorStop.eventId, undefined);
   const running = { ...resumed.row, status: 'running', completed_at: null, terminal_record: null, metadata: {} };
-  const failure = { ...resumed.row.events[0], created_at: '2026-11-28 18:10:00' };
+  // SQLite can cross a second between the failed-row update and the event insert.
+  const failure = { ...resumed.row.events[0], created_at: '2026-11-28 18:10:01' };
   const resume = { id: 2, workflow_run_id: ID, event_type: 'workflow_resumed', created_at: failure.created_at, data: { error: CAUSE } };
-  resumed.publish({ ...running, events: [{ ...failure, created_at: '2026-11-28 18:09:00' }, resume] });
+  resumed.publish({ ...running, events: [{ ...failure, created_at: '2026-11-28 18:09:00' }, { ...resume, created_at: '2026-11-28 18:09:01' }] });
+  assert.equal((await checkRun(resumed.project, ID, ACTOR)).operatorStop?.reason, 'outcome_unknown');
+  resumed.publish({ ...running, events: [failure, resume, { ...failure, id: 3, created_at: '2026-11-28 18:10:03' },
+    { ...resume, id: 4, created_at: '2026-11-28 18:10:04' }] });
   assert.equal((await checkRun(resumed.project, ID, ACTOR)).operatorStop?.reason, 'outcome_unknown');
   resumed.publish({ ...running, events: [failure, resume] });
   assert.equal((await checkRun(resumed.project, ID, ACTOR)).verdict, 'running');

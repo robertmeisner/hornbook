@@ -511,6 +511,16 @@ export function inventoryRuns(project, read = archonJson) {
   return Object.assign(projectRuns(rows.filter((row) => !row.attributionUnknown), project), { unattributed: rows.filter((row) => row.possibleConflict).map((row) => row.id) });
 }
 
+// The decision a paused run's Archon detail describes: its task from the message, its items from the artifacts, and the
+// ones already answered. Pure, so the pump's real decision path is tested without an Archon stand-in.
+export function decisionOf(detail, id, interpretations = []) {
+  const artifacts = runArtifactsOf(detail, id);
+  const items = artifacts ? decisionItems(artifacts) : [];
+  const task = taskIdInRun(detail?.user_message);
+  const answered = items.filter((item) => interpretations.some((d) => d?.question === item && d.run === id && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())));
+  return { decision: true, task, items, answered };
+}
+
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
 function projectIo(project, actor) {
@@ -535,13 +545,10 @@ function projectIo(project, actor) {
     decision(id) {
       const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], 60000);
       if (!decisionWaitOf(detail)) return { decision: false };
-      const artifacts = runArtifactsOf(detail, id);
-      const items = artifacts ? decisionItems(artifacts) : [];
-      const task = taskOf(detail.user_message);
+      const task = taskIdInRun(detail.user_message);
       let interpretations = [];
       if (task) { try { interpretations = taskScript(project, ['show', task, '--no-fetch', '--json']).interpretations ?? []; } catch { /* no answer is known */ } }
-      const answered = items.filter((item) => interpretations.some((d) => d?.question === item && d.run === id && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())));
-      return { decision: true, task, items, answered };
+      return decisionOf(detail, id, interpretations);
     },
     answer(id) {
       const r = hb(['run', '--answer', id, '--as', actor, '--json'], 10 * 60000);

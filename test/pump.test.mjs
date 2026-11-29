@@ -7,7 +7,7 @@ import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
-import { inventoryRuns, launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
+import { decisionOf, inventoryRuns, launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -1058,4 +1058,26 @@ test('a paused decision run names every item and the exact command, and the pump
   await p.cycle(0, 0);
   assert.equal(p.needs().length, 1, 'the decision line is said once per run');
   assert.deepEqual(p.calls, ['check decision-run', 'check answered-run', 'answer answered-run'], 'the check and the answer are sent once');
+});
+
+// The fake io above never reaches projectIo.decision, so this pins its pure half: the task from the run message (the
+// re-exported name is not a local binding), the items from the artifacts, and only this run's recorded answers.
+test('the real decision path reads the task, the items and this run\'s answers', () => {
+  const base = fs.mkdtempSync(path.join(TEST_TMP, 'decision-'));
+  const id = '00000000-0000-4000-8000-0000000000aa';
+  const artifacts = path.join(base, 'artifacts', 'runs', id);
+  fs.mkdirSync(artifacts, { recursive: true });
+  const items = ['coordinator: choose the migration path', 'coordinator: run the migration'];
+  fs.writeFileSync(path.join(artifacts, 'implement-stop.json'), JSON.stringify({ coordinatorItems: items }));
+  const detail = {
+    user_message: 'Backlog task DH-1 (version abc): something',
+    transcript_path: path.join(base, 'logs', 'run.log'),
+    metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message' } },
+  };
+  const interpretations = [
+    { run: id, question: items[0], answer: 'Keep the approved behaviour.' },
+    { run: '00000000-0000-4000-8000-0000000000bb', question: items[1], answer: 'Another run answered this.' },
+    { run: id, question: 'coordinator: another', done: 'Done.' },
+  ];
+  assert.deepEqual(decisionOf(detail, id, interpretations), { decision: true, task: 'DH-1', items, answered: [items[0]] });
 });

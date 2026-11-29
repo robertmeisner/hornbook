@@ -1708,8 +1708,8 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // A task past building is not built again: its work is integrated and waits to land or be accepted (DH-1189). A
     // VERIFY task with an accepted finding still owed keeps the repair run hb deliver names.
     const stageRoute = {
-      VERIFY: `${task} is at VERIFY, so its reviewed work is integrated rather than built again: run the lane with hb lane prep ${task}, hb lane check and hb lane land --as <coordinator>, or hb run hornbook-integrate --task ${task} --as ${actor}. The owner then records hb task accept ${task} --as <owner> or hb task reject ${task} --to REVIEW --as <owner>.`,
-      ACCEPTANCE: `${task} is at ACCEPTANCE, so its work is integrated and waits for the owner's decision: hb task accept ${task} --as <owner>, or hb task reject ${task} --to REVIEW --reason <reason> --as <owner>.`,
+      VERIFY: `${task} is at VERIFY, so its reviewed work is integrated rather than built again: run the lane with hb lane prep ${task}, hb lane check and hb lane land --as <coordinator>, or hb run hornbook-integrate --task ${task} --as ${actor}. The owner then records hb task accept ${task} --as <owner> --channel "<where and when the owner said it>" or hb task reject ${task} --to REVIEW --reason <reason> --as <owner> --channel "<where and when the owner said it>".`,
+      ACCEPTANCE: `${task} is at ACCEPTANCE, so its work is integrated and waits for the owner's decision: hb task accept ${task} --as <owner> --channel "<where and when the owner said it>", or hb task reject ${task} --to REVIEW --reason <reason> --as <owner> --channel "<where and when the owner said it>".`,
       DONE: `${task} is DONE; its work is accepted, so there is nothing to build.`,
     }[status?.stage];
     if (stageRoute && !(status.stage === 'VERIFY' && (status.open?.owed ?? []).length)) throw new Error(stageRoute);

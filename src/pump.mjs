@@ -13,9 +13,11 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { ACTIVE, archonJson, gone, taskScript } from './archon.mjs';
-import { run } from './util.mjs';
+import { readJson, run } from './util.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
+import { readActive, releasePath } from './project.mjs';
+import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
@@ -40,6 +42,7 @@ const CYCLES = 360;
 const WAITING = Symbol('waiting for hb');
 const CLAIM_CHANGED = Symbol('claim changed');
 const HELD = Symbol('competing launch');
+const QUOTA = Symbol('quota paced');
 
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
 
@@ -121,6 +124,11 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   const need = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(`NEEDS COORDINATOR: ${text}`); } };
   const once = (key) => !memo.tried.has(key) && !!memo.tried.add(key);
   const tell = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(text); } };
+  // The subscription readings are read afresh every cycle, so a reset lifts the pacing; a project whose io has no quota
+  // fact (an older fake or a provider with no reading) paces nothing. Each cycle records the readings it used.
+  let quota = null;
+  try { quota = io.quota ? io.quota() : null; } catch (e) { tell('quota:unreadable', `the subscription quota could not be read (${e.message}); this pump paces nothing`); }
+  if (quota) { try { io.saveQuota?.(quota.readings ?? []); } catch (e) { tell('quota:write', `the quota readings could not be recorded in quota.json (${e.message})`); } }
   // hb's run records, read again right before each claim and start: a launch begun by hand after this cycle read Archon's
   // list is not in it. A held task is no failed start; a later cycle tries it again. A launch Archon has not named yet
   // does not say its task, so it holds every groom and adjudication.
@@ -188,11 +196,23 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
 
   const live = (workflow) => runs.filter((r) => r.live && r.workflow === workflow);
   const busy = (task) => runs.some((r) => r.live && r.task === task);
+  // The worst subscription account a workflow's own mapped steps use. A stop account starts none of its runs and a warn
+  // account keeps at most one live run; both are printed once per pump, naming the account, the reading and its reset.
+  // Only the accounts a workflow's steps use are considered, so a blocked workflow does not hold another one back.
+  const quotaBlocked = (workflow) => {
+    const accounts = quota?.workflows?.[workflow] ?? [];
+    const paced = accounts.length ? pacingOf(quota.readings ?? [], accounts, now) : null;
+    if (!paced) return false;
+    tell(`quota:${paced.account}:${paced.level}:${paced.reset}`, `quota: ${paced.reading}; the pump ${paced.level === 'stop'
+      ? 'starts no new run' : 'starts at most one new run'} of a workflow that uses it until the reset`);
+    return paced.level === 'stop' || live(workflow).length >= 1;
+  };
   // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication.
   const last = (workflow, task) => runs.filter((r) => r.workflow === workflow && r.task === task && r.status !== 'cancelled').sort((a, b) => b.started - a.started)[0] ?? null;
   const conflicts = new Set();
   // A start that fails is tried once more when retry() says so; the other results are final.
   const started = async (what, workflow, task, retry, receipt) => {
+    if (quotaBlocked(workflow)) return QUOTA;
     const start = () => io.start(workflow, task, receipt);
     let s = await start();
     if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.claimChanged) {
@@ -308,7 +328,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       const since = Date.parse(claims.get(n.id)?.since);
       if (Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since)) deferred.delete(n.id);
       else {
-        if (!Number.isFinite(since) || live('hornbook-task').length >= builds || !mine(n.id, 'its build') || !unlisted(n.id, pending.fromReady) || held(n.id, 'build')) continue;
+        if (!Number.isFinite(since) || live('hornbook-task').length >= builds || !mine(n.id, 'its build') || !unlisted(n.id, pending.fromReady) || held(n.id, 'build') || quotaBlocked('hornbook-task')) continue;
         const result = await startBuild(n.id, pending, true);
         if (result !== false || pending.fromReady) continue;
         once(`idle:${n.id}`);
@@ -316,7 +336,8 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     }
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
     // step (c) and the grooms count, and a task not started keeps the line below.
-    if (idle(n) && mine(n.id, 'its build') && live('hornbook-task').length < builds && !memo.tried.has(`idle:${n.id}`)) {
+    if (idle(n) && mine(n.id, 'its build') && live('hornbook-task').length < builds && !memo.tried.has(`idle:${n.id}`)
+      && !quotaBlocked('hornbook-task')) {
       if (held(n.id, 'build')) continue;
       once(`idle:${n.id}`);
       const claim = readStatus(n.id)?.claim;
@@ -374,7 +395,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     else if (adjudication && adjudication.started >= groom.started) {
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
-    } else if (!memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && once(`adjudicate:${groom.id}`)) await started('adjudication', 'hornbook-adjudicate', t.id);
+    } else if (!quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && once(`adjudicate:${groom.id}`)) await started('adjudication', 'hornbook-adjudicate', t.id);
   }
 
   // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
@@ -382,17 +403,23 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   // build, and the grooms are not held back by the builds.
   let nb = live('hornbook-task').length, noneReady = builds === 0;
   if (nb < builds && !memo.tried.has('build-start-failed')) {
-    let proposed = { ids: [], free: 0 };
-    try { proposed = io.propose(builds - nb); } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
-    noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
-    for (const id of proposed.ids) {
-      if (!mine(id, 'its build') || held(id, 'build')) continue;
-      let receipt;
-      try { receipt = io.claim(id); } catch (e) { need(`claim:${id}`, `${id} could not be claimed: ${e.message.slice(0, 300)}`); continue; }
-      // The claim takes seconds; a hand launch may have begun meanwhile. A held task keeps its claim.
-      if (held(id, 'build')) continue;
-      if (await startBuild(id, { receipt, fromReady: true, mayRefresh: true }) === true) nb++;
-      if (memo.tried.has('build-start-failed')) break;
+    if (quotaBlocked('hornbook-task')) {
+      // The build's own account is limited; no task is claimed, and grooms whose own accounts allow still run.
+      noneReady = true;
+    } else {
+      let proposed = { ids: [], free: 0 };
+      try { proposed = io.propose(builds - nb); } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
+      noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
+      for (const id of proposed.ids) {
+        if (quotaBlocked('hornbook-task')) break; // a warn account keeps at most one live run of the workflow
+        if (!mine(id, 'its build') || held(id, 'build')) continue;
+        let receipt;
+        try { receipt = io.claim(id); } catch (e) { need(`claim:${id}`, `${id} could not be claimed: ${e.message.slice(0, 300)}`); continue; }
+        // The claim takes seconds; a hand launch may have begun meanwhile. A held task keeps its claim.
+        if (held(id, 'build')) continue;
+        if (await startBuild(id, { receipt, fromReady: true, mayRefresh: true }) === true) nb++;
+        if (memo.tried.has('build-start-failed')) break;
+      }
     }
   }
 
@@ -400,6 +427,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   let ng = live('hornbook-groom').length;
   for (const t of refining) {
     if (ng >= grooms || !(nb > ng || noneReady)) break;
+    if (quotaBlocked('hornbook-groom')) break;
     // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
     // for one more, after the wait, and the key names it so that the pump starts it once.
     if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
@@ -483,12 +511,34 @@ export function pumpStartResult(r) {
   try { return { run: JSON.parse(r.stdout).run }; } catch { return { noWork: r.stdout.trim() }; }
 }
 
+// The installed workflow names a release's mappings cover.
+function installedWorkflows(project) {
+  try {
+    const root = path.join(project, workflowLayout(project, 'installed').installed);
+    return fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  } catch { return []; }
+}
+
+// The subscription accounts each installed workflow's mapped steps use, from the active release, with the release's
+// provider/model for a workflow its mapping does not name.
+function releaseWorkflowAccounts(project) {
+  let archon = {};
+  try {
+    const id = readActive(project).release;
+    if (id) archon = readJson(path.join(releasePath(project, id), 'release.json'), {}).archon ?? {};
+  } catch { /* no readable release: no mapping, so the release's own provider applies */ }
+  return workflowAccounts(archon, installedWorkflows(project));
+}
+
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
 function projectIo(project, actor) {
   const hb = (args, timeout, env) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
   return {
     runs: () => listRuns(project),
+    // Read afresh each cycle, and recorded in the project's state folder each cycle.
+    quota: () => ({ readings: readQuota({ env: process.env }).rows, workflows: releaseWorkflowAccounts(project) }),
+    saveQuota: (rows) => writeQuota(project, rows),
     recorded() {
       const out = new Map();
       let text = '';

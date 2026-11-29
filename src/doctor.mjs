@@ -22,6 +22,7 @@ import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
 import { loadManifest } from './manifest.mjs';
+import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
@@ -762,6 +763,13 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const cli = probe.cli?.();
   if (cli?.state === 'different' || cli?.state === 'unverified') report.warnings.push(cliWarning(cli, builderIdentity()));
   try { report.spend = spend(); } catch (e) { report.spend = { unavailable: e.message.split('\n')[0].trim() }; }
+  // Local provider files only, read-only: the remaining subscription quota and its reset, and the 80%/95% warnings.
+  try {
+    const { rows } = readQuota({ env, now: now().getTime() });
+    const warnings = quotaWarnings(rows);
+    report.quota = { rows, warnings };
+    report.warnings.push(...warnings);
+  } catch (e) { report.quota = { unavailable: e.message.split('\n')[0].trim() }; }
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   // The recorded callers of each actor, from the verify summary; a mismatch is a warning only and never moves the exit status.
   if (report.backlog.state === 'ok') report.warnings.push(...(report.backlog.verify.identities?.mismatches ?? [])
@@ -914,6 +922,11 @@ export function printDoctor(r) {
   if (r.platform) console.log(`platform ${r.platform.platform}; supported ${r.platform.supported.join(', ') || 'any'}`);
   if (r.stepBoundary) console.log(boundaryLine(r.stepBoundary));
   console.log(r.spend.unavailable ? `spend unavailable: ${r.spend.unavailable}` : spendLine(r.spend, r.spend));
+  // The same rows hb brief prints, after the spend line; a hand-built report may carry none.
+  if (r.quota) {
+    if (r.quota.unavailable) console.log(`quota unavailable: ${r.quota.unavailable}`);
+    else for (const row of r.quota.rows ?? []) console.log(`quota ${quotaLine(row)}`);
+  }
   for (const [service, last] of Object.entries(r.probes ?? {})) {
     console.log(last ? `probe ${service} ${last.time} ${last.version ?? 'unknown'} ${last.result}` : `probe ${service} never`);
   }

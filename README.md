@@ -100,6 +100,8 @@ The heavy benchmark also has an offline preview that checks the pinned release, 
 
 `hb doctor` shows the last recorded Archon and Jev probes, and DeepSeek too unless a nonempty model mapping excludes it. With no mapping, DeepSeek remains visible; its reminder appears when no successful observation is recorded or the last one is over seven days old. Doctor makes no service call. See [Behaviour probes](docs/guide/updating.md#behaviour-probes).
 
+`hb brief` and `hb doctor` also show subscription quota: one row per account (Codex and Claude Code) with its used percent, remaining share, window and reset, read locally from the providers' session files and `unknown` when no record exists. Both warn at 80% used and more strongly at 95% used or at a reached limit. `hb pump` starts at most one new run of a workflow whose mapped steps use an account at or above 80% used, and none at or above 95% or at a limit, until the reset; it names the account, reading and reset once and records the readings as `quota.json` in the project's state folder. Steps mapped to DeepSeek, and ambient-key model sets such as `work-claude`, do not pace on a Claude subscription reading.
+
 `hb doctor` prints a `models:` line naming the active source (`workflow-models.yaml`, `set:<name>` or the default profile), available model sets and the override file. The stale `modelSet` warning is suppressed only while the active release was built from `workflow-models.yaml` and that file is still present; checks drift still warns.
 
 For Codex `gpt-6.2-sol` with implementation at `high`, see [how to select and configure `codex-sol`](docs/guide/models.md#choosing-the-model-for-each-step).

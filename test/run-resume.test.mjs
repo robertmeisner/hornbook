@@ -339,18 +339,24 @@ describe('attempts, dedupe and the shared run lock', () => {
     assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'failed'], [2, 'starting'], [2, 'started']]);
     assert.equal(lastAttemptOf(p, r.run), 2);
 
+    const receipts = () => {
+      const history = task(p, ['history', '--task', 'DH-1', '--json']);
+      return history.history.map((h) => JSON.parse(git(p, 'show', `${history.ledger}:${h.receipt}`))).filter((x) => x.type === 'run' && x.run === r.run);
+    };
+    // The resumed attempt's own supervisor records it when it ends, as the failed attempt's supervisor did.
+    await within(() => receipts().length === 2, 'the resumed attempt to be recorded by its supervisor');
+    const before = task(p, ['history', '--task', 'DH-1', '--json']);
     const check = await checkRun(p, r.run, 'claude:coord');
     assert.equal(check.verdict, 'blocked');
+    assert.equal(check.recorded.unchanged, true, 'the supervisor recorded the attempt before this check');
     const record = JSON.parse(fs.readFileSync(path.join(r.art, 'run-record.json'), 'utf8'));
     assert.deepEqual([record.attempt, record.continuation.mode, record.continuation.actor, record.continuation.originalActor], [2, 'resume', 'codex:w1', 'codex:w1']);
-    const history = task(p, ['history', '--task', 'DH-1', '--json']);
-    const stored = history.history.map((h) => JSON.parse(git(p, 'show', `${history.ledger}:${h.receipt}`))).filter((x) => x.type === 'run' && x.run === r.run);
-    // Every attempt records its own result now: the failed attempt by its supervisor, the completed one by this check.
-    assert.deepEqual(stored.map((x) => [x.attempt, x.recovery, x.originalActor]), [[1, 'resume', 'codex:w1'], [2, 'resume', 'codex:w1']]);
+    // Every attempt records its own result: each attempt by its own supervisor, and a check adds nothing.
+    assert.deepEqual(receipts().map((x) => [x.attempt, x.recovery, x.originalActor]), [[1, 'resume', 'codex:w1'], [2, 'resume', 'codex:w1']]);
     const again = await checkRun(p, r.run, 'claude:coord');
     assert.equal(again.recorded.unchanged, true, 'repeating the check records no second receipt');
     const after_ = task(p, ['history', '--task', 'DH-1', '--json']);
-    assert.equal(after_.history.filter((h) => h.type === 'run').length, history.history.filter((h) => h.type === 'run').length);
+    assert.equal(after_.history.length, before.history.length);
   });
 
   test('a run whose resumed attempt stopped stays adoptable, and the adoption becomes its next attempt', async () => {

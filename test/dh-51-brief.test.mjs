@@ -1,7 +1,7 @@
 // DH-51: hb brief, the read-only state and next steps a session reads first. The backlog part is the task script's;
 // src/brief.mjs adds release, Archon, git and cost facts. Each test works in its own disposable project (or a copy of a
 // named fixture), and the Archon client is a plain fixture object, so no Archon process runs.
-import { describe, test } from 'node:test';
+import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -100,6 +100,14 @@ function buildDecisions() {
   task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'run-1', head, verdict: 'passed' })], { as: 'codex:w1' });
   return p;
 }
+
+// Build every named fixture once before the tests, so the first test that uses one does not pay for its build; each test
+// still copies from its snapshot (DH-1213).
+before(() => {
+  fixtures.empty(); fixtures.ready(); fixtures.claimed();
+  for (const stage of ['REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE']) fixtures.at(stage);
+  fixtures.refining(); fixtures.plan(); fixtures.parent(); fixtures.decisions(); projectFixture();
+});
 
 // --- the backlog part (acceptance points 1-4, 10 and 12) ---
 

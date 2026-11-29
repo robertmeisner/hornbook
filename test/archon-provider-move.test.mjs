@@ -8,14 +8,15 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { activeRelease, allRunsJson, archonEnv, archonJson, engineListings, homeDay, launchEnv, retireSettledRun, runHomeFor, runsReader, updateCostRecord } from '../src/archon.mjs';
+import { activeRelease, allRunsJson, archonEnv, archonJson, engineListings, homeDay, launchEnv, retireSettledRun, runHomeFor, runsReader, staleReport, updateCostRecord } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
-import { engineHome, engineHomes, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
+import { archonBase, engineHome, engineHomes, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { dayRefusal, daySpend } from '../src/limits.mjs';
 import { storeDir, writeFile, writeJson } from '../src/util.mjs';
 
@@ -57,8 +58,9 @@ if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     process.stdout.write(JSON.stringify(data)); process.exit(0);
   }
   if (cmd === 'workflow' && sub === 'get') {
-    if (version !== '0.14.0') process.exit(1);
-    process.stdout.write(JSON.stringify(read('detail.json'))); process.exit(0);
+    const file = version === '0.14.0' ? 'detail.json' : 'detail-' + version + '.json';
+    if (!fs.existsSync(path.join(root, file))) process.exit(1);
+    process.stdout.write(JSON.stringify(read(file))); process.exit(0);
   }
   process.exit(1);
 }
@@ -134,6 +136,19 @@ test('the engine home is applied once when a nested environment already holds it
   }
 });
 
+// DH-1152 recheck R1: a step environment (a nested hb call on a non-baseline engine) holds the engine home in
+// ARCHON_HOME. The legacy base must still be derived from it, so the other engine's store is never mistaken for it.
+test('an environment that already holds an engine home still derives the legacy base from it', () => {
+  const base = path.join(TEST_TMP, 'nested-engine-derive');
+  const home = engineHome('0.17.1', { ARCHON_HOME: base });
+  fs.mkdirSync(home, { recursive: true });
+  const env = { ARCHON_HOME: home };
+  assert.equal(archonBase(env), base);
+  assert.equal(engineHome('0.14.0', env), base, 'the legacy engine keeps the base, not the other engine home');
+  assert.equal(engineHome('0.17.1', env), home);
+  assert.deepEqual(engineHomes(env), [{ home: base, version: '0.14.0' }, { home, version: '0.17.1' }]);
+});
+
 test("today's spend counts both homes, and a legacy row's detail, so launch admission refuses at the combined cap", () => {
   const f = fixture();
   try {
@@ -201,6 +216,27 @@ test("a run's detail is read from its owning home, and --retire records it there
     const line = retireSettledRun(f.project, { runId: 'legacy-1', actor: 'claude:tester', reason: 'its result cannot be inspected', runs: LEGACY });
     assert.equal(line.run, 'legacy-1');
     assert.equal(line.retired, true);
+  } finally { f.restore(); }
+});
+
+// DH-1152 recheck R3: a stale run in another engine's home is released through the route that owns it. The abandon
+// advice reads the run with that engine and home, and the printed command names the home, so a person's shell does not
+// target the legacy base (which would fail and could not read the run or save its uncommitted work).
+test('a stale run in another engine home is released there, and the command names that home', () => {
+  const f = fixture({ version: '0.14.0' });
+  const newHome = engineHome('0.17.1', { ARCHON_HOME: f.base });
+  fs.mkdirSync(newHome, { recursive: true });
+  const newBin = path.join(f.home, '.dev-harness/tools/archon/0.17.1', EXE);
+  fs.mkdirSync(path.dirname(newBin), { recursive: true });
+  fs.copyFileSync(process.execPath, newBin);
+  const run = '0e7e1a2c-0000-4000-8000-000000000002';
+  const detail = { id: run, workflow_name: 'hornbook-task', status: 'running',
+    metadata: { execution_owner: { host: os.hostname(), pid: 2147483647 } }, working_path: path.join(f.root, 'no-longer-here') };
+  writeFile(path.join(f.root, 'detail-0.17.1.json'), JSON.stringify(detail));
+  try {
+    const report = staleReport(f.project, run, detail);
+    assert.ok(report.includes(`ARCHON_HOME="${newHome}"`), report);
+    assert.ok(report.includes(path.join('tools', 'archon', '0.17.1', EXE)), report);
   } finally { f.restore(); }
 });
 

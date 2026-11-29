@@ -10,7 +10,7 @@ import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
-import { readActive } from './project.mjs';
+import { readActive, shellArg } from './project.mjs';
 import { processStart } from './retrospect.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
@@ -627,10 +627,10 @@ export async function deliver(project, id, actor, {
         command, nextAction: `Read each proposed disposition and its reason; if you agree, confirm exactly this proposal with ${command}` };
     };
 
-    // An unclaimed task at IDEA or REFINING (DH-895) is groomed and stopped at the PO's approval, which delivery never records.
-    // The order: a groom still running or not yet recorded is waited for and recorded; open findings are weighed; a task that lacks
-    // only the PO's approval gives approval-required; a version no recorded groom produced gets one groom. A call that waited for or
-    // launched a groom ends at its result (afterGroom): it weighs and launches nothing more.
+    // An unclaimed task at IDEA or REFINING may need a groom, a fast-lane decision or the PO's approval.
+    // Wait for and record an unfinished groom, then weigh open findings and check whether only PO approval is missing.
+    // At the point of a new groom, delivery can propose the fast lane. A call that waited for or launched a groom
+    // ends at its result (afterGroom).
     const hasOpen = (st) => (st.status.open?.task?.length ?? 0) + (st.status.open?.code?.length ?? 0) > 0;
     const resumedFindings = (res) => {
       if (!['completed', 'failed', 'cancelled'].includes(res?.status) || res.recorded?.task !== id || !Number.isInteger(res.recorded?.receipts)
@@ -659,7 +659,7 @@ export async function deliver(project, id, actor, {
     const splitStop = (run, artifacts) => (splitDrafts(artifacts) > 0
       ? stop(`groom run ${run} split ${id} into child drafts that are not tasks yet; create them from the run's drafts, then groom each child`, state, { run, nextAction: `hb task split ${id} --run ${run} --as ${actor}` })
       : null);
-    // What PO approval needs from the person: the groomed text that would be approved and the command that approves it. Delivery
+    // What PO approval needs from the person: the text that would be approved and the command that approves it. Delivery
     // approves nothing and records no goal fit; under goalFit required the coordinator's goal-fit command comes first.
     const approval = () => {
       const { sections = {}, meta = {}, roles } = state.show;
@@ -710,6 +710,12 @@ export async function deliver(project, id, actor, {
       let adopted;
       try { adopted = await inFlight(groomRuns()); } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
       if (adopted) return adopted;
+      const proposal = state.status.fastLaneProposal;
+      if (proposal?.eligible) {
+        const taskArg = shellArg(id), as = shellArg(actor);
+        return { outcome: 'fast-lane-proposed', task: id, version: state.show.version, status: state.status, reasons: proposal.reasons, command: proposal.command,
+          nextAction: `Inspect each criterion, then confirm with ${proposal.command}. To decline, run hb task fast-lane ${taskArg} --full --as ${as}, then hb deliver ${taskArg} --as ${as}.` };
+      }
       const denied = admit('hornbook-groom', state);
       if (denied) return denied;
       // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.

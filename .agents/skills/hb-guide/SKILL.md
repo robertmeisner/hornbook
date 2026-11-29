@@ -22,8 +22,8 @@ By default the agent that sets the harness up is the coordinator and the product
 
 Every write names you with `--as <host>:<name>`, the name the task's `coordinator`, `po`, `owner` or `implementer` field gives your role. Names: a person is human:<name>; an agent is <host>:<name>, its host its own program (claude, codex) and its name given by the person or the project (a pool builder's name by whoever starts it); never pick your own name or role. A person changes any role with one command, as themselves and in their own words: hb task role-default po=<value> coordinator=<value> implementer=<value> --channel "<their words and where>" --as human:<name>; the owner changes hands only by the owner's own command or words, and a person who takes the product owner role back gets every task created after it, while approvals already given stay as they were. An agent never runs a command under a person's name, never invents a person's words and never names an owner the person did not state: it records the roles of the first setup for itself, once the owner a person names, and an agent as owner whenever a person says so, each with that person's words, under its own name. A recorded delegate acts for the person under its own name, with its delegation, never under the person's. While no owner is named, the coordinator asks the person "Under what name do you accept the work?" and records the answer once, with their words, under its own name: `hb task role-default owner=human:<name> --channel "<their words and where>" --as <you>`; `hb start` prints it. Until then everything up to acceptance goes on, and acceptance waits for the owner.
 
-1. **Look.** A coordinating session or one a person works with starts with `hb brief --as <you>`: the whole state, your role here and your next step; A bounded step (workflow step, subagent, reviewer) runs neither. `hb task next` proposes work; `hb task show <id>` and `hb task status <id>` give the task, its roles and stage, and what its next gate needs. With no task yet: write the project's goal at the head of `docs/goals.md`, `hb task new "<title>" --as <you>`, `hb task goal-fit <id> yes "<the goals it serves>" --as <you>`, then the groom (step 2).
-2. **Refine.** `hb deliver <id> --as <you>` on an unclaimed task runs one `hornbook-groom`, waits, records it, stops at `approval-required`: the groomed sections and the step 3 command (`hb task goal-fit` first if `goalFit` is `required`). Do not simulate a reviewer or start another provider.
+1. **Look.** Start coordinating or interactive sessions with `hb brief --as <you>` for state, roles and next steps. Bounded steps skip it. Use `hb task next`, `hb task show <id>` and `hb task status <id>` for work and gates. For the first task, set the goal in `docs/goals.md`, run `hb task new "<title>" --as <you>` and `hb task goal-fit <id> yes "<reason>" --as <you>`, then refine.
+2. **Refine.** For an unclaimed task, run `hb deliver <id> --as <you>`. At `fast-lane-proposed`, inspect the criteria, use the printed confirmation or decline command, then rerun delivery. Confirmation skips `hornbook-groom`. On the full route, delivery runs, waits for and records the groom. At `approval-required`, follow step 3 after any required `hb task goal-fit`. Do not simulate a reviewer or start another provider.
 3. **Approve.** The PO or a recorded PO delegate runs `hb task ready <id> --channel "<their words and where they said them>" --as <you>`, under its own name.
 4. **Build and integrate.** The coordinator or PO, as an allowed implementer, runs `hb deliver <id> --as <actor>`. Admission defaults to auto: it checks capacity below `parallel.max`; an authorized owner can require a typed instruction and capacity decision with `hb task set admission declared --channel "<why>" --as <owner>`. It claims a READY task nobody holds first. The ID is positional; the actor needs integration authority. Each call starts at most one workflow in declared mode (two under auto), on `hb/task/<id>` in its own worktree, and prints the next action. After a stop, rerun without `--admission` to resume; on `admission-required`, rerun with a fresh one. With open findings the call weighs them: read the proposal in `confirmation-required`, then run the `--digest` command shown. Run one delivery at a time. Respect pauses; never retry a coordinator-blocked task unchanged. Any other claimant runs `hb run hornbook-task --task <id> --as <you>`, then `hb run --wait <run-id> --as <you>`.
 5. **Accept.** `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Run the checks the task's Acceptance Criteria and Definition of Done name on that exact result. The owner or existing authorized delegate then checks its exact revision and evidence and records `hb task accept <id> --expect-version <version> --expect-verify <receipt> --channel "<decision>" --as <you>` under its own name, refused if either moved. Before operator or release work, fetch the target and fast-forward only a clean checkout on the right branch whose HEAD is its ancestor; preserve any other work.
@@ -73,23 +73,23 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.268`.
-- Lock fingerprint: `2134c5ca5c9d0bedcb15e508f69ae4947ad8bc0d59a5f4f2f5a72edd343483c5`.
-- Builder version: `0.12.268`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.270`.
+- Lock fingerprint: `e2f6d9026c3107a56808d44b9e217ad83699e76518042be065dddfd6c733d88d`.
+- Builder version: `0.12.270`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
 - `archon`: tool, version 0.14.0, enabled.
-- `rtk`: tool, version 1.2.0, enabled.
+- `rtk`: tool, version 1.2.1, enabled.
 - `ponytail`: plugin, version 5.3.3, enabled.
 - `egm`: plugin, version 0.1.1, enabled.
 - `core`: plugin, version local-721381cc7509, enabled.
 - `read-guard`: plugin, version local-f4018fb8f7e9, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-1950fc3a1343, enabled.
-- `backlog`: backlog, version local-fa1002d4dbfa, enabled.
-- `delivery`: plugin, version local-5b60f2dc0feb, enabled.
-- `workflows`: workflows, version local-4c588127ec72, enabled.
+- `backlog`: backlog, version local-304a435ac3ef, enabled.
+- `delivery`: plugin, version local-f5f0835314f1, enabled.
+- `workflows`: workflows, version local-e893837023b7, enabled.
 - `authoring`: skills, version local-d95368ba3dd5, enabled.
 
 ### Workflows

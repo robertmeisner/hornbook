@@ -343,9 +343,12 @@ function lastHeartbeat(launch) {
 // Archon starts, in the foreground too, so a run counts before Archon names it. lastSeen(task): the latest time, in ms,
 // the records show for the task (the end of its last recorded run, or any later line), or the last heartbeat of its
 // latest supervised launch; null when there is none.
-export function runningTasks(project) {
+export function runningTasks(project, { missingIsEmpty = false } = {}) {
   let text;
-  try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch { return null; }
+  try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch (e) {
+    if (!missingIsEmpty || e.code !== 'ENOENT') return null;
+    text = '';
+  }
   const runs = new Map();
   const intents = new Map();
   text.split('\n').forEach((line, index) => {

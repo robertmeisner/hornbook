@@ -1,6 +1,9 @@
 // Task file format, compatible with Backlog.md 1.55: YAML front matter plus marked sections.
 import { createHash } from 'node:crypto';
 
+const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
+export const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
+
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 export const STATUSES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];

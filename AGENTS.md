@@ -117,6 +117,8 @@ For every project blocker, consider the harness, its instructions, policies and 
 
 Language model mistakes make a perfect process impossible. Balance checks against speed and add a gate, check or rule only when its measured value is worth its cost in time and runs. Accept that some defects are found and fixed in review, at acceptance or in a later task. Keep the existing quality, authority and publication gates in force. `human:robert` set this rule in the Claude Code desktop session on 2026-11-17. Tracked by DH-922.
 
+A finding that only a rare case reaches is a follow-up idea, not a blocker: implementation is quick and lowers the chance of defects without trying to remove every one (80/20). `human:robert` set this rule in the coordinator session on 2026-11-29; tracked by DH-1185.
+
 ## Standing facts about this machine and setup (DH-929)
 
 Two facts no file the groom generates can show; `facts.json` in a groom's artifacts folder carries the others (providers per workflow step, core count, the integration branch and its newest activation):

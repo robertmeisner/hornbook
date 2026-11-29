@@ -235,13 +235,16 @@ describe('refusals land before anything is written or started', () => {
   refusal('a worktree on another branch', { prepare: (r) => git(r.wt, 'checkout', '-q', '--detach') }, /is on a detached HEAD, not its recorded branch/);
 
   // DH-1122: a resume reruns the gates only, so a criterion interpretation of the pending item sends the stop to a fresh run.
-  const answer = (r, item, kind) => {
+  const stopItem = (r, item) => {
     // The stop evidence hb task interpret reads: the recorded run, its pinned task version and its exact item.
     fs.appendFileSync(journalFile, JSON.stringify({ run: r.run, workflow: 'hornbook-task', artifacts: r.art }) + '\n');
     fs.writeFileSync(path.join(r.art, 'run-record.json'), JSON.stringify({ run: r.run, status: 'failed', verdict: 'blocked', completedAt: '2026-11-10T01:00:00.000Z', provenance: { criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) } } }));
     fs.writeFileSync(path.join(r.art, 'task-context.json'), JSON.stringify({ id: 'DH-1', version: show.version }));
     fs.writeFileSync(path.join(r.art, 'implement-diagnostic.json'), JSON.stringify({ blocked: true, message: `coordinator-owned work stops retries; ${item}`, coordinatorItems: [item] }));
-    task(p, ['interpret', 'DH-1', '--run', r.run, '--question', item, ...(kind === 'done' ? ['--done', 'Done in the named checkout.'] : ['--criterion', '1', '--answer', 'Keep the approved behaviour.', '--widen-scope', 'no'])], { as: 'human:robert' });
+  };
+  const answer = (r, item, kind, run = r.run) => {
+    stopItem(r, item);
+    task(p, ['interpret', 'DH-1', '--run', run, '--question', item, ...(kind === 'done' ? ['--done', 'Done in the named checkout.'] : ['--criterion', '1', '--answer', 'Keep the approved behaviour.', '--widen-scope', 'no'])], { as: 'human:robert' });
   };
   refusal('a pending item answered by a criterion interpretation', { prepare: (r) => answer(r, 'coordinator: which shape?', 'criterion') },
     /answered by a criterion interpretation.*--resume does not run it again.*hb run hornbook-task --task DH-1 --as codex:w1/);
@@ -253,6 +256,27 @@ describe('refusals land before anything is written or started', () => {
     const result = await recover('resume', r.run);
     assert.deepEqual([result.started.mode, result.started.status], ['resume', 'completed']);
     assert.deepEqual(calls('resume'), [['resume', r.run]]);
+  });
+
+  // DH-1190: an adoption rebuilds the source's starting instructions, which pin no answer, so any answer recorded for a
+  // stop item refuses it toward a fresh run, which pins every current-version answer.
+  refusal('adopting a run whose pending item has a criterion interpretation', { mode: 'adopt', prepare: (r) => answer(r, 'coordinator: which shape?', 'criterion') },
+    /answered for this run and task version.*start a fresh run.*hb run hornbook-task --task DH-1 --as codex:w1/);
+  refusal('adopting a run whose pending item is answered only by --done', { mode: 'adopt', prepare: (r) => answer(r, 'coordinator: run the migration', 'done') },
+    /answered for this run and task version.*start a fresh run.*hb run hornbook-task --task DH-1 --as codex:w1/);
+
+  // A recorded answer only refuses the run it answered; an answer for another run leaves the adoption eligible.
+  test('an interpretation recorded for another run leaves adopt eligible', async () => {
+    fresh();
+    flag('adopt.completes');
+    const r = sourceRun();
+    // Another run of the task holds the stop, and its recorded answer names that run.
+    const other = { run: '00000000-0000-4000-8000-0000000000ff' };
+    other.art = path.join(root, 'arch/artifacts/runs', other.run);
+    fs.mkdirSync(other.art, { recursive: true });
+    answer(other, 'coordinator: which shape?', 'criterion');
+    const result = await recover('adopt', r.run);
+    assert.deepEqual([result.started.run, result.started.mode], [ADOPTED, 'adopt']);
   });
 
   test('a changed active release is refused rather than migrated', async () => {

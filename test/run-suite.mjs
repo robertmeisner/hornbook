@@ -296,9 +296,12 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'hb tests', GIT_AUTHOR_EMAIL: 'tests@example
 
 // The launching shell's hb, Claude and provider settings do not reach a test process (DH-1183): only every HB_* name and the
 // Claude and provider variables below, except the suite's own HB_TEST_* protocol, which carries its results, stall folder and
-// temp root. A build's checks then depend on the code, not on the shell that started its run.
+// temp root. A test's own documented opt-in flag is a test setting, not a launcher setting, so it passes too (DH-1152: the
+// two-engine rehearsal's flag is in the acceptance command). A build's checks depend on the code, not on the shell that
+// started its run.
+const TEST_OPT_INS = new Set(['HB_DH1131_REAL_ARCHON_TEST']);
 const LAUNCHER_NAMES = new Set(['CLAUDE_CONFIG_DIR', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY']);
-const launcherVariable = (k) => (k.startsWith('HB_') && !k.startsWith('HB_TEST_')) || k.startsWith('ANTHROPIC_') || LAUNCHER_NAMES.has(k);
+const launcherVariable = (k) => ((k.startsWith('HB_') && !k.startsWith('HB_TEST_')) && !TEST_OPT_INS.has(k)) || k.startsWith('ANTHROPIC_') || LAUNCHER_NAMES.has(k);
 
 // The environment of a test process: its own home, XDG and hb folders and an empty global Git config, all under dir, without
 // the launching shell's hb, Claude and provider settings. HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an

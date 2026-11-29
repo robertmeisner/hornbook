@@ -42,7 +42,7 @@ test('isolatedEnv removes the launching shell\'s hb, Claude and provider variabl
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-launcher-'));
   const env = isolatedEnv({
     PATH: 'kept', HB_TEST_RESULTS: 'results.json', HB_TEST_REAL_HOME: 'C:/account',
-    HB_CLAUDE_CONFIG_DIR: 'C:/claude-work', HB_ACTOR: 'claude:someone', HB_READONLY: '1', HB_HOME: 'C:/hb-home',
+    HB_CLAUDE_CONFIG_DIR: 'C:/claude-work', HB_ACTOR: 'claude:someone', HB_READONLY: '1', HB_HOME: 'C:/hb-home', HB_DH1131_REAL_ARCHON_TEST: '1',
     CLAUDE_CONFIG_DIR: 'C:/claude', ANTHROPIC_API_KEY: 'made-up', ANTHROPIC_BASE_URL: 'https://example.invalid',
     CLAUDE_API_KEY: 'made-up', CLAUDE_CODE_OAUTH_TOKEN: 'made-up', DEEPSEEK_API_KEY: 'made-up', OPENAI_API_KEY: 'made-up', GEMINI_API_KEY: 'made-up',
   }, dir);
@@ -54,6 +54,7 @@ test('isolatedEnv removes the launching shell\'s hb, Claude and provider variabl
   assert.equal(env.PATH, 'kept');
   assert.equal(env.HB_TEST_RESULTS, 'results.json');
   assert.equal(env.HB_TEST_REAL_HOME, 'C:/account');
+  assert.equal(env.HB_DH1131_REAL_ARCHON_TEST, '1', 'a documented test opt-in flag passes through (DH-1152)');
   assert.equal(env.HB_TEST_SOURCE_STORE, storeDir({ HB_HOME: 'C:/hb-home' }), 'the store is still derived from the launching HB_HOME');
 });
 

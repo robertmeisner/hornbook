@@ -2,7 +2,8 @@
 // are committed as a checkpoint on the run's own branch, what stays unsaved is listed, and the abandon is skipped unless
 // the worktree is gone or clean. Archon 0.14.0 abandon removes the worktree with its uncommitted files and keeps the branch.
 // A temporary git repository with real worktrees, the Archon stand-in, and a task script that answers one status call; the
-// stand-in's abandon removes the worktree as Archon 0.14.0 does, so a wrong order would lose the edits.
+// stand-in's abandon removes the worktree as Archon 0.14.0 does, so a wrong order would lose the edits. The project and the
+// run worktrees share one repository, as a managed run's do, and its origin holds the claimed hb/task/DH-7 branch.
 import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -27,7 +28,8 @@ const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'stale-run-checkpoint-'));
 const home = path.join(root, 'home');
 const p = path.join(root, 'project');
-const repo = path.join(root, 'repo');
+const repo = p; // the run worktrees share the project's repository, as a managed run's do
+const origin = path.join(root, 'origin.git');
 const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
@@ -63,15 +65,21 @@ if (process.argv.slice(2).join(' ') !== 'status DH-7 --no-fetch --json' || fs.ex
 process.stdout.write(fs.readFileSync(${JSON.stringify(path.join(STATE, 'claim.json'))}, 'utf8'));
 `);
 
-// The repository the run branches live in: three tracked files, two of them under src/.
-sh(root, 'init', '-q', '-b', 'main', repo);
+// The project's tracked files: two under src/. The state folder is left untracked, so a run worktree is cut without it.
 sh(repo, 'config', 'user.name', 'Test');
 sh(repo, 'config', 'user.email', 'test@example.invalid');
 write(repo, 'src/a.txt', 'a\n');
 write(repo, 'src/b.txt', 'b\n');
 write(repo, 'docs/guide.md', 'guide\n');
-sh(repo, 'add', '.');
+sh(repo, 'add', 'src', 'docs');
 sh(repo, 'commit', '-qm', 'init');
+
+// Origin holds the claimed task branch; a run's commits are delivered there, and the project shares their objects.
+sh(root, 'init', '-q', '--bare', origin);
+sh(repo, 'remote', 'add', 'origin', origin);
+sh(repo, 'push', '-q', 'origin', 'main');
+sh(repo, 'branch', 'hb/task/DH-7', 'main');
+sh(repo, 'push', '-q', 'origin', 'hb/task/DH-7');
 
 // The stand-in, with two additions: `get --verbose` fails on get.fail-verbose, and abandon removes the run's worktree with
 // its uncommitted files and keeps the branch, as Archon 0.14.0 does.
@@ -101,6 +109,26 @@ const calls = () => {
 };
 const subs = () => calls().map((a) => (a[0] === 'get' && a.includes('--verbose') ? 'get --verbose' : a[0]));
 const claim = (value) => fs.writeFileSync(path.join(STATE, 'claim.json'), JSON.stringify(value));
+// The launch proof a managed run records, and the artifacts folder its provenance is read from.
+const RUNS_FILE = path.join(p, '.harness/runs.jsonl');
+const ARTIFACTS = path.join(root, 'artifacts/runs', UUID);
+const prove = (branch) => fs.writeFileSync(RUNS_FILE, JSON.stringify({ run: UUID, workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-7', branch } }) + '\n');
+const provenance = (branch, task = 'DH-7') => write(root, `artifacts/runs/${UUID}/provenance.json`, JSON.stringify({ run: UUID, workflow: 'hornbook-task', task: `Backlog task ${task} build it`, branch }));
+const delivered = (line) => `hb delivered the run branch's commits to hb/task/DH-7: ${line}.`;
+// The short head and subject of a commit, as the advice names it; a ref is read in the worktree that holds it.
+const commitLine = (ref, cwd = repo) => sh(cwd, 'log', '-1', '--format=%h %s', ref);
+// A commit on the task branch that the run branch lacks, so the two have diverged.
+let divergent = 0;
+function diverge() {
+  divergent += 1;
+  const taskwt = path.join(root, 'task-wt');
+  sh(repo, 'worktree', 'add', '-q', taskwt, 'hb/task/DH-7');
+  write(taskwt, `task-only-${divergent}.txt`, `task ${divergent}\n`);
+  sh(taskwt, 'add', `task-only-${divergent}.txt`);
+  sh(taskwt, 'commit', '-qm', `task branch work ${divergent}`);
+  sh(taskwt, 'push', '-q', 'origin', 'hb/task/DH-7');
+  sh(repo, 'worktree', 'remove', taskwt);
+}
 // A run Archon shows as running whose owner has gone, working in `wt`.
 const taskRun = (wt, extra = {}) => ({ id: UUID, workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-7 build it', working_path: wt,
   metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } }, transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), ...extra });
@@ -125,13 +153,16 @@ const listed = (wt, files) => `Uncommitted in the run's worktree ${wt} (${files.
 
 beforeEach(() => {
   resetStandInDirectory(fs, STATE);
-  claim({ claim: { paths: ['src/'] } });
+  claim({ claim: { paths: ['src/'], branch: 'hb/task/DH-7' } });
+  fs.rmSync(RUNS_FILE, { force: true });
+  fs.rmSync(ARTIFACTS, { recursive: true, force: true });
   runs();
 });
 
 describe('abandonAdvice for a hornbook-task run', () => {
   test('edits inside the claim become a checkpoint on the run branch; edits outside stay and are named with the worktree path', () => {
     const { wt, branch } = worktree({ 'src/a.txt': 'changed\n', 'src/new.txt': 'new\n', 'notes.txt': 'outside\n', 'docs/guide.md': 'outside too\n' });
+    prove(branch);
     runs(taskRun(wt));
     const before = head(wt);
     const { safe, text } = advise();
@@ -142,16 +173,17 @@ describe('abandonAdvice for a hornbook-task run', () => {
     assert.deepEqual(sh(wt, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['src/a.txt', 'src/new.txt']);
     assert.deepEqual(dirty(wt), ['docs/guide.md', 'notes.txt']);
     assert.equal(safe, false);
-    assert.equal(text, `hb committed the run's uncommitted work as ${commit} on branch ${branch}. ${listed(wt, ['docs/guide.md', 'notes.txt'])} ${EFFECT}`);
+    assert.equal(text, `hb committed the run's uncommitted work as ${commit} on branch ${branch}. ${delivered(commitLine(commit))} ${listed(wt, ['docs/guide.md', 'notes.txt'])} ${EFFECT}`);
   });
 
   test('edits only inside the claim leave nothing to lose: safe, with the commit and the sentence', () => {
     const { wt, branch } = worktree({ 'src/a.txt': 'changed\n' });
+    prove(branch);
     runs(taskRun(wt));
     const { safe, text } = advise();
     assert.equal(safe, true);
     assert.deepEqual(dirty(wt), []);
-    assert.equal(text, `hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${EFFECT}`);
+    assert.equal(text, `hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${delivered(commitLine(head(wt)))} ${EFFECT}`);
   });
 
   test('a released claim commits nothing: every file is listed with the reason', () => {
@@ -200,13 +232,74 @@ describe('abandonAdvice for a hornbook-task run', () => {
   });
 
   test('a clean worktree, a gone worktree and a run without a folder are safe and say only what abandon does', () => {
-    const { wt } = worktree();
+    const { wt, branch } = worktree();
+    provenance(branch);
     runs(taskRun(wt));
     assert.deepEqual(advise(), { safe: true, text: EFFECT });
     runs(taskRun(path.join(root, 'no-such-folder')));
     assert.deepEqual(advise(), { safe: true, text: EFFECT });
     runs(taskRun(undefined));
     assert.deepEqual(advise(), { safe: true, text: EFFECT });
+  });
+
+  describe('the run branch\'s commits', () => {
+    test('delivers an undelivered commit before it advises abandon', () => {
+      const { wt, branch } = worktree();
+      write(wt, 'src/a.txt', 'finished\n');
+      sh(wt, 'add', 'src/a.txt');
+      sh(wt, 'commit', '-qm', 'the finished step');
+      const line = commitLine('HEAD', wt);
+      prove(branch);
+      runs(taskRun(wt));
+      const { safe, text } = advise();
+      assert.deepEqual(dirty(wt), [], 'the worktree was already clean');
+      assert.equal(sh(repo, 'rev-parse', 'refs/remotes/origin/hb/task/DH-7'), head(wt), 'the commit is on the task branch');
+      assert.equal(safe, true);
+      assert.equal(text, `${delivered(line)} ${EFFECT}`);
+    });
+
+    test('names the commits it cannot deliver', () => {
+      diverge();
+      const { wt, branch } = worktree();
+      write(wt, 'src/a.txt', 'finished\n');
+      sh(wt, 'add', 'src/a.txt');
+      sh(wt, 'commit', '-qm', 'the run commit');
+      const line = commitLine('HEAD', wt);
+      prove(branch);
+      runs(taskRun(wt));
+      const { safe, text } = advise();
+      assert.equal(safe, false);
+      assert.match(text, new RegExp(`^hb could not deliver the run branch's commits to hb/task/DH-7: origin hb/task/DH-7 is at [0-9a-f]+, which is not an ancestor of run head [0-9a-f]+; not pushed\\. hb/task/DH-7 lacks: ${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\. ${EFFECT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
+      assert.equal(sh(repo, 'rev-parse', 'refs/remotes/origin/hb/task/DH-7') === head(wt), false, 'nothing was delivered');
+    });
+
+    test('a gone worktree reads the run branch from the provenance and delivers it', () => {
+      const { wt, branch } = worktree();
+      write(wt, 'src/a.txt', 'finished\n');
+      sh(wt, 'add', 'src/a.txt');
+      sh(wt, 'commit', '-qm', 'the finished step');
+      const line = commitLine('HEAD', wt);
+      const commit = head(wt);
+      provenance(branch);
+      prove(branch);
+      sh(repo, 'worktree', 'remove', '--force', wt);
+      runs(taskRun(wt));
+      const { safe, text } = advise();
+      assert.equal(sh(repo, 'rev-parse', 'refs/remotes/origin/hb/task/DH-7'), commit, 'the provenance named the delivered branch');
+      assert.equal(safe, true);
+      assert.equal(text, `${delivered(line)} ${EFFECT}`);
+    });
+
+    test('a run branch that cannot be read is unsafe and named', () => {
+      const { wt, branch } = worktree();
+      provenance(branch);
+      sh(repo, 'worktree', 'remove', '--force', wt);
+      sh(repo, 'branch', '-D', branch);
+      runs(taskRun(wt));
+      const { safe, text } = advise();
+      assert.equal(safe, false);
+      assert.equal(text, `hb could not read the run branch ${branch}, so it cannot tell which commits hb/task/DH-7 lacks. ${EFFECT}`);
+    });
   });
 
   test('a run of another workflow gets no checkpoint and no hold, however dirty its worktree', () => {
@@ -287,9 +380,10 @@ describe('cancelRun', () => {
   test('checkpoints before it abandons, and the branch keeps the work after the worktree is gone', () => {
     flag('cancel.keep');
     const { wt, branch } = worktree({ 'src/a.txt': 'changed\n', 'src/new.txt': 'new\n' });
+    prove(branch);
     runs(taskRun(wt));
-    assert.deepEqual(abandon(), { status: 'cancelled', text: '' });
-    assert.deepEqual(subs(), ['cancel', 'get', 'get --verbose', 'abandon', 'get']);
+    assert.deepEqual(abandon(), { status: 'cancelled', text: delivered(commitLine(branch)) });
+    assert.deepEqual(subs(), ['get', 'cancel', 'get', 'get --verbose', 'abandon', 'get']);
     assert.ok(!fs.existsSync(wt), 'the stand-in abandon removed the worktree, as Archon 0.14.0 does');
     assert.equal(sh(repo, 'log', '-1', '--format=%s', branch), `hb checkpoint: uncommitted work of run ${UUID}`);
     assert.equal(sh(repo, 'show', `${branch}:src/a.txt`), 'changed');
@@ -299,11 +393,12 @@ describe('cancelRun', () => {
   test('does not call abandon while files stay uncommitted: the run stays active and the text names them', () => {
     flag('cancel.keep');
     const { wt, branch } = worktree({ 'src/a.txt': 'changed\n', 'notes.txt': 'outside\n' });
+    prove(branch);
     runs(taskRun(wt));
     const r = abandon();
     assert.equal(r.status, 'running');
-    assert.equal(r.text, `hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${listed(wt, ['notes.txt'])} ${EFFECT}`);
-    assert.deepEqual(subs(), ['cancel', 'get', 'get --verbose']);
+    assert.equal(r.text, `hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${delivered(commitLine(head(wt)))} ${listed(wt, ['notes.txt'])} ${EFFECT}`);
+    assert.deepEqual(subs(), ['get', 'cancel', 'get', 'get --verbose']);
     assert.deepEqual(dirty(wt), ['notes.txt']);
     assert.equal(fs.readFileSync(path.join(wt, 'notes.txt'), 'utf8'), 'outside\n');
   });
@@ -324,7 +419,7 @@ describe('cancelRun', () => {
     runs(taskRun(wt, { status: 'cancelled' }));
     const before = head(wt);
     assert.deepEqual(abandon(), { status: 'cancelled', text: '' });
-    assert.deepEqual(subs(), ['cancel', 'get']);
+    assert.deepEqual(subs(), ['get', 'cancel', 'get']);
     assert.equal(head(wt), before);
   });
 
@@ -333,7 +428,7 @@ describe('cancelRun', () => {
     const { wt } = worktree({ 'notes.txt': 'outside\n' });
     runs(taskRun(wt, { workflow_name: 'hornbook-groom' }));
     assert.deepEqual(abandon(), { status: 'cancelled', text: '' });
-    assert.deepEqual(subs(), ['cancel', 'get', 'get --verbose', 'abandon', 'get']);
+    assert.deepEqual(subs(), ['get', 'cancel', 'get', 'get --verbose', 'abandon', 'get']);
   });
 
   test('a run still active after the abandon reports the text with it', () => {
@@ -341,35 +436,68 @@ describe('cancelRun', () => {
     const { wt } = worktree();
     runs(taskRun(wt));
     assert.deepEqual(abandon(), { status: 'running', text: EFFECT });
-    assert.deepEqual(subs(), ['cancel', 'get', 'get --verbose', 'abandon', 'get']);
+    assert.deepEqual(subs(), ['get', 'cancel', 'get', 'get --verbose', 'abandon', 'get']);
+  });
+
+  test('delivers before it cancels', () => {
+    flag('cancel.succeeds');
+    const { wt, branch } = worktree();
+    write(wt, 'src/a.txt', 'finished\n');
+    sh(wt, 'add', 'src/a.txt');
+    sh(wt, 'commit', '-qm', 'the finished step');
+    const line = commitLine('HEAD', wt);
+    prove(branch);
+    runs(taskRun(wt));
+    const r = abandon();
+    assert.equal(r.status, 'cancelled');
+    assert.equal(sh(repo, 'rev-parse', 'refs/remotes/origin/hb/task/DH-7'), head(wt), 'the task branch holds the run commit when the cancel is reported');
+    assert.equal(r.text, delivered(line));
+    assert.deepEqual(subs(), ['get', 'cancel', 'get']);
+  });
+
+  test('still cancels when delivery fails, and the answer names the commit', () => {
+    flag('cancel.succeeds');
+    diverge();
+    const { wt, branch } = worktree();
+    write(wt, 'src/a.txt', 'finished\n');
+    sh(wt, 'add', 'src/a.txt');
+    sh(wt, 'commit', '-qm', 'the run commit');
+    const line = commitLine('HEAD', wt);
+    prove(branch);
+    runs(taskRun(wt));
+    const r = abandon();
+    assert.equal(r.status, 'cancelled');
+    assert.match(r.text, new RegExp(`^hb could not deliver the run branch's commits to hb/task/DH-7: .*; not pushed\\. hb/task/DH-7 lacks: ${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.$`));
   });
 });
 
 describe('the messages that give the abandon command', () => {
   test('hb run --wait on a stale run: the checkpoint, the files left and the sentence follow the existing wording', async () => {
     const { wt, branch } = worktree({ 'src/a.txt': 'changed\n', 'notes.txt': 'outside\n' });
+    prove(branch);
     runs(taskRun(wt));
     const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), readMs: 30000, lineMs: 50, say: () => {} });
     assert.equal(r.verdict, 'stale');
     assert.equal(r.exitCode, 1);
-    assert.equal(r.message, `hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${listed(wt, ['notes.txt'])} ${EFFECT}`);
+    assert.equal(r.message, `hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${delivered(commitLine(head(wt)))} ${listed(wt, ['notes.txt'])} ${EFFECT}`);
     assert.ok(!subs().includes('abandon'), 'a wait releases nothing');
   });
 
   test('the stale warning at the start of hb run says the same', () => {
     const { wt, branch } = worktree({ 'src/a.txt': 'changed\n' });
+    prove(branch);
     runs(taskRun(wt));
     const said = [];
     const log = console.error;
     console.error = (m) => said.push(String(m));
     try { prepareRun(p, 'hornbook-selftest', 'x', { noWorktree: true }); } finally { console.error = log; }
-    assert.deepEqual(said.filter((m) => /marked running/.test(m)), [`hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${EFFECT}`]);
+    assert.deepEqual(said.filter((m) => /marked running/.test(m)), [`hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${delivered(commitLine(head(wt)))} ${EFFECT}`]);
   });
 });
 
 // hb run --cancel prints what the supervisor answers: its text follows the message for a run still active, as a bounded string.
 describe('the supervisor answer of hb run --cancel', () => {
-  async function answer(t, reply) {
+  async function answer(t, reply, confirmed = false) {
     const token = randomBytes(12).toString('hex');
     const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
     const fake = net.createServer((socket) => { socket.on('data', (data) => {
@@ -380,7 +508,8 @@ describe('the supervisor answer of hb run --cancel', () => {
     t.after(() => fake.close());
     fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ launch: 'owned', run: UUID, host: os.hostname(), token }) + '\n');
     t.after(() => fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true }));
-    return cancelDetached(p, UUID).then(() => assert.fail('an active run is not a confirmed cancellation'), (e) => e.message);
+    const result = cancelDetached(p, UUID);
+    return confirmed ? result : result.then(() => assert.fail('an active run is not a confirmed cancellation'), (e) => e.message);
   }
   const base = `cannot confirm supervisor cancellation: Archon reports running; process cleanup unconfirmed; to look for leftovers run: ps -eo pid,ppid,etime,args; check run ${UUID}`;
   const cleanup = 'process cleanup unconfirmed; to look for leftovers run: ps -eo pid,ppid,etime,args';
@@ -395,5 +524,11 @@ describe('the supervisor answer of hb run --cancel', () => {
     assert.equal(await answer(t, { status: 'running', cleanup, text: ['x'] }), base);
     assert.equal(await answer(t, { status: 'running', cleanup, text: 'x'.repeat(4001) }), base);
     assert.equal(await answer(t, { status: 'running', cleanup, text: 'x'.repeat(4000) }), `${base}. ${'x'.repeat(4000)}`);
+  });
+
+  test('a confirmed cancellation carries the delivery note, and an empty one adds nothing', async (t) => {
+    const note = 'hb delivered the run branch\'s commits to hb/task/DH-7: abc1234 the finished step.';
+    assert.deepEqual(await answer(t, { status: 'cancelled', cleanup, text: note }, true), { run: UUID, status: 'cancelled', cleanup, text: note });
+    assert.deepEqual(await answer(t, { status: 'cancelled', cleanup, text: '' }, true), { run: UUID, status: 'cancelled', cleanup });
   });
 });

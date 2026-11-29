@@ -142,7 +142,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness), with `hb extract`
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
-  - [Archon engines and their homes](guide/models.md#engines-and-their-homes): 0.14.0 keeps the base, a newer engine gets its own provider and run store
+  - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.1, gets its own provider and run store
   - [Spend limits](guide/models.md#spend-limits)
   - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step), including the `codex-sol` set and its requirements
   - [Jev mode](guide/models.md#jev-mode)

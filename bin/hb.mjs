@@ -673,11 +673,11 @@ function waitRefusal(actor) {
   return null;
 }
 
-// Every read of the supported recording path uses the one verified engine, and each read rechecks the binding first.
+// Every read of the supported recording path uses the run's verified engine and home, and each read rechecks the binding first.
 function boundReader(binding) {
   return { ...binding, read: (args, timeout = 120000) => {
     binding.verify();
-    return JSON.parse(run(binding.bin, [...args, '--json'], { cwd: project, env: archonEnv(), timeout, killSignal: 'SIGKILL' }).stdout);
+    return JSON.parse(run(binding.bin, [...args, '--json'], { cwd: project, env: { ...archonEnv(), ARCHON_HOME: binding.home }, timeout, killSignal: 'SIGKILL' }).stdout);
   } };
 }
 

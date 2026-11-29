@@ -300,7 +300,7 @@ backlog ledger dd08ad41975735a6840de8a9885692c40fe36a16 stages {} parents 0 clai
 Each component has one row, with the columns `id version enabled installed auth active exercised`:
 
 ```
-archon      0.14.0               enabled=true installed=true auth=codex true, claude true active=n/a exercised=false
+archon      0.17.1               enabled=true installed=true auth=codex true, claude true active=n/a exercised=false
 ```
 
 - `id`: the component name.

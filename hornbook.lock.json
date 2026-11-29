@@ -1,30 +1,30 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "1e0a53a2ae240506a99316708c1bc5b2d0c5767574d3a541f9cbcbd246673c41",
+  "fingerprint": "cd6715b33b38838b0fd0f93d8817b32212c5ff7150d53f8b3f952873f8164f24",
   "components": {
     "archon": {
       "kind": "tool",
       "source": {
         "type": "github-release",
         "repo": "coleam00/Archon",
-        "constraint": "0.14.0"
+        "constraint": "0.17.1"
       },
-      "version": "0.14.0",
-      "tag": "v0.14.0",
-      "commit": "8def159a6b2c23e832a5283b4131cfffd9af9344",
+      "version": "0.17.1",
+      "tag": "v0.17.1",
+      "commit": "4bc397da7dd503be5de8822a6d868f394cacc205",
       "assets": {
         "win32-x64": {
           "name": "archon-windows-x64.exe",
-          "sha256": "aebc48ee8422ce9fbe426af730e17261f058923cd27293b46254d1cf9555744c"
+          "sha256": "34d5121004aeebdb6cb15655c395138166b8c4fdf47b5f99a2b5eb90cb8efff3"
         },
         "linux-x64": {
           "name": "archon-linux-x64",
-          "sha256": "996d9989933bd7214645840723c48a803e781256435a0f0d22eb4fe645985bab"
+          "sha256": "5e5b3c7f5ce602381b477d2258e97b6541a529c9539d042c6b4f2f6da547720f"
         },
         "darwin-arm64": {
           "name": "archon-darwin-arm64",
-          "sha256": "784cc0fc070edb046f410d1d5de6b30a925fb40ecf1f70a2de23731048c6d3a4"
+          "sha256": "941dbdf70912a7285ad41354bce7ababa9b6e00e79ff4279fc4e34365060cd10"
         }
       },
       "license": "MIT"

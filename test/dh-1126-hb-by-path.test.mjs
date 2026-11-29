@@ -9,7 +9,7 @@ import test from 'node:test';
 import { cliIdentity, cliInvocation, cliTarget, hbOrigin, originLine } from '../src/doctor.mjs';
 import { builderIdentity, builderRoot } from '../src/build.mjs';
 import { sha256 } from '../src/util.mjs';
-import { noHbPath } from './path-tools.mjs';
+import { noHbPath, nodeByPath } from './path-tools.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -206,7 +206,7 @@ test('a by-path clone older than the release builder is refused with the tag-bas
   }));
   const before = activationState();
   const env = { ...process.env, HB_HOME: path.join(dir, '.home'), PATH: noHbPath(path.join(dir, 'tools')) };
-  const run = spawnSync(process.execPath, [CLI, 'activate', 'x-2.0.0', '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  const run = spawnSync(nodeByPath(dir), [CLI, 'activate', 'x-2.0.0', '--project', project], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(run.status, 1, run.stdout);
   assert.match(run.stderr, /which is newer than this hb/);
   // The running clone updates itself: fetch its tags, move to the builder's tag or a newer one, then check its own version.

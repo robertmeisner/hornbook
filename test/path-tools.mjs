@@ -15,3 +15,15 @@ export function noHbPath(dir) {
   }
   return dir;
 }
+
+// A Node that starts bin/hb.mjs as Node even under `npm run test:bin`: that runner rewrites a start of process.execPath
+// with this checkout's bin/hb.mjs into the compiled binary, which is not a clone run by path. A second path to the same
+// Node (a link in `dir`) bypasses the rewrite, so the fixture sees a by-path start (DH-1140).
+export function nodeByPath(dir, node = process.execPath) {
+  if (!process.env.HB_TEST_BIN) return node;
+  const link = path.join(dir, process.platform === 'win32' ? 'node.exe' : 'node-by-path');
+  try {
+    if (!fs.existsSync(link)) fs.symlinkSync(node, link);
+    return link;
+  } catch { return node; }
+}

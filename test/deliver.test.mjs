@@ -11,6 +11,7 @@ import { deliver } from '../src/deliver.mjs';
 import { hashFile } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
+import { writeDeliveryArchonShim } from './deliver-fixture.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflow, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -58,7 +59,7 @@ function project() {
   const fixture = path.join(root, 'detail.json');
   const launches = path.join(root, 'provider-launches');
   const shim = path.join(root, 'archon-shim.cjs');
-  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (process.argv[1] === 'workflow' && process.argv[2] === 'run') require('fs').appendFileSync(${JSON.stringify(launches)}, 'launch\\n'); if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
+  writeDeliveryArchonShim(shim, fixture, { launches });
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   let proof;
   const hb = (...args) => {

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, task } from './backlog-helpers.mjs';
-import { deliverProject, GATES } from './deliver-fixture.mjs';
+import { deliverProject, GATES, writeDeliveryArchonShim } from './deliver-fixture.mjs';
 import { buildBatch } from '../src/archon.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -15,7 +15,7 @@ function project() {
   const { project: p, root, home, lockFingerprint, builder } = deliverProject();
   const fixture = path.join(root, 'detail.json');
   const shim = path.join(root, 'archon-shim.cjs');
-  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
+  writeDeliveryArchonShim(shim, fixture);
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   let proof;
   const hb = (...args) => {

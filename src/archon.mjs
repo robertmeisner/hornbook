@@ -1976,6 +1976,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // spend-polled and its exit adds no second launch line or onNamed call.
   const nameRun = (id) => {
     runId = id;
+    // The delivery lock can be inspected before buffered Archon output reaches disk.
+    if (attempt) fs.appendFileSync(log, `run log logs/${id}.jsonl\n`);
     if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
     // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
     writeFoundRunLine(runId);
@@ -2000,7 +2002,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     code = await new Promise((resolve, reject) => {
       const child = spawnTaskArchon(attempt, bin, ['workflow', 'run', workflow, ...where, prep.message],
         { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig }, detached: DETACHED });
-      const out = fs.createWriteStream(log);
+      const out = fs.createWriteStream(log, attempt ? { flags: 'a' } : undefined);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {
         out.write(d);

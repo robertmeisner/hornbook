@@ -631,7 +631,7 @@ export async function deliver(project, id, actor, {
       if (hasOpen(state)) return stop(`the confirmed weighing leaves findings open (a deferred finding stays open); this call weighs nothing again; run ${weighNext()} to weigh them again`, state, { nextAction: weighNext() });
     }
     if (digest !== undefined && !confirmed) return stop(`--digest confirms the weighing of open findings, and ${id} has none open; nothing confirmed; run hb deliver ${id} --as ${actor} without --digest`, state);
-    if (unready) return refine(rows);
+    if (unready) return await refine(rows);
     if (state.status.stage === 'DONE') return { outcome: 'complete', task: id, reason: `task ${id} is already complete`, status: state.status };
     if (['IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
       // The continuation reads runs.jsonl itself, so a binding still being written is waited out before it does.

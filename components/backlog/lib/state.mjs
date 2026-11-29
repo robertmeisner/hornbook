@@ -1336,10 +1336,17 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // Only reviews of commits on the task branch cover it; a recheck of an integrated commit serves ACCEPTANCE.
   // Ledger-only, require a recorded branch head or a Git-verified recheck attestation.
   const branchHeads = new Set([...of('run'), ...of('review')].map((r) => r.head).concat(of('verify').map((v) => v.reviewedHead)));
-  const onBranch = (h) => (ledgerOnly ? branchHeads.has(h)
-    : historical ? (branchHeads.has(h) || (!!repo && !!taskHead && (h === taskHead || ask().isAncestor(h, taskHead))))
-      : !repo || !taskHead || h === taskHead || ask().isAncestor(h, taskHead));
-  const branchRechecks = codeRechecks.filter((r) => onBranch(r.head) || ((ledgerOnly || historical) && (r.branch === true || (r.coverage ?? []).some((c) => c.branch === true && c.head === r.head))));
+  const attested = (r) => r.branch === true || (r.coverage ?? []).some((c) => c.branch === true && c.head === r.head);
+  // Historical: Git ancestry decides as live does when both commits are local; otherwise the recorded facts, with a gap.
+  const onBranch = (h, recorded = branchHeads.has(h)) => {
+    if (ledgerOnly) return branchHeads.has(h);
+    if (!historical || !repo || !taskHead || h === taskHead) return !repo || !taskHead || h === taskHead || ask().isAncestor(h, taskHead);
+    if (ask().hasCommit(h) && ask().hasCommit(taskHead)) return ask().isAncestor(h, taskHead);
+    historicalGaps.push('missing-branch-fact');
+    return recorded;
+  };
+  const branchRechecks = codeRechecks.filter((r) => (historical ? onBranch(r.head, r.branch !== false && (branchHeads.has(r.head) || attested(r)))
+    : onBranch(r.head) || (ledgerOnly && attested(r))));
   const reviewedHead = last([...reviews, ...branchRechecks].sort((a, b) => a.order - b.order))?.head ?? null;
   const codeAdjudications = of('adjudication', (r) => r.subject === 'code');
   const independentRechecks = codeRechecks.filter((r) => !implementers.has(r.actor.id));

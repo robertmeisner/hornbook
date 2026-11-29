@@ -166,6 +166,9 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       let decision = null;
       try { decision = io.decision?.(r.id) ?? null; } catch (e) { need(`decision:${r.id}:error`, `run ${r.id}${of(r)} is paused and its decision could not be read: ${String(e.message).slice(0, 300)}; inspect it with hb run --check ${r.id} --as ${actor}`); continue; }
       if (decision?.decision) {
+        // A paused run records no receipt, but its check writes the artifacts line and run record that `hb task interpret`
+        // reads, so the coordinator's answers can be recorded before anyone waits on the run. It records nothing else.
+        if (once(`artifacts:${r.id}`) && io.check) { try { await io.check(r.id); } catch (e) { need(`artifacts:${r.id}`, `run ${r.id}${of(r)} is paused and its artifacts were not recorded: ${String(e.message).slice(0, 300)}; inspect it with hb run --check ${r.id} --as ${actor}`); } }
         const open = decision.items.filter((item) => !(decision.answered ?? []).includes(item));
         if (!open.length) {
           if (once(`answer:${r.id}`)) {

@@ -989,9 +989,9 @@ test('a paused decision run names every item and the exact command, and the pump
   assert.match(needs, new RegExp(`run decision-run of DH-1 is paused for a coordinator decision: ${item}; record each answer with hb task interpret DH-1 --run decision-run`));
   assert.match(needs, new RegExp(`then continue with hb run --answer decision-run --as ${ACTOR}`));
   assert.doesNotMatch(needs, /run answered-run of DH-2 is paused for a coordinator decision/);
-  assert.deepEqual(p.calls, ['answer answered-run']);
+  assert.deepEqual(p.calls, ['check decision-run', 'check answered-run', 'answer answered-run'], 'each paused run records its artifacts once, then the answered one is answered');
   assert.ok(p.lines.some((line) => line === 'answered run answered-run of DH-2: every item already had a recorded answer, and the same run continues'), p.lines.join('\n'));
   await p.cycle(0, 0);
   assert.equal(p.needs().length, 1, 'the decision line is said once per run');
-  assert.deepEqual(p.calls, ['answer answered-run'], 'the answer is sent once');
+  assert.deepEqual(p.calls, ['check decision-run', 'check answered-run', 'answer answered-run'], 'the check and the answer are sent once');
 });

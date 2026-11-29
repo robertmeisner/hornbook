@@ -93,6 +93,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
   - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
+  - [Measuring task flow from ledger history](guide/runs.md#measuring-task-flow-from-ledger-history): lead and cycle time (median milliseconds), time by stage, human decision wait, work in progress and throughput, grouped by UTC day, Monday week or release, with coverage gaps
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)

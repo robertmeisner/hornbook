@@ -182,6 +182,16 @@ const drained = (streams, ms) => new Promise((resolve) => {
   for (const s of pending) s.once('end', () => { if (--open === 0) done(); });
 });
 
+// The grace a finished check's owner leaves its process group before SIGKILL. A fixture whose cases do not exercise the
+// stop path sets HB_TEST_CHECK_GRACE_MS to 0, so a check that ended on its own does not wait out the product's grace;
+// unset or unusable keeps 1000 ms, and every default timing stays the same (DH-1212).
+const checkGraceMs = () => {
+  const raw = process.env.HB_TEST_CHECK_GRACE_MS;
+  if (raw === undefined || String(raw).trim() === '') return 1000;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : 1000;
+};
+
 // A check has a small owner outside the gate's process group. If the gate is killed, its IPC channel closes and this
 // owner still ends the check's group. Detached descendants are tracked by the slot's inherited custody marker.
 // The owner waits for the gate's start message, so the gate can record the owner in the heavy-check slot before any
@@ -195,7 +205,7 @@ async function superviseCheck(command) {
     finishing = true;
     const stop = () => {
       try { process.kill(-process.pid, 'SIGTERM'); } catch {}
-      setTimeout(() => { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } }, 1000);
+      setTimeout(() => { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } }, checkGraceMs());
     };
     if (process.connected) {
       try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }) }, stop); } catch { stop(); }

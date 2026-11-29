@@ -1154,18 +1154,21 @@ function ancestor(project, a, b) {
   return r.status <= 1 ? r.status === 0 : { error: r.stderr.trim() || `git exited ${r.status}` };
 }
 
-// Hands a passing run's head to its task branch on origin: fast-forward only, never forced, never created.
-// All git runs in the project, which shares its object store with Archon's worktree. Refusals are returned, not thrown.
-function deliver(project, trustedId, provenanceId, status, head, runBranch, runId, cause, route = originRoute) {
-  const id = trustedId ?? provenanceId;
+// The run branch's commits that the task branch lacks, oldest first, as "short head subject"; [] when it cannot be read.
+function commitsBetween(project, from, head) {
+  if (!from || !head) return [];
+  const r = git(project, 'log', '--format=%h %s', `${from}..${head}`);
+  return r.ok ? r.stdout.trim().split(/\r?\n/).filter(Boolean) : [];
+}
+
+// The compare-and-push part of the failed-run delivery, shared with the cancel and abandon advice: the commits `head`
+// holds that hb/task/<id> lacks go to that branch, fast-forward only, on the run's route. The caller has already refused
+// a missing task id, head or cause; unless proofChecked, the recorded launch proof must bind this task and branch on this
+// route. Returns { branch, from, to, outcome, commits, reason }: commits are the run branch's commits the task branch
+// lacked, and reason carries no retry sentence. Refusals are returned, never thrown.
+function pushRunHead(project, { id, head, runBranch, status, route = originRoute, proof = null, namedTask = null, proofChecked = false }) {
   const branch = `hb/task/${id}`;
-  const refuse = (reason, from = null) => ({ branch, from, to: null, outcome: 'refused', reason: `${runBranch ? `run branch ${runBranch}: ` : ''}${reason}; fix the cause and retry with hb run --check ${runId} --as <actor>` });
-  if (!trustedId) return refuse("Archon's run message names no backlog task; not pushed");
-  if (trustedId !== provenanceId) return refuse(`Archon's run message names ${trustedId} but the run's provenance names ${provenanceId}; not pushed`);
-  if (cause) return refuse(cause);
-  // The id goes into a refspec; only a plain task id may reach git.
-  if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) return refuse(`${id} is not a task id; not pushed`);
-  if (!head) return refuse('the run has no head; not pushed');
+  const refuse = (reason, from = null) => ({ branch, from, to: null, outcome: 'refused', commits: commitsBetween(project, from, head), reason });
   const remote = route.alias;
   const fetched = fetchBranch(project, branch, route);
   if (fetched.invalid) return refuse(`${branch} is not a valid refs/heads/ name; not pushed`);
@@ -1175,18 +1178,46 @@ function deliver(project, trustedId, provenanceId, status, head, runBranch, runI
   if (!/^[0-9a-f]{40,64}$/.test(sha)) return refuse(`cannot resolve ${remote} ${branch}`);
   const contained = head === sha || ancestor(project, head, sha);
   if (contained.error) return refuse(`cannot compare run head ${head.slice(0, 12)} with ${branch}: ${contained.error}; not pushed`, sha);
-  if (contained) return { branch, from: sha, to: sha, outcome: 'unchanged' };
+  if (contained) return { branch, from: sha, to: sha, outcome: 'unchanged', commits: [] };
+  const commits = commitsBetween(project, sha, head);
   const forward = ancestor(project, sha, head);
-  if (forward.error) return refuse(`cannot compare ${branch} with run head ${head.slice(0, 12)}: ${forward.error}; not pushed`, sha);
-  if (!forward) return refuse(`${remote} ${branch} is at ${sha.slice(0, 12)}, which is not an ancestor of run head ${head.slice(0, 12)}; not pushed`, sha);
-  if (status.claim?.branch !== branch) return refuse(`${id} has no active claim on ${branch}; not pushed`, sha);
+  if (forward.error) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: `cannot compare ${branch} with run head ${head.slice(0, 12)}: ${forward.error}; not pushed` };
+  if (!forward) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: `${remote} ${branch} is at ${sha.slice(0, 12)}, which is not an ancestor of run head ${head.slice(0, 12)}; not pushed` };
+  // Without a launch proof the run cannot be tied to this task branch, so its commits are named, never pushed.
+  if (!proofChecked) {
+    if (namedTask && namedTask !== id) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: `the run's provenance names ${namedTask}, not ${id}; not pushed` };
+    if (!proof) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: 'the run has no host launch proof tying it to this task and branch; not pushed' };
+    if (proof.task !== id || proof.branch !== runBranch) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: `the host launch proof names ${proof.task ?? 'no task'} on ${proof.branch ?? 'no branch'}, not ${id} on ${runBranch}; not pushed` };
+    const changed = routeChange(route, proof);
+    if (changed) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: `${changed}; not pushed` };
+  }
+  if (status?.claim?.branch !== branch) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: `${id} has no active claim on ${branch}; not pushed` };
   let pushed;
   try { pushed = pushWorkflowRefs(project, routeGit, ['-q', `--force-with-lease=refs/heads/${branch}:${sha}`], [`${head}:refs/heads/${branch}`], { route: route.key ? route : undefined }); }
-  catch (e) { return refuse(e.message, sha); }
-  if (!pushed.ok) return refuse(`git push of ${head.slice(0, 12)} to ${branch} failed: ${pushed.err || `git exited ${pushed.status}`}; not pushed`, sha);
+  catch (e) { return { branch, from: sha, to: null, outcome: 'refused', commits, reason: e.message }; }
+  if (!pushed.ok) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: `git push of ${head.slice(0, 12)} to ${branch} failed: ${pushed.err || `git exited ${pushed.status}`}; not pushed` };
   // The branch has moved; a failed refresh of the local tracking ref does not undo that.
   fetchBranch(project, branch, route);
-  return { branch, from: sha, to: head, outcome: 'pushed' };
+  return { branch, from: sha, to: head, outcome: 'pushed', commits };
+}
+
+// Hands a passing run's head to its task branch on origin: fast-forward only, never forced, never created.
+// All git runs in the project, which shares its object store with Archon's worktree. Refusals are returned, not thrown.
+function deliver(project, trustedId, provenanceId, status, head, runBranch, runId, cause, route = originRoute) {
+  const id = trustedId ?? provenanceId;
+  const branch = `hb/task/${id}`;
+  const prefix = runBranch ? `run branch ${runBranch}: ` : '';
+  const retry = `; fix the cause and retry with hb run --check ${runId} --as <actor>`;
+  const refuse = (reason, from = null) => ({ branch, from, to: null, outcome: 'refused', reason: `${prefix}${reason}${retry}` });
+  if (!trustedId) return refuse("Archon's run message names no backlog task; not pushed");
+  if (trustedId !== provenanceId) return refuse(`Archon's run message names ${trustedId} but the run's provenance names ${provenanceId}; not pushed`);
+  if (cause) return refuse(cause);
+  // The id goes into a refspec; only a plain task id may reach git.
+  if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) return refuse(`${id} is not a task id; not pushed`);
+  if (!head) return refuse('the run has no head; not pushed');
+  const pushed = pushRunHead(project, { id, head, runBranch, status, route, proofChecked: true });
+  if (pushed.outcome === 'refused') return { branch: pushed.branch, from: pushed.from, to: null, outcome: 'refused', reason: `${prefix}${pushed.reason}${retry}` };
+  return { branch: pushed.branch, from: pushed.from, to: pushed.to, outcome: pushed.outcome };
 }
 
 // A refusal the retrospective records under refusal:<code>; the message is unchanged.
@@ -2530,28 +2561,81 @@ function adviceText(lead, files, wt) {
   return join(over > 0 ? `${all.slice(0, Math.max(0, all.length - over - 1))}…` : all);
 }
 
-// For a run Archon reports active, before hb names or runs `workflow abandon` on it: what a hornbook-task builder left
-// uncommitted, inside the task's claimed paths, is committed as a checkpoint on the run's own branch, and what stays
-// unsaved is listed. Never throws. safe is true only when the worktree is gone or a fresh git status of it, after the
-// checkpoint, succeeds and shows it clean; a run, claim or status that cannot be read is unsafe. Another workflow's
-// worktree is neither checkpointed nor held back: its steps change no repository file.
+// The commits an advice names: the first 20, each cut to 120 characters, then a count of the rest. Bounded so the advice
+// stays inside its 4000-character limit even with the delivery reason beside it.
+const COMMITS_SHOWN = 20;
+const COMMIT_WIDTH = 120;
+const listCommits = (commits) => commits.slice(0, COMMITS_SHOWN)
+  .map((c) => (c.length > COMMIT_WIDTH ? `${c.slice(0, COMMIT_WIDTH - 1)}…` : c)).join(', ')
+  + (commits.length > COMMITS_SHOWN ? `, and ${commits.length - COMMITS_SHOWN} more` : '');
+
+// Before hb cancels or abandons a managed task run, deliver the commits its run branch holds that hb/task/<task> lacks,
+// with the failed-run delivery's launch-proof, claim and fast-forward rules. The branch comes from the worktree, else
+// from the run's provenance, so a gone worktree is covered too. Never throws. Returns { note, delivery, unsafe }: note is
+// the advice sentence (what was delivered or why not), delivery is that sentence for a cancel answer, and unsafe is true
+// when a commit stays undelivered or a branch or route cannot be read. status is the task's parsed status when already
+// read; undefined reads it here.
+function deliverBeforeAbandon(project, id, detail, task, status) {
+  if (!task) return { note: '', delivery: '', unsafe: false };
+  const taskBranch = `hb/task/${task}`;
+  let route;
+  try { route = runRoute(project); } catch (e) {
+    return { note: `hb could not read the workflow route, so it could not deliver the run branch's commits to ${taskBranch}: ${String(e.message).slice(0, 300)}.`, delivery: '', unsafe: true };
+  }
+  let provenance = null;
+  const artifacts = runArtifactsOf(detail, id);
+  if (artifacts) try { provenance = readJson(path.join(artifacts, 'provenance.json'), null); } catch { /* no readable provenance */ }
+  const wt = typeof detail.working_path === 'string' ? detail.working_path : '';
+  const branch = (wt && exists(wt) ? git(wt, 'branch', '--show-current').stdout.trim() : '') || (typeof provenance?.branch === 'string' ? provenance.branch : '');
+  if (!branch || !managedBuildBranch(branch, 'hornbook-task')) return { note: '', delivery: '', unsafe: false };
+  const head = (wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : '')
+    || git(project, 'rev-parse', '--verify', `refs/heads/${branch}^{commit}`).stdout.trim();
+  if (!head) return { note: `hb could not read the run branch ${branch}, so it cannot tell which commits ${taskBranch} lacks.`, delivery: '', unsafe: true };
+  let claim = status;
+  if (claim === undefined) {
+    try { claim = taskScript(project, ['status', task, '--no-fetch', '--json']); } catch { claim = null; }
+  }
+  const namedTask = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] ?? null;
+  let pushed;
+  try { pushed = pushRunHead(project, { id: task, head, runBranch: branch, status: claim, route, proof: deliveryLaunchOf(project, id), namedTask }); }
+  catch (e) { return { note: `hb could not deliver the run branch ${branch}'s commits to ${taskBranch}: ${String(e.message).slice(0, 300)}.`, delivery: '', unsafe: true }; }
+  if (pushed.outcome === 'unchanged') return { note: '', delivery: '', unsafe: false };
+  if (pushed.outcome === 'pushed') {
+    const note = `hb delivered the run branch's commits to ${taskBranch}: ${listCommits(pushed.commits)}.`;
+    return { note, delivery: note, unsafe: false };
+  }
+  const reason = String(pushed.reason).slice(0, 600).replace(/[.;]\s*$/, '');
+  const lacks = pushed.commits.length ? ` ${taskBranch} lacks: ${listCommits(pushed.commits)}.` : '';
+  const note = `hb could not deliver the run branch's commits to ${taskBranch}: ${reason}.${lacks}`;
+  return { note, delivery: note, unsafe: true };
+}
+
+// For a run Archon reports active, before hb names or runs `workflow abandon` on it: the commits its run branch holds
+// that the task branch lacks are delivered, what a hornbook-task builder left uncommitted inside the task's claimed paths
+// becomes a checkpoint on the run's own branch, and what stays unsaved is listed. Never throws. safe is true only when
+// nothing is undelivered and the worktree is gone or a fresh git status of it, after the checkpoint, succeeds and shows
+// it clean; a run, claim or status that cannot be read is unsafe. Another workflow's worktree is neither delivered,
+// checkpointed nor held back: its steps change no repository file.
 export function abandonAdvice(bin, project, id, env, timeout) {
   const lead = [];
   let wt = '';
+  let delivery = '';
   try {
     const detail = archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env);
-    if (!detail || typeof detail !== 'object') return { safe: false, text: adviceText([`hb could not read run ${id} from Archon, so it cannot tell whether its worktree holds uncommitted files.`], [], wt) };
+    if (!detail || typeof detail !== 'object') return { safe: false, text: adviceText([`hb could not read run ${id} from Archon, so it cannot tell whether its worktree holds uncommitted files.`], [], wt), delivery };
     wt = typeof detail.working_path === 'string' ? detail.working_path : '';
-    if (currentWorkflow(detail.workflow_name) !== 'hornbook-task' || !wt || !exists(wt)) return { safe: true, text: adviceText([], [], wt) };
-    let safe = true;
+    if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') return { safe: true, text: adviceText([], [], wt), delivery };
     const task = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1];
+    const hasWt = !!wt && exists(wt);
+    let safe = true;
+    let status = null;
+    let paths = null;
     if (task) {
-      let paths = null;
-      try { paths = taskScript(project, ['status', task, '--no-fetch', '--json'], { timeout }).claim?.paths ?? []; } catch (e) {
+      try { status = taskScript(project, ['status', task, '--no-fetch', '--json'], { timeout }); paths = status.claim?.paths ?? []; } catch (e) {
         safe = false;
         lead.push(`hb could not read task ${task}'s claim (${String(e.message).slice(0, 300)}), so it saved nothing.`);
       }
-      if (paths) {
+      if (paths && hasWt) {
         let drift = false;
         try { drift = surfaceDrift(wt).length > 0; } catch { drift = true; }
         const branch = git(wt, 'branch', '--show-current').stdout.trim();
@@ -2560,23 +2644,37 @@ export function abandonAdvice(bin, project, id, env, timeout) {
         else if (made?.reason) lead.push(`hb made no checkpoint; ${made.reason}.`);
       }
     }
-    const status = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
-    if (!status.ok) {
+    // A cancel answers with the delivery note alone; the abandon advice carries it after the checkpoint sentence.
+    const shipped = deliverBeforeAbandon(project, id, detail, task, status);
+    if (shipped.note) lead.push(shipped.note);
+    delivery = shipped.delivery;
+    if (shipped.unsafe) safe = false;
+    if (!hasWt) return { safe, text: adviceText(lead, [], wt), delivery };
+    const dirty = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
+    if (!dirty.ok) {
       lead.push(`hb could not read the git status of the run's worktree ${wt}, so it cannot tell what is uncommitted.`);
-      return { safe: false, text: adviceText(lead, [], wt) };
+      return { safe: false, text: adviceText(lead, [], wt), delivery };
     }
-    const files = status.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
+    const files = dirty.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
     if (files.length && !task) lead.push('The run\'s message names no task, so hb could not tell which files its claim covers and saved nothing.');
-    return { safe: safe && !files.length, text: adviceText(lead, files, wt) };
+    return { safe: safe && !files.length, text: adviceText(lead, files, wt), delivery };
   } catch (e) {
-    return { safe: false, text: adviceText([`hb could not check run ${id}: ${String(e.message).slice(0, 300)}.`], [], wt) };
+    return { safe: false, text: adviceText([`hb could not check run ${id}: ${String(e.message).slice(0, 300)}.`], [], wt), delivery };
   }
 }
 
 // The command for a process that is not a child of Archon: cancel, then abandon a run still active, when abandonAdvice says
-// that loses nothing. Archon 0.13.2 refuses both for a foreground run whose own process still lives. Returns { status, text }:
-// the status Archon then reports, or null, and the advice text only while the run is still active.
+// that loses nothing. The run is read and its run branch's commits delivered before the cancel, so a cancel that succeeds
+// still keeps the finished work; a delivery that fails never blocks or fails the cancel. Archon 0.13.2 refuses both for a
+// foreground run whose own process still lives. Returns { status, text }: the status Archon then reports, or null, the
+// advice text while the run is still active and only the delivery note once it is cancelled.
 export function cancelRun(bin, project, id, env, timeout) {
+  let note = '';
+  try {
+    const before = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env);
+    const task = String(before?.user_message ?? '').trim().match(/^Backlog task (\S+)/)?.[1];
+    if (before && task && currentWorkflow(before.workflow_name) === 'hornbook-task') note = deliverBeforeAbandon(project, id, before, task, undefined).delivery;
+  } catch { /* a cancel never waits on the delivery */ }
   archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
   const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
   let status = read();
@@ -2584,12 +2682,13 @@ export function cancelRun(bin, project, id, env, timeout) {
   if (ACTIVE.includes(status)) {
     const advice = abandonAdvice(bin, project, id, env, timeout);
     text = advice.text;
+    if (advice.delivery) note = advice.delivery;
     if (advice.safe) {
       archonTry(bin, project, ['workflow', 'abandon', id], timeout, env);
       status = read();
     }
   }
-  return { status, text: ACTIVE.includes(status) ? text : '' };
+  return { status, text: ACTIVE.includes(status) ? text : note };
 }
 
 // hb's own read-only check, after a stop, for processes left in the run's working folder (Linux: /proc): the result a stop

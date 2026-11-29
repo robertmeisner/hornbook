@@ -229,6 +229,9 @@ test('a task at VERIFY is refused with the lane route before the claim and branc
   for (const opts of [{ stage: 'VERIFY', claim: null }, { stage: 'VERIFY' }]) {
     const msg = stageRefusal(opts);
     for (const part of LANE_ROUTE) assert.ok(msg.includes(part), `${part} missing: ${msg}`);
+    // The owner routes are runnable as printed: an owner-decision receipt needs a channel, and a reject a reason.
+    assert.match(msg, /hb task accept \S+ --as \S+ --channel/);
+    assert.match(msg, /hb task reject \S+ --to REVIEW --reason \S+ --as \S+ --channel/);
     assert.doesNotMatch(msg, /must be claimed by|holds harness rel-A|has no commits of its own/);
   }
 });
@@ -242,6 +245,9 @@ test('a task at ACCEPTANCE is refused with the owner decision, and DONE says the
   const acceptance = stageRefusal({ stage: 'ACCEPTANCE', claim: null });
   assert.match(acceptance, /hb task accept/);
   assert.match(acceptance, /hb task reject/);
+  // The routes are runnable as printed: an owner-decision receipt needs a channel.
+  assert.match(acceptance, /hb task accept \S+ --as \S+ --channel/);
+  assert.match(acceptance, /hb task reject \S+ --to REVIEW --reason \S+ --as \S+ --channel/);
   const done = stageRefusal({ stage: 'DONE', claim: null });
   assert.match(done, /accepted/);
   // The refusal's own words, not the hb brief pointer's "current claims".

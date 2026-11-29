@@ -808,6 +808,45 @@ test('DoD 1 containment: escaping paths and symlinks are rejected before fs.read
   assert.deepEqual(opened, [], 'escaping symlink or path traversal must be rejected before opening');
 });
 
+test('N2: a project-level evidence gap reaches workflow and grouped tool and component rows', () => {
+  const f = makeFixture('gap-rows');
+  const SID = 'SID_GAP';
+  const step = { provider: 'claude', model: 'sonnet', state: 'completed', sessionIds: [SID], origin: 'fresh', resumeFrom: null };
+  f.addRun('run-gap', CUR_TS, {
+    task: 'APP-77',
+    steps: { implement: step },
+    bindings: { implement: { provider: 'claude', requestedModel: 'sonnet', effort: 'high' } },
+    claudeSessions: {
+      [SID]: [
+        claudeHook('g-h1', {
+          type: 'hook_success', hookEvent: 'SessionStart', command: 'node .claude/skills/hb-core/hooks/session-start.mjs',
+          stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: '# Effective harness policy' } }),
+        }, SID),
+      ],
+    },
+  });
+  // A recorded verdict whose run record is gone is a project-level gap: other rows cannot claim full coverage.
+  f.append({ run: 'run-ghost', workflow: 'hornbook-task', verdict: 'passed', artifacts: path.join(f.root, 'gone'), at: CUR_TS });
+
+  const { data } = runBoth(f.project, [...CURRENT, '--by', 'day']);
+  const rows = data.projects[0].current.rows;
+  const findRow = (measureId, match) => rows.find((r) => r.measureId === measureId && match(r.dimensions));
+  const wfTool = findRow('tools.calls', (d) => d.workflow === 'hornbook-task');
+  assert.equal(wfTool.sourceCoverage, 'partial');
+  assert.equal(wfTool.eligibleCount, null);
+  assert.equal(wfTool.value, 0);
+  const groupTool = findRow('tools.calls', (d) => d.since !== undefined);
+  assert.equal(groupTool.sourceCoverage, 'partial');
+  assert.equal(groupTool.eligibleCount, null);
+  const wfComp = findRow('components.firings', (d) => d.workflow === 'hornbook-task');
+  assert.equal(wfComp.sourceCoverage, 'partial');
+  assert.equal(wfComp.eligibleCount, null);
+  assert.equal(wfComp.value, 1);
+  const groupComp = findRow('components.firings', (d) => d.since !== undefined);
+  assert.equal(groupComp.sourceCoverage, 'partial');
+  assert.equal(groupComp.eligibleCount, null);
+});
+
 test('in-process metricsReport and formatMetrics match CLI output and handle empty windows cleanly', () => {
   const f = makeFixture('empty-window');
   const sources = [{ project: f.project, sources: readMetricSources(f.project) }];

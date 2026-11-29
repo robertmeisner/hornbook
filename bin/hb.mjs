@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { ACTIVE, allRunsJson, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, positionalTaskHint, preflightReport, refuseObsoleteWorkflow, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, allRunsJson, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, runHomeFor, proposalRouteLine, installTools, positionalTaskHint, preflightReport, refuseObsoleteWorkflow, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { operatorStopResult, operatorStops, storedRunVerdict } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
@@ -643,7 +643,10 @@ function hostForRun(id) {
   // historical route: the host recorded for its own release.
   const query = hostRelease(project, { query: true });
   releaseTools(query.release, query.dir);
-  const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
+  // A pre-cutover run stays in the legacy home, so its owning home is found before the run is read (DH-1152). Without
+  // one, the selected route answers and its refusal stands, as before.
+  const found = runHomeFor(project, id);
+  const detail = found ? found.detail : archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
   const artifacts = runArtifactsOf(detail, id);
   const file = artifacts && path.join(artifacts, 'provenance.json');
   let provenance;

@@ -111,7 +111,7 @@ export function durationsFile({ env, args, root, now, pid }) {
 const FORM = 'npm test -- test/<file>.test.mjs';
 const QUICK_OPTION = '--quick';
 const CHANGED_OPTION = '--changed';
-const CHANGED_FILES = 'changed test files and affected text readers';
+const CHANGED_FILES = 'changed test files, tests of changed source modules and affected text readers';
 const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick tier plus ${CHANGED_FILES}` };
 
 // Repository-relative inputs for text assertions outside QUICK. Directory rules mirror a reader's walk, not import dependencies.
@@ -174,10 +174,69 @@ const TEXT_READERS = [
     'implement-exhaustion retrospect round-wiring run-suggestions task-size'],
 ];
 
-// The changed suite files and affected text readers (DH-931, DH-1070). null runs the whole suite when the base or diff is unusable.
+const dotFree = (f) => !f.split('/').some((x) => x.startsWith('.') || x === 'node_modules');
+const testFile = (f) => /^test\/.*\.test\.mjs$/.test(f) && dotFree(f);
+
+// Every repository-relative `.mjs` file under cwd's from folder, skipping dot folders and node_modules (DH-1204).
+function mjsFiles(cwd, from = '') {
+  const out = [];
+  const walk = (rel) => {
+    let entries;
+    try { entries = fs.readdirSync(path.join(cwd, rel), { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(child);
+      else if (entry.isFile() && entry.name.endsWith('.mjs')) out.push(child);
+    }
+  };
+  walk(from);
+  return out;
+}
+
+// The static import graph: each imported repository-relative `.mjs` path maps to the files that name it in a relative
+// `import` or `export ... from` specifier. A text read, not a parser: dynamic imports and bare or `node:` specifiers are skipped.
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*)['"]([^'"]+)['"]/g;
+export function importersOf(cwd) {
+  const graph = new Map();
+  for (const file of mjsFiles(cwd)) {
+    let text;
+    try { text = fs.readFileSync(path.join(cwd, file), 'utf8'); } catch { continue; }
+    for (const [, spec] of text.matchAll(SPECIFIER)) {
+      if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
+      if (target.startsWith('../') || !target.endsWith('.mjs')) continue;
+      if (!graph.has(target)) graph.set(target, new Set());
+      graph.get(target).add(file);
+    }
+  }
+  return graph;
+}
+
+// The tests a changed src/, bin/ or components/ module reaches through the graph: its importers and theirs, to any depth.
+function reachedTests(cwd, roots) {
+  const graph = importersOf(cwd);
+  const seen = new Set(roots);
+  const stack = [...roots];
+  const tests = new Set();
+  while (stack.length) {
+    for (const importer of graph.get(stack.pop()) ?? []) {
+      if (seen.has(importer)) continue;
+      seen.add(importer);
+      stack.push(importer);
+      if (testFile(importer) && fs.statSync(path.join(cwd, importer), { throwIfNoEntry: false })?.isFile()) tests.add(importer);
+    }
+  }
+  return tests;
+}
+
+// The changed suite files and affected text readers (DH-931, DH-1070) plus the tests of changed source modules (DH-1204).
+// null runs the whole suite when the base or diff is unusable; capped, when the graph's tests exceed two thirds of the suite,
+// so `--changed` runs the whole suite instead. The graph is built once, and only when the diff holds a src/, bin/ or
+// components/ `.mjs` file; a deleted module is such a root, and its importers still name it.
 // The base is the gate's HB_FULL_PASS_HEAD (the head of a proven whole-suite pass of the run), else its HB_CHANGED_BASE (the claim
 // baseline the gate checked against the host's launch record, DH-969): a base is never the run's start, which a resumed build is past.
-export function changedTests(base, cwd = process.cwd()) {
+export function changedSelection(base, cwd = process.cwd()) {
   const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   if (!base) return null;
   const commit = git('rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`);
@@ -187,17 +246,29 @@ export function changedTests(base, cwd = process.cwd()) {
   if (diff.status !== 0) return null;
   const fields = diff.stdout.split('\0');
   const selected = new Set();
+  const roots = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const status = fields[i];
     const file = fields[i + 1];
     if (status !== 'D') selected.add(file);
+    if (/^(?:src|bin|components)\/.+\.mjs$/.test(file)) roots.push(file);
     for (const [input, names] of TEXT_READERS) {
       if (typeof input === 'string' ? input === file : input.test(file)) {
         for (const name of names.split(' ')) selected.add(`test/${name}.test.mjs`);
       }
     }
   }
-  return [...selected].filter((f) => f.startsWith('test/') && f.endsWith('.test.mjs') && !f.split('/').some((x) => x.startsWith('.')) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
+  const imported = roots.length ? [...reachedTests(cwd, roots)].sort() : [];
+  for (const file of imported) selected.add(file);
+  const suite = roots.length ? mjsFiles(cwd, 'test').filter(testFile).length : 0;
+  const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
+  // 3 * imported > 2 * suite is "imported exceeds two thirds", in whole numbers so an exact two thirds is not capped.
+  return { files, imported, suite, capped: imported.length * 3 > suite * 2 };
+}
+
+// The changed suite files alone; null keeps the whole-suite fallback for an unusable base.
+export function changedTests(base, cwd = process.cwd()) {
+  return changedSelection(base, cwd)?.files ?? null;
 }
 
 // The most test files a model step may name in one run: naming every file one by one is the whole suite again.
@@ -342,11 +413,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
   const args = process.argv.slice(2);
   const quick = args[0] === QUICK_OPTION;
-  // --changed: the quick tier, changed test files and mapped text readers, or the whole suite when the base or diff is unusable.
+  // --changed: the quick tier, changed test files, tests of changed source modules and mapped text readers, or the whole suite
+  // when the base or diff is unusable or the graph's tests exceed two thirds of the suite.
   const base = process.env.HB_FULL_PASS_HEAD || process.env.HB_CHANGED_BASE;
-  const changed = args.length === 1 && args[0] === CHANGED_OPTION ? changedTests(base) : undefined;
-  if (changed !== undefined) console.log(changed ? `${CHANGED_OPTION}: the quick tier plus ${changed.length} selected test file(s) (${CHANGED_FILES}) since ${base}` : `${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
-  const files = quick ? QUICK : changed === undefined ? args : changed ? [...new Set([...QUICK, ...changed])] : [];
+  const selection = args.length === 1 && args[0] === CHANGED_OPTION ? changedSelection(base) : undefined;
+  if (selection !== undefined) {
+    if (!selection) console.log(`${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
+    else if (selection.capped) console.log(`${CHANGED_OPTION}: the tests of changed source modules are ${selection.imported.length} of ${selection.suite} test files, more than two thirds of the suite, so the whole suite runs since ${base}`);
+    else console.log(`${CHANGED_OPTION}: the quick tier plus ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
+  }
+  const files = quick ? QUICK : selection === undefined ? args : selection && !selection.capped ? [...new Set([...QUICK, ...selection.files])] : [];
   const problem = argumentProblem(args);
   if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {
     console.error(problem ?? REFUSAL);

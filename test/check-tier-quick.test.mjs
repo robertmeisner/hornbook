@@ -1,5 +1,5 @@
 // DH-824: the quick check tier (QUICK, npm run test:quick), the HB_TEST_RESULTS list and the checkTiers of hornbook.json.
-// DH-931 and DH-1070: --changed runs the quick tier, changed test files and affected text readers since HB_FULL_PASS_HEAD.
+// DH-931 and DH-1070: --changed runs the quick tier, changed test files, tests of changed source modules and affected text readers since HB_FULL_PASS_HEAD.
 // DH-969: and, when no whole-suite pass is proven, since HB_CHANGED_BASE, the claim baseline the gate checked.
 // DH-1204: and the tests that import a changed src/, bin/ or components/ module, directly or through another module.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.

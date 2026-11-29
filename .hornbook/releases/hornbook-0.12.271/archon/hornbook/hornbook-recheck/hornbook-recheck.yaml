@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.270 e2e0b03ce0137530446a534efc27a79fa038e952850498a305fc7ed56f82dbac
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.271 eedde475d1f54d6b6c9f46a7ff87f096217e07d09ba9d97fdcea984c5ee9385c
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -18,9 +18,10 @@ nodes:
 
   # One fresh reviewer, no earlier conversation and no Jev path. It proposes; the coordinator decides.
   - id: review
-    provider: codex
-    model: "gpt-6.2-sol"
+    provider: pi
+    model: "google/gemini-4-neon"
     effort: max
+    pi: { enableExtensions: false }
     depends_on: [load]
     context: fresh
     mutates_checkout: false
@@ -84,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.270 e2e0b03ce0137530446a534efc27a79fa038e952850498a305fc7ed56f82dbac
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.271 eedde475d1f54d6b6c9f46a7ff87f096217e07d09ba9d97fdcea984c5ee9385c
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.270",
+  "id": "hornbook-0.12.271",
   "name": "hornbook",
-  "version": "0.12.270",
-  "content": "96d29bf1abf26b527a3cd48dc73569d44311fa4594fd403881823b51c7882503",
+  "version": "0.12.271",
+  "content": "31148d046dc0441f5fc26f7356505ec381419909f67772e464d2c8ce98fb53ef",
   "lockFingerprint": "e2f6d9026c3107a56808d44b9e217ad83699e76518042be065dddfd6c733d88d",
   "builder": {
-    "version": "0.12.270",
-    "fingerprint": "a5334aa34cae9128d964096d8a0a235955c2de2e029c024058f78c879174f130",
-    "hostFingerprint": "680f6fe6c4e9e23ca1f87760459dfb45980151d8b675024f8a5f77c82f7908d7",
+    "version": "0.12.271",
+    "fingerprint": "af0de5a83e0798616e4d9261b2b669f6d8df4a1f32a393749bf579ca84057f41",
+    "hostFingerprint": "cbbffe2cba2dd87012063dcc8fe7b2dad9758f008bfd00a071d7772dc89c1a7c",
     "revision": null,
-    "sourceContent": "47800318f104f57f0220865a120dab8cf7210f53de99750255773712c877f126",
-    "source": "files:47800318f104f57f0220865a120dab8cf7210f53de99750255773712c877f126"
+    "sourceContent": "d0461d0222922946e2783879dbd407e082efc98b545a27122450178ddeab0427",
+    "source": "files:d0461d0222922946e2783879dbd407e082efc98b545a27122450178ddeab0427"
   },
   "components": {
     "archon": {
@@ -382,13 +382,13 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 644,
+        "runs": 645,
         "seconds": 1938,
         "usd": null
       },
       "hornbook-groom": {
-        "runs": 635,
-        "seconds": 759,
+        "runs": 641,
+        "seconds": 761,
         "usd": null
       },
       "hornbook-selftest": {
@@ -429,9 +429,9 @@
         "usd": 12.57
       },
       "L": {
-        "tasks": 159,
-        "seconds": 4500,
-        "usd": 20.39
+        "tasks": 160,
+        "seconds": 4560,
+        "usd": 20.18
       },
       "XL": {
         "tasks": 50,
@@ -473,63 +473,73 @@
     "models": {
       "hornbook-adjudicate": {
         "propose": {
-          "provider": "codex",
-          "model": "gpt-6.2-sol",
-          "effort": "max"
+          "provider": "pi",
+          "model": "google/gemini-4-neon",
+          "effort": "max",
+          "key": "GEMINI_API_KEY"
         }
       },
       "hornbook-groom": {
         "draft": {
-          "provider": "codex",
-          "model": "gpt-6.2-sol",
-          "effort": "max"
+          "provider": "pi",
+          "model": "google/gemini-4-neon",
+          "effort": "max",
+          "key": "GEMINI_API_KEY"
         },
         "grill-structure": {
-          "provider": "codex",
-          "model": "gpt-6.2-sol",
-          "effort": "max"
+          "provider": "pi",
+          "model": "google/gemini-4-neon",
+          "effort": "max",
+          "key": "GEMINI_API_KEY"
         },
         "grill-risk": {
-          "provider": "codex",
-          "model": "gpt-6.2-sol",
-          "effort": "max"
+          "provider": "pi",
+          "model": "google/gemini-4-neon",
+          "effort": "max",
+          "key": "GEMINI_API_KEY"
         },
         "synthesize": {
-          "provider": "codex",
-          "model": "gpt-6.2-sol",
-          "effort": "max"
+          "provider": "pi",
+          "model": "google/gemini-4-neon",
+          "effort": "max",
+          "key": "GEMINI_API_KEY"
         }
       },
       "hornbook-integrate": {},
       "hornbook-recheck": {
         "review": {
-          "provider": "codex",
-          "model": "gpt-6.2-sol",
-          "effort": "max"
+          "provider": "pi",
+          "model": "google/gemini-4-neon",
+          "effort": "max",
+          "key": "GEMINI_API_KEY"
         }
       },
       "hornbook-selftest": {},
       "hornbook-task": {
         "implement": {
-          "provider": "codex",
-          "model": "gpt-6.2-sol",
-          "effort": "high"
+          "provider": "pi",
+          "model": "google/gemini-4-neon",
+          "effort": "high",
+          "key": "GEMINI_API_KEY"
         },
         "review": {
-          "provider": "codex",
-          "model": "gpt-6.2-sol",
-          "effort": "max"
+          "provider": "pi",
+          "model": "google/gemini-4-neon",
+          "effort": "max",
+          "key": "GEMINI_API_KEY"
         },
         "fix": {
-          "provider": "codex",
-          "model": "gpt-6.2-sol",
-          "effort": "high"
+          "provider": "pi",
+          "model": "google/gemini-4-neon",
+          "effort": "high",
+          "key": "GEMINI_API_KEY"
         }
       }
     },
-    "modelSource": "set:codex-sol",
+    "modelSource": "workflow-models.yaml",
     "providers": [
-      "codex"
+      "codex",
+      "pi"
     ]
   }
 }

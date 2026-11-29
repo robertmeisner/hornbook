@@ -164,7 +164,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
             catch (e) { need(`answer:${r.id}:refused`, `run ${r.id}${of(r)} has every item answered, but the answer was refused: ${String(e.message).slice(0, 300)}; inspect it with hb run --check ${r.id} --as ${actor}`); }
           }
         } else {
-          need(`decision:${r.id}`, `run ${r.id}${of(r)} is paused for a coordinator decision: ${open.join('; ')}; record each answer with hb task interpret ${decision.task ?? '<task>'} --run ${r.id} --question '<item>' (then --criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>'), then continue with hb run --answer ${r.id} --as ${actor}`);
+          need(`decision:${r.id}`, `run ${r.id}${of(r)} is paused for a coordinator decision: ${open.join('; ')}; record each answer with hb task interpret ${decision.task ?? '<task>'} --run ${r.id} --question '<item>' --as <po> (then --criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>'), then continue with hb run --answer ${r.id} --as ${actor}`);
         }
         continue;
       }

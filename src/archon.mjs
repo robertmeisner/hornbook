@@ -2447,6 +2447,13 @@ const RUN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 const TERMINAL_RUN = ['completed', 'failed', 'cancelled'];
 const recoveryRefused = (message) => new Error(`${message}; nothing launched`);
 
+// The environment a continued run's nodes get: the run's own release, its route's readonly value, the task's integration
+// branch and the release's pinned rtk and LFS setting. Recovery and the decision answer both continue a run this way, so
+// Archon's process runs the rest of the workflow in the environment the run's nodes expect (DH-1175).
+function continuedEnv(project, release, env, route, integration) {
+  return { ...stepEnv(runChildEnv(env, readOnlyValue(project, route), integration, route.prefix), { rtk: pinnedRtk(release) }), ...lfsEnv(project, release.id) };
+}
+
 // Everything a continuation needs, read before anything is written or started. Every refusal names the route that
 // remains. The caller runs this again under the run lock, so a state that moved while it waited is refused there.
 export function prepareRecovery(project, { mode, runId, actor } = {}) {
@@ -2598,7 +2605,6 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const dayBefore = withProtectedSpend(project, daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose'])));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw recoveryRefused(refusal);
-  const readonly = readOnlyValue(project, route);
   const recorded = String(detail.user_message ?? '');
   // A file-route run recorded only its pointer; the gate's message.md holds the full message. Rebuild it so the
   // continuation's own gates read the task, and hash the full text as the original launch proof did.
@@ -2623,7 +2629,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, claudeConfig: claude.config, claudeLine: claude.line,
-    envForRun: { ...stepEnv(runChildEnv(env, readonly, integration, route.prefix), { rtk: pinnedRtk(release) }), ...lfsEnv(project, release.id) }, gitConfig: harnessGitConfig(process.env),
+    envForRun: continuedEnv(project, release, env, route, integration), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,
@@ -3518,6 +3524,19 @@ export async function answerRun(project, runId, actor, {
   const provenance = readJson(path.join(artifacts, 'provenance.json'));
   const pinned = provenance?.criteriaSnapshot;
   if (typeof pinned?.id !== 'string' || typeof pinned?.version !== 'string') throw new Error(`run ${runId} has no pinned task in provenance.json; nothing recorded`);
+  // The answer's Archon process runs the rest of the workflow itself, so it continues on the release the run started on.
+  // A changed active release refuses here rather than migrating the run, as recovery does.
+  const active = readActive(project);
+  const current = active.release && active.release === provenance.release ? activeRelease(project) : null;
+  if (!current || current.id !== provenance.release) {
+    throw new Error(`the active release is ${active.release ?? 'none'}, but run ${runId} started on ${provenance.release ?? 'none'}; activate that release (hb activate ${provenance.release ?? '<release>'}) and answer again; nothing recorded`);
+  }
+  if (provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint) {
+    throw new Error(`run ${runId} was built by host ${provenance.builder.fingerprint}, but the active release records ${active.builder.fingerprint}; reactivate the release the run started on, or start over; nothing recorded`);
+  }
+  if (provenance.lockFingerprint && active.lockFingerprint && provenance.lockFingerprint !== active.lockFingerprint) {
+    throw new Error(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but the active release records ${active.lockFingerprint}; the release changed, so the run cannot be answered; nothing recorded`);
+  }
   const items = decisionItems(artifacts);
   if (!items.length) throw new Error(`run ${runId} is paused at the decision wait but implement-stop.json names no items; nothing recorded`);
   const status = taskScript(project, ['show', pinned.id, '--no-fetch', '--json'], { timeout: STATUS_READ_MS });
@@ -3544,8 +3563,11 @@ export async function answerRun(project, runId, actor, {
   const occurrence = wait.pauseId;
   if (typeof occurrence !== 'string' || !occurrence) throw new Error(`run ${runId} has no wait occurrence in Archon's record; nothing recorded`);
   const summary = `Coordinator answered ${items.length} item${items.length === 1 ? '' : 's'} of run ${runId}: ${appended.join('; ')}`.slice(0, 4000);
+  // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
+  // (DH-1175).
+  const env = { ...continuedEnv(project, current, runEnv(current, archonEnv()), runRoute(project), status.meta?.integration || 'main'), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
   const child = exec(bin ?? archonBin(project), ['workflow', 'answer', runId, '--occurrence', occurrence, '--text', summary],
-    { cwd: project, env: archonEnv(), detached: true, stdio: 'ignore', windowsHide: true });
+    { cwd: project, env, detached: true, stdio: 'ignore', windowsHide: true });
   await new Promise((resolve, reject) => {
     let settled = false;
     child.once('error', (e) => { if (!settled) { settled = true; reject(new Error(`cannot start Archon's workflow answer: ${e.message}`)); } });

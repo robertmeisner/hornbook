@@ -54,6 +54,8 @@ You need:
 
 From the parent directory of your project, clone Hornbook locally and use its CLI. Replace the clone URL and actor with your own. This setup does not run an AI workflow.
 
+To keep this project's builder on a specific version and update it by tag, see [A clone of hb for one project](docs/guide/getting-started.md#a-clone-of-hb-for-one-project).
+
 ```sh
 git clone <hornbook-url> hornbook
 cd your-project

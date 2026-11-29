@@ -3389,7 +3389,7 @@ function checkProtectedRun(project, run, launch, actor, digest) {
       throw new Error('protected artifact provenance or selection differs from trusted launch evidence');
     }
     const bytes = file('proposal.json');
-    const proposal = checkRecheckProposal(bytes, { run, task: selection.id, subject: 'code', head: selection.head, selection: selection.findings });
+    const proposal = checkRecheckProposal(bytes, { run, task: selection.id, subject: 'code', head: selection.head, selection });
     if (proposal.problems.length) throw new Error(`protected proposal refused: ${proposal.problems.join('; ')}`);
     const script = path.join(releasePath(project, release), 'bin/task.mjs');
     const snapshot = { digest: proposal.digest, identities, gates, run, checkout: boundary.baseline };

@@ -2560,6 +2560,7 @@ const commands = {
       `${x.id} ${x.subject}${x.condition ? ` (${x.condition})` : ''}`,
       `target ${x.target}`,
       ...(x.subject === 'code' ? [`covered: ${x.coveredReason}`] : []),
+      ...(x.mergeScope ? [`merge scope: from ${x.mergeScope.from} (read ${x.mergeScope.merges.join(', ')} with git show --remerge-diff <merge>)`] : []),
       x.findings.length ? `${x.findings.length} selected finding(s):` : 'no selected findings',
       ...x.findings.map((f) => `${f.severity.padEnd(8)} ${f.receipt}#${f.finding} ${f.text}`),
       `${x.uncovered ? 'needs a recheck' : 'covered'}: ${x.reason}`,
@@ -2586,7 +2587,7 @@ const commands = {
       throw new Error(`the run captured ${loaded.id ?? 'nothing'} ${loaded.subject ?? ''} ${String(captured ?? 'nothing').slice(0, 12)}, not ${id} ${subject} ${target.slice(0, 12)}; nothing recorded`);
     }
     if (!Array.isArray(loaded.findings)) throw new Error("the run's selection.json has no findings list; nothing recorded");
-    const boundTo = { run, task: id, subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), selection: loaded.findings };
+    const boundTo = { run, task: id, subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), selection: loaded };
     const first = checkRecheckProposal(bytes, boundTo);
     if (first.digest !== digest) throw new Error(`the proposal's sha256 is ${first.digest}, not the inspected ${digest}; inspect it again`);
     if (!first.proposal) throw new Error(first.problems.join('; '));
@@ -2619,7 +2620,7 @@ const commands = {
       const current = recheckTarget(model, t, subject, { head: subject === 'code' ? target : undefined, expectVersion: subject === 'task' ? target : undefined, repo: call.project, covered: subject === 'code' ? loaded.covered?.receipt : undefined });
       const stale = freshnessProblems(loaded, current);
       if (stale.length) throw new Error(`stale recheck, nothing recorded: ${stale.join('; ')}; run hornbook-recheck again and confirm the new proposal`);
-      const { problems } = checkRecheckProposal(bytes, { ...boundTo, selection: current.findings });
+      const { problems } = checkRecheckProposal(bytes, { ...boundTo, selection: current });
       if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
       const receipt = newReceipt('recheck', id, attestCoverage(model, id, fields, reviewer, [], 'recheck'), reviewer, 'reviewer');
       return { message: `Recheck ${id} (${subject}) from run ${run.slice(0, 8)}`, changes: [receipt], result: receipt[0] };

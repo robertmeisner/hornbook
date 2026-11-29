@@ -239,7 +239,7 @@ const projectAttempt = (project, task) => attemptFile(path.join(fs.realpathSync(
 const readAttempt = (file) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    return null;
+    return undefined;
   }
 };
 export function printedRun(log) {
@@ -315,8 +315,10 @@ export function inspectTaskLaunch(project, task, actor, inventory, { named, sett
   const file = projectAttempt(project, task);
   let saved;
   try { saved = readAttempt(file); } catch { throw deferredLaunch(`unreadable task launch attempt for ${task} at ${file}`); }
-  if (!saved) return { rows: onlyPending ? [] : inventory() };
-  if (saved.task !== task || saved.file !== file || typeof saved.launch !== 'string' || !taskWorkflow(saved.workflow) || !Array.isArray(saved.before) || typeof saved.messageHash !== 'string')
+  if (saved === undefined) return { rows: onlyPending ? [] : inventory() };
+  if (saved?.task !== task || saved.file !== file || !saved.launch || !taskWorkflow(saved.workflow) ||
+      !Array.isArray(saved.before) || !/^[0-9a-f]{64}$/.test(saved.messageHash ?? '') ||
+      typeof saved.log !== 'string' || !path.isAbsolute(saved.log))
     throw deferredLaunch(`invalid task launch attempt for ${task} at ${file}`);
   const run = named ?? printedRun(saved.log);
   const hint = run ? ` as run ${run}; inspect it with ${checkRunLine(run, actor)}`

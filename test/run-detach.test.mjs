@@ -475,6 +475,13 @@ test('a complete scope fallback distinguishes a linked worktree from a foreign t
   answer = await positionalGroom(p, 'DH-73').done;
   assert.equal(answer.code, 0, answer.stderr);
   assert.equal(calls('run').length, 1, 'a foreign groom and an unrelated live build do not block a launch');
+  const invalid = path.join(p, '.git/hb/launch-DH-76.json');
+  fs.writeFileSync(invalid, 'null');
+  t.after(() => fs.rmSync(invalid, { force: true }));
+  answer = await positionalGroom(p, 'DH-76').done;
+  assert.equal(answer.code, 1);
+  assert.match(answer.stderr, /invalid task launch attempt/);
+  assert.equal(calls('run').length, 1, 'invalid attempt evidence cannot be treated as absence');
 });
 
 test('a linked worktree cannot race an attempt after its detached launcher exits', async (t) => {

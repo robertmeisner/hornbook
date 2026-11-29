@@ -563,6 +563,114 @@ test("Archon's own server.json names a live console when the project records non
   assert.deepEqual(ended, [boards.calls[0].child], 'the reused console is left running');
 });
 
+// DH-1152: a project on the new engine gets its own console and home; a live legacy console is neither reused nor
+// stopped. The legacy console stays reachable through the explicit --legacy-console flag.
+test('the console follows the selected engine home and leaves a live legacy console alone', async (t) => {
+  const box = sandbox('engine-home');
+  const only = projectOn(box, 'candidate', { pin: '0.17.1' });
+  const base = path.join(box.root, 'archon-home');
+  const candidateHome = path.join(base, 'hornbook-engines', '0.17.1');
+  writeJson(path.join(base, 'server.json'), { pid: process.pid, port: 6602, host: '0.0.0.0', version: '0.17.1' });
+  const out = output();
+  const signals = new EventEmitter();
+  const boards = fakeBoards();
+  const cons = fakeConsole();
+  const ended = [];
+  const run = startUi(t, [only], runOptions(box, out, boards, cons, ended, signals, {
+    health: async (port) => (port === 6602 || port === 6604 ? { version: '0.17.1' } : null),
+    consolePort: async () => 6604, archonHome: base,
+  }));
+  const body = await readPage(await pageUrl(out));
+  assert.ok(!body.includes('src="http://127.0.0.1:6602/"'), 'the live legacy console is not the selected one');
+  assert.equal(cons.calls.length, 1, 'a console is started for the selected engine');
+  assert.equal(cons.calls[0].opts.env.ARCHON_HOME, candidateHome, 'the new console points at the candidate engine and home');
+  assert.ok(out.noted.some((l) => /hb ui --legacy-console/.test(l)), 'operators are told how to open the legacy console');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+  assert.ok(ended.includes(cons.calls[0].child), 'the console this command started is stopped');
+  assert.equal(ended.length, 2, 'only the board and the selected console this command started are ended; the legacy console is left running');
+  // The explicit legacy route reuses the console in the base home and starts nothing.
+  const legacyOut = output();
+  const legacySignals = new EventEmitter();
+  const legacyCons = fakeConsole();
+  const legacyRun = startUi(t, [only], runOptions(box, legacyOut, fakeBoards(), legacyCons, [], legacySignals, {
+    health: async (port) => (port === 6602 ? { version: '0.17.1' } : null), archonHome: base, legacyConsole: true,
+  }));
+  const legacyBody = await readPage(await pageUrl(legacyOut));
+  assert.ok(legacyBody.includes('src="http://127.0.0.1:6602/"'), 'the legacy console is embedded');
+  assert.equal(legacyCons.calls.length, 0, 'the legacy console is reused, not started');
+  legacySignals.emit('SIGINT');
+  assert.equal(await legacyRun, 0);
+});
+
+// DH-1152 recheck B2: opening the legacy console must start the legacy engine against the base home, not the selected
+// 0.17.1 engine over the 0.14.0 providers and runs.
+test('the legacy console starts the legacy engine against the base home', async (t) => {
+  const box = sandbox('legacy-start');
+  const only = projectOn(box, 'switched-start', { pin: '0.17.1' });
+  const base = path.join(box.root, 'archon-home');
+  writeFile(toolPath('archon', archonTool('0.14.0')), 'fake archon 0.14.0');
+  const out = output();
+  const signals = new EventEmitter();
+  const cons = fakeConsole();
+  const ended = [];
+  const run = startUi(t, [only], runOptions(box, out, fakeBoards(), cons, ended, signals, {
+    health: async (port) => (port === 6608 ? { version: '0.14.0' } : null), consolePort: async () => 6608, archonHome: base, legacyConsole: true,
+  }));
+  await readPage(await pageUrl(out));
+  assert.equal(cons.calls.length, 1);
+  assert.equal(cons.calls[0].cmd, toolPath('archon', archonTool('0.14.0')), 'the legacy engine starts, not the selected one');
+  assert.deepEqual(cons.calls[0].args, ['serve', '--port', '6608']);
+  assert.equal(cons.calls[0].opts.env.ARCHON_HOME, base, 'the legacy console points at the base home');
+  const record = JSON.parse(fs.readFileSync(statePath(only, 'ui.json'), 'utf8'));
+  assert.deepEqual([record.pin, record.home], ['0.14.0', base]);
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+  assert.ok(ended.includes(cons.calls[0].child), 'the console this command started is stopped');
+});
+
+// A console this project started in the other engine's home is recorded in ui.json with its `home`; after the switch
+// that record is not the selected console, and only --legacy-console may reuse it.
+test('a console recorded in the other engine home is not reused for the selected home', async (t) => {
+  const box = sandbox('own-home');
+  const selected = projectOn(box, 'switched', { pin: '0.17.1' });
+  const legacy = projectOn(box, 'legacy-owned', { pin: '0.17.1' });
+  const base = path.join(box.root, 'archon-home');
+  const candidateHome = path.join(base, 'hornbook-engines', '0.17.1');
+  const record = (project, port) => writeJson(statePath(project, 'ui.json'), {
+    pid: process.pid, port, project: fs.realpathSync(project), host: os.hostname(),
+    release: 'earlier-1.0.0', pin: '0.14.0', home: base, startedAt: '2026-11-19T00:00:00.000Z',
+  });
+  record(selected, 6605);
+  record(legacy, 6607);
+  const out = output();
+  const signals = new EventEmitter();
+  const cons = fakeConsole();
+  const ended = [];
+  const run = startUi(t, [selected], runOptions(box, out, fakeBoards(), cons, ended, signals, {
+    health: async (port) => ([6605, 6606].includes(port) ? { version: '0.14.0' } : null),
+    consolePort: async () => 6606, archonHome: base,
+  }));
+  const body = await readPage(await pageUrl(out));
+  assert.ok(!body.includes('src="http://127.0.0.1:6605/"'), 'the console the project started in the legacy home is not the selected one');
+  assert.equal(cons.calls.length, 1, 'a console is started for the selected engine and home');
+  assert.equal(cons.calls[0].opts.env.ARCHON_HOME, candidateHome);
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+  // The explicit legacy route still reuses this project's own console in the base home.
+  const legacyOut = output();
+  const legacySignals = new EventEmitter();
+  const legacyCons = fakeConsole();
+  const legacyRun = startUi(t, [legacy], runOptions(box, legacyOut, fakeBoards(), legacyCons, [], legacySignals, {
+    health: async (port) => (port === 6607 ? { version: '0.14.0' } : null), archonHome: base, legacyConsole: true,
+  }));
+  const legacyBody = await readPage(await pageUrl(legacyOut));
+  assert.ok(legacyBody.includes('src="http://127.0.0.1:6607/"'), 'the legacy console this project started is reused on request');
+  assert.equal(legacyCons.calls.length, 0, 'no new console is started for the legacy route');
+  legacySignals.emit('SIGINT');
+  assert.equal(await legacyRun, 0);
+});
+
 test('no live console: one starts from the first project active release, records identity and stops on exit', async (t) => {
   const box = sandbox('start');
   const first = projectOn(box, 'shop', { release: 'shop-1.0.0', pin: '0.14.0' });
@@ -801,7 +909,7 @@ test('a server whose start fails is reported with its URL and cause', async () =
 test('hb help ui prints the repeated --project usage', () => {
   const result = spawnSync(process.execPath, [CLI, 'help', 'ui'], { cwd: TEST_TMP, encoding: 'utf8', env: { ...process.env }, windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^usage: hb ui \[--project <dir>\]\.\.\. \[--port <n>\]$/m);
-  assert.match(result.stdout, /^ {2}ui \[--project <dir>\]\.\.\. \[--port <n>\] {2,}open one page/m);
+  assert.match(result.stdout, /^usage: hb ui \[--project <dir>\]\.\.\. \[--port <n>\] \[--legacy-console\]$/m);
+  assert.match(result.stdout, /^ {2}ui \[--project <dir>\]\.\.\. \[--port <n>\] \[--legacy-console\] {2,}open one page/m);
   assert.match(result.stdout, /example: hb ui --project \S+ --project \S+/);
 });

@@ -525,7 +525,9 @@ describe('stale runs', () => {
     const s = start(t);
     await s.peer('run');
     const stale = s.lines(/marked running/);
-    assert.deepEqual(stale, [{ m: `hb: run run-a (hornbook-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: "${bin}" workflow abandon run-a. ${EFFECT}`, afterRun: false }]);
+    // The test engine's home is under the base, so the command names it (DH-1152): the base is not where the run lives.
+    const engineHome = path.join(process.env.ARCHON_HOME, 'hornbook-engines', 'test');
+    assert.deepEqual(stale, [{ m: `hb: run run-a (hornbook-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: ARCHON_HOME="${engineHome}" "${bin}" workflow abandon run-a. ${EFFECT}`, afterRun: false }]);
     s.signals.emit('SIGINT');
     await s.done();
     assert.deepEqual(calls('cancel'), [['cancel', UUID]]);

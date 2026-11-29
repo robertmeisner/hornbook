@@ -4,7 +4,7 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, checkOperatorStop, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, checkOperatorStop, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
@@ -101,7 +101,7 @@ const splitDrafts = (artifacts) => {
 // implement and review, integrate and verify, then either resume a known attempt of this delivery or start the next one. It never
 // repeats an unrecorded attempt, guesses an identity, approves READY or decides acceptance.
 export async function deliver(project, id, actor, {
-  task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
+  task = taskScript, runs = runsReader, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, journal = journalLines, active = readActive,
   continuation = stoppedContinuation, continueRun = recoverRun,
   admission, digest, confirm = checkRun, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),

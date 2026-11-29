@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
-import { archonBin, archonEnv, gone, isOperatorStop, operatorStops } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, gone, isOperatorStop, operatorStops, runHomeFor } from './archon.mjs';
 import { exists, git, run, storeDir } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -67,10 +67,9 @@ export function worktrees(project) {
 }
 
 function archonRuns(project) {
-  const r = run(archonBin(project), ['workflow', 'runs', '--json', '--limit', '100000'], { env: archonEnv(), cwd: project, allowFail: true });
-  if (!r.ok) throw new Error(`archon workflow runs failed: ${tail(r)}`);
-  let out;
-  try { out = JSON.parse(r.stdout); } catch { throw new Error('archon workflow runs did not print JSON'); }
+  // Both known homes, so a legacy run's worktree is still protected after cutover.
+  const out = allRunsJson(project, ['workflow', 'runs', '--limit', '100000']);
+  if (!out) throw new Error('Archon did not return every run of this project from its known homes');
   if (out.scopeFallback === true) throw new Error('Archon could not limit the run list to this project');
   if (!Array.isArray(out.runs) || out.runs.length < out.total) throw new Error(`Archon returned ${out.runs?.length ?? 0} of ${out.total} runs`);
   return out.runs;
@@ -484,7 +483,10 @@ const removedLine = (i) => {
 
 // archon workflow abandon, accepted only when Archon reports it cancelled the run and released this very checkout.
 function abandonRun(project, id, dir) {
-  const r = run(archonBin(project), ['workflow', 'abandon', id, '--json'], { env: archonEnv(), cwd: project, allowFail: true });
+  // The run is abandoned through the engine home that owns it.
+  const found = runHomeFor(project, id);
+  const env = found ? { ...archonEnv(), ARCHON_HOME: found.home } : archonEnv();
+  const r = run(found?.bin ?? archonBin(project), ['workflow', 'abandon', id, '--json'], { env, cwd: project, allowFail: true });
   if (!r.ok) return r;
   let out;
   try { out = JSON.parse(r.stdout); } catch { return { ok: false, stderr: `archon workflow abandon ${id} did not print JSON` }; }
@@ -638,7 +640,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
         const r = item.kind === 'worktree'
           ? (retire?.mode === 'abandon' ? abandonRun(project, retire.run, item.path)
             : retire?.mode === 'integration' || !item.branch ? git(project, 'worktree', 'remove', item.path)
-              : run(archonBin(project), ['complete', item.branch], { env: archonEnv(), cwd: project, allowFail: true }))
+              : run(archonBin(project), ['complete', item.branch], { env: archonEnv(activeRelease(project)), cwd: project, allowFail: true }))
           : item.kind === 'baseline-checkout' ? git(project, 'worktree', 'remove', item.path)
           : item.kind === 'branch' ? git(project, 'update-ref', '-d', `refs/heads/${item.name}`, item.sha)
             : pushWorkflowRefs(project, routeGit, [`--force-with-lease=refs/heads/${item.name}:${item.sha}`], [`:refs/heads/${item.name}`]);

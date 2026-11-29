@@ -922,13 +922,14 @@ function operatorStopResolution(project, hold, detail, read) {
   if (hold.operatorStop.eventId) {
     if (failure.id !== hold.operatorStop.eventId) return null;
   } else {
-    // A failed history read can leave only the run's completion time. Require a unique matching failure.
+    // SQLite can cross a clock tick between writing completed_at and inserting the failure event.
     const timestamp = (value) => typeof value === 'string'
       ? Date.parse(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value) ? `${value.replace(' ', 'T')}Z` : value)
       : NaN;
     const at = timestamp(hold.at);
-    if (timestamp(failure.created_at) !== at
-        || events.slice(0, stop).some((event) => failedWithUnknownOutcome(event) && timestamp(event.created_at) === at)) return null;
+    const previous = events.slice(0, stop).findLast((event) => event.event_type === 'workflow_resumed' || failedWithUnknownOutcome(event));
+    const afterPrevious = !previous || timestamp(previous.created_at) < at;
+    if (!afterPrevious || !(at <= timestamp(failure.created_at))) return null;
   }
   if (detail.status === 'cancelled') {
     const cancelled = events.slice(stop + 1).findLast((event) => event.event_type === 'workflow_cancelled');

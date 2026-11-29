@@ -6,7 +6,7 @@ description: Write and design fast, focused automated tests that prove the chang
 # Writing tests
 
 - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
-- A new test must fail without your change. For a defect, write the test that reproduces it and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+- A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
 - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
 - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
 - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).

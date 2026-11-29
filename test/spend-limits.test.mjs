@@ -173,9 +173,12 @@ describe('limits', () => {
     assert.equal(chargeMode(['pi'], {}), 'charged');
     assert.equal(chargeMode(['codex'], {}), 'charged');
     assert.equal(chargeMode(['claude', 'pi'], {}), 'charged');
-    assert.equal(runChargeMode({ archon: { models: { w: { a: { provider: 'claude' } } } } }, {}), 'estimate');
-    assert.equal(runChargeMode({ archon: { models: { w: { a: { provider: 'claude' }, b: { provider: 'pi' } } } } }, {}), 'charged');
-    assert.equal(runChargeMode({ archon: { provider: 'claude' } }, { ANTHROPIC_API_KEY: 'key' }), 'charged');
+    // Only the launched workflow's own picks decide: a Pi vendor in another workflow does not mark a Claude run charged.
+    const mixed = { archon: { models: { 'claude-wf': { a: { provider: 'claude' } }, 'pi-wf': { b: { provider: 'pi' } } } } };
+    assert.equal(runChargeMode(mixed, {}, 'claude-wf'), 'estimate');
+    assert.equal(runChargeMode(mixed, {}, 'pi-wf'), 'charged');
+    assert.equal(runChargeMode({ archon: { models: { w: { a: { provider: 'claude' }, b: { provider: 'pi' } } } } }, {}, 'w'), 'charged');
+    assert.equal(runChargeMode({ archon: { provider: 'claude' } }, { ANTHROPIC_API_KEY: 'key' }, 'w'), 'charged');
   });
 
   test('daySpend counts this local day only, sums runs without totals from their nodes, and none on a scope fallback', () => {

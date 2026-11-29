@@ -1,10 +1,12 @@
-# 2026-11-29 ~03:15 CET: Gemini prepaid credits depleted (HTTP 402), Codex (resets 2026-12-01 00:22) and the work Claude account (resets 2026-11-30 22:00) out.
-# Workflow steps run on Claude Opus 5.5 with the codex-sol effort map through the personal Claude login (HB_CLAUDE_CONFIG_DIR=/home/user/.claude), no new spend.
-default: claude/claude-opus-5-5 high
-hornbook-groom.draft: claude/claude-opus-5-5 max
-hornbook-groom.grill-structure: claude/claude-opus-5-5 max
-hornbook-groom.grill-risk: claude/claude-opus-5-5 max
-hornbook-groom.synthesize: claude/claude-opus-5-5 max
-hornbook-task.review: claude/claude-opus-5-5 max
-hornbook-recheck.review: claude/claude-opus-5-5 max
-hornbook-adjudicate.propose: claude/claude-opus-5-5 max
+# 2026-11-29 ~09:45 CET, owner instruction in the coordinator session: run the workflow steps on DeepSeek
+# (topped up to 7.17 USD) instead of Opus on the personal Claude login. claude/deepseek-flash through
+# DeepSeek's Anthropic-compatible API, key from DEEPSEEK_API_KEY, with the codex-sol effort map so the
+# results compare as their own (lighter) cohort. Revert: delete this file (modelSet codex-sol applies).
+default: claude/deepseek-flash high
+hornbook-groom.draft: claude/deepseek-flash max
+hornbook-groom.grill-structure: claude/deepseek-flash max
+hornbook-groom.grill-risk: claude/deepseek-flash max
+hornbook-groom.synthesize: claude/deepseek-flash max
+hornbook-task.review: claude/deepseek-flash max
+hornbook-recheck.review: claude/deepseek-flash max
+hornbook-adjudicate.propose: claude/deepseek-flash max

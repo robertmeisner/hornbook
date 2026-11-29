@@ -199,7 +199,7 @@ test('the mix set maps half of the AI nodes to Codex', () => {
     'hornbook-integrate': {},
     'hornbook-recheck': { review: sol('high') },
     'hornbook-selftest': {},
-    'hornbook-task': { implement: opus, review: sol('high'), fix: opus },
+    'hornbook-task': { implement: opus, 'implement-continue': opus, review: sol('high'), fix: opus },
   });
 });
 

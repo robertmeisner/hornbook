@@ -1,10 +1,12 @@
 // DH-156: every test process runs with its own home, XDG and hb folders and an empty global Git config (run-suite.mjs), and
 // the runner removes its folder. A probe project that never imports temp-root.mjs proves it through npm test.
+// DH-1183: the launching shell's hb, Claude and provider variables do not reach a test; the suite's HB_TEST_* protocol does.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { storeDir } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { isolatedEnv, testRoot } from './run-suite.mjs';
 
@@ -34,6 +36,24 @@ test('isolatedEnv puts the home, XDG and hb folders and an empty global Git conf
   assert.equal(env.HB_STILL_WORKING_MS, '86400000', 'a loaded machine cannot add a still-working line to a test that compares hb\'s stderr (DH-995)');
   for (const d of [env.HOME, env.XDG_CONFIG_HOME, env.HB_HOME]) assert.deepEqual(fs.readdirSync(d), []);
   assert.ok(isolatedEnv({}, dir).HB_TEST_REAL_HOME, 'the account profile is used when nothing is set');
+});
+
+test('isolatedEnv removes the launching shell\'s hb, Claude and provider variables and keeps the suite\'s HB_TEST_* protocol (DH-1183)', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-launcher-'));
+  const env = isolatedEnv({
+    PATH: 'kept', HB_TEST_RESULTS: 'results.json', HB_TEST_REAL_HOME: 'C:/account',
+    HB_CLAUDE_CONFIG_DIR: 'C:/claude-work', HB_ACTOR: 'claude:someone', HB_READONLY: '1', HB_HOME: 'C:/hb-home',
+    CLAUDE_CONFIG_DIR: 'C:/claude', ANTHROPIC_API_KEY: 'made-up', ANTHROPIC_BASE_URL: 'https://example.invalid',
+    CLAUDE_API_KEY: 'made-up', CLAUDE_CODE_OAUTH_TOKEN: 'made-up', DEEPSEEK_API_KEY: 'made-up', OPENAI_API_KEY: 'made-up', GEMINI_API_KEY: 'made-up',
+  }, dir);
+  for (const k of ['HB_CLAUDE_CONFIG_DIR', 'HB_ACTOR', 'HB_READONLY', 'HB_HOME', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL',
+    'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY']) {
+    assert.equal(env[k], undefined, k);
+  }
+  assert.equal(env.PATH, 'kept');
+  assert.equal(env.HB_TEST_RESULTS, 'results.json');
+  assert.equal(env.HB_TEST_REAL_HOME, 'C:/account');
+  assert.equal(env.HB_TEST_SOURCE_STORE, storeDir({ HB_HOME: 'C:/hb-home' }), 'the store is still derived from the launching HB_HOME');
 });
 
 test('npm test gives a test process that never imports temp-root an isolated environment, and removes its run folder', () => {
@@ -67,11 +87,22 @@ test('the process runs isolated', () => {
   for (const k of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME']) assert.deepEqual(fs.readdirSync(process.env[k]), [], k);
   assert.equal(path.dirname(process.env.HOME), path.dirname(process.env.GIT_CONFIG_GLOBAL));
   assert.equal(path.dirname(path.dirname(process.env.HOME)), process.env.HB_TEST_TMP);
+  // DH-1183: the launcher's hb, Claude and provider settings do not reach this test; the suite protocol does.
+  for (const k of ['HB_CLAUDE_CONFIG_DIR', 'HB_ACTOR', 'HB_READONLY', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL',
+    'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY']) assert.equal(process.env[k], undefined, k);
+  assert.equal(process.env.HB_TEST_IN_SUITE, '1');
+  assert.ok(process.env.HB_TEST_REAL_HOME);
 });
 `);
   const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: probeRoot, HB_TEST_RESULTS: path.join(probeRoot, 'results.json') };
   for (const k of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'HB_ACTIVE_BUILDS', 'GIT_CONFIG_GLOBAL', 'HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME', 'HB_OLD_NAMES_NOTICED', 'HB_STILL_WORKING_MS']) delete env[k];
   env.HB_TEST_REAL_HOME = process.env.HB_TEST_REAL_HOME;
+  // The launching shell's hb, Claude and provider variables, as a build's own shell may hold them (DH-1183).
+  Object.assign(env, {
+    HB_CLAUDE_CONFIG_DIR: path.join(probeRoot, 'claude-work'), HB_ACTOR: 'claude:probe', HB_READONLY: '1', HB_HOME: path.join(probeRoot, 'hb-home'),
+    CLAUDE_CONFIG_DIR: path.join(probeRoot, 'claude'), ANTHROPIC_API_KEY: 'made-up', ANTHROPIC_BASE_URL: 'https://example.invalid',
+    CLAUDE_API_KEY: 'made-up', CLAUDE_CODE_OAUTH_TOKEN: 'made-up', DEEPSEEK_API_KEY: 'made-up', OPENAI_API_KEY: 'made-up', GEMINI_API_KEY: 'made-up',
+  });
   const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000, windowsHide: true });
   const out = `${run.stdout}${run.stderr}`;
   assert.equal(run.status, 0, out);

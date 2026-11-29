@@ -78,13 +78,14 @@ const diagnostics = (what, args, { status, stdout, stderr, log }) => [
   `git:\n${fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '(no log)'}`,
 ].join('\n');
 // Starts the program as run() does, but without waiting; `when(lines)` true runs `act` once, then the exit is awaited.
-async function start(project, args, { as, env = {}, when, act, lock } = {}) {
+// `count: false` skips the git counter for a run whose log the test does not read.
+async function start(project, args, { as, env = {}, when, act, lock, count = true } = {}) {
   const dir = tmp();
   const log = path.join(dir, 'git.log');
   const release = path.join(dir, 'release');
   const held = when ? { HB_TEST_GIT_HOLD: when.cmd, HB_TEST_GIT_RELEASE: release } : {};
-  const full = [...COUNTER, path.join(project, '.harness/bin/task.mjs'), ...args, ...(as ? ['--as', as] : [])];
-  const child = spawn(process.execPath, full, { cwd: project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', HB_TEST_GIT_LOG: log, ...held, ...env }, windowsHide: true });
+  const full = [...(count ? COUNTER : []), path.join(project, '.harness/bin/task.mjs'), ...args, ...(as ? ['--as', as] : [])];
+  const child = spawn(process.execPath, full, { cwd: project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...(count && { HB_TEST_GIT_LOG: log }), ...held, ...env }, windowsHide: true });
   let status = null, stdout = '', stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
@@ -238,7 +239,7 @@ describe('ledger fetch race', () => {
     const p = race();
     for (let round = 1; round <= 3; round++) {
       task(p.other, ['new', `Other ${round}`], { as: AS });
-      const both = await Promise.all(['a', 'b'].map((k) => start(p.project, ['new', `Mine ${round}${k}`], { as: AS })));
+      const both = await Promise.all(['a', 'b'].map((k) => start(p.project, ['new', `Mine ${round}${k}`], { as: AS, count: false })));
       for (const r of both) assert.equal(r.status, 0, r.stderr);
     }
     for (let round = 1; round <= 3; round++) for (const t of [`Other ${round}`, `Mine ${round}a`, `Mine ${round}b`]) assert.ok(has(p.remote, t), `${t}: ${tasksOnOrigin(p.remote).join(', ')}`);

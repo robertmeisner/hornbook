@@ -916,21 +916,22 @@ function operatorStopResolution(project, hold, detail, read) {
   if (!history) return null;
   // Archon returns these events in lifecycle order, even when they share a SQLite timestamp.
   const { events } = history;
-  const stop = events.findLastIndex(failedWithUnknownOutcome);
-  const failure = events[stop];
-  if (!failure?.id) return null;
+  // The hold's own failure, not the last one: the run may have been resumed and stopped again since.
+  let stop;
   if (hold.operatorStop.eventId) {
-    if (failure.id !== hold.operatorStop.eventId) return null;
+    stop = events.findIndex((event) => failedWithUnknownOutcome(event) && event.id === hold.operatorStop.eventId);
   } else {
     // SQLite can cross a clock tick between writing completed_at and inserting the failure event.
     const timestamp = (value) => typeof value === 'string'
       ? Date.parse(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value) ? `${value.replace(' ', 'T')}Z` : value)
       : NaN;
     const at = timestamp(hold.at);
-    const previous = events.slice(0, stop).findLast((event) => event.event_type === 'workflow_resumed' || failedWithUnknownOutcome(event));
-    const afterPrevious = !previous || timestamp(previous.created_at) < at;
-    if (!afterPrevious || !(at <= timestamp(failure.created_at))) return null;
+    stop = events.findIndex((event) => failedWithUnknownOutcome(event) && at <= timestamp(event.created_at));
+    // A resume after the hold's time before that failure means the history lacks the hold's own failure.
+    const previous = events.slice(0, stop).findLast((event) => event.event_type === 'workflow_resumed');
+    if (stop >= 0 && previous && !(timestamp(previous.created_at) <= at)) return null;
   }
+  if (!events[stop]?.id) return null;
   if (detail.status === 'cancelled') {
     const cancelled = events.slice(stop + 1).findLast((event) => event.event_type === 'workflow_cancelled');
     if (cancelled?.data?.cancel_reason !== 'operator') return null;

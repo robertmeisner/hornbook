@@ -2192,12 +2192,25 @@ const commands = {
       const retry = (old, r) => r.type === 'run' && ['pushed', 'unchanged'].includes(r.delivery?.outcome)
         && (old?.delivery?.outcome === 'refused' || (old && !old.delivery && old.verdict !== 'passed'));
       const runRef = (source) => `run:${source.run}${attemptOf(source) ? `@${attemptOf(source)}` : ''}:${source.node}`;
-      const value = (key, v, id) => key === 'coverage' && Array.isArray(v)
-        ? v.map(({ receipt, finding, result }) => {
+      const earlier = [];
+      // A coverage entry naming no counted code finding is dropped by attestCoverage (DH-25), so it is not evidence
+      // and a repeat batch carrying it must compare equal to the receipt already written without it.
+      const value = (key, v, id) => {
+        if (key !== 'coverage' || !Array.isArray(v)) return v;
+        const sources = countedReceipts(model, id).valid;
+        const kept = (c) => {
+          const receipt = coverageReceipt(c?.receipt, c?.finding);
+          const matches = sources.filter((r) => r.file === receipt || runRef(r) === receipt);
+          if (matches.length > 1) return true; // attestCoverage refuses an ambiguous reference; keep it for the comparison
+          const source = matches[0];
+          return !!source && (source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) && (source.findings ?? []).some((f) => f.id === c?.finding);
+        };
+        return v.filter(kept).map(({ receipt, finding, result }) => {
           receipt = coverageReceipt(receipt, finding);
           const source = (model.receipts.get(id) ?? []).find((entry) => entry.file === receipt);
           return { receipt: source?.run && source?.node ? runRef(source) : receipt, finding, result };
-        }) : v;
+        });
+      };
       const conflicts = [];
       const incoming = [];
       for (const r of batch.receipts ?? []) {
@@ -2218,7 +2231,6 @@ const commands = {
         if (changed.length) conflicts.push(`${r.type} ${r.node} for run ${r.run} differs in ${changed.join(', ')}`);
       }
       if (conflicts.length) throw new Error(`${conflicts.join('; ')}; nothing recorded`);
-      const earlier = [];
       const batchTime = Date.now();
       groomedWhileClaimed = null;
       dropped = [];

@@ -202,7 +202,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   metrics [--since <date or timestamp>] [--until <date or timestamp>] [--by day|week|release] [--project <path>]... [--json]
     compare recorded runs across two adjacent UTC periods
   guide                                 print the hb-guide skill for the active release
-  ui [--project <dir>]... [--port <n>]  open one page with Archon's Web UI and each named project's backlog board
+  ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with Archon's Web UI and each named project's backlog board
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only
@@ -405,7 +405,7 @@ const HELP = {
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>"',
   guide: 'hb guide',
-  ui: 'hb ui [--project <dir>]... [--port <n>]',
+  ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
@@ -481,7 +481,7 @@ try {
     days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
+    port: { type: 'string' }, 'legacy-console': { type: 'boolean' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
     builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' },
@@ -1322,7 +1322,7 @@ const commands = {
     if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of ${stateRel(project, 'releases')} (keep it for review), then run hb sync: it rebuilds the release for the current commit from the manifest and the lock, and checks it against the active release.`);
     process.stdout.write(readGuide(found.dir));
   },
-  async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port) }); },
+  async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']) }); },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {
     const now = isoTime('--now', opts.now);

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { settleLine } from '../components/backlog/lib/format.mjs';
-import { archonBin, archonEnv, taskScript } from './archon.mjs';
+import { allRunsJson, taskScript } from './archon.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, writeJsonAtomic } from './util.mjs';
 import { startEnv } from './identity.mjs';
@@ -45,9 +45,8 @@ const WINDOW_MS = 24 * 60 * 60 * 1000;
 // Archon's run list, or { error }. Never throws: a report marks what it cannot read.
 async function defaultRuns(project) {
   try {
-    const res = run(archonBin(project), ['workflow', 'runs', '--json', '--limit', '1000'], { cwd: project, env: archonEnv(), allowFail: true, timeout: 60000 });
-    if (!res.ok) return { error: `archon workflow runs failed: ${(res.stderr ?? '').trim().slice(-300) || `exit ${res.status}`}` };
-    const list = JSON.parse(res.stdout);
+    // Both known homes, each read by its engine; a home that cannot be read makes the whole list unavailable.
+    const list = allRunsJson(project, ['workflow', 'runs', '--json', '--limit', '1000']);
     return Array.isArray(list?.runs) ? { runs: list.runs } : { error: "Archon's run list is unreadable" };
   } catch (e) {
     return { error: e.message };

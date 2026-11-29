@@ -84,21 +84,25 @@ export function weighedRunTokens(detail) {
 // This project's runs that started on the local calendar day of now. A run with recorded totals uses them; any other
 // run (running, cancelled, failed early) is summed from its nodes. A scope fallback lists other projects' runs: none count.
 // The day counts raw tokens: its limit is not weighed.
-export function daySpend(listing, getDetail, now = new Date()) {
+export function daySpend(listings, getDetail, now = new Date()) {
   const day = { usd: 0, tokens: 0, runs: 0 };
-  if (listing?.scopeFallback) return day;
   const today = new Date(now).toDateString();
-  for (const r of listing?.runs ?? []) {
-    if (!r?.started_at || new Date(r.started_at).toDateString() !== today) continue;
-    day.runs += 1;
-    const m = r.metadata ?? {};
-    if (typeof m.total_tokens_in === 'number') {
-      day.usd += Number(m.total_cost_usd) || 0;
-      day.tokens += m.total_tokens_in + (Number(m.total_tokens_out) || 0);
-    } else {
-      const s = runSpend(getDetail(r.id));
-      day.usd += s.usd;
-      day.tokens += s.tokens;
+  // Both known homes' listings count together: the day's spend belongs to the project, whichever engine ran it. A row
+  // carries `_home` when it came from a two-home read, so a detail query goes to the owning route.
+  for (const listing of Array.isArray(listings) ? listings : [listings]) {
+    if (listing?.scopeFallback) continue;
+    for (const r of listing?.runs ?? []) {
+      if (!r?.started_at || new Date(r.started_at).toDateString() !== today) continue;
+      day.runs += 1;
+      const m = r.metadata ?? {};
+      if (typeof m.total_tokens_in === 'number') {
+        day.usd += Number(m.total_cost_usd) || 0;
+        day.tokens += m.total_tokens_in + (Number(m.total_tokens_out) || 0);
+      } else {
+        const s = runSpend(getDetail(r.id, r._home));
+        day.usd += s.usd;
+        day.tokens += s.tokens;
+      }
     }
   }
   return day;

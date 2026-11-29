@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { archonBin, archonEnv, operatorStopResult, operatorStops, runArtifacts, runRoute, settledRunLine } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, operatorStopResult, operatorStops, runArtifacts, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -433,17 +433,26 @@ function goalsOf(project, tasks) {
 
 function defaultArchon(project, limit = 100) {
   const cache = { runRows: null, details: new Map() };
-  const call = (args) => run(archonBin(project), args, { env: archonEnv(), cwd: project, timeout: 60000, killSignal: 'SIGKILL' });
+  // A project without an active release still gets a brief: the run list reports itself unavailable below.
+  let release = null;
+  try { release = activeRelease(project); } catch { /* no active harness */ }
+  const env = archonEnv(release);
+  const call = (bin, args, at = env) => run(bin, args, { env: at, cwd: project, timeout: 60000, killSignal: 'SIGKILL' });
   return {
     runs() {
       if (cache.runRows) return cache.runRows;
-      const data = JSON.parse(call(['workflow', 'runs', '--json', '--verbose', '--limit', String(limit)]).stdout);
+      // Both known homes: work started on either engine is part of the project's state.
+      const data = allRunsJson(project, ['workflow', 'runs', '--json', '--limit', String(limit)]);
+      if (!data) throw new Error("Archon's run list is unreadable");
       cache.runRows = data;
       return data;
     },
     get(id, { verbose = true } = {}) {
       const key = `${id}:${verbose}`;
-      if (!cache.details.has(key)) cache.details.set(key, JSON.parse(call(['workflow', 'get', id, '--json', ...(verbose ? ['--verbose'] : [])]).stdout));
+      if (!cache.details.has(key)) {
+        const found = runHomeFor(project, id);
+        cache.details.set(key, JSON.parse(call(found?.bin ?? archonBin(project), ['workflow', 'get', id, '--json', ...(verbose ? ['--verbose'] : [])], found ? { ...env, ARCHON_HOME: found.home } : env).stdout));
+      }
       return cache.details.get(key);
     },
   };

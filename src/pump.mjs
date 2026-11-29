@@ -12,7 +12,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { launchesInProgress } from './activation.mjs';
-import { ACTIVE, archonJson, gone, taskScript } from './archon.mjs';
+import { ACTIVE, allRunsJson, gone, taskScript } from './archon.mjs';
 import { run } from './util.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
@@ -457,7 +457,7 @@ export function pumpLock(project) {
 // Every run of this project as projectRuns reads it, from Archon's whole list; throws when the list is not whole.
 export function listRuns(project) {
   for (let limit = 1000; limit <= 100000; limit *= 10) {
-    const res = archonJson(project, ['workflow', 'runs', '--limit', String(limit)]);
+    const res = allRunsJson(project, ['workflow', 'runs', '--limit', String(limit)]);
     if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) break;
     if (res.runs.length === res.total) return projectRuns(res.runs, project);
     if (res.runs.length < limit) break;

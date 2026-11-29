@@ -1347,7 +1347,10 @@ const commands = {
       const guidance = readGuide(found.dir);
       if (!guidance.trim()) throw new Error(`${NO_START}; release hb-guide is empty`);
       const message = `active release: ${release}\nThis release has no start screen; read its stored guidance:\n${guidance}`;
-      if (opts.json) show({ release, guidance: message }); else console.log(message);
+      // The first line says which hb ran, as the start screen below does (DH-1126).
+      const origin = hbOrigin(project);
+      if (opts.json) show({ release, origin: originLine(origin), ...(origin.warning && { warning: origin.warning }), guidance: message });
+      else console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}\n${message}`);
       if (opts.as) {
         const session = agentSession();
         if (session && !session.unknown) {

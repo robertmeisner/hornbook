@@ -604,6 +604,14 @@ test('hb brief --as under a release whose task script has no start screen says w
   assert.equal(start.status, 0, start.stderr);
   assert.match(start.stdout, /active release: .+\nThis release has no start screen/);
   assert.doesNotMatch(start.stdout, /role card:/);
+  // By path with no hb on the PATH, this screen names the clone first too (DH-1126).
+  const tools = noHbPath(fs.mkdtempSync(path.join(TEST_TMP, 'hb-legacy-tools-')));
+  const byPath = spawnSync(process.execPath, [HB, 'start', '--as', 'codex:w1', '--project', project], {
+    encoding: 'utf8', env: { ...process.env, HB_HOME: path.join(project, '.home'), PATH: tools }, windowsHide: true,
+  });
+  assert.equal(byPath.status, 0, byPath.stderr);
+  assert.match(byPath.stdout.split('\n')[0], / \(this project's own clone, run by path\)$/);
+  assert.match(byPath.stdout, /active release: .+\nThis release has no start screen/);
 });
 
 test('under a release older than this hb, brief and start name no role skill and give the update in one line', () => {

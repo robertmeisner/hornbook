@@ -547,6 +547,10 @@ test('B1: session-hook firings are unavailable without a retained record, so fir
   assert.deepEqual(stepCov(archon), { preTool: 'complete', session: 'unavailable' });
   assert.equal(fireRow(archon).value, 1);
   assert.equal(fireRow(archon).sourceCoverage, 'partial');
+  // A terminal-only hook record proves no start: no 0 ms sample is invented.
+  const rtkRow = archon.projects[0].current.components.find((r) => r.component === 'rtk');
+  assert.equal(rtkRow.totalMs, null);
+  assert.equal(rtkRow.timingSamples, 0);
 
   // A retained SessionStart record establishes the firing, so the same measure is complete.
   const sessionF = makeFixture('b1-session');

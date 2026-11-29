@@ -355,7 +355,10 @@ export function parseArchonEvents(rows, record) {
       let hook = bucket.hooks.get(key);
       if (!hook) {
         const id = identifyHook({ hookEvent: ev.hookEvent, hookName: ev.hookName, command: ev.command, plugin: ev.plugin }, null, null);
-        hook = { ...id, startTs: ts, terminal: false, failed: false, durationMs: null };
+        if (id.component === 'policy' || id.component === 'ponytail') bucket.sessionHookRecorded = true;
+        // A terminal-only record proves no start, so it contributes no elapsed sample.
+        const isTerminal = ev.status === 'succeeded' || ev.status === 'failed';
+        hook = { ...id, startTs: isTerminal ? null : ts, terminal: false, failed: false, durationMs: null };
         bucket.hooks.set(key, hook);
       }
       if (ev.status === 'succeeded' || ev.status === 'failed') {
@@ -389,7 +392,7 @@ export function parseArchonEvents(rows, record) {
         });
       }
     }
-    out.set(step, { calls, components });
+    out.set(step, { calls, components, sessionHookRecorded: bucket.sessionHookRecorded === true });
   }
   return out;
 }
@@ -430,6 +433,7 @@ export function parseClaudeEvents(rows) {
   const calls = new Map();
   let skillLoadsCovered = false;
   let pluginLoadsCovered = false;
+  let sessionHookRecorded = false;
   const loadedSkills = new Set();
   const loadedPlugins = new Set();
 
@@ -541,6 +545,7 @@ export function parseClaudeEvents(rows) {
     }
     const hso = object(parsedStdout?.hookSpecificOutput) ? parsedStdout.hookSpecificOutput : null;
     const { component, plugin } = identifyHook(a, call, hso);
+    if (component === 'policy' || component === 'ponytail') sessionHookRecorded = true;
     const updatedCmd = hso?.updatedInput?.command;
     const isRtkRewrite = component === 'rtk'
       && /RTK auto-rewrite/.test(hso?.permissionDecisionReason ?? '')
@@ -581,6 +586,7 @@ export function parseClaudeEvents(rows) {
     components,
     loadedSkills: [...loadedSkills].sort(),
     loadedPlugins: [...loadedPlugins].sort(),
+    sessionHookRecorded,
     componentLoadCoverage: {
       skills: skillLoadsCovered ? 'complete' : 'unavailable',
       plugins: pluginLoadsCovered ? 'complete' : 'unavailable',
@@ -638,11 +644,12 @@ export function collectRunToolEvidence({ run, workflow, task, artifacts, record,
   if (!orderedSteps.length) {
     countArchonOnce();
     const status = archonLog?.status ?? 'missing';
+    const sourceCoverage = status === 'complete' ? 'complete' : status === 'partial' ? 'partial' : 'unavailable';
     stepEvidence.push({
       run, workflow, task, step: null, provider: null, model: null, effort: null,
       sourceKind: archonLog ? 'archon-log' : 'none',
-      sourceStatus: status === 'complete' || status === 'partial' ? status : status,
-      sourceCoverage: status === 'complete' ? 'complete' : status === 'partial' ? 'partial' : 'unavailable',
+      sourceStatus: status,
+      sourceCoverage,
       skippedLines: archonLog?.skipped ?? 0,
       missingSessions: 0,
       calls: [],
@@ -650,6 +657,7 @@ export function collectRunToolEvidence({ run, workflow, task, artifacts, record,
       loadedSkills: [],
       loadedPlugins: [],
       componentLoadCoverage: { skills: 'unavailable', plugins: 'unavailable' },
+      componentFiringCoverage: { preTool: sourceCoverage, session: 'unavailable' },
     });
     return { steps: stepEvidence, sourceStats };
   }
@@ -694,6 +702,7 @@ export function collectRunToolEvidence({ run, workflow, task, artifacts, record,
         skippedLines: read.skippedLines,
         missingSessions: read.missingSessions,
         ...parsed,
+        componentFiringCoverage: { preTool: read.coverage, session: parsed.sessionHookRecorded ? read.coverage : 'unavailable' },
       });
     } else {
       countArchonOnce();
@@ -714,6 +723,7 @@ export function collectRunToolEvidence({ run, workflow, task, artifacts, record,
         loadedSkills: [],
         loadedPlugins: [],
         componentLoadCoverage: { skills: 'unavailable', plugins: 'unavailable' },
+        componentFiringCoverage: { preTool: sourceCoverage, session: parsed.sessionHookRecorded ? sourceCoverage : 'unavailable' },
       });
     }
   }
@@ -870,7 +880,7 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
   const allPluginLoadCov = [];
   const totalComponents = {
     firings: 0, loads: 0, uses: 0,
-    sourceCoverages: [], skillLoadCoverages: [], pluginLoadCoverages: [],
+    sourceCoverages: [], firingCoverages: [], skillLoadCoverages: [], pluginLoadCoverages: [],
   };
   const wfComponents = new Map();
   const groupComponents = new Map();
@@ -881,7 +891,7 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
     return v;
   };
   const ensureCompSummary = (map, key) => ensureMap(map, key, () => ({
-    firings: 0, loads: 0, uses: 0, sourceCoverages: [], skillLoadCoverages: [], pluginLoadCoverages: [],
+    firings: 0, loads: 0, uses: 0, sourceCoverages: [], firingCoverages: [], skillLoadCoverages: [], pluginLoadCoverages: [],
   }));
 
   for (const run of entries) {
@@ -957,6 +967,7 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
         outcomeCoverage: finLocal.outcomeCoverage,
         timingCoverage: finLocal.timingCoverage,
         componentLoadCoverage: s.componentLoadCoverage,
+        componentFiringCoverage: s.componentFiringCoverage,
       });
 
       // Component accounting
@@ -966,6 +977,7 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
       const grpComp = by ? ensureCompSummary(groupComponents, gKey) : null;
       for (const summary of [totalComponents, wfComp, ...(grpComp ? [grpComp] : [])]) {
         summary.sourceCoverages.push(s.sourceCoverage);
+        summary.firingCoverages.push(s.componentFiringCoverage.preTool, s.componentFiringCoverage.session);
         summary.skillLoadCoverages.push(s.componentLoadCoverage.skills);
         summary.pluginLoadCoverages.push(s.componentLoadCoverage.plugins);
       }
@@ -1094,12 +1106,14 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
   const pushComponentCatalogueRows = (dimensions, summary, externalGap = false) => {
     const baseSrc = summary.sourceCoverages.length ? combineCoverage(summary.sourceCoverages) : (externalGap ? 'unavailable' : 'complete');
     const srcCov = externalGap && baseSrc === 'complete' ? (summary.firings + summary.uses > 0 ? 'partial' : 'unavailable') : baseSrc;
+    const baseFire = summary.firingCoverages.length ? combineCoverage(summary.firingCoverages) : (externalGap ? 'unavailable' : 'complete');
+    const fireCov = externalGap && baseFire === 'complete' ? (summary.firings > 0 ? 'partial' : 'unavailable') : baseFire;
     const baseLoad = summary.skillLoadCoverages.length || summary.pluginLoadCoverages.length
       ? combineCoverage([...summary.skillLoadCoverages, ...summary.pluginLoadCoverages])
       : (externalGap ? 'unavailable' : 'complete');
     const loadCov = externalGap && baseLoad === 'complete' ? (summary.loads > 0 ? 'partial' : 'unavailable') : baseLoad;
     catalogueRows.push(
-      { measureId: 'components.firings', dimensions, value: srcCov === 'unavailable' ? null : summary.firings, sampleSize: summary.firings, eligibleCount: srcCov === 'complete' ? summary.firings : null, sourceCoverage: srcCov },
+      { measureId: 'components.firings', dimensions, value: fireCov === 'unavailable' ? null : summary.firings, sampleSize: summary.firings, eligibleCount: fireCov === 'complete' ? summary.firings : null, sourceCoverage: fireCov },
       { measureId: 'components.loads', dimensions, value: loadCov === 'unavailable' ? null : summary.loads, sampleSize: summary.loads, eligibleCount: loadCov === 'complete' ? summary.loads : null, sourceCoverage: loadCov },
       { measureId: 'components.uses', dimensions, value: srcCov === 'unavailable' ? null : summary.uses, sampleSize: summary.uses, eligibleCount: srcCov === 'complete' ? summary.uses : null, sourceCoverage: srcCov },
     );

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { aggregateToolWindow, collectRunToolEvidence, extractRunTask, medianMs, summarizeProjectEvidence } from './metrics-tools.mjs';
+import { aggregateToolWindow, collectRunToolEvidence, extractRunTask, summarizeProjectEvidence } from './metrics-tools.mjs';
 import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
@@ -194,49 +194,42 @@ export const metricCatalogue = {
     definition: 'Observed tool and command-family calls attributed to workflow steps in the window',
     unit: 'calls',
     source: 'Archon event logs and owned Claude session transcripts',
-    calculate(calls) { return calls.length; },
   },
   'tools.failures': {
     name: 'Confirmed tool failures',
     definition: 'Observed tool calls with a confirmed failed terminal outcome in the window',
     unit: 'failures',
     source: 'Archon event logs and owned Claude session transcripts',
-    calculate(calls) { return calls.filter((c) => c.terminal && c.failed).length; },
   },
   'tools.duration_ms.total': {
     name: 'Total tool elapsed time',
     definition: 'Sum of elapsed milliseconds across timed tool calls in the window',
     unit: 'ms',
     source: 'Archon event logs and owned Claude session transcripts',
-    calculate(samples) { return samples.length ? Number(samples.reduce((a, b) => a + b, 0).toPrecision(15)) : null; },
   },
   'tools.duration_ms.median': {
     name: 'Median tool elapsed time',
     definition: 'Median elapsed milliseconds computed directly from timed tool call samples in the window',
     unit: 'ms',
     source: 'Archon event logs and owned Claude session transcripts',
-    calculate(samples) { return medianMs(samples); },
   },
   'components.firings': {
     name: 'Observed hook firings',
     definition: 'Observed harness and project hook firings evidenced by workflow steps in the window',
     unit: 'firings',
     source: 'Owned Claude session transcripts and Archon hook events',
-    calculate(events) { return events.reduce((sum, e) => sum + (e.firings ?? 0), 0); },
   },
   'components.loads': {
     name: 'Evidenced component loads',
     definition: 'Skill and plugin loads evidenced by step load records in the window',
     unit: 'loads',
     source: 'Owned Claude session transcripts',
-    calculate(events) { return events.reduce((sum, e) => sum + (e.loads ?? 0), 0); },
   },
   'components.uses': {
     name: 'Evidenced component uses',
     definition: 'Skill invocations and plugin uses attributable to hooks or skills in the window',
     unit: 'uses',
     source: 'Owned Claude session transcripts and Archon hook events',
-    calculate(events) { return events.reduce((sum, e) => sum + (e.uses ?? 0), 0); },
   },
   ...reliabilityCatalogue,
 };
@@ -392,13 +385,14 @@ export function formatMetrics(report) {
         }
       }
       if (evidenceCoverage.length) {
-        lines.push('Evidence coverage', 'Run | Workflow | Task | Step | Provider | Source | Status | Coverage | Calls | Skipped lines | Missing sessions | Outcome coverage | Timing coverage | Skill loads | Plugin loads');
+        lines.push('Evidence coverage', 'Run | Workflow | Task | Step | Provider | Source | Status | Coverage | Calls | Skipped lines | Missing sessions | Outcome coverage | Timing coverage | Skill loads | Plugin loads | Pre-tool hooks | Session hooks');
         for (const r of evidenceCoverage) {
           lines.push([
             textLabel(r.run), textLabel(r.workflow), dimText(r.task), dimText(r.step), dimText(r.provider),
             textLabel(r.sourceKind), textLabel(r.sourceStatus), r.sourceCoverage, metricVal(r.calls),
             String(r.skippedLines), String(r.missingSessions), r.outcomeCoverage, r.timingCoverage,
             r.componentLoadCoverage.skills, r.componentLoadCoverage.plugins,
+            r.componentFiringCoverage.preTool, r.componentFiringCoverage.session,
           ].join(' | '));
         }
       }

@@ -108,6 +108,15 @@ test('a limited account holds back only the workflows whose own steps use it', a
   assert.deepEqual(p.calls, ['claim DH-1', 'start hornbook-task DH-1']);
 });
 
+test('a build blocked by its own account does not hold back a groom whose account is fine', async () => {
+  const p = fake({
+    ready: ['DH-1'], refining: ['DH-5'], free: 2,
+    quota: { readings: [row({ account: 'codex', usedPercent: 99, remainingPercent: 1 })], workflows: { 'hornbook-task': ['codex'], 'hornbook-groom': ['claude'] } },
+  });
+  await p.cycle(2, 2);
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-5']);
+});
+
 test('each cycle records the readings it used, even when it starts nothing', async () => {
   const readings = [row({ usedPercent: 99, remainingPercent: 1 })];
   const p = fake({

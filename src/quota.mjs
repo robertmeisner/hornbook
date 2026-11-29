@@ -131,7 +131,9 @@ function rowOf(account, reading, now) {
   return { ...row, usedPercent: reading.usedPercent, remainingPercent: Math.round((100 - reading.usedPercent) * 10) / 10 };
 }
 
-// The readings for both subscription accounts, unknown for anything that cannot be read; never throws.
+// The readings for both subscription accounts, unknown for anything that cannot be read; never throws. The row set is
+// the accounts hb can run on (QUOTA_ACCOUNTS), so brief and doctor show the same rows whatever the release maps; the
+// pump considers only the accounts a workflow's own steps use (workflowAccounts).
 export function readQuota({ env = process.env, now = Date.now() } = {}) {
   let codex = null;
   try { codex = codexReading(env.CODEX_HOME ? path.join(env.CODEX_HOME, 'sessions') : path.join(os.homedir(), '.codex/sessions'), now); } catch { /* unknown */ }

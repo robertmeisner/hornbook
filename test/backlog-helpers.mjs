@@ -315,6 +315,18 @@ function waitForTemplate(name) {
   }
   return null;
 }
+// Templates older than two days are never read again (the key holds the day) and are removed by a builder to keep the
+// test root small. Two days leaves a process that started just before midnight untouched.
+let pruned = false;
+function pruneTemplates() {
+  if (pruned) return;
+  pruned = true;
+  const base = path.dirname(templateDir('prune'));
+  for (const e of fs.readdirSync(base, { withFileTypes: true })) {
+    const entry = path.join(base, e.name);
+    try { if (fs.statSync(entry).mtimeMs < Date.now() - 2 * 86400000) fs.rmSync(entry, { recursive: true, force: true }); } catch { /* another run owns it */ }
+  }
+}
 // Builds the state in place under the lock and publishes the map in one rename; every other process copies it.
 function template(name, build) {
   const dir = templateDir(name);
@@ -324,6 +336,7 @@ function template(name, build) {
   try { fs.mkdirSync(lock); } catch (e) { if (e.code !== 'EEXIST') throw e; held = false; }
   if (!held) return waitForTemplate(name);
   try {
+    pruneTemplates();
     const already = loadTemplate(name);
     if (already) return already;
     // A partial folder here is a builder that died before writing its map; no reader can be copying it.

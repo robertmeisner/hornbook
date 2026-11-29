@@ -340,7 +340,8 @@ export async function observeUi(project, { health = readUiHealth } = {}) {
   const pid = Number.isInteger(record.pid) && record.pid > 0 ? record.pid : null;
   const port = Number.isInteger(record.port) && record.port > 0 ? record.port : null;
   const configured = pid || port ? { ...(pid && { pid }), ...(port && { port }) } : null;
-  const next = { ...base, configured };
+  // The engine home the console was started for, so a caller can tell this project's console in the other home apart.
+  const next = { ...base, configured, home: typeof record.home === 'string' ? record.home : null };
   const complete = pid && port && typeof record.project === 'string' && typeof record.host === 'string'
     && typeof record.release === 'string' && typeof record.pin === 'string';
   if (!complete) return { ...next, state: 'unknown', detail: 'the hb ui record lacks project, host, release or pin identity (legacy metadata); console state unknown' };

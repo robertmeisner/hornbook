@@ -285,11 +285,14 @@ function bindPage(server, port) {
   });
 }
 
-// The first named project's recorded console, else the one Archon's own server.json names: a live pid that answers
-// /api/health on 127.0.0.1. A reused console is never started and never stopped.
-async function liveConsole(project, { health, archonHome }) {
+// The first named project's recorded console for the requested engine home, else the one Archon's own server.json
+// names: a live pid that answers /api/health on 127.0.0.1. A console this project started in the other engine's home
+// is left to that home and reused only when it is the one requested (--legacy-console asks for the base). A reused
+// console is never started and never stopped.
+async function liveConsole(project, { health, archonHome, legacyHome }) {
   const seen = await observeUi(project, { health });
-  if (seen.owned && seen.observed) return { port: seen.configured.port, observation: seen };
+  // A record with no home predates the engine folders; it was started in the legacy base.
+  if (seen.owned && seen.observed && path.resolve(seen.home ?? legacyHome) === path.resolve(archonHome)) return { port: seen.configured.port, observation: seen };
   let server = null;
   try { server = readJson(path.join(archonHome, 'server.json'), null); } catch { server = null; }
   const pid = Number(server?.pid), port = Number(server?.port);
@@ -412,7 +415,7 @@ export async function openUi(named = [], options = {}) {
     const base = archonBase({ ...process.env, ARCHON_HOME: archonHome });
     const pin = activeFacts(projects[0].dir).pin;
     const consoleHome = legacyConsole ? base : engineHome(pin, { ...process.env, ARCHON_HOME: archonHome });
-    const reused = await liveConsole(projects[0].dir, { health, archonHome: consoleHome });
+    const reused = await liveConsole(projects[0].dir, { health, archonHome: consoleHome, legacyHome: base });
     if (consoleHome !== base) note(`hb: the legacy console for ${base} is opened with: hb ui --legacy-console`);
     const consolePortUsed = reused ? reused.port : await consolePort();
     const consoleUrl = `http://127.0.0.1:${consolePortUsed}/`;

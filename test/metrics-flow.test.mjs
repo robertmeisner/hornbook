@@ -52,11 +52,13 @@ function metricsText(project, ...args) {
 
 function findRow(window, measureId, dims = {}) {
   const keys = Object.keys(dims).sort();
-  return window.rows.find((r) => {
+  const row = window.rows.find((r) => {
     if (r.measureId !== measureId) return false;
     const rKeys = Object.keys(r.dimensions).sort();
     return rKeys.length === keys.length && keys.every((k) => r.dimensions[k] === dims[k]);
   });
+  assert.ok(row, `${measureId} ${JSON.stringify(dims)} row must exist`);
+  return row;
 }
 
 // Fast deterministic Git + ledger fixture builder with exact UTC committer timestamps and real code commits.
@@ -671,6 +673,7 @@ test('DoD #1 private route ignores origin decoy, stays write-free offline, and r
   assert.equal(gitRun(priv.project, ['for-each-ref']), refsBefore, 'Git refs must be identical before and after read');
 
   const [pp] = privJson.projects;
+  assert.ok(pp.coverage.ledger, 'ledger coverage must be reported');
   assert.equal(pp.coverage.ledger.route, 'private');
   assert.equal(findRow(pp.current, 'flow.throughput').value, 1);
   assert.match(privText, /^flow\.throughput \| Total \| all tasks \| 1 \| 1 \| 1 \| complete$/m);

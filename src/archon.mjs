@@ -224,8 +224,10 @@ export function allRunsListing(project, { limit = 1000 } = {}) {
     const listing = entry.listing;
     if (!Array.isArray(listing?.runs)) return null;
     if (listing.scopeFallback) return { runs: runs.concat(listing.runs.map((r) => ({ ...r, _home: entry.home }))), total, scopeFallback: true };
-    if (!Number.isInteger(listing.total) || listing.total < listing.runs.length) return null;
-    total += listing.total;
+    // A listing that answers without a total is the whole list it returned; a total that is smaller than its rows is short.
+    const seen = Number.isInteger(listing.total) ? listing.total : listing.runs.length;
+    if (seen < listing.runs.length) return null;
+    total += seen;
     runs.push(...listing.runs.map((r) => ({ ...r, _home: entry.home })));
   }
   return { runs, total };

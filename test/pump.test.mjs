@@ -7,7 +7,7 @@ import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
-import { inventoryRuns, launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
+import { decisionOf, inventoryRuns, launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -26,13 +26,23 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 // `running` is what hb's own run records list as running; null when they cannot be read. `launches` is what they show
 // being launched: { tasks, unnamed }, nothing by default; a test may change it between reads. `stages` is a task's
 // stage as read again just before its groom; REFINING with no condition by default.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {} } = {}) {
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {} } = {}) {
   const calls = [], lines = [];
   const boundStarts = [];
   let n = 0;
   const io = {
     runs: () => (runs instanceof Error ? (() => { throw runs; })() : runs.map((r) => ({ ...r }))),
     recorded: () => new Map(Object.entries(recorded)),
+    // A paused decision run: its items and the ones already answered, per run id; false when it is another pause.
+    decision(id) {
+      const d = decisions[id];
+      if (d instanceof Error) throw d;
+      return d ?? { decision: false };
+    },
+    answer(id) {
+      calls.push(`answer ${id}`);
+      return { run: id, answers: 1 };
+    },
     check(id) {
       calls.push(`check ${id}`);
       const out = checks[id] ?? { verdict: 'passed' };
@@ -1027,4 +1037,47 @@ test('the launch reader returns unbound build proofs and recent launch lines fro
     fs.writeFileSync(statePath(project, 'runs.jsonl'), `${lines.join('\n')}\n{"run":"part`);
     assert.deepEqual(launchingTasks(project, NOW - 5 * 60000).sort(), ['A', 'C']);
   } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test('a paused decision run names every item and the exact command, and the pump answers once each item is recorded', async () => {
+  const item = 'coordinator: choose the migration path';
+  const p = fake({
+    runs: [run('decision-run', 'task', 'DH-1', 'paused'), run('answered-run', 'task', 'DH-2', 'paused')],
+    decisions: {
+      'decision-run': { decision: true, task: 'DH-1', items: [item], answered: [] },
+      'answered-run': { decision: true, task: 'DH-2', items: [item], answered: [item] },
+    },
+  });
+  await p.cycle(0, 0);
+  const needs = p.needs().join('\n');
+  assert.match(needs, new RegExp(`run decision-run of DH-1 is paused for a coordinator decision: ${item}; record each answer with hb task interpret DH-1 --run decision-run`));
+  assert.match(needs, new RegExp(`then continue with hb run --answer decision-run --as ${ACTOR}`));
+  assert.doesNotMatch(needs, /run answered-run of DH-2 is paused for a coordinator decision/);
+  assert.deepEqual(p.calls, ['check decision-run', 'check answered-run', 'answer answered-run'], 'each paused run records its artifacts once, then the answered one is answered');
+  assert.ok(p.lines.some((line) => line === 'answered run answered-run of DH-2: every item already had a recorded answer, and the same run continues'), p.lines.join('\n'));
+  await p.cycle(0, 0);
+  assert.equal(p.needs().length, 1, 'the decision line is said once per run');
+  assert.deepEqual(p.calls, ['check decision-run', 'check answered-run', 'answer answered-run'], 'the check and the answer are sent once');
+});
+
+// The fake io above never reaches projectIo.decision, so this pins its pure half: the task from the run message (the
+// re-exported name is not a local binding), the items from the artifacts, and only this run's recorded answers.
+test('the real decision path reads the task, the items and this run\'s answers', () => {
+  const base = fs.mkdtempSync(path.join(TEST_TMP, 'decision-'));
+  const id = '00000000-0000-4000-8000-0000000000aa';
+  const artifacts = path.join(base, 'artifacts', 'runs', id);
+  fs.mkdirSync(artifacts, { recursive: true });
+  const items = ['coordinator: choose the migration path', 'coordinator: run the migration'];
+  fs.writeFileSync(path.join(artifacts, 'implement-stop.json'), JSON.stringify({ coordinatorItems: items }));
+  const detail = {
+    user_message: 'Backlog task DH-1 (version abc): something',
+    transcript_path: path.join(base, 'logs', 'run.log'),
+    metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message' } },
+  };
+  const interpretations = [
+    { run: id, question: items[0], answer: 'Keep the approved behaviour.' },
+    { run: '00000000-0000-4000-8000-0000000000bb', question: items[1], answer: 'Another run answered this.' },
+    { run: id, question: 'coordinator: another', done: 'Done.' },
+  ];
+  assert.deepEqual(decisionOf(detail, id, interpretations), { decision: true, task: 'DH-1', items, answered: [items[0]] });
 });

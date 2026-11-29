@@ -3550,6 +3550,9 @@ export async function answerRun(project, runId, actor, {
   if (open.length) {
     throw new Error(`run ${runId} still needs ${open.length === 1 ? 'an answer' : 'answers'}: ${open.join('; ')}. Record each with hb task interpret ${pinned.id} --run ${runId} --question '<item>' (--criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>') --as <po>; nothing recorded`);
   }
+  // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
+  // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
+  const env = { ...continuedEnv(project, current, runEnv(current, archonEnv()), runRoute(project), status.meta?.integration || 'main'), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
   const lineOf = (item) => {
     const a = answerOf(item);
     return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;
@@ -3563,9 +3566,6 @@ export async function answerRun(project, runId, actor, {
   const occurrence = wait.pauseId;
   if (typeof occurrence !== 'string' || !occurrence) throw new Error(`run ${runId} has no wait occurrence in Archon's record; nothing recorded`);
   const summary = `Coordinator answered ${items.length} item${items.length === 1 ? '' : 's'} of run ${runId}: ${appended.join('; ')}`.slice(0, 4000);
-  // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
-  // (DH-1175).
-  const env = { ...continuedEnv(project, current, runEnv(current, archonEnv()), runRoute(project), status.meta?.integration || 'main'), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
   const child = exec(bin ?? archonBin(project), ['workflow', 'answer', runId, '--occurrence', occurrence, '--text', summary],
     { cwd: project, env, detached: true, stdio: 'ignore', windowsHide: true });
   await new Promise((resolve, reject) => {

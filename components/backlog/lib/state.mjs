@@ -1282,12 +1282,15 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     else if (!taskHead) reasons.push('no task branch head');
     else if (repo) {
       // Work never integrated (no verify or direct receipt, no migrated VERIFY stage) is not yet on the integration
-      // branch: commits that tip already holds are not the task's own, so leave them out. A verify a later rejection
-      // invalidated still means the work was integrated. Once integrated, or when the tip cannot be read, today's
+      // branch: commits a branch adopted from that tip are not its own, so leave them out. A verify a later rejection
+      // invalidated still means the work was integrated, and a head the integration branch holds through a merge is
+      // the task's own landed work, not an adopted commit. Once integrated, or when the tip cannot be read, today's
       // count stays, so a landed task still reaches ACCEPTANCE.
       const integrated = legacyAt('VERIFY') || list.some((r) => (r.type === 'verify' || r.type === 'direct')
         && !ignored.some((x) => x.receipt === r.file));
-      const count = ask().revCount(batchBaseline, taskHead, !integrated && integrationTip ? integrationTip : null);
+      const adopted = !integrated && integrationTip && ask().isAncestor(taskHead, integrationTip)
+        && (taskHead === integrationTip || (ask().firstParents(batchBaseline, integrationTip) ?? []).some(([commit]) => commit === taskHead));
+      const count = ask().revCount(batchBaseline, taskHead, adopted ? integrationTip : null);
       if (count === null) reasons.push(`cannot compare ${batchBaseline}..${taskHead}`);
       else if (count === 0) reasons.push('no commits after the batch baseline');
     }

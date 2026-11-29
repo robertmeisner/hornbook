@@ -264,6 +264,26 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.equal(calls('cancel').length, 0);
   });
 
+  test('a paused decision run records the artifacts line and run record its interpretation reads (DH-1175)', async () => {
+    const items = ['coordinator: choose the recorded path'];
+    fs.writeFileSync(path.join(artifacts, 'implement-stop.json'), JSON.stringify({ coordinatorItems: items, remaining: items }));
+    runs([run('paused', { workflow_name: 'hornbook-task', metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1' } } })]);
+    const r = await checkRun(p, UUID, 'claude:coord');
+    assert.equal(r.status, 'paused');
+    assert.equal(r.verdict, 'paused');
+    assert.equal(r.recorded, null, 'a paused run records no receipt');
+    const line = runsLines().find((x) => x.run === UUID && x.verdict === 'paused');
+    assert.ok(line, 'the paused check writes the journal line hb task interpret finds the run from');
+    assert.equal(line.artifacts, artifacts);
+    const record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8'));
+    assert.equal(record.run, UUID);
+    assert.equal(record.status, 'paused');
+    assert.deepEqual(record.decisionWait.items, items);
+    // The file keeps its artifacts across tests; leave neither the record nor the stop behind for a later case.
+    fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
+    fs.rmSync(path.join(artifacts, 'implement-stop.json'), { force: true });
+  });
+
   test('a run whose owner process on this machine has gone is reported stale, with the abandon command', async () => {
     runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } })]);
     const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });

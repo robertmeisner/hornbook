@@ -3266,13 +3266,19 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
   return checkRun(project, runId, actor, { lock });
 }
 
+// The one place hb's answer route starts Archon. Archon's answer command runs the rest of the workflow itself, so the
+// child is detached and outlives the command; a test may pass another start function.
+function startAnswerProcess(bin, args, opts) {
+  return spawn(bin, args, { ...opts, windowsHide: true });
+}
+
 // hb run --answer: records the answers a hornbook-task run paused for and lets Archon continue the same run. It decides
 // nothing: every exact item must already have a PO interpretation or --done answer for this run and task version. The
 // answers are appended to run-input.json (which the implement-continue step reads), Archon is told the wait's occurrence,
 // and one journal line keeps the wait's form, item count, times and duration. Archon's answer command runs the rest of the
 // workflow itself, so it is started detached; hb waits only until the pause lifts.
 export async function answerRun(project, runId, actor, {
-  read = archonJson, exec = spawn, bin, now = () => new Date().toISOString(),
+  read = archonJson, exec = startAnswerProcess, bin, now = () => new Date().toISOString(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), answerMs = 5 * 60 * 1000, pollMs = 500,
 } = {}) {
   if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');

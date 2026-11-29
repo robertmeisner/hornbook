@@ -3,9 +3,16 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { advance, fixtures, git, makeProject, run, sameInClone, stageOf, task, tmp } from './backlog-helpers.mjs';
+import { advance, fixtures, git, makeProject, run, sameInClone, sharedSnapshot, stageOf, task, tmp } from './backlog-helpers.mjs';
 
 const FUTURE = '2100-01-01T00:00:00.000Z';
+// A DONE task delivered without workflow runs, shared by every run like fixtures.at: the release below is what this
+// file checks, not how the stage was reached.
+const doneWithoutRuns = () => sharedSnapshot('release-restart done without runs', () => {
+  const p = fixtures.claimed();
+  advance(p.project, 'DH-1', 'DONE', { runs: false });
+  return p;
+});
 const status = (p, id = 'DH-1') => task(p, ['status', id, '--json']);
 const allOk = (s) => s.gates.every((g) => g.ok);
 const release = (p, id = 'DH-1') => run(p, ['release', id, '--reason', 'work is in the release'], { as: 'claude:coord' });
@@ -16,8 +23,7 @@ const typesAfter = (p, id, type) => {
 
 describe('finished releases', () => {
   test('a task delivered without workflow runs, released at DONE, stays DONE', () => {
-    const { project } = fixtures.claimed();
-    advance(project, 'DH-1', 'DONE', { runs: false });
+    const { project } = doneWithoutRuns();
     assert.equal(JSON.parse(run(project, ['release', 'DH-1', '--reason', 'x', '--json'], { as: 'claude:coord' }).stdout).finished, true);
     assert.equal(stageOf(project, 'DH-1'), 'DONE');
   });

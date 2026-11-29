@@ -234,9 +234,11 @@ export function allRunsJson(project, args = []) {
 }
 
 // A reader for a caller that passes through to Archon, like hb deliver's injected `runs`: a run list covers both known
-// homes; every other call keeps the ordinary archonJson behavior.
+// homes, one run's detail comes from the home that owns it, and every other call keeps the ordinary archonJson behavior.
 export function runsReader(project, args = [], timeout) {
-  return args[0] === 'workflow' && args[1] === 'runs' ? allRunsJson(project, args) : archonJson(project, args, timeout);
+  if (args[0] === 'workflow' && args[1] === 'runs') return allRunsJson(project, args);
+  if (args[0] === 'workflow' && args[1] === 'get' && typeof args[2] === 'string') return withRunHome(project, args[2], () => archonJson(project, args, timeout));
+  return archonJson(project, args, timeout);
 }
 
 // Runs fn under the home that owns this run, or unbound when no home has it (the selected route then answers, as before).
@@ -393,7 +395,12 @@ function stopMessage({ signal, id, status, reason }, bin, log) {
 export const STATUS_READ_MS = 60000;
 // Every Archon call here is bounded: killed at the timeout, which fails the call. 120 s by default; status reads pass 60 s,
 // because a read that takes 10 s is healthy on a busy machine (DH-695).
-export const archonJson = (project, args, timeout = 120000, release) => JSON.parse(run(boundBin() ?? (release ? archonBinFor(release) : archonBin(project)), [...args, '--json'], { env: archonEnv(release), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
+// A call that names no release still runs the selected engine, so it reads the home that engine writes (DH-1152); a
+// bound route (withArchonHome) supplies its own binary and home.
+export const archonJson = (project, args, timeout = 120000, release) => {
+  const selected = release ?? (boundBin() ? undefined : activeRelease(project));
+  return JSON.parse(run(boundBin() ?? archonBinFor(selected), [...args, '--json'], { env: archonEnv(selected), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
+};
 
 // The release a run started on, from its provenance.json, and the surface ledger at the run's baseline commit. A run on
 // another release is checked against that release's installed copy and its baseline ledger; a run on the active release
@@ -2658,7 +2665,7 @@ export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
       : `run ${id} is already recorded with verdict ${settled.verdict}; nothing recorded`);
   }
   let detail;
-  try { detail = archonJson(project, ['workflow', 'get', id, '--verbose'], STATUS_READ_MS); }
+  try { detail = withRunHome(project, id, () => archonJson(project, ['workflow', 'get', id, '--verbose'], STATUS_READ_MS)); }
   catch (e) { throw new Error(`run ${id} cannot be read from Archon (${e.message}); nothing recorded`); }
   if (!detail?.transcript_path) throw new Error(`run ${id} has no transcript_path, so its artifacts cannot be located; nothing recorded`);
   const artifacts = runArtifacts(detail, id);
@@ -4256,7 +4263,8 @@ function taskSizes(project) {
 // limit stopped. Never throws: the outcome is only reported. The run list is checked before the sizes and the run log are read,
 // so a refused list reports its own reason.
 // Each process writes its own temporary file and renames it, so the record is never half-written.
-export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend) {
+// The run list is the project's whole inventory, both known homes (DH-1152), so a run from before a switch keeps its cost.
+export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend) {
   const file = path.join(project, 'docs/costs.md');
   let bytes;
   try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }

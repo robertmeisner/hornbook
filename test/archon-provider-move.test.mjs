@@ -78,8 +78,10 @@ function fixture({ selected = SELECTED, legacy = LEGACY, detail = LEGACY_DETAIL,
   writeFile(shim, SHIM);
   process.env.NODE_OPTIONS = `${previous.NODE_OPTIONS ?? ''} --require=${JSON.stringify(shim)}`.trim();
   process.env.PM_ROOT = root;
-  for (const [v, enabled] of [[version, true], ['0.14.0', legacyBin]]) {
-    if (!enabled) continue;
+  // One copy per engine: the legacy selected engine needs no second copy under the same path.
+  const copies = new Set([version]);
+  if (legacyBin) copies.add('0.14.0');
+  for (const v of copies) {
     const bin = path.join(store, 'tools/archon', v, EXE);
     fs.mkdirSync(path.dirname(bin), { recursive: true });
     fs.copyFileSync(process.execPath, bin);

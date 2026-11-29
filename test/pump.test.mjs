@@ -7,7 +7,7 @@ import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
-import { launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
+import { inventoryRuns, launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -115,6 +115,24 @@ test("only this project's runs are counted, and a run whose process is gone is n
   assert.deepEqual(runs.filter((r) => r.stale).map((r) => r.id), ['d']);
   assert.equal(runs.find((r) => r.id === 'e').ended, Date.parse(at(60)));
   assert.throws(() => projectRuns([{ id: 'x', workflow_name: 'hornbook-task', status: 'mystery' }], checkout), /cannot read \(x, status mystery\)/);
+});
+
+test('an active run left by a moved or deleted checkout is named once and does not stop the cycle', async () => {
+  const project = path.join(TEST_TMP, 'inventory-project');
+  fs.mkdirSync(path.join(project, '.git'), { recursive: true });
+  const own = { id: 'own', workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-1 (version 1): x', started_at: at(5), metadata: { workflow_source: { origin: project } } };
+  // Another project's paused groom whose checkout is gone: Archon's all-projects list shows it, no repository claims it.
+  const leftover = { id: 'leftover', workflow_name: 'hornbook-groom', status: 'paused', user_message: 'DH-7', started_at: at(50), working_path: path.join(TEST_TMP, 'inventory-gone') };
+  const read = (_dir, args) => { const runs = args.includes('--all') ? [own, leftover] : [own]; return { runs, total: runs.length }; };
+  const runs = inventoryRuns(project, read);
+  assert.deepEqual(runs.map((r) => r.id), ['own']);
+  assert.deepEqual(runs.unattributed, ['leftover']);
+  const p = fake({ ready: ['DH-2'] });
+  p.io.runs = () => inventoryRuns(project, read);
+  assert.deepEqual(await p.cycle(2, 0), { builds: 2, grooms: 0 });
+  assert.deepEqual(p.calls, ['claim DH-2', 'start hornbook-task DH-2']);
+  await p.cycle(2, 0);
+  assert.equal(p.lines.filter((l) => l.startsWith('run leftover is active but cannot be attributed')).length, 1, p.lines.join('\n'));
 });
 
 test('an ended run is recorded once; a cancelled, an old, a recorded and an integration run are not', async () => {

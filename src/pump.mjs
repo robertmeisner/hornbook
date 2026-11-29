@@ -139,6 +139,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     say(`cannot count this project's runs (${e.message}); nothing recorded or started in this cycle`);
     return { builds: null, grooms: null };
   }
+  for (const id of runs.unattributed ?? []) tell(`unattributed:${id}`, `run ${id} is active but cannot be attributed to a repository (its checkout may be gone); this pump does not count it, and a launch of a task it may name is refused until it ends; inspect it with hb run --check ${id} --as ${actor}`);
   const recorded = io.recorded();
   // A check that recorded nothing may still have written the run's verdict line: this pump reads the run as not recorded.
   for (const id of refused.keys()) recorded.delete(id);
@@ -480,16 +481,20 @@ export function pumpStartResult(r) {
   try { return { run: JSON.parse(r.stdout).run }; } catch { return { noWork: r.stdout.trim() }; }
 }
 
+// This project's runs from Archon's scoped and all-projects lists. An active run no repository can be proven for (its
+// checkout was moved or deleted, perhaps in another project) is not counted but listed in `unattributed`: one leftover
+// must not stop every cycle, and the launcher still refuses a task such a run may name.
+export function inventoryRuns(project, read = archonJson) {
+  const rows = taskLaunchInventory(project, null, read);
+  return Object.assign(projectRuns(rows.filter((row) => !row.attributionUnknown), project), { unattributed: rows.filter((row) => row.possibleConflict).map((row) => row.id) });
+}
+
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
 function projectIo(project, actor) {
   const hb = (args, timeout, env) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
   return {
-    runs() {
-      const rows = taskLaunchInventory(project, null, archonJson);
-      if (rows.some((row) => row.possibleConflict)) throw new Error('an active run cannot be attributed to a repository');
-      return projectRuns(rows.filter((row) => !row.attributionUnknown), project);
-    },
+    runs: () => inventoryRuns(project),
     recorded() {
       const out = new Map();
       let text = '';

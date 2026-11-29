@@ -672,11 +672,16 @@ export async function supervise() {
     }
     process.exit(code ?? 1);
   };
-  // Whether a verdict line for this run is already in runs.jsonl: recording it again would change nothing.
+  // Whether a verdict line for this run and this attempt is already in runs.jsonl: recording it again would change
+  // nothing. A resumed run keeps its id, so an earlier attempt's verdict must not stand in for this one.
+  const currentAttempt = Number(continuation?.attempt) || 0;
   const recordedVerdict = () => {
     try {
       return fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').some((line) => {
-        try { const row = JSON.parse(line); return row.run === runId && ['passed', 'blocked', 'paused', 'cancelled', 'continued'].includes(row.verdict); } catch { return false; }
+        try {
+          const row = JSON.parse(line);
+          return row.run === runId && (Number(row.attempt) || 0) === currentAttempt && ['passed', 'blocked', 'paused', 'cancelled', 'continued'].includes(row.verdict);
+        } catch { return false; }
       });
     } catch { return false; }
   };

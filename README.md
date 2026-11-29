@@ -41,7 +41,7 @@ Most tasks take the **full route**: in REFINING an agent drafts the task, two in
 
 <p align="center"><em>The Hornbook builder makes a versioned release for your project; its workflows read and record tasks and decisions in the project's Git ledger.</em></p>
 
-Archon runs the individual workflow steps; Hornbook supplies the releases, task records and gates around those runs. A project keeps using its active release until its coordinator chooses to upgrade.
+Archon runs the individual workflow steps; Hornbook supplies the releases, task records and gates around those runs. A project keeps using its active release until its coordinator chooses to upgrade. After a release, `hb run` and `hb deliver` bring a claimed task branch to the active release themselves when the merge is clean; a conflict stops with the conflicting files named, and `hb pump`'s failed-start refresh remains the fallback ([Keeping the harness up to date](docs/guide/updating.md#keeping-the-harness-up-to-date)).
 
 ## Quickstart
 

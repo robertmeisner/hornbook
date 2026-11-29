@@ -76,18 +76,85 @@ nodes:
 
         Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
-  - id: implement-result
+  # The decision output is the pending coordinator stop, or the literal `none`. The wait below pauses the run only on an
+  # item and its attention text names the items; with none it is skipped and the run goes straight on.
+  - id: implement-decision
     depends_on: [implement]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs implement-decision "$ARTIFACTS_DIR"
+
+  - id: implement-decision-wait
+    depends_on: [implement-decision]
+    when: "$implement-decision.output != 'none'"
+    wait:
+      attention: $implement-decision.output
+      form: message
+
+  # The coordinator answered every item in place. This step resumes the implement session and applies the answers hb
+  # pinned into run-input.json, then reports like any implement try; the stop check below judges that report.
+  - id: implement-continue
+    depends_on: [implement-decision-wait]
+    when: "$implement-decision.output != 'none'"
+    context: { resume: implement }
+    #hb-claude plugins: {{workflowPlugins}}
+    prompt: |
+      The run paused at a coordinator decision and the answer to every item was recorded. Continue the same session and finish the work.
+
+      Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
+
+      Read $ARTIFACTS_DIR/run-input.json now: it holds the run-local notes and, appended at its end, the answer to each coordinator item of this pause. Apply every recorded answer to the work that already exists on this branch. Do not raise an item again that the run input answers. An answer cannot widen the task's scope, criteria or permissions.
+
+      Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.
+
+      If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
+
+      The approved task authorizes ordinary local implementation: choose project files, helpers, method and proportionate related refactoring needed for the outcome. Paths and Implementation Plan are advisory, not exhaustive file or method limits. Permissions describes additional authority beyond ordinary local implementation. Explicit user instructions, Scope, Excluded, read-only roles and restrictions on secrets, generated files, outside-repository access, external actions, publication or spending remain binding; context notes cannot grant new authority.
+
+      Keep the sessions and the rules of the implement step: commit as you go, run the closest checks one at a time, and never end a turn while a test or command is still running. If .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once before your closest checks. When you write or change tests, follow {{skill:hb-testing}}.
+
+      Then write a fresh $ARTIFACTS_DIR/implement-status.json in the same format the implement step uses: {"complete": boolean, "remaining": ["..."]} with every item prefixed "run:", "coordinator:" or "verify:". Set complete true only when the committed branch meets the source implementation requirements. A second coordinator item stops the run as today; it does not pause again.
+
+      A commit on this branch whose subject starts with `hb checkpoint:` holds edits an earlier run left uncommitted; finish or correct its work.
+
+      The policy rules that bind this step follow; they are part of this prompt, so no file read is needed.
+
+      {{policy-core}}
+
+      {{skill-rules:ponytail}}
+
+      {{skill-rules:hb-engineering}}
+
+      {{skill-rules:hb-testing}}
+
+      Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
+
+  # The same stop check that ends the implement loop judges the continued try: it consumes the fresh report, runs the
+  # commits gate and the configured checks, and leaves a second coordinator item as the stop the final node fails on.
+  - id: implement-continue-check
+    depends_on: [implement-continue]
+    when: "$implement-decision.output != 'none'"
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR"
+
+  - id: implement-result
+    depends_on: [implement, implement-continue-check]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final {{implementMaxTries}}
 
   # verify runs the project's afterFix tier when its check tiers name one, and the whole suite otherwise; the final gate and landing keep the whole suite (DH-969).
+  # A conditional ancestor (the decision wait) requires all_done here, so verify also starts after a failed implement; the
+  # first line keeps a failed implement from spending checks on it.
   - id: verify # hb:gate
-    depends_on: [implement, implement-result]
+    depends_on: [implement-result]
+    trigger_rule: all_done
     bash: |
       set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs implement-passed "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
 

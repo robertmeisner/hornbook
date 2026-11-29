@@ -325,6 +325,20 @@ export function runArtifactsOf(detail, runId) {
   return typeof detail?.transcript_path === 'string' && path.isAbsolute(detail.transcript_path) ? runArtifacts(detail, runId) : null;
 }
 
+// The wait node a hornbook-task run pauses at for a coordinator decision, and the exact items its stop check left. Both
+// hb's answer route and its surfaces read the same two facts, so they cannot disagree about which pause this is.
+export const DECISION_WAIT_NODE = 'implement-decision-wait';
+export const decisionWaitOf = (detail) => {
+  const wait = detail?.metadata?.wait;
+  return wait && wait.kind === 'attention' && wait.nodeId === DECISION_WAIT_NODE && wait.form === 'message' ? wait : null;
+};
+export function decisionItems(artifacts) {
+  try {
+    const stop = readJson(path.join(artifacts, 'implement-stop.json'));
+    return Array.isArray(stop?.coordinatorItems) ? stop.coordinatorItems.filter((x) => typeof x === 'string' && x.trim()) : [];
+  } catch { return []; }
+}
+
 // The completed gate output binds the manifest; its hashes bind every retained log.
 export function groomBaselineEvidence(nodes, artifacts, state = 'completed') {
   try {
@@ -545,11 +559,16 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     else problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId, contract));
   }
   // An implement stop on a coordinator item ends the run before review; name it, so the skipped gates do not read as
-  // failed review attempts. Archon's own node output and the gates stay in the record as evidence.
+  // failed review attempts. Archon's own node output and the gates stay in the record as evidence. A run paused at the
+  // decision wait instead names its items and the command that records their answers.
+  const decisionWait = kind === 'hornbook-task' && detail.status === 'paused' ? decisionWaitOf(detail) : null;
   if (kind === 'hornbook-task') {
     let diagnostic = null;
     try { diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null); } catch { /* no or unreadable diagnostic */ }
-    if (diagnostic?.blocked === true && typeof diagnostic.message === 'string' && diagnostic.message.trim()) {
+    if (decisionWait) {
+      const items = decisionItems(artifacts);
+      problems.push(`paused for a coordinator decision${items.length ? `: ${items.join('; ')}` : ` (the items could not be read from implement-stop.json): ${decisionWait.message ?? ''}`}; record each answer, then continue with hb run --answer ${runId} --as <you>`);
+    } else if (detail.status !== 'paused' && diagnostic?.blocked === true && typeof diagnostic.message === 'string' && diagnostic.message.trim()) {
       problems.push(`review not started: ${diagnostic.message}`);
       const items = diagnostic.coordinatorItems ?? [];
       problems.push(`For each item of run ${runId}, the PO can use hb task interpret <id> --run ${runId} --question '<item>' with --criterion and --answer for a question or --done for a completed action. hb run --resume keeps the run's worktree; a new run starts a fresh one, so actions done only in the old worktree are lost.${items.some((item) => /main checkout/i.test(item)) ? ' Do the action in the main checkout; other worktrees may need to drain first.' : ''}`);
@@ -638,7 +657,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     } catch { /* incomplete evidence cannot establish exhaustion */ }
     const task = String(detail.user_message ?? '').match(/^Backlog task ([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
     const named = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
-    const expectedProblems = new Set(['gate implement-result is failed', 'gate verify is skipped', 'gate final-gate is failed']);
+    // A run on an earlier release skipped verify and failed the review cycle; the current workflow starts verify after a
+    // failed implement (its conditional ancestor needs all_done) where it fails at once, and skips the review cycle.
+    const expectedProblems = new Set(['gate implement-result is failed', 'gate verify is skipped', 'gate verify is failed', 'gate final-gate is failed']);
     const ids = new Set();
     const valid = Number.isSafeInteger(limit) && limit > 0 && Array.isArray(attempts) && attempts.length === limit
       && Array.isArray(iterations) && iterations.length === limit * 2
@@ -657,9 +678,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
       });
     if (valid && JSON.stringify(attempts.at(-1).result) === JSON.stringify(diagnostic)
         && detail.status === 'failed' && states.implement === 'failed' && states['implement-result'] === 'failed'
-        && states.verify === 'skipped' && states['review-cycle'] === 'failed' && states['final-gate'] === 'failed'
+        && ['skipped', 'failed'].includes(states.verify) && ['failed', 'skipped'].includes(states['review-cycle']) && states['final-gate'] === 'failed'
         && new Set((detail.nodes ?? []).map((n) => n.nodeId)).size === (detail.nodes ?? []).length
-        && (detail.nodes ?? []).every((n) => n.state !== 'failed' || ['implement', 'implement-result', 'review-cycle', 'final-gate'].includes(n.nodeId))
+        && (detail.nodes ?? []).every((n) => n.state !== 'failed' || ['implement', 'implement-result', 'verify', 'review-cycle', 'final-gate'].includes(n.nodeId))
         && (!Array.isArray(checks) || checks.every((c) => c?.exitCode === 0))
         && !(detail.nodes ?? []).some((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed')
         && problems.length > 0 && problems.every((p) => expectedProblems.has(p))
@@ -704,6 +725,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     artifacts: exists(artifacts) ? artifacts : null,
     problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
+    ...(decisionWait && { decisionWait: { node: decisionWait.nodeId, form: decisionWait.form ?? null, items: decisionItems(artifacts) } }),
     ...(bindings && { bindings }),
     steps,
     ...(deliveredLaunch?.recovery && { recovery: deliveredLaunch.recovery }),
@@ -3242,6 +3264,89 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
   }
   off();
   return checkRun(project, runId, actor, { lock });
+}
+
+// hb run --answer: records the answers a hornbook-task run paused for and lets Archon continue the same run. It decides
+// nothing: every exact item must already have a PO interpretation or --done answer for this run and task version. The
+// answers are appended to run-input.json (which the implement-continue step reads), Archon is told the wait's occurrence,
+// and one journal line keeps the wait's form, item count, times and duration. Archon's answer command runs the rest of the
+// workflow itself, so it is started detached; hb waits only until the pause lifts.
+export async function answerRun(project, runId, actor, {
+  read = archonJson, exec = spawn, now = () => new Date().toISOString(),
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), answerMs = 5 * 60 * 1000, pollMs = 500,
+} = {}) {
+  if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId ?? '')) throw new Error('--answer needs the full run id; nothing recorded');
+  const detail = read(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
+  if (detail?.id !== runId) throw new Error(`run ${runId} was not found in this project; nothing recorded`);
+  if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') throw new Error(`run ${runId} is ${detail.workflow_name}, not hornbook-task; --answer applies only to a hornbook-task decision pause; nothing recorded`);
+  const wait = decisionWaitOf(detail);
+  if (detail.status !== 'paused' || !wait) throw new Error(`run ${runId} is ${detail.status ?? 'of unknown status'}, not paused at the decision wait; nothing recorded`);
+  const artifacts = runArtifactsOf(detail, runId);
+  if (!artifacts) throw new Error(`run ${runId} has no transcript_path, so its artifacts cannot be read; nothing recorded`);
+  const provenance = readJson(path.join(artifacts, 'provenance.json'));
+  const pinned = provenance?.criteriaSnapshot;
+  if (typeof pinned?.id !== 'string' || typeof pinned?.version !== 'string') throw new Error(`run ${runId} has no pinned task in provenance.json; nothing recorded`);
+  const items = decisionItems(artifacts);
+  if (!items.length) throw new Error(`run ${runId} is paused at the decision wait but implement-stop.json names no items; nothing recorded`);
+  const status = taskScript(project, ['status', pinned.id, '--no-fetch', '--json'], { timeout: STATUS_READ_MS });
+  if (String(status?.version ?? '').slice(0, 12) !== pinned.version.slice(0, 12)) {
+    throw new Error(`${pinned.id} moved to another version since run ${runId} was pinned to ${pinned.version.slice(0, 12)}; nothing recorded`);
+  }
+  const decisions = Array.isArray(status.interpretations) ? status.interpretations : [];
+  const answerOf = (item) => decisions.find((d) => d?.question === item && d.run === runId
+    && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim()));
+  const open = items.filter((item) => !answerOf(item));
+  if (open.length) {
+    throw new Error(`run ${runId} still needs ${open.length === 1 ? 'an answer' : 'answers'}: ${open.join('; ')}. Record each with hb task interpret ${pinned.id} --run ${runId} --question '<item>' (--criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>') --as <po>; nothing recorded`);
+  }
+  const lineOf = (item) => {
+    const a = answerOf(item);
+    return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;
+  };
+  const inputFile = path.join(artifacts, 'run-input.json');
+  let input = [];
+  try { input = readJson(inputFile); } catch { /* no run input yet */ }
+  if (!Array.isArray(input)) throw new Error(`${inputFile} is not a list of run notes; nothing recorded`);
+  const appended = items.map(lineOf).filter((text) => !input.includes(text));
+  writeJsonAtomic(inputFile, [...input, ...appended]);
+  const occurrence = wait.pauseId;
+  if (typeof occurrence !== 'string' || !occurrence) throw new Error(`run ${runId} has no wait occurrence in Archon's record; nothing recorded`);
+  const summary = `Coordinator answered ${items.length} item${items.length === 1 ? '' : 's'} of run ${runId}: ${appended.map((line) => line.slice(line.indexOf(' -> ') + 4)).join('; ')}`.slice(0, 4000);
+  const child = exec(archonBin(project), ['workflow', 'answer', runId, '--occurrence', occurrence, '--text', summary],
+    { cwd: project, env: archonEnv(), detached: true, stdio: 'ignore', windowsHide: true });
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    child.once('error', (e) => { if (!settled) { settled = true; reject(new Error(`cannot start Archon's workflow answer: ${e.message}`)); } });
+    child.once('spawn', () => { if (!settled) { settled = true; resolve(); } });
+  });
+  child.unref();
+  // The answer is taken when the run leaves the pause; a wait that stays open means Archon did not accept the answer.
+  let after = detail;
+  const end = Date.now() + answerMs;
+  while (Date.now() < end) {
+    await sleep(pollMs);
+    try { after = read(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS); } catch { continue; }
+    if (after.status !== 'paused' || !decisionWaitOf(after)) break;
+  }
+  if (after.status === 'paused' && decisionWaitOf(after)) {
+    throw new Error(`Archon did not take the answer for run ${runId} within ${Math.round(answerMs / 1000)} s; the answers are pinned in run-input.json, so hb run --answer can be run again`);
+  }
+  // Times and duration come from Archon's own events; when they cannot be read, the times come from the wait record and
+  // the duration is unknown, never invented.
+  let events = null;
+  try { events = read(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS).events; } catch { /* events unavailable */ }
+  const fromEvents = Array.isArray(events) ? events.filter((e) => e?.step_name === wait.nodeId || e?.data?.node?.id === wait.nodeId) : null;
+  const startEvent = fromEvents?.find((e) => e.event_type === 'wait_started' || e.event_type === 'node_started');
+  const answeredEvent = fromEvents?.find((e) => e.event_type === 'wait_answered' && (!e.data?.occurrence || e.data.occurrence === occurrence));
+  const completedEvent = fromEvents?.find((e) => e.event_type === 'wait_completed');
+  const startedAt = startEvent ? String(startEvent.data?.attempt?.startedAt ?? startEvent.data?.timing?.startedAt ?? startEvent.created_at ?? '') || null : (wait.waitingSince ?? null);
+  const answeredAt = answeredEvent ? String(answeredEvent.created_at ?? '') || null : now();
+  const waited = typeof completedEvent?.data?.waited_ms === 'number' ? completedEvent.data.waited_ms : null;
+  const span = startedAt && answeredAt && Number.isFinite(Date.parse(startedAt)) && Number.isFinite(Date.parse(answeredAt)) ? Date.parse(answeredAt) - Date.parse(startedAt) : null;
+  const durationMs = !fromEvents ? null : waited ?? span;
+  appendRunsLine(project, { run: runId, workflow: 'hornbook-task', decisionWait: { node: wait.nodeId, form: wait.form ?? null, items: items.length, startedAt, answeredAt, durationMs }, at: answeredAt ?? now() });
+  return { run: runId, workflow: 'hornbook-task', decisionWait: { node: wait.nodeId, form: wait.form ?? null, items: items.length, occurrence, startedAt, answeredAt, durationMs }, answers: appended.length };
 }
 
 // DH-882: a run Archon still reports active may not have written provenance.json yet (its first step can be minutes late

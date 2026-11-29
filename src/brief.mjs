@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { archonBin, archonEnv, operatorStopResult, operatorStops, runArtifacts, runRoute, settledRunLine } from './archon.mjs';
+import { archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runRoute, settledRunLine } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -157,9 +157,22 @@ function elapsed(start, now) {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
-const activeRow = (r, now) => ({
+// A hornbook-task run paused at its decision wait: every coordinator item and the exact command that answers the pause.
+// A pause anywhere else, or one whose evidence cannot be read, adds nothing and keeps the plain row.
+function decisionOf(r, client) {
+  if (currentWorkflow(r.workflow_name) !== 'hornbook-task' || r.status !== 'paused') return {};
+  let detail = r;
+  if (client?.get) { try { detail = { ...r, ...client.get(r.id) }; } catch { /* the row alone */ } }
+  const wait = decisionWaitOf(detail);
+  if (!wait) return {};
+  const artifacts = runArtifactsOf(detail, r.id);
+  return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --answer ${r.id} --as <you>` };
+}
+
+const activeRow = (r, now, client) => ({
   id: String(r.id).slice(0, 8), workflow: r.workflow_name ?? null, task: taskOf(r), status: r.status,
   currentStep: r.current_step_name ?? null, elapsed: elapsed(r.started_at, now),
+  ...decisionOf(r, client),
 });
 
 const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
@@ -490,7 +503,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   if (fetchErr && !release.unavailable) release.fetchUnavailable = fetchErr;
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
-      : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now)),
+      : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now, client)),
     toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route })),
   };
   let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active, route));
@@ -591,7 +604,9 @@ function releaseRows(release) {
 function activeRows(active) {
   const unavailable = unavailableRows(active);
   if (unavailable) return active.fix ? [...unavailable, `  fix: ${active.fix}`] : unavailable;
-  return active.map((r) => `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`);
+  return active.map((r) => (r.decision
+    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}`
+    : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`));
 }
 
 function toRecordRows(toRecord) {

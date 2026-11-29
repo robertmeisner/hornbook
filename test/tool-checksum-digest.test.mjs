@@ -13,6 +13,7 @@ import { http, resolveComponent } from '../src/resolve.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
+const locked = readJson(path.join(repoRoot, 'hornbook.lock.json')).components;
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
 const TOOL = 'https://github.com/hb-test/tool';
@@ -41,7 +42,7 @@ before(() => {
   writeFile(path.join(upstream, 'README'), 'tool\n');
   git(upstream, 'add', '-A');
   git(upstream, 'commit', '-qm', 'release');
-  for (const tag of ['v1.0.0', 'v0.14.0', 'v1.2.0']) git(upstream, 'tag', tag);
+  for (const tag of new Set(['v1.0.0', locked.archon.tag, locked.rtk.tag])) git(upstream, 'tag', tag);
   rewrite([TOOL, 'https://github.com/coleam00/Archon', 'https://github.com/rtk-ai/rtk']);
 });
 
@@ -205,7 +206,6 @@ test('AC2: a metadata read that never answers times out per attempt, then resolv
 
 test('Scope: the shipped archon and rtk pins resolve against stubbed metadata with their locked hashes', async () => {
   const profile = readJson(path.join(repoRoot, 'profiles/default/hornbook.json')).components;
-  const locked = readJson(path.join(repoRoot, 'hornbook.lock.json')).components;
   for (const id of ['archon', 'rtk']) {
     const c = structuredClone(profile[id]);
     const lock = locked[id];

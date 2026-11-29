@@ -1,0 +1,12 @@
+# 2026-11-29 ~09:45 CET, owner instruction in the coordinator session: run the workflow steps on DeepSeek
+# (topped up to 7.17 USD) instead of Opus on the personal Claude login. claude/deepseek-flash through
+# DeepSeek's Anthropic-compatible API, key from DEEPSEEK_API_KEY, with the codex-sol effort map so the
+# results compare as their own (lighter) cohort. Revert: delete this file (modelSet codex-sol applies).
+default: claude/deepseek-flash high
+hornbook-groom.draft: claude/deepseek-flash max
+hornbook-groom.grill-structure: claude/deepseek-flash max
+hornbook-groom.grill-risk: claude/deepseek-flash max
+hornbook-groom.synthesize: claude/deepseek-flash max
+hornbook-task.review: claude/deepseek-flash max
+hornbook-recheck.review: claude/deepseek-flash max
+hornbook-adjudicate.propose: claude/deepseek-flash max

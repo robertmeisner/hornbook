@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.268 cd1ac44c0fbcf5066664c1c0dbfa6d696e86abcacfb49623b93ff26d49ef063c
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.276 466b15a64f688fb08fe9660d797831111d4b8f2e2e356df113065336bbfec636
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -18,8 +18,8 @@ nodes:
 
   # One fresh reviewer, no earlier conversation and no Jev path. It proposes; the coordinator decides.
   - id: review
-    provider: codex
-    model: "gpt-6.2-sol"
+    provider: claude
+    model: "deepseek-flash"
     effort: max
     depends_on: [load]
     context: fresh
@@ -52,6 +52,7 @@ nodes:
         wholeChangeRead: { type: boolean }
       required: [selected, newFindings, wholeChangeRead]
       additionalProperties: false
+    maxBudgetUsd: 15
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You have no earlier context and you decide nothing: you recheck, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It names the recheck target, the selected findings and why the target needs a recheck. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/, the task is in $ARTIFACTS_DIR/evidence/task.json, and the task file itself is copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
@@ -84,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.268 cd1ac44c0fbcf5066664c1c0dbfa6d696e86abcacfb49623b93ff26d49ef063c
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.276 466b15a64f688fb08fe9660d797831111d4b8f2e2e356df113065336bbfec636
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

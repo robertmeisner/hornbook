@@ -7,7 +7,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, positionalTaskHint, preflightReport, refuseObsoleteWorkflow, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
-import { storedRunVerdict } from '../src/archon.mjs';
+import { operatorStopResult, operatorStops, storedRunVerdict } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
@@ -24,6 +24,7 @@ import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '
 import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
+import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
 import { refuseShared } from '../src/source-release.mjs';
@@ -132,7 +133,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
-  deliver <task> --as host:name [--admission text] [--digest sha256]  groom a task nobody holds up to the PO's approval,
+  deliver <task> --as host:name [--admission text] [--digest sha256]  propose the fast lane or groom an unclaimed task,
     or resume or start delivery; confirms a weighing. Admission defaults to auto below parallel.max; the owner can
     require typed declarations with hb task set admission declared
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
@@ -198,6 +199,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     ledger then needs for it. The lane ends once no receipt is owed
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
+  metrics [--since <date or timestamp>] [--until <date or timestamp>] [--by day|week|release] [--project <path>]... [--json]
+    compare recorded runs across two adjacent UTC periods
   guide                                 print the hb-guide skill for the active release
   ui [--project <dir>]... [--port <n>]  open one page with Archon's Web UI and each named project's backlog board
   task <command> ...                    backlog commands; hb task help lists them
@@ -219,11 +222,19 @@ const USAGE = `hb <command> [--project dir] [--help]
 // branch's release made by this hb still refuses. Gate 2 advises on reads and refuses writes until an agent session
 // runs hb start on this hb and release. The command also updates the user store's project list (hb projects).
 function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2), personOnly = false) {
+  return withLocalGit(() => localOrientationGate(projectDir, name, rest, flags, called, personOnly));
+}
+
+function withLocalGit(action, writeFree = false) {
   // The local gates run before route discovery. Even a promisor remote must stay untouched here.
   const local = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
+  if (writeFree) {
+    Object.assign(local, { GIT_OPTIONAL_LOCKS: '0', GIT_TRACE2: '0', GIT_TRACE2_EVENT: '0', GIT_TRACE2_PERF: '0' });
+    for (const key of Object.keys(process.env)) if (key.toUpperCase().startsWith('GIT_TRACE')) local[key] = '0';
+  }
   const saved = Object.keys(local).map((key) => [key, process.env[key]]);
   Object.assign(process.env, local);
-  try { return localOrientationGate(projectDir, name, rest, flags, called, personOnly); }
+  try { return action(); }
   finally {
     for (const [key, value] of saved) {
       if (value === undefined) delete process.env[key];
@@ -232,18 +243,20 @@ function orientationGate(projectDir, name, rest, flags, called = process.argv.sl
   }
 }
 
-function localOrientationGate(projectDir, name, rest, flags, called, personOnly) {
+function localOrientationGate(projectDir, name, rest, flags, called, personOnly, metricProject) {
   // First, before the release gate and also with no active release: a person's name is not for an agent session.
   const session = agentSession();
   const refusal = personNameRefusal({ actor: process.env.HB_ACTOR, command: called, name, session, project: projectDir });
   if (refusal) { console.error(refusal); process.exit(1); }
   if (personOnly) return;
   let active;
-  try { active = readActive(projectDir); } catch { return; }
+  try { active = metricProject ? metricProject.active : readActive(projectDir); } catch { return; }
   if (!active?.release) return;
-  const me = thisHb();
-  const listError = touchProject(projectDir, { me });
-  if (listError) console.error(`hb: ${listError}; the command goes on`);
+  const me = metricProject ? metricProject.identity() : thisHb();
+  if (!metricProject) {
+    const listError = touchProject(projectDir, { me });
+    if (listError) console.error(`hb: ${listError}; the command goes on`);
+  }
   let gateIdentity = me;
   if (['run', 'deliver', 'lane'].includes(name)) {
     try {
@@ -259,6 +272,7 @@ function localOrientationGate(projectDir, name, rest, flags, called, personOnly)
     project: projectDir, active, cmd: name, args: rest, opts: flags, me: gateIdentity, as: flags.as,
     origin: () => hbOrigin(projectDir),
     agent: () => !!session && !session.unknown,
+    writeFree: !!metricProject,
   });
   for (const line of gate.lines) console.error(line);
   if (gate.refuse) process.exit(1);
@@ -361,6 +375,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
 const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
+  metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] [--by day|week|release] [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
   extract: 'hb extract <folder>',
   apply: 'hb apply [--force] [--as host:name]',
@@ -406,6 +421,7 @@ const HELP = {
 const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
+  metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day',
   init: 'hb init --local-remote --as claude:setup',
   extract: 'hb extract ../acme-harness (prints the steps; run them from the project root)',
   apply: 'hb apply',
@@ -429,7 +445,7 @@ const EXAMPLE = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add my-flows workflows --local components/my-flows',
-  deliver: 'hb deliver APP-3 --as claude:coordinator (admission defaults to auto below parallel.max; an authorized owner can require --admission for each launch with hb task set admission declared --channel "<why>" --as <owner>; with findings open delivery weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; on an unclaimed IDEA or REFINING task it grooms and stops at approval-required with the hb task ready command)',
+  deliver: 'hb deliver APP-3 --as claude:coordinator (admission defaults to auto below parallel.max; an authorized owner can require --admission for each launch with hb task set admission declared --channel "<why>" --as <owner>; with findings open delivery weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; for an eligible unclaimed IDEA or REFINING task it returns fast-lane-proposed with the confirmation command; grooming or confirming the lane leads to approval-required when only PO approval is missing)',
   lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
   promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
@@ -457,11 +473,12 @@ function usageFailure(err) {
   return text.split('\n')[0];
 }
 
+const invocationStarted = Math.floor(performance.timeOrigin);
 let opts, positionals;
 try {
   const options = {
     version: { type: 'boolean' },
-    days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+    days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
@@ -479,20 +496,22 @@ try {
     && parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0] === 'bench';
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
+  const metricsOption = ['until', 'by'].find(key => Object.hasOwn(opts, key));
+  if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
 }
 const [cmd, ...args] = positionals;
-// `--project` repeats for `hb ui`; every other command keeps today's single value, resolved from the last one given.
+// `--project` repeats for `hb ui` and `hb metrics`; other commands use the last one given.
 const namedProjects = opts.project === undefined ? [] : Array.isArray(opts.project) ? opts.project : [opts.project];
 const project = path.resolve(namedProjects.at(-1) ?? '.');
 const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help', 'trust'].includes(cmd);
 const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
 if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
-if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
-if (!globalCommand && !opts.help) guardStagedGitContext();
+if (!plainHelp && cmd !== 'metrics') guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
+if (!globalCommand && !opts.help && cmd !== 'metrics') guardStagedGitContext();
 const retryArgs = () => [
   ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),
   ...(args.length ? ['--', ...args] : []),
@@ -514,6 +533,12 @@ function readMessageFile() {
   }
 }
 const show = (o) => console.log(JSON.stringify(o, null, 2));
+function showOperatorStop(r) {
+  const references = [{ kind: 'run', value: `${r.run}:run-record.json` }];
+  show({ ...r, actionable: { blockers: r.problems.map((message) => ({ message, references })), next_action: r.nextAction, references } });
+  if (!opts.json) console.error(`hb: blocked: ${r.reason}\nnext: ${r.nextAction}`);
+  process.exitCode = 1;
+}
 const toStderr = (line) => console.error(line);
 const unreadOk = opts['ignore-unreadable-runs'] === true;
 
@@ -577,8 +602,9 @@ function afterActivation(write) {
   if (n > 0) write(finishingLine(n, readActive(project).release));
 }
 
-const invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || cmd === 'trust' || noHarnessProject(project));
-if (!globalCommand && !opts.help) {
+const invocationGate = cmd === 'metrics' ? undefined
+  : orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || cmd === 'trust' || noHarnessProject(project));
+if (!globalCommand && !opts.help && cmd !== 'metrics') {
   const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
   const writesRefs = cmd === 'deliver' || (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
   const named = cmd === 'uninstall' && opts.all ? 'uninstall --all' : cmd;
@@ -773,6 +799,35 @@ const commands = {
     const { builder } = opts.check ? hostForRun(opts.check).bound : hostRelease(project);
     show({ host: importHost(path.resolve(opts.path ?? builderRoot), builder) });
   },
+  metrics: () => withLocalGit(() => {
+    if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
+    const windows = metricWindows(opts, invocationStarted);
+    const projects = new Map();
+    let me;
+    const identity = () => me ??= thisHb({ writeCache: false });
+    guardStagedGitContext();
+    for (const dir of namedProjects.length ? namedProjects : ['.']) {
+      let checkout;
+      try {
+        if (!dir) throw new Error();
+        checkout = fs.realpathSync.native(dir);
+        if (!fs.statSync(checkout).isDirectory()) throw new Error();
+      } catch { throw new Error(`invalid project directory ${JSON.stringify(dir)}`); }
+      if (projects.has(checkout)) continue;
+      guardProject(checkout);
+      if (noHarnessProject(checkout) && !exists(statePath(checkout, 'runs.jsonl'))) {
+        throw new Error(`no Hornbook project or retained run journal in ${JSON.stringify(checkout)}`);
+      }
+      const activation = readMetricActivations(checkout);
+      localOrientationGate(checkout, cmd, args, opts, process.argv.slice(2), false, { active: activation.active, identity });
+      guardStagedWorkflow(checkout, cmd);
+      projects.set(checkout, activation);
+    }
+    const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation) }));
+    const result = metricsReport(sources, windows, opts.by);
+    if (opts.json) show(result);
+    else console.log(formatMetrics(result));
+  }, true),
   runs: () => {
     if (args.length === 1 && args[0] === 'recent') {
       if (opts.limit !== undefined && !/^[1-9]\d*$/.test(opts.limit)) throw new Error(`--limit needs a positive whole number, not "${opts.limit}"`);
@@ -1131,6 +1186,7 @@ const commands = {
     }
     const r = readOnlyResult ?? (opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
       : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery }));
+    if (r.operatorStop) return showOperatorStop(r);
     const recoveryCosts = recovery && r.tokens ? updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify) : null;
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
@@ -1411,6 +1467,10 @@ if (asked) {
         try {
           selected = opts.wait !== undefined && !opts.detach ? await untilStarted(() => hostForRun(runId), { runId, actor, onStale: (detail) => staleReport(project, runId, detail) }) : hostForRun(runId);
         } catch (err) {
+          const hold = operatorStops(project).get(runId);
+          if (hold && !hold.operatorStopResolution && !args.length && opts.digest === undefined && !opts.close && !opts.reconcile && !opts.reverify) {
+            throw Object.assign(err, { operatorStopResult: operatorStopResult(project, hold, actor) });
+          }
           // A run Archon failed at launch is recorded once and reported; every other run keeps the refusal.
           const report = err.detail && err.starting === undefined && await recordLaunchFailure(project, runId, err.detail, actor);
           throw report ? Object.assign(new Error(report), { exitCode: 1 }) : err;
@@ -1491,8 +1551,11 @@ if (asked) {
       } else await handler();
     } else await handler();
   } catch (err) {
-    if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
-    console.error(`hb: ${err.message}`);
-    process.exitCode = err.exitCode ?? 1;
+    if (err.operatorStopResult) showOperatorStop(err.operatorStopResult);
+    else {
+      if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
+      console.error(`hb: ${err.message}`);
+      process.exitCode = err.exitCode ?? 1;
+    }
   }
 }

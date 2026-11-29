@@ -199,12 +199,13 @@ function alreadyToldBehind(key, me, release, env) {
 // ('landing' preserves the checked lane's host route). 'unknown' still prints a notice and runs. A person's
 // PASS_VAR=1 override needs a terminal and is printed and recorded when bypassing a refusal.
 export function releaseGate({ project, active, cmd, args = [], opts = {}, me, env = process.env, as, origin = () => null, agent = () => null,
-  terminal = () => tty.isatty(0) || tty.isatty(1), record = (row) => recordOverride(project, row) }) {
+  terminal = () => tty.isatty(0) || tty.isatty(1), record = (row) => recordOverride(project, row), writeFree = false }) {
   if (!active?.release) return { state: 'exempt', lines: [] };
   const step = workflowStep(project, env);
   const pass = env[PASS_VAR];
   if (pass !== undefined) {
-    const why = pass !== '1' ? `${PASS_VAR} takes exactly 1` : step ? `${PASS_VAR} cannot be used inside a workflow run` : startsRun(cmd, opts) ? `${PASS_VAR} cannot be used with a command that starts a run (its steps would inherit it)`
+    const why = writeFree ? `${PASS_VAR} cannot be used with hb ${cmd}`
+      : pass !== '1' ? `${PASS_VAR} takes exactly 1` : step ? `${PASS_VAR} cannot be used inside a workflow run` : startsRun(cmd, opts) ? `${PASS_VAR} cannot be used with a command that starts a run (its steps would inherit it)`
       : agent() ? `${PASS_VAR} is a person's override; this command comes from an agent session`
         : !terminal() ? `${PASS_VAR} is a person's override and needs a terminal; this command has none (a person runs it in an interactive shell)` : null;
     if (why) return { state: 'refused', refuse: true, lines: [`hb: ${why}; nothing was written`] };
@@ -276,7 +277,7 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
     } else {
       state = out?.state ?? (cmd === 'lane' && args[0] === 'land' ? 'landing' : 'behind');
       const key = projectKey(project);
-      if ((agent() || terminal()) && alreadyToldBehind(key, me, rel, env)) return { state, lines: [] };
+      if (!writeFree && (agent() || terminal()) && alreadyToldBehind(key, me, rel, env)) return { state, lines: [] };
       const linked = path.resolve(project, git(project, 'rev-parse', '--git-dir').stdout.trim()) !== key;
       const holder = coordinatorOf(project);
       lines = [head, `hb: a newer hb is available. The project keeps working on its active release. The project's coordinator${holder ? ` (${holder})` : ''} can run hb upgrade --bump patch${linked ? ` in the project's main checkout${branch ? ` on ${branch}` : ''}` : ''} when ready.`];
@@ -411,7 +412,7 @@ function sweep(env) {
 // notice. Every other command writes and refuses, among them a check that confirms a proposal (--digest), settles or
 // closes an integration (--reconcile, --close), and the forms that resume, adopt or recover a run: hb start, which
 // orients the session, is always allowed.
-const READS = new Set(['brief', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'extract', 'validate', 'outdated', 'runs', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote']);
+const READS = new Set(['brief', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'extract', 'validate', 'outdated', 'runs', 'metrics', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote']);
 const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom', 'brief', 'start', 'next-step', 'help', 'sizes', 'report', 'path-ownership', 'findings', 'integration-check', 'jev-check', 'recheck-target', 'verify']);
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {
@@ -427,7 +428,8 @@ export function readsOnly(cmd, args, opts = {}) {
 }
 
 // When the active release was last made active (activate, apply, upgrade, rollback), from active.json's history.
-export const activatedAt = (active) => (active?.history ?? []).filter((h) => h.release === active.release).map((h) => String(h.at ?? '')).sort().at(-1) || null;
+export const activatedAt = (active) => (Array.isArray(active?.history) ? active.history : [])
+  .filter((h) => h?.release === active.release && typeof h?.at === 'string').map((h) => h.at).sort().at(-1) || null;
 
 // The check every command of an agent session makes. Returns { state, lines, refuse }: nothing to say when the session
 // is oriented on this hb and release, or not an agent's, or a workflow step's. A pair counts only when it was marked

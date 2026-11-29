@@ -5,12 +5,12 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, checkRun, deliveryLines, journalLines, RECOVERY_MODES, runArtifactsOf, runRoute, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, checkOperatorStop, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, RECOVERY_MODES, runArtifactsOf, runRoute, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
-import { readActive } from './project.mjs';
+import { readActive, shellArg } from './project.mjs';
 import { processStart } from './retrospect.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
@@ -338,14 +338,52 @@ export async function deliver(project, id, actor, {
     };
     const exactBuild = (r) => currentWorkflow(r.workflow_name) === 'hornbook-task'
       && String(r.user_message ?? '').startsWith(`Backlog task ${id} `);
+    const operatorRefusal = (source) => source?.operatorStop && stop(source.reason, state, { source, runs: [source.run], nextAction: source.nextAction });
+    const abandoned = new Set();
+    let sourceInventory;
+    const inspectOperatorStops = async () => {
+      const inspect = async (run) => {
+        const result = await checkOperatorStop(project, run, actor, { read: runs, task: id });
+        if (result?.operatorStopResolution === 'abandoned') abandoned.add(run);
+        return operatorRefusal(result);
+      };
+      const known = [...operatorStops(project).values()].filter((row) => row.task === id && currentWorkflow(row.workflow) === 'hornbook-task');
+      for (const row of known) {
+        if (row.operatorStopResolution === 'abandoned') abandoned.add(row.run);
+        if (row.operatorStopResolution) continue;
+        const held = await inspect(row.run);
+        if (held) return held;
+      }
+      try { sourceInventory = listing(); } catch { /* The normal source/admission read reports an unavailable inventory. */ }
+      const counts = new Map();
+      const failed = new Set();
+      for (const { id: run, status } of sourceInventory ?? []) {
+        counts.set(run, (counts.get(run) ?? 0) + 1);
+        if (status === 'failed') failed.add(run);
+      }
+      const checked = new Set(known.filter((row) => !row.operatorStopResolution).map((row) => row.run));
+      for (const { run } of readProofs()) {
+        if (!run || abandoned.has(run) || checked.has(run) || (counts.has(run) && !failed.has(run))) continue;
+        const held = await inspect(run);
+        if (held) return held;
+        checked.add(run);
+      }
+      for (const row of sourceInventory ?? []) {
+        if (!exactBuild(row) || (row.metadata ? !isOperatorStop(row) : row.status !== 'failed')) continue;
+        if (counts.get(row.id) !== 1 || checked.has(row.id)) continue;
+        const held = await inspect(row.id);
+        if (held) return held;
+      }
+      return null;
+    };
     let evidence;
     const readSourceEvidence = (proofs) => {
-      const all = listing();
-      const matching = all.filter(exactBuild);
+      const all = sourceInventory ?? listing();
+      const matching = all.filter((row) => !abandoned.has(row.id) && exactBuild(row));
       const others = new Set(all.filter((r) => currentWorkflow(r.workflow_name) !== 'hornbook-task').map((r) => r.id));
       const h = history();
       const proven = new Set(proofs.map((r) => r.run));
-      const receipts = h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r)).filter((r) => !others.has(r.run));
+      const receipts = h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r)).filter((r) => !others.has(r.run) && !abandoned.has(r.run));
       const entries = [...new Map(receipts.map((r) => [r.run, r])).values()];
       let current = null;
       try { current = active(project)?.release ?? null; } catch { /* no readable active release */ }
@@ -400,11 +438,11 @@ export async function deliver(project, id, actor, {
       return { all, matching, entries, current, stale, stopped, spendStops };
     };
     const sourceEvidence = () => {
-      let proofs = readProofs();
+      let proofs = readProofs().filter((r) => !abandoned.has(r.run));
       if (!evidence && !proofs.some((r) => !r.run)) {
         evidence = readSourceEvidence(proofs);
         // An intent or binding can land during the Archon lookup or between continuation and recovery.
-        proofs = readProofs();
+        proofs = readProofs().filter((r) => !abandoned.has(r.run));
       }
       const pending = proofs.filter((r) => !r.run);
       const proven = new Set(proofs.map((r) => r.run).filter(Boolean));
@@ -589,10 +627,10 @@ export async function deliver(project, id, actor, {
         command, nextAction: `Read each proposed disposition and its reason; if you agree, confirm exactly this proposal with ${command}` };
     };
 
-    // An unclaimed task at IDEA or REFINING (DH-895) is groomed and stopped at the PO's approval, which delivery never records.
-    // The order: a groom still running or not yet recorded is waited for and recorded; open findings are weighed; a task that lacks
-    // only the PO's approval gives approval-required; a version no recorded groom produced gets one groom. A call that waited for or
-    // launched a groom ends at its result (afterGroom): it weighs and launches nothing more.
+    // An unclaimed task at IDEA or REFINING may need a groom, a fast-lane decision or the PO's approval.
+    // Wait for and record an unfinished groom, then weigh open findings and check whether only PO approval is missing.
+    // At the point of a new groom, delivery can propose the fast lane. A call that waited for or launched a groom
+    // ends at its result (afterGroom).
     const hasOpen = (st) => (st.status.open?.task?.length ?? 0) + (st.status.open?.code?.length ?? 0) > 0;
     const resumedFindings = (res) => {
       if (!['completed', 'failed', 'cancelled'].includes(res?.status) || res.recorded?.task !== id || !Number.isInteger(res.recorded?.receipts)
@@ -621,7 +659,7 @@ export async function deliver(project, id, actor, {
     const splitStop = (run, artifacts) => (splitDrafts(artifacts) > 0
       ? stop(`groom run ${run} split ${id} into child drafts that are not tasks yet; create them from the run's drafts, then groom each child`, state, { run, nextAction: `hb task split ${id} --run ${run} --as ${actor}` })
       : null);
-    // What PO approval needs from the person: the groomed text that would be approved and the command that approves it. Delivery
+    // What PO approval needs from the person: the text that would be approved and the command that approves it. Delivery
     // approves nothing and records no goal fit; under goalFit required the coordinator's goal-fit command comes first.
     const approval = () => {
       const { sections = {}, meta = {}, roles } = state.show;
@@ -672,6 +710,19 @@ export async function deliver(project, id, actor, {
       let adopted;
       try { adopted = await inFlight(groomRuns()); } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
       if (adopted) return adopted;
+      const proposal = state.status.fastLaneProposal;
+      if (proposal?.eligible) {
+        if (proposal.auto === true) {
+          try {
+            task(project, ['fast-lane', id, '--attest', 'signs', '--as', actor]);
+            state = read();
+          } catch (e) { return stop(e.message, state); }
+          return onlyApproval(state) ? approval() : stop(`${id} is not READY: ${notReady(state).join('; ') || 'the gate names no reason'}`, state);
+        }
+        const taskArg = shellArg(id), as = shellArg(actor);
+        return { outcome: 'fast-lane-proposed', task: id, version: state.show.version, status: state.status, reasons: proposal.reasons, command: proposal.command,
+          nextAction: `Inspect each criterion, then confirm with ${proposal.command}. To decline, run hb task fast-lane ${taskArg} --full --as ${as}, then hb deliver ${taskArg} --as ${as}.` };
+      }
       const denied = admit('hornbook-groom', state);
       if (denied) return denied;
       // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
@@ -700,6 +751,11 @@ export async function deliver(project, id, actor, {
     } else {
       if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
       if (actor === 'pool:agents' || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('actor is not the task coordinator or PO', state);
+      if (['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(state.status.stage)) {
+        await settleBindings();
+        const held = await inspectOperatorStops();
+        if (held) return held;
+      }
     }
     let confirmed = false;
     if (hasOpen(state)) {
@@ -716,8 +772,6 @@ export async function deliver(project, id, actor, {
     if (unready) return refine(rows);
     if (state.status.stage === 'DONE') return { outcome: 'complete', task: id, reason: `task ${id} is already complete`, status: state.status };
     if (['IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
-      // The continuation reads runs.jsonl itself, so a binding still being written is waited out before it does.
-      await settleBindings();
       const continued = continuation(project, { id, version: state.show.version, claim: state.status.claim, decisions: state.show.interpretations ?? [],
         inspectProofless: (row) => {
           try {
@@ -726,7 +780,7 @@ export async function deliver(project, id, actor, {
             return stopped?.get(row.run) ?? (known?.artifacts === path.resolve(row.artifacts) ? known : undefined);
           } catch { return undefined; }
         } });
-      if (continued) {
+      if (continued && !abandoned.has(continued.run)) {
         if (continued.action !== 'resume') {
           try {
             if (continued.action === 'fresh') {
@@ -758,6 +812,7 @@ export async function deliver(project, id, actor, {
         }
         source = await resumeRun(continued.run, 'source run');
         state = read();
+        if (source.operatorStop) return operatorRefusal(source);
         const findings = resumedFindings(source);
         if (findings) return findings;
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.stage === 'VERIFY') {
@@ -790,6 +845,7 @@ export async function deliver(project, id, actor, {
         const before = { stage: state.status.stage, version: state.show.version };
         source = await resumeSource(attempt.run);
         state = read();
+        if (source.operatorStop) return operatorRefusal(source);
         const findings = resumedFindings(source);
         if (findings) return findings;
         if (source.verdict !== 'running' && state.status.stage === before.stage && state.show.version === before.version)
@@ -822,6 +878,7 @@ export async function deliver(project, id, actor, {
         source = await launch(project, 'hornbook-task', '', { task: id, actor, onNamed: building, namingMs: NAMING_MS });
       }
       state = read();
+      if (source.operatorStop) return operatorRefusal(source);
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { source, nextAction: weighNext() });
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
         const why = source.verdict === 'running'

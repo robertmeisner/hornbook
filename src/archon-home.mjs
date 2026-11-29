@@ -18,19 +18,22 @@ export const PROVIDER_RECEIPTS = ['plugins', 'installed', 'coleam00', 'Archon', 
 
 const route = new AsyncLocalStorage();
 
-// The effective base: the caller's ARCHON_HOME, else the person's Archon home.
+// The effective base: the caller's ARCHON_HOME, else the person's Archon home. An environment hb set for a run on
+// another engine holds that engine's home (a nested hb call or a step environment), so the base is derived from it:
+// the other engines' homes and the legacy store are still found, and the engine home is never mistaken for the base.
 export function archonBase(env = process.env) {
-  return env.ARCHON_HOME || path.join(os.homedir(), '.archon');
+  const home = env.ARCHON_HOME || path.join(os.homedir(), '.archon');
+  const parent = path.dirname(home);
+  return path.basename(parent) === ENGINE_DIR ? path.dirname(parent) : home;
 }
 
 export const isLegacyEngine = (version) => !version || version === LEGACY_ENGINE;
 
-// The home a pinned engine uses inside a base. A caller's scratch base keeps both stores isolated. An environment that
-// already holds this engine's home (a nested hb call or a step environment) keeps it, so the home is applied once.
+// The home a pinned engine uses inside a base. A caller's scratch base keeps both stores isolated, and an environment
+// that already holds this engine's home resolves to the same folder, so the home is applied once.
 export function engineHome(version, env = process.env) {
   const base = archonBase(env);
-  if (isLegacyEngine(version)) return base;
-  return path.basename(base) === version && path.basename(path.dirname(base)) === ENGINE_DIR ? base : path.join(base, ENGINE_DIR, version);
+  return isLegacyEngine(version) ? base : path.join(base, ENGINE_DIR, version);
 }
 
 // The home a read is bound to. A run's owning route wins over the selected engine's home.

@@ -26,7 +26,7 @@ import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishInt
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
-import { boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, planProviderRegistration, withArchonHome } from './archon-home.mjs';
+import { archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, planProviderRegistration, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon } from './task-launch.mjs';
@@ -2212,7 +2212,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (brokenCli) throw new Error(brokenCli);
   for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin })) {
     const { text } = abandonAdvice(bin, project, s.id, plain, queryTimeout);
-    console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`, text));
+    console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: ${releaseCommand(bin, s.id, plain)}`, text));
   }
   if (kind === 'hornbook-task') {
     const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
@@ -2737,6 +2737,13 @@ export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
 const ABANDON_EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
 const ADVICE_LIMIT = 4000;
 export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : message);
+
+// The command that releases a stale run, naming its owning home when that is not the effective base, so a run in another
+// engine's home is abandoned there and not in the legacy store (DH-1152).
+function releaseCommand(bin, id, env) {
+  const home = env?.ARCHON_HOME;
+  return home && path.resolve(home) !== path.resolve(archonBase()) ? `ARCHON_HOME="${home}" "${bin}" workflow abandon ${id}` : `"${bin}" workflow abandon ${id}`;
+}
 
 // The text of abandonAdvice: the lead sentences, the uncommitted files (the first 20 and a count of the rest, cut to fit),
 // then ABANDON_EFFECT whole, at most ADVICE_LIMIT characters.
@@ -3424,11 +3431,17 @@ const progressLine = (runId, status, sup) => {
 export const LINE_MS = 25000;
 export const lineWait = (readTookMs, lineMs = LINE_MS) => Math.max(0, lineMs - readTookMs);
 // The report of a run Archon reports active whose owner process on this machine has gone, without the `hb: ` its
-// printers add; the advice says what workflow abandon removes.
-export function staleReport(project, runId, detail, { bin = archonBin(project), env = archonEnv(), readMs = 30000 } = {}) {
+// printers add; the advice says what workflow abandon removes. A stale run may live in another engine's home, so
+// without a bound route the owning one is found first: the checkpoint read sees the run and the command targets its home.
+export function staleReport(project, runId, detail, { bin, env, readMs = 30000 } = {}) {
+  if (!bin || !env) {
+    const found = runHomeFor(project, runId, { timeout: readMs });
+    bin = bin ?? found?.bin ?? archonBin(project);
+    env = env ?? (found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv());
+  }
   const owner = detail.metadata?.execution_owner;
   const { text } = abandonAdvice(bin, project, runId, env, readMs);
-  return appendAdvice(`run ${runId} (${detail.workflow_name}) is marked ${detail.status} but its owner, process ${owner.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${runId}`, text);
+  return appendAdvice(`run ${runId} (${detail.workflow_name}) is marked ${detail.status} but its owner, process ${owner.pid} on this machine, has gone; release it with: ${releaseCommand(bin, runId, env)}`, text);
 }
 export async function waitRun(project, runId, actor, options = {}) {
   // Follow the run in the home that owns it, so a pre-routing 0.14.0 run is still polled and settled after cutover.

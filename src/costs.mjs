@@ -63,6 +63,8 @@ const exactSum = (values) => {
   const scale = Math.max(2, ...ds.map(([, s]) => s));
   return [ds.reduce((a, [d, s]) => a + d * 10n ** BigInt(scale - s), 0n), scale];
 };
+// The exact decimal sum of USD values as the nearest number, unrounded: hb metrics sums with it.
+export const usdSum = (values) => { const [d, s] = exactSum(values); return Number(`${d}e-${s}`); };
 // An exact sum rounded half up to whole cents.
 const roundCents = ([d, scale]) => {
   const unit = 10n ** BigInt(scale - 2);

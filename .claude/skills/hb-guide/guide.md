@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.280.
+Applies to builder 0.12.281.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -121,6 +121,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.
+  - [A task branch built on an older release](guide/updating.md#keeping-the-harness-up-to-date): `hb run` and `hb deliver` bring it to the active release themselves when the merge is clean; a conflict stops with the files named, and `hb pump`'s failed-start refresh remains the fallback.
   - [Rename the built-in workflows](guide/updating.md#rename-the-built-in-workflows)
   - [Upgrading the Claude guards](guide/updating.md#upgrading-the-claude-guards)
   - [Move an existing project to the Hornbook names](guide/updating.md#move-an-existing-project-to-the-hornbook-names)

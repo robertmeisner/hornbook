@@ -160,8 +160,36 @@ export function runHomeFor(project, runId, { timeout = STATUS_READ_MS } = {}) {
   return matches[0] ?? null;
 }
 
-// Every known engine home's run list, each with the binary that can read it. An uncreated home is skipped and adds no
-// rows; the selected engine's home is always asked, even before its first run. `list` (tests) answers for one home.
+// Whether a project has used another engine's home: a row it started there, or an installed (active or historical)
+// release pinned to that engine. Without that evidence the home is unused by this project and adds no rows.
+function engineUsed(project, home, version, listing) {
+  const realPath = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  const checkout = common.ok ? realPath(path.dirname(common.stdout.trim())) : realPath(project);
+  const fromHere = (r) => typeof r?.metadata?.workflow_source?.origin === 'string' && realPath(r.metadata.workflow_source.origin) === checkout;
+  if (Array.isArray(listing?.runs) && listing.runs.some(fromHere)) return true;
+  // A run the project recorded in its own run log is evidence even when Archon's row carries no origin.
+  const recorded = new Set();
+  try {
+    for (const line of fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n')) {
+      try { const row = JSON.parse(line); if (typeof row?.run === 'string') recorded.add(row.run); } catch { /* blank or partial */ }
+    }
+  } catch { /* no run log */ }
+  if (Array.isArray(listing?.runs) && listing.runs.some((r) => recorded.has(r.id))) return true;
+  const ids = new Set();
+  try {
+    const active = readActive(project);
+    for (const id of [active.release, ...(active.history ?? []).flatMap((h) => [h?.release, h?.from])]) if (id) ids.add(id);
+  } catch { /* no readable active release */ }
+  for (const id of ids) {
+    try { if (readRelease(project, id).release?.tools?.archon?.version === version) return true; } catch { /* not installed */ }
+  }
+  return false;
+}
+
+// Every known engine home's run list, each with the binary that can read it. An uncreated home, or a home this project
+// never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run.
+// `list` (tests) answers for one home.
 export function engineListings(project, { limit = 1000, timeout = 120000, release, list } = {}) {
   const rel = release !== undefined ? release : activeRelease(project);
   const version = rel?.tools?.archon?.version;
@@ -173,7 +201,13 @@ export function engineListings(project, { limit = 1000, timeout = 120000, releas
     const bin = engineBinFor(project, h.version);
     if (bin && exists(h.home)) entries.push({ ...h, bin, selected: false });
   }
-  return entries.map((e) => ({ ...e, listing: archonTry(e.bin, project, ['workflow', 'runs', '--limit', String(limit), '--json'], timeout, { ...archonEnv(e.version), ARCHON_HOME: e.home }) }));
+  const out = [];
+  for (const entry of entries) {
+    const listing = archonTry(entry.bin, project, ['workflow', 'runs', '--limit', String(limit), '--json'], timeout, { ...archonEnv(entry.version), ARCHON_HOME: entry.home });
+    if (!entry.selected && !engineUsed(project, entry.home, entry.version, listing)) continue;
+    out.push({ ...entry, listing });
+  }
+  return out;
 }
 
 // Both known homes' complete run list as one, each row tagged with `_home`. null when a required home could not be read

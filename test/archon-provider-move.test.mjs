@@ -82,7 +82,11 @@ function fixture({ selected = SELECTED, legacy = LEGACY, detail = LEGACY_DETAIL,
     fs.copyFileSync(process.execPath, bin);
   }
   writeFile(path.join(root, 'selected.json'), JSON.stringify(selected ? { runs: selected, total: selected.length } : { error: true }));
-  writeFile(path.join(root, 'legacy.json'), JSON.stringify(legacy ? { runs: legacy, total: legacy.length } : { error: true }));
+  // The project's own run log records the legacy run, evidence that the older home is used by it.
+  if (legacy) writeFile(path.join(project, '.harness/runs.jsonl'), legacy.map((r) => `${JSON.stringify({ run: r.id, workflow: r.workflow_name })}\n`).join(''));
+  // A row the legacy engine holds names this project's checkout, the evidence that the older home is used by it.
+  const legacyRows = legacy ? legacy.map((r) => ({ ...r, metadata: { ...r.metadata, workflow_source: { origin: project } } })) : null;
+  writeFile(path.join(root, 'legacy.json'), JSON.stringify(legacyRows ? { runs: legacyRows, total: legacyRows.length } : { error: true }));
   writeFile(path.join(root, 'detail.json'), JSON.stringify(detail));
   const restore = () => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; };
   return { root, base, home, project, release, version, restore };
@@ -128,7 +132,7 @@ test('an uncreated other home adds no rows, and a required home that cannot be r
     assert.deepEqual(listings.map((l) => l.version), ['0.17.1'], 'the legacy home has no engine binary here, so it is not a known store');
     assert.equal(homeDay(unused.project, listings).usd, 9.5);
   } finally { unused.restore(); }
-  const broken = fixture({ legacy: null });
+  const broken = fixture({ selected: null });
   try {
     const listings = engineListings(broken.project, { limit: 1000, release: activeRelease(broken.project) });
     const day = homeDay(broken.project, listings);

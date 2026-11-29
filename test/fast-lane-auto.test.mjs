@@ -50,7 +50,9 @@ test('an eligible signs selection reaches READY approval and exact diff attestat
   const history = task(project, ['history', 'DH-1', '--json']);
   const selection = history.history.find((entry) => entry.type === 'fast-lane');
 
-  task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'grill.json', { findings: [] })], { as: 'claude:reviewer' });
+  const evidence = tmp();
+  task(project, ['record', 'DH-2', 'draft', '--file', writeJsonFile(evidence, 'draft.json', {})], { as: coordinator });
+  task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(evidence, 'grill.json', { findings: [] })], { as: 'claude:reviewer' });
   task(project, ['ready', 'DH-2', '--channel', 'approved'], { as: po });
   task(project, ['claim', 'DH-2'], { as: 'codex:w1' });
   const previous = tmp();

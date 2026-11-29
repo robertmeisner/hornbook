@@ -11,7 +11,7 @@ Load this skill before you start work and after a command refuses or a run block
 
 Words: the *ledger* is `hb/backlog`, holding tasks and their *receipts* (step records); a *gate* is a stage prerequisite; a *claim* holds a task for its builder; the *PO* approves READY; the *owner* accepts the result.
 
-Archon engines keep separate homes. The baseline `0.14.0` uses the effective `ARCHON_HOME` (the variable, else `~/.archon`); another pinned engine such as `0.17.1` uses `<base>/hornbook-engines/<version>` inside that base. Read and settle a run through the home that owns it (`hb run --wait`/`--check` find it by id), never by pointing another engine's binary at that home. `hb apply`, `hb sync` and `hb tools` provision the selected engine's home; `hb ui` opens that engine's console and `hb ui --legacy-console` opens the legacy one. See [Archon engines and their homes](guide/models.md#engines-and-their-homes).
+Archon engines keep separate homes; see the guide.
 
 | Role | Decides | Who may hold it |
 | --- | --- | --- |

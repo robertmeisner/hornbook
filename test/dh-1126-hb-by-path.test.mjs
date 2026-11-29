@@ -6,8 +6,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { cliIdentity, hbOrigin, originLine } from '../src/doctor.mjs';
-import { builderRoot } from '../src/build.mjs';
+import { cliIdentity, cliInvocation, cliTarget, hbOrigin, originLine } from '../src/doctor.mjs';
+import { builderIdentity, builderRoot } from '../src/build.mjs';
 import { noHbPath } from './path-tools.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -92,11 +92,83 @@ test('the Windows probe passes the working-directory lookup restriction to the s
   });
   assert.deepEqual(calls.map(({ file, args }) => [file, args]), [
     ['C:\\Windows\\System32\\where.exe', ['$PATH:hb']],
-    ['C:\\Windows\\System32\\cmd.exe', ['/d', '/s', '/c', `""${shim}" version"`]],
+    ['C:\\Windows\\System32\\cmd.exe', ['/d', '/s', '/c', '""%HB_CLI%" version"']],
   ]);
+  assert.equal(calls[1].env.HB_CLI, shim);
   assert.equal(calls[1].env.NoDefaultCurrentDirectoryInExePath, '1');
   assert.equal(calls[1].env.PATH, env.PATH);
   assert.equal(cli.state, 'different');
+});
+
+test('the Windows invocation keeps the command out of the cmd.exe string, so a % in a PATH folder cannot expand', () => {
+  const command = 'C:\\%TEMP%\\tools\\hb.cmd';
+  const invocation = cliInvocation(command, { platform: 'win32', env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' } });
+  assert.equal(invocation.env.HB_CLI, command);
+  assert.deepEqual(invocation.args, ['/d', '/s', '/c', '""%HB_CLI%" version"']);
+  assert.ok(!invocation.args.some((arg) => arg.includes(command)), 'the command is not in the cmd.exe string');
+});
+
+test('Windows picks the first executable in where order, a .com too when PATHEXT searches it', () => {
+  const pathext = '.COM;.EXE;.BAT;.CMD';
+  assert.equal(cliTarget(['C:\\one\\hb.com', 'C:\\two\\hb.cmd'], 'win32', pathext), 'C:\\one\\hb.com');
+});
+
+test('the PATH lookup keeps .. for the filesystem to resolve, as the shell does', {
+  skip: process.platform === 'win32' && 'POSIX PATH lookup',
+}, () => {
+  const dir = tmp('dots');
+  const deep = path.join(dir, 'deep');
+  fs.mkdirSync(path.join(deep, 'actual'), { recursive: true });
+  fs.symlinkSync(path.join(deep, 'actual'), path.join(dir, 'link'));
+  // The entry is dir/deep through the link, so its kernel resolution is dir/deep/../hb = dir/deep/hb.
+  const entry = `${path.join(dir, 'link')}${path.sep}..`;
+  const runCommand = () => ({ ok: true, stdout: JSON.stringify({ builder: { version: '0.0.1', fingerprint: 'other' } }) });
+  const probe = () => cliIdentity({ PATH: entry }, 5000, { platform: 'linux', runCommand });
+  const executable = (file) => { fs.writeFileSync(file, '#!/bin/sh\n'); fs.chmodSync(file, 0o755); };
+  // A valid executable where the entry resolves to is found, not missed where collapsing .. lexically would look.
+  executable(path.join(deep, 'hb'));
+  assert.equal(probe().state, 'different');
+  fs.rmSync(path.join(deep, 'hb'));
+  // An executable only where the entry does not resolve to is not the hb on the PATH.
+  executable(path.join(dir, 'hb'));
+  assert.equal(probe().state, 'absent');
+});
+
+test('a probe whose temporary output cannot be written is unverified, never fatal', {
+  skip: process.platform === 'win32' && 'POSIX PATH lookup',
+}, () => {
+  const dir = tmp('probe-tmp');
+  const file = path.join(dir, 'hb');
+  fs.writeFileSync(file, '#!/bin/sh\n');
+  fs.chmodSync(file, 0o755);
+  const cli = cliIdentity({ PATH: dir }, 5000, {
+    platform: 'linux',
+    runCommand() { throw Object.assign(new Error("ENOTDIR: not a directory, open '/dev/null/out'"), { code: 'ENOTDIR' }); },
+  });
+  assert.equal(cli.state, 'unverified');
+  assert.equal(cli.command, file);
+});
+
+test('the PATH hb is this builder only when its source matches, not only its code', () => {
+  const mine = builderIdentity();
+  const probe = (builder) => cliIdentity({ PATH: 'C:\\tools', PATHEXT: '.COM;.EXE;.BAT;.CMD' }, 5000, {
+    platform: 'win32',
+    systemRoot: 'C:\\Windows',
+    runCommand: (file) => (file.endsWith('where.exe') ? { ok: true, stdout: 'C:\\tools\\hb.cmd' } : { ok: true, stdout: JSON.stringify({ builder }) }),
+  });
+  assert.equal(probe(mine).state, 'same');
+  assert.equal(probe({ ...mine, sourceContent: 'f'.repeat(64) }).state, 'different');
+  // A builder older than sourceContent: only its code fingerprint can be compared.
+  const { sourceContent, ...legacy } = mine;
+  assert.equal(probe(legacy).state, 'same');
+});
+
+test('the entry point spelled in another case is this builder on a case-insensitive volume', () => {
+  const project = tmp('case');
+  const alternate = path.join(builderRoot, 'bin', 'HB.mjs');
+  const at = (platform) => hbOrigin(project, alternate, { cli: () => ({ state: 'absent' }), platform });
+  assert.equal(at('darwin').kind, 'path');
+  assert.equal(at('linux').kind, 'shared');
 });
 
 test('the origin rule: only a start as this builder\'s bin/hb.mjs reads the PATH, and only the same builder there is shared', () => {

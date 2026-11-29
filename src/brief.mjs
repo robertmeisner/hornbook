@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { archonBin, archonEnv, runArtifacts, runRoute, settledRunLine } from './archon.mjs';
+import { archonBin, archonEnv, operatorStopResult, operatorStops, runArtifacts, runRoute, settledRunLine } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -441,9 +441,10 @@ function defaultArchon(project, limit = 100) {
       cache.runRows = data;
       return data;
     },
-    get(id) {
-      if (!cache.details.has(id)) cache.details.set(id, JSON.parse(call(['workflow', 'get', id, '--json', '--verbose']).stdout));
-      return cache.details.get(id);
+    get(id, { verbose = true } = {}) {
+      const key = `${id}:${verbose}`;
+      if (!cache.details.has(key)) cache.details.set(key, JSON.parse(call(['workflow', 'get', id, '--json', ...(verbose ? ['--verbose'] : [])]).stdout));
+      return cache.details.get(key);
     },
   };
 }
@@ -468,6 +469,20 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   }
   const client = archon ?? defaultArchon(project);
   const backlog = part(() => backlogOf(project, { fetch, now }));
+  const heldActions = new Map();
+  for (const hold of operatorStops(project).values()) {
+    if (!hold.task || hold.operatorStopResolution || heldActions.has(hold.task)) continue;
+    const next = nextOf(backlog).find((row) => row.id === hold.task);
+    if (!next || !['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(next.stage)) continue;
+    const actor = backlog.claims?.find((claim) => claim.task === hold.task)?.actor?.id;
+    let detail;
+    try { detail = client.get?.(hold.run, { verbose: false }); } catch { /* The journal still holds the checkout. */ }
+    const action = operatorStopResult(project, hold, actor, detail).nextAction;
+    heldActions.set(hold.task, action);
+    const prefix = `  ${next.id} ${next.stage}${next.route ? ' (direct)' : ''} `;
+    backlog.text = backlog.text?.replace(prefix + next.action, () => prefix + action);
+    next.action = action;
+  }
   let listing = null, listErr = null, listFix = null;
   try { listing = runList(client); } catch (e) { listErr = firstLine(e.message); if (e.unregistered) listFix = REGISTER_FIX; }
   const release = part(() => releaseOf(project, route));
@@ -489,13 +504,16 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   if (backlog.unavailable && !changed.unavailable) changed.ledgerUnavailable = `backlog ledger: ${backlog.unavailable}`;
   if (stages.unavailable && !changed.unavailable) changed.stagesUnavailable = `task stages: ${stages.unavailable}`;
   if (listErr && !changed.unavailable) changed.runsUnavailable = `Archon runs: ${listErr}`;
+  const you = as === undefined ? null : part(() => youOf(project, as));
+  const heldAction = heldActions.get(you?.next?.task);
+  if (heldAction) you.next.lines = [heldAction];
   return {
     release, runs, staleBranches, backlog, changed,
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendOf(project)),
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks)),
-    ...(as !== undefined && { you: part(() => youOf(project, as)) }),
+    ...(you && { you }),
     ...(ui && { uiState: ui }),
   };
 }

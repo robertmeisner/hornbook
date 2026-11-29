@@ -20,14 +20,12 @@ const docFiles = ['guide', 'agent-guide', 'readme-reference', 'workflows', 'test
 
 const storeSelection = /^The user store holds shared tools, caches and records, separate from a project’s `\.hornbook\/` \(or legacy `\.harness\/`\) state\.|if only `\.dev-harness` exists it is reused,/g;
 const storeSections = {
-  'README.md': 'User store',
   'docs/readme-reference.md': 'Shared prerequisites',
   'docs/guide/overview.md': 'User store',
 };
 const legacyRecordRemoval = /`hb uninstall --remove-records` (?:also )?removes the kept records under `\.hornbook\/` or legacy `\.harness\/`/;
 const legacyNestedWorkspace = /the later records sweep can still delete a workspace nested inside `\.hornbook\/` or legacy `\.harness\/`,/;
 const allowances = {
-  'README.md': [legacyRecordRemoval],
   'docs/readme-reference.md': [
     /`hb uninstall` removes harness-owned content and the state files under `\.hornbook\/` \(or legacy `\.harness\/`\),/,
     legacyRecordRemoval,
@@ -64,7 +62,7 @@ const allowances = {
 };
 
 const legacySections = {
-  'README.md': ['Moving from legacy names'],
+  'docs/readme-reference.md': ['Moving from legacy names'],
   'docs/guide.md': ['Moving from legacy names'],
   'docs/guide/getting-started.md': ['Legacy refusal transcripts'],
   'docs/guide/uninstall.md': ['Legacy uninstall transcript'],

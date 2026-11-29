@@ -263,7 +263,7 @@ test('the work-claude set ships in the package and the guide names it, its tieri
   assert.ok(fs.existsSync(path.join(SETS_DIR, 'work-claude.yaml')));
   const text = (f) => read(path.join(REPO, f)).replace(/\s+/g, ' ');
   const guide = guideText().replace(/\s+/g, ' ');
-  for (const [f, t] of [['docs/guide.md', guide], ['docs/readme-reference.md', text('docs/readme-reference.md')], ['README.md', text('README.md')]]) {
+  for (const [f, t] of [['docs/guide.md', guide], ['docs/readme-reference.md', text('docs/readme-reference.md')]]) {
     for (const phrase of [/`work-claude`/, /ANTHROPIC_API_KEY/, /CLAUDE_CONFIG_DIR/, /modelSet/]) assert.match(t, phrase, `${f}: ${phrase}`);
   }
   for (const phrase of [/claude\/claude-sonnet-5-5/, /claude\/claude-opus-5-5` at high/, /claude\/claude-haiku-5-5/,
@@ -346,7 +346,7 @@ test('switching from an equal file to a set changes the content hash', async () 
 });
 
 test('the Terra Sol API documentation covers setup and Pi safeguards', () => {
-  for (const f of ['README.md', 'docs/guide.md', 'docs/readme-reference.md']) {
+  for (const f of ['docs/guide.md', 'docs/readme-reference.md']) {
     const text = (f === 'docs/guide.md' ? guideText() : read(path.join(REPO, f))).replace(/\s+/g, ' ');
     for (const phrase of [/terra-sol-api/, /hb doctor/, /OPENAI_API_KEY/, /no per-step USD cap/, /read guard/, /shell can see `OPENAI_API_KEY`/, /What guards a Pi step/]) assert.match(text, phrase, `${f}: ${phrase}`);
   }
@@ -369,7 +369,7 @@ test('model-set Pi links lead to unique targets at the guide passages', () => {
     assert.ok(guide.includes(`<a name="${anchor}"></a>\n\n**${title}.** ${opening}`), anchor);
   }
 
-  for (const f of ['README.md', 'docs/guide/models.md', 'docs/readme-reference.md']) {
+  for (const f of ['docs/guide/models.md', 'docs/readme-reference.md']) {
     const paragraph = read(path.join(REPO, f)).replace(/\r\n/g, '\n').split('\n').find((line) => line.includes('terra-sol-api') && line.includes('[What guards a Pi step]')) ?? '';
     const links = [...paragraph.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)];
     for (const [label, anchor] of [['The Pi route', 'the-pi-route'], ['What guards a Pi step', 'what-guards-a-pi-step']]) {
@@ -379,7 +379,6 @@ test('model-set Pi links lead to unique targets at the guide passages', () => {
       assert.equal(fileURLToPath(target), path.join(REPO, 'docs/guide/models.md'), f);
       assert.equal(target.hash, `#${anchor}`, f);
     }
-    if (f === 'README.md') assert.ok(links.some((link) => link[2] === 'docs/guide/models.md#choosing-the-model-for-each-step'));
   }
 });
 

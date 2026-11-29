@@ -458,7 +458,14 @@ test('a complete scope fallback distinguishes a linked worktree from a foreign t
   assert.equal(answer.code, 1, 'a paused build of the same task blocks a groom across linked worktrees');
   assert.match(answer.stderr, new RegExp(`hb run --check ${otherId}`));
   assert.equal(calls('run').length, 0);
-  publishStandInState(fs, STATE, { runs: [row(foreign, 'hornbook-groom')] });
+  publishStandInState(fs, STATE, { runs: [row(path.join(root, 'unknown-checkout'), 'hornbook-groom')] });
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 1);
+  assert.match(answer.stderr, /cannot attribute potentially conflicting run/);
+  assert.equal(calls('run').length, 0);
+  const liveBuild = { ...row(linked, 'hornbook-task'), id: '01234567-89ab-4cde-abcd-0123456789ab',
+    status: 'running', user_message: 'Backlog task DH-75 (version abc): Other task' };
+  publishStandInState(fs, STATE, { runs: [row(foreign, 'hornbook-groom'), liveBuild] });
   flag('runs.incomplete');
   answer = await positionalGroom(p, 'DH-73').done;
   assert.equal(answer.code, 1);
@@ -467,7 +474,7 @@ test('a complete scope fallback distinguishes a linked worktree from a foreign t
   fs.unlinkSync(path.join(STATE, 'runs.incomplete'));
   answer = await positionalGroom(p, 'DH-73').done;
   assert.equal(answer.code, 0, answer.stderr);
-  assert.equal(calls('run').length, 1, 'the same task ID in another repository does not block a launch');
+  assert.equal(calls('run').length, 1, 'a foreign groom and an unrelated live build do not block a launch');
 });
 
 test('a linked worktree cannot race an attempt after its detached launcher exits', async (t) => {
@@ -479,12 +486,12 @@ test('a linked worktree cannot race an attempt after its detached launcher exits
   const first = positionalGroom(p, 'DH-74');
   t.after(() => endTree(first.child, { graceMs: 0 }));
   const run = await peer('run');
-  await endTree(first.child, { graceMs: 0 });
+  assert.equal(first.child.kill('SIGKILL'), true, 'only the original launcher exits');
   await first.done;
   allowAnotherRun();
   const held = await positionalGroom(linked, 'DH-74').done;
   assert.equal(held.code, 1, 'the first Archon process can still register');
-  assert.match(held.stderr, /launch.*may still register/);
+  assert.match(held.stderr, /^hb: launch deferred: launch attempt for DH-74 may still register/m);
   assert.equal(calls('run').length, 1);
   run.sock.end();
   await until(() => startTimeOf(run.pid) !== run.startTime, 'the unnamed Archon process to exit');

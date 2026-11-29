@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.272",
-  "content": "b386e0bb253f6a01461159b903fb0c95ca7413d33f7852396e80c5ba42d86847",
+  "release": "hornbook-0.12.273",
+  "content": "0434c404e1bd80781584e37104259b1f05f7ae300c17904db6d586b54ad5c3dd",
   "lockFingerprint": "91aa22d116bfdd53247be42262aabd68f5c3881156692c814cd82371abfda43d",
   "builder": {
-    "version": "0.12.272",
-    "fingerprint": "417cc9a4adb09022421e3ac4a9cad4f3df52904d60dc9bf89e0194fb81735564",
-    "hostFingerprint": "701574a78bd2d57be8a4b3b3f158206cf04d5e25eeae74d0ebaa36b490f1b437",
+    "version": "0.12.273",
+    "fingerprint": "1c014dde664d78e0ce88a0d7be7305bcf41e3ff53348b73b9db2a30b2bdf63be",
+    "hostFingerprint": "923ab1bf2fbba8e7cebdb02c31af2e728d490dfb30905a7600c875576ebf6f6c",
     "revision": null,
-    "sourceContent": "cd379f845f921d8ec22b9cd49e83ade43b866f21c06f5962ae3e2de229e9c8f1",
-    "source": "files:cd379f845f921d8ec22b9cd49e83ade43b866f21c06f5962ae3e2de229e9c8f1"
+    "sourceContent": "0bb843612796da75d13184a493e5d8c867017b342071aa3654c8ce9d206b74b7",
+    "source": "files:0bb843612796da75d13184a493e5d8c867017b342071aa3654c8ce9d206b74b7"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -95,7 +95,7 @@
     "hornbook-recheck": {
       "review": {
         "usd": 15,
-        "samples": 9
+        "samples": 10
       }
     },
     "hornbook-selftest": {},
@@ -127,11 +127,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.272",
-    "fingerprint": "417cc9a4adb09022421e3ac4a9cad4f3df52904d60dc9bf89e0194fb81735564",
+    "version": "0.12.273",
+    "fingerprint": "1c014dde664d78e0ce88a0d7be7305bcf41e3ff53348b73b9db2a30b2bdf63be",
     "revision": null,
-    "source": "files:cd379f845f921d8ec22b9cd49e83ade43b866f21c06f5962ae3e2de229e9c8f1",
-    "sourceContent": "cd379f845f921d8ec22b9cd49e83ade43b866f21c06f5962ae3e2de229e9c8f1"
+    "source": "files:0bb843612796da75d13184a493e5d8c867017b342071aa3654c8ce9d206b74b7",
+    "sourceContent": "0bb843612796da75d13184a493e5d8c867017b342071aa3654c8ce9d206b74b7"
   },
   "previous": null,
   "history": []

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
-import { archonBin, archonEnv, gone } from './archon.mjs';
+import { archonBin, archonEnv, gone, isOperatorStop, operatorStops } from './archon.mjs';
 import { exists, git, run, storeDir } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -29,6 +29,11 @@ const isBaseline = (wt) => !wt.branch && !wt.bare && path.basename(wt.path) === 
 const RETIRE = new WeakMap();
 
 const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+const heldStops = (project) => [...operatorStops(project).values()].filter((row) => !row.operatorStopResolution);
+function heldReason(holds, checkout, branch) {
+  const hold = holds.find((row) => (checkout && typeof row.workingPath === 'string' && key(row.workingPath) === key(checkout)) || (branch && row.branch === branch));
+  return hold ? `run ${hold.run} has an unresolved operator stop; inspect it with hb run --check ${hold.run}` : null;
+}
 // a is inside b: equal to it, or below it.
 const inside = (a, b) => { const x = key(a), y = key(b); return x === y || x.startsWith(y.endsWith(path.sep) ? y : y + path.sep); };
 const mb = (bytes) => (bytes / 2 ** 20).toFixed(1);
@@ -303,6 +308,9 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
   must(project, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], 'git fetch origin failed');
   const { local, origin, defaultBranch } = refs(project);
   const [main, ...others] = worktrees(project);
+  const holds = [...heldStops(project), ...runs.filter(isOperatorStop).map((run) => ({
+    run: run.id, workingPath: run.working_path, branch: run.branch,
+  }))];
   const checked = verdicts(project);
   const ledger = origin.get('hb/backlog');
   const tasks = backlog(project, ledger);
@@ -342,7 +350,7 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
   };
   const unmerged = `has commits not on any kept branch (${targets.length} checked)`;
   // Rules (iii) and (iv) of a candidate; null when it may be removed.
-  const branchRule = (name, sha) => keptReason(name) ?? (mergedInto(sha) ? null : unmerged);
+  const branchRule = (name, sha) => heldReason(holds, null, name) ?? keptReason(name) ?? (mergedInto(sha) ? null : unmerged);
   const mainRule = (name) => (main.branch === name ? 'checked out in the main checkout' : null);
   // A retire-mode worktree leaves its branch behind, so that branch gets the same protections as the ordinary loop:
   // the always-kept names, the run/task-branch gate, the main checkout and then the task/receipt and merged rules.
@@ -361,8 +369,14 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
   const keep = [];
   const removedBranches = new Set();
   const decidedBranches = new Set();
-  for (const wt of others.filter((w) => !w.bare && byPath.has(key(w.path)))) {
+  for (const wt of others.filter((w) => !w.bare)) {
+    const hold = heldReason(holds, wt.path, wt.branch);
+    if (hold) {
+      keep.push({ kind: 'worktree', name: wt.path, reason: hold, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null });
+      continue;
+    }
     const used = byPath.get(key(wt.path));
+    if (!used) continue;
     // A journal speaks only for a finished integration; a failure with a journal that cannot prove one keeps it.
     const evidence = new Map();
     for (const r of used) if (r.status === 'completed' || r.status === 'failed') evidence.set(r.id, integrationEvidence(project, wt, r, { receipts: tasks?.receipts ?? [], origin }));
@@ -419,7 +433,7 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
 
   // Baseline checkouts of runs that ended. The folder name is hb's own and git lists the checkout as this
   // repository's worktree, so it is hb's; it holds no branch, and its commit must be on a kept branch.
-  for (const wt of others.filter((w) => isBaseline(w) && !byPath.has(key(w.path)))) {
+  for (const wt of others.filter((w) => isBaseline(w) && !byPath.has(key(w.path)) && !heldReason(holds, w.path, w.branch))) {
     const present = exists(wt.path);
     const reason = (inside(project, wt.path) || inside(cwd, wt.path) ? 'contains the project folder or the current directory' : null)
       ?? baselineInUse(wt.path, runs) ?? (mergedInto(wt.sha) ? null : `detached HEAD: ${unmerged}`) ?? (present ? dirty(wt.path) : null);
@@ -433,7 +447,7 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
   const holder = new Map(others.filter((w) => w.branch).map((w) => [w.branch, w.path]));
   for (const [name, sha] of [...local].sort()) {
     if (!CANDIDATE.test(name) || removedBranches.has(name) || decidedBranches.has(name)) continue;
-    const why = mainRule(name) ?? (holder.has(name) ? `checked out by worktree ${holder.get(name)}` : branchRule(name, sha));
+    const why = heldReason(holds, holder.get(name), name) ?? mainRule(name) ?? (holder.has(name) ? `checked out by worktree ${holder.get(name)}` : branchRule(name, sha));
     (why ? keep : remove).push({ kind: 'branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
   const originPath = url.stdout.trim();
@@ -442,7 +456,7 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
   const localRemote = isPath && inside(path.resolve(project, originPath), path.join(storeDir(), 'remotes'));
   for (const [name, sha] of [...origin].sort()) {
     if (!CANDIDATE.test(name)) continue;
-    const why = branchRule(name, sha) ?? (localRemote ? null : 'origin is not the local remote');
+    const why = heldReason(holds, holder.get(name), name) ?? branchRule(name, sha) ?? (localRemote ? null : 'origin is not the local remote');
     (why ? keep : remove).push({ kind: 'origin-branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
   return { remove: order(remove), keep: order(keep), remote: { path: isPath ? path.resolve(project, originPath) : null, ledger: ledger ?? null } };
@@ -484,6 +498,9 @@ function abandonRun(project, id, dir) {
 // origins change too.
 function changed(project, item) {
   const now = worktrees(project);
+  const branch = ['branch', 'origin-branch'].includes(item.kind) ? item.name : item.branch;
+  const hold = heldReason(heldStops(project), item.path ?? now.find((wt) => wt.branch === branch)?.path, branch);
+  if (hold) return hold;
   if (item.kind === 'baseline-checkout') {
     const wt = now.find((w) => key(w.path) === key(item.path));
     if (!wt || !isBaseline(wt) || wt.sha !== item.sha) return 'moved or changed checkout since the listing';
@@ -500,6 +517,9 @@ function changed(project, item) {
       if (got) return got.problem ?? `an integration journal for run ${retire.run} appeared since the listing`;
       let runs;
       try { runs = archonRuns(project); } catch (e) { return e.message; }
+      const stop = runs.find((r) => isOperatorStop(r) && (r.id === retire.run ||
+        (typeof r.working_path === 'string' && key(r.working_path) === key(wt.path))));
+      if (stop) return `run ${stop.id} has an unresolved operator stop; inspect it with hb run --check ${stop.id}`;
       const run = runs.find((r) => r.id === retire.run);
       if (!run) return `run ${retire.run} is no longer listed by Archon`;
       if (run.status !== 'failed') return `run ${retire.run} is ${run.status} since the listing`;
@@ -612,7 +632,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
     const keptWorktrees = new Map();
     for (const item of remove) {
       let why = changed(project, item);
-      if (!why && item.kind === 'branch' && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
+      if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
       if (!why) {
         const retire = RETIRE.get(item);
         const r = item.kind === 'worktree'

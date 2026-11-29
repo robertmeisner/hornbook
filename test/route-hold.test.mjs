@@ -5,9 +5,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after } from 'node:test';
-import { prepareRun, runWorkflow } from '../src/archon.mjs';
+import { prepareRun, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { statePath } from '../src/names.mjs';
 import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdsForWorkflow, recordHolds, routeHolds } from '../src/route-hold.mjs';
+import { RUN as HELP_RUN, node as retroNode, stage, useArchon } from './run-retrospective-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
@@ -104,6 +105,37 @@ test('each credits wording is stored in the project state folder and a later rea
     const held = holdsForWorkflow(project, 'demo', { steps: [{ provider: 'claude', model: 'claude-sonnet-5-5' }], now: NOW + 30 * 86400000 });
     assert.deepEqual(held.map((h) => h.route), [ROUTE], wording);
   }
+});
+
+test('clearing a credits hold admits the route while the blocked run is still in the journal', () => {
+  const project = stateProject();
+  const at = iso(NOW - 60000);
+  // A real check writes both: the stored credits hold and the blocked journal row (src/archon.mjs).
+  recordHolds(project, { run: 'credits-run', at, nodes: [{ state: 'failed', error: 'Credit balance is too low',
+    execution: { binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } }] });
+  blockedRun(project, { id: 'credits-run', at, errors: { review: 'Credit balance is too low' }, bindings: { review: claudeBinding } });
+  assert.deepEqual(routeHolds(project, { now: NOW }).map((h) => h.route), [ROUTE]);
+  // The command removes the stored hold, and the journal row still inside its five-minute window must not keep the route
+  // held: a credits failure clears only with the command.
+  assert.equal(clearHold(project, ROUTE), true);
+  assert.deepEqual(routeHolds(project, { now: NOW }), []);
+  assert.deepEqual(holdsForWorkflow(project, 'demo', { steps: [{ provider: 'claude', model: 'claude-sonnet-5-5' }], now: NOW }), []);
+});
+
+test('re-checking an old credits-blocked run does not re-add a hold the coordinator cleared', () => {
+  const creditsNode = { ...retroNode('review', 'failed', 1000, 0), error: 'Insufficient Balance',
+    execution: { node: { kind: 'agent' }, binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } };
+  const s = stage({ status: 'failed', implementState: 'failed', gate: 'failed', seed: false, extraNodes: [creditsNode] });
+  const restore = useArchon(s.detail);
+  try {
+    verifyRun(s.p, HELP_RUN, 'hornbook-task');
+    assert.deepEqual(routeHolds(s.p, { now: NOW }).map((h) => h.route), [ROUTE]);
+    assert.equal(clearHold(s.p, ROUTE), true);
+    // A later check of the same old run records the run again; it must not re-add the cleared credits hold.
+    verifyRun(s.p, HELP_RUN, 'hornbook-task');
+    assert.deepEqual(routeHolds(s.p, { now: NOW }), []);
+    assert.equal(JSON.parse(fs.readFileSync(statePath(s.p, 'route-holds.json'), 'utf8'))[ROUTE], undefined);
+  } finally { restore(); }
 });
 
 // A stand-in Archon: a copied node binary under tools/archon/, with a --require shim that answers the run list and a run

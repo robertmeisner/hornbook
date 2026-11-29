@@ -241,8 +241,9 @@ test('clears the hold after confirmed resolution and keeps it through cancellati
   const resume = { id: 2, workflow_run_id: ID, event_type: 'workflow_resumed', created_at: failure.created_at, data: { error: CAUSE } };
   resumed.publish({ ...running, events: [{ ...failure, created_at: '2026-11-28 18:09:00' }, { ...resume, created_at: '2026-11-28 18:09:01' }] });
   assert.equal((await checkRun(resumed.project, ID, ACTOR)).operatorStop?.reason, 'outcome_unknown');
-  resumed.publish({ ...running, events: [failure, resume, { ...failure, id: 3, created_at: '2026-11-28 18:10:03' },
-    { ...resume, id: 4, created_at: '2026-11-28 18:10:04' }] });
+  // A resume after the hold's time before any later failure means this history lacks the hold's own failure.
+  resumed.publish({ ...running, events: [{ ...failure, created_at: '2026-11-28 18:09:00' }, { ...resume, created_at: '2026-11-28 18:10:02' },
+    { ...failure, id: 3, created_at: '2026-11-28 18:10:03' }, { ...resume, id: 4, created_at: '2026-11-28 18:10:04' }] });
   assert.equal((await checkRun(resumed.project, ID, ACTOR)).operatorStop?.reason, 'outcome_unknown');
   resumed.publish({ ...running, events: [failure, resume] });
   assert.equal((await checkRun(resumed.project, ID, ACTOR)).verdict, 'running');
@@ -284,6 +285,32 @@ test('clears a hold whose first event lookup timed out once the operator resumes
     }
     assert.deepEqual(journalLines(f.project).filter((r) => r.operatorStopResolution).map((r) => r.operatorStopResolution), [resolution]);
     assert.equal(f.record().operatorStopResolution, resolution);
+    assert.match(f.record().operatorStop.cause, /outcome of node/);
+  }
+});
+
+test('clears the hold when the run stopped again after a resume, by resume or by abandonment', async () => {
+  const later = (id, type, at, data) => ({ id, workflow_run_id: ID, event_type: type, created_at: at, data });
+  for (const [saved, resolution] of [[true, 'resumed'], [true, 'abandoned'], [false, 'resumed']]) {
+    const f = fixture();
+    if (!saved) f.publish({ ...f.row, events: undefined });
+    await checkRun(f.project, ID, ACTOR);
+    assert.equal(f.record().operatorStop.eventId, saved ? 1 : undefined);
+    // The run was resumed, stopped again and resolved before hb read it, so the hold's failure is no longer the last.
+    const [failure] = f.row.events;
+    const cycle = [{ ...failure, created_at: saved ? STOP_AT : '2026-11-28 18:10:01' }, later(2, 'workflow_resumed', '2026-11-28 18:11:00'),
+      later(3, 'workflow_failed', '2026-11-28 18:12:00', failure.data)];
+    if (resolution === 'resumed') {
+      f.publish({ ...f.row, status: 'running', completed_at: null, terminal_record: null, metadata: {},
+        events: [...cycle, later(4, 'workflow_resumed', '2026-11-28 18:13:00')] });
+      assert.equal((await checkRun(f.project, ID, ACTOR)).verdict, 'running');
+    } else {
+      git(f.project, 'worktree', 'remove', f.wt);
+      f.publish({ ...f.row, status: 'cancelled', terminal_record: null,
+        events: [...cycle, later(4, 'workflow_cancelled', '2026-11-28 18:13:00', { cancel_reason: 'operator' })] });
+      assert.doesNotMatch((await delivery(f, 'REVIEW').run()).nextAction ?? '', /inspect.*step/i);
+    }
+    assert.deepEqual(journalLines(f.project).filter((r) => r.operatorStopResolution).map((r) => r.operatorStopResolution), [resolution]);
     assert.match(f.record().operatorStop.cause, /outcome of node/);
   }
 });

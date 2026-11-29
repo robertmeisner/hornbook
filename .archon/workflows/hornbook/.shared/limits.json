@@ -8,7 +8,7 @@
     "hornbook-adjudicate": {
       "propose": {
         "usd": 8.85,
-        "samples": 6
+        "samples": 7
       }
     },
     "hornbook-groom": {
@@ -96,7 +96,7 @@
     "hornbook-task": {
       "review-r1": {
         "usd": 30.39,
-        "samples": 18
+        "samples": 22
       },
       "fix-r1": {
         "usd": 9999,

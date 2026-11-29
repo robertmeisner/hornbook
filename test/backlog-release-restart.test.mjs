@@ -29,9 +29,9 @@ describe('finished releases', () => {
   });
 
   test('an unfinished release restarts the task; DH-20 shape: new baseline, DONE, then a finished release', () => {
-    const { root, remote, project } = fixtures.claimed();
+    // The shared REVIEW state holds the same claimed task and its run and review receipts.
+    const { root, remote, project } = fixtures.at('REVIEW');
     const first = status(project).batchBaseline;
-    advance(project, 'DH-1', 'REVIEW');
     const res = release(project);
     assert.match(res.stdout, /released DH-1; it needs a new PO decision \(ready\) before it can be claimed again/);
     assert.match(res.stderr, /note: DH-1 moved from REVIEW to REFINING \(unfinished release\)/);

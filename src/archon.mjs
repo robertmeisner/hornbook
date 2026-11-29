@@ -98,10 +98,11 @@ export function launchEnv(release, plain, unbound) {
   return unbound ? { claude: { ...claude, line: null }, env: plain } : { claude, env: runEnv(release, plain) };
 }
 
-// The charge mode a run of this release records at launch (DH-1180), from the providers its mapping names and the
-// environment the run gets. All the mapping's picks count, so a Pi vendor anywhere makes the run charged.
-export function runChargeMode(release, env) {
-  const picks = Object.values(release.archon?.models ?? {}).flatMap((w) => Object.values(w ?? {})).map((p) => p?.provider);
+// The charge mode a run of this release records at launch (DH-1180), from the providers the launched workflow's own
+// picks name and the environment the run gets. A Pi vendor mapped in another workflow does not mark a Claude run charged;
+// a workflow the mapping does not name falls back to the release's own provider.
+export function runChargeMode(release, env, workflow) {
+  const picks = Object.values(release.archon?.models?.[currentWorkflow(workflow)] ?? {}).map((p) => p?.provider);
   return chargeMode(picks.length ? picks : [release.archon?.provider], env);
 }
 
@@ -2000,7 +2001,7 @@ function prepareProtectedRun(project, workflow, options) {
   if (refusal) throw new Error(refusal);
   const boundary = stageBoundary(project, options.launchId, { ...approved, workflowFile: workflowFile(dir, workflow) }, selection, baseline);
   const message = `${selection.id} code ${selection.head} --hb-protected-recheck`;
-  const billing = runChargeMode(release, process.env);
+  const billing = runChargeMode(release, process.env, workflow);
   const control = { ...boundary, release: release.id, lockFingerprint: release.lockFingerprint, builder: release.builder,
     ...step, workflow, message, billing };
   writeJsonAtomic(path.join(boundary.dir, 'launch.json'), control);
@@ -2066,7 +2067,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The effort this task's implementation run applies: the card's level, else the release's manifest level.
   const effort = kind === 'hornbook-task' && task ? runEffort(release, task, pre.effortCard) : null;
   const { env, claude } = launchEnv(release, plain, launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length);
-  const billing = runChargeMode(release, env);
+  const billing = runChargeMode(release, env, workflow);
   const bin = archonBinFor(release);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
@@ -2520,7 +2521,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
   const limits = releaseLimits(releasePath(project, current.id));
   const billings = runBillings(project);
-  const billing = billings.get(runId) ?? runChargeMode(current, env);
+  const billing = billings.get(runId) ?? runChargeMode(current, env, detail.workflow_name);
   const dayBefore = withProtectedSpend(project, daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']), undefined, (id) => billings.get(id) ?? 'charged'));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw recoveryRefused(refusal);

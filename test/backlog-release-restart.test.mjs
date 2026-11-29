@@ -13,6 +13,17 @@ const doneWithoutRuns = () => sharedSnapshot('release-restart done without runs'
   advance(p.project, 'DH-1', 'DONE', { runs: false });
   return p;
 });
+// The migrated pair the release checks read, built once and shared like the other fixtures.
+const migratedPair = () => sharedSnapshot('release-restart migrated pair', () => {
+  const p = makeProject();
+  task(p.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  const md = path.join(tmp(), 'backlog.md');
+  fs.writeFileSync(md, '# Backlog\n\n## DH-1: Old work\n\n- **Outcome:** shipped.\n\n## DH-2: Current work\n\n- **Outcome:** in flight.\n');
+  const base = git(p.project, 'rev-parse', 'HEAD');
+  task(p.project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-1=claude:old,hb/task/DH-1,${base}`,
+    '--claim', `DH-2=claude:old,hb/task/DH-2,${base}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+  return p;
+});
 const status = (p, id = 'DH-1') => task(p, ['status', id, '--json']);
 const allOk = (s) => s.gates.every((g) => g.ok);
 const release = (p, id = 'DH-1') => run(p, ['release', id, '--reason', 'work is in the release'], { as: 'claude:coord' });
@@ -55,13 +66,7 @@ describe('finished releases', () => {
   });
 
   test('migrated tasks: a released DONE task stays DONE without a claim; a released IMPLEMENTING one drops', () => {
-    const { project } = makeProject();
-    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    const md = path.join(tmp(), 'backlog.md');
-    fs.writeFileSync(md, '# Backlog\n\n## DH-1: Old work\n\n- **Outcome:** shipped.\n\n## DH-2: Current work\n\n- **Outcome:** in flight.\n');
-    const base = git(project, 'rev-parse', 'HEAD');
-    task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-1=claude:old,hb/task/DH-1,${base}`,
-      '--claim', `DH-2=claude:old,hb/task/DH-2,${base}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    const { project } = migratedPair();
     assert.deepEqual(task(project, ['who', '--json']).claims.map((c) => c.task), ['DH-2']);
     assert.ok(task(project, ['status', 'DH-1', '--json']).claim);
     assert.match(release(project, 'DH-1').stdout, /stays DONE/);

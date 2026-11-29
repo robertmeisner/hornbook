@@ -124,6 +124,27 @@ Counts reflect the journal and its referenced run records retained at report tim
 
 Text and JSON show the same rows. JSON uses `schemaVersion: 1`, measure definitions, and per-project `current` and `previous` windows with UTC bounds. Each row has a measure ID, dimensions, value, sample size, eligible count and source coverage. JSON uses `null` for unavailable values and unknown eligible counts. Metrics applies the local project and release checks and reads records without running Archon, using the network or writing project or user state.
 
+### Measuring task flow from ledger history
+
+The same report also measures how tasks moved through their stages in the past. `hb report --flow` shows the stages as they stand now. The `flow.*` rows of `hb metrics` replay the backlog ledger's history instead. Each project's ledger tip on the configured route (origin, or the private workflow remote) is read once from the local checkout, without fetching. Commits are replayed in first-parent order with the stage rules of `hb task status`, taking branch facts from what the receipts recorded rather than from the current branch heads. Each state observed in a commit is dated with that commit's committer time, so a time is when the ledger recorded the change, not when it happened elsewhere. Earlier history counts too: a task that entered a stage before the period is in that stage from the period's start.
+
+| Measure | Value | Sample size / eligible count |
+|---|---|---|
+| `flow.lead_time` | Median milliseconds from the creation time recorded on the task (the `created_date` UTC minute stamp, or a zoned timestamp) to its first DONE, the accepted result | completions with a usable start / first completions in the period |
+| `flow.cycle_time` | Median milliseconds from the counted PO approval that first made the task READY to its first DONE | the same |
+| `flow.stage_time` | Milliseconds tasks spent in each stage from IDEA to ACCEPTANCE, clipped to the period or group | tasks with time in that stage |
+| `flow.human_decision_wait` | Milliseconds a task waited on a person, counted once per task when its waits overlap | tasks that waited |
+| `flow.wip` | Tasks in each stage from IDEA to ACCEPTANCE immediately before the period or group end | the count |
+| `flow.throughput` | Tasks whose first DONE falls in the period or group. A task accepted again after a return to work is not counted again | the count |
+
+A task waits on a person when it has an open `material: owner:` question, sits in REFINING with only the PO approval missing, or sits in ACCEPTANCE: the waits that `hb task brief` and `hb report --flow` list. A wait counts only if everyone who could settle it at that time is a `human:` actor, per the roles and delegations then in force. The PO approves, the owner accepts, and the owner or PO settles an owner question. A wait an agent could settle counts zero.
+
+Some tasks have no usable start. A task delivered directly (`hb task direct`) has a lead time but no cycle time. A task imported by migration has neither, and one imported already at DONE has no completion in the period. Both medians are then taken over fewer tasks than the eligible count, and the row is partial. A parent counts as a task of its own until its first child is linked; after that only its children count.
+
+`--by day` and `--by week` split each measure at UTC midnight and at Monday 00:00 UTC. `--by release` splits time at each activation and rollback in `.hornbook/active.json` history. A completion counts toward the release active when it reached DONE. A release's work in progress is taken at the end of its latest span in the period. Time outside the recorded activation history is `unattributed`. Day, week and release rows appear only where something was observed, except that each release lists work in progress for every stage. The totals always list every stage.
+
+The `Sources` line shows the ledger's coverage: route, commits read, incomplete (shallow) history, missing objects, unreadable files, branch facts the history cannot settle locally, waits with no recorded authority, and commits whose committer time runs backwards (held at the previous time, never negative). A gap that touches a value makes its row partial, or unavailable when nothing was observed. A known empty count is zero. A value that cannot be computed, such as a median with no usable sample, is unavailable (`null` in JSON). Metrics never fetches, backfills history or uses current branch heads as historical evidence.
+
 ### Run interruptions and time lost
 
 Each `hb metrics` window also reports how often runs were interrupted, why, and how much elapsed time the interruptions account for. These rows cover each window as a whole; `--by` groups do not split them.

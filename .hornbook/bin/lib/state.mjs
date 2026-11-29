@@ -1,5 +1,5 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
-import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sectionHashes, sha256, taskVersion } from './format.mjs';
+import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sectionHashes, settleLine, sha256, taskVersion } from './format.mjs';
 import { isId } from './cache.mjs';
 import { HANDOVER_ROLES, handoverProblems } from './handover.mjs';
 import { git } from './ledger.mjs';
@@ -256,7 +256,7 @@ export const withOwner = (model, task, receipt = null) => {
 // so loop members stay leaves; each is a problem for groom. `parentLoops` maps every task of a strongly connected
 // component of the leaf-dependency and parent-child graph that has more than one task and contains a parent to that
 // component's sorted ids (one shared array): dependencies inside it are cycles, whatever task derivation starts from.
-function linkTasks(tasks) {
+export function linkTasks(tasks) {
   const linkProblems = [];
   const link = new Map();
   for (const t of tasks.values()) {
@@ -463,6 +463,28 @@ export function effectiveRoles(model, task) {
   return roleProjection([...(model.receipts.get('*') ?? []), ...countedReceipts(model, task.id).valid], withOwner(model, task));
 }
 
+// Decision queues waiting on a person or authorized role, shared by hb task brief, hb report --flow and metrics replay.
+export function taskDecisions(model, task, derived) {
+  if (ended(derived.stage)) return [];
+  const out = [];
+  for (const q of openQuestions(task)) {
+    if (q.text.startsWith('material: owner:')) {
+      out.push({ task: task.id, kind: 'owner-question', text: q.text, settle: settleLine(task.id) });
+    }
+  }
+  if (derived.stage === 'REFINING') {
+    const gate = derived.gates.find((g) => g.into === 'READY');
+    if (gate && !gate.ok && gate.reasons.length === 1 && gate.reasons[0] === 'no PO approval for the current version') {
+      out.push({ task: task.id, kind: 'po-approval', text: 'no PO approval for the current version' });
+    }
+  }
+  if (derived.stage === 'ACCEPTANCE') {
+    const owner = (derived.roles ?? effectiveRoles(model, task)).owner.holder;
+    out.push({ task: task.id, kind: 'acceptance', text: owner ? `${owner} accepts or rejects` : NO_OWNER });
+  }
+  return out;
+}
+
 // Receipts that count, in ledger order. Invalid, unauthorised and paused-period receipts are ignored and reported.
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
@@ -627,9 +649,11 @@ function pointRead(model, requests, lenient) {
     const res = results[i];
     if (!res) return;
     // A task file that does not parse: the version is none, as always; the owner is unknown, so a strict read throws.
+    // A historical replay (model.pointLenient) stays readable: the unreadable evidence is already a coverage gap, so it
+    // leaves the owner unknown there instead of aborting the whole report.
     if (res.broken) {
       keep(pointKey('v', q.commit, q.id, q.file), null);
-      if (lenient || q.kind === 'v') return;
+      if (lenient || model.pointLenient || q.kind === 'v') return;
       throw new Error(`cannot parse the task file of ${q.id} at ledger commit ${q.commit}`);
     }
     let defaults = {};
@@ -958,6 +982,10 @@ export function asker(repo, store = memoryStore()) {
   };
   return {
     store,
+    hasCommit: (a) => ask('e', a, a, () => {
+      const res = git(repo, ['cat-file', '-e', `${a}^{commit}`], { allowFail: true });
+      return { value: res.ok, keep: res.ok };
+    }),
     isAncestor: (a, b) => ask('a', a, b, () => {
       const res = git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true });
       return { value: res.ok, keep: res.status === 0 || res.status === 1 };
@@ -1070,7 +1098,10 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
 // Returns { stage, condition, gates, claim, released, inputs } for one task.
 // `ledgerOnly` derives from receipts alone (release classification): dependencies are not checked, the task head is the
 // last run's head (or the last reviewed head without runs), and VERIFY does not compare that head with the reviewed one.
-export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(), ledgerOnly = false, probe = null } = {}) {
+// `historical` derives one past ledger snapshot without reading current branch refs: dependencies stay active within
+// the snapshot, recorded receipt heads and pinned commit objects are checked when locally available, and missing local
+// commit objects are surfaced in `historicalGaps`.
+export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(), ledgerOnly = false, historical = false, probe = null } = {}) {
   if (memo.has(id)) return memo.get(id);
   const task = model.tasks.get(id);
   if (!task) throw new Error(`no task ${id}`);
@@ -1080,7 +1111,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const kids = model.children.get(id);
   // A parent's stage is its earliest child's; its own dependencies and receipts do not move it.
   if (kids) {
-    const children = kids.map((c) => ({ id: c, stage: deriveTask(model, c, { repo, memo, stack, ledgerOnly }).stage }));
+    const children = kids.map((c) => ({ id: c, stage: deriveTask(model, c, { repo, memo, stack, ledgerOnly, historical }).stage }));
     const { ignored, paused, rejection } = countedReceipts(model, id);
     // A closed child does not hold its parent back; a parent whose children are all closed is closed.
     const stage = children.every((c) => c.stage === CLOSED) ? CLOSED : children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
@@ -1099,6 +1130,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const gates = [];
   const inputs = {};
   const open = { task: [], code: [], owed: [] };
+  const historicalGaps = [];
   const gate = (into, reasons, extra = {}) => { gates.push({ into, ok: reasons.length === 0, reasons, ...extra }); return reasons.length === 0; };
   const of = (type, pred = () => true) => valid.filter((r) => r.type === type && pred(r));
   const last = (arr) => arr[arr.length - 1];
@@ -1249,7 +1281,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (of('dependency-override', (r) => r.dependency === dep).length) continue;
       if (!model.tasks.has(dep)) { reasons.push(`dependency ${dep} does not exist`); continue; }
       if (model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)) { reasons.push(`dependency ${dep} is in a cycle`); continue; }
-      const d = deriveTask(model, dep, { repo, memo, stack });
+      const d = deriveTask(model, dep, { repo, memo, stack, historical });
       if (d.stage !== 'DONE') reasons.push(`dependency ${dep} is ${d.cycle ? 'in a cycle' : d.stage}`);
     }
     return reasons;
@@ -1272,16 +1304,25 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const branchRef = workflowRef(model, `hb/task/${id}`);
   const runHead = last(of('run'))?.head ?? null;
   const reviewedHeads = () => [...of('review'), ...of('recheck', (r) => r.subject === 'code')].sort((a, b) => a.order - b.order);
-  const taskHead = ledgerOnly ? runHead ?? last(reviewedHeads())?.head ?? null : gitSha(model, branchRef) || runHead;
+  const historicalBranchHead = () => last([
+    ...of('run').filter((r) => r.head),
+    ...of('review', (r) => r.base === batchBaseline && r.head),
+    ...of('recheck', (r) => r.subject === 'code' && r.head && (r.branch === true || (r.coverage ?? []).some((c) => c.branch === true && c.head === r.head))),
+    ...of('verify').filter((r) => r.reviewedHead).map((r) => ({ order: r.order, head: r.reviewedHead })),
+  ].sort((a, b) => a.order - b.order))?.head ?? null;
+  const taskHead = ledgerOnly ? runHead ?? last(reviewedHeads())?.head ?? null : historical ? historicalBranchHead() : gitSha(model, branchRef) || runHead;
   inputs.taskBranch = taskHead;
   if (ok) {
     const reasons = [];
     if (!batchBaseline) reasons.push('no batch baseline');
     else if (!taskHead) reasons.push('no task branch head');
+    else if (historical && batchBaseline === taskHead) reasons.push('no commits after the batch baseline');
     else if (repo) {
       const count = ask().revCount(batchBaseline, taskHead);
-      if (count === null) reasons.push(`cannot compare ${batchBaseline}..${taskHead}`);
-      else if (count === 0) reasons.push('no commits after the batch baseline');
+      if (count === null) {
+        if (historical) historicalGaps.push('missing-branch-fact');
+        else reasons.push(`cannot compare ${batchBaseline}..${taskHead}`);
+      } else if (count === 0) reasons.push('no commits after the batch baseline');
     }
     ok = gate('REVIEW', reasons);
   }
@@ -1297,28 +1338,37 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // Only reviews of commits on the task branch cover it; a recheck of an integrated commit serves ACCEPTANCE.
   // Ledger-only, require a recorded branch head or a Git-verified recheck attestation.
   const branchHeads = new Set([...of('run'), ...of('review')].map((r) => r.head).concat(of('verify').map((v) => v.reviewedHead)));
-  const onBranch = (h) => (ledgerOnly ? branchHeads.has(h)
-    : !repo || !taskHead || h === taskHead || ask().isAncestor(h, taskHead));
-  const branchRechecks = codeRechecks.filter((r) => onBranch(r.head) || (ledgerOnly && (r.branch === true || (r.coverage ?? []).some((c) => c.branch === true && c.head === r.head))));
+  const attested = (r) => r.branch === true || (r.coverage ?? []).some((c) => c.branch === true && c.head === r.head);
+  // Historical: Git ancestry decides as live does when both commits are local; otherwise the recorded facts, with a gap.
+  const onBranch = (h, recorded = branchHeads.has(h)) => {
+    if (ledgerOnly) return branchHeads.has(h);
+    if (!historical || !repo || !taskHead || h === taskHead) return !repo || !taskHead || h === taskHead || ask().isAncestor(h, taskHead);
+    if (ask().hasCommit(h) && ask().hasCommit(taskHead)) return ask().isAncestor(h, taskHead);
+    historicalGaps.push('missing-branch-fact');
+    return recorded;
+  };
+  const branchRechecks = codeRechecks.filter((r) => (historical ? onBranch(r.head, r.branch !== false && (branchHeads.has(r.head) || attested(r)))
+    : onBranch(r.head) || (ledgerOnly && attested(r))));
   const reviewedHead = last([...reviews, ...branchRechecks].sort((a, b) => a.order - b.order))?.head ?? null;
   const codeAdjudications = of('adjudication', (r) => r.subject === 'code');
   const independentRechecks = codeRechecks.filter((r) => !implementers.has(r.actor.id));
   const branchSources = [...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))];
-  const branchEvidence = branchSources.filter((r) => onBranch(r.head) || (ledgerOnly && branchRechecks.includes(r))).sort((a, b) => a.order - b.order);
+  const branchEvidence = branchSources.filter((r) => onBranch(r.head) || ((ledgerOnly || historical) && branchRechecks.includes(r))).sort((a, b) => a.order - b.order);
   // A branch-raised accepted finding may be repaired after its task was integrated: an independent recheck on the task's
   // integration branch that records the finding resolved closes it at VERIFY (DH-771). Only resolved results count here,
   // so an unresolved integration recheck still reopens the finding at ACCEPTANCE, never at VERIFY.
   const integrationBranch = task.meta.integration || model.hb?.integration || 'main';
-  const integrationTip = integrationSha(model, ask, integrationBranch);
+  const integrationTip = historical ? null : integrationSha(model, ask, integrationBranch);
   // Clean merges of the integration branch after the reviewed head keep its review (DH-1103); readers outside this
   // derivation test inputs.refreshMerges?.[0] === inputs.taskBranch.
-  const refreshMerges = !ledgerOnly && repo && taskHead && reviewedHead && reviewedHead !== taskHead
+  const refreshMerges = !ledgerOnly && !historical && repo && taskHead && reviewedHead && reviewedHead !== taskHead
     ? refreshCover(ask(), { reviewed: reviewedHead, head: taskHead, integrationTip, batchBaseline }) : null;
   if (refreshMerges) inputs.refreshMerges = refreshMerges;
   const headReviewed = reviewedHead === taskHead || !!refreshMerges;
   // Without Git, the last verify's recorded ancestry attestation stands in for membership of the integration branch.
   const onIntegration = (h) => (ledgerOnly ? !!(verify && verify.repairedIntegrationHeads?.includes(h))
-    : !!repo && !!integrationTip && ask().isAncestor(h, integrationTip));
+    : historical ? !!(verify && (h === verify.integrated || h === verify.range.head || verify.repairedIntegrationHeads?.includes(h) || (repo && ask().isAncestor(h, verify.integrated))))
+      : !!repo && !!integrationTip && ask().isAncestor(h, integrationTip));
   const integrationRepairEvidence = independentRechecks.filter((r) => !branchRechecks.includes(r) && onIntegration(r.head))
     .map((r) => ({ ...r, coverage: (r.coverage ?? []).filter((c) => c.result === 'resolved') })).filter((r) => r.coverage.length);
   // An independent code recheck that neither the task branch nor origin's integration branch holds is a lane candidate
@@ -1363,7 +1413,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const reasons = [];
     // Before the verify receipt, every independent recheck off the task branch is a candidate recheck (range-differs)
     // whose material findings integrate refuses until adjudicated; they are open here, or nothing could weigh them.
-    const integrationHead = verify && integrationSha(model, ask, verify.integration);
+    const integrationHead = !historical && verify && integrationSha(model, ask, verify.integration);
     const relevantIntegration = (r) => !verify || (r.head === verify.range.head || r.head === verify.integrated || (ledgerOnly && r.order > of('verify')[0].order) || (!ledgerOnly && repo && (ask().isAncestor(r.head, verify.integrated) || (integrationHead && ask().isAncestor(verify.integrated, r.head) && ask().isAncestor(r.head, integrationHead)))) || (r.coverage ?? []).some((c) => c.head === verify.integrated || c.head === verify.range.head));
     const integrationSources = independentRechecks.filter((r) => !branchRechecks.includes(r) && relevantIntegration(r));
     const integrationRepairs = repairs.filter((r) => [...integrationSources, ...owedOffIntegration].some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
@@ -1383,21 +1433,35 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       for (const r of branchRepairs.filter((x) => x.repair)) {
         const head = r.repair.head;
         const covered = r.repair.branch
-          ? verify.reviewedHead === head || (ledgerOnly && verify.repairedTaskHeads?.includes(head)) || (repo && ask().isAncestor(head, verify.reviewedHead))
-          : verify.range.head === head || verify.integrated === head || (ledgerOnly && verify.repairedIntegrationHeads?.includes(head)) || (repo && ask().isAncestor(head, verify.integrated));
+          ? verify.reviewedHead === head || ((ledgerOnly || historical) && verify.repairedTaskHeads?.includes(head)) || (repo && ask().isAncestor(head, verify.reviewedHead))
+          : verify.range.head === head || verify.integrated === head || ((ledgerOnly || historical) && verify.repairedIntegrationHeads?.includes(head)) || (repo && ask().isAncestor(head, verify.integrated));
         if (!covered) reasons.push(`verify must cover repaired head ${head}`);
       }
-      for (const r of integrationRepairs.filter((x) => x.repair)) if (verify.range.head !== r.repair.head && verify.integrated !== r.repair.head && !(ledgerOnly && verify.repairedIntegrationHeads?.includes(r.repair.head)) && (!repo || !ask().isAncestor(r.repair.head, verify.integrated))) reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
+      for (const r of integrationRepairs.filter((x) => x.repair)) if (verify.range.head !== r.repair.head && verify.integrated !== r.repair.head && !((ledgerOnly || historical) && verify.repairedIntegrationHeads?.includes(r.repair.head)) && (!repo || !ask().isAncestor(r.repair.head, verify.integrated))) reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
       if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}`);
     }
     if (verify && repo) {
-      const target = integrationSha(model, ask, verify.integration);
-      inputs.integration = target;
-      reasons.push(...reachReasons(ctx, target, verify));
-      const range = rangeReasons(ctx, verify);
-      reasons.push(...range.reasons);
-      const known = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
-      open.code.push(...range.open.filter((e) => !known.has(`${e.receipt}#${e.finding}`)));
+      if (historical) {
+        if (verify.range.head !== verify.integrated) {
+          if (ask().hasCommit(verify.range.head) && ask().hasCommit(verify.integrated)) {
+            if (!ask().isAncestor(verify.range.head, verify.integrated)) reasons.push(`the compared range head ${verify.range.head} is not part of ${verify.integrated}`);
+          } else historicalGaps.push('missing-branch-fact');
+        }
+        if (ask().hasCommit(verify.range.base) && ask().hasCommit(verify.range.head) && ask().hasCommit(verify.reviewedHead)) {
+          const range = rangeReasons(ctx, verify);
+          reasons.push(...range.reasons);
+          const known = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
+          open.code.push(...range.open.filter((e) => !known.has(`${e.receipt}#${e.finding}`)));
+        } else historicalGaps.push('missing-branch-fact');
+      } else {
+        const target = integrationSha(model, ask, verify.integration);
+        inputs.integration = target;
+        reasons.push(...reachReasons(ctx, target, verify));
+        const range = rangeReasons(ctx, verify);
+        reasons.push(...range.reasons);
+        const known = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
+        open.code.push(...range.open.filter((e) => !known.has(`${e.receipt}#${e.finding}`)));
+      }
     }
     ok = gate('ACCEPTANCE', reasons);
   }
@@ -1451,10 +1515,20 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // integration branch; otherwise its READY gate names what is missing. A later verify takes its place.
   const direct = last(of('direct', (r) => reaches(r.taskVersion)));
   const directOn = !!direct && !(verify && verify.order > direct.order);
-  const directTarget = directOn && repo ? integrationSha(model, ask, direct.integration) : null;
+  const directTarget = !historical && directOn && repo ? integrationSha(model, ask, direct.integration) : null;
+  const directReach = () => {
+    if (!directOn || !repo) return [];
+    if (!historical) return reachReasons({ ask }, directTarget, direct);
+    if (direct.range.head === direct.integrated) return [];
+    if (ask().hasCommit(direct.range.head) && ask().hasCommit(direct.integrated)) {
+      return ask().isAncestor(direct.range.head, direct.integrated) ? [] : [`the compared range head ${direct.range.head} is not part of ${direct.integrated}`];
+    }
+    historicalGaps.push('missing-branch-fact');
+    return [];
+  };
   const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers]), direct.range, settled), ...dependencyReasons(),
     ...(valid.some((r) => r.file === direct.review.receipt && approves(r)) ? [] : [`the review ${direct.review.receipt} no longer counts`]),
-    ...(repo ? reachReasons({ ask }, directTarget, direct) : [])];
+    ...directReach()];
   const directed = directOn && !directMissing.length;
   if (directOn) gates.length = 0;
   if (directOn && !directed) gates.push({ into: 'READY', ok: false, reasons: directMissing.map((m) => `direct record ${direct.file}: ${m}`), direct: true });
@@ -1477,7 +1551,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const worked = list.some((r) => !['migrated', 'handover', 'role-change'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
-  if (selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
+  if (!historical && selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
     // The task's own patch, as lane prep compares it: from the merge base of the reviewed head with the integration branch,
     // so a refresh merge adds none of main's files (DH-1106). An eligible attestation's base stays while both still hold
     // it, so the digest survives the integration push; before that push no common ancestor is newer than the merge base.
@@ -1510,7 +1584,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // The time of the latest counting scope-change when it asked for a regrill; a later one without --regrill ends the request.
   const scopeChange = valid.findLast((r) => r.type === 'scope-change');
   const regrill = scopeChange?.regrill ? scopeChange.at : null;
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }) };
+  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: settled });
   stack.delete(id);

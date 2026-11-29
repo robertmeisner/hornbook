@@ -247,7 +247,7 @@ test('AC5: a release built before derived caps recovers to its content without a
   assert.equal(capOf(fs.readFileSync(path.join(statePath(dir, 'releases', old.id), 'archon/hornbook/demo/demo.yaml'), 'utf8'), 'draft'), 'maxBudgetUsd: 10');
 });
 
-test('AC5: the five documents named in Scope, and the README, state the rule, the sample and the caps line', () => {
+test('AC5: the five documents named in Scope state the rule, the sample and the caps line', () => {
   const doc = (f) => fs.readFileSync(path.join(ROOT, 'docs', f), 'utf8');
   for (const f of ['guide/models.md', 'guide/runs.md', 'readme-reference.md', 'capabilities.md', 'workflows.md']) {
     const text = doc(f);
@@ -255,7 +255,6 @@ test('AC5: the five documents named in Scope, and the README, state the rule, th
     assert.match(text, /measured/, `${f} states the sample`);
     assert.match(text, /stepUsd/, `${f} states the configured ceiling`);
   }
-  assert.match(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'), /caps:/, 'the README states the caps: line');
 });
 
 // --- hb run: the preflight, the launch summary and the check summary, with a stand-in Archon ---

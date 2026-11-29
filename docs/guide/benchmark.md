@@ -121,5 +121,5 @@ the interrupted files. Each other throwaway project also runs with an `ARCHON_HO
 the local bare origin `hb init` creates and the shared store and tool cache as any project does, and it removes
 nothing outside its work folder. The project it runs in and every other project are left unchanged. The instance
 repositories are graded outside the harness, so the [checks judged outside the harness](checks.md#checks-judged-outside-the-harness)
-section and the [README's setup, checks and limits](../../README.md#setup-checks-and-limits) note explain why the
+section and the [operating reference's setup, checks and limits](../readme-reference.md#setup-checks-and-limits) note explain why the
 throwaway project runs a trivial check instead of the repository's own, and the report records that check.

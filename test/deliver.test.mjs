@@ -410,6 +410,40 @@ test('delivery proposes the fast lane before launching a groom', async () => {
   }
 });
 
+test('delivery records a signs selection, rereads READY, and launches no groom', async () => {
+  for (const scenario of [
+    { actor: AT, gates: approvalGate, outcome: 'approval-required' },
+    { actor: 'human:po', gates: [{ into: 'READY', ok: false, reasons: ['the PO declined this version'] }], outcome: 'blocked', reason: /the PO declined this version/ },
+    { actor: AT, refusal: 'auto selection is off', outcome: 'blocked', reason: /auto selection is off/ },
+  ]) {
+    const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-auto-lane-'));
+    fs.mkdirSync(path.join(project, '.git'));
+    const writes = [];
+    let selected = false;
+    const deps = deliveryDeps({
+      stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no grill receipt'] }],
+      fastLaneProposal: { eligible: true, auto: true, reasons: [] },
+    });
+    const readTask = deps.task;
+    deps.task = (p, args) => {
+      if (args[0] === 'fast-lane') {
+        writes.push(args);
+        if (scenario.refusal) throw new Error(scenario.refusal);
+        selected = true;
+        return;
+      }
+      const data = readTask(p, args);
+      return args[0] === 'status' && selected ? { ...data, fastLaneProposal: null, gates: scenario.gates } : data;
+    };
+    const result = await deliver(project, 'DH-1', scenario.actor, deps);
+    assert.deepEqual(writes, [['fast-lane', 'DH-1', '--attest', 'signs', '--as', scenario.actor]]);
+    assert.equal(result.outcome, scenario.outcome);
+    if (scenario.reason) assert.match(result.reason, scenario.reason);
+    assert.deepEqual(deps.calls, []);
+    assert.deepEqual(deps.resumed, []);
+  }
+});
+
 describe('hb deliver adopts the pump\'s groom and waits for a launch binding (DH-1020)', () => {
   test('a groom the pump started after the run list was read is adopted and never launched beside (AC 1)', async () => {
     for (const [what, result] of [

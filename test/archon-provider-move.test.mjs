@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { activeRelease, allRunsJson, archonJson, engineListings, homeDay, retireSettledRun, runHomeFor, runsReader, updateCostRecord } from '../src/archon.mjs';
+import { activeRelease, allRunsJson, archonEnv, archonJson, engineListings, homeDay, launchEnv, retireSettledRun, runHomeFor, runsReader, updateCostRecord } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
@@ -114,6 +114,24 @@ test('each pinned engine resolves to its home: 0.14.0 keeps the base, 0.17.1 get
   assert.deepEqual(engineHomes(env), [{ home: base, version: '0.14.0' }], 'a versioned home that was never created holds no rows');
   fs.mkdirSync(path.join(base, 'hornbook-engines', '0.17.1'), { recursive: true });
   assert.deepEqual(engineHomes(env).map((h) => h.version), ['0.14.0', '0.17.1']);
+});
+
+// DH-1152 recheck B1: a launch on another engine takes the caller's base and applies the engine home once. An env that
+// already holds the engine home (a nested hb call or a step environment) keeps it instead of appending it again.
+test('the engine home is applied once when a nested environment already holds it', () => {
+  const previous = { ARCHON_HOME: process.env.ARCHON_HOME };
+  const base = path.join(TEST_TMP, 'nested-engine-base');
+  process.env.ARCHON_HOME = base;
+  try {
+    const home = path.join(base, 'hornbook-engines', '0.17.1');
+    const release = { tools: { archon: { version: '0.17.1' } }, archon: {} };
+    assert.equal(engineHome('0.17.1'), home);
+    assert.equal(engineHome('0.17.1', { ARCHON_HOME: home }), home, 'a nested environment keeps the engine home it already holds');
+    const launched = launchEnv(release, archonEnv(release), false).env;
+    assert.equal(launched.ARCHON_HOME, home, 'the launch environment points at the engine home, not a second one below it');
+  } finally {
+    if (previous.ARCHON_HOME === undefined) delete process.env.ARCHON_HOME; else process.env.ARCHON_HOME = previous.ARCHON_HOME;
+  }
 });
 
 test("today's spend counts both homes, and a legacy row's detail, so launch admission refuses at the combined cap", () => {

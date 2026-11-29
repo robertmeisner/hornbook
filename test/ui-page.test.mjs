@@ -603,6 +603,32 @@ test('the console follows the selected engine home and leaves a live legacy cons
   assert.equal(await legacyRun, 0);
 });
 
+// DH-1152 recheck B2: opening the legacy console must start the legacy engine against the base home, not the selected
+// 0.17.1 engine over the 0.14.0 providers and runs.
+test('the legacy console starts the legacy engine against the base home', async (t) => {
+  const box = sandbox('legacy-start');
+  const only = projectOn(box, 'switched-start', { pin: '0.17.1' });
+  const base = path.join(box.root, 'archon-home');
+  writeFile(toolPath('archon', archonTool('0.14.0')), 'fake archon 0.14.0');
+  const out = output();
+  const signals = new EventEmitter();
+  const cons = fakeConsole();
+  const ended = [];
+  const run = startUi(t, [only], runOptions(box, out, fakeBoards(), cons, ended, signals, {
+    health: async (port) => (port === 6608 ? { version: '0.14.0' } : null), consolePort: async () => 6608, archonHome: base, legacyConsole: true,
+  }));
+  await readPage(await pageUrl(out));
+  assert.equal(cons.calls.length, 1);
+  assert.equal(cons.calls[0].cmd, toolPath('archon', archonTool('0.14.0')), 'the legacy engine starts, not the selected one');
+  assert.deepEqual(cons.calls[0].args, ['serve', '--port', '6608']);
+  assert.equal(cons.calls[0].opts.env.ARCHON_HOME, base, 'the legacy console points at the base home');
+  const record = JSON.parse(fs.readFileSync(statePath(only, 'ui.json'), 'utf8'));
+  assert.deepEqual([record.pin, record.home], ['0.14.0', base]);
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+  assert.ok(ended.includes(cons.calls[0].child), 'the console this command started is stopped');
+});
+
 // A console this project started in the other engine's home is recorded in ui.json with its `home`; after the switch
 // that record is not the selected console, and only --legacy-console may reuse it.
 test('a console recorded in the other engine home is not reused for the selected home', async (t) => {

@@ -61,7 +61,7 @@ test('daily admission includes each protected terminal spend record once', () =>
   const at = '2026-11-25T12:00:00.000Z';
   const launch = { run: 'proof', stepBoundary: dir, ledger: 'ledger', at };
   fs.writeFileSync(path.join(state, 'runs.jsonl'), (JSON.stringify(launch) + '\n').repeat(2));
-  assert.deepEqual(withProtectedSpend(project, { usd: 0, tokens: 2, runs: 1 }, new Date(at)), { usd: 0, tokens: 33, runs: 2 });
+  assert.deepEqual(withProtectedSpend(project, { usd: 0, tokens: 2, runs: 1 }, new Date(at)), { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 33, runs: 2 });
   for (const spend of [{ usd: 0, tokens: 0, unmetered: ['review'] }, { usd: 1, tokens: 0 }, null]) {
     writeJsonFile(dir, 'outcome.json', { workflowStatus: 'completed', spend, tokens: { nodes: [{ node: 'review', use: 'unknown' }] } });
     const day = withProtectedSpend(project, { usd: 0, tokens: 2, runs: 1 }, new Date(at));

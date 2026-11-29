@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
+import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, liveLimits, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { statePath } from './names.mjs';
@@ -98,7 +98,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task,
     ...(prep.boundary ? { boundary: prep.boundary } : { args: [...prep.where, prep.message] }),
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, log, timing,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, billing: prep.billing, log, timing,
     // The supervisor owns the run message folder and the per-run workflow source once it starts; it removes them when
     // Archon exits.
     ...(prep.messageFile && { messageDir: prep.messageFile.dir }),
@@ -230,7 +230,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     // reads its id from Archon's output.
     argv: adopt ? ['workflow', 'run', workflow, argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
     expectedRun: adopt ? null : prep.runId,
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, billing: prep.billing,
     deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing,
     // An adopted run is a new run and records its folder; a resumed one keeps the line of its original launch.
     ...(adopt && prep.claudeConfig && { claudeConfig: prep.claudeConfig }),
@@ -283,7 +283,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
           if (detail.working_path !== prep.workingPath) return fail(`the adopted run works at ${detail.working_path ?? 'no path'}, not the original worktree ${prep.workingPath}`, line.run);
           const at = new Date().toISOString();
           appendRunsLine(project, { ...row, state: 'started', continuedBy: line.run, at });
-          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
+          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', billing: prep.billing, actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
           return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: child.pid };
         }
       }
@@ -301,7 +301,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       || (detail.started_at ?? null) !== prep.before.startedAt
       || (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(',') !== prep.before.nodes)) {
       // The recovered supervisor replaces the original one as the run's watcher; its line is what --cancel connects to.
-      appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
+      appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, billing: prep.billing, actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
       return { started: { run: prep.runId, workflow, status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: child.pid };
     }
@@ -362,7 +362,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, workflowSourceDir, timing, boundary, view } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, billing, messageDir, workflowSourceDir, timing, boundary, view } = spec;
   // The detached launcher created the run message folder and the per-run workflow source and hands them to this supervisor,
   // which removes them after Archon has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -431,7 +431,7 @@ export async function supervise() {
     }
     runId = id;
     if (view) restoreBaseView(project, view, args?.[1]);
-    appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
+    appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore, ...(billing && { billing }),
       ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }),
       ...(boundary && { stepBoundary: boundary.dir }),
       ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
@@ -474,7 +474,7 @@ export async function supervise() {
       if (!detail) return;
       out(`spend ${token} ${new Date().toISOString()}\n`);
       if (!ACTIVE.includes(detail.status)) return;
-      limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore });
+      limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing });
       if (!limited) return;
       out(`hb: stopped: ${limited}\n`);
       ending ??= end();
@@ -506,9 +506,9 @@ export async function supervise() {
       // Codex descendants cannot write Archon's state. Bind its terminal facts before releasing the supervisor.
       const bound = detail?.user_message === boundary.message && detail.working_path === '/work' &&
         ['completed', 'failed', 'cancelled'].includes(detail.status) ? detail : null;
-      const stopped = limited ?? (bound && spendStop({ workflow, detail: bound, limits, dayBefore, final: true }));
+      const stopped = limited ?? (bound && spendStop({ workflow, detail: bound, limits: liveLimits(project, runId, limits), dayBefore, billing, final: true }));
       const binding = bound?.nodes?.find((node) => node.nodeId === 'review')?.execution?.binding;
-      const authErased = finishBoundary(boundary, { code, status, stopped, spend: bound ? runSpend(bound) : null, tokens: accounting(bound),
+      const authErased = finishBoundary(boundary, { code, status, stopped, spend: bound ? runSpend(bound, billing) : null, tokens: accounting(bound),
         workflowStatus: bound?.status, reviewer: { provider: binding?.provider, model: binding?.model?.requested },
         gates: Object.fromEntries((bound?.nodes ?? []).map(({ nodeId, state }) => [nodeId, state])),
       });

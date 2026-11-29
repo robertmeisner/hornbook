@@ -11,7 +11,9 @@ import { readJson } from './util.mjs';
 // context from the cache on every call (a consumer run: 137M tokens, 99.6% of them cache reads, stopped after its work
 // was done). The money limits are unchanged and stay the bound on spend. Since DH-655 the run's token limit counts a
 // cache read at CACHE_READ_WEIGHT, so that run would have counted about 14M; the day's token limit counts raw tokens.
-export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 };
+// countEstimates is the one non-numeric limit: true makes the money caps count a subscription login's list-price estimate
+// as well as charged USD, the behaviour before DH-1180.
+export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000, countEstimates: false };
 // What one token read from the cache counts toward a run's token limit. The providers in use bill a cache read at
 // about a tenth of fresh input, so a tenth keeps that limit in step with what a run costs.
 export const CACHE_READ_WEIGHT = 0.1;
@@ -31,23 +33,42 @@ export function resolveLimits(own = {}, manifest = 'the manifest') {
   if (own === null || typeof own !== 'object' || Array.isArray(own)) fail('limits must be an object');
   for (const [k, v] of Object.entries(own)) {
     if (!(k in DEFAULT_LIMITS)) fail(`limits.${k} is not a limit; use ${Object.keys(DEFAULT_LIMITS).join(', ')}`);
-    if (!(typeof v === 'number' && Number.isFinite(v) && v > 0)) fail(`limits.${k} must be a positive finite number, got ${typeof v === 'string' ? JSON.stringify(v) : String(v)}`);
+    if (k === 'countEstimates') {
+      if (typeof v !== 'boolean') fail(`limits.${k} must be true or false, got ${typeof v === 'string' ? JSON.stringify(v) : String(v)}`);
+    } else if (!(typeof v === 'number' && Number.isFinite(v) && v > 0)) {
+      fail(`limits.${k} must be a positive finite number, got ${typeof v === 'string' ? JSON.stringify(v) : String(v)}`);
+    }
   }
   const limits = { ...DEFAULT_LIMITS, ...own };
   if (limits.stepUsd > limits.runUsd) fail(`limits.stepUsd (${limits.stepUsd}) must not exceed limits.runUsd (${limits.runUsd})`);
   return limits;
 }
 
-// A release built before spend limits has no limits file and runs on the defaults.
-export const releaseLimits = (releaseDir) => readJson(sharedWorkflowFile(releaseDir, 'limits.json'), DEFAULT_LIMITS);
+// A release built before spend limits, or before a key, has no such entry and runs on the defaults for it.
+export const releaseLimits = (releaseDir) => ({ ...DEFAULT_LIMITS, ...readJson(sharedWorkflowFile(releaseDir, 'limits.json'), {}) });
 
 const AI = new Set(['agent', 'loop']);
 const FINISHED = new Set(['completed', 'failed']);
 
-// The provider-reported spend of one run's AI nodes, from `workflow get --verbose --json`. Tokens are input (which
-// already holds the cache reads and writes) plus output. last is the AI node that finished last.
-export function runSpend(detail) {
-  const spend = { usd: 0, tokens: 0, nodes: {}, unmetered: [], last: null };
+// The environment variables that make a Claude step a paid API charge rather than a list-price estimate: an API key, a
+// gateway's base URL, Bedrock or Vertex, or the DeepSeek route (runEnv sets ANTHROPIC_BASE_URL for it).
+export const CLAUDE_CHARGE_VARS = ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX'];
+
+// The charge mode a run's USD falls under, from the providers its steps use and the environment handed to Archon:
+// 'charged' for a per-token API route or a Pi vendor, 'estimate' for a Claude subscription login, and 'charged' for
+// Codex (which reports no USD) and for an unknown provider, the conservative default. One mode covers the whole run.
+export function chargeMode(providers = [], env = {}) {
+  const used = new Set([...providers].filter(Boolean));
+  if (used.has('pi')) return 'charged';
+  if (used.has('claude')) return CLAUDE_CHARGE_VARS.some((k) => String(env?.[k] ?? '').trim()) ? 'charged' : 'estimate';
+  return 'charged';
+}
+
+// One run's charged USD and list-price estimate. A subscription run's provider-reported USD is the estimate, an API
+// route's is the charge; `usd` stays their total, the figure the reports and run records always carried.
+export function runSpend(detail, billing = 'charged') {
+  const spend = { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, nodes: {}, unmetered: [], last: null };
+  const add = (value) => { if (billing === 'estimate') spend.estimateUsd += value; else spend.chargedUsd += value; };
   let lastEnd = -Infinity;
   for (const n of detail?.nodes ?? []) {
     if (!AI.has(n.execution?.node?.kind)) continue;
@@ -64,9 +85,10 @@ export function runSpend(detail) {
       continue;
     }
     spend.nodes[n.nodeId] = { usd: usd ?? 0, tokens: tok ?? 0 };
-    spend.usd += usd ?? 0;
+    add(usd ?? 0);
     spend.tokens += tok ?? 0;
   }
+  spend.usd = spend.chargedUsd + spend.estimateUsd;
   return spend;
 }
 
@@ -83,40 +105,51 @@ export function weighedRunTokens(detail) {
 
 // This project's runs that started on the local calendar day of now. A run with recorded totals uses them; any other
 // run (running, cancelled, failed early) is summed from its nodes. A scope fallback lists other projects' runs: none count.
-// The day counts raw tokens: its limit is not weighed.
-export function daySpend(listing, getDetail, now = new Date()) {
-  const day = { usd: 0, tokens: 0, runs: 0 };
+// `billingOf` gives each run's charge mode from its launch line; a run with no such record counts as charged. The day
+// counts raw tokens: its limit is not weighed.
+export function daySpend(listing, getDetail, now = new Date(), billingOf = () => 'charged') {
+  const day = { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, runs: 0 };
+  const add = (value, billing) => { if (billing === 'estimate') day.estimateUsd += value; else day.chargedUsd += value; };
   if (listing?.scopeFallback) return day;
   const today = new Date(now).toDateString();
   for (const r of listing?.runs ?? []) {
     if (!r?.started_at || new Date(r.started_at).toDateString() !== today) continue;
     day.runs += 1;
+    const billing = billingOf(r.id);
     const m = r.metadata ?? {};
     if (typeof m.total_tokens_in === 'number') {
-      day.usd += Number(m.total_cost_usd) || 0;
+      add(Number(m.total_cost_usd) || 0, billing);
       day.tokens += m.total_tokens_in + (Number(m.total_tokens_out) || 0);
     } else {
-      const s = runSpend(getDetail(r.id));
-      day.usd += s.usd;
+      const s = runSpend(getDetail(r.id), billing);
+      add(s.usd, billing);
       day.tokens += s.tokens;
     }
   }
+  day.usd = day.chargedUsd + day.estimateUsd;
   return day;
 }
 
 const usd = (x) => `$${x.toFixed(2)}`;
 const tokens = (x) => String(Math.round(x));
 
+// The USD a money cap counts: charged USD only, plus the list-price estimate when the project counts estimates.
+// A figure with neither field falls back to `usd`, which older records and callers carry.
+const chargedUsd = (money) => Number(money?.chargedUsd ?? money?.usd) || 0;
+const estimateUsd = (money) => Number(money?.estimateUsd) || 0;
+export const countedUsd = (money, limits) => chargedUsd(money) + (limits.countEstimates ? estimateUsd(money) : 0);
+
 // The reason a run must stop, or null. A limit is reached at >=; the day limits count today's earlier runs too.
 // `weighed` is the run's weighedRunTokens: the run's token limit counts it when the caller gives it, and says so when
 // it differs from the raw count. The day's limits always count raw tokens.
 export function overLimit({ run, dayBefore = { usd: 0, tokens: 0 }, weighed }, limits, { day = true } = {}) {
   const after = run.last ? ` after step ${run.last}` : '';
-  if (run.usd >= limits.runUsd) return `run limit ${usd(run.usd)} of ${usd(limits.runUsd)} reached${after}`;
+  const runUsd = countedUsd(run, limits);
+  if (runUsd >= limits.runUsd) return `run limit ${usd(runUsd)} of ${usd(limits.runUsd)} reached${after}`;
   const counted = weighed ?? run.tokens;
   if (counted >= limits.runTokens) return `run limit ${tokens(counted)} of ${tokens(limits.runTokens)} tokens reached${after}${counted === run.tokens ? '' : ` (cache reads count ${CACHE_READ_WEIGHT}; ${tokens(run.tokens)} tokens in all)`}`;
   if (!day) return null;
-  const u = dayBefore.usd + run.usd;
+  const u = countedUsd(dayBefore, limits) + runUsd;
   const t = dayBefore.tokens + run.tokens;
   if (u >= limits.dayUsd) return `daily limit ${usd(u)} of ${usd(limits.dayUsd)} reached${after}`;
   if (t >= limits.dayTokens) return `daily limit ${tokens(t)} of ${tokens(limits.dayTokens)} tokens reached${after}`;
@@ -134,8 +167,8 @@ const allowedReview = (n) => n.execution?.node?.kind === 'agent' && provider(n) 
 // supervisor and the final check share. It is overLimit's answer, except a hornbook-task run that the uncapped steps carried over
 // its run limit (its capped steps alone are under it, no day limit is reached) lets a running review finish and is stopped
 // when any other AI step runs, or when the allowed reviews' own spend reaches stepUsd while an AI step runs. Bash steps are never stopped.
-export function spendStop({ workflow, detail, dayBefore, limits, final = false }) {
-  const spend = runSpend(detail);
+export function spendStop({ workflow, detail, dayBefore, limits, billing = 'charged', final = false }) {
+  const spend = runSpend(detail, billing);
   const weighed = weighedRunTokens(detail);
   const full = overLimit({ run: spend, dayBefore, weighed }, limits, { day: !final });
   if (!full || currentWorkflow(workflow) !== 'hornbook-task') return full;
@@ -144,8 +177,8 @@ export function spendStop({ workflow, detail, dayBefore, limits, final = false }
   if (!runOnly || dayOver) return full;
   const nodes = detail.nodes ?? [];
   const capped = { nodes: nodes.filter((n) => !uncapped(n)) };
-  if (overLimit({ run: runSpend(capped), weighed: weighedRunTokens(capped) }, limits, { day: false })) return full;
-  const carrier = runSpend({ nodes: nodes.filter(uncapped) }).last ?? spend.last;
+  if (overLimit({ run: runSpend(capped, billing), weighed: weighedRunTokens(capped) }, limits, { day: false })) return full;
+  const carrier = runSpend({ nodes: nodes.filter(uncapped) }, billing).last ?? spend.last;
   const reason = overLimit({ run: { ...spend, last: carrier }, weighed }, limits, { day: false });
   const reviews = nodes.filter(allowedReview);
   if (final) return reviews.length ? `${reason}; the review was allowed to finish` : full;
@@ -160,8 +193,9 @@ export function spendStop({ workflow, detail, dayBefore, limits, final = false }
 // Why no new run may start today, or null.
 export function dayRefusal(day, limits) {
   if (day.unavailable) return `daily spend unavailable: ${day.unavailable}`;
-  if (day.usd < limits.dayUsd && day.tokens < limits.dayTokens) return null;
-  return `daily limit reached: today's spend for this project is ${usd(day.usd)} of ${usd(limits.dayUsd)} and ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, across ${day.runs} runs. `
+  const counted = countedUsd(day, limits);
+  if (counted < limits.dayUsd && day.tokens < limits.dayTokens) return null;
+  return `daily limit reached: today's spend for this project is ${usd(counted)} of ${usd(limits.dayUsd)} and ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, across ${day.runs} runs. `
     + 'New runs start again after local midnight. To allow more today, raise limits.dayUsd or limits.dayTokens in the manifest, then run hb build --bump patch and hb apply';
 }
 
@@ -176,7 +210,7 @@ export function capStop(nodes) {
   return null;
 }
 
-export const spendLine = (day, limits) => `spend today ${usd(day.usd)} of ${usd(limits.dayUsd)}, ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, ${day.runs} runs`;
+export const spendLine = (day, limits) => `spend today ${usd(chargedUsd(day))} charged, ${usd(estimateUsd(day))} estimate of ${usd(limits.dayUsd)}, ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, ${day.runs} runs`;
 
 // The `spend:` line of `hb run --preflight` (DH-786): the AI steps (from renderedSteps) with no dollar cap inside the step,
 // each named once without its -r<n> round suffix and its -fresh twin mark (as workflowSteps maps a node to its source step),
@@ -185,7 +219,34 @@ export const spendLine = (day, limits) => `spend today ${usd(day.usd)} of ${usd(
 export function spendGapLine(steps, limits) {
   const names = new Set(steps.filter((s) => !s.capped).map((s) => `${s.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')} (${s.loop ? 'loop on ' : ''}${s.provider})`));
   if (!names.size) return null;
-  return `spend: no dollar cap inside step ${[...names].join(', ')}; hb reads a step's spend only when it ends, so one such step can take a run past its limits of ${usd(limits.runUsd)} and ${tokens(limits.runTokens)} tokens by its whole cost (USD limits count provider-reported cost; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling`;
+  return `spend: no dollar cap inside step ${[...names].join(', ')}; hb reads a step's spend only when it ends, so one such step can take a run past its limits of ${usd(limits.runUsd)} and ${tokens(limits.runTokens)} tokens by its whole cost (USD limits count provider-reported charges; a subscription login's list-price estimate counts only with limits.countEstimates; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling`;
+}
+
+// The one line an activation prints when a limit changed (DH-1180). `runs` are the runs in progress as { id, live }:
+// live when the run's launch recorded a charge mode, so the release carrying this change supervises it and its spend
+// checks read the active release. A raised money cap is named for the runs that take it and for those that started
+// before this release and still stop at the old one; a lowered cap names the runs that keep the higher old value; the
+// other limits apply to the next run. Null when no limit changed.
+export function activationLimitsLine(before = {}, after = {}, runs = []) {
+  const keys = Object.keys(DEFAULT_LIMITS).filter((k) => before[k] !== after[k]);
+  if (!keys.length) return null;
+  const money = ['runUsd', 'dayUsd'].filter((k) => keys.includes(k));
+  const names = runs.map((r) => r.id).join(', ');
+  const parts = [];
+  for (const key of money) {
+    parts.push(`${key} ${usd(Number(before[key]))} -> ${usd(Number(after[key]))}`);
+    if (Number(after[key]) > Number(before[key])) {
+      const live = runs.filter((r) => r.live).map((r) => r.id);
+      const held = runs.filter((r) => !r.live).map((r) => r.id);
+      if (live.length) parts.push(`run ${live.join(', ')} take${live.length === 1 ? 's' : ''} the raised limit at the next spend check`);
+      if (held.length) parts.push(`run ${held.join(', ')} started before this release and keep${held.length === 1 ? 's' : ''} the old limit, so ${held.length === 1 ? 'it' : 'they'} will still stop there`);
+    } else if (runs.length) {
+      parts.push(`run ${names} keep${runs.length === 1 ? 's' : ''} the higher old value of ${usd(Number(before[key]))}`);
+    }
+  }
+  const other = keys.filter((k) => !money.includes(k));
+  if (other.length) parts.push(`${other.map((k) => `${k} ${before[k]} -> ${after[k]}`).join(', ')} applies to the next run; ${runs.length ? `run ${names} keep${runs.length === 1 ? 's' : ''} their own` : 'no run is in progress'}`);
+  return `limits: ${parts.join('; ')}`;
 }
 
 // DH-1051: the cap each Claude step gets follows what that step has cost in this project's newest passed runs, and stays

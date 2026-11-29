@@ -7,7 +7,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, positionalTaskHint, preflightReport, refuseObsoleteWorkflow, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
-import { operatorStopResult, operatorStops, storedRunVerdict } from '../src/archon.mjs';
+import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
@@ -15,7 +15,7 @@ import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, N
 import { uiState } from '../src/ui-state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
-import { finishingLine, runsInProgress } from '../src/activation.mjs';
+import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { protectedControl, protectedLaunchOf } from '../src/archon.mjs';
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
@@ -30,7 +30,7 @@ import { startEnv } from '../src/identity.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { platformLine } from '../src/tools.mjs';
 import { addComponent, hasUnmanagedOriginPushTarget, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
-import { capsLine, stopNext, stopNotice } from '../src/limits.mjs';
+import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
@@ -593,13 +593,33 @@ function changesPlan() {
   try { return { before, change: startChanges(project, { since: before?.release ?? null }) }; } catch (e) { return { before, error: e.message.split('\n')[0] }; }
 }
 
-// After an activation: what the release changed for agents (hb changes prints it again), and how many runs still finish
-// on the release they started on (nothing when none, or when Archon's run list cannot be read).
+// After an activation: what the release changed for agents (hb changes prints it again), how many runs still finish
+// on the release they started on (nothing when none, or when Archon's run list cannot be read), and which runs in
+// progress take a raised money cap or keep the higher old value when one is lowered (DH-1180).
 function afterActivation(write) {
   try { for (const line of changesText(releaseChanges(project)).split('\n')) write(line); }
   catch (e) { write(`hb: what this release changed cannot be listed (${e.message.split('\n')[0]}); run hb changes`); }
   const n = runsInProgress(project);
   if (n > 0) write(finishingLine(n, readActive(project).release));
+  limitsAfterActivation(write);
+}
+
+// One line when a limit changed: the runs whose supervisor records its charge mode take a raise at their next spend
+// check, those started before this release keep the old limit. Nothing when no limit changed, or a limits record or the
+// run list cannot be read.
+function limitsAfterActivation(write) {
+  try {
+    const active = readActive(project);
+    if (!active.previous || !active.release) return;
+    const before = releaseLimits(releasePath(project, active.previous));
+    const after = releaseLimits(releasePath(project, active.release));
+    if (!activationLimitsLine(before, after, [])) return;
+    const billings = runBillings(project);
+    const { ids, unreadable } = runsHolding(project);
+    if (unreadable) return;
+    const line = activationLimitsLine(before, after, ids.map((id) => ({ id, live: billings.has(id) })));
+    if (line) write(line);
+  } catch { /* a limits record or the run list cannot be read: print nothing */ }
 }
 
 const invocationGate = cmd === 'metrics' ? undefined

@@ -12,6 +12,7 @@ import { activationBlockers, activationRefusal, runsInProgress, activationUnread
 import { applyProject } from '../src/apply.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { readActive } from '../src/project.mjs';
+import { statePath } from '../src/names.mjs';
 import { writeJson } from '../src/util.mjs';
 
 // This file tests an option a workflow run refuses, so it must not inherit the run's HB_READONLY when the suite runs in one.
@@ -234,4 +235,37 @@ test('apply, upgrade, install, activate and rollback all meet the guard; --force
   // None in progress: no line.
   fs.writeFileSync(runs, JSON.stringify({ runs: [worktree('r-3', 'completed')], total: 1 }));
   assert.doesNotMatch(hb(['activate', 'shop-1.1.0']).stderr, /finish on the release each started on/);
+
+  // DH-1180: activating a release whose limits changed prints one line naming every run in progress. A run whose
+  // launch line records a charge mode was launched under the release carrying this change and takes a raised cap at
+  // its next spend check; one started before it keeps its old limit. A lowered cap names those keeping the higher value.
+  const withLimits = async (version, limits) => {
+    writeJson(path.join(p, 'harness.json'), { ...manifest, version, limits });
+    return (await buildRelease(p, { outDir: fresh('out') })).dir;
+  };
+  const low = await withLimits('3.0.0', { dayUsd: 60 });
+  const high = await withLimits('3.1.0', { dayUsd: 300 });
+  fs.writeFileSync(runs, JSON.stringify({ runs: [worktree('r-new', 'running'), worktree('r-old', 'running')], total: 2 }));
+  fs.writeFileSync(statePath(p, 'runs.jsonl'), [
+    JSON.stringify({ launch: 'L-new', run: 'r-new', billing: 'estimate' }),
+    JSON.stringify({ launch: 'L-old', run: 'r-old' }),
+    '',
+  ].join('\n'));
+  const lowered = hb(['install', low]);
+  assert.equal(lowered.status, 0, lowered.stderr);
+  assert.match(lowered.stderr, /dayUsd \$1000\.00 -> \$60\.00/);
+  assert.match(lowered.stderr, /run r-new, r-old keep the higher old value of \$1000\.00/);
+  const raised = hb(['install', high]);
+  assert.equal(raised.status, 0, raised.stderr);
+  assert.match(raised.stderr, /limits: dayUsd \$60\.00 -> \$300\.00/);
+  assert.match(raised.stderr, /run r-new takes the raised limit at the next spend check/);
+  assert.match(raised.stderr, /run r-old started before this release and keeps the old limit, so it will still stop there/);
+  // An unchanged limit prints nothing; with no run in progress a changed one still names the change, but no run.
+  fs.writeFileSync(runs, JSON.stringify({ runs: [], total: 0 }));
+  const same = await withLimits('3.2.0', { dayUsd: 300 });
+  assert.doesNotMatch(hb(['install', same]).stderr, /^limits: /m);
+  const noRuns = hb(['activate', 'shop-3.0.0']);
+  assert.equal(noRuns.status, 0, noRuns.stderr);
+  assert.match(noRuns.stderr, /limits: dayUsd \$300\.00 -> \$60\.00/);
+  assert.doesNotMatch(noRuns.stderr, /run r-(?:new|old)/);
 });

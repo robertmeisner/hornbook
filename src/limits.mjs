@@ -112,11 +112,17 @@ export function daySpend(listings, getDetail, now = new Date(), billingOf = () =
   const add = (value, billing) => { if (billing === 'estimate') day.estimateUsd += value; else day.chargedUsd += value; };
   const today = new Date(now).toDateString();
   // Both known homes' listings count together: the day's spend belongs to the project, whichever engine ran it. A row
-  // carries `_home` when it came from a two-home read, so a detail query goes to the owning route.
+  // carries `_home` when it came from a two-home read, so a detail query goes to the owning route. A run id names one
+  // run, so a run both homes list counts once, not twice.
+  const seen = new Set();
   for (const listing of Array.isArray(listings) ? listings : [listings]) {
     if (listing?.scopeFallback) continue;
     for (const r of listing?.runs ?? []) {
       if (!r?.started_at || new Date(r.started_at).toDateString() !== today) continue;
+      if (typeof r.id === 'string') {
+        if (seen.has(r.id)) continue;
+        seen.add(r.id);
+      }
       day.runs += 1;
       const billing = billingOf(r.id);
       const m = r.metadata ?? {};

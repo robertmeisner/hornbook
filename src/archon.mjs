@@ -2606,7 +2606,9 @@ function deliverBeforeAbandon(project, id, detail, task, status) {
   catch (e) { return { note: `hb could not deliver the run branch ${branch}'s commits to ${taskBranch}: ${String(e.message).slice(0, 300)}.`, delivery: '', unsafe: true }; }
   if (pushed.outcome === 'unchanged') return { note: '', delivery: '', unsafe: false };
   if (pushed.outcome === 'pushed') {
-    const note = `hb delivered the run branch's commits to ${taskBranch}: ${listCommits(pushed.commits)}.`;
+    const note = pushed.commits.length
+      ? `hb delivered the run branch's commits to ${taskBranch}: ${listCommits(pushed.commits)}.`
+      : `hb delivered the run branch's commits to ${taskBranch}.`;
     return { note, delivery: note, unsafe: false };
   }
   const reason = String(pushed.reason).slice(0, 600).replace(/[.;]\s*$/, '');

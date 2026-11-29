@@ -19,7 +19,7 @@ import { accounting } from './costs.mjs';
 import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
 
-import { beginTaskAttempt, handoffTaskAttempt, launchTaskId, matchingTaskRun, printedRun as idInLog, spawnTaskArchon, takeTaskLaunchLock, taskLaunchInventory } from './task-launch.mjs';
+import { beginTaskAttempt, deferredLaunch, handoffTaskAttempt, launchTaskId, matchingTaskRun, printedRun as idInLog, spawnTaskArchon, takeTaskLaunchLock, taskLaunchInventory } from './task-launch.mjs';
 
 const HERE = compiled ? path.join(builderRoot, 'src/detach.mjs') : fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -91,11 +91,15 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   let release;
   try {
     release = takeTaskLaunchLock(project, id, opts.actor);
-    const state = resolveTaskLaunch(project, id, opts.actor, inventory);
-    if (state.pending) return { error: state.pending, deferred: true };
-    const conflict = matchingTaskRun(state.rows, id, opts.actor);
-    if (conflict) return { error: conflict.reason, deferred: true };
-    return await startDetached(project, workflow, message, opts, { id, rows: state.rows, inventory, release });
+    const guard = { id, inventory, release };
+    guard.check = () => {
+      const state = resolveTaskLaunch(project, id, opts.actor, inventory);
+      if (state.pending) throw deferredLaunch(state.pending);
+      const conflict = matchingTaskRun(state.rows, id, opts.actor);
+      if (conflict) throw deferredLaunch(conflict.reason);
+      guard.rows = state.rows;
+    };
+    return await startDetached(project, workflow, message, opts, guard);
   } catch (error) {
     if (error.launchDeferred) return { error: error.message, deferred: true };
     throw error;

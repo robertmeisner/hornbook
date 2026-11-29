@@ -1185,11 +1185,15 @@ function refuseUnsaved(project, ref) {
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every hornbook-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false } = {}) {
-  const kind = currentWorkflow(workflow);
+function requireRunActor(kind, task, actor) {
   if (task && kind !== ADJUDICATE && kind !== RECHECK && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
+}
+
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false } = {}) {
+  const kind = currentWorkflow(workflow);
+  requireRunActor(kind, task, actor);
   // recordRun delivers the task a run's message names, so only a --task run may carry that prefix.
   if (!task && /^\s*Backlog task\b/.test(message ?? '')) {
     throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
@@ -1327,9 +1331,13 @@ export function preflightRun(project, workflow, message, options = {}) {
   try {
     return preflightRunBody(project, workflow, message, options);
   } catch (e) {
-    if (!String(e.message).endsWith(`\n${BRIEF_POINTER}`)) e.message = `${e.message}\n${BRIEF_POINTER}`;
-    throw e;
+    throw briefPointer(e);
   }
+}
+
+function briefPointer(error) {
+  if (!String(error.message).endsWith(`\n${BRIEF_POINTER}`)) error.message = `${error.message}\n${BRIEF_POINTER}`;
+  return error;
 }
 
 const minutesText = (seconds) => {
@@ -1782,6 +1790,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId });
   refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
+  if (guardedTaskLaunch?.check) {
+    try { requireRunActor(kind, task, actor); } catch (error) { throw briefPointer(error); }
+    guardedTaskLaunch.check();
+  }
   if (kind === RECHECK) {
     // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
     const fetched = onRoute(project, route, ['fetch', '-q'], [`+refs/heads/hb/*:${route.ref('hb/*')}`]);

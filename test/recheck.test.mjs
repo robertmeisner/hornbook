@@ -95,12 +95,21 @@ function propose(p, subject, run, decide = () => ({ unresolved: false, note: 'fi
 const confirm = (p, prop, as, { subject = 'task', target: tgt = prop.target, digest = prop.digest, fail = false } = {}) => task(p,
   ['confirm-recheck', 'DH-1', '--run', prop.run, '--subject', subject, '--target', tgt, '--proposal', prop.file, '--digest', digest, '--artifacts', prop.art, '--json'], { as, fail });
 
+// The proof cases are not about the proposal-save gate, so their proposals are built with the same library the gate
+// uses, in this process, instead of starting the gate for every load.
+const saveBuilt = (prop, output) => {
+  const bytes = buildProposal(prop.selection, output, prop.run);
+  const file = path.join(prop.art, 'proposal.json');
+  fs.writeFileSync(file, bytes);
+  return { ...prop, res: { status: 0, stdout: '', stderr: '' }, file, bytes, digest: sha(bytes) };
+};
+
 // A confirmed code recheck of the task branch head with no selected finding, as DH-985's proof is recorded: its reviewer
 // answers `whole` for wholeChangeRead (omitted when null). The head must still need a recheck.
 function proven(p, run, whole = true, tgt = target(p, 'code').target) {
   const prop = load(p, 'code', tgt, run);
   assert.equal(prop.res.status, 0, prop.res.stderr);
-  const saved = save(p, prop, { selected: [], newFindings: [], ...(whole === null ? {} : { wholeChangeRead: whole }) });
+  const saved = saveBuilt(prop, { selected: [], newFindings: [], ...(whole === null ? {} : { wholeChangeRead: whole }) });
   assert.equal(saved.res.status, 0, saved.res.stderr);
   return { ...saved, receipt: confirm(p, saved, 'claude:coord', { subject: 'code' }).receipt };
 }
@@ -112,6 +121,10 @@ function codeAt(p, findings = [], file = 'src/x.txt') {
   task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base: status(p).batchBaseline, head, findings })], { as: 'claude:reviewer' });
   return head;
 }
+
+// The stand-in binary's lock asset, read and hashed once per test file.
+let standin;
+const standinAsset = () => (standin ??= { name: path.basename(process.execPath), sha256: sha(fs.readFileSync(process.execPath)) });
 
 // A copied node binary stands in for Archon: it prints the run detail and logs its arguments.
 function fakeArchon(p, root, run, prop, subject) {
@@ -125,7 +138,8 @@ function fakeArchon(p, root, run, prop, subject) {
   fs.mkdirSync(relDir, { recursive: true });
   const gates = { 'hornbook-recheck': ['provenance', 'final-gate'] };
   writeWorkflows(relDir, gates);
-  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+  // The stand-in's lock asset is the hardlinked node binary, hashed once per test file instead of once per fixture.
+  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) }, assets: { [plat]: standinAsset() } } };
   const lockFingerprint = writeLock(relDir, tools);
   const content = releaseContent(relDir);
   const builder = builderIdentity();
@@ -644,7 +658,7 @@ describe('hornbook-recheck proof of a full read', () => {
   const open = (p, head, run) => {
     const prop = load(p, 'code', head, run);
     assert.equal(prop.res.status, 0, prop.res.stderr);
-    return save(p, prop, { selected: [], newFindings: [], wholeChangeRead: true });
+    return saveBuilt(prop, { selected: [], newFindings: [], wholeChangeRead: true });
   };
   const runOf = (p, implementers) => task(p, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'impl-run', head: target(p, 'code').head, verdict: 'pass', implementers })], { as: 'claude:coord' });
 

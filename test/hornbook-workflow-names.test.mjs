@@ -347,8 +347,8 @@ test('a completed 0.17.1 groom is recorded after the rollback to the 0.14.0 rout
     const fs = require('fs');
     const data = JSON.parse(fs.readFileSync(${JSON.stringify(fixture)}, 'utf8'));
     const own = String(process.env.ARCHON_HOME || '').endsWith('hornbook-engines/0.17.1');
-    if (/[\\\\/]hornbook-engines[\\\\/]0\\.17\\.1$/.test(String(process.env.ARCHON_HOME || ''))) fs.writeFileSync(${JSON.stringify(marker)}, process.env.ARCHON_HOME);
     const args = process.argv.slice(1);
+    if (own && args[1] === 'get' && args[2] === ${JSON.stringify(run)}) fs.writeFileSync(${JSON.stringify(marker)}, process.env.ARCHON_HOME);
     if (args[1] === 'runs') return process.stdout.write(JSON.stringify(own ? { runs: Object.values(data), total: 1 } : { runs: [], total: 0 })), process.exit(0);
     process.stdout.write(JSON.stringify(own ? data[args[2]] ?? data[run] : {}));
     process.exit(0);

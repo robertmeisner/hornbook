@@ -674,6 +674,13 @@ export async function deliver(project, id, actor, {
       if (adopted) return adopted;
       const proposal = state.status.fastLaneProposal;
       if (proposal?.eligible) {
+        if (proposal.auto === true) {
+          try {
+            task(project, ['fast-lane', id, '--attest', 'signs', '--as', actor]);
+            state = read();
+          } catch (e) { return stop(e.message, state); }
+          return onlyApproval(state) ? approval() : stop(`${id} is not READY: ${notReady(state).join('; ') || 'the gate names no reason'}`, state);
+        }
         const taskArg = shellArg(id), as = shellArg(actor);
         return { outcome: 'fast-lane-proposed', task: id, version: state.show.version, status: state.status, reasons: proposal.reasons, command: proposal.command,
           nextAction: `Inspect each criterion, then confirm with ${proposal.command}. To decline, run hb task fast-lane ${taskArg} --full --as ${as}, then hb deliver ${taskArg} --as ${as}.` };

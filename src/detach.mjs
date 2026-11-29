@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, gone, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
+import { ACTIVE, appendAdvice, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, gone, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { statePath } from './names.mjs';
@@ -19,6 +19,8 @@ import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
 import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
+
+import { beginTaskAttempt, deferredLaunch, handoffTaskAttempt, launchTaskId, matchingTaskRun, printedRun as idInLog, spawnTaskArchon, takeTaskLaunchLock, taskLaunchInventory } from './task-launch.mjs';
 
 const HERE = compiled ? path.join(builderRoot, 'src/detach.mjs') : fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -80,11 +82,6 @@ function namesTask(detail, task) {
   return (words[0] === 'Backlog' && words[1] === 'task' ? words[2] : words[0]) === task;
 }
 
-// The run id Archon printed into this launch's log, when the log has one; it is named in failure messages.
-function idInLog(log) {
-  try { return fs.readFileSync(log, 'utf8').match(RUN_ID)?.[1] ?? null; } catch { return null; }
-}
-
 // The supervisor's own pid, from the line it writes as soon as it starts; null before that line.
 function supervisorPidIn(log) {
   try { return Number(fs.readFileSync(log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null; } catch { return null; }
@@ -131,9 +128,31 @@ function startSupervisor(project, env, log) {
 // { noWork } when nothing launches, { error } with one reason when the launch is not confirmed, or { started } with the
 // run's id. The spawn environment carries the provider token; the spec does not.
 export async function launchDetached(project, workflow, message, opts = {}) {
+  const id = launchTaskId(workflow, opts.task, message);
+  if (!id) return startDetached(project, workflow, message, opts);
+  const inventory = (timeout = () => undefined) => taskLaunchInventory(project, id, (dir, args) => archonJson(dir, args, timeout()));
+  let release;
+  try {
+    release = takeTaskLaunchLock(project, id, opts.actor);
+    const guard = { id, inventory, release };
+    guard.check = () => {
+      const state = resolveTaskLaunch(project, id, opts.actor, inventory);
+      if (state.pending) throw deferredLaunch(state.pending);
+      const conflict = matchingTaskRun(state.rows, id, opts.actor);
+      if (conflict) throw deferredLaunch(conflict.reason);
+      guard.rows = state.rows;
+    };
+    return await startDetached(project, workflow, message, opts, guard);
+  } catch (error) {
+    if (error.launchDeferred) return { error: error.message, deferred: true };
+    throw error;
+  } finally { release?.(); }
+}
+
+async function startDetached(project, workflow, message, opts, guardedTaskLaunch) {
   const timing = { ...TIMING, ...opts.timing };
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
-  const prep = prepareRun(project, workflow, message, { ...opts, launchId: launch });
+  const prep = prepareRun(project, workflow, message, { ...opts, launchId: launch, guardedTaskLaunch });
   if (prep.noWork) return { noWork: prep.noWork };
   const token = randomBytes(12).toString('hex');
   const log = statePath(project, `last-run-${launch}.log`);
@@ -150,7 +169,9 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     ...(prep.view && { view: prep.view }),
   };
   let child;
+  let attempt;
   try {
+    if (guardedTaskLaunch) attempt = beginTaskAttempt(project, guardedTaskLaunch.id, workflow, prep.message, guardedTaskLaunch.rows, log, prep.deliveryLaunch);
     const fd = fs.openSync(log, 'a');
     try {
       if (prep.boundary) fs.writeSync(fd, 'protected launch\n');
@@ -187,15 +208,37 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   child.on('exit', (code, signal) => { exited = { code, signal }; exitedAt = performance.now(); });
   child.on('error', (e) => { exited = { error: e.message }; exitedAt = performance.now(); removeUnowned(); });
   child.stdin.on('error', () => {});
+  if (attempt && child.pid) {
+    try {
+      handoffTaskAttempt(attempt, child.pid);
+      spec.attempt = attempt;
+    } catch (error) {
+      child.stdin.end();
+      await new Promise((resolve) => child.once('close', resolve));
+      return { error: error.message, deferred: true };
+    }
+  }
   child.stdin.end(JSON.stringify(spec));
   // The pipe must not keep this command alive once the run is confirmed. Bun's pipe has no unref; it closes once written.
   child.stdin.unref?.();
   child.unref();
+  let visibility;
+  const confirmVisibility = (named) => {
+    if (!attempt || visibility?.settled) return;
+    const timeout = () => {
+      const remaining = Math.floor(Math.min(timing.readMs, deadline - performance.now()));
+      if (remaining < 1) throw new Error('launch confirmation expired');
+      return remaining;
+    };
+    try { visibility = resolveTaskLaunch(project, guardedTaskLaunch.id, opts.actor, () => guardedTaskLaunch.inventory(timeout), { named }); }
+    catch { return; } // Retain the attempt for the next lock holder.
+    if (visibility.settled) guardedTaskLaunch.release();
+  };
   const fail = (reason, id = idInLog(log)) => {
     removeUnowned();
     return {
       error: `${reason}; the run may have started; log: ${log}${id ? `; once it is confirmed, wait for it with: hb run --wait ${id} --as ${opts.actor ?? '<you>'}` : ''}${prep.launch ? `; recover the integration launch with: hb run --recover-launch ${prep.launch.launch} --as ${opts.actor ?? '<you>'}` : ''}`,
-      supervisorPid: supervisorPidIn(log),
+      supervisorPid: supervisorPidIn(log), ...(attempt && { deferred: !visibility?.settled || !!visibility.row }),
     };
   };
   // The deadline bounds every wait and read: none starts after it, and none runs past it.
@@ -205,8 +248,8 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     line = launchLine(project, (r) => r.launch === launch);
     if (line) break;
     const state = supervisorState();
-    if (state === 'exited') return fail('Archon exited before naming a run');
-    if (state === 'failed') return fail('the supervisor did not start');
+    if (state === 'exited') { confirmVisibility(); return fail('Archon exited before naming a run'); }
+    if (state === 'failed') { confirmVisibility(); return fail('the supervisor did not start'); }
     if (performance.now() >= deadline) return fail('no confirmation within 5 minutes');
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
   }
@@ -214,7 +257,17 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     const remaining = deadline - performance.now();
     const timeout = Math.floor(Math.min(timing.readMs, remaining));
     if (timeout < 1) return fail(`no confirmation within 5 minutes: run ${line.run} was named but its status was not read in time`, line.run);
-    const detail = prep.boundary ? boundaryStatus(prep.boundary, line.run) : archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], timeout, prep.plain);
+    if (attempt && !visibility?.settled) {
+      confirmVisibility(line.run);
+      if (!visibility?.row) {
+        if (visibility?.settled) return fail('Archon exited without a matching run', line.run);
+        await sleep(Math.min(1000, Math.max(0, deadline - performance.now())));
+        continue;
+      }
+    }
+    const statusTimeout = Math.floor(Math.min(timing.readMs, deadline - performance.now()));
+    if (statusTimeout < 1) continue;
+    const detail = prep.boundary ? boundaryStatus(prep.boundary, line.run) : archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], statusTimeout, prep.plain);
     if (detail) {
       if (detail.workflow_name !== workflow) return fail(`the run named is a different workflow (${detail.workflow_name}, not ${workflow})`, line.run);
       if (prep.launch && detail.user_message !== prep.message) return fail('the integration run does not carry the pinned launch message', line.run);
@@ -432,7 +485,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // diagnostics.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, actor, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, workflowSourceDir, timing, boundary, view } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, workflowSourceDir, timing, boundary, view, attempt, actor } = spec;
   // The detached launcher created the run message folder and the per-run workflow source and hands them to this supervisor,
   // which removes them after Archon has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -478,7 +531,7 @@ export async function supervise() {
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env } };
-  const child = spawn(command.bin, command.args, { cwd: project, env: command.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
+  const child = spawnTaskArchon(attempt, command.bin, command.args, { cwd: project, env: command.env, detached: DETACHED });
   const end = () => {
     if (!boundary) return endTree(child);
     // unshare relays its death to namespace PID 1, whose death ends every member.

@@ -65,7 +65,8 @@ nodes:
       "wholeChangeRead": answer true only for "subject": "code", only when you read the whole change from <batchBaseline> to <head>, inspected every merge in "merges" and found nothing unreadable; otherwise, and for "subject": "task", answer false.
 
       For each entry in "findings" (the selected findings), decide unresolved: true when it is still a real problem for this target, false when it is fixed or does not apply. Give a short note with each answer: what still fails when true, or why it is fixed or does not apply when false. Keep its receipt and finding id unchanged.
-      For "newFindings", add a blocker or should finding the target itself has, with a new id and the text that a reader needs. Do not repeat an unresolved selected finding's id, and do not report nits. Return every selected finding exactly once and every new finding with id, severity and text. Do not edit anything.
+      For "newFindings", add a blocker or should finding the target itself has, with a new id and the text that a reader needs. A blocker is a defect that the task's acceptance criteria or a normal supported use reaches, one that weakens the tests guarding the change, or one that loses data, breaks security or breaks the build.
+      A defect that only a rare case reaches — a platform or route the project does not test, a corrupted or partial repository, or an unusual input nobody reported — is a should finding with a proposed follow-up title, not a blocker; data loss, security loss and a broken build still block. Where the covered rule above already decides severity, it still decides, and this bar applies wherever it leaves severity open. Do not repeat an unresolved selected finding's id, and do not report nits. Return every selected finding exactly once and every new finding with id, severity and text. Do not edit anything.
   - id: save-proposal
     depends_on: [review]
     bash: |

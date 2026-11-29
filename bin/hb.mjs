@@ -1179,7 +1179,7 @@ const commands = {
     if (!readOnlyResult && !protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
       const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary });
-      if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
+      if (d.error) { console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return opts.json ? show(d.noWork) : console.log(d.noWork.message);
       const { supervisorPid, ...started } = d.started;
       return show(started);
@@ -1347,7 +1347,10 @@ const commands = {
       const guidance = readGuide(found.dir);
       if (!guidance.trim()) throw new Error(`${NO_START}; release hb-guide is empty`);
       const message = `active release: ${release}\nThis release has no start screen; read its stored guidance:\n${guidance}`;
-      if (opts.json) show({ release, guidance: message }); else console.log(message);
+      // The first line says which hb ran, as the start screen below does (DH-1126).
+      const origin = hbOrigin(project);
+      if (opts.json) show({ release, origin: originLine(origin), ...(origin.warning && { warning: origin.warning }), guidance: message });
+      else console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}\n${message}`);
       if (opts.as) {
         const session = agentSession();
         if (session && !session.unknown) {

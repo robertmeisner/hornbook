@@ -11,6 +11,7 @@ import { markOriented } from '../src/session.mjs';
 import { activate, readActive } from '../src/project.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
+import { noHbPath } from './path-tools.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -342,7 +343,8 @@ test('older-project guidance can be read locally before activation; current star
 
 test('missing or unreadable installed guide entries keep the update/start route for an older hb', () => {
   const project = navigationProject({ version: '99.0.0', fingerprint: HASH('d') });
-  const hb = hbIn(project, envOf(scriptTree));
+  // No hb on the PATH, so the origin is this clone by path whatever this machine has installed.
+  const hb = hbIn(project, { ...envOf(scriptTree), PATH: noHbPath(tmp('tools')) });
   const stored = path.join(project, '.harness/releases', R1, 'skills/hb-guide/SKILL.md');
   fs.unlinkSync(stored);
   const fallback = hb('guide');
@@ -353,8 +355,11 @@ test('missing or unreadable installed guide entries keep the update/start route 
   const missing = hb('guide');
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /local guide for active fx-1\.0\.0 is missing, empty or unreadable/);
-  assert.match(missing.stderr, /npm install -g/);
-  assert.match(missing.stderr, /then hb start/);
+  // Run by path with no hb on the PATH, the update and restart name this clone, not a global install (DH-1126).
+  const clone = path.dirname(path.dirname(HB));
+  assert.ok(missing.stderr.includes(`The update: git -C '${clone}' fetch --tags, then git -C '${clone}' checkout '99.0.0' (or a newer version tag). Check with node '${HB}' --version`), missing.stderr);
+  assert.doesNotMatch(missing.stderr, /npm install -g/);
+  assert.ok(missing.stderr.includes(`then node '${HB}' start --as <host>:<name>.`), missing.stderr);
   for (const surface of ['.claude', '.agents']) fs.mkdirSync(path.join(project, surface, 'skills/hb-guide/SKILL.md'));
   fs.mkdirSync(stored);
   const unreadable = hb('guide');

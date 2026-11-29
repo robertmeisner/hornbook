@@ -1,5 +1,6 @@
 // npm test for this repository: node --test on the test files, with the cap for the test runs going at once (DH-155). The test
-// process gets an isolated home, XDG and hb folders and an empty global Git config (DH-156), so no test reads the person's.
+// process gets an isolated home, XDG and hb folders and an empty global Git config (DH-156), so no test reads the person's, and
+// the launching shell's hb, Claude and provider settings do not reach it (DH-1183), so a build's checks depend on the code.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -293,8 +294,15 @@ export function removeSuite(file) {
 
 const IDENTITY = { GIT_AUTHOR_NAME: 'hb tests', GIT_AUTHOR_EMAIL: 'tests@example.invalid', GIT_COMMITTER_NAME: 'hb tests', GIT_COMMITTER_EMAIL: 'tests@example.invalid' };
 
-// The environment of a test process: its own home, XDG and hb folders and an empty global Git config, all under dir.
-// HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an overridden HOME, the account's home does not.
+// The launching shell's hb, Claude and provider settings do not reach a test process (DH-1183): only every HB_* name and the
+// Claude and provider variables below, except the suite's own HB_TEST_* protocol, which carries its results, stall folder and
+// temp root. A build's checks then depend on the code, not on the shell that started its run.
+const LAUNCHER_NAMES = new Set(['CLAUDE_CONFIG_DIR', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY']);
+const launcherVariable = (k) => (k.startsWith('HB_') && !k.startsWith('HB_TEST_')) || k.startsWith('ANTHROPIC_') || LAUNCHER_NAMES.has(k);
+
+// The environment of a test process: its own home, XDG and hb folders and an empty global Git config, all under dir, without
+// the launching shell's hb, Claude and provider settings. HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an
+// overridden HOME, the account's home does not.
 export function isolatedEnv(env, dir) {
   const home = path.join(dir, 'iso-home');
   const xdg = path.join(dir, 'iso-xdg');
@@ -303,7 +311,7 @@ export function isolatedEnv(env, dir) {
   for (const d of [home, xdg, hbHome]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(gitConfig, '');
   return {
-    ...env,
+    ...Object.fromEntries(Object.entries(env).filter(([k]) => !launcherVariable(k))),
     HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
     // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
     ...IDENTITY,
@@ -318,6 +326,7 @@ export function isolatedEnv(env, dir) {
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
     // Marks a test process, so a wrapper a test starts is not taken for a model step's own run (agentOwnRun).
     HB_TEST_IN_SUITE: '1',
+    // From the input env, before the filter: the store the launching HB_HOME names, and the one a nested call keeps (DH-1183).
     HB_TEST_SOURCE_STORE: env.HB_TEST_SOURCE_STORE ?? storeDir(env),
   };
 }

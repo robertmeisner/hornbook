@@ -98,6 +98,9 @@ test('a workflow is paced only by the subscription accounts its own mapped steps
   const paced = pacingOf(rows, split['hornbook-groom'], NOW);
   assert.equal(paced.level, 'warn');
   assert.equal(paced.account, 'claude');
+  // The DeepSeek and ambient-key routes are never paced by a Claude subscription reading.
+  assert.equal(pacingOf(rows, workflowAccounts(deepseek, ['hornbook-task'])['hornbook-task'], NOW), null);
+  assert.equal(pacingOf(rows, workflowAccounts(ambient, ['hornbook-task'])['hornbook-task'], NOW), null);
 });
 
 test('the warn and stop thresholds, and an expired reading lifting the pacing', () => {

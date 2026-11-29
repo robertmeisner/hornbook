@@ -3323,9 +3323,11 @@ export async function answerRun(project, runId, actor, {
   child.unref();
   // The answer is taken when the run leaves the pause; a wait that stays open means Archon did not accept the answer.
   let after = detail;
+  let delay = pollMs;
   const end = Date.now() + answerMs;
   while (Date.now() < end) {
-    await sleep(pollMs);
+    await sleep(delay);
+    delay = Math.min(delay * 2, 5000);
     try { after = read(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS); } catch { continue; }
     if (after.status !== 'paused' || !decisionWaitOf(after)) break;
   }

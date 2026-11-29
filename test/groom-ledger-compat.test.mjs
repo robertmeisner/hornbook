@@ -7,6 +7,8 @@ import { test } from 'node:test';
 
 const root = path.join(import.meta.dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
+// Case-insensitive, so a sentence-initial capital still matches the full asserted phrase.
+const has = (text, phrase) => text.toLowerCase().includes(phrase.toLowerCase());
 
 // The body of one `- id: <name>` node, up to the next node at the same indentation.
 function nodeBody(yaml, name) {
@@ -17,6 +19,19 @@ function nodeBody(yaml, name) {
   let end = start + 1;
   while (end < lines.length && !new RegExp(`^ {${own}}- id:`).test(lines[end])) end++;
   return lines.slice(start, end).join('\n');
+}
+
+// The node's `prompt:` block scalar without its round-1-only paragraph, so a rule placed only there does not count.
+function everyRoundPrompt(yaml, name) {
+  const lines = nodeBody(yaml, name).split('\n');
+  const start = lines.findIndex((line) => /^\s*prompt: \|\s*$/.test(line));
+  assert.notEqual(start, -1, `${name} has no prompt block`);
+  const own = lines[start].match(/^ */)[0].length;
+  let end = start + 1;
+  while (end < lines.length && (!lines[end].trim() || lines[end].match(/^ */)[0].length > own)) end++;
+  return lines.slice(start + 1, end).join('\n').split(/\n\s*\n/)
+    .filter((paragraph) => !paragraph.trimStart().startsWith('If this is round 1,'))
+    .join('\n\n');
 }
 
 // The Grooming and decline section of the delivery skill, up to the next level-two heading.
@@ -36,10 +51,10 @@ function docRow(text, name) {
 }
 
 const CASE = 'a task that adds or changes a ledger receipt, a field or a record shape';
-const SEVERITY = 'statement the reader contradicts is a blocker';
+const SEVERITY = 'a statement the reader contradicts is a blocker';
 
 test('the grill-risk prompt requires the previous release reader check for a ledger change', () => {
-  const body = nodeBody(read('components/workflows/hornbook-groom/hornbook-groom.yaml'), 'grill-risk');
+  const prompt = everyRoundPrompt(read('components/workflows/hornbook-groom/hornbook-groom.yaml'), 'grill-risk');
   for (const phrase of [
     CASE,
     'previous release',
@@ -52,7 +67,7 @@ test('the grill-risk prompt requires the previous release reader check for a led
     SEVERITY,
     'a missing statement or check is a should finding',
   ]) {
-    assert.ok(body.includes(phrase), `grill-risk prompt does not name: ${phrase}`);
+    assert.ok(has(prompt, phrase), `grill-risk prompt does not name: ${phrase}`);
   }
 });
 
@@ -67,13 +82,13 @@ test('the hb-delivery Grooming and decline section states the same rule for groo
     SEVERITY,
     'a missing statement or check is a should finding',
   ]) {
-    assert.ok(text.includes(phrase), `Grooming and decline does not name: ${phrase}`);
+    assert.ok(has(text, phrase), `Grooming and decline does not name: ${phrase}`);
   }
 });
 
 test('the docs grill-risk row names the ledger compatibility duty', () => {
   const row = docRow(read('docs/workflows.md'), 'grill-risk');
-  for (const phrase of ['previous release', 'claim-baseline task script', 'without a ledger error', 'blocker']) {
-    assert.ok(row.includes(phrase), `docs grill-risk row does not name: ${phrase}`);
+  for (const phrase of ['previous release', 'claim-baseline task script', 'without a ledger error', 'blocker', 'should finding']) {
+    assert.ok(has(row, phrase), `docs grill-risk row does not name: ${phrase}`);
   }
 });

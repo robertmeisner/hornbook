@@ -244,6 +244,15 @@ const stderrOf = (fn) => {
 };
 
 describe('the launch', () => {
+  test('a launch on a non-baseline engine prepares the run once in that engine home', () => {
+    fresh();
+    const prep = prepareRun(p, 'hornbook-selftest', 'x', { noWorktree: true });
+    const base = process.env.ARCHON_HOME ?? path.join(os.homedir(), '.archon');
+    const home = path.join(base, 'hornbook-engines', 'test');
+    assert.equal(prep.plain.ARCHON_HOME, home, 'the run reads are bound to the engine home');
+    assert.equal(prep.env.ARCHON_HOME, home, 'Archon is started in the same engine home, not one below it');
+  });
+
   test('prints one line naming the folder and the removed variables, and hands the folder to Archon without them', () => {
     fresh();
     const lines = stderrOf(() => {

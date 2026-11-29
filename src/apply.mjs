@@ -16,6 +16,7 @@ import { forcedLines, install, readActive, readLedger, readPending, readRelease,
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { gitVersion } from './git-version.mjs';
+import { engineHome } from './archon-home.mjs';
 import { assertPlatform, enabledTools, hostPlatform, toolInstalled } from './tools.mjs';
 
 export function adoptBacklog(dir) {
@@ -297,11 +298,14 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   let ui = readJson(uiFile, null);
   if (ui && gone(ui.pid)) { fs.rmSync(uiFile); ui = null; }
   const record = readJson(state, { registered: [] });
-  let restart = record.pending && ui && record.pending.pid === ui.pid ? ui : null;
+  // Provider restart advice names the affected engine home (DH-1152): a console for the other home keeps its own list.
+  const home = engineHome(release.tools?.archon?.version);
+  const sameHome = (console) => !console?.home || console.home === home;
+  let restart = record.pending && ui && record.pending.pid === ui.pid && sameHome(ui) ? ui : null;
   const added = [];
   // A recorded live console is named; with none recorded, a server hb did not start (archon serve, a service, another project's) may still hold the old list.
-  const warning = () => restart ? `Restart hb ui server pid ${restart.pid} on port ${restart.port} to load newly registered providers.`
-    : added.length ? `Restart any running Archon UI server (hb ui, archon serve or a service) to load newly registered providers (${added.join(', ')}): it keeps the list it loaded at start.` : null;
+  const warning = () => restart ? `Restart hb ui server pid ${restart.pid} on port ${restart.port} to load newly registered providers in ${home}.`
+    : added.length ? `Restart any running Archon UI server (hb ui, archon serve or a service) for ${home} to load newly registered providers (${added.join(', ')}): it keeps the list it loaded at start.` : null;
   const onProvider = (provider) => {
     if (record.registered.includes(provider)) return;
     record.registered.push(provider);

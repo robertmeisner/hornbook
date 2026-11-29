@@ -9,6 +9,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
+import { engineHome } from '../src/archon-home.mjs';
 import { statePath } from '../src/names.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -535,7 +536,9 @@ test('apply tells a person to restart any running Archon UI server when it regis
   const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
   const providers = statePath(dir, 'providers.json');
   const ui = statePath(dir, 'ui.json');
-  const anyServer = /^Restart any running Archon UI server \(hb ui, archon serve or a service\) to load newly registered providers \(codex, claude\): it keeps the list it loaded at start\.$/;
+  // The advice names the engine home it affects (DH-1152); this release pins no Archon tool, so that is the base home.
+  const home = engineHome(undefined);
+  const anyServer = new RegExp(`^Restart any running Archon UI server \\(hb ui, archon serve or a service\\) for ${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} to load newly registered providers \\(codex, claude\\): it keeps the list it loaded at start\\.$`);
   // No console recorded: the line names the providers, says to restart any server, and is printed once.
   const first = await applyProject(dir, options);
   assert.match(first.restartWarning, anyServer);
@@ -551,7 +554,7 @@ test('apply tells a person to restart any running Archon UI server when it regis
   fs.rmSync(providers);
   writeJson(ui, { pid: process.pid, port: 3090 });
   const live = await applyProject(dir, options);
-  assert.equal(live.restartWarning, `Restart hb ui server pid ${process.pid} on port 3090 to load newly registered providers.`);
+  assert.equal(live.restartWarning, `Restart hb ui server pid ${process.pid} on port 3090 to load newly registered providers in ${home}.`);
   assert.equal(applyLines(live).split('\n').filter((line) => line === live.restartWarning).length, 1);
   // installTools fails after a provider was registered and no console is recorded: the warning goes to stderr, the error is rethrown.
   fs.rmSync(providers);
@@ -564,5 +567,5 @@ test('apply tells a person to restart any running Archon UI server when it regis
     await assert.rejects(applyProject(dir, { ...options, installTools: async (_p, { onProvider }) => { onProvider('codex'); throw failure; } }), (err) => err === failure);
   } finally { console.error = say; }
   assert.equal(errors.length, 1, errors.join('\n'));
-  assert.match(errors[0], /^Restart any running Archon UI server \(hb ui, archon serve or a service\) to load newly registered providers \(codex\)/);
+  assert.match(errors[0], /^Restart any running Archon UI server \(hb ui, archon serve or a service\) for .* to load newly registered providers \(codex\)/);
 });

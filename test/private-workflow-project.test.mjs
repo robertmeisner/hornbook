@@ -5,7 +5,7 @@
 // candidate or retained host, and the commands that cannot tell the remotes apart, are refused before they run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
@@ -35,6 +35,15 @@ const ID = 'SHOP-1';
 
 const hb = (s, args, env = {}) => spawnSync(process.execPath, [HB, ...args, '--project', s.project],
   { cwd: s.project, encoding: 'utf8', env: { ...process.env, GIT_TRACE: s.trace, ...env }, windowsHide: true });
+// The same call without blocking, for the independent read-only refusals a test starts together.
+const hbStarted = (s, args) => new Promise((resolve) => {
+  const child = spawn(process.execPath, [HB, ...args, '--project', s.project],
+    { cwd: s.project, env: { ...process.env, GIT_TRACE: s.trace }, windowsHide: true });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  child.on('close', (status) => resolve({ status, stdout, stderr }));
+});
 const ok = (r) => { assert.equal(r.status, 0, `${r.stderr}\n${r.stdout}`); return r; };
 
 // Every receive-pack the public endpoint was asked for, from Git's own trace of the commands it started.
@@ -230,11 +239,10 @@ test('documented private setup, delivery, activation and landing keep every Horn
   // Commands that cannot tell the two remotes apart refuse with the route's reason before they act.
   const tip = git(s.privateRepo, 'for-each-ref', '--format=%(refname) %(objectname)');
   const check = () => { assert.equal(publicRefs(s), published); assert.equal(git(s.privateRepo, 'for-each-ref', '--format=%(refname) %(objectname)'), tip); };
-  for (const [args, why] of [[['clean', '--yes'], /hb clean is unavailable on the private workflow route hb-private: it deletes/], [['uninstall', '--all', '--yes'], /hb uninstall --all is unavailable on the private workflow route/],
-    [['promote', ID, '--to', 'release'], /hb promote is unavailable on the private workflow route/], [['release'], /hb release is unavailable on the private workflow route/]]) {
-    refused(hb(s, args), why);
-    check();
-  }
+  await Promise.all([[['clean', '--yes'], /hb clean is unavailable on the private workflow route hb-private: it deletes/], [['uninstall', '--all', '--yes'], /hb uninstall --all is unavailable on the private workflow route/],
+    [['promote', ID, '--to', 'release'], /hb promote is unavailable on the private workflow route/], [['release'], /hb release is unavailable on the private workflow route/]]
+    .map(async ([args, why]) => refused(await hbStarted(s, args), why)));
+  check();
 
   // An older candidate or installed task script, and an older retained host, are refused before they run.
   const active = fs.readFileSync(statePath(s.project, 'active.json'), 'utf8');
@@ -246,9 +254,8 @@ test('documented private setup, delivery, activation and landing keep every Horn
   refused(hb(s, ['task', 'list']), /the active release's task script .* lacks the split-routing marker/);
   fs.writeFileSync(installed, marked);
   olderHost(s);
-  for (const args of [['deliver', ID, '--as', COORD], ['lane', 'status'], ['run', 'hornbook-task', '--task', ID, '--as', COORD]]) {
-    refused(hb(s, args), /workflowRemote routing refused: the retained host lacks the workflow push guard or the split-routing marker/);
-  }
+  await Promise.all([['deliver', ID, '--as', COORD], ['lane', 'status'], ['run', 'hornbook-task', '--task', ID, '--as', COORD]]
+    .map(async (args) => refused(await hbStarted(s, args), /workflowRemote routing refused: the retained host lacks the workflow push guard or the split-routing marker/)));
   check();
   assert.equal(fs.existsSync(s.log), false);
 });

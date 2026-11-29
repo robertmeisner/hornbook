@@ -10,8 +10,9 @@ import { doctor, printDoctor } from '../src/doctor.mjs';
 import { statePath } from '../src/names.mjs';
 import {
   pacingOf, quotaLine, quotaWarnings, readQuota, workflowAccounts, writeQuota,
-  QUOTA_MAX_AGE_MS, QUOTA_MAX_FILES, QUOTA_TAIL_BYTES,
+  QUOTA_CLAUDE_MAX_FILES, QUOTA_CLAUDE_TAIL_BYTES, QUOTA_MAX_AGE_MS, QUOTA_MAX_FILES, QUOTA_TAIL_BYTES,
 } from '../src/quota.mjs';
+import { HARNESS_GITIGNORE } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-11-28T12:00:00.000Z');
@@ -39,7 +40,8 @@ const row = (fields) => ({ account: 'codex', usedPercent: 85, remainingPercent: 
 // --- reading ---
 
 test('a Codex session reads its last token-count event: used, remaining, window and reset; Claude has no record', () => {
-  assert.deepEqual([QUOTA_MAX_FILES, QUOTA_TAIL_BYTES, QUOTA_MAX_AGE_MS], [20, 256 * 1024, 7 * 24 * 60 * 60 * 1000]);
+  assert.deepEqual([QUOTA_MAX_FILES, QUOTA_TAIL_BYTES, QUOTA_CLAUDE_MAX_FILES, QUOTA_CLAUDE_TAIL_BYTES, QUOTA_MAX_AGE_MS],
+    [20, 256 * 1024, 200, 16 * 1024, 7 * 24 * 60 * 60 * 1000]);
   const { rows } = readQuota({ env: codexEnv(), now: NOW });
   assert.deepEqual(rows.find((r) => r.account === 'codex'), {
     account: 'codex', window: '10080m', reset: RESET, observedAt: '2026-11-28T09:02:00.000Z', usedPercent: 85, remainingPercent: 15,
@@ -61,6 +63,28 @@ test('no record, a truncated file and an unreadable folder are unknown without a
   assert.deepEqual(readQuota({ env: truncated, now: NOW }).rows.find((r) => r.account === 'codex'), { account: 'codex', unknown: true });
   const unreadable = { CODEX_HOME: path.join(fresh('quota-missing'), 'absent'), HB_CLAUDE_CONFIG_DIR: fresh('quota-absent-claude') };
   assert.deepEqual(readQuota({ env: unreadable, now: NOW }).rows.find((r) => r.account === 'codex'), { account: 'codex', unknown: true });
+});
+
+test('a Claude usage-limit report older than the newest 20 session files is still read', () => {
+  const dir = fresh('quota-busy-claude');
+  const projects = path.join(dir, 'projects', '-busy');
+  fs.mkdirSync(projects, { recursive: true });
+  const report = path.join(projects, 'session-report.jsonl');
+  fs.copyFileSync(path.join(FIXTURES, 'claude-home/projects/-synthetic-project/session-synthetic.jsonl'), report);
+  fs.utimesSync(report, new Date(NOW - 3600000), new Date(NOW - 3600000));
+  for (let i = 0; i < 25; i++) {
+    const file = path.join(projects, `session-new-${i}.jsonl`);
+    fs.writeFileSync(file, '{"type":"system","timestamp":"2026-11-28T11:00:00.000Z"}\n');
+    fs.utimesSync(file, new Date(NOW), new Date(NOW));
+  }
+  const { rows } = readQuota({ env: { CODEX_HOME: fresh('quota-busy-codex'), HB_CLAUDE_CONFIG_DIR: dir }, now: NOW });
+  assert.deepEqual(rows.find((r) => r.account === 'claude'), {
+    account: 'claude', window: 'seven_day', reset: RESET, observedAt: '2026-11-28T10:00:00.000Z', atLimit: true, usedPercent: null, remainingPercent: 0,
+  });
+});
+
+test('the pump record is hidden by the state folder gitignore, like the other pump files', () => {
+  assert.match(HARNESS_GITIGNORE, /^quota\.json$/m, 'a project state folder ignores the quota record the pump writes');
 });
 
 test('a reading older than seven days and a reading whose reset has passed are unknown', () => {

@@ -12,8 +12,13 @@ import { writeJsonAtomic } from './util.mjs';
 // One row per subscription account hb can run on, in this order.
 export const QUOTA_ACCOUNTS = ['codex', 'claude'];
 // The reader's bounds: the newest session files, a tail of each, and only files touched in the last seven days.
+// Codex writes a rate-limit window with every token-count event, so its newest files are enough. Claude Code writes the
+// usage-limit report only into the session that hit the limit, which can sit far behind newer sessions (DeepSeek's too),
+// so many more files are inspected with a much smaller tail.
 export const QUOTA_MAX_FILES = 20;
 export const QUOTA_TAIL_BYTES = 256 * 1024;
+export const QUOTA_CLAUDE_MAX_FILES = 200;
+export const QUOTA_CLAUDE_TAIL_BYTES = 16 * 1024;
 export const QUOTA_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 // The pump warns from 80% used and stops new runs from 95% used or at a reached limit.
 export const QUOTA_WARN = 80;
@@ -38,8 +43,8 @@ const percent = (value) => {
   return Number.isFinite(n) ? Math.round(Math.min(100, Math.max(0, n)) * 10) / 10 : null;
 };
 
-// The newest `.jsonl` files under root touched in the last seven days, newest first, at most QUOTA_MAX_FILES.
-function recentFiles(root, now) {
+// The newest `maxFiles` `.jsonl` files under root touched in the last seven days, newest first.
+function recentFiles(root, now, maxFiles) {
   const found = [];
   const stack = [{ dir: root, depth: 0 }];
   while (stack.length) {
@@ -58,15 +63,15 @@ function recentFiles(root, now) {
       }
     }
   }
-  return found.sort((a, b) => b.mtime - a.mtime).slice(0, QUOTA_MAX_FILES);
+  return found.sort((a, b) => b.mtime - a.mtime).slice(0, maxFiles);
 }
 
-// The complete lines of the file's last QUOTA_TAIL_BYTES; a line cut by the bound is dropped as truncated.
-function tailLines(file) {
+// The complete lines of the file's last maxBytes; a line cut by the bound is dropped as truncated.
+function tailLines(file, maxBytes) {
   const fd = fs.openSync(file, 'r');
   try {
     const size = fs.fstatSync(fd).size;
-    const length = Math.min(size, QUOTA_TAIL_BYTES);
+    const length = Math.min(size, maxBytes);
     const buffer = Buffer.alloc(length);
     if (length) fs.readSync(fd, buffer, 0, length, size - length);
     let text = buffer.toString('utf8');
@@ -75,16 +80,16 @@ function tailLines(file) {
   } finally { fs.closeSync(fd); }
 }
 
-const objects = (file) => tailLines(file).flatMap((line) => {
+const objects = (file, maxBytes) => tailLines(file, maxBytes).flatMap((line) => {
   try { return [JSON.parse(line)]; } catch { return []; }
 });
 
 // The last Codex token-count event with a rate-limit window: used_percent, window_minutes and resets_at.
 function codexReading(root, now) {
   let best = null;
-  for (const { file, mtime } of recentFiles(root, now)) {
+  for (const { file, mtime } of recentFiles(root, now, QUOTA_MAX_FILES)) {
     let rows;
-    try { rows = objects(file); } catch { continue; }
+    try { rows = objects(file, QUOTA_TAIL_BYTES); } catch { continue; }
     for (const o of rows) {
       const limits = o?.payload?.type === 'token_count' && o.payload.rate_limits?.primary;
       if (!limits) continue;
@@ -104,9 +109,9 @@ function codexReading(root, now) {
 // The last Claude Code usage-limit report: a limit was reached, with the window and its reset time.
 function claudeReading(root, now) {
   let best = null;
-  for (const { file, mtime } of recentFiles(root, now)) {
+  for (const { file, mtime } of recentFiles(root, now, QUOTA_CLAUDE_MAX_FILES)) {
     let rows;
-    try { rows = objects(file); } catch { continue; }
+    try { rows = objects(file, QUOTA_CLAUDE_TAIL_BYTES); } catch { continue; }
     for (const o of rows) {
       const info = o?.apiErrorParams?.rate_limit_info ?? o?.quotaLimits;
       if (!info || (o.apiError !== 'usage_limit_reached' && info.status !== 'rejected')) continue;

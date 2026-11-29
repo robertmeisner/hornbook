@@ -304,7 +304,7 @@ export function isolatedEnv(env, dir) {
   const gitConfig = path.join(dir, 'iso-gitconfig');
   for (const d of [home, xdg, hbHome]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(gitConfig, '');
-  return {
+  const out = {
     ...env,
     HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
     // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
@@ -322,6 +322,10 @@ export function isolatedEnv(env, dir) {
     HB_TEST_IN_SUITE: '1',
     HB_TEST_SOURCE_STORE: env.HB_TEST_SOURCE_STORE ?? storeDir(env),
   };
+  // The provider folders belong to the person; a test that needs one names it itself, so no test reads this machine's
+  // real subscription quota or Claude configuration.
+  for (const key of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'HB_CLAUDE_CONFIG_DIR']) delete out[key];
+  return out;
 }
 
 function realHome() {

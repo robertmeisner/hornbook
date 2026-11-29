@@ -49,7 +49,7 @@ You need:
 - Node.js 22 or newer and Git; on Windows, use Git Bash.
 - Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested, and `darwin-arm64` (macOS), unverified. See the [support matrix](docs/capabilities.md#supported-platforms).
 - A coding tool such as Claude Code or Codex, installed, signed in and trusted for your project, or Pi with a provider API key.
-- An existing Git project with a test command.
+- An existing Git project with at least one commit and a test command.
 - Approval for model spend: model usage can cost money, so review the default limits before a paid run.
 
 From the parent directory of your project, clone Hornbook locally and use its CLI. Replace the clone URL and actor with your own. This setup does not run an AI workflow.

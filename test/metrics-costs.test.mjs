@@ -162,6 +162,20 @@ test('bindings fixture attributes outermost nodes to provider, requested model a
     [['claude', null, 0, 1], ['claude', null, 0, 1], ['codex', null, 0, 1], [null, 0.5, 1, 1]]);
 });
 
+test('USD rows are rounded to six decimals, without the binary noise a double sum carries', () => {
+  const f = fixture('usd-noise');
+  // Two provider totals already carrying double noise: the reported rows must be stable, comparable numbers.
+  f.run('noisy', '2026-11-02T00:00:00Z', { ...totals(1, 8.566896100000001), provenance: { task: 'APP-5' } });
+  f.run('noisier', '2026-11-02T01:00:00Z', { ...totals(1, 50.13932600000001), provenance: { task: 'APP-6' } });
+  const result = report(f.project);
+  const { current } = result.projects[0];
+  assert.deepEqual(pick(current, 'task.usd').map(([dims, value]) => [dims.task, value]), [
+    [undefined, 58.706222], ['APP-5', 8.566896], ['APP-6', 50.139326],
+  ]);
+  assert.match(formatMetrics(result), /^task\.usd \| Task \| APP-6 \| 50\.139326 \| 1 \| 1 \| complete \| 0 \| –$/m);
+  assert.doesNotMatch(JSON.stringify(result), /\d\.\d{7,}0*[1-9]/);
+});
+
 test('stopped-spend fixture adds a deduplicated outermost lower bound as a partial USD sample', () => {
   const f = fixture('stopped');
   const task = { provenance: { task: 'APP-4' } };

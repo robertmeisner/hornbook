@@ -12,37 +12,30 @@ import { TEST_TMP } from './temp-root.mjs';
 import { isolatedEnv } from './run-suite.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { engineAsset, engineFacts, enginePath, HISTORICAL_ENGINE, pinnedEngine } from './archon-fixtures.mjs';
 
 const platform = `${process.platform}-${process.arch}`;
-const asset = {
-  'linux-x64': ['archon-linux-x64', '996d9989933bd7214645840723c48a803e781256435a0f0d22eb4fe645985bab'],
-  'darwin-arm64': ['archon-darwin-arm64', '784cc0fc070edb046f410d1d5de6b30a925fb40ecf1f70a2de23731048c6d3a4'],
-  'win32-x64': ['archon-windows-x64.exe', 'aebc48ee8422ce9fbe426af730e17261f058923cd27293b46254d1cf9555744c'],
-}[platform];
-// The two record contracts the verified reader supports: the legacy engine and the current pin (DH-1153).
-const CASE = [
-  { version: '0.14.0', asset },
-  { version: '0.17.1', asset: {
-    'linux-x64': ['archon-linux-x64', '5e5b3c7f5ce602381b477d2258e97b6541a529c9539d042c6b4f2f6da547720f'],
-    'darwin-arm64': ['archon-darwin-arm64', '941dbdf70912a7285ad41354bce7ababa9b6e00e79ff4279fc4e34365060cd10'],
-    'win32-x64': ['archon-windows-x64.exe', '34d5121004aeebdb6cb15655c395138166b8c4fdf47b5f99a2b5eb90cb8efff3'],
-  }[platform] },
-].filter((c) => c.asset);
-const installedEngine = (store, version, file) => store && path.join(store, 'tools/archon', version, file);
+// The two record contracts the verified reader supports: the retained engine and the current pin (DH-1153).
+const CASE = [HISTORICAL_ENGINE.version, pinnedEngine().version]
+  .filter((version) => engineFacts(version).assets[platform])
+  .map((version) => {
+    const { name, sha256 } = engineAsset(version);
+    return { version, files: [name, sha256] };
+  });
 
 test('installed Archon follows a custom HB_HOME', () => {
   const custom = path.join(TEST_TMP, 'custom-home');
   const env = isolatedEnv({ HB_HOME: custom }, path.join(TEST_TMP, 'outer'));
   const nested = isolatedEnv(env, path.join(TEST_TMP, 'inner'));
   assert.equal(nested.HB_TEST_SOURCE_STORE, storeDir({ HB_HOME: custom }));
-  for (const { version, asset: files } of CASE) {
-    assert.equal(installedEngine(nested.HB_TEST_SOURCE_STORE, version, files[0]), path.join(custom, `.hornbook/tools/archon/${version}`, files[0]));
+  for (const { version, files } of CASE) {
+    assert.equal(enginePath(version, nested.HB_TEST_SOURCE_STORE), path.join(custom, `.hornbook/tools/archon/${version}`, files[0]));
   }
 });
 
-for (const { version, asset: files } of CASE) {
+for (const { version, files } of CASE) {
   test(`real Archon ${version} failed task is recorded after a newer activation`, async () => {
-    const installed = installedEngine(process.env.HB_TEST_SOURCE_STORE, version, files[0]);
+    const installed = enginePath(version);
     assert.ok(installed && fs.existsSync(installed), `pinned Archon ${version} executable is required at ${installed ?? `an unsupported platform (${platform})`}`);
     assert.equal(createHash('sha256').update(fs.readFileSync(installed)).digest('hex'), files[1]);
     const root = fs.mkdtempSync(path.join(TEST_TMP, 'genuine-recovery-'));

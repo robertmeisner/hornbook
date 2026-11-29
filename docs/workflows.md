@@ -6,7 +6,7 @@ The harness ships six workflows. A workflow is a fixed series of steps that a to
 
 Words used on this page:
 
-- **Archon**: the workflow engine that runs the steps. `hb` builds the workflows for it, starts runs, and reads Archon's own record of each run. Each pinned Archon engine keeps its own home and provider receipts: `0.14.0` uses the effective `ARCHON_HOME`, and `0.17.1` uses `<base>/hornbook-engines/0.17.1`; a run is read and settled through the home that started it. See [Archon engines and their homes](guide/models.md#engines-and-their-homes).
+- **Archon**: the workflow engine that runs the steps. `hb` builds the workflows for it, starts runs, and reads Archon's own record of each run. Each pinned Archon engine keeps its own home and provider receipts: `0.14.0` uses the effective `ARCHON_HOME`, and `0.17.1` uses `<base>/hornbook-engines/0.17.1`; a run is read and settled through the home that started it. A terminal failed `hornbook-task` run or a completed `hornbook-groom` run stays recordable with ordinary `hb run --check` after a cutover or a rollback, because the reader verifies each release it holds and reads the run through its own release's engine and home (both contracts are supported). See [Archon engines and their homes](guide/models.md#engines-and-their-homes).
 - **Node**: one step of a workflow, such as `plan` or `review`. Archon shows each node with a state: completed, failed or skipped.
 - **Gate**: a node that runs a fixed check, with no model involved. If a gate is not completed, `hb run` reports the run as blocked.
 - **Round**: one pass through a group of nodes that repeats, such as draft, review and synthesis.

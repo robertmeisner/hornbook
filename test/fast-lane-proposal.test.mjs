@@ -15,7 +15,7 @@ test('status proposes the fast lane only when the task meets every sign', async 
   const save = (text) => importCommits(remote, 'refs/heads/hb/backlog', [{ files: { [file]: text } }]);
   save(original);
   const proposal = {
-    eligible: true, reasons: [],
+    eligible: true, reasons: [], auto: false,
     command: `hb task fast-lane ${id} --attest observable --as ${coordinator}`,
   };
   setLane(true);

@@ -2281,8 +2281,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
       throw new Error(`The active release changed from ${pre.stepRelease} to ${id ?? '(none)'} during run preparation. Nothing launched. Retry on the active release.`);
     }
   };
-  // The stale warning may have run a while; the active release this run starts on is read again, as before.
+  // The stale warning may have run a while; the active release this run starts on is read again, as before, with its
+  // engine home, so the launch never pairs one release with another release's home.
   release = activeRelease(project);
+  plain = archonEnv(release);
   checkStepRelease(release.id);
   // The effort this task's implementation run applies: the card's level, else the release's manifest level.
   const effort = kind === 'hornbook-task' && task ? runEffort(release, task, pre.effortCard) : null;

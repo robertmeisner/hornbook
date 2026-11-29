@@ -271,8 +271,9 @@ export function snapshot(name, build) {
 }
 
 // Fixture templates shared by every test file of a run, and by every run of the same program: a state is built once,
-// kept under the test root, and copied from there. The key is the backlog component's own source and the Git release,
-// so a program change or a different Git never reads another release's template.
+// kept under the test root, and copied from there. The key covers every source that shapes the state - the backlog
+// component and this helper's own builders, and the state layout in src/names.mjs - and the Git release, so a code
+// change or a different Git never reads an older template.
 let fixtureKey;
 const fixtureCache = new Map();
 const hashDir = (hash, dir) => {
@@ -286,12 +287,17 @@ const sourceKey = () => {
   if (!fixtureKey) {
     const hash = createHash('sha256');
     hashDir(hash, COMPONENT);
+    for (const file of [fileURLToPath(import.meta.url), path.resolve(COMPONENT, '../../src/names.mjs')]) { hash.update(path.basename(file)); hash.update(fs.readFileSync(file)); }
     hash.update(gitVersion() ?? 'unknown');
-    // A day bounds a template's age below the 24-hour claim lease, so a template never holds an expired claim.
+    // The UTC day keeps folders apart; loadTemplate bounds a template's age, which is what keeps a claim unexpired.
     fixtureKey = `${hash.digest('hex').slice(0, 20)}-${new Date().toISOString().slice(0, 10)}`;
   }
   return fixtureKey;
 };
+// A template is copied only while it is younger than two hours. The 24-hour claim lease minus the furthest a test moves
+// the clock forward (20 hours, test/dh-383-claims-and-capacity.test.mjs) leaves four, and the build adds seconds, so a
+// copied claim is never expired when a test asks. Older templates are rebuilt in place under the lock.
+const TEMPLATE_MAX_AGE_MS = 2 * 3600000;
 const templateDir = (name) => path.join(path.dirname(TEST_TMP), 'backlog-fixtures', `${sourceKey()}-${name.replace(/[^a-z0-9]+/gi, '-')}`);
 // A template's map names each absolute path under its root relative to the root, so it reads in this process.
 const encodeMap = (obj, root) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k,
@@ -300,13 +306,15 @@ const decodeMap = (map, root) => Object.fromEntries(Object.entries(map).map(([k,
 function loadTemplate(name) {
   try {
     const dir = templateDir(name);
-    const { map } = JSON.parse(fs.readFileSync(path.join(dir, 'map.json'), 'utf8'));
+    const { map, built } = JSON.parse(fs.readFileSync(path.join(dir, 'map.json'), 'utf8'));
+    if (!(Date.now() - built < TEMPLATE_MAX_AGE_MS)) return null;
     return decodeMap(map, path.join(dir, 'root'));
   } catch { return null; }
 }
 const waitCell = new Int32Array(new SharedArrayBuffer(4));
 // Waits for another process to publish a template. The 60 s limit only turns a missing template into a private build
-// (docs/testing.md, "Event waits"), and a lock older than 10 minutes is a builder that died, so it is taken over.
+// (docs/testing.md, "Event waits"), and a lock older than 10 minutes is a builder that died, so it is removed and the
+// waiter builds a private copy rather than rebuilding a folder a live reader may be copying.
 function waitForTemplate(name) {
   const dir = templateDir(name);
   const lock = `${dir}.lock`;
@@ -349,7 +357,7 @@ function template(name, build) {
     const root = path.join(dir, 'root');
     fs.mkdirSync(root, { recursive: true });
     const mapped = relocate(name, build(), root);
-    fs.writeFileSync(path.join(dir, 'map.tmp'), JSON.stringify({ map: encodeMap(mapped, root) }));
+    fs.writeFileSync(path.join(dir, 'map.tmp'), JSON.stringify({ built: Date.now(), map: encodeMap(mapped, root) }));
     fs.renameSync(path.join(dir, 'map.tmp'), path.join(dir, 'map.json'));
     return mapped;
   } finally {

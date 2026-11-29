@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { activeRelease, allRunsJson, engineListings, homeDay, runHomeFor } from '../src/archon.mjs';
+import { activeRelease, allRunsJson, archonJson, engineListings, homeDay, retireSettledRun, runHomeFor, runsReader, updateCostRecord } from '../src/archon.mjs';
 import { engineHome, engineHomes, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { dayRefusal, daySpend } from '../src/limits.mjs';
 import { storeDir, writeFile, writeJson } from '../src/util.mjs';
@@ -32,13 +32,16 @@ const LEGACY_DETAIL = { id: 'legacy-1', workflow_name: 'hornbook-task', status: 
 const LIMITS = { dayUsd: 10, dayTokens: 1000000000 };
 
 // A fake engine for each version: the copied node binary answers runs, a run detail and the project list from files in
-// PM_ROOT, and distinguishes versions by the tool folder it was started from.
+// PM_ROOT, distinguishes versions by the tool folder it was started from, and like Archon only answers for the home its
+// own engine uses: the legacy base for 0.14.0, its versioned folder for the others.
 const SHIM = `const fs = require('fs'), path = require('path');
 // The copied node binary is started as \`node workflow runs ...\`, so Node takes the first word as the script path.
 const cmd = path.basename(process.argv[1] || '');
 const sub = process.argv[2];
 const root = process.env.PM_ROOT;
 const version = (/[\\\\/]tools[\\\\/]archon[\\\\/]([^\\\\/]+)[\\\\/]/.exec(process.execPath) || [])[1];
+const expected = version === '0.14.0' ? path.join(root, 'archon-base') : path.join(root, 'archon-base', 'hornbook-engines', version);
+if (path.resolve(process.env.ARCHON_HOME ?? '') !== path.resolve(expected)) process.exit(1);
 const read = (name) => JSON.parse(fs.readFileSync(path.join(root, name), 'utf8'));
 if (cmd === 'project' && sub === 'list') { process.stdout.write('{"projects":[]}'); process.exit(0); }
 if (cmd === 'workflow' && sub === 'runs') {
@@ -139,6 +142,48 @@ test('an uncreated other home adds no rows, and a required home that cannot be r
     assert.match(day.unavailable, /an Archon home could not be read/);
     assert.match(dayRefusal(day, LIMITS), /daily spend unavailable/);
   } finally { broken.restore(); }
+});
+
+// DH-1152 recheck N2: after a switch the selected engine's binary is paired with the selected engine's home, so the
+// reads that name no release (the integration run guard, --recover-launch and the post-check cost record) see the
+// home that engine actually writes, not the legacy base the 0.14.0 engine used.
+test("a read that names no release uses the selected engine's home after a switch", () => {
+  const selected = fixture();
+  try {
+    const listing = archonJson(selected.project, ['workflow', 'runs', '--limit', '1000']);
+    assert.deepEqual(listing.runs.map((r) => r.id), ['new-1'], 'the selected home answers, not the legacy base');
+  } finally { selected.restore(); }
+  const legacy = fixture({ version: '0.14.0' });
+  try {
+    const listing = archonJson(legacy.project, ['workflow', 'runs', '--limit', '1000']);
+    assert.deepEqual(listing.runs.map((r) => r.id), ['legacy-1'], 'the legacy engine still reads its base');
+  } finally { legacy.restore(); }
+});
+
+// A run's detail is read from the home that owns it: deliver's stale-evidence read and --retire would otherwise query
+// the selected home for a legacy run and never record its verdict.
+test("a run's detail is read from its owning home, and --retire records it there", () => {
+  const f = fixture();
+  const transcript = path.join(f.root, 'logs', 'legacy-1.jsonl');
+  const detail = { ...LEGACY_DETAIL, transcript_path: transcript };
+  writeFile(path.join(f.root, 'detail.json'), JSON.stringify(detail));
+  try {
+    const read = runsReader(f.project, ['workflow', 'get', 'legacy-1', '--verbose']);
+    assert.deepEqual([read.id, read.workflow_name, read.status], ['legacy-1', 'hornbook-task', 'completed']);
+    const line = retireSettledRun(f.project, { runId: 'legacy-1', actor: 'claude:tester', reason: 'its result cannot be inspected', runs: LEGACY });
+    assert.equal(line.run, 'legacy-1');
+    assert.equal(line.retired, true);
+  } finally { f.restore(); }
+});
+
+// The post-check cost record is a project inventory, so it counts both homes: a run on each makes two rows.
+test('the cost record lists the runs of both homes after a switch', () => {
+  const f = fixture();
+  writeFile(path.join(f.project, 'docs/costs.md'), 'before\n<!-- hb:costs:begin -->\nold\n<!-- hb:costs:end -->\nafter\n');
+  try {
+    const result = updateCostRecord(f.project);
+    assert.equal(result.updated, 2, JSON.stringify(result));
+  } finally { f.restore(); }
 });
 
 // The real rehearsal. Both engines come from the read-only source store and are verified by digest; every Archon home is

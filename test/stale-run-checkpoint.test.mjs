@@ -507,6 +507,25 @@ describe('the messages that give the abandon command', () => {
     assert.ok(!subs().includes('abandon'), 'a wait releases nothing');
   });
 
+  test('a stale run is delivered before the launch preflight refuses, so the launch reads the delivered base', () => {
+    const { wt, branch } = worktree();
+    write(wt, 'src/a.txt', 'finished\n');
+    sh(wt, 'add', 'src/a.txt');
+    sh(wt, 'commit', '-qm', 'the finished step');
+    const commit = head(wt);
+    prove(branch);
+    runs(taskRun(wt));
+    const said = [];
+    const log = console.error;
+    console.error = (m) => said.push(String(m));
+    try {
+      // No --as: preflight refuses before any Archon call, after the stale warning has already delivered.
+      assert.throws(() => prepareRun(p, 'hornbook-selftest', 'x', { noWorktree: true, task: 'DH-7' }), /name who runs this with --as/);
+    } finally { console.error = log; }
+    assert.ok(said.some((m) => /marked running/.test(m)), said.join('\n'));
+    assert.equal(sh(repo, 'rev-parse', 'refs/remotes/origin/hb/task/DH-7'), commit, 'the stale run was delivered before the refusal');
+  });
+
   test('the stale warning at the start of hb run says the same', () => {
     const { wt, branch } = worktree({ 'src/a.txt': 'changed\n' });
     prove(branch);

@@ -1166,7 +1166,7 @@ function commitsBetween(project, from, head) {
 // a missing task id, head or cause; unless proofChecked, the recorded launch proof must bind this task and branch on this
 // route. Returns { branch, from, to, outcome, commits, reason }: commits are the run branch's commits the task branch
 // lacked, and reason carries no retry sentence. Refusals are returned, never thrown.
-function pushRunHead(project, { id, head, runBranch, status, route = originRoute, proof = null, namedTask = null, proofChecked = false }) {
+function pushRunHead(project, { id, head, runBranch, status, route = originRoute, proof = null, namedTask = null, proofChecked = false, claimUnknown = false }) {
   const branch = `hb/task/${id}`;
   const refuse = (reason, from = null) => ({ branch, from, to: null, outcome: 'refused', commits: commitsBetween(project, from, head), reason });
   const remote = route.alias;
@@ -1191,6 +1191,7 @@ function pushRunHead(project, { id, head, runBranch, status, route = originRoute
     const changed = routeChange(route, proof);
     if (changed) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: `${changed}; not pushed` };
   }
+  if (claimUnknown) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: `task ${id}'s claim could not be read; not pushed` };
   if (status?.claim?.branch !== branch) return { branch, from: sha, to: null, outcome: 'refused', commits, reason: `${id} has no active claim on ${branch}; not pushed` };
   let pushed;
   try { pushed = pushWorkflowRefs(project, routeGit, ['-q', `--force-with-lease=refs/heads/${branch}:${sha}`], [`${head}:refs/heads/${branch}`], { route: route.key ? route : undefined }); }
@@ -2040,8 +2041,20 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     message = `${task} ${sel.subject}`;
   }
   let pre, launch, messageFile = null, workflowSourceDir = null, view = null;
+  let plain, release;
   try {
     precheck(personalFiles(process.env));
+    plain = archonEnv();
+    release = activeRelease(project);
+    // Warn about and release stale runs before the launch reads its base: the delivery a warning makes moves the
+    // claimed task branch this managed run is cut from, and the review walk must span the delivered commits (DH-1187).
+    // A missing Archon is named later, after the preflight refusals that need no Archon.
+    let staleBin = null;
+    try { staleBin = archonBinFor(release); } catch { /* preflight or the launch names the missing tool */ }
+    if (staleBin) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
+      const { text } = abandonAdvice(staleBin, project, s.id, plain, queryTimeout);
+      console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${staleBin}" workflow abandon ${s.id}`, text));
+    }
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
     pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true });
@@ -2054,13 +2067,13 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The recovery decision promises only what a supported mechanism can do; claiming one without launch wiring would
   // record a resume that never happened.
   if (pre.recovery?.action === 'resume') throw new Error('this release reports a cross-run implement resume mechanism, but this hb has no launch wiring for it; nothing launched');
-  const plain = archonEnv();
-  const release = activeRelease(project);
   const checkStepRelease = (id) => {
     if (pre.stepRelease && pre.stepRelease !== id) {
       throw new Error(`The active release changed from ${pre.stepRelease} to ${id ?? '(none)'} during run preparation. Nothing launched. Retry on the active release.`);
     }
   };
+  // The stale warning may have run a while; the active release this run starts on is read again, as before.
+  release = activeRelease(project);
   checkStepRelease(release.id);
   // The effort this task's implementation run applies: the card's level, else the release's manifest level.
   const effort = kind === 'hornbook-task' && task ? runEffort(release, task, pre.effortCard) : null;
@@ -2071,10 +2084,6 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   try { aiSteps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
-  for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin })) {
-    const { text } = abandonAdvice(bin, project, s.id, plain, queryTimeout);
-    console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`, text));
-  }
   if (kind === 'hornbook-task') {
     const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
     const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
@@ -2561,9 +2570,12 @@ function adviceText(lead, files, wt) {
   const body = parts(over > 0 ? `${all.slice(0, Math.max(0, all.length - over - 1))}…` : all).join(' ');
   if (!body) return ABANDON_EFFECT;
   const text = `${body} ${ABANDON_EFFECT}`;
-  // A long lead (a delivery reason and its commits) can exceed the limit on its own; the effect sentence stays whole.
   if (text.length <= ADVICE_LIMIT) return text;
-  return `${body.slice(0, Math.max(0, ADVICE_LIMIT - ABANDON_EFFECT.length - 2))}… ${ABANDON_EFFECT}`;
+  // A long lead (a delivery reason and its commits) can exceed the limit on its own. Keep the warning about unsaved
+  // files and the abandon effect whole, and shorten the lead and the file list instead.
+  const tail = files.length ? `${sentence('…')} ${ABANDON_EFFECT}` : ABANDON_EFFECT;
+  const head = lead.join(' ').slice(0, Math.max(0, ADVICE_LIMIT - tail.length - 2));
+  return head ? `${head}… ${tail}` : tail;
 }
 
 // The commits an advice names: the first 20, each cut to 120 characters, then a count of the rest. Bounded so the advice
@@ -2579,8 +2591,8 @@ const listCommits = (commits) => commits.slice(0, COMMITS_SHOWN)
 // from the run's provenance, so a gone worktree is covered too. Never throws. Returns { note, delivery, unsafe }: note is
 // the advice sentence (what was delivered or why not), delivery is that sentence for a cancel answer, and unsafe is true
 // when a commit stays undelivered or a branch or route cannot be read. status is the task's parsed status when already
-// read; undefined reads it here, bounded by timeout.
-function deliverBeforeAbandon(project, id, detail, task, status, timeout) {
+// read; undefined reads it here, bounded by timeout. claimUnknown marks a claim read that failed.
+function deliverBeforeAbandon(project, id, detail, task, status, timeout, claimUnknown = false) {
   if (!task) return { note: '', delivery: '', unsafe: false };
   const taskBranch = `hb/task/${task}`;
   let route;
@@ -2597,13 +2609,17 @@ function deliverBeforeAbandon(project, id, detail, task, status, timeout) {
     || git(project, 'rev-parse', '--verify', `refs/heads/${branch}^{commit}`).stdout.trim();
   if (!head) return { note: `hb could not read the run branch ${branch}, so it cannot tell which commits ${taskBranch} lacks.`, delivery: '', unsafe: true };
   let claim = status;
+  let unknown = claimUnknown;
   if (claim === undefined) {
-    try { claim = taskScript(project, ['status', task, '--no-fetch', '--json'], { timeout }); } catch { claim = null; }
+    try { claim = taskScript(project, ['status', task, '--no-fetch', '--json'], { timeout }); } catch { claim = null; unknown = true; }
   }
   const namedTask = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] ?? null;
   let pushed;
-  try { pushed = pushRunHead(project, { id: task, head, runBranch: branch, status: claim, route, proof: deliveryLaunchOf(project, id), namedTask }); }
-  catch (e) { return { note: `hb could not deliver the run branch ${branch}'s commits to ${taskBranch}: ${String(e.message).slice(0, 300)}.`, delivery: '', unsafe: true }; }
+  try { pushed = pushRunHead(project, { id: task, head, runBranch: branch, status: claim, route, proof: deliveryLaunchOf(project, id), namedTask, claimUnknown: unknown }); }
+  catch (e) {
+    const note = `hb could not deliver the run branch ${branch}'s commits to ${taskBranch}: ${String(e.message).slice(0, 300)}.`;
+    return { note, delivery: note, unsafe: true };
+  }
   if (pushed.outcome === 'unchanged') return { note: '', delivery: '', unsafe: false };
   if (pushed.outcome === 'pushed') {
     const note = pushed.commits.length
@@ -2612,7 +2628,12 @@ function deliverBeforeAbandon(project, id, detail, task, status, timeout) {
     return { note, delivery: note, unsafe: false };
   }
   const reason = String(pushed.reason).slice(0, 600).replace(/[.;]\s*$/, '');
-  const lacks = pushed.commits.length ? ` ${taskBranch} lacks: ${listCommits(pushed.commits)}.` : '';
+  // With no task-branch tip to diff from, name the run branch's head so the work is still identified (DH-1187).
+  const headLine = pushed.commits.length ? '' : (() => {
+    const line = git(project, 'log', '-1', '--format=%h %s', head).stdout.trim();
+    return line ? ` Run branch ${branch} is at ${line}.` : '';
+  })();
+  const lacks = pushed.commits.length ? ` ${taskBranch} lacks: ${listCommits(pushed.commits)}.` : headLine;
   const note = `hb could not deliver the run branch's commits to ${taskBranch}: ${reason}.${lacks}`;
   return { note, delivery: note, unsafe: true };
 }
@@ -2637,9 +2658,11 @@ export function abandonAdvice(bin, project, id, env, timeout) {
     let safe = true;
     let status = null;
     let paths = null;
+    let claimUnknown = false;
     if (task) {
       try { status = taskScript(project, ['status', task, '--no-fetch', '--json'], { timeout }); paths = status.claim?.paths ?? []; } catch (e) {
         safe = false;
+        claimUnknown = true;
         lead.push(`hb could not read task ${task}'s claim (${String(e.message).slice(0, 300)}), so it saved nothing.`);
       }
       if (paths && hasWt) {
@@ -2652,7 +2675,7 @@ export function abandonAdvice(bin, project, id, env, timeout) {
       }
     }
     // A cancel answers with the delivery note alone; the abandon advice carries it after the checkpoint sentence.
-    const shipped = deliverBeforeAbandon(project, id, detail, task, status, timeout);
+    const shipped = deliverBeforeAbandon(project, id, detail, task, status, timeout, claimUnknown);
     if (shipped.note) lead.push(shipped.note);
     delivery = shipped.delivery;
     if (shipped.unsafe) safe = false;
@@ -2680,7 +2703,13 @@ export function cancelRun(bin, project, id, env, timeout) {
   try {
     const before = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env);
     const task = String(before?.user_message ?? '').trim().match(/^Backlog task (\S+)/)?.[1];
-    if (before && task && currentWorkflow(before.workflow_name) === 'hornbook-task') note = deliverBeforeAbandon(project, id, before, task, undefined, timeout).delivery;
+    const managed = before && task && currentWorkflow(before.workflow_name) === 'hornbook-task';
+    // The provenance fallback needs the artifacts folder only a verbose read names; read it only when the worktree
+    // cannot give the run branch.
+    const detail = managed && !(typeof before.working_path === 'string' && exists(before.working_path))
+      ? archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env) ?? before
+      : before;
+    if (managed) note = deliverBeforeAbandon(project, id, detail, task, undefined, timeout).delivery;
   } catch { /* a cancel never waits on the delivery */ }
   archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
   const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;

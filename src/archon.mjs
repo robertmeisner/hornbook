@@ -23,6 +23,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
+import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, lfsEnv, protectedTarget, settleLaunch } from './integrate.mjs';
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
@@ -833,6 +834,34 @@ export function operatorStops(project) {
     }
   }
   return stops;
+}
+
+// A run stopped from outside is recorded once as `interrupted`, with its signal and Archon's error text, instead of
+// being verified as a blocked build (DH-1191). Called with the run's record lock held by checkRun.
+function recordInterrupted(project, runId, detail, actor, { cause, signal }) {
+  if (!actor) throw new Error(`run ${runId} was stopped from outside; name the recorder with --as host:name; nothing recorded`);
+  const workflow = detail.workflow_name ?? null;
+  const artifacts = runArtifactsOf(detail, runId);
+  const provenance = artifacts ? readJson(path.join(artifacts, 'provenance.json'), null) : null;
+  let release = null;
+  try { release = typeof provenance?.release === 'string' && provenance.release ? provenance.release : activeRelease(project).id; } catch { /* the report groups it as unrecorded */ }
+  // Keep an existing record as evidence; a run with none gets the minimal one the report reads for its day, workflow and release.
+  const file = artifacts && path.join(artifacts, 'run-record.json');
+  if (file && !exists(file)) {
+    try {
+      fs.mkdirSync(artifacts, { recursive: true });
+      writeJsonAtomic(file, { run: runId, workflow, status: detail.status, verdict: 'interrupted', cause, ...(signal && { signal }),
+        startedAt: detail.started_at ?? detail.completed_at ?? new Date().toISOString(), completedAt: detail.completed_at ?? null, provenance });
+    } catch { /* the journal line still records the interrupted verdict */ }
+  }
+  if (!journalLines(project).some((row) => row.run === runId && row.verdict === 'interrupted')) {
+    appendRunsLine(project, { run: runId, workflow, verdict: 'interrupted', ...(release && { release }), cause, ...(signal && { signal }), by: actor,
+      at: detail.completed_at ?? new Date().toISOString(), ...(artifacts && { artifacts }) });
+  }
+  const reason = `run ${runId} was stopped from outside${signal ? ` (${signal})` : ''}: ${cause}`;
+  return { run: runId, workflow, status: detail.status, verdict: 'interrupted', interrupted: true,
+    cause, ...(signal && { signal }), problems: [reason], reason, exitCode: 1, recorded: null,
+    message: `hb: ${reason}; recorded as interrupted and left out of the pass rate`, ...(artifacts && exists(artifacts) && { artifacts }) };
 }
 
 const sameCheckout = (one, two) => typeof one === 'string' && typeof two === 'string' && path.resolve(one) === path.resolve(two);
@@ -3037,6 +3066,10 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     if (close) return { result: await closeIntegrate(project, runId, actor) };
     const operator = await checkOperatorStop(project, runId, actor, { read: query, detail, lock, recovery });
     if (operator) return { result: operator };
+    // Only the workflows whose stops the harness records keep their interrupted runs apart; a landing or review run keeps
+    // its own recovery.
+    const interrupted = OPERATOR_STOP_WORKFLOWS.includes(currentWorkflow(detail.workflow_name)) ? interruptedOf(detail) : null;
+    if (interrupted) return { result: recordInterrupted(project, runId, detail, actor, interrupted) };
     if (ACTIVE.includes(detail.status)) {
       const claudeConfig = claudeConfigOf(project, runId);
       return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null, ...(claudeConfig && { claudeConfig }) } };

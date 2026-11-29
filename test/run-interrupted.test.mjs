@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkRun, journalLines } from '../src/archon.mjs';
-import { calculateReport, formatReport } from '../src/runs.mjs';
+import { calculateReport, formatReport, report } from '../src/runs.mjs';
 import { deliverProject } from './deliver-fixture.mjs';
 
 const R = '00000000-0000-4000-8000-000000000191';
@@ -56,6 +56,10 @@ test('a process_terminated run is recorded once as interrupted with Archon cause
   assert.equal(once[0].signal, 'SIGTERM');
   assert.match(once[0].cause, /Process terminated \(SIGTERM\)/);
   assert.equal(once[0].by, ACTOR);
+  // The line names its release and artifacts, so the report reads the run instead of calling it unreported.
+  assert.equal(once[0].release, 'test');
+  assert.ok(fs.existsSync(path.join(once[0].artifacts, 'run-record.json')));
+  assert.equal(report(p, { end: '2026-11-29' }).notReported, 0);
   // A second check of the same run adds no line.
   assert.equal((await checkRun(p, R, ACTOR)).verdict, 'interrupted');
   assert.equal(lines().length, 1, JSON.stringify(lines()));

@@ -78,6 +78,27 @@ test('a 429 and a usage limit with no reset hold five minutes from the recorded 
   assert.deepEqual(routeHolds(other, { now: NOW }), []);
 });
 
+test('the provider-limit texts this project recorded hold their routes', () => {
+  const project = stateProject();
+  const at = iso(NOW - 60000);
+  // Exact nodeErrors from this project's run records.
+  const claude = "Node 'grill-structure-r1' failed: the provider's usage or credit limit is used up until 2026-11-30T21:00:00.000Z: You've hit your weekly limit · resets Nov 30, 10pm (Europe/Warsaw)";
+  const gemini = "Loop iteration 1 failed: Loop 'implement' iteration 1 failed: provider reported unknown: {\"error\":{\"message\":\"{\\n \\\"error\\\": {\\n \\\"code\\\": 429,\\n \\\"message\\\": \\\"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.";
+  const codex = "Node 'synthesize-r2' failed: the provider's usage or credit limit is used up. Resume the run once it reopens: You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 1st, 2026 12:22 AM.";
+  blockedRun(project, { id: 'claude-limit', at, errors: { 'grill-structure-r1': claude },
+    bindings: { 'grill-structure-r1': { provider: 'claude', requestedModel: 'claude-opus-5-5' } } });
+  blockedRun(project, { id: 'gemini-429', at, errors: { implement: gemini },
+    bindings: { implement: { provider: 'pi', requestedModel: 'google/gemini-4-neon' } } });
+  blockedRun(project, { id: 'codex-limit', at, errors: { 'synthesize-r2': codex },
+    bindings: { 'synthesize-r2': { provider: 'codex', requestedModel: 'gpt-6.2-sol' } } });
+  const holds = new Map(routeHolds(project, { now: NOW }).map((h) => [h.route, h]));
+  assert.equal(holds.get('claude/claude-opus-5-5')?.until, '2026-11-30T21:00:00.000Z');
+  // A 429 with no named reset holds the five-minute window.
+  assert.equal(holds.get('pi/google/gemini-4-neon')?.until, iso(NOW - 60000 + HOLD_MS));
+  // The reset a Codex limit names without a zone is read as UTC.
+  assert.equal(holds.get('codex/gpt-6.2-sol')?.until, '2026-12-01T00:22:00.000Z');
+});
+
 test('a workflow whose steps are only on codex/gpt-6.2-sol is not held', () => {
   const project = stateProject();
   blockedRun(project, { at: iso(NOW - 60000), errors: { implement: 'usage limit reached' }, bindings: { implement: claudeBinding } });

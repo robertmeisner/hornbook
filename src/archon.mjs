@@ -65,7 +65,9 @@ export function archonEnv(engine) {
   // Only hb run --resume hands a run its attempt number (src/detach.mjs); one inherited from a shell never reaches a run.
   const { HB_RESUME_ATTEMPT: _inherited, ...env } = process.env;
   const version = typeof engine === 'string' ? engine : engine?.tools?.archon?.version;
-  const home = boundHome(env) ?? engineHome(version, env);
+  // With no engine named the environment's own home stands: a supervisor or step started on another engine keeps that
+  // engine's store, which deriving the base here would replace with the legacy one (DH-1152).
+  const home = boundHome(env) ?? (version ? engineHome(version, env) : env.ARCHON_HOME || archonBase(env));
   return { ...env, ARCHON_HOME: home, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
 }
 

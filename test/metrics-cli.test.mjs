@@ -38,7 +38,8 @@ function success(result) {
   return result.stdout;
 }
 const json = (project, ...args) => JSON.parse(success(invoke(project, [...args, '--json'])));
-const rows = (window) => window.rows.map(({ dimensions, value }) => [dimensions, value]);
+const runRows = (window) => window.rows.filter(({ measureId }) => measureId === 'runs.count');
+const rows = (window) => runRows(window).map(({ dimensions, value }) => [dimensions, value]);
 
 test('window fixture counts starts once in adjacent UTC windows and clips day and Monday-week rows', () => {
   const f = fixture('windows');
@@ -71,7 +72,7 @@ test('window fixture counts starts once in adjacent UTC windows and clips day an
   assert.deepEqual(rows(week.previous), [[{}, 1], [{ workflow: 'hornbook-task' }, 1], [{ since: preceding, until: start }, 1]]);
   const out = success(invoke(f.project, [...current, '--by', 'day']));
   const table = out.split('\n').filter(line => line.startsWith('runs.count | '));
-  assert.deepEqual(table, [p.current, p.previous].flatMap(window => window.rows.map(row => {
+  assert.deepEqual(table, [p.current, p.previous].flatMap(window => runRows(window).map(row => {
     const d = row.dimensions;
     const scope = d.workflow ? `Workflow | ${d.workflow}` : d.since ? `UTC bucket | ${d.since} to ${d.until}` : 'Total | all runs';
     return `runs.count | ${scope} | ${row.value} | ${row.sampleSize} | ${row.eligibleCount} | complete`;
@@ -304,5 +305,5 @@ test('sub-millisecond windows preserve exact bounds and starts', () => {
   ]);
   assert.equal(p.current.rows[0].value, 1);
   assert.equal(p.previous.rows[0].value, 1);
-  assert.deepEqual(p.current.rows.at(-1).dimensions, { since: p.current.since, until: p.current.until });
+  assert.deepEqual(runRows(p.current).at(-1).dimensions, { since: p.current.since, until: p.current.until });
 });

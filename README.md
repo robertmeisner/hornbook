@@ -55,7 +55,7 @@ You need:
 
 From the parent directory of your project, clone Hornbook locally and use its CLI. Replace the clone URL and actor with your own. This setup does not run an AI workflow.
 
-To keep this project's builder on a specific version and update it by tag, see [A clone of hb for one project](docs/guide/getting-started.md#a-clone-of-hb-for-one-project).
+To keep this project's builder on a specific version and update it by tag, see [A clone of hb for one project](docs/guide/getting-started.md#a-clone-of-hb-for-one-project). Running the clone by path is its own kind of install: `hb doctor` reports it as this project's own clone, still warns about a different `hb` on PATH but gives it no global-install step, and when the clone is older than the release's builder the refusal says to fetch tags in the clone and check out that builder's version tag (or a newer one) there.
 
 ```sh
 git clone <hornbook-url> hornbook

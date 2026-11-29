@@ -47,7 +47,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Where work goes: branches and releases](guide/overview.md#where-work-goes-branches-and-releases)
 - [`guide/getting-started.md`](guide/getting-started.md): install it in a new project or one that already has code.
   - [Getting started](guide/getting-started.md#getting-started)
-    - [A clone of hb for one project](guide/getting-started.md#a-clone-of-hb-for-one-project) covers running hb by path and updating it by tag without a global install.
+    - [A clone of hb for one project](guide/getting-started.md#a-clone-of-hb-for-one-project) covers running hb by path and updating it by tag without a global install, the PATH warning it still gets, and the tag-based recovery when it is older than a release's builder.
   - [Adding it to a project that already has code](guide/getting-started.md#adding-it-to-a-project-that-already-has-code)
     - [Prerequisites](guide/getting-started.md#prerequisites)
     - [Before you start](guide/getting-started.md#before-you-start)

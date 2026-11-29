@@ -3110,7 +3110,15 @@ test('hb run --answer pins every recorded answer, calls Archon with the wait occ
   };
   let childEnv = null;
   const exec = (bin, args, opts) => { calls.push([bin, ...args]); childEnv = opts.env; answered = true; return { once: (event, cb) => { if (event === 'spawn') setImmediate(cb); }, unref: () => {} }; };
-  const result = await sourceApi.answerRun(project, RUN_UUID, 'claude:coord', { read, exec, bin: 'fake-archon', sleep: async () => {}, now: () => '2026-01-01T00:01:00.000Z' });
+  // The harness run this test runs in exports these already; drop them so only the answer route can supply them.
+  const saved = {};
+  for (const k of ['HB_INTEGRATION_BRANCH', 'HB_READONLY', 'HB_CLI', 'DISABLE_AUTOUPDATER', 'GIT_CONFIG_GLOBAL', 'HB_RUN_GIT_CONFIG_GLOBAL']) { saved[k] = process.env[k]; delete process.env[k]; }
+  let result;
+  try {
+    result = await sourceApi.answerRun(project, RUN_UUID, 'claude:coord', { read, exec, bin: 'fake-archon', sleep: async () => {}, now: () => '2026-01-01T00:01:00.000Z' });
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
   assert.equal(calls.length, 1);
   const [bin, ...args] = calls[0];
   assert.equal(bin, 'fake-archon');

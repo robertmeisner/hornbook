@@ -21,3 +21,16 @@ test('diagrams regenerate byte for byte', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(paths.map(path => readFileSync(path, 'utf8')), before);
 });
+
+// The visible text of a generated diagram: every <text> and <tspan> body, entities decoded.
+const visibleText = (svg) => [...svg.matchAll(/<(text|tspan)\b[^>]*>([^<]*)</g)].map(match => match[2]
+  .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')).join(' ');
+
+test('the workflow diagram shows the eight stages in order and the fast lane', () => {
+  const text = visibleText(readFileSync(new URL('../docs/assets/readme-workflow.svg', import.meta.url), 'utf8'));
+  const stages = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
+  const at = stages.map(stage => text.search(new RegExp(`\\b${stage}\\b`)));
+  assert.ok(at.every(index => index >= 0), `stages shown: ${stages.filter((_, i) => at[i] >= 0)}`);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, 'stages appear in order');
+  assert.match(text, /fast lane/i);
+});

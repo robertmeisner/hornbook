@@ -96,9 +96,10 @@ const archonExitedIn = (log) => {
 
 // Starts the supervisor outside this launcher's process tree. On POSIX a short-lived stager reads the spec, starts the
 // supervisor detached with its own session and process group, and exits, so the supervisor is reparented and a kill of the
-// launcher's tree (a parent walk, its shell or a queue) never reaches it. The stager runs without NODE_OPTIONS, which some
-// setups use to preload code that would end it; the supervisor gets that value back. Windows keeps the direct spawn: it has
-// no reparenting, and its job object already keeps the child detached.
+// launcher's tree (a parent walk, its shell or a queue) never reaches it. It waits for the supervisor to take the launch
+// attempt over before it exits, so the attempt never names the stager's dead pid while Archon starts. The stager runs
+// without NODE_OPTIONS, which some setups use to preload code that would end it; the supervisor gets that value back.
+// Windows keeps the direct spawn: it has no reparenting, and its job object already keeps the child detached.
 const STAGER = `const { spawn } = require('node:child_process');
 let spec = '';
 process.stdin.setEncoding('utf8');
@@ -109,10 +110,11 @@ process.stdin.on('end', () => {
   const options = env.HB_STAGE_NODE_OPTIONS;
   delete env.HB_STAGE_NODE_OPTIONS;
   if (options) env.NODE_OPTIONS = options; else delete env.NODE_OPTIONS;
-  const child = spawn(process.execPath, [process.argv[1], '--supervise'], { stdio: ['pipe', 'inherit', 'inherit'], detached: true, windowsHide: true, env });
+  const child = spawn(process.execPath, [process.argv[1], '--supervise'], { stdio: ['pipe', 'inherit', 'inherit', 'ipc'], detached: true, windowsHide: true, env });
   child.stdin.on('error', () => {});
+  child.on('message', () => process.exit(0));
+  child.on('exit', () => process.exit(0));
   child.stdin.end(spec);
-  child.unref();
 });`;
 function startSupervisor(project, env, log) {
   const fd = fs.openSync(log, 'a');
@@ -186,9 +188,11 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     throw e;
   }
   let exited = null;
-  let exitedAt = 0;
+  // The deadline bounds every wait and read: none starts after it, and none runs past it.
+  const deadline = performance.now() + timing.confirmMs;
   // Until the supervisor writes its pid line it has taken neither folder; a supervisor that never started, or exited
-  // before that line, leaves them to this launcher.
+  // before that line, leaves them to this launcher. A stager that exits cleanly may still have a supervisor starting, so
+  // the folders are kept until the confirmation deadline.
   const removeUnowned = () => {
     if (supervisorPidIn(log)) return;
     removeMessageFile(prep.messageFile?.dir);
@@ -203,11 +207,12 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     if (pid) return gone(pid) ? 'exited' : 'live';
     // A stager that could not run the supervisor reports the same reason the direct spawn's exit did.
     if (exited?.error || (exited?.code !== 0 && exited?.signal === null)) return 'exited';
-    if (exited && performance.now() - exitedAt > 10000) return 'failed';
+    // A clean stager exit may still precede the supervisor's pid line on a loaded machine: wait the whole confirmation.
+    if (exited && performance.now() >= deadline) return 'failed';
     return 'starting';
   };
-  child.on('exit', (code, signal) => { exited = { code, signal }; exitedAt = performance.now(); });
-  child.on('error', (e) => { exited = { error: e.message }; exitedAt = performance.now(); removeUnowned(); });
+  child.on('exit', (code, signal) => { exited = { code, signal }; });
+  child.on('error', (e) => { exited = { error: e.message }; removeUnowned(); });
   child.stdin.on('error', () => {});
   if (attempt && child.pid) {
     try {
@@ -242,8 +247,6 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
       supervisorPid: supervisorPidIn(log), ...(attempt && { deferred: !visibility?.settled || !!visibility.row }),
     };
   };
-  // The deadline bounds every wait and read: none starts after it, and none runs past it.
-  const deadline = performance.now() + timing.confirmMs;
   let line;
   for (;;) {
     line = launchLine(project, (r) => r.launch === launch);
@@ -360,7 +363,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     throw e;
   }
   let exited = null;
-  let exitedAt = 0;
+  const deadline = performance.now() + timing.confirmMs;
   const removeUnownedMessage = () => {
     if (!messageFile || supervisorPidIn(log)) return;
     removeMessageFile(messageFile.dir);
@@ -371,17 +374,17 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     if (pid) return gone(pid) ? 'exited' : 'live';
     // A stager that could not run the supervisor reports the same reason the direct spawn's exit did.
     if (exited?.error || (exited?.code !== 0 && exited?.signal === null)) return 'exited';
-    if (exited && performance.now() - exitedAt > 10000) return 'failed';
+    // A clean stager exit may still precede the supervisor's pid line on a loaded machine: wait the whole confirmation.
+    if (exited && performance.now() >= deadline) return 'failed';
     return 'starting';
   };
   // The intermediate this launcher spawned may exit at once; only the supervisor's pid line shows its own liveness.
-  child.on('exit', (code, signal) => { exited = { code, signal }; exitedAt = performance.now(); });
-  child.on('error', (e) => { exited = { error: e.message }; exitedAt = performance.now(); removeUnownedMessage(); });
+  child.on('exit', (code, signal) => { exited = { code, signal }; });
+  child.on('error', (e) => { exited = { error: e.message }; removeUnownedMessage(); });
   child.stdin.on('error', () => {});
   child.stdin.end(JSON.stringify(spec));
   child.stdin.unref?.();
   child.unref();
-  const deadline = performance.now() + timing.confirmMs;
   const remaining = (cap) => Math.max(1, Math.floor(Math.min(cap, deadline - performance.now())));
   const fail = (reason, id = adopt ? launchLine(project, (r) => r.launch === launch)?.run ?? null : prep.runId) => {
     removeUnownedMessage();
@@ -493,6 +496,8 @@ export async function supervise() {
   if (workflowSourceDir) process.on('exit', () => removeTempDir(workflowSourceDir));
   if (view) process.on('exit', () => restoreBaseView(project, view, null, true));
   const out = (text) => fs.writeSync(1, text);
+  // The channel to the stager is this supervisor's own and must not reach the run child.
+  delete process.env.NODE_CHANNEL_FD;
   const env = runEnvOf(process.env);
   delete process.env.HB_RUN_GIT_CONFIG_GLOBAL;
   // The run child and its steps keep the read-only backlog; the supervisor's own recording of the ended run writes to it.
@@ -529,6 +534,11 @@ export async function supervise() {
   const beat = () => out(`heartbeat ${token} ${new Date().toISOString()}\n`);
   out(`supervisor-pid ${process.pid}\n`);
   beat();
+  // The launcher handed the attempt to the stager that started this supervisor; take it over before Archon starts so the
+  // attempt names a live process even if the launcher and the stager are gone (a stopped queue). The stager waits for
+  // this message before it exits, so the attempt never names its dead pid with no handoff.
+  if (attempt) { try { handoffTaskAttempt(attempt, process.pid); } catch { /* spawnTaskArchon hands it to Archon below */ } }
+  try { process.send?.('owned', () => {}); } catch { /* the stager is already gone */ }
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env } };
@@ -675,15 +685,16 @@ export async function supervise() {
     }
     process.exit(code ?? 1);
   };
-  // Whether a verdict line for this run and this attempt is already in runs.jsonl: recording it again would change
-  // nothing. A resumed run keeps its id, so an earlier attempt's verdict must not stand in for this one.
+  // Whether a terminal verdict line for this run and this attempt is already in runs.jsonl: recording it again would
+  // change nothing. A paused line records no receipt, so a run that pauses, is checked and is then answered must record
+  // again when it ends. A resumed run keeps its id, so an earlier attempt's verdict must not stand in for this one.
   const currentAttempt = Number(continuation?.attempt) || 0;
   const recordedVerdict = () => {
     try {
       return fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').some((line) => {
         try {
           const row = JSON.parse(line);
-          return row.run === runId && (Number(row.attempt) || 0) === currentAttempt && ['passed', 'blocked', 'paused', 'cancelled', 'continued'].includes(row.verdict);
+          return row.run === runId && (Number(row.attempt) || 0) === currentAttempt && ['passed', 'blocked', 'cancelled', 'continued'].includes(row.verdict);
         } catch { return false; }
       });
     } catch { return false; }

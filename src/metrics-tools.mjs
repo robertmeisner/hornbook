@@ -1106,12 +1106,12 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
   };
 
   pushToolCatalogueRows({}, totalBucket, runGaps);
-  for (const wf of [...byWorkflow.keys()].sort()) pushToolCatalogueRows({ workflow: wf }, byWorkflow.get(wf));
-  for (const key of groupKeys) pushToolCatalogueRows(groupDimensionsOf(key), byGroup.get(key));
+  for (const wf of [...byWorkflow.keys()].sort()) pushToolCatalogueRows({ workflow: wf }, byWorkflow.get(wf), runGaps);
+  for (const key of groupKeys) pushToolCatalogueRows(groupDimensionsOf(key), byGroup.get(key), runGaps);
 
   pushComponentCatalogueRows({}, totalComponents, runGaps);
-  for (const wf of [...wfComponents.keys()].sort()) pushComponentCatalogueRows({ workflow: wf }, wfComponents.get(wf));
-  for (const key of groupKeys) pushComponentCatalogueRows(groupDimensionsOf(key), groupComponents.get(key));
+  for (const wf of [...wfComponents.keys()].sort()) pushComponentCatalogueRows({ workflow: wf }, wfComponents.get(wf), runGaps);
+  for (const key of groupKeys) pushComponentCatalogueRows(groupDimensionsOf(key), groupComponents.get(key), runGaps);
 
   return {
     catalogueRows,

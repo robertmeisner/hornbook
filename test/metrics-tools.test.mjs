@@ -822,6 +822,12 @@ test('N2: a project-level evidence gap reaches workflow and grouped tool and com
           type: 'hook_success', hookEvent: 'SessionStart', command: 'node .claude/skills/hb-core/hooks/session-start.mjs',
           stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: '# Effective harness policy' } }),
         }, SID),
+        claudeAssistant('g-a1', '2026-11-03T10:00:01.000Z', [
+          { type: 'tool_use', id: 'g-t1', name: 'Read', input: { file_path: 'a.mjs' } },
+        ], SID),
+        claudeUser('g-u1', '2026-11-03T10:00:01.050Z', [
+          { type: 'tool_result', tool_use_id: 'g-t1', is_error: false, content: 'ok' },
+        ], SID),
       ],
     },
   });
@@ -834,7 +840,7 @@ test('N2: a project-level evidence gap reaches workflow and grouped tool and com
   const wfTool = findRow('tools.calls', (d) => d.workflow === 'hornbook-task');
   assert.equal(wfTool.sourceCoverage, 'partial');
   assert.equal(wfTool.eligibleCount, null);
-  assert.equal(wfTool.value, 0);
+  assert.equal(wfTool.value, 1);
   const groupTool = findRow('tools.calls', (d) => d.since !== undefined);
   assert.equal(groupTool.sourceCoverage, 'partial');
   assert.equal(groupTool.eligibleCount, null);

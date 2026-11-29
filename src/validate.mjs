@@ -2,38 +2,63 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ARCHON_DISABLED, archonEnv } from './archon.mjs';
-import { engineHome, engineTag, providerReceipts } from './archon-home.mjs';
+import { PROVIDER_RECEIPTS, engineHome, engineTag, providerReceipts } from './archon-home.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { install, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { git, readJson, run, sha256 } from './util.mjs';
 
-// The receipt folder's files, verified against the receipt's hashes, copied into a throwaway home. A damaged or missing
-// executable is not reused, so validation reports the missing provider instead of testing something else.
+const inside = (file, dir) => {
+  const rel = path.relative(dir, file);
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+// The receipt, and the files it records, verified against the receipt's hashes and copied into a throwaway home. Archon
+// keeps a provider's files beside the receipt tree, under the home's plugins folder, and resolves them from there, so
+// the receipt folder alone is not enough. A damaged or missing executable is not reused, so validation reports the
+// missing provider instead of testing something else.
 function reuseProvider(receipt, intoHome) {
   const folder = path.dirname(receipt.receipt);
   const relative = path.relative(receipt.home, folder);
+  const filesRoot = path.join(receipt.home, PROVIDER_RECEIPTS[0]);
+  const filesInto = path.join(intoHome, PROVIDER_RECEIPTS[0]);
   const data = readJson(receipt.receipt, null);
-  for (const file of data?.files ?? []) {
+  const files = Array.isArray(data?.files) ? data.files : [];
+  for (const file of files) {
     if (typeof file?.path !== 'string' || typeof file?.sha256 !== 'string') return false;
-    const source = path.join(folder, file.path);
+    const source = path.join(filesRoot, file.path);
+    if (!inside(source, filesRoot) || !inside(path.join(filesInto, file.path), filesInto)) return false;
     try { if (sha256(fs.readFileSync(source)) !== file.sha256) return false; } catch { return false; }
   }
   const target = path.join(intoHome, relative);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.cpSync(folder, target, { recursive: true });
+  for (const file of files) {
+    const destination = path.join(filesInto, file.path);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.cpSync(path.join(filesRoot, file.path), destination, { recursive: true });
+  }
   return true;
+}
+
+// Every provider the release can run on: its default and configured providers plus each provider its step mapping
+// names, so a provider a workflow's steps use is seeded even when archon.providers does not list it.
+function releaseProviders(release) {
+  const archon = release.archon ?? {};
+  const mapped = Object.values(archon.models ?? {}).flatMap((nodes) => Object.values(nodes ?? {}).map((pick) => pick?.provider));
+  return [...new Set([...(archon.providers ?? []), archon.provider, ...mapped].filter((id) => typeof id === 'string' && id))];
 }
 
 // The candidate's providers for its own tag, verified and copied from the selected engine's home into the disposable
 // home validation uses, so the live home is never opened or written.
 function seedProviders(release, home) {
   const version = release.tools?.archon?.version;
-  const wanted = release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []);
+  const wanted = releaseProviders(release);
   if (!version || !wanted.length) return;
   const source = engineHome(version);
+  const receipts = providerReceipts(source);
   for (const provider of wanted) {
-    const receipt = providerReceipts(source).find((r) => r.id === provider && r.tag === engineTag(version));
+    const receipt = receipts.find((r) => r.id === provider && r.tag === engineTag(version));
     if (receipt) reuseProvider(receipt, home);
   }
 }

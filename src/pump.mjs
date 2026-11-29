@@ -12,7 +12,8 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { launchesInProgress } from './activation.mjs';
-import { ACTIVE, archonJson, gone, resolveTaskLaunch, taskScript } from './archon.mjs';
+import { ACTIVE, archonJson, gone, resolveTaskLaunch, taskScript, workflowSteps } from './archon.mjs';
+import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { run } from './util.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -100,6 +101,7 @@ export function launchingTasks(project, since) {
 //   rows of an older task script)    brief() -> the ledger's brief
 //   running(options?) -> the tasks hb's own run records list as running, or null when those records are not known
 //   launches(since) -> { tasks, unnamed }: launchingTasks(since), and the launches Archon has not named yet as { name, pid }
+//   holds?(workflow) -> the provider-route holds that workflow uses, [] when none; optional, and without it nothing is held
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing.
 export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now() }) {
@@ -108,6 +110,24 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   const need = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(`NEEDS COORDINATOR: ${text}`); } };
   const once = (key) => !memo.tried.has(key) && !!memo.tried.add(key);
   const tell = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(text); } };
+  // The provider-route holds of one workflow, read once per cycle and said once per route per cycle: a held route keeps
+  // this pump from starting any run that uses it, while work on the other routes goes on as before. Without the optional
+  // io.holds fact the pump behaves as it did.
+  const holds = new Map();
+  const saidHolds = new Set();
+  const heldRoutes = (workflow) => {
+    if (!io.holds) return [];
+    if (!holds.has(workflow)) {
+      const found = io.holds(workflow) ?? [];
+      holds.set(workflow, found);
+      for (const hold of found) {
+        if (saidHolds.has(hold.route)) continue;
+        saidHolds.add(hold.route);
+        say(holdLine(hold, actor));
+      }
+    }
+    return holds.get(workflow);
+  };
   // hb's run records, read again right before each claim and start: a launch begun by hand after this cycle read Archon's
   // list is not in it. A held task is no failed start; a later cycle tries it again. A launch Archon has not named yet
   // does not say its task, so it holds every groom and adjudication.
@@ -305,7 +325,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       const since = Date.parse(claims.get(n.id)?.since);
       if (Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since)) deferred.delete(n.id);
       else {
-        if (!Number.isFinite(since) || live('hornbook-task').length >= builds || !mine(n.id, 'its build') || !unlisted(n.id, pending.fromReady) || held(n.id, 'build')) continue;
+        if (!Number.isFinite(since) || live('hornbook-task').length >= builds || !mine(n.id, 'its build') || !unlisted(n.id, pending.fromReady) || held(n.id, 'build') || heldRoutes('hornbook-task').length) continue;
         const result = await startBuild(n.id, pending, true);
         if (result !== false || pending.fromReady) continue;
         once(`idle:${n.id}`);
@@ -314,7 +334,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
     // step (c) and the grooms count, and a task not started keeps the line below.
     if (idle(n) && mine(n.id, 'its build') && live('hornbook-task').length < builds && !memo.tried.has(`idle:${n.id}`)) {
-      if (held(n.id, 'build')) continue;
+      if (held(n.id, 'build') || heldRoutes('hornbook-task').length) continue;
       once(`idle:${n.id}`);
       const claim = readStatus(n.id)?.claim;
       const receipt = claim?.actor?.id === actor && claim.at === claims.get(n.id)?.since ? claim.receipt : undefined;
@@ -371,14 +391,17 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     else if (adjudication && adjudication.started >= groom.started) {
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
-    } else if (!memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && once(`adjudicate:${groom.id}`)) await started('adjudication', 'hornbook-adjudicate', t.id);
+    } else if (!memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) await started('adjudication', 'hornbook-adjudicate', t.id);
   }
 
   // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
   // build place at all, or when the ledger proposes fewer tasks than it has free places, nothing more is READY to
   // build, and the grooms are not held back by the builds.
   let nb = live('hornbook-task').length, noneReady = builds === 0;
-  if (nb < builds && !memo.tried.has('build-start-failed')) {
+  // A held build route fills no place, so it neither claims a READY task nor keeps the grooms back: work on the free
+  // routes goes on while the READY tasks wait.
+  if (builds > 0 && heldRoutes('hornbook-task').length) noneReady = true;
+  else if (nb < builds && !memo.tried.has('build-start-failed')) {
     let proposed = { ids: [], free: 0 };
     try { proposed = io.propose(builds - nb); } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
     noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
@@ -397,6 +420,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   let ng = live('hornbook-groom').length;
   for (const t of refining) {
     if (ng >= grooms || !(nb > ng || noneReady)) break;
+    if (heldRoutes('hornbook-groom').length) break;
     // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
     // for one more, after the wait, and the key names it so that the pump starts it once.
     if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
@@ -558,6 +582,13 @@ function projectIo(project, actor) {
     status: (id) => taskScript(project, ['status', id, '--no-fetch', '--json']),
     running: (options) => runningTasks(project, options)?.running ?? null,
     launches: (since) => ({ tasks: launchingTasks(project, since), unnamed: launchesInProgress(project) }),
+    // The same holds hb run admits against: this project's state folder and Archon's own run list, read for one workflow.
+    holds(workflow) {
+      let steps;
+      try { steps = workflowSteps(project, workflow); } catch { return []; }
+      const runs = archonJson(project, ['workflow', 'runs', '--limit', '1000']).runs;
+      return holdsForWorkflow(project, workflow, { steps, runs, readDetail: (id) => archonJson(project, ['workflow', 'get', id, '--verbose']) });
+    },
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
   };
 }

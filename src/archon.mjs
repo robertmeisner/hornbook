@@ -32,6 +32,7 @@ import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repo
 import { stillWorking, withProgress } from './progress.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
+import { holdRefusal, holdsForWorkflow, recordHolds } from './route-hold.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -740,6 +741,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   };
   recovery?.verify();
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
+  // A credits-exhausted failure, or a limit whose reset is later than the five-minute window, is kept in the project
+  // state folder from the check that recorded it: a launch-time read of the journal cannot see either later.
+  recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [] });
   recovery?.verify();
   appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
   return record;
@@ -2062,6 +2066,12 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     if (warning) console.error(warning);
   }
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000'], undefined, release);
+  // A route is held by a quota wait this project's run list shows, a fresh failure it recorded, or an uncleared credits
+  // hold. A launch waits when one of the workflow's own step routes is held; other workflows start as before.
+  const held = holdsForWorkflow(project, workflow, {
+    steps: aiSteps, runs: listing.runs, readDetail: (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], queryTimeout, release),
+  });
+  if (held.length) throw new Error(holdRefusal(held[0], actor));
   const baselineRuns = guardedTaskLaunch?.rows ?? (namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout, release), listing) : listing.runs);
   const before = new Set(baselineRuns.map((r) => r.id));
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.

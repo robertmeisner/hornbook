@@ -1,0 +1,236 @@
+// Provider-route holds: the recorded failures, the Archon quota wait and the stored credits hold that keep a launch
+// from starting into a provider that has just said it has no allowance left.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test, { after } from 'node:test';
+import { prepareRun, runWorkflow } from '../src/archon.mjs';
+import { statePath } from '../src/names.mjs';
+import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdsForWorkflow, recordHolds, routeHolds } from '../src/route-hold.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const NOW = Date.parse('2026-11-29T12:00:00Z');
+const iso = (ms) => new Date(ms).toISOString();
+const ROUTE = 'claude/claude-sonnet-5-5';
+const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+
+// A project with only its state folder: enough for the recorded failures, the stored holds and the clear command.
+function stateProject() {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'state-'));
+  fs.mkdirSync(statePath(project), { recursive: true });
+  return project;
+}
+
+// One blocked run as `hb run --check` records it: its journal row and the run record it links.
+function blockedRun(project, { id = 'run-1', at, errors, bindings }) {
+  const artifacts = path.join(project, 'artifacts', 'runs', id);
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: id, verdict: 'blocked', completedAt: at, nodeErrors: errors, bindings }));
+  const journal = statePath(project, 'runs.jsonl');
+  fs.appendFileSync(journal, `${JSON.stringify({ run: id, workflow: 'hornbook-task', verdict: 'blocked', at, artifacts })}\n`);
+}
+
+const claudeBinding = { provider: 'claude', requestedModel: 'claude-sonnet-5-5' };
+
+test('a usage limit with a named reset holds its route until that time', () => {
+  const project = stateProject();
+  blockedRun(project, {
+    at: iso(NOW - 60000),
+    errors: { implement: 'provider usage limit reached; the limit resets at 2026-12-01T00:00:00Z' },
+    bindings: { implement: claudeBinding },
+  });
+  const holds = routeHolds(project, { now: NOW });
+  assert.equal(holds.length, 1);
+  assert.equal(holds[0].route, ROUTE);
+  assert.equal(holds[0].until, '2026-12-01T00:00:00.000Z');
+  // A reset later than the five-minute window is kept in the state folder by the check that recorded it, so the hold is
+  // still read six minutes after the failure, once the journal row has left the window.
+  recordHolds(project, { run: 'run-1', at: iso(NOW - 60000), nodes: [{ state: 'failed',
+    error: 'provider usage limit reached; the limit resets at 2026-12-01T00:00:00Z',
+    execution: { binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } }] });
+  assert.deepEqual(routeHolds(project, { now: NOW + 6 * 60000 }).map((h) => h.route), [ROUTE]);
+  assert.equal(routeHolds(project, { now: NOW + 6 * 60000 })[0].until, '2026-12-01T00:00:00.000Z');
+  // A reset the text names earlier than the window does not shorten the five-minute hold.
+  recordHolds(project, { run: 'run-2', at: iso(NOW), nodes: [{ state: 'failed',
+    error: 'usage limit reached; it resets at 2026-11-29T12:00:30Z',
+    execution: { binding: { provider: 'codex', model: { requested: 'gpt-6.2-sol' } } } }] });
+  assert.equal(JSON.parse(fs.readFileSync(statePath(project, 'route-holds.json'), 'utf8'))['codex/gpt-6.2-sol'], undefined);
+});
+
+test('a 429 and a usage limit with no reset hold five minutes from the recorded time', () => {
+  const project = stateProject();
+  blockedRun(project, { id: 'run-429', at: iso(NOW - 2 * 60000),
+    errors: { implement: 'Gemini API error: 429 Too Many Requests' }, bindings: { implement: claudeBinding } });
+  blockedRun(project, { id: 'run-limit', at: iso(NOW - 60000),
+    errors: { review: "you've hit your usage limit; try again later" },
+    bindings: { review: { provider: 'codex', requestedModel: 'gpt-6.2-sol' } } });
+  const holds = new Map(routeHolds(project, { now: NOW }).map((h) => [h.route, h]));
+  assert.equal(holds.size, 2);
+  assert.equal(holds.get(ROUTE).until, iso(NOW - 2 * 60000 + HOLD_MS));
+  assert.equal(holds.get('codex/gpt-6.2-sol').until, iso(NOW - 60000 + HOLD_MS));
+  // The window from each failure still holds until it ends.
+  assert.deepEqual(routeHolds(project, { now: NOW + 2 * 60000 }).map((h) => h.route).sort(), [ROUTE, 'codex/gpt-6.2-sol'].sort());
+  // A bare number that is not a status holds nothing.
+  const other = stateProject();
+  blockedRun(other, { at: iso(NOW - 1000), errors: { implement: 'spent 1429 tokens' }, bindings: { implement: claudeBinding } });
+  assert.deepEqual(routeHolds(other, { now: NOW }), []);
+});
+
+test('a workflow whose steps are only on codex/gpt-6.2-sol is not held', () => {
+  const project = stateProject();
+  blockedRun(project, { at: iso(NOW - 60000), errors: { implement: 'usage limit reached' }, bindings: { implement: claudeBinding } });
+  assert.deepEqual(holdsForWorkflow(project, 'demo', { steps: [{ provider: 'codex', model: 'gpt-6.2-sol' }], now: NOW }), []);
+  assert.deepEqual(holdsForWorkflow(project, 'demo', { steps: [{ provider: 'claude', model: 'claude-sonnet-5-5' }], now: NOW }).map((h) => h.route), [ROUTE]);
+});
+
+test('each credits wording is stored in the project state folder and a later read still finds it', () => {
+  for (const [i, wording] of CREDITS_WORDINGS.entries()) {
+    const project = stateProject();
+    const changed = recordHolds(project, {
+      run: `credits-${i}`, at: iso(NOW),
+      nodes: [{ state: 'failed', error: `provider failed: ${wording}`, execution: { binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } }],
+    });
+    assert.equal(changed, true, wording);
+    const stored = JSON.parse(fs.readFileSync(statePath(project, 'route-holds.json'), 'utf8'))[ROUTE];
+    assert.equal(stored.route, ROUTE);
+    assert.equal(stored.run, `credits-${i}`);
+    assert.equal(stored.until, null);
+    assert.ok(stored.error.startsWith('provider failed:'));
+    const later = routeHolds(project, { now: NOW + 30 * 86400000 });
+    assert.deepEqual(later.map((h) => h.route), [ROUTE], wording);
+    assert.equal(later[0].credits, true);
+  }
+});
+
+// A stand-in Archon: a copied node binary under tools/archon/, with a --require shim that answers the run list and a run
+// detail from files this test writes, and records every invocation.
+const platform = `${process.platform}-${process.arch}`;
+const archonRoot = fs.mkdtempSync(path.join(TEST_TMP, 'route-hold-archon-'));
+const home = path.join(archonRoot, 'home');
+const STATE = path.join(archonRoot, 'state');
+const standIn = path.join(home, `.dev-harness/tools/archon/test/${path.basename(process.execPath)}`);
+fs.mkdirSync(path.dirname(standIn), { recursive: true });
+fs.mkdirSync(STATE);
+fs.copyFileSync(process.execPath, standIn);
+const shim = path.join(archonRoot, 'shim.cjs');
+fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+  // process.argv is [node, "workflow", <subcommand>, ...]: the binary's first argument is the workflow command.
+  const fs = require('fs'), path = require('path');
+  const f = (n) => path.join(${JSON.stringify(STATE)}, n);
+  const out = (o) => fs.writeSync(1, JSON.stringify(o));
+  const [sub, id] = process.argv.slice(2);
+  fs.appendFileSync(f('argv.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');
+  if (sub === 'status') out({ runs: [] });
+  else if (sub === 'runs') out(JSON.parse(fs.readFileSync(f('runs.json'), 'utf8')));
+  else if (sub === 'get') out(JSON.parse(fs.readFileSync(f('details.json'), 'utf8'))[id]);
+  process.exit(0);
+}`);
+after(() => fs.rmSync(archonRoot, { recursive: true, force: true, maxRetries: 10 }));
+
+function setLog(project) {
+  fs.writeFileSync(path.join(STATE, 'runs.json'), JSON.stringify({ runs: [], total: 0 }));
+  fs.writeFileSync(path.join(STATE, 'details.json'), JSON.stringify({}));
+  fs.rmSync(path.join(STATE, 'argv.jsonl'), { force: true });
+}
+
+// Runs fn with the stand-in Archon in place.
+async function standInArchon(fn) {
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home;
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  try { return await fn(); }
+  finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+}
+
+// A project with an active release whose pinned Archon is the stand-in, and an installed workflow on one route.
+function archonProject(name, provider, model) {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'launch-'));
+  const state = statePath(project);
+  fs.mkdirSync(path.join(state, 'releases', 'rel-B'), { recursive: true });
+  fs.writeFileSync(path.join(state, 'active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
+  fs.writeFileSync(path.join(state, 'releases', 'rel-B', 'release.json'), JSON.stringify({
+    id: 'rel-B', archon: { provider, model, effort: 'high' },
+    tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
+  }));
+  const dir = path.join(project, '.archon/workflows/hornbook', name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${name}.yaml`), `name: ${name}\nprovider: ${provider}\nmodel: ${model}\nnodes:\n  - id: implement\n    prompt: do it\n`);
+  setLog(project);
+  return project;
+}
+
+const runArgv = () => (fs.existsSync(path.join(STATE, 'argv.jsonl'))
+  ? fs.readFileSync(path.join(STATE, 'argv.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const options = { noWorktree: true, actor: 'claude:tester' };
+
+test('a paused quota wait with a future resumeAt holds a launch on its waiting node route and names resumeAt', async () => {
+  const project = archonProject('demo', 'claude', 'claude-sonnet-5-5');
+  fs.writeFileSync(path.join(STATE, 'runs.json'), JSON.stringify({ runs: [{
+    id: 'paused-run', workflow_name: 'hornbook-groom', status: 'paused', started_at: '2000-01-01T00:00:00Z',
+    metadata: { wait: { kind: 'quota', nodeId: 'review', resumeAt: '2099-01-02T00:00:00.000Z', waitingSince: '2026-11-29T11:00:00Z' } },
+  }], total: 1 }));
+  fs.writeFileSync(path.join(STATE, 'details.json'), JSON.stringify({ 'paused-run': {
+    id: 'paused-run', nodes: [{ nodeId: 'review', state: 'running', execution: { binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } }],
+  } }));
+  await assert.rejects(standInArchon(() => runWorkflow(project, 'demo', '', options)), (e) => {
+    assert.match(e.message, /nothing launched: claude\/claude-sonnet-5-5/);
+    assert.match(e.message, /quota wait/);
+    assert.match(e.message, /2099-01-02T00:00:00.000Z/);
+    return true;
+  });
+  assert.equal(runArgv().some((args) => args[0] === 'run'), false);
+});
+
+test('a past resumeAt holds nothing and a run with no step on the held route returns its prepared launch', async () => {
+  const project = archonProject('demo', 'claude', 'claude-sonnet-5-5');
+  fs.writeFileSync(path.join(STATE, 'runs.json'), JSON.stringify({ runs: [{
+    id: 'paused-run', workflow_name: 'hornbook-groom', status: 'paused', started_at: '2000-01-01T00:00:00Z',
+    metadata: { wait: { kind: 'quota', nodeId: 'review', resumeAt: '2000-01-01T00:00:00.000Z' } },
+  }], total: 1 }));
+  fs.writeFileSync(path.join(STATE, 'details.json'), JSON.stringify({ 'paused-run': {
+    id: 'paused-run', nodes: [{ nodeId: 'review', execution: { binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } }],
+  } }));
+  const prep = await standInArchon(() => prepareRun(project, 'demo', '', options));
+  assert.deepEqual(prep.where, ['--no-worktree']);
+
+  // A credits hold on the claude route does not hold a codex-only workflow.
+  fs.writeFileSync(path.join(statePath(project), 'route-holds.json'), JSON.stringify({ [ROUTE]: {
+    route: ROUTE, run: 'old', at: iso(NOW), until: null, error: 'Credit balance is too low',
+  } }));
+  const other = archonProject('codex-demo', 'codex', 'gpt-6.2-sol');
+  fs.writeFileSync(path.join(statePath(other), 'route-holds.json'), JSON.stringify({ [ROUTE]: {
+    route: ROUTE, run: 'old', at: iso(NOW), until: null, error: 'Credit balance is too low',
+  } }));
+  const free = await standInArchon(() => prepareRun(other, 'codex-demo', '', options));
+  assert.deepEqual(free.where, ['--no-worktree']);
+});
+
+test('prepareRun refuses a credits hold with the route and the clear command, and clearing admits the launch', async () => {
+  const project = archonProject('demo', 'claude', 'claude-sonnet-5-5');
+  fs.writeFileSync(path.join(statePath(project), 'route-holds.json'), JSON.stringify({ [ROUTE]: {
+    route: ROUTE, run: 'run-1', at: iso(NOW), until: null, error: 'prepayment credits are depleted',
+  } }));
+  await assert.rejects(standInArchon(() => runWorkflow(project, 'demo', '', options)), (e) => {
+    assert.match(e.message, /nothing launched: claude\/claude-sonnet-5-5/);
+    assert.match(e.message, /credits are exhausted/);
+    assert.match(e.message, /hb run --clear-route-hold claude\/claude-sonnet-5-5 --as claude:tester/);
+    return true;
+  });
+  assert.equal(runArgv().some((args) => args[0] === 'run'), false);
+
+  // The command clears the stored hold and names the route; a second call says nothing was held.
+  const clear = () => spawnSync(process.execPath, [CLI, 'run', '--clear-route-hold', ROUTE, '--as', 'claude:tester', '--project', project],
+    { cwd: project, encoding: 'utf8', env: { ...process.env }, windowsHide: true });
+  const first = clear();
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, new RegExp(`cleared ${ROUTE.replace('/', '\\/')}`));
+  assert.equal(clearHold(project, ROUTE), false);
+  const second = clear();
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(second.stdout, new RegExp(`nothing was held on ${ROUTE.replace('/', '\\/')}`));
+
+  // A launch that uses the route is admitted once the hold is gone.
+  const prep = await standInArchon(() => prepareRun(project, 'demo', '', options));
+  assert.deepEqual(prep.where, ['--no-worktree']);
+});

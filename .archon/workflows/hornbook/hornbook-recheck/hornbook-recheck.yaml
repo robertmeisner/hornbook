@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.279 2d586ec0e5256329ef1c3469b078a0fc8e097fa3f6b331c0c4c5d23f2e6e78ff
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.280 b6ddc986a0825de29d35e72c054700d65fc1363b35fd8e32acd051d6a2e1309e
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -52,7 +52,6 @@ nodes:
         wholeChangeRead: { type: boolean }
       required: [selected, newFindings, wholeChangeRead]
       additionalProperties: false
-    maxBudgetUsd: 19.19
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You have no earlier context and you decide nothing: you recheck, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It names the recheck target, the selected findings and why the target needs a recheck. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/, the task is in $ARTIFACTS_DIR/evidence/task.json, and the task file itself is copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
@@ -86,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.279 2d586ec0e5256329ef1c3469b078a0fc8e097fa3f6b331c0c4c5d23f2e6e78ff
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.280 b6ddc986a0825de29d35e72c054700d65fc1363b35fd8e32acd051d6a2e1309e
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

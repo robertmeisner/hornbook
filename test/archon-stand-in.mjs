@@ -92,6 +92,8 @@ if (process.argv.includes('--supervise')) {
   // The run wrote its own record at its start; this stop checks that the pid still names it before signalling (DH-174).
   // The stop is asynchronous, so node is kept from loading its main module and a limit turns a stuck stop into a refusal.
   if (sub === 'cancel' && !has('cancel.keep')) {
+    // A fixture with no live Archon process (stale-run-checkpoint) confirms the cancel without one.
+    if (has('cancel.succeeds')) { set(id, 'cancelled'); process.exit(0); }
     let record;
     try { record = JSON.parse(fs.readFileSync(f('run.pid'), 'utf8')); } catch { process.exit(1); }
     if (has('cancel.refuse-live')) { try { process.kill(record.pid, 0); process.exit(1); } catch {} }

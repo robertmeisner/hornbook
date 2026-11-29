@@ -16,15 +16,27 @@ const NOW = ['--now', '2026-11-04T12:00:00.000Z'];
 const READS = ['ls-tree', 'cat-file', 'log'];
 const GATES = ['merge-base', 'rev-list', 'diff', 'patch-id'];
 
-// Runs the task script with the git counter; `script` defaults to the clone's .harness/bin copy.
-// A process: the counter counts the git processes of one program run, and `script` runs another script version.
+// Runs the task script with the git counter. A plain run calls it in this process, counting the git processes with the
+// same spawnSync patch; `script` runs another script version as a process.
 function counted(project, args, { as, env = {}, script } = {}) {
-  const log = path.join(tmp(), 'git.log');
-  const res = script
-    ? spawnSync(process.execPath, [...COUNTER, path.join(script, 'task.mjs'), ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_FETCH_WINDOW: '0', HB_PROJECT: project, HB_TEST_GIT_LOG: log, ...env }, windowsHide: true })
-    : run(project, args, { as, nodeArgs: COUNTER, env: { HB_TEST_GIT_LOG: log, ...env } });
+  const gits = [];
+  if (script) {
+    const log = path.join(tmp(), 'git.log');
+    const res = spawnSync(process.execPath, [...COUNTER, path.join(script, 'task.mjs'), ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_FETCH_WINDOW: '0', HB_PROJECT: project, HB_TEST_GIT_LOG: log, ...env }, windowsHide: true });
+    assert.equal(res.status, 0, res.stderr);
+    gits.push(...(fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []));
+    return { out: res.stdout, gits, cmds: gits.map((g) => g.args[0]) };
+  }
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, a, options) {
+    const result = original.call(this, command, a, options);
+    if (command === 'git') gits.push({ args: a, status: result.status });
+    return result;
+  };
+  syncBuiltinESMExports();
+  let res;
+  try { res = run(project, args, { as, env }); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
   assert.equal(res.status, 0, res.stderr);
-  const gits = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return { out: res.stdout, gits, cmds: gits.map((g) => g.args[0]) };
 }
 const none = (cmds, banned) => assert.deepEqual(cmds.filter((c) => banned.includes(c)), []);

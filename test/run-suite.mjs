@@ -67,7 +67,7 @@ const QUICK_NAMES = [
   'hb-archon', 'hb-coordinator', 'host-release', 'implement-config', 'integrate-fixture-publication', 'integrate', 'isolation',
   'jev-build', 'jev-evidence',
   // DH-1168's tool and component metrics test uses disposable synthetic fixtures and ran in 2.5 s solo on 2026-11-29.
-  'metrics-tools', 'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
+  'metrics-reliability', 'metrics-tools', 'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
   'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
   'run-builder', 'run-release', 'run-reused-skills', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.

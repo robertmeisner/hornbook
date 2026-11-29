@@ -38,6 +38,7 @@ function success(result) {
   return result.stdout;
 }
 const json = (project, ...args) => JSON.parse(success(invoke(project, [...args, '--json'])));
+// DH-1165 adds reliability rows to every window; these tests read the run counts.
 const runRows = (window) => window.rows.filter(({ measureId }) => measureId === 'runs.count');
 const rows = (window) => runRows(window).map(({ dimensions, value }) => [dimensions, value]);
 

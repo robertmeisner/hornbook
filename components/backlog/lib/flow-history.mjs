@@ -3,7 +3,7 @@
 // incrementally without writing refs, caches or working files, and derives leaf stage stays,
 // human decision waits, completions and explicit coverage gaps.
 import { spawnSync } from 'node:child_process';
-import { STATUSES, openQuestions, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
+import { STATUSES, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
 import { isId } from './cache.mjs';
 import { BRANCH } from './ledger.mjs';
 import { resolveWorkflowRoute, workflowConfig } from './remotes.mjs';

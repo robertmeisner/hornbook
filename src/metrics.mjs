@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metrics-costs.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
@@ -162,8 +163,9 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...ledger.links.get(entry.run) ?? [], provenanceTask]);
     runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release, usage });
   }
-  return { runs, launches, statuses, activations: activation.activations,
-    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage } };
+  const reliability = readReliability(content, { timestamp, readRecord });
+  return { runs, launches, statuses, activations: activation.activations, reliability,
+    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, reliability: { undated: reliability.undated } } };
 }
 
 export const metricCatalogue = {
@@ -175,9 +177,11 @@ export const metricCatalogue = {
     calculate(runs) { return runs.length; },
   },
   ...costMeasures,
+  ...reliabilityCatalogue,
 };
 
-function countWindow({ runs, coverage }, [since, until], by) {
+function countWindow(sources, [since, until], by) {
+  const { runs, coverage } = sources;
   const entries = runs.filter(run => since <= run.startedAt && run.startedAt < until);
   const gaps = coverage.journal.status !== 'readable' || coverage.journal.invalid > 0
     || Object.values(coverage.runRecords).some(count => count > 0);
@@ -215,6 +219,7 @@ function countWindow({ runs, coverage }, [since, until], by) {
   };
   for (const key of keys) rows.push(row(dims(key), groups.get(key)));
   rows.push(...costRows(entries, by && { keys, of: groupOf, dims }, gaps));
+  rows.push(...reliabilityRows(sources, [since, until]));
   return { since: iso(since), until: iso(until), rows };
 }
 
@@ -234,6 +239,8 @@ function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sou
   if (Object.hasOwn(d, 'node')) parts.push(['Step', `${d.workflow} ${d.node}`]);
   else if (d.workflow) parts.push(['Workflow', d.workflow]);
   if (Object.hasOwn(d, 'provider')) parts.push(['Model', d.provider === null ? 'unattributed' : `${d.provider} ${d.model} effort ${d.effort}`]);
+  if (d.outcome) parts.push(['Outcome', d.outcome]);
+  if (d.cause) parts.push(['Cause', d.cause]);
   if (Object.hasOwn(d, 'release')) parts.push(['Release', d.release ?? 'unattributed']);
   if (d.since) parts.push(['UTC bucket', `${d.since} to ${d.until}`]);
   if (!parts.length) parts.push(['Total', 'all runs']);
@@ -246,14 +253,14 @@ export function formatMetrics(report) {
     lines.push(`${measure.name} (${id}) | ${measure.definition} | Unit ${measure.unit} | Source ${measure.source}`);
   }
   for (const p of report.projects) {
-    const { journal, runRecords, activations, ledger } = p.coverage;
+    const { journal, runRecords, activations, ledger, reliability } = p.coverage;
     lines.push('', textLabel(p.project),
-      `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries | hb/backlog ${ledger.status}, ${ledger.invalid} invalid receipts`);
+      `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries | hb/backlog ${ledger.status}, ${ledger.invalid} invalid receipts | reliability ${reliability.undated} undated incidents`);
     for (const period of ['current', 'previous']) {
       const { since, until, rows } = p[period];
-      const usage = rows.filter(r => r.measureId !== 'runs.count');
+      const usage = rows.filter(r => Object.hasOwn(costMeasures, r.measureId));
       lines.push(`${period} [${since}, ${until})`, 'Measure | Group | Scope | Value | Sample size | Eligible count | Coverage');
-      for (const row of rows.filter(r => r.measureId === 'runs.count')) lines.push(cells(row).join(' | '));
+      for (const row of rows.filter(r => !Object.hasOwn(costMeasures, r.measureId))) lines.push(cells(row).join(' | '));
       if (!usage.length) continue;
       lines.push('Measure | Group | Scope | Value | Sample size | Eligible count | Coverage | Partial USD samples | Runs without node inventory');
       for (const row of usage) lines.push([...cells(row), row.partialSamples ?? '–', row.unavailableInventories ?? '–'].join(' | '));

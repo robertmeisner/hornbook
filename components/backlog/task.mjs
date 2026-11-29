@@ -3,7 +3,7 @@
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
 import { authorizationProblems, authorizationStatement, freezeSelection, handoverRequest } from './lib/handover.mjs';
-import { fastLaneSettings, fastLaneDiff, fastLaneCriteriaProblem, fastLaneProposal, selectsFastLane } from './lib/fast-lane.mjs';
+import { fastLaneSettings, fastLaneDiff, fastLaneCriteriaProblem, fastLaneProposal } from './lib/fast-lane.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -2469,7 +2469,8 @@ const commands = {
       if (opts.full) return { message: `Select full route for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: 'full' }, actor, 'coordinator')] };
       const none = checksNoneDeclaration();
       if (none) throw refuse(checksNoneRefusal(none));
-      if (opts.attest === 'signs') {
+      const signs = opts.attest === 'signs';
+      if (signs) {
         if (!settings.auto) throw refuse('fast lane auto selection is off');
         const proposal = fastLaneProposalOf(model, t, status, settings, none);
         if (!proposal?.eligible) throw refuse(proposal?.reasons.join('; ') || 'no eligible fast lane proposal for this task version');
@@ -2478,7 +2479,10 @@ const commands = {
         const problem = fastLaneCriteriaProblem(t);
         if (problem) throw refuse(problem);
       }
-      return { message: `Select fast lane for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: opts.attest }, actor, 'coordinator')] };
+      // Older task scripts recognize observable selections and tolerate an extra basis field.
+      return { message: `Select fast lane for ${id}`, changes: [newReceipt('fast-lane', id, {
+        taskVersion: t.version, attestation: 'observable', ...(signs && { basis: 'signs' }),
+      }, actor, 'coordinator')] };
     });
     print(opts, { id, ledger: res.commit }, opts.full ? `Full route selected for ${id}; run hb run hornbook-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; after inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
   },
@@ -2491,7 +2495,7 @@ const commands = {
       // The selection belongs to a task version; a verified path-only or role-only change keeps it, while an exact-diff
       // attestation stays bound to the version it assessed and must be recorded again for the version the change created.
       const selection = valid.filter((r) => r.type === 'fast-lane' && versionContinues(model, id, r.taskVersion)).at(-1);
-      if (!selectsFastLane(selection)) throw refuse('no authorized fast lane selection for this task version');
+      if (selection?.attestation !== 'observable') throw refuse('no authorized fast lane selection for this task version');
       const d = model.derived(id);
       if (d.stage !== 'VERIFY' || !d.reviewedHead || (d.reviewedHead !== d.inputs.taskBranch && d.inputs.refreshMerges?.[0] !== d.inputs.taskBranch)) throw refuse('the current task head needs independent review before diff attestation');
       // The derivation's base, the task's own patch (DH-1106); without a derived lane the settings give today's refusal.
@@ -3706,7 +3710,6 @@ const commands = {
     if (opts.json) {
       const limits = fastLaneSettings(model.hb);
       proposal = fastLaneProposalOf(model, t, d, limits, limits.enabled && checksNoneDeclaration());
-      if (proposal && Object.hasOwn(model.hb.fastLane, 'auto')) proposal.auto = limits.auto;
       if (proposal?.eligible) proposal.command = `hb task fast-lane ${shellArg(d.id)} --attest observable --as ${shellArg(d.roles.coordinator.holder)}`;
     }
     // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with; and the goal-fit

@@ -26,8 +26,6 @@ export function fastLaneSettings(hb = {}) {
   return { enabled: true, auto, ...limits };
 }
 
-export const selectsFastLane = (receipt) => receipt?.attestation === 'observable' || receipt?.attestation === 'signs';
-
 // Classes come from the path alone; the coordinator still inspects the exact diff before attesting.
 export function fastLanePathClass(file, { planned = false } = {}) {
   if (LOCK_NAMES.includes(file) || HARNESS_DIRS.some((dir) => file.startsWith(`${dir}/`))) return 'harness';
@@ -74,7 +72,7 @@ export function fastLaneProposal(task, limits, { project, stage, condition, clai
   }
   if (files.source > limits.maxFiles) reasons.push(`planned paths exceed the source cap of ${limits.maxFiles}`);
   if (files.support > limits.maxSupportFiles) reasons.push(`planned paths exceed the support cap of ${limits.maxSupportFiles}`);
-  return { eligible: reasons.length === 0, reasons };
+  return { eligible: reasons.length === 0, reasons, auto: limits.auto };
 }
 
 export function fastLaneDiff(repo, base, head, limits, run = (cwd, args) => git(cwd, args).out) {

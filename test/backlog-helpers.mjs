@@ -198,10 +198,15 @@ export function advance(project, id, to, { runs = true } = {}) {
     },
     ACCEPTANCE: () => task(project, ['accept', id, '--channel', 'chat: accepted'], { as: 'human:robert' }),
   };
-  // The first read fetches; later reads are made in the clone that just wrote, so they skip the fetch.
-  for (let s = task(project, ['status', id, '--json']); s.stage !== to; s = task(project, ['status', id, '--json', '--no-fetch'])) {
-    if (!steps[s.stage]) throw new Error(`cannot advance ${id} from ${s.stage} to ${to}`);
-    steps[s.stage](s);
+  // One status read: each step moves the stage one place and the facts a later step reads (the claimant and the batch
+  // baseline) do not change while it does, so a read between steps adds nothing.
+  const STAGES = ['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
+  const s = task(project, ['status', id, '--json']);
+  const from = STAGES.indexOf(s.stage), end = STAGES.indexOf(to);
+  if (from < 0 || end < 0 || end < from) throw new Error(`cannot advance ${id} from ${s.stage} to ${to}`);
+  for (let i = from; i < end; i++) {
+    if (!steps[STAGES[i]]) throw new Error(`cannot advance ${id} from ${s.stage} to ${to}`);
+    steps[STAGES[i]](s);
   }
 }
 

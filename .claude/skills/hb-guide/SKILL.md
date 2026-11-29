@@ -53,13 +53,13 @@ A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats the
 These steps follow this release’s claim baseline. A fresh claim without its own commit moves to the integration head; merging it keeps the baseline. A parent's stage is its earliest child's. For a later release, this text says which change it follows.
 
 - **A refused gate.** It names the missing check. Supply it: run it, record its result, or get the requested review, then retry. Do not work around it. Actor: whoever runs the command.
-- **A blocked run.** `hb run` exits 1 with `problems` and verdict `blocked`. Repair the cause before you run the workflow again. Actor: the run's owner.
+- **A blocked run.** `hb run` exits 1 with `problems` and verdict `blocked`. Inspect an [operator stop](guide/runs.md#operator-stops) before resuming or abandoning that run. Otherwise fix the cause and run the workflow again. Actor: the run's owner.
 - **A failing check your task did not cause.** Record the command, its output and why the cause lies outside your task, report it to the coordinator and stop: do not edit files outside the task's paths, weaken the test or relaunch unchanged. The coordinator repairs it through a task of its own; then bring the task branch up to date and resume. Actor: the implementer, then the coordinator.
 - **An untrusted folder.** Trust the folder: accept Claude Code's "trust this folder" prompt, or trust the project and approve Codex hooks with `/hooks`. Symptoms: `claude: not loaded` in `hb doctor`, `<plugin> not loaded` in `hb validate`. Actor: the person at the machine; an agent cannot accept these.
 - **A task branch built on an older release.** `hb run` refuses it and prints the route: (a) If it has no commit of its own, release it with `hb task release <id> --reason "stale harness branch" --as <you>`, the PO approves it with `hb task ready <id> --channel "<the PO's words>" --as <po>`, then claim it again with `hb task claim <id> --as <you>`; the claim moves it to the integration head. (b) With commits of its own, `hb task refresh <id> --as <you>` does it in one step, or by hand merge the integration head into the task branch and push; the merge keeps the claim baseline. (c) If integration lacks the active release, commit and push its activation there first, or bring this checkout to its release. Actor: the claimant, and the PO for the second approval.
 - **An integration conflict.** Merge the integration branch's head into the task branch. Resolve only the files that conflict, run the checks, and ask for an independent code recheck of the merged head. The task's VERIFY stage then needs the integration recheck. Actor: the claimant, then the coordinator.
 - **A clean merge that still fails a check.** If an independent recheck finds a failing check despite no textual conflict, report it to the coordinator and do not merge any further task until it passes. Actor: the coordinator, with an independent recheck.
-- **Stopping a run.** `hb run <workflow> ...` runs in the background and prints its id; `hb run --wait <run-id> --as <actor>` waits and records its result. Interrupting the launcher or wait does not cancel it. Check the run is yours before `hb run --cancel <run-id>` and read its outcome; if unsure, leave it and report. A forced kill leaves a run marked running; the next `hb run` saves its files, prints the abandon command. Actor: the operator.
+- **Stopping a run.** `hb run` prints the run ID. `hb run --wait <run-id> --as <actor>` records the result. Interrupting the launcher or wait does not cancel it. Use `hb run --cancel <run-id>` for your own run and check the result. After a forced kill, `hb run` saves work and prints the abandon command. Actor: the operator.
 - **Abandoning a run left without an owner.** `hb run` says the run is marked running but its owner process has gone, and prints `"<archon>" workflow abandon <run-id>`; hb abandons only a run it has just cancelled itself. It first commits files in the claim; abandon deletes the rest (listed): copy them out. Check it is yours; run the printed command. Actor: the run's owner.
 - **Activating a release while runs are in flight.** Activation neither stops nor refuses a run: each run is checked against the release it started on. Still wait for the runs first, so receipts and releases do not mix. Actor: the coordinator.
 - **A task split into children.** A settled groom's drafts (`rounds/<last>/split/`) become tasks with `hb task split <parent> --run <exact run id> --as <you>`: one ledger write, next ids, `parent_task_id: <parent id>`, placeholders mapped to the `real id`, and the round's `draft` and both `grill` receipts, each REFINING pending `hb task ready`. It refuses, writing nothing, for a run not completed, passed, problem-free, artifacts unlike `run-record.json.outputs`, a run that names another task or whose last round holds no drafts, a parent off `rounds/<last>/round.json.version` or already has children, or an actor not its PO, coordinator or a delegate. Never claim the parent; it waits on its children's dependencies, and its own `dependencies` do not move it, so put each dependency on each child that needs it. Actor: the parent's PO or coordinator.
@@ -73,9 +73,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.275`.
-- Lock fingerprint: `91aa22d116bfdd53247be42262aabd68f5c3881156692c814cd82371abfda43d`.
-- Builder version: `0.12.275`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.276`.
+- Lock fingerprint: `68ad38495807850f82b7afeda38acf40d8744dfb102edacdbc6db58f40fbaca2`.
+- Builder version: `0.12.276`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -88,7 +88,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-1950fc3a1343, enabled.
 - `backlog`: backlog, version local-046f3c0ea06f, enabled.
-- `delivery`: plugin, version local-0be9afbb16e2, enabled.
+- `delivery`: plugin, version local-680fcc1bcff8, enabled.
 - `workflows`: workflows, version local-e893837023b7, enabled.
 - `authoring`: skills, version local-d95368ba3dd5, enabled.
 

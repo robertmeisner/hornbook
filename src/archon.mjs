@@ -2066,7 +2066,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       const onNamingBound = () => {
         if (runId || stop || exited()) return;
         const id = own();
-        if (id) nameRun(id);
+        if (id) { nameRun(id); confirmVisibility(); }
         else onSignal('SIGTERM', `no run was named within ${namingMs / 1000} s`);
       };
       // The spend of the run's finished steps, read while it goes; the first limit reached cancels it in Archon.

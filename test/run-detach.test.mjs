@@ -15,6 +15,7 @@ import { branchName, leftoverCommand, supervisionOf, unconfirmedCleanup } from '
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
@@ -452,36 +453,43 @@ test('a complete scope fallback distinguishes a linked worktree from a foreign t
   fs.mkdirSync(foreign);
   git(foreign, 'init', '-q');
   flag('runs.fallback');
+  let answer = await positionalGroom(p, 'DH-77').done;
+  assert.equal(answer.code, 0, answer.stderr);
+  assert.equal(calls('run').length, 1, 'a first task groom succeeds on an empty scope fallback');
   const row = (origin, workflow_name) => ({ id: otherId, workflow_name, status: 'paused', user_message: 'DH-73', metadata: { workflow_source: { origin } } });
   publishStandInState(fs, STATE, { runs: [row(linked, 'hornbook-task')] });
-  let answer = await positionalGroom(p, 'DH-73').done;
+  answer = await positionalGroom(p, 'DH-73').done;
   assert.equal(answer.code, 1, 'a paused build of the same task blocks a groom across linked worktrees');
   assert.match(answer.stderr, new RegExp(`hb run --check ${otherId}`));
-  assert.equal(calls('run').length, 0);
+  assert.equal(calls('run').length, 1);
   publishStandInState(fs, STATE, { runs: [row(path.join(root, 'unknown-checkout'), 'hornbook-groom')] });
   answer = await positionalGroom(p, 'DH-73').done;
   assert.equal(answer.code, 1);
   assert.match(answer.stderr, /cannot attribute potentially conflicting run/);
-  assert.equal(calls('run').length, 0);
+  assert.equal(calls('run').length, 1);
   const liveBuild = { ...row(linked, 'hornbook-task'), id: '01234567-89ab-4cde-abcd-0123456789ab',
     status: 'running', user_message: 'Backlog task DH-75 (version abc): Other task' };
-  publishStandInState(fs, STATE, { runs: [row(foreign, 'hornbook-groom'), liveBuild] });
+  const staleBuild = { id: '22222222-3333-4444-8555-666666666666', workflow_name: 'hornbook-task', status: 'running',
+    user_message: 'Backlog task DH-73 (version abc): Stale task',
+    metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID }, workflow_source: { origin: linked } } };
+  publishStandInState(fs, STATE, { runs: [row(foreign, 'hornbook-groom'), liveBuild, staleBuild] });
   flag('runs.incomplete');
   answer = await positionalGroom(p, 'DH-73').done;
   assert.equal(answer.code, 1);
   assert.match(answer.stderr, /complete Archon run inventory/);
-  assert.equal(calls('run').length, 0);
+  assert.equal(calls('run').length, 1);
   fs.unlinkSync(path.join(STATE, 'runs.incomplete'));
+  fs.writeFileSync(path.join(STATE, 'run.id'), '33333333-4444-4555-8666-777777777777');
   answer = await positionalGroom(p, 'DH-73').done;
   assert.equal(answer.code, 0, answer.stderr);
-  assert.equal(calls('run').length, 1, 'a foreign groom and an unrelated live build do not block a launch');
+  assert.equal(calls('run').length, 2, 'a foreign groom, unrelated live build and proven stale run do not block a launch');
   const invalid = path.join(p, '.git/hb/launch-DH-76.json');
   fs.writeFileSync(invalid, 'null');
   t.after(() => fs.rmSync(invalid, { force: true }));
   answer = await positionalGroom(p, 'DH-76').done;
   assert.equal(answer.code, 1);
   assert.match(answer.stderr, /invalid task launch attempt/);
-  assert.equal(calls('run').length, 1, 'invalid attempt evidence cannot be treated as absence');
+  assert.equal(calls('run').length, 2, 'invalid attempt evidence cannot be treated as absence');
 });
 
 test('a linked worktree cannot race an attempt after its detached launcher exits', async (t) => {

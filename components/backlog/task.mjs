@@ -2524,7 +2524,7 @@ const commands = {
         if (!line) throw new Error('no run line');
         let recordError = null;
         try { record = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'run-record.json'), 'utf8')); } catch (e) { recordError = e; record = null; }
-        provenance = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'provenance.json'), 'utf8'));
+        try { provenance = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'provenance.json'), 'utf8')); } catch { provenance = null; }
         // A paused run has no terminal run record; its provenance and the pending stop are its evidence, and the journal
         // line its pause wrote says so.
         paused = record ? record.status === 'paused' : line.verdict === 'paused' && !!recordError;

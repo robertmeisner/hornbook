@@ -3052,3 +3052,129 @@ test('an actor that is neither the coordinator nor the PO, a task claimed by ano
     assert.deepEqual([f.calls, f.entries, f.resumed, f.writes], [[], [], [], []]);
   }
 });
+
+// --- DH-1175: a paused decision run accepts an interpretation and is answered in place ---
+const RUN_UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
+const DECISION_ITEM = 'coordinator: use the recorded path';
+
+// The artifacts a paused decision run leaves: provenance, pinned task context, the pending stop and the empty run input.
+// The run started on the active release 'test', which the answer process must use.
+function pausedDecisionRun(project, { items = [DECISION_ITEM], version, run = RUN_UUID } = {}) {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'decision-'));
+  const art = path.join(root, 'artifacts/runs', run);
+  fs.mkdirSync(art, { recursive: true });
+  fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', lockFingerprint: 'lock', tools: {} }));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', history: [] }));
+  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, workflow: 'hornbook-task', release: 'test', lockFingerprint: 'lock', criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } }));
+  fs.writeFileSync(path.join(art, 'task-context.json'), JSON.stringify({ id: 'DH-1', version }));
+  fs.writeFileSync(path.join(art, 'implement-stop.json'), JSON.stringify({ coordinatorItems: items, remaining: items }));
+  fs.writeFileSync(path.join(art, 'run-input.json'), JSON.stringify([]));
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run, workflow: 'hornbook-task', verdict: 'paused', artifacts: art }) + '\n');
+  return { root, art, transcript: path.join(root, 'logs', `${run}.jsonl`) };
+}
+const interpretArgs = (run, item, extra) => ['interpret', 'DH-1', '--run', run, '--question', item,
+  ...(extra ?? ['--criterion', '1', '--answer', 'Keep the recorded path.', '--widen-scope', 'no'])];
+
+test('a paused run records an interpretation from its provenance and stop evidence, and keeps the PO and scope refusals', () => {
+  const { project } = setup(1);
+  const show = ledgerTask(project, ['show', 'DH-1', '--json']);
+  const po = show.meta.po ?? 'claude:coord';
+  pausedDecisionRun(project, { version: show.version });
+  assert.match(ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM), { as: 'codex:other', fail: true }), /only the PO or its recorded delegate/);
+  assert.match(ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM, ['--criterion', '1', '--answer', 'x', '--widen-scope', 'yes']), { as: po, fail: true }), /widens scope/);
+  ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM), { as: po });
+  const recorded = (ledgerTask(project, ['show', 'DH-1', '--no-fetch', '--json']).interpretations ?? []).find((d) => d.run === RUN_UUID && d.question === DECISION_ITEM);
+  assert.deepEqual([recorded?.answer, recorded?.taskVersion], ['Keep the recorded path.', show.version]);
+  assert.throws(() => ledgerTask(project, interpretArgs(RUN_UUID, 'coordinator: another item'), { as: po }), /does not contain that coordinator item/);
+});
+
+test('hb run --answer pins every recorded answer, calls Archon with the wait occurrence, and journals the wait times', async () => {
+  const { project } = setup(1);
+  const show = ledgerTask(project, ['show', 'DH-1', '--json']);
+  const po = show.meta.po ?? 'claude:coord';
+  const paused = pausedDecisionRun(project, { version: show.version });
+  ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM), { as: po });
+  const calls = [];
+  let answered = false;
+  const read = (_project, args) => {
+    if (args.includes('--events')) {
+      return { events: [
+        { event_type: 'node_started', step_name: 'implement-decision-wait', created_at: '2026-01-01T00:00:00.000Z', data: { attempt: { startedAt: '2026-01-01T00:00:00.000Z' } } },
+        { event_type: 'wait_answered', step_name: 'implement-decision-wait', created_at: '2026-01-01T00:01:00.000Z', data: { occurrence: 'occ-1' } },
+        { event_type: 'wait_completed', step_name: 'implement-decision-wait', created_at: '2026-01-01T00:01:02.000Z', data: { waited_ms: 62000 } },
+      ] };
+    }
+    return { id: RUN_UUID, workflow_name: 'hornbook-task', status: answered ? 'running' : 'paused', transcript_path: paused.transcript,
+      metadata: answered ? {} : { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1', waitingSince: '2026-01-01T00:00:00.000Z' } } };
+  };
+  let childEnv = null;
+  const exec = (bin, args, opts) => { calls.push([bin, ...args]); childEnv = opts.env; answered = true; return { once: (event, cb) => { if (event === 'spawn') setImmediate(cb); }, unref: () => {} }; };
+  // The harness run this test runs in exports these already; drop them so only the answer route can supply them.
+  const saved = {};
+  for (const k of ['HB_INTEGRATION_BRANCH', 'HB_READONLY', 'HB_CLI', 'DISABLE_AUTOUPDATER', 'GIT_CONFIG_GLOBAL', 'HB_RUN_GIT_CONFIG_GLOBAL']) { saved[k] = process.env[k]; delete process.env[k]; }
+  let result;
+  try {
+    result = await sourceApi.answerRun(project, RUN_UUID, 'claude:coord', { read, exec, bin: 'fake-archon', sleep: async () => {}, now: () => '2026-01-01T00:01:00.000Z' });
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  assert.equal(calls.length, 1);
+  const [bin, ...args] = calls[0];
+  assert.equal(bin, 'fake-archon');
+  assert.deepEqual(args.slice(0, 5), ['workflow', 'answer', RUN_UUID, '--occurrence', 'occ-1']);
+  assert.equal(args[5], '--text');
+  assert.match(args[6], /use the recorded path/);
+  // Archon runs the nodes after the wait in the answering process, so it gets the run's own environment (B1).
+  assert.equal(childEnv.HB_INTEGRATION_BRANCH, 'main');
+  assert.ok(childEnv.HB_READONLY, 'the continued run gets the readonly origin');
+  assert.match(childEnv.HB_CLI, /bin[\\/]hb\.mjs$/);
+  assert.equal(childEnv.DISABLE_AUTOUPDATER, '1');
+  assert.ok(childEnv.GIT_CONFIG_GLOBAL, 'the continued run gets the harness git config');
+  assert.ok(!('HB_RESUME_ATTEMPT' in childEnv), 'an answer is not a resume');
+  const input = JSON.parse(fs.readFileSync(path.join(paused.art, 'run-input.json'), 'utf8'));
+  assert.deepEqual(input, [`Coordinator answer for run ${RUN_UUID}: ${DECISION_ITEM} -> criterion 1: Keep the recorded path.`]);
+  const line = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).find((r) => r.decisionWait);
+  assert.deepEqual(line.decisionWait, { node: 'implement-decision-wait', form: 'message', items: 1, startedAt: '2026-01-01T00:00:00.000Z', answeredAt: '2026-01-01T00:01:00.000Z', durationMs: 62000 });
+  assert.equal(result.answers, 1);
+});
+
+test('hb run --answer refuses unanswered items and records an unknown duration when the run events cannot be read', async () => {
+  const { project } = setup(1);
+  const show = ledgerTask(project, ['show', 'DH-1', '--json']);
+  const po = show.meta.po ?? 'claude:coord';
+  const paused = pausedDecisionRun(project, { version: show.version });
+  const pausedDetail = { id: RUN_UUID, workflow_name: 'hornbook-task', status: 'paused', transcript_path: paused.transcript,
+    metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1', waitingSince: '2026-01-01T00:00:00.000Z' } } };
+  let calls = 0;
+  const exec = () => { calls += 1; return { once: () => {}, unref: () => {} }; };
+  await assert.rejects(sourceApi.answerRun(project, RUN_UUID, 'claude:coord', { read: () => pausedDetail, exec, bin: 'fake-archon', sleep: async () => {} }), /still needs an answer: coordinator: use the recorded path/);
+  assert.equal(calls, 0, 'no answer is sent while an item is unanswered');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(paused.art, 'run-input.json'), 'utf8')), []);
+  ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM), { as: po });
+  let answered = false;
+  const read = (_project, args) => {
+    if (args.includes('--events')) throw new Error('events unavailable');
+    return answered ? { ...pausedDetail, status: 'running', metadata: {} } : pausedDetail;
+  };
+  const send = () => { answered = true; return { once: (event, cb) => { if (event === 'spawn') setImmediate(cb); }, unref: () => {} }; };
+  await sourceApi.answerRun(project, RUN_UUID, 'claude:coord', { read, exec: send, bin: 'fake-archon', sleep: async () => {}, now: () => '2026-01-01T00:02:00.000Z' });
+  const line = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).find((r) => r.decisionWait);
+  assert.deepEqual({ durationMs: line.decisionWait.durationMs, startedAt: line.decisionWait.startedAt, answeredAt: line.decisionWait.answeredAt },
+    { durationMs: null, startedAt: '2026-01-01T00:00:00.000Z', answeredAt: '2026-01-01T00:02:00.000Z' });
+});
+
+test('hb run --answer refuses when the active release is not the run\'s release, as recovery does', async () => {
+  const { project } = setup(1);
+  const show = ledgerTask(project, ['show', 'DH-1', '--json']);
+  const paused = pausedDecisionRun(project, { version: show.version });
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'other', history: [] }));
+  let calls = 0;
+  const exec = () => { calls += 1; return { once: () => {}, unref: () => {} }; };
+  const detail = { id: RUN_UUID, workflow_name: 'hornbook-task', status: 'paused', transcript_path: paused.transcript,
+    metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1', waitingSince: '2026-01-01T00:00:00.000Z' } } };
+  await assert.rejects(sourceApi.answerRun(project, RUN_UUID, 'claude:coord', { read: () => detail, exec, bin: 'fake-archon', sleep: async () => {} }),
+    /the active release is other, but run .* started on test; activate that release/);
+  assert.equal(calls, 0, 'nothing is started on another release');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(paused.art, 'run-input.json'), 'utf8')), []);
+});

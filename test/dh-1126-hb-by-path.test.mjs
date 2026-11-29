@@ -8,7 +8,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { cliIdentity, cliInvocation, cliTarget, hbOrigin, originLine } from '../src/doctor.mjs';
 import { builderIdentity, builderRoot } from '../src/build.mjs';
-import { noHbPath } from './path-tools.mjs';
+import { sha256 } from '../src/util.mjs';
+import { noHbPath, nodeByPath } from './path-tools.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -189,6 +190,32 @@ test('a project that pins hb in package.json warns an hb run by path to run its 
   assert.ok(origin.warning?.startsWith('this project keeps its own hb (package.json: hornbook file:../hornbook)'), origin.warning);
   assert.ok(origin.warning.includes(builderRoot), 'it names the hb that ran');
   assert.ok(origin.warning.includes('npx hb <command>'), origin.warning);
+});
+
+test('a by-path clone older than the release builder is refused with the tag-based update in that clone, and writes nothing', () => {
+  const dir = tmp('activate');
+  const project = path.join(dir, 'project');
+  const releaseDir = path.join(project, '.harness/releases/x-2.0.0');
+  fs.mkdirSync(releaseDir, { recursive: true });
+  fs.mkdirSync(project, { recursive: true });
+  fs.writeFileSync(path.join(releaseDir, 'release.json'), JSON.stringify({ id: 'x-2.0.0', content: sha256(''), builder: { version: '99.0.0', fingerprint: 'c'.repeat(64) } }));
+  // The refused attempt must leave the activation records exactly as it found them (DH-1126 AC 4).
+  const activationState = () => Object.fromEntries(['active.json', 'pending.json'].map((file) => {
+    const at = path.join(project, '.harness', file);
+    return [file, fs.existsSync(at) ? fs.readFileSync(at, 'utf8') : null];
+  }));
+  const before = activationState();
+  const env = { ...process.env, HB_HOME: path.join(dir, '.home'), PATH: noHbPath(path.join(dir, 'tools')) };
+  const run = spawnSync(nodeByPath(dir), [CLI, 'activate', 'x-2.0.0', '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stderr, /which is newer than this hb/);
+  // The running clone updates itself: fetch its tags, move to the builder's tag or a newer one, then check its own version.
+  assert.match(run.stderr, /git -C .* fetch --tags/);
+  assert.match(run.stderr, /checkout .*99\.0\.0.*or a newer version tag/);
+  assert.match(run.stderr, /node .*bin[\\/]hb\.mjs.*--version/);
+  assert.doesNotMatch(run.stderr, /npm install -g/);
+  assert.doesNotMatch(run.stderr, /git -C \S+ pull/);
+  assert.deepEqual(activationState(), before);
 });
 
 test('the guide has a section on a clone of hb for one project, and its index links it', () => {

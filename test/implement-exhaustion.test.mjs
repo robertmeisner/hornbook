@@ -81,7 +81,7 @@ test('invalid and contradictory fresh reports never pass the final gate', () => 
 test('workflow blocks later stages and reports the configured exhaustion limit', () => {
   assert.match(workflow, /max_iterations: {{implementMaxTries}}/);
   assert.match(workflow, /- id: implement-result[\s\S]*?trigger_rule: all_done/);
-  assert.match(workflow, /- id: verify[^\n]*\n    depends_on: \[implement, implement-result\]/);
+  assert.match(workflow, /- id: verify[^\n]*\n    depends_on: \[implement-result\]\n    trigger_rule: all_done/);
   assert.match(workflow, /- id: review-cycle\n    depends_on: \[verify\]/);
   clear();
   report(false, ['run: unfinished']);

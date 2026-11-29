@@ -120,6 +120,10 @@ export function launchOutcomes(project) {
 export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now() }) {
   const refused = (memo.refused ??= new Map());
   const deferred = (memo.deferred ??= new Map());
+  // A journal deferral a fresh status shows against another claim is not that claim's attempt: dropping it for the
+  // rest of this pump keeps a replacement claim's idle recovery and its line reachable.
+  const superseded = (memo.superseded ??= new Set());
+  const dropped = (id, at) => { if (at) superseded.add(`${id}\n${at}`); deferred.delete(id); };
   const need = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(`NEEDS COORDINATOR: ${text}`); } };
   const once = (key) => !memo.tried.has(key) && !!memo.tried.add(key);
   const tell = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(text); } };
@@ -289,9 +293,12 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (result === WAITING || result === HELD) {
       if (attempt.receipt) {
         // A launcher deferral is recorded so a later pump, also a restarted one, starts this claimed build again.
-        if (deferredReason !== null) attempt.reason = deferredReason;
+        if (deferredReason !== null) {
+          attempt.reason = deferredReason;
+          attempt.at = new Date(now).toISOString();
+        }
         deferred.set(task, attempt);
-        if (deferredReason !== null) io.recordOutcome?.({ workflow: 'hornbook-task', task, deferred: deferredReason, actor, at: new Date(now).toISOString(), receipt: attempt.receipt });
+        if (deferredReason !== null) io.recordOutcome?.({ workflow: 'hornbook-task', task, deferred: deferredReason, actor, at: attempt.at, receipt: attempt.receipt });
       } else need(`claim-receipt:${task}`, `${task} stays claimed without an early build retry because this pump could not read its claim receipt`);
       return result;
     }
@@ -342,8 +349,9 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   const outcomes = io.outcomes?.() ?? new Map();
   for (const [id, o] of outcomes) {
     if (o.actor !== actor || !o.receipt || typeof o.launchRefused === 'string' || deferred.has(id)) continue;
+    if (superseded.has(`${id}\n${o.at}`)) continue;
     if (runs.some((r) => r.task === id && r.workflow === 'hornbook-task' && r.started >= Date.parse(o.at))) continue;
-    deferred.set(id, { receipt: o.receipt, reason: o.deferred });
+    deferred.set(id, { receipt: o.receipt, reason: o.deferred, at: o.at });
   }
   for (const id of deferred.keys()) if (holders.get(id) !== actor) deferred.delete(id);
   for (const n of brief.next ?? []) {
@@ -367,7 +375,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       const fresh = readStatus(n.id);
       if (!fresh) continue;
       if (fresh.claim?.receipt !== pending.receipt || fresh.claim?.actor?.id !== actor) {
-        deferred.delete(n.id);
+        dropped(n.id, pending.at);
         // The brief can still carry the old claim's idle time.
         continue;
       }
@@ -377,7 +385,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
         if (fresh.open?.code?.length || fresh.open?.owed?.length || !reason?.startsWith('no review covering the batch')) continue;
       }
       const since = Date.parse(claims.get(n.id)?.since);
-      if (Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since)) deferred.delete(n.id);
+      if (Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since)) dropped(n.id, pending.at);
       else {
         if (pending.reason) tell(`retrying:${n.id}:${pending.receipt}`, `retrying the deferred build of ${n.id}: ${pending.reason}`);
         pending.stage = fresh.stage;

@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { LINE_MS, activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, runRoute, uiLine } from './archon.mjs';
-import { archonBase, engineHome } from './archon-home.mjs';
+import { LEGACY_ENGINE, archonBase, engineHome } from './archon-home.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
@@ -445,7 +445,10 @@ export async function openUi(named = [], options = {}) {
       track({ label: `${board.project.name} board`, url, child: spawnImpl(board.port, snapshots[i]), probe: () => ready(url) });
     });
     if (!reused) {
-      const child = consoleChild(projects[0].dir, consolePortUsed, { spawnImpl: consoleSpawn, env: { ...consoleEnv, ARCHON_HOME: consoleHome }, detached: DETACHED });
+      const child = consoleChild(projects[0].dir, consolePortUsed, {
+        spawnImpl: consoleSpawn, env: { ...consoleEnv, ARCHON_HOME: consoleHome }, detached: DETACHED,
+        engine: legacyConsole ? LEGACY_ENGINE : pin,
+      });
       track({ label: 'Archon console', url: consoleUrl, child, probe: () => health(consolePortUsed) });
     }
     for (const server of started) await waitServer(server, { timeoutMs, pollMs, lineMs, note, stopping: () => stopping });

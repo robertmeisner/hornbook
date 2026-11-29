@@ -4305,11 +4305,15 @@ function startUiProcess(bin, args, opts) {
 
 // Starts one console and keeps its start record; the caller holds the child, and `serve` waits for it while the hub
 // (`hb ui` with its page) ends it with the process tree when it stops.
-export function consoleChild(project, port, { spawnImpl = startUiProcess, env, detached = false } = {}) {
+export function consoleChild(project, port, { spawnImpl = startUiProcess, env, detached = false, engine } = {}) {
   const release = activeRelease(project);
-  const bin = archonBinFor(release);
+  const active = release.tools?.archon?.version;
+  // The console runs on the engine and home it opens (DH-1152), so its provider list and runs are that engine's: the
+  // selected engine by default, or the engine the caller names (hb ui --legacy-console names 0.14.0 and the base).
+  const version = engine ?? active ?? null;
+  const bin = version && version !== active ? engineBinFor(project, version) : archonBinFor(release);
+  if (!bin) throw new Error(`Archon ${version} is not installed; install it with hb tools, then open its console`);
   const file = statePath(project, 'ui.json');
-  // The console runs on the selected engine's home (DH-1152), so its provider list and runs are that engine's.
   const childEnv = env ?? archonEnv(release);
   const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: childEnv, stdio: 'inherit', windowsHide: true, ...(detached && { detached: true }) });
   // A start record identifies this project, the release and pin it resolved, its engine home, and the process on this
@@ -4320,7 +4324,7 @@ export function consoleChild(project, port, { spawnImpl = startUiProcess, env, d
     project: realProject(project),
     host: os.hostname(),
     release: release.id ?? null,
-    pin: release.tools?.archon?.version ?? null,
+    pin: version,
     home: childEnv.ARCHON_HOME ?? null,
     startedAt: new Date().toISOString(),
   }));

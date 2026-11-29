@@ -25,10 +25,12 @@ export function archonBase(env = process.env) {
 
 export const isLegacyEngine = (version) => !version || version === LEGACY_ENGINE;
 
-// The home a pinned engine uses inside a base. A caller's scratch base keeps both stores isolated.
+// The home a pinned engine uses inside a base. A caller's scratch base keeps both stores isolated. An environment that
+// already holds this engine's home (a nested hb call or a step environment) keeps it, so the home is applied once.
 export function engineHome(version, env = process.env) {
   const base = archonBase(env);
-  return isLegacyEngine(version) ? base : path.join(base, ENGINE_DIR, version);
+  if (isLegacyEngine(version)) return base;
+  return path.basename(base) === version && path.basename(path.dirname(base)) === ENGINE_DIR ? base : path.join(base, ENGINE_DIR, version);
 }
 
 // The home a read is bound to. A run's owning route wins over the selected engine's home.

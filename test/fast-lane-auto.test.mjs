@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 import test from 'node:test';
-import { advance, fixtures, git, importCommits, ledgerTip, refine, task } from './backlog-helpers.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { advance, fixtures, git, importCommits, ledgerTip, makeReady, refine, task, tmp } from './backlog-helpers.mjs';
 
 const coordinator = 'claude:coord';
 const po = 'human:robert';
 
 test('signs selection is refused without auto or an eligible proposal', () => {
-  const { project, remote } = fixtures.tasks(1);
+  const { project, remote } = fixtures.tasks(2);
   const assertRefused = (reason, as = coordinator) => {
     const before = ledgerTip(remote);
     assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'signs'], { as, fail: true }), reason);
@@ -24,8 +27,8 @@ test('signs selection is refused without auto or an eligible proposal', () => {
   assertRefused(/sensitive area: src\/auth\.mjs/);
 });
 
-test('an eligible signs selection reaches READY approval and exact diff attestation', () => {
-  const { project, remote } = fixtures.tasks(1);
+test('an eligible signs selection reaches READY approval and exact diff attestation', async () => {
+  const { project, remote } = fixtures.tasks(2);
   const status = () => task(project, ['status', 'DH-1', '--json']);
   // Seed the setting to exercise the selection command itself against the baseline.
   importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': '{"fastLane":{"enabled":true,"auto":true}}' } }]);
@@ -38,7 +41,25 @@ test('an eligible signs selection reaches READY approval and exact diff attestat
   assert.deepEqual(selected.gates.find((gate) => gate.into === 'READY').reasons, ['no PO approval for the current version']);
   const history = task(project, ['history', 'DH-1', '--json']);
   const selection = history.history.find((entry) => entry.type === 'fast-lane');
-  assert.equal(JSON.parse(git(project, 'show', `${history.ledger}:${selection.receipt}`)).attestation, 'signs');
+
+  makeReady(project, 'DH-2');
+  task(project, ['claim', 'DH-2'], { as: 'codex:w1' });
+  const previous = tmp();
+  const cwd = fileURLToPath(new URL('..', import.meta.url));
+  const archive = execFileSync('git', ['archive', '25847bd728be12148f803caf5a50042abf318c8a', '.hornbook/bin'], { cwd, windowsHide: true });
+  execFileSync('tar', ['-xf', '-', '-C', previous], { input: archive, windowsHide: true });
+  const { runSync } = await import(pathToFileURL(path.join(previous, '.hornbook/bin/task.mjs')));
+  const oldTask = (...args) => {
+    const result = runSync([...args, '--json'], { project, cwd: project, env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const ownership = oldTask('path-ownership', 'DH-2', 'src/dh-2');
+  assert.deepEqual(ownership.paths, [{ path: 'src/dh-2', status: 'clear', holders: [], reason: null }]);
+  const oldHistory = oldTask('history', 'DH-1');
+  assert.ok(oldHistory.history.some((entry) => entry.receipt === selection.receipt));
+  const { attestation, basis } = JSON.parse(git(project, 'show', `${history.ledger}:${selection.receipt}`));
+  assert.deepEqual({ attestation, basis }, { attestation: 'observable', basis: 'signs' });
 
   task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: po });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { setup, task } from './backlog-helpers.mjs';
+import { importCommits, setup, task } from './backlog-helpers.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ON = 'fast lane: enabled; source maxFiles 3, maxLines 300; support (tests and docs) maxSupportFiles 6, maxSupportLines 600';
@@ -33,4 +33,12 @@ test('the coordinator skill names the duty to consider the fast lane, with its c
   const duty = skill.split('\n').filter((l) => l.startsWith('- **Consider the fast lane before you groom a small fix.**'));
   assert.equal(duty.length, 1);
   for (const phrase of ['hb task fast-lane <id> --attest observable', 'hb task fast-lane <id> --full', ' Reason: ']) assert.ok(duty[0].includes(phrase), phrase);
+});
+
+test('hb brief and hb start show when auto selection is on', () => {
+  const { project, remote } = setup(1);
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': '{"fastLane":{"enabled":true,"auto":true}}' } }]);
+  assert.deepEqual(lane(task(project, ['brief'])), [`  ${ON}; auto selection on`]);
+  assert.deepEqual(lane(task(project, ['start'], { as: 'claude:coord' })), [`${ON}; auto selection on`]);
+  assert.deepEqual(lane(task(project, ['start'], { as: 'human:robert' })), [`${ON}; auto selection on`]);
 });

@@ -100,6 +100,9 @@ test('each credits wording is stored in the project state folder and a later rea
     const later = routeHolds(project, { now: NOW + 30 * 86400000 });
     assert.deepEqual(later.map((h) => h.route), [ROUTE], wording);
     assert.equal(later[0].credits, true);
+    // The admission check refuses the route the hold names.
+    const held = holdsForWorkflow(project, 'demo', { steps: [{ provider: 'claude', model: 'claude-sonnet-5-5' }], now: NOW + 30 * 86400000 });
+    assert.deepEqual(held.map((h) => h.route), [ROUTE], wording);
   }
 });
 

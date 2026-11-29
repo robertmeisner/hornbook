@@ -7,8 +7,8 @@
   "stepCaps": {
     "hornbook-adjudicate": {
       "propose": {
-        "usd": 5.42,
-        "samples": 14
+        "usd": 15,
+        "samples": 0
       }
     },
     "hornbook-groom": {
@@ -89,7 +89,7 @@
     "hornbook-recheck": {
       "review": {
         "usd": 15,
-        "samples": 10
+        "samples": 0
       }
     },
     "hornbook-selftest": {},

@@ -7,13 +7,13 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.273 c795dec6d320acda2b3d12d75020cb6ab47f63fe6563fa98e3cb558139a4ddda
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.274 7ab65298753343049b2848b9b02ec5420f61f21ea629428302f61d371cdf47df
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: implement
     provider: claude
-    model: "claude-opus-5-5"
+    model: "deepseek-flash"
     depends_on: [provenance]
     loop:
       fresh_context: false
@@ -192,7 +192,7 @@ nodes:
   - id: review-r1
     depends_on: [review-head-r1]
     provider: claude
-    model: "claude-opus-5-5"
+    model: "deepseek-flash"
     effort: max
     context: fresh
     mutates_checkout: false
@@ -356,7 +356,7 @@ nodes:
   - id: fix-r1
     depends_on: [save-review-r1]
     provider: claude
-    model: "claude-opus-5-5"
+    model: "deepseek-flash"
     effort: high
     when: "$save-review-r1.output == 'fix'"
     context: { resume: implement }
@@ -527,7 +527,7 @@ nodes:
   - id: review-r2
     depends_on: [review-head-r2]
     provider: claude
-    model: "claude-opus-5-5"
+    model: "deepseek-flash"
     effort: max
     context: { resume: review-r1 }
     mutates_checkout: false
@@ -691,7 +691,7 @@ nodes:
   - id: fix-r2
     depends_on: [save-review-r2]
     provider: claude
-    model: "claude-opus-5-5"
+    model: "deepseek-flash"
     effort: high
     when: "$save-review-r2.output == 'fix'"
     context: { resume: implement }
@@ -862,7 +862,7 @@ nodes:
   - id: review-r3
     depends_on: [review-head-r3]
     provider: claude
-    model: "claude-opus-5-5"
+    model: "deepseek-flash"
     effort: max
     context: { resume: review-r2 }
     mutates_checkout: false
@@ -1026,7 +1026,7 @@ nodes:
   - id: fix-r3
     depends_on: [save-review-r3]
     provider: claude
-    model: "claude-opus-5-5"
+    model: "deepseek-flash"
     effort: high
     when: "$save-review-r3.output == 'fix'"
     context: { resume: implement }
@@ -1197,7 +1197,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.273 c795dec6d320acda2b3d12d75020cb6ab47f63fe6563fa98e3cb558139a4ddda
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.274 7ab65298753343049b2848b9b02ec5420f61f21ea629428302f61d371cdf47df
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

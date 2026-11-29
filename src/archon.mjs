@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
+import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
@@ -1265,6 +1266,32 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
     ...merge].join('\n'));
 }
 
+// The task branch check for a run cut from that branch. A branch one release behind no longer needs a hand merge: when hb's
+// own run records are readable and show no live run of the task, the project's own `hb task refresh` merges the integration
+// branch into it once, and the strict check runs again on the pushed result. A conflict adds the refresh's file list to the
+// refusal; any other refresh failure keeps the check's refusal. `{ checked }`, plus a warning when the branch moved.
+function checkTaskBranchForRun(project, task, { integration, actor, route }) {
+  try {
+    return { checked: checkTaskBranch(project, task, { integration, actor, route }) };
+  } catch (err) {
+    if (err.refusal !== 'stale-task-branch') throw err;
+    // A run publishes its own branch, so a live run, or records hb cannot read, keeps the stale refusal.
+    const records = runningTasks(project);
+    if (!records || records.running.includes(task)) throw err;
+    let refreshed;
+    try { refreshed = taskScript(project, ['refresh', task, '--as', actor, '--json'], { timeout: 5 * 60000 }); }
+    catch (e) {
+      const files = String(e.message).match(/conflicts in ([^;]+);/)?.[1];
+      if (files) err.message = `${err.message}\nThe automatic refresh conflicts in ${files}. The manual route above resolves it.`;
+      throw err;
+    }
+    return {
+      checked: checkTaskBranch(project, task, { integration, actor, route }),
+      warning: `hb: warning: refreshed ${route.alias}/hb/task/${task} from harness ${refreshed?.release?.from ?? '(newer)'} to ${refreshed?.release?.to ?? '(newer)'} before starting the run; hb task refresh merged ${route.alias}/${integration} and pushed it`,
+    };
+  }
+}
+
 // A managed run cuts a fresh worktree from the task branch's tracked tree, so a project that force-adds its release cache
 // must track the active release there too; otherwise the run starts without the harness files it is checked against.
 // The state folder's .gitignore ignores `releases/`, so only tracked entries count. An unlistable ref warns about nothing.
@@ -1433,7 +1460,7 @@ function requireRunActor(kind, task, actor) {
   }
 }
 
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false, refreshStale = true } = {}) {
   const kind = currentWorkflow(workflow);
   requireRunActor(kind, task, actor);
   // recordRun delivers the task a run's message names, so only a --task run may carry that prefix.
@@ -1472,7 +1499,11 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run hornbook-task --task ${task} --as ${actor}) to deliver.`);
     else {
-      const checked = checkTaskBranch(project, task, { integration, actor, route });
+      const result = !branch && refreshStale
+        ? checkTaskBranchForRun(project, task, { integration, actor, route })
+        : { checked: checkTaskBranch(project, task, { integration, actor, route }) };
+      const { checked } = result;
+      if (result.warning) warnings.push(result.warning);
       refuseUnsaved(project, checked.ref);
       if (!branch) warnings.push(...releaseSourceWarnings(project, checked.ref, checked.release));
     }
@@ -1822,7 +1853,8 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
       launchIntegrate(project, { task, actor, noWorktree, preflight: true, listRuns: () => ({ runs: [] }) });
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     } else {
-      const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env });
+      // The read-only report changes nothing, so a stale task branch is reported, never refreshed here (DH-1182).
+      const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env, refreshStale: false });
       // The same line the run preparation prints: the effort this task's hornbook-task run would apply and its source.
       if (kind === 'hornbook-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(release, task, checked.effortCard)));
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');

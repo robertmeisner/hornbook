@@ -73,7 +73,7 @@ function checkRelease(r, fail) {
 }
 
 // A project adds vendors to a shipped provider that has `keys`, such as pi, and sets nothing else: a new provider id is a hb
-// table entry (the pinned Archon registers a fixed few), and `unsupported` and `nodeLines` stay hb's. Checked per layer, like the others.
+// table entry (the pinned Archon registers a fixed few), and `unsupported`, `nodeLines` and `nonLoopNodeLines` stay hb's. Checked per layer, like the others.
 const VENDOR = /^[a-z][a-z0-9-]*$/;
 const VARIABLE = /^[A-Z][A-Z0-9_]*$/;
 function checkProviders(p, MANIFEST) {

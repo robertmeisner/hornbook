@@ -9,7 +9,8 @@ import { builderRoot } from './identity.mjs';
 export { EFFORTS };
 export const MODELS_FILE = 'workflow-models.yaml';
 // The providers the pinned Archon can register with `archon provider add`, and what hb knows of each. `unsupported` lists the
-// node keys the provider cannot load (Codex fails at launch on `skills`); `nodeLines` are lines every step on it is written with.
+// node keys the provider cannot load (Codex fails at launch on `skills`); `nodeLines` are lines every step on it is written with,
+// and `nonLoopNodeLines` lines only its non-loop steps get, because Archon refuses some keys on a loop node.
 // `keys` maps each vendor of a provider that reaches several (Pi) to the variable Pi reads for its key, null for none, so a model
 // is `<vendor>/<model>`. Only `keys` is project data: a manifest's `providers` adds vendors (providerTable), nothing else.
 export const PROVIDER_TABLE = {
@@ -21,6 +22,9 @@ export const PROVIDER_TABLE = {
     keys: { openai: 'OPENAI_API_KEY' },
     unsupported: ['hooks', 'agents', 'sandbox', 'settingSources', 'plugins', 'mcp', 'allowed_tools', 'denied_tools', 'fallbackModel', 'maxBudgetUsd'],
     nodeLines: ['pi: { enableExtensions: false }'],
+    // Pi failures reach Archon unclassified (upstream coleam00/Archon#6337), so only on_error: all retries a provider error such
+    // as a 429; Archon 0.14.0 refuses on_error: all on a loop node, so the loop keeps no retry.
+    nonLoopNodeLines: ['retry: { max_attempts: 3, on_error: all, delay_ms: 60000 }'],
   },
 };
 const display = { codex: 'Codex', pi: 'Pi' };
@@ -255,7 +259,7 @@ export function resolveModels(mapping, workflows, archon, agents) {
   return models;
 }
 
-// Adds node-level provider, model, (except on loop nodes) effort and the provider's fixed lines after each AI node's id line, and renders
+// Adds node-level provider, model, (except on loop nodes) effort and non-loop fixed lines, then the provider's fixed lines, after each AI node's id line, and renders
 // {{skill:x}} and #hb-claude lines for the provider of the node they sit in; lines outside AI nodes use the workflow provider.
 export function applyModels(text, models, provider) {
   const { lines, owner } = parseNodes(text);
@@ -270,7 +274,8 @@ export function applyModels(text, models, provider) {
     if (!claude) out.push(l.replace(/\{\{skill:([\w-]+)\}\}/g, (_, s) => (p === 'codex' ? `$${s}` : `the ${s} skill`)));
     else if (p === 'claude') out.push(claude[1] + claude[2]);
     if (pick && node.line === i) {
-      const add = [`provider: ${pick.provider}`, `model: ${JSON.stringify(pick.model)}`, ...(node.loop ? [] : [`effort: ${pick.effort}`]), ...(PROVIDER_TABLE[pick.provider].nodeLines ?? [])];
+      const fixed = PROVIDER_TABLE[pick.provider];
+      const add = [`provider: ${pick.provider}`, `model: ${JSON.stringify(pick.model)}`, ...(node.loop ? [] : [`effort: ${pick.effort}`, ...(fixed.nonLoopNodeLines ?? [])]), ...(fixed.nodeLines ?? [])];
       out.push(...add.map((a) => `${' '.repeat(node.keyIndent)}${a}`));
     }
   });

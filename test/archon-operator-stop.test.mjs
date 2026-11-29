@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkRun, journalLines, waitRun, writeDeliveryLine } from '../src/archon.mjs';
+import { archonJson, checkRun, journalLines, waitRun, writeDeliveryLine } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { cleanRemove, retireRun } from '../src/clean.mjs';
 import { deliver } from '../src/deliver.mjs';
@@ -256,4 +256,34 @@ test('clears the hold after confirmed resolution and keeps it through cancellati
   assert.match(held.nextAction, new RegExp(ADOPTER));
   assert.doesNotMatch(JSON.stringify(held), /workflow abandon/);
   assert.match(adopted.record().operatorStop.cause, /workflow abandon/);
+});
+
+test('clears a hold whose first event lookup timed out once the operator resumes or abandons the run', async () => {
+  for (const resolution of ['resumed', 'abandoned']) {
+    const f = fixture();
+    let lookups = 0;
+    const runs = (project, args, timeout) => {
+      if (args.includes('--events') && !lookups++) throw new Error('archon: spawnSync archon ETIMEDOUT');
+      return archonJson(project, args, timeout);
+    };
+    const build = delivery(f, 'REVIEW', { runs });
+    assertHold(await build.run());
+    assert.equal(lookups, 1);
+    assert.equal(f.record().operatorStop.eventId, undefined);
+    // The operator follows the printed guidance before any later check reads the history.
+    const [failure] = f.row.events;
+    if (resolution === 'resumed') {
+      f.publish({ ...f.row, status: 'running', completed_at: null, terminal_record: null, metadata: {},
+        events: [failure, { id: 2, workflow_run_id: ID, event_type: 'workflow_resumed', created_at: STOP_AT }] });
+      assert.equal((await checkRun(f.project, ID, ACTOR)).verdict, 'running');
+    } else {
+      git(f.project, 'worktree', 'remove', f.wt);
+      f.publish({ ...f.row, status: 'cancelled', terminal_record: null, events: [failure,
+        { id: 2, workflow_run_id: ID, event_type: 'workflow_cancelled', created_at: STOP_AT, data: { cancel_reason: 'operator' } }] });
+      assert.doesNotMatch((await build.run()).nextAction ?? '', /inspect.*step/i);
+    }
+    assert.deepEqual(journalLines(f.project).filter((r) => r.operatorStopResolution).map((r) => r.operatorStopResolution), [resolution]);
+    assert.equal(f.record().operatorStopResolution, resolution);
+    assert.match(f.record().operatorStop.cause, /outcome of node/);
+  }
 });

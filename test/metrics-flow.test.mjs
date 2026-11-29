@@ -738,3 +738,50 @@ test('DoD #1 private route ignores origin decoy, stays write-free offline, and r
   assert.equal(fs.existsSync(blobFile), false, 'metrics must not lazy-fetch missing promisor blob');
   assert.ok(partialReport.coverage.ledger.missingObjects >= 1, 'missing local blob must be reported as a coverage gap');
 });
+
+// Review B1: a code recheck at a head the task branch dropped stays off the branch in the replay, as in live derivation.
+test('replay judges a dropped recheck head by Git ancestry and reports a gap only when Git cannot answer', () => {
+  function rewrittenBranch(name, recheckHead) {
+    const f = makeLedgerFixture(name);
+    f.ledger.init('2026-11-01T00:00:00Z');
+    const t = f.ledger.taskSpec('APP-1', { created_date: '2026-11-02 00:00' });
+    const a = f.makeCodeCommit(f.baseCommit, 'first-try');
+    const b = f.makeCodeCommit(f.baseCommit, 'rewrite');
+    f.ledger.commit('2026-11-02T00:00:00Z', [
+      [t.file, t.raw],
+      f.ledger.receipt('APP-1', 'draft', 'claude:drafter', 'coordinator', '2026-11-02T00:00:00Z', { taskVersion: t.version }),
+      f.ledger.receipt('APP-1', 'grill', 'codex:rev', 'coordinator', '2026-11-02T00:00:00Z', { taskVersion: t.version, findings: [] }),
+      f.ledger.receipt('APP-1', 'po-decision', 'human:alice', 'po', '2026-11-02T00:00:00Z', { outcome: 'approve', taskVersion: t.version, channel: 'ok' }),
+      f.ledger.receipt('APP-1', 'claim', 'codex:w1', 'implementer', '2026-11-02T00:00:00Z', { taskVersion: t.version, branch: 'hb/task/APP-1', baseline: f.baseCommit }),
+    ]);
+    f.ledger.commit('2026-11-02T01:00:00Z', [
+      f.ledger.receipt('APP-1', 'run', 'codex:w1', 'implementer', '2026-11-02T01:00:00Z', { run: 'ra', head: a, verdict: 'passed' }),
+      f.ledger.receipt('APP-1', 'review', 'claude:rev', 'coordinator', '2026-11-02T01:00:00Z', { base: f.baseCommit, head: a, findings: [] }),
+      f.ledger.receipt('APP-1', 'recheck', 'claude:rechecker', 'coordinator', '2026-11-02T01:00:00Z', {
+        subject: 'code', head: recheckHead(a), branch: false, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }],
+      }),
+    ]);
+    const v = f.ledger.receipt('APP-1', 'verify', 'claude:coord', 'coordinator', '2026-11-02T02:00:00Z', {
+      integrated: b, integration: 'main', range: { base: f.baseCommit, head: b }, reviewedHead: b, checks: [{ name: 'test', exitCode: 0 }],
+    });
+    f.ledger.commit('2026-11-02T02:00:00Z', [
+      f.ledger.receipt('APP-1', 'run', 'codex:w1', 'implementer', '2026-11-02T02:00:00Z', { run: 'rb', head: b, verdict: 'passed' }),
+      f.ledger.receipt('APP-1', 'review', 'claude:rev', 'coordinator', '2026-11-02T02:00:00Z', { base: f.baseCommit, head: b, findings: [] }),
+      v,
+    ]);
+    f.ledger.commit('2026-11-02T03:00:00Z', [
+      f.ledger.receipt('APP-1', 'owner-decision', 'human:alice', 'owner', '2026-11-02T03:00:00Z', { outcome: 'accept', verify: v[0], channel: 'ok' }),
+    ]);
+    return metricsJson(f.project, '--since', '2026-11-02T00:00:00Z', '--until', '2026-11-03T00:00:00Z').projects[0];
+  }
+
+  const dropped = rewrittenBranch('b1-dropped-recheck', (a) => a);
+  assert.equal(findRow(dropped.current, 'flow.throughput').value, 1);
+  assert.equal(findRow(dropped.current, 'flow.wip', { stage: 'REVIEW' }).value, 0);
+  assert.equal(dropped.coverage.ledger.branchFactGaps, 0);
+
+  // A recheck head this checkout does not hold: ancestry is unknown, so the recorded branch: false decides and a gap shows.
+  const unknown = rewrittenBranch('b1-unknown-recheck', () => 'f'.repeat(40));
+  assert.equal(findRow(unknown.current, 'flow.throughput').value, 1);
+  assert.ok(unknown.coverage.ledger.branchFactGaps >= 1, 'an unanswerable branch fact must be reported as a gap');
+});

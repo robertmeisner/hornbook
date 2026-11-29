@@ -33,7 +33,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 
 <p align="center"><em>Every task passes the same eight stages. The full route and the fast lane differ only in REFINING and REVIEW, and both need the product owner's approval into READY.</em></p>
 
-Most tasks take the **full route**: in REFINING an agent drafts the task, two independent reviewers grill the draft, and the product owner approves it into READY. The **fast lane** is for eligible small fixes within the project's limits: the coordinator or product owner records the fast-lane selection in place of the full groom and its grills, and the same product owner approval moves the task to READY. On both routes the claimant builds the change and an independent reviewer checks it; a fast-lane change also needs the coordinator's or product owner's attestation of the reviewed diff before it lands. The coordinator or product owner then verifies and lands the checked change, alone or in a batch checked as one combined candidate, and the owner decides whether to accept it. A bug fix starts with a test that reproduces the bug.
+Most tasks take the **full route**: in REFINING an agent drafts the task, two independent reviewers grill the draft, and the product owner approves it into READY. The **fast lane** is for eligible small fixes within the project's limits: the coordinator or product owner records the fast-lane selection in place of the full groom and its grills, and the same product owner approval moves the task to READY. On both routes the claimant builds the change and an independent reviewer checks it; a fast-lane change also needs the coordinator's or product owner's attestation of the reviewed diff before it lands. The coordinator or product owner then verifies and lands the checked change, alone or in a batch checked as one combined candidate, and the owner decides whether to accept it. A bug fix starts with a test that reproduces the bug. When a build needs a decision, it pauses in place: the coordinator records the answer with the product owner's authority, and the same run continues, so a decision never restarts the work.
 
 ## How it fits together
 
@@ -55,7 +55,7 @@ You need:
 
 From the parent directory of your project, clone Hornbook locally and use its CLI. Replace the clone URL and actor with your own. This setup does not run an AI workflow.
 
-To keep this project's builder on a specific version and update it by tag, see [A clone of hb for one project](docs/guide/getting-started.md#a-clone-of-hb-for-one-project).
+To keep this project's builder on a specific version and update it by tag, see [A clone of hb for one project](docs/guide/getting-started.md#a-clone-of-hb-for-one-project). Running the clone by path is its own kind of install: `hb doctor` reports it as this project's own clone, still warns about a different `hb` on PATH but gives it no global-install step, and when the clone is older than the release's builder the refusal says to fetch tags in the clone and check out that builder's version tag (or a newer one) there.
 
 ```sh
 git clone <hornbook-url> hornbook

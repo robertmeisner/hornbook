@@ -11,6 +11,8 @@ Load this skill before you start work and after a command refuses or a run block
 
 Words: the *ledger* is `hb/backlog`, holding tasks and their *receipts* (step records); a *gate* is a stage prerequisite; a *claim* holds a task for its builder; the *PO* approves READY; the *owner* accepts the result.
 
+Archon engines keep separate homes; see the guide.
+
 | Role | Decides | Who may hold it |
 | --- | --- | --- |
 | product owner (po) | decides what is built: approves READY, declines a version, changes scope, closes what will not be done | by default the agent that set the harness up; a person can take it back |

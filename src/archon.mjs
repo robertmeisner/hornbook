@@ -23,10 +23,12 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
+import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, lfsEnv, protectedTarget, settleLaunch } from './integrate.mjs';
 import { enabledTools, installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
-import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
+import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
+import { archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, planProviderRegistration, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon } from './task-launch.mjs';
@@ -56,14 +58,20 @@ export function checksNotApplicable(project, releaseId) {
 // The codex lookup takes over a second on Windows, and the daily spend check makes one Archon call per run of the day,
 // so it is done once per process.
 let codexBin;
-export function archonEnv() {
+// The environment an Archon call gets. `engine` is a release or a pinned version: the selected engine's home is set,
+// unless a run's owning route is bound (withArchonHome), which wins. The legacy 0.14.0 keeps the effective base.
+export function archonEnv(engine) {
   if (codexBin === undefined) {
     const found = run(process.platform === 'win32' ? 'where' : 'which', ['codex'], { allowFail: true }).stdout.split(/\r?\n/);
     codexBin = (found.find((l) => l.endsWith('.exe')) ?? found[0]).trim();
   }
   // Only hb run --resume hands a run its attempt number (src/detach.mjs); one inherited from a shell never reaches a run.
   const { HB_RESUME_ATTEMPT: _inherited, ...env } = process.env;
-  return { ...env, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
+  const version = typeof engine === 'string' ? engine : engine?.tools?.archon?.version;
+  // With no engine named the environment's own home stands: a supervisor or step started on another engine keeps that
+  // engine's store, which deriving the base here would replace with the legacy one (DH-1152).
+  const home = boundHome(env) ?? (version ? engineHome(version, env) : env.ARCHON_HOME || archonBase(env));
+  return { ...env, ARCHON_HOME: home, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
 }
 
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
@@ -72,15 +80,20 @@ export function archonEnv() {
 // A key variable a mapped step needs (a pick's `key`), or a set's route key, must reach the run: it is judged in the
 // environment the run gets, after that folder's removals, whichever workflow is launched.
 export function runEnv(release, env) {
-  const chosen = claudeEnv(claudeConfig(release.archon, env), env);
+  // The run's Archon home follows its pinned engine (DH-1152): only another engine or a bound owning route needs an
+  // explicit ARCHON_HOME, so the legacy release keeps the environment the caller gave, reference and all.
+  const bound = boundHome(env);
+  const version = release?.tools?.archon?.version;
+  const plain = !bound && isLegacyEngine(version) ? env : { ...env, ARCHON_HOME: bound ?? engineHome(version, env) };
+  const chosen = claudeEnv(claudeConfig(release.archon, plain), plain);
   for (const name of keyNeeds(release.archon?.models, release.archon?.modelSource).keys()) {
     if (!(chosen.env[name] ?? '').trim()) throw new Error(`${name} is not set; this release runs AI steps that need it. Set it in your environment, not in a file${removedNote(name, chosen.removed)}`);
   }
-  if (chosen.env !== env) return chosen.env;
-  if (!deepseekRelease(release.archon?.models)) return env;
-  const token = (env[DEEPSEEK.key] ?? '').trim();
+  if (chosen.env !== plain) return chosen.env;
+  if (!deepseekRelease(release.archon?.models)) return plain;
+  const token = (plain[DEEPSEEK.key] ?? '').trim();
   if (!token) throw new Error(`${DEEPSEEK.key} is not set; this release runs every AI step on DeepSeek. Set it in your environment, not in a file`);
-  const out = { ...env, ANTHROPIC_BASE_URL: DEEPSEEK.url, ANTHROPIC_AUTH_TOKEN: token };
+  const out = { ...plain, ANTHROPIC_BASE_URL: DEEPSEEK.url, ANTHROPIC_AUTH_TOKEN: token };
   for (const k of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) out[k] = DEEPSEEK.background;
   for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) delete out[k];
   return out;
@@ -111,7 +124,142 @@ function archonBinFor(release) {
 }
 
 export function archonBin(project) {
-  return archonBinFor(activeRelease(project));
+  return boundBin() ?? archonBinFor(activeRelease(project));
+}
+
+// The binary installed for a pinned engine in the tool store, or null. A release pins its asset name, but the selected
+// engine of another release may not be active; the version folder holds that engine's one executable.
+function installedEngineBin(version) {
+  const dir = path.join(storeDir(), 'tools', 'archon', String(version));
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
+  const files = entries.filter((e) => e.isFile()).map((e) => e.name);
+  const pick = files.find((n) => /^archon(?:-|\.)/.test(n)) ?? (files.length === 1 ? files[0] : null);
+  return pick ? path.join(dir, pick) : null;
+}
+
+function engineBinFor(project, version) {
+  const bound = boundBin();
+  if (bound) return bound;
+  let active = null;
+  try { active = activeRelease(project); } catch { /* no active release: the store may still hold the engine */ }
+  if (active && active.tools?.archon?.version === version) {
+    try { return archonBinFor(active); } catch { return installedEngineBin(version); }
+  }
+  return installedEngineBin(version);
+}
+
+// The home and binary that own a run, or null when neither known home has it. A run found in two homes is refused as
+// ambiguous before any evidence is recorded. A bound route answers immediately, so nested reads never re-discover.
+export function runHomeFor(project, runId, { timeout = STATUS_READ_MS } = {}) {
+  if (boundBin() && boundHome()) return { home: boundHome(), bin: boundBin(), version: null };
+  const matches = [];
+  for (const { home, version } of engineHomes()) {
+    const bin = engineBinFor(project, version);
+    if (!bin) continue;
+    const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], timeout, { ...archonEnv(version), ARCHON_HOME: home });
+    if (detail?.id === runId) matches.push({ home, bin, version, detail });
+  }
+  if (matches.length > 1) {
+    throw new Error(`run ${runId} is recorded in more than one Archon home (${matches.map((m) => m.home).join(', ')}); the owning route is ambiguous, so nothing was read`);
+  }
+  return matches[0] ?? null;
+}
+
+// Whether a project has used another engine's home: a row it started there, or an installed (active or historical)
+// release pinned to that engine. Without that evidence the home is unused by this project and adds no rows.
+function engineUsed(project, home, version, listing) {
+  const realPath = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  const checkout = common.ok ? realPath(path.dirname(common.stdout.trim())) : realPath(project);
+  const fromHere = (r) => typeof r?.metadata?.workflow_source?.origin === 'string' && realPath(r.metadata.workflow_source.origin) === checkout;
+  if (Array.isArray(listing?.runs) && listing.runs.some(fromHere)) return true;
+  // A run the project recorded in its own run log is evidence even when Archon's row carries no origin.
+  const recorded = new Set();
+  try {
+    for (const line of fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n')) {
+      try { const row = JSON.parse(line); if (typeof row?.run === 'string') recorded.add(row.run); } catch { /* blank or partial */ }
+    }
+  } catch { /* no run log */ }
+  if (Array.isArray(listing?.runs) && listing.runs.some((r) => recorded.has(r.id))) return true;
+  const ids = new Set();
+  try {
+    const active = readActive(project);
+    for (const id of [active.release, ...(active.history ?? []).flatMap((h) => [h?.release, h?.from])]) if (id) ids.add(id);
+  } catch { /* no readable active release */ }
+  for (const id of ids) {
+    try { if (readRelease(project, id).release?.tools?.archon?.version === version) return true; } catch { /* not installed */ }
+  }
+  return false;
+}
+
+// Every known engine home's run list, each with the binary that can read it. An uncreated home, or a home this project
+// never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run.
+// `list` (tests) answers for one home.
+export function engineListings(project, { limit = 1000, timeout = 120000, release, list } = {}) {
+  const rel = release !== undefined ? release : activeRelease(project);
+  const version = rel?.tools?.archon?.version;
+  const home = boundHome() ?? engineHome(version);
+  if (list) return [{ home, version, bin: boundBin() ?? archonBinFor(rel), selected: true, listing: list() }];
+  const entries = [{ home, version, bin: boundBin() ?? archonBinFor(rel), selected: true }];
+  for (const h of engineHomes()) {
+    if (h.home === home) continue;
+    const bin = engineBinFor(project, h.version);
+    if (bin && exists(h.home)) entries.push({ ...h, bin, selected: false });
+  }
+  const out = [];
+  for (const entry of entries) {
+    const listing = archonTry(entry.bin, project, ['workflow', 'runs', '--limit', String(limit), '--json'], timeout, { ...archonEnv(entry.version), ARCHON_HOME: entry.home });
+    if (!entry.selected && !engineUsed(project, entry.home, entry.version, listing)) continue;
+    out.push({ ...entry, listing });
+  }
+  return out;
+}
+
+// Both known homes' complete run list as one, each row tagged with `_home`. null when a required home could not be read
+// or a list was short, so a caller that needs the whole inventory does not act on part of it.
+export function allRunsListing(project, { limit = 1000 } = {}) {
+  const listings = engineListings(project, { limit });
+  let total = 0;
+  const runs = [];
+  for (const entry of listings) {
+    const listing = entry.listing;
+    if (!Array.isArray(listing?.runs)) return null;
+    if (listing.scopeFallback) return { runs: runs.concat(listing.runs.map((r) => ({ ...r, _home: entry.home }))), total, scopeFallback: true };
+    // A listing that answers without a total is the whole list it returned; a total that is smaller than its rows is short.
+    const seen = Number.isInteger(listing.total) ? listing.total : listing.runs.length;
+    if (seen < listing.runs.length) return null;
+    total += seen;
+    runs.push(...listing.runs.map((r) => ({ ...r, _home: entry.home })));
+  }
+  return { runs, total };
+}
+
+// The same for a caller that hands an Archon-style argv (`workflow runs --limit <n>`).
+export function allRunsJson(project, args = []) {
+  const at = args.indexOf('--limit');
+  return allRunsListing(project, { limit: at >= 0 ? Number(args[at + 1]) : 1000 });
+}
+
+// A reader for a caller that passes through to Archon, like hb deliver's injected `runs`: a run list covers both known
+// homes, one run's detail comes from the home that owns it, and every other call keeps the ordinary archonJson behavior.
+export function runsReader(project, args = [], timeout) {
+  if (args[0] === 'workflow' && args[1] === 'runs') return allRunsJson(project, args);
+  if (args[0] === 'workflow' && args[1] === 'get' && typeof args[2] === 'string') return withRunHome(project, args[2], () => archonJson(project, args, timeout));
+  return archonJson(project, args, timeout);
+}
+
+// Runs fn under the home that owns this run, or unbound when no home has it (the selected route then answers, as before).
+export function withRunHome(project, runId, fn) {
+  const found = runHomeFor(project, runId);
+  return found ? withArchonHome(found, fn) : fn();
+}
+
+// One run's detail, read through the home that owns it. Without a known home the selected route answers.
+export function runDetailAt(project, runId, home) {
+  if (!home) return archonJson(project, ['workflow', 'get', runId, '--verbose']);
+  const version = engineHomes().find((h) => h.home === home)?.version;
+  return withArchonHome({ home, bin: engineBinFor(project, version) }, () => archonJson(project, ['workflow', 'get', runId, '--verbose']));
 }
 
 export async function installTools(project, { exec = run, onProvider = () => {}, announce = (line) => console.error(line), size = toolSize } = {}) {
@@ -127,8 +275,16 @@ export async function installTools(project, { exec = run, onProvider = () => {},
   }
   const done = {};
   for (const [name, tool] of tools) done[name] = await installTool(name, tool);
-  for (const provider of done.archon ? release.archon.providers ?? [release.archon.provider] : []) {
-    exec(done.archon, ['provider', 'add', provider], { env: archonEnv(), cwd: project });
+  // Providers belong to the selected engine's home (DH-1152): a matching receipt is reused, a community provider is left
+  // alone and a mixed or ambiguous destination is refused before anything is written.
+  const version = release.tools?.archon?.version;
+  const home = engineHome(version);
+  const configured = release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []);
+  const plan = done.archon ? planProviderRegistration({ home, version, configured }) : { add: [] };
+  if (plan.refuse) throw new Error(`provider registration refused: ${plan.refuse}`);
+  if (done.archon) fs.mkdirSync(home, { recursive: true });
+  for (const provider of plan.add) {
+    exec(done.archon, ['provider', 'add', provider], { env: archonEnv(release), cwd: project });
     onProvider(provider);
   }
   return done;
@@ -194,7 +350,8 @@ export async function observeUi(project, { health = readUiHealth } = {}) {
   const pid = Number.isInteger(record.pid) && record.pid > 0 ? record.pid : null;
   const port = Number.isInteger(record.port) && record.port > 0 ? record.port : null;
   const configured = pid || port ? { ...(pid && { pid }), ...(port && { port }) } : null;
-  const next = { ...base, configured };
+  // The engine home the console was started for, so a caller can tell this project's console in the other home apart.
+  const next = { ...base, configured, home: typeof record.home === 'string' ? record.home : null };
   const complete = pid && port && typeof record.project === 'string' && typeof record.host === 'string'
     && typeof record.release === 'string' && typeof record.pin === 'string';
   if (!complete) return { ...next, state: 'unknown', detail: 'the hb ui record lacks project, host, release or pin identity (legacy metadata); console state unknown' };
@@ -245,7 +402,12 @@ function stopMessage({ signal, id, status, reason }, bin, log) {
 export const STATUS_READ_MS = 60000;
 // Every Archon call here is bounded: killed at the timeout, which fails the call. 120 s by default; status reads pass 60 s,
 // because a read that takes 10 s is healthy on a busy machine (DH-695).
-export const archonJson = (project, args, timeout = 120000, release) => JSON.parse(run(release ? archonBinFor(release) : archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
+// A call that names no release still runs the selected engine, so it reads the home that engine writes (DH-1152); a
+// bound route (withArchonHome) supplies its own binary and home.
+export const archonJson = (project, args, timeout = 120000, release) => {
+  const selected = release ?? (boundBin() ? undefined : activeRelease(project));
+  return JSON.parse(run(boundBin() ?? archonBinFor(selected), [...args, '--json'], { env: archonEnv(selected), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
+};
 
 // The release a run started on, from its provenance.json, and the surface ledger at the run's baseline commit. A run on
 // another release is checked against that release's installed copy and its baseline ledger; a run on the active release
@@ -280,7 +442,8 @@ function runRelease(project, provenance, baseline) {
 // hb doctor reads this list to name leftovers; a run's verdict never does, because a project's registration time cannot
 // show which job registered it, and another job's project must not be attributed to this run.
 export function archonProjects(project, { timeout = 60000 } = {}) {
-  const r = run(archonBin(project), ['project', 'list', '--json'], { env: archonEnv(), cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
+  const release = activeRelease(project);
+  const r = run(archonBinFor(release), ['project', 'list', '--json'], { env: archonEnv(release), cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
   if (r.status === null) throw new Error('no exit status (timed out, was killed or did not start)');
   if (!r.ok) throw new Error(`exited ${r.status}: ${r.stderr.trim().split(/\r?\n/)[0] || 'no error output'}`);
   let data;
@@ -325,6 +488,20 @@ export function runArtifacts(detail, runId) {
 // fall back to a path relative to hb's working directory.
 export function runArtifactsOf(detail, runId) {
   return typeof detail?.transcript_path === 'string' && path.isAbsolute(detail.transcript_path) ? runArtifacts(detail, runId) : null;
+}
+
+// The wait node a hornbook-task run pauses at for a coordinator decision, and the exact items its stop check left. Both
+// hb's answer route and its surfaces read the same two facts, so they cannot disagree about which pause this is.
+export const DECISION_WAIT_NODE = 'implement-decision-wait';
+export const decisionWaitOf = (detail) => {
+  const wait = detail?.metadata?.wait;
+  return wait && wait.kind === 'attention' && wait.nodeId === DECISION_WAIT_NODE && wait.form === 'message' ? wait : null;
+};
+export function decisionItems(artifacts) {
+  try {
+    const stop = readJson(path.join(artifacts, 'implement-stop.json'));
+    return Array.isArray(stop?.coordinatorItems) ? stop.coordinatorItems.filter((x) => typeof x === 'string' && x.trim()) : [];
+  } catch { return []; }
 }
 
 // The completed gate output binds the manifest; its hashes bind every retained log.
@@ -547,11 +724,16 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     else problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId, contract));
   }
   // An implement stop on a coordinator item ends the run before review; name it, so the skipped gates do not read as
-  // failed review attempts. Archon's own node output and the gates stay in the record as evidence.
+  // failed review attempts. Archon's own node output and the gates stay in the record as evidence. A run paused at the
+  // decision wait instead names its items and the command that records their answers.
+  const decisionWait = kind === 'hornbook-task' && detail.status === 'paused' ? decisionWaitOf(detail) : null;
   if (kind === 'hornbook-task') {
     let diagnostic = null;
     try { diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null); } catch { /* no or unreadable diagnostic */ }
-    if (diagnostic?.blocked === true && typeof diagnostic.message === 'string' && diagnostic.message.trim()) {
+    if (decisionWait) {
+      const items = decisionItems(artifacts);
+      problems.push(`paused for a coordinator decision${items.length ? `: ${items.join('; ')}` : ` (the items could not be read from implement-stop.json): ${decisionWait.message ?? ''}`}; record each answer, then continue with hb run --answer ${runId} --as <you>`);
+    } else if (detail.status !== 'paused' && diagnostic?.blocked === true && typeof diagnostic.message === 'string' && diagnostic.message.trim()) {
       problems.push(`review not started: ${diagnostic.message}`);
       const items = diagnostic.coordinatorItems ?? [];
       problems.push(`For each item of run ${runId}, the PO can use hb task interpret <id> --run ${runId} --question '<item>' with --criterion and --answer for a question or --done for a completed action. hb run --resume keeps the run's worktree; a new run starts a fresh one, so actions done only in the old worktree are lost.${items.some((item) => /main checkout/i.test(item)) ? ' Do the action in the main checkout; other worktrees may need to drain first.' : ''}`);
@@ -640,7 +822,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     } catch { /* incomplete evidence cannot establish exhaustion */ }
     const task = String(detail.user_message ?? '').match(/^Backlog task ([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
     const named = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
-    const expectedProblems = new Set(['gate implement-result is failed', 'gate verify is skipped', 'gate final-gate is failed']);
+    // A run on an earlier release skipped verify and failed the review cycle; the current workflow starts verify after a
+    // failed implement (its conditional ancestor needs all_done) where it fails at once, and skips the review cycle.
+    const expectedProblems = new Set(['gate implement-result is failed', 'gate verify is skipped', 'gate verify is failed', 'gate final-gate is failed']);
     const ids = new Set();
     const valid = Number.isSafeInteger(limit) && limit > 0 && Array.isArray(attempts) && attempts.length === limit
       && Array.isArray(iterations) && iterations.length === limit * 2
@@ -659,9 +843,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
       });
     if (valid && JSON.stringify(attempts.at(-1).result) === JSON.stringify(diagnostic)
         && detail.status === 'failed' && states.implement === 'failed' && states['implement-result'] === 'failed'
-        && states.verify === 'skipped' && states['review-cycle'] === 'failed' && states['final-gate'] === 'failed'
+        && ['skipped', 'failed'].includes(states.verify) && ['failed', 'skipped'].includes(states['review-cycle']) && states['final-gate'] === 'failed'
         && new Set((detail.nodes ?? []).map((n) => n.nodeId)).size === (detail.nodes ?? []).length
-        && (detail.nodes ?? []).every((n) => n.state !== 'failed' || ['implement', 'implement-result', 'review-cycle', 'final-gate'].includes(n.nodeId))
+        && (detail.nodes ?? []).every((n) => n.state !== 'failed' || ['implement', 'implement-result', 'verify', 'review-cycle', 'final-gate'].includes(n.nodeId))
         && (!Array.isArray(checks) || checks.every((c) => c?.exitCode === 0))
         && !(detail.nodes ?? []).some((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed')
         && problems.length > 0 && problems.every((p) => expectedProblems.has(p))
@@ -706,6 +890,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     artifacts: exists(artifacts) ? artifacts : null,
     problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
+    ...(decisionWait && { decisionWait: { node: decisionWait.nodeId, form: decisionWait.form ?? null, items: decisionItems(artifacts) } }),
     ...(bindings && { bindings }),
     steps,
     ...(deliveredLaunch?.recovery && { recovery: deliveredLaunch.recovery }),
@@ -839,6 +1024,34 @@ export function operatorStops(project) {
     }
   }
   return stops;
+}
+
+// A run stopped from outside is recorded once as `interrupted`, with its signal and Archon's error text, instead of
+// being verified as a blocked build (DH-1191). Called with the run's record lock held by checkRun.
+function recordInterrupted(project, runId, detail, actor, { cause, signal }) {
+  if (!actor) throw new Error(`run ${runId} was stopped from outside; name the recorder with --as host:name; nothing recorded`);
+  const workflow = detail.workflow_name ?? null;
+  const artifacts = runArtifactsOf(detail, runId);
+  const provenance = artifacts ? readJson(path.join(artifacts, 'provenance.json'), null) : null;
+  let release = null;
+  try { release = typeof provenance?.release === 'string' && provenance.release ? provenance.release : activeRelease(project).id; } catch { /* the report groups it as unrecorded */ }
+  // Keep an existing record as evidence; a run with none gets the minimal one the report reads for its day, workflow and release.
+  const file = artifacts && path.join(artifacts, 'run-record.json');
+  if (file && !exists(file)) {
+    try {
+      fs.mkdirSync(artifacts, { recursive: true });
+      writeJsonAtomic(file, { run: runId, workflow, status: detail.status, verdict: 'interrupted', cause, ...(signal && { signal }),
+        startedAt: detail.started_at ?? detail.completed_at ?? new Date().toISOString(), completedAt: detail.completed_at ?? null, provenance });
+    } catch { /* the journal line still records the interrupted verdict */ }
+  }
+  if (!journalLines(project).some((row) => row.run === runId && row.verdict === 'interrupted')) {
+    appendRunsLine(project, { run: runId, workflow, verdict: 'interrupted', ...(release && { release }), cause, ...(signal && { signal }), by: actor,
+      at: detail.completed_at ?? new Date().toISOString(), ...(artifacts && { artifacts }) });
+  }
+  const reason = `run ${runId} was stopped from outside${signal ? ` (${signal})` : ''}: ${cause}`;
+  return { run: runId, workflow, status: detail.status, verdict: 'interrupted', interrupted: true,
+    cause, ...(signal && { signal }), problems: [reason], reason, exitCode: 1, recorded: null,
+    message: `hb: ${reason}; recorded as interrupted and left out of the pass rate`, ...(artifacts && exists(artifacts) && { artifacts }) };
 }
 
 const sameCheckout = (one, two) => typeof one === 'string' && typeof two === 'string' && path.resolve(one) === path.resolve(two);
@@ -2094,8 +2307,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   let plain, release;
   try {
     precheck(personalFiles(process.env));
-    plain = archonEnv();
     release = activeRelease(project);
+    // The selected engine's home, so a stale run and its release command are read where the run lives (DH-1152).
+    plain = archonEnv(release);
     // Warn about and release stale runs before the launch reads its base: the delivery a warning makes moves the
     // claimed task branch this managed run is cut from, and the review walk must span the delivered commits (DH-1187).
     // A missing Archon is named later, after the preflight refusals that need no Archon. A release whose key or step
@@ -2107,7 +2321,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     try { launchEnv(release, plain, unbound); } catch { launchReady = false; }
     if (staleBin && launchReady) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
       const { text } = abandonAdvice(staleBin, project, s.id, plain, queryTimeout);
-      console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${staleBin}" workflow abandon ${s.id}`, text));
+      console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: ${releaseCommand(staleBin, s.id, plain)}`, text));
     }
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
@@ -2126,8 +2340,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
       throw new Error(`The active release changed from ${pre.stepRelease} to ${id ?? '(none)'} during run preparation. Nothing launched. Retry on the active release.`);
     }
   };
-  // The stale warning may have run a while; the active release this run starts on is read again, as before.
+  // The stale warning may have run a while; the active release this run starts on is read again, as before, with its
+  // engine home, so the launch never pairs one release with another release's home.
   release = activeRelease(project);
+  plain = archonEnv(release);
   checkStepRelease(release.id);
   // The effort this task's implementation run applies: the card's level, else the release's manifest level.
   const effort = kind === 'hornbook-task' && task ? runEffort(release, task, pre.effortCard) : null;
@@ -2143,7 +2359,11 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
     if (warning) console.error(warning);
   }
-  const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000'], undefined, release);
+  // The run starts in the selected engine's home; a row from the other known home still counts for the day's spend.
+  const listings = engineListings(project, { limit: 1000, release, timeout: queryTimeout });
+  const selectedListing = listings.find((e) => e.selected)?.listing;
+  if (!Array.isArray(selectedListing?.runs)) throw new Error('Archon did not answer with this project\'s run list; nothing launched');
+  const listing = selectedListing;
   // A route is held by a quota wait this project's run list shows, a fresh failure it recorded, or an uncleared credits
   // hold. A launch waits when one of the workflow's own step routes is held; other workflows start as before.
   const held = holdsForWorkflow(project, workflow, {
@@ -2154,7 +2374,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const before = new Set(baselineRuns.map((r) => r.id));
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, release.id));
-  const dayBefore = withProtectedSpend(project, daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, release)));
+  const dayBefore = withProtectedSpend(project, homeDay(project, listings));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
   const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
@@ -2243,8 +2463,10 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
   message = prep.message;
-  try { return await startRun(); } catch (e) {
-    if (launch) settleFailedLaunch(project, launch, workflow, e);
+  // Every read and write of this run goes through the engine home it was launched in, including its settlement.
+  const engine = { home: plain.ARCHON_HOME, bin };
+  try { return await withArchonHome(engine, startRun); } catch (e) {
+    if (launch) await withArchonHome(engine, () => settleFailedLaunch(project, launch, workflow, e));
     throw e;
   } finally {
     // The full message stays readable, and the per-run workflow source stays readable to Archon, until the Archon workflow
@@ -2437,6 +2659,13 @@ const RUN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 const TERMINAL_RUN = ['completed', 'failed', 'cancelled'];
 const recoveryRefused = (message) => new Error(`${message}; nothing launched`);
 
+// The environment a continued run's nodes get: the run's own release, its route's readonly value, the task's integration
+// branch and the release's pinned rtk and LFS setting. Recovery and the decision answer both continue a run this way, so
+// Archon's process runs the rest of the workflow in the environment the run's nodes expect (DH-1175).
+function continuedEnv(project, release, env, route, integration) {
+  return { ...stepEnv(runChildEnv(env, readOnlyValue(project, route), integration, route.prefix), { rtk: pinnedRtk(release) }), ...lfsEnv(project, release.id) };
+}
+
 // Everything a continuation needs, read before anything is written or started. Every refusal names the route that
 // remains. The caller runs this again under the run lock, so a state that moved while it waited is refused there.
 export function prepareRecovery(project, { mode, runId, actor } = {}) {
@@ -2445,7 +2674,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   if (!RUN_UUID.test(String(runId ?? ''))) throw recoveryRefused(`recovery needs the full run id (8-4-4-4-12 hex digits), not ${JSON.stringify(runId ?? '')}`);
   if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw recoveryRefused(`recovery records its actor; pass --as <host>:<name> (or set HB_ACTOR), not ${JSON.stringify(actor ?? '')}`);
   let detail;
-  try { detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS); }
+  try { detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS, activeRelease(project)); }
   catch (e) { throw recoveryRefused(`run ${runId} cannot be read: ${e.message}; check the id with hb runs report or archon workflow runs`); }
   if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') {
     throw recoveryRefused(`run ${runId} is ${detail.workflow_name ?? 'an unknown workflow'}, not hornbook-task; only a hornbook-task run can be continued`);
@@ -2575,20 +2804,19 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   if (!git(workingPath, 'rev-parse', '--git-dir').ok || branch !== proof.branch) {
     throw recoveryRefused(`run ${runId}'s worktree at ${workingPath} is on ${branch || 'a detached HEAD'}, not its recorded branch ${proof.branch}; restore the branch or start over`);
   }
-  const plain = archonEnv();
   const release = current;
+  const plain = archonEnv(release);
   // A resume continues under the folder the run was launched with, and never switches silently.
   const claude = claudeLaunch(release, plain);
   const switched = mode === 'resume' ? claudeConfigMismatch(claudeConfigOf(project, runId), claude.config) : null;
   if (switched) throw recoveryRefused(`run ${runId} ${switched}`);
   const env = runEnv(release, plain);
   const bin = archonBin(project);
-  const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
+  const listings = engineListings(project, { limit: 1000, release });
   const limits = releaseLimits(releasePath(project, current.id));
-  const dayBefore = withProtectedSpend(project, daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose'])));
+  const dayBefore = withProtectedSpend(project, homeDay(project, listings));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw recoveryRefused(refusal);
-  const readonly = readOnlyValue(project, route);
   const recorded = String(detail.user_message ?? '');
   // A file-route run recorded only its pointer; the gate's message.md holds the full message. Rebuild it so the
   // continuation's own gates read the task, and hash the full text as the original launch proof did.
@@ -2613,7 +2841,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, claudeConfig: claude.config, claudeLine: claude.line,
-    envForRun: { ...stepEnv(runChildEnv(env, readonly, integration, route.prefix), { rtk: pinnedRtk(release) }), ...lfsEnv(project, release.id) }, gitConfig: harnessGitConfig(process.env),
+    envForRun: continuedEnv(project, release, env, route, integration), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,
@@ -2643,7 +2871,7 @@ export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
       : `run ${id} is already recorded with verdict ${settled.verdict}; nothing recorded`);
   }
   let detail;
-  try { detail = archonJson(project, ['workflow', 'get', id, '--verbose'], STATUS_READ_MS); }
+  try { detail = withRunHome(project, id, () => archonJson(project, ['workflow', 'get', id, '--verbose'], STATUS_READ_MS)); }
   catch (e) { throw new Error(`run ${id} cannot be read from Archon (${e.message}); nothing recorded`); }
   if (!detail?.transcript_path) throw new Error(`run ${id} has no transcript_path, so its artifacts cannot be located; nothing recorded`);
   const artifacts = runArtifacts(detail, id);
@@ -2661,6 +2889,13 @@ export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
 const ABANDON_EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
 const ADVICE_LIMIT = 4000;
 export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : message);
+
+// The command that releases a stale run, naming its owning home when that is not the effective base, so a run in another
+// engine's home is abandoned there and not in the legacy store (DH-1152).
+function releaseCommand(bin, id, env) {
+  const home = env?.ARCHON_HOME;
+  return home && path.resolve(home) !== path.resolve(archonBase()) ? `ARCHON_HOME="${home}" "${bin}" workflow abandon ${id}` : `"${bin}" workflow abandon ${id}`;
+}
 
 // The text of abandonAdvice: the lead sentences, the uncommitted files (the first 20 and a count of the rest, cut to fit),
 // then ABANDON_EFFECT whole, at most ADVICE_LIMIT characters.
@@ -2967,9 +3202,21 @@ function finishRecord(project, { result, record, retro, stepsError, suggestions,
 }
 
 // Today's spend of this project against the active release's daily limits, for hb doctor.
+// Today's spend across both known homes, or `unavailable` when a required home cannot be read: a check that could not
+// be made is not zero spend.
+export function homeDay(project, listings) {
+  const tagged = listings.map((e) => (Array.isArray(e.listing?.runs)
+    ? { ...e.listing, runs: e.listing.runs.map((r) => ({ ...r, _home: e.home })) }
+    : e.listing));
+  const day = daySpend(tagged, (id, home) => runDetailAt(project, id, home));
+  const failed = listings.filter((e) => !Array.isArray(e.listing?.runs)).map((e) => e.home);
+  return failed.length ? { ...day, unavailable: `an Archon home could not be read (${failed.join(', ')})` } : day;
+}
+
 export function todaySpend(project) {
-  const limits = releaseLimits(releasePath(project, activeRelease(project).id));
-  const day = daySpend(archonJson(project, ['workflow', 'runs', '--limit', '1000']), (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
+  const release = activeRelease(project);
+  const limits = releaseLimits(releasePath(project, release.id));
+  const day = homeDay(project, engineListings(project, { limit: 1000, release }));
   return { ...withProtectedSpend(project, day), dayUsd: limits.dayUsd, dayTokens: limits.dayTokens };
 }
 
@@ -3008,8 +3255,10 @@ async function settle(project, runId, ms = 60000) {
 // record lock, the lock recovery also takes: a check cannot record a run while a continuation is starting, and a
 // continuation cannot start under a check that is recording. The retrospective runs after the lock is released, so its
 // filing call never holds up a recovery.
-export async function checkRun(project, runId, actor, options) {
-  return withProgress(() => checkRunBody(project, runId, actor, options));
+export async function checkRun(project, runId, actor, options = {}) {
+  // A run is settled through the engine home that owns it (DH-1152); a protected recheck records no Archon run.
+  if (options?.recovery || protectedLaunchOf(project, runId)) return withProgress(() => checkRunBody(project, runId, actor, options));
+  return withProgress(() => withRunHome(project, runId, () => checkRunBody(project, runId, actor, options)));
 }
 
 // A retained host may be unable to enforce a newer write guard. Recognize the same read-only result before handing off.
@@ -3049,6 +3298,10 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     if (close) return { result: await closeIntegrate(project, runId, actor) };
     const operator = await checkOperatorStop(project, runId, actor, { read: query, detail, lock, recovery });
     if (operator) return { result: operator };
+    // Only the workflows whose stops the harness records keep their interrupted runs apart; a landing or review run keeps
+    // its own recovery.
+    const interrupted = OPERATOR_STOP_WORKFLOWS.includes(currentWorkflow(detail.workflow_name)) ? interruptedOf(detail) : null;
+    if (interrupted) return { result: recordInterrupted(project, runId, detail, actor, interrupted) };
     if (ACTIVE.includes(detail.status)) {
       const claudeConfig = claudeConfigOf(project, runId);
       return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null, ...(claudeConfig && { claudeConfig }) } };
@@ -3148,7 +3401,7 @@ function checkProtectedRun(project, run, launch, actor, digest) {
       throw new Error('protected artifact provenance or selection differs from trusted launch evidence');
     }
     const bytes = file('proposal.json');
-    const proposal = checkRecheckProposal(bytes, { run, task: selection.id, subject: 'code', head: selection.head, selection: selection.findings });
+    const proposal = checkRecheckProposal(bytes, { run, task: selection.id, subject: 'code', head: selection.head, selection });
     if (proposal.problems.length) throw new Error(`protected proposal refused: ${proposal.problems.join('; ')}`);
     const script = path.join(releasePath(project, release), 'bin/task.mjs');
     const snapshot = { digest: proposal.digest, identities, gates, run, checkout: boundary.baseline };
@@ -3429,13 +3682,26 @@ const progressLine = (runId, status, sup) => {
 export const LINE_MS = 25000;
 export const lineWait = (readTookMs, lineMs = LINE_MS) => Math.max(0, lineMs - readTookMs);
 // The report of a run Archon reports active whose owner process on this machine has gone, without the `hb: ` its
-// printers add; the advice says what workflow abandon removes.
-export function staleReport(project, runId, detail, { bin = archonBin(project), env = archonEnv(), readMs = 30000 } = {}) {
+// printers add; the advice says what workflow abandon removes. A stale run may live in another engine's home, so
+// without a bound route the owning one is found first: the checkpoint read sees the run and the command targets its home.
+export function staleReport(project, runId, detail, { bin, env, readMs = 30000 } = {}) {
+  if (!bin || !env) {
+    const found = runHomeFor(project, runId, { timeout: readMs });
+    bin = bin ?? found?.bin ?? archonBin(project);
+    env = env ?? (found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv());
+  }
   const owner = detail.metadata?.execution_owner;
   const { text } = abandonAdvice(bin, project, runId, env, readMs);
-  return appendAdvice(`run ${runId} (${detail.workflow_name}) is marked ${detail.status} but its owner, process ${owner.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${runId}`, text);
+  return appendAdvice(`run ${runId} (${detail.workflow_name}) is marked ${detail.status} but its owner, process ${owner.pid} on this machine, has gone; release it with: ${releaseCommand(bin, runId, env)}`, text);
 }
-export async function waitRun(project, runId, actor, { signals = process, readMs = 30000, lineMs = LINE_MS, onPause = () => {}, lock, say = (m) => console.error(m) } = {}) {
+export async function waitRun(project, runId, actor, options = {}) {
+  // Follow the run in the home that owns it, so a pre-routing 0.14.0 run is still polled and settled after cutover.
+  if (protectedLaunchOf(project, runId)) return waitRunBody(project, runId, actor, options);
+  const found = runHomeFor(project, runId, { timeout: options.readMs ?? 30000 });
+  return found ? withArchonHome(found, () => waitRunBody(project, runId, actor, options)) : waitRunBody(project, runId, actor, options);
+}
+
+async function waitRunBody(project, runId, actor, { signals = process, readMs = 30000, lineMs = LINE_MS, onPause = () => {}, lock, say = (m) => console.error(m) } = {}) {
   const launch = protectedLaunchOf(project, runId);
   if (launch) {
     while (!protectedControl(launch, runId).outcome) {
@@ -3479,6 +3745,113 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
   }
   off();
   return checkRun(project, runId, actor, { lock });
+}
+
+// The one place hb's answer route starts Archon. Archon's answer command runs the rest of the workflow itself, so the
+// child is detached and outlives the command; a test may pass another start function.
+function startAnswerProcess(bin, args, opts) {
+  return spawn(bin, args, { ...opts, windowsHide: true });
+}
+
+// hb run --answer: records the answers a hornbook-task run paused for and lets Archon continue the same run. It decides
+// nothing: every exact item must already have a PO interpretation or --done answer for this run and task version. The
+// answers are appended to run-input.json (which the implement-continue step reads), Archon is told the wait's occurrence,
+// and one journal line keeps the wait's form, item count, times and duration. Archon's answer command runs the rest of the
+// workflow itself, so it is started detached; hb waits only until the pause lifts.
+export async function answerRun(project, runId, actor, {
+  read = archonJson, exec = startAnswerProcess, bin, now = () => new Date().toISOString(),
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), answerMs = 5 * 60 * 1000, pollMs = 500,
+} = {}) {
+  if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId ?? '')) throw new Error('--answer needs the full run id; nothing recorded');
+  const detail = read(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
+  if (detail?.id !== runId) throw new Error(`run ${runId} was not found in this project; nothing recorded`);
+  if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') throw new Error(`run ${runId} is ${detail.workflow_name}, not hornbook-task; --answer applies only to a hornbook-task decision pause; nothing recorded`);
+  const wait = decisionWaitOf(detail);
+  if (detail.status !== 'paused' || !wait) throw new Error(`run ${runId} is ${detail.status ?? 'of unknown status'}, not paused at the decision wait; nothing recorded`);
+  const artifacts = runArtifactsOf(detail, runId);
+  if (!artifacts) throw new Error(`run ${runId} has no transcript_path, so its artifacts cannot be read; nothing recorded`);
+  const provenance = readJson(path.join(artifacts, 'provenance.json'));
+  const pinned = provenance?.criteriaSnapshot;
+  if (typeof pinned?.id !== 'string' || typeof pinned?.version !== 'string') throw new Error(`run ${runId} has no pinned task in provenance.json; nothing recorded`);
+  // The answer's Archon process runs the rest of the workflow itself, so it continues on the release the run started on.
+  // A changed active release refuses here rather than migrating the run, as recovery does.
+  const active = readActive(project);
+  const current = active.release && active.release === provenance.release ? activeRelease(project) : null;
+  if (!current || current.id !== provenance.release) {
+    throw new Error(`the active release is ${active.release ?? 'none'}, but run ${runId} started on ${provenance.release ?? 'none'}; activate that release (hb activate ${provenance.release ?? '<release>'}) and answer again; nothing recorded`);
+  }
+  if (provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint) {
+    throw new Error(`run ${runId} was built by host ${provenance.builder.fingerprint}, but the active release records ${active.builder.fingerprint}; reactivate the release the run started on, or start over; nothing recorded`);
+  }
+  if (provenance.lockFingerprint && active.lockFingerprint && provenance.lockFingerprint !== active.lockFingerprint) {
+    throw new Error(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but the active release records ${active.lockFingerprint}; the release changed, so the run cannot be answered; nothing recorded`);
+  }
+  const items = decisionItems(artifacts);
+  if (!items.length) throw new Error(`run ${runId} is paused at the decision wait but implement-stop.json names no items; nothing recorded`);
+  const status = taskScript(project, ['show', pinned.id, '--no-fetch', '--json'], { timeout: STATUS_READ_MS });
+  if (String(status?.version ?? '').slice(0, 12) !== pinned.version.slice(0, 12)) {
+    throw new Error(`${pinned.id} moved to another version since run ${runId} was pinned to ${pinned.version.slice(0, 12)}; nothing recorded`);
+  }
+  const decisions = Array.isArray(status.interpretations) ? status.interpretations : [];
+  const answerOf = (item) => decisions.find((d) => d?.question === item && d.run === runId
+    && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim()));
+  const open = items.filter((item) => !answerOf(item));
+  if (open.length) {
+    throw new Error(`run ${runId} still needs ${open.length === 1 ? 'an answer' : 'answers'}: ${open.join('; ')}. Record each with hb task interpret ${pinned.id} --run ${runId} --question '<item>' (--criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>') --as <po>; nothing recorded`);
+  }
+  // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
+  // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
+  const env = { ...continuedEnv(project, current, runEnv(current, archonEnv()), runRoute(project), status.meta?.integration || 'main'), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
+  const lineOf = (item) => {
+    const a = answerOf(item);
+    return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;
+  };
+  const inputFile = path.join(artifacts, 'run-input.json');
+  let input = [];
+  try { input = readJson(inputFile); } catch { /* no run input yet */ }
+  if (!Array.isArray(input)) throw new Error(`${inputFile} is not a list of run notes; nothing recorded`);
+  const appended = items.map(lineOf).filter((text) => !input.includes(text));
+  writeJsonAtomic(inputFile, [...input, ...appended]);
+  const occurrence = wait.pauseId;
+  if (typeof occurrence !== 'string' || !occurrence) throw new Error(`run ${runId} has no wait occurrence in Archon's record; nothing recorded`);
+  const summary = `Coordinator answered ${items.length} item${items.length === 1 ? '' : 's'} of run ${runId}: ${appended.join('; ')}`.slice(0, 4000);
+  const child = exec(bin ?? archonBin(project), ['workflow', 'answer', runId, '--occurrence', occurrence, '--text', summary],
+    { cwd: project, env, detached: true, stdio: 'ignore', windowsHide: true });
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    child.once('error', (e) => { if (!settled) { settled = true; reject(new Error(`cannot start Archon's workflow answer: ${e.message}`)); } });
+    child.once('spawn', () => { if (!settled) { settled = true; resolve(); } });
+  });
+  child.unref();
+  // The answer is taken when the run leaves the pause; a wait that stays open means Archon did not accept the answer.
+  let after = detail;
+  let delay = pollMs;
+  const end = Date.now() + answerMs;
+  while (Date.now() < end) {
+    await sleep(delay);
+    delay = Math.min(delay * 2, 5000);
+    try { after = read(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS); } catch { continue; }
+    if (after.status !== 'paused' || !decisionWaitOf(after)) break;
+  }
+  if (after.status === 'paused' && decisionWaitOf(after)) {
+    throw new Error(`Archon did not take the answer for run ${runId} within ${Math.round(answerMs / 1000)} s; the answers are pinned in run-input.json, so hb run --answer can be run again`);
+  }
+  // Times and duration come from Archon's own events; when they cannot be read, the times come from the wait record and
+  // the duration is unknown, never invented.
+  let events = null;
+  try { events = read(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS).events; } catch { /* events unavailable */ }
+  const fromEvents = Array.isArray(events) ? events.filter((e) => e?.step_name === wait.nodeId || e?.data?.node?.id === wait.nodeId) : null;
+  const startEvent = fromEvents?.find((e) => e.event_type === 'wait_started' || e.event_type === 'node_started');
+  const answeredEvent = fromEvents?.find((e) => e.event_type === 'wait_answered' && (!e.data?.occurrence || e.data.occurrence === occurrence));
+  const completedEvent = fromEvents?.find((e) => e.event_type === 'wait_completed');
+  const startedAt = startEvent ? String(startEvent.data?.attempt?.startedAt ?? startEvent.data?.timing?.startedAt ?? startEvent.created_at ?? '') || null : (wait.waitingSince ?? null);
+  const answeredAt = answeredEvent ? String(answeredEvent.created_at ?? '') || null : now();
+  const waited = typeof completedEvent?.data?.waited_ms === 'number' ? completedEvent.data.waited_ms : null;
+  const span = startedAt && answeredAt && Number.isFinite(Date.parse(startedAt)) && Number.isFinite(Date.parse(answeredAt)) ? Date.parse(answeredAt) - Date.parse(startedAt) : null;
+  const durationMs = !fromEvents ? null : waited ?? span;
+  appendRunsLine(project, { run: runId, workflow: 'hornbook-task', decisionWait: { node: wait.nodeId, form: wait.form ?? null, items: items.length, startedAt, answeredAt, durationMs }, at: answeredAt ?? now() });
+  return { run: runId, workflow: 'hornbook-task', decisionWait: { node: wait.nodeId, form: wait.form ?? null, items: items.length, occurrence, startedAt, answeredAt, durationMs }, answers: appended.length };
 }
 
 // DH-882: a run Archon still reports active may not have written provenance.json yet (its first step can be minutes late
@@ -4315,7 +4688,8 @@ function taskSizes(project) {
 // limit stopped. Never throws: the outcome is only reported. The run list is checked before the sizes and the run log are read,
 // so a refused list reports its own reason.
 // Each process writes its own temporary file and renames it, so the record is never half-written.
-export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend) {
+// The run list is the project's whole inventory, both known homes (DH-1152), so a run from before a switch keeps its cost.
+export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend) {
   const file = path.join(project, 'docs/costs.md');
   let bytes;
   try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
@@ -4356,20 +4730,27 @@ function startUiProcess(bin, args, opts) {
 
 // Starts one console and keeps its start record; the caller holds the child, and `serve` waits for it while the hub
 // (`hb ui` with its page) ends it with the process tree when it stops.
-export function consoleChild(project, port, { spawnImpl = startUiProcess, env, detached = false } = {}) {
+export function consoleChild(project, port, { spawnImpl = startUiProcess, env, detached = false, engine } = {}) {
   const release = activeRelease(project);
-  const bin = archonBinFor(release);
+  const active = release.tools?.archon?.version;
+  // The console runs on the engine and home it opens (DH-1152), so its provider list and runs are that engine's: the
+  // selected engine by default, or the engine the caller names (hb ui --legacy-console names 0.14.0 and the base).
+  const version = engine ?? active ?? null;
+  const bin = version && version !== active ? engineBinFor(project, version) : archonBinFor(release);
+  if (!bin) throw new Error(`Archon ${version} is not installed; install it with hb tools, then open its console`);
   const file = statePath(project, 'ui.json');
-  const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: env ?? archonEnv(), stdio: 'inherit', windowsHide: true, ...(detached && { detached: true }) });
-  // A start record identifies this project, the release and pin it resolved, and the process on this host. Older
-  // records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.
+  const childEnv = env ?? archonEnv(release);
+  const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: childEnv, stdio: 'inherit', windowsHide: true, ...(detached && { detached: true }) });
+  // A start record identifies this project, the release and pin it resolved, its engine home, and the process on this
+  // host. Older records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.
   child.once('spawn', () => writeJson(file, {
     pid: child.pid,
     port: Number(port ?? 3090),
     project: realProject(project),
     host: os.hostname(),
     release: release.id ?? null,
-    pin: release.tools?.archon?.version ?? null,
+    pin: version,
+    home: childEnv.ARCHON_HOME ?? null,
     startedAt: new Date().toISOString(),
   }));
   child.on('close', () => {

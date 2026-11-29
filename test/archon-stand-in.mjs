@@ -64,6 +64,8 @@ if (process.argv.includes('--supervise')) {
   const [sub, id] = process.argv.slice(2);
   if (path.basename(process.argv[1] ?? '') === 'project') { fs.writeSync(1, '{"projects":[]}'); process.exit(0); }
   fs.appendFileSync(f('argv.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');
+  // home.log asks a case to record the ARCHON_HOME each Archon call saw, so the case can show which store a read used.
+  if (has('home.log')) fs.appendFileSync(f('homes.jsonl'), JSON.stringify({ home: process.env.ARCHON_HOME ?? null, argv: process.argv.slice(2) }) + '\\n');
   if (sub === 'status') {
     if (has('status.fail')) process.exit(1);
     if (has('status.invalid')) { fs.writeSync(1, '{oops'); process.exit(0); }

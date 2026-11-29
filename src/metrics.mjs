@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
@@ -156,7 +157,9 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const release = startingReleases.size === 1 ? startingReleases.values().next().value : null;
     runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release });
   }
-  return { runs, launches, statuses, activations: activation.activations, coverage: { journal, runRecords, activations: activation.coverage } };
+  const reliability = readReliability(content, { timestamp, readRecord });
+  return { runs, launches, statuses, activations: activation.activations, reliability,
+    coverage: { journal, runRecords, activations: activation.coverage, reliability: { undated: reliability.undated } } };
 }
 
 export const metricCatalogue = {
@@ -167,9 +170,11 @@ export const metricCatalogue = {
     source: 'runs.jsonl and referenced run-record.json files',
     calculate(runs) { return runs.length; },
   },
+  ...reliabilityCatalogue,
 };
 
-function countWindow({ runs, coverage }, [since, until], by) {
+function countWindow(sources, [since, until], by) {
+  const { runs, coverage } = sources;
   const entries = runs.filter(run => since <= run.startedAt && run.startedAt < until);
   const gaps = coverage.journal.status !== 'readable' || coverage.journal.invalid > 0
     || Object.values(coverage.runRecords).some(count => count > 0);
@@ -206,6 +211,7 @@ function countWindow({ runs, coverage }, [since, until], by) {
       : { since: iso(since > key ? since : key), until: iso(until < end ? until : end) };
     rows.push(row(dimensions, groups.get(key)));
   }
+  rows.push(...reliabilityRows(sources, [since, until]));
   return { since: iso(since), until: iso(until), rows };
 }
 
@@ -225,15 +231,15 @@ export function formatMetrics(report) {
     lines.push(`${measure.name} (${id}) | ${measure.definition} | Unit ${measure.unit} | Source ${measure.source}`);
   }
   for (const p of report.projects) {
-    const { journal, runRecords, activations } = p.coverage;
+    const { journal, runRecords, activations, reliability } = p.coverage;
     lines.push('', textLabel(p.project),
-      `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries`);
+      `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries | reliability ${reliability.undated} undated incidents`);
     for (const period of ['current', 'previous']) {
       const { since, until, rows } = p[period];
       lines.push(`${period} [${since}, ${until})`, 'Measure | Group | Scope | Value | Sample size | Eligible count | Coverage');
       for (const { measureId, dimensions: d, value, sampleSize, eligibleCount, sourceCoverage } of rows) {
-        const group = d.workflow ? 'Workflow' : Object.hasOwn(d, 'release') ? 'Release' : d.since ? 'UTC bucket' : 'Total';
-        const scope = d.workflow ?? (group === 'Release' ? d.release ?? 'unattributed' : d.since ? `${d.since} to ${d.until}` : 'all runs');
+        const group = d.workflow ? 'Workflow' : d.outcome ? 'Outcome' : d.cause ? 'Cause' : Object.hasOwn(d, 'release') ? 'Release' : d.since ? 'UTC bucket' : 'Total';
+        const scope = d.workflow ?? d.outcome ?? d.cause ?? (group === 'Release' ? d.release ?? 'unattributed' : d.since ? `${d.since} to ${d.until}` : 'all runs');
         lines.push([measureId, group, textLabel(scope), value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage].join(' | '));
       }
     }

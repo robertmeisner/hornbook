@@ -31,7 +31,9 @@ export function writeDeliveryArchonShim(shim, fixture, { listing, launches } = {
     const id = path.basename(detail.transcript_path ?? '', '.jsonl');
     const registered = fixture + '.run';
     if (mode === 'run') {
-      const row = { id, workflow_name: workflow, status: detail.status, user_message: args.at(-1), working_path: detail.working_path,
+      // The published row attributes the run by the checkout it started from, not by a working path: these fixtures
+      // keep their run worktrees for a recheck, where a real Archon run's path would let hb retire it.
+      const row = { id, workflow_name: workflow, status: detail.status, user_message: args.at(-1),
         metadata: { execution_owner: { host: os.hostname(), pid: process.pid }, workflow_source: { origin: process.cwd() } } };
       const temporary = registered + '.' + process.pid;
       fs.writeFileSync(temporary, JSON.stringify(row));

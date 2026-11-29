@@ -2556,9 +2556,14 @@ export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : m
 function adviceText(lead, files, wt) {
   const all = files.slice(0, 20).join(', ') + (files.length > 20 ? `, and ${files.length - 20} more` : '');
   const sentence = (list) => `Uncommitted in the run's worktree ${wt} (${files.length} file${files.length === 1 ? '' : 's'}): ${list}. hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.`;
-  const join = (list) => [...lead, ...(files.length ? [sentence(list)] : []), ABANDON_EFFECT].join(' ');
-  const over = join(all).length - ADVICE_LIMIT;
-  return join(over > 0 ? `${all.slice(0, Math.max(0, all.length - over - 1))}…` : all);
+  const parts = (list) => [...lead, ...(files.length ? [sentence(list)] : [])];
+  const over = [...parts(all), ABANDON_EFFECT].join(' ').length - ADVICE_LIMIT;
+  const body = parts(over > 0 ? `${all.slice(0, Math.max(0, all.length - over - 1))}…` : all).join(' ');
+  if (!body) return ABANDON_EFFECT;
+  const text = `${body} ${ABANDON_EFFECT}`;
+  // A long lead (a delivery reason and its commits) can exceed the limit on its own; the effect sentence stays whole.
+  if (text.length <= ADVICE_LIMIT) return text;
+  return `${body.slice(0, Math.max(0, ADVICE_LIMIT - ABANDON_EFFECT.length - 2))}… ${ABANDON_EFFECT}`;
 }
 
 // The commits an advice names: the first 20, each cut to 120 characters, then a count of the rest. Bounded so the advice

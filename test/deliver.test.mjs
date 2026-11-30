@@ -64,16 +64,18 @@ function project() {
       resolve({ status, stdout, stderr, out: parse(stdout) });
     });
   });
-  // The supervisor records a launched run itself once Archon exits; wait for it so the explicit check is the second
-  // observer rather than a race with it.
+  // The supervisor records a launched run itself once Archon exits; wait until its own process has ended, so the
+  // explicit check is the second observer rather than a race with a recording still in progress. A log the launcher
+  // opened before the supervisor wrote its pid line says nothing yet.
   const settled = async () => {
     for (let i = 0; i < 900; i++) {
       const dir = path.join(p, '.harness');
       const logs = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^last-run-.*\.log$/.test(f)) : [];
-      const live = logs.map((f) => {
+      const pids = logs.map((f) => {
         try { return Number(fs.readFileSync(path.join(dir, f), 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null; } catch { return null; }
-      }).filter(Boolean).filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
-      if (logs.length && !live.length) return;
+      }).filter(Boolean);
+      const live = pids.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+      if (pids.length && !live.length) return;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     assert.fail('the detached supervisor did not finish recording the run');
@@ -111,7 +113,7 @@ function project() {
     fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'hornbook-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
       transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, events: [{ workflow_run_id: run, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: run, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], runs: [], total: 0, ...(metadata && { metadata }),
       nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}), ...((execution[nodeId] || nodeId === 'review-r1') && { execution: { ...execution[nodeId], ...(nodeId === 'review-r1' && { attempt: { id: 'attempt-1' }, binding: { ...execution[nodeId]?.binding, sessionOrigin: 'fresh' } }) } }) })) }));
-    return { run, head, tree, art };
+    return { run, head, tree, art, branch };
   };
   const origin = (id = 'DH-1') => git(p, 'ls-remote', 'origin', `refs/heads/hb/task/${id}`).split(/\s/)[0];
   // Every receipt this run wrote on the ledger, read raw.
@@ -154,7 +156,10 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
       const review = JSON.parse(fs.readFileSync(reviewFile, 'utf8'));
       review.coverage = dropped.map((entry) => ({ ...entry, result: 'resolved' }));
       fs.writeFileSync(reviewFile, JSON.stringify(review));
-      const launch1 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
+      // An explicit branch means the launcher writes no deliveryLaunch of its own, so the fixture's proof is the run's only
+      // proof line, and it names the branch provenance records: a recording that runs before the fixture appends its
+      // proof again still delivers.
+      const launch1 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1', '--branch', one.branch);
       assert.equal(launch1.status, 0, launch1.stderr);
       assert.equal(launch1.out.run, one.run);
       await recorded(one.run);
@@ -182,7 +187,7 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
       // #4: origin already at the run head.
       const two = runCase({ commit: false });
       assert.equal(two.head, one.head);
-      const launch2 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
+      const launch2 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1', '--branch', two.branch);
       assert.equal(launch2.status, 0, launch2.stderr);
       assert.equal(launch2.out.run, two.run);
       await recorded(two.run);

@@ -4,10 +4,10 @@ import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTask, renderTask, setField, taskFileName, taskVersion } from '../components/backlog/lib/format.mjs';
+import { parseTask, renderTask, setField, taskFileName, taskVersion, normativeValues } from '../components/backlog/lib/format.mjs';
 import { PARALLEL_DEFAULTS, passedOver } from '../components/backlog/lib/groom.mjs';
 import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
-import { ledgerTip, refine, run, setup, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, git, importCommits, ledgerTip, run, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const CH = ['--channel', 'chat: "Publish READY"'];
 const grillBy = (project, id, findings = []) => task(project, ['record', id, 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
@@ -17,38 +17,63 @@ const refused = (project, args, opts) => { const res = run(project, args, opts);
 // Edits a task's file before its first refine, so the save that refine makes records the edit in the same commit.
 const edit = (project, id, change) => { const file = taskPath(project, id); fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'))); };
 
-// The states the command needs, built once for the file. Each write is a CLI call, so the fixture makes only the writes
-// its states need; a test that changes the ledger takes its own copy.
+// The states the command needs, built once for the file. A state is written straight into origin's ledger with one
+// fast-import, the receipts the commands would write, so the fixture costs no write per case.
 //   DH-1 REFINING, no Grill, a child of the parent DH-4         DH-2 READY and paused
 //   DH-3 READY, its paths overlap the claim on DH-9             DH-5 parent of DH-6
 //   DH-6 READY, implementer codex:w9, a child of DH-5           DH-7 REFINING, two requirements unmet by an approval
 //   DH-8 READY, depends on DH-1 (REFINING)                      DH-9 READY and claimed by codex:w2, on src/shared
 //   DH-10 READY for agents, a path nothing else holds           DH-11 IDEA
+const BLANK = { description: '', scope: '', excluded: '', acceptance: [], dod: [], plan: '', questions: '' };
+const FILLED = { description: 'Do it.', scope: 'The change.', excluded: 'Everything else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: '' };
+const taskMeta = (id, over = {}) => ({ id, title: `Task ${id.slice(3)}`, status: 'REFINING', created_date: '2026-01-01 00:00', labels: [], dependencies: [], ordinal: Number(id.slice(3)),
+  po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: [`src/${id.toLowerCase()}`], ...over });
 function build() {
-  const p = setup(0);
-  const { project } = p;
-  for (let i = 1; i <= 11; i++) task(project, ['new', `Task ${i}`], { as: 'claude:coord' });
-  edit(project, 'DH-1', (t) => setField(t, 'parent_task_id', 'DH-4'));
-  refine(project, 'DH-1', 'claude:coord');
-  refine(project, 'DH-2', 'claude:coord');
-  grillBy(project, 'DH-2'); approve(project, 'DH-2');
-  task(project, ['pause', 'DH-2', '--reason', 'hold'], { as: 'claude:coord' });
-  refine(project, 'DH-3', 'claude:coord', { path: 'src/shared/a.mjs' });
-  grillBy(project, 'DH-3'); approve(project, 'DH-3');
-  edit(project, 'DH-6', (t) => setField(t, 'parent_task_id', 'DH-5'));
-  refine(project, 'DH-6', 'claude:coord', { implementer: 'codex:w9' });
-  grillBy(project, 'DH-6'); approve(project, 'DH-6');
-  edit(project, 'DH-8', (t) => t.replace('dependencies: []', 'dependencies:\n  - DH-1'));
-  refine(project, 'DH-8', 'claude:coord');
-  grillBy(project, 'DH-8'); approve(project, 'DH-8');
-  refine(project, 'DH-7', 'claude:coord');
-  grillBy(project, 'DH-7', [{ id: 'F1', severity: 'blocker', text: 'tighten' }]);
-  refine(project, 'DH-7', 'claude:coord', { description: 'Changed after the Grill.' });
-  refine(project, 'DH-9', 'claude:coord', { path: 'src/shared' });
-  grillBy(project, 'DH-9'); approve(project, 'DH-9');
-  task(project, ['claim', 'DH-9'], { as: 'codex:w2' });
-  refine(project, 'DH-10', 'claude:coord');
-  grillBy(project, 'DH-10'); approve(project, 'DH-10');
+  const p = fixtures.tasks(0);
+  const files = {};
+  let n = 0;
+  // A recent `at`, as the commands write it: the claim's 24-hour lease must still run when `next` reads it.
+  const base = Date.now();
+  const taskFile = (id, over = {}, sections = FILLED) => {
+    const text = renderTask(taskMeta(id, over), sections);
+    files[`tasks/${taskFileName(id, `Task ${id.slice(3)}`)}`] = text;
+    const version = taskVersion(parseTask(text));
+    files[`versions/${version}.json`] = JSON.stringify({ version, values: normativeValues(parseTask(text)) });
+    return version;
+  };
+  const receipt = (id, type, actor, fields, role) => {
+    const at = new Date(base + n++ * 1000).toISOString();
+    const data = { task: id, type, at, actor: { kind: actor.startsWith('human:') ? 'human' : 'agent', id: actor, host: actor.split(':')[0], model: 'unknown', session: actor === 'codex:rev' ? 'r' : 'unknown' }, role, harness: { release: 'unknown', scriptHash: 'test' }, ...fields };
+    files[`receipts/${id}/${at.replace(/[-:]/g, '').replace('.', '')}-${type}-${String(n).padStart(6, '0')}.json`] = JSON.stringify(data);
+  };
+  const ready = (id, over = {}, findings = []) => {
+    const version = taskFile(id, over);
+    receipt(id, 'draft', 'claude:coord', { taskVersion: version }, 'drafter');
+    receipt(id, 'grill', 'codex:rev', { taskVersion: version, findings }, 'reviewer');
+    receipt(id, 'po-decision', 'human:robert', { taskVersion: version, outcome: 'approve', channel: 'chat: "Publish READY"' }, 'po');
+    return version;
+  };
+  const d1 = taskFile('DH-1', { parent_task_id: 'DH-4' });
+  receipt('DH-1', 'draft', 'claude:coord', { taskVersion: d1 }, 'drafter');
+  ready('DH-2', { status: 'READY' });
+  receipt('DH-2', 'checkpoint', 'claude:coord', { condition: 'PAUSED', reason: 'hold' }, 'coordinator');
+  ready('DH-3', { status: 'READY', paths: ['src/shared/a.mjs'] });
+  taskFile('DH-4', { status: 'IDEA' });
+  taskFile('DH-5', { status: 'IDEA' });
+  ready('DH-6', { status: 'READY', parent_task_id: 'DH-5', implementer: 'codex:w9' });
+  ready('DH-8', { status: 'READY', dependencies: ['DH-1'] });
+  const grilled7 = taskFile('DH-7');
+  receipt('DH-7', 'draft', 'claude:coord', { taskVersion: grilled7 }, 'drafter');
+  receipt('DH-7', 'grill', 'codex:rev', { taskVersion: grilled7, findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] }, 'reviewer');
+  const changed7 = taskFile('DH-7', {}, { ...FILLED, description: 'Changed after the Grill.' });
+  receipt('DH-7', 'draft', 'claude:coord', { taskVersion: changed7 }, 'drafter');
+  const d9 = ready('DH-9', { status: 'READY', paths: ['src/shared'] });
+  receipt('DH-9', 'claim', 'codex:w2', { taskVersion: d9, branch: 'hb/task/DH-9', baseline: 'a'.repeat(40), paths: ['src/shared'] }, 'implementer');
+  ready('DH-10', { status: 'READY' });
+  // DH-11: a new IDEA task, with its roles and paths still empty.
+  files[`tasks/${taskFileName('DH-11', 'Task 11')}`] = renderTask(taskMeta('DH-11', { status: 'IDEA', po: '', owner: '', coordinator: '', implementer: '', environment: '', permissions: '', paths: [] }), BLANK);
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files, message: 'refusal fixture' }]);
+  git(p.project, 'fetch', '-q', 'origin');
   return p;
 }
 const fresh = () => snapshot('refusals', build);

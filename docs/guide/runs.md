@@ -122,7 +122,31 @@ Dates mean midnight UTC. Timestamps need a zone, such as `Z` or `+01:00`, and su
 
 Counts reflect the journal and its referenced run records retained at report time. The report lists source gaps per checkout, including missing journals, unreadable or mismatched run records and incomplete activation history. Activation history and journal observation times are collected separately from the run starts used for the count. With usable evidence and no starts in a period, the count is zero. If gaps could hide starts in a period, a count with observations is partial and a count without observations is unavailable. The sample size is the number of counted records. The eligible count is unknown when gaps prevent determining it.
 
-Text and JSON show the same rows. JSON uses `schemaVersion: 1`, measure definitions, and per-project `current` and `previous` windows with UTC bounds. Each row has a measure ID, dimensions, value, sample size, eligible count and source coverage. JSON uses `null` for unavailable values and unknown eligible counts. Metrics applies the local project and release checks and reads records without running Archon, using the network or writing project or user state.
+Text and JSON show the same rows. JSON uses `schemaVersion: 1`, measure definitions, and per-project `current` and `previous` windows with UTC bounds. Each row has a measure ID, dimensions, value, sample size, eligible count and source coverage. JSON uses `null` for unavailable values and unknown eligible counts. Metrics applies the local project and release checks and reads records without running Archon, using the network or writing project or user state. The usage rows described in the next section follow the run counts in the same windows.
+
+### Comparing token and USD usage
+
+The same `hb metrics` report shows which tasks, workflow steps and models used the most tokens and USD, and where the records have gaps. For example, this compares last week's usage per UTC day with the week before:
+
+```bash
+hb metrics --since 2026-11-01 --until 2026-11-08 --by day
+```
+
+```text
+Measure | Group | Scope | Value | Sample size | Eligible count | Coverage | Partial USD samples | Runs without node inventory
+task.usd | Task | APP-4 | 0.75 | 3 | 4 | partial | 1 | –
+step.input | Step | hornbook-groom refine | 120 | 1 | unknown | partial | – | 1
+model.usd | Model | claude opus effort high | 0.5 | 1 | 1 | complete | – | 0
+```
+
+Each of the three views has five measures: `input` (all input tokens, cache reads included), `cacheRead` (input tokens read from the cache), `nonCached` (input minus cache reads), `output` (output tokens) and `usd`. Tokens are counts as Archon recorded them. USD is the figure the provider reported. On a subscription that figure is the API-equivalent price. A USD value is summed exactly and rounded half up to six decimal places, so binary floating-point noise in a stored total does not reach the rows. It is never a bill or a price hb works out, the same as in `docs/costs.md` and [spend limits](models.md#spend-limits). Every measure has a total row and one row per task, step or model, and with `--by` the same rows per day, week or release.
+
+- **`task.*`** sums each run's provider totals. A run belongs to a task when its launch rows in `runs.jsonl`, the receipts in the last fetched `hb/backlog` ledger and its run provenance name one task ID between them. A run with no link, or with links to different tasks, appears under `unattributed`, a null task in JSON. Links are read per project, so the same task ID in two projects gives two rows. The ledger is read from local Git objects, with no fetch, ref update or cache file. The Sources line shows whether it could be read.
+- **`step.*`** sums workflow steps by current workflow name and exact node ID. **`model.*`** sums them by the provider, requested model and effort recorded for the node. A node without all three appears under `unattributed`. Both views count only the outermost nodes, as the total of the step table after `hb run` does: a node inside a loop is already part of the loop's figures and is left out, and so is a step that used no model.
+- **Samples.** A row's sample size is how many runs (task rows) or counted nodes (step and model rows) reported that field, and a recorded zero counts. The eligible count is how many could have reported it. A row with no samples shows `unavailable`, a null value in JSON, never 0.
+- **Stopped runs.** A run stopped by a spend limit can lack a USD total. Its task row then takes the positive USD sum of the run's distinct outermost nodes, which is a lower bound because no node is counted twice. The `Partial USD samples` column counts these. If the retained nodes cannot give such a bound, the run's USD stays unknown. The journal's own spend subtotal is not used, because it can count a loop and the steps inside it twice.
+- **Missing node lists.** A run whose record has no readable node list cannot show its steps. Step and model rows of its period or group count such runs under `Runs without node inventory` and show an unknown eligible count, a null in JSON. Their sums and samples still come from the runs that do have node lists.
+- **Comparing models.** Model rows describe what each model used and do not rank models. Compare only models of the same class run at matching effort, for example two frontier models at the same effort, and keep cheaper classes out of a frontier comparison.
 
 ### Measuring task flow from ledger history
 

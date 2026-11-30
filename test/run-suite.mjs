@@ -440,6 +440,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const files = quick ? QUICK : selection === undefined ? args : selection && !selection.capped ? selection.union : [];
   const problem = argumentProblem(args);
+  // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
+  // whole-suite pattern must not stand in for an empty changed run (DH-1239).
+  if (!problem && selection && !selection.capped && !files.length) {
+    console.log(`${CHANGED_OPTION}: nothing changed since ${base} and the quick tier already passed on this tree, so no test runs`);
+    process.exit(0);
+  }
   if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {
     console.error(problem ?? REFUSAL);
     process.exit(2);

@@ -290,6 +290,10 @@ test('--changed omits quick files that already passed on this tree', () => {
     assert.deepEqual(r.ran, ['a.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
     assert.match(r.out, /--changed: the quick tier plus 2 selected test file\(s\)/);
   }
+  // Nothing changed since the base and the quick tier already passed: no file runs, and the whole-suite pattern does not stand in.
+  const idle = ranWith({ HB_CHANGED_BASE: git(dir, 'rev-parse', 'HEAD'), HB_QUICK_PASS_TREE: tree });
+  assert.deepEqual(idle.ran, []);
+  assert.match(idle.out, /--changed: nothing changed since .* and the quick tier already passed on this tree, so no test runs/);
 });
 
 const missedReaders = [

@@ -117,7 +117,7 @@ export function durationsFile({ env, args, root, now, pid }) {
 const FORM = 'npm test -- test/<file>.test.mjs';
 const QUICK_OPTION = '--quick';
 const CHANGED_OPTION = '--changed';
-const CHANGED_FILES = 'changed test files, tests of changed source modules and affected text readers';
+const CHANGED_FILES = 'changed test files, direct importers of changed source modules and affected text readers';
 const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick tier plus ${CHANGED_FILES}` };
 
 // Repository-relative inputs for text assertions outside QUICK. Directory rules mirror a reader's walk, not import dependencies.
@@ -219,30 +219,30 @@ export function importersOf(cwd) {
   return graph;
 }
 
-// The tests a changed src/, bin/ or components/ module reaches through the graph: its importers and theirs, to any depth.
-function reachedTests(cwd, roots) {
+// The tests a changed src/, bin/ or components/ module selects directly: the test files whose own text names it in a
+// relative import or export ... from specifier (DH-1239). A test that reaches it only through another module is not
+// selected, and a deleted module still selects its direct importers, because their text still names it.
+function directTests(cwd, roots) {
   const graph = importersOf(cwd);
-  const seen = new Set(roots);
-  const stack = [...roots];
   const tests = new Set();
-  while (stack.length) {
-    for (const importer of graph.get(stack.pop()) ?? []) {
-      if (seen.has(importer)) continue;
-      seen.add(importer);
-      stack.push(importer);
+  for (const root of roots) {
+    for (const importer of graph.get(root) ?? []) {
       if (testFile(importer) && fs.statSync(path.join(cwd, importer), { throwIfNoEntry: false })?.isFile()) tests.add(importer);
     }
   }
   return tests;
 }
 
-// The changed suite files and affected text readers (DH-931, DH-1070) plus the tests of changed source modules (DH-1204).
-// null runs the whole suite when the base or diff is unusable; capped, when the graph's tests exceed two thirds of the suite,
-// so `--changed` runs the whole suite instead. The graph is built once, and only when the diff holds a src/, bin/ or
+// The changed suite files and affected text readers (DH-931, DH-1070) plus the direct importers of changed source modules
+// (DH-1204, DH-1239). null runs the whole suite when the base or diff is unusable. The union is those files and the quick
+// tier's own files, each once, except that a proven quick pass on this tree drops them (DH-1239); past two thirds of the
+// suite's test files the whole suite runs instead. The graph is built once, and only when the diff holds a src/, bin/ or
 // components/ `.mjs` file; a deleted module is such a root, and its importers still name it.
-// The base is the gate's HB_FULL_PASS_HEAD (the head of a proven whole-suite pass of the run), else its HB_CHANGED_BASE (the claim
-// baseline the gate checked against the host's launch record, DH-969): a base is never the run's start, which a resumed build is past.
-export function changedSelection(base, cwd = process.cwd()) {
+// The base is the gate's HB_FULL_PASS_HEAD (the head of a proven whole-suite pass of the run), else its HB_CHANGED_BASE (the
+// run's last passing changed-tier head, else the newest merged integration commit, else the claim baseline the gate checked
+// against the host's launch record, DH-969, DH-1239): a base is never the run's start, which a resumed build is past.
+// HB_QUICK_PASS_TREE is the tree whose quick tier passed in the stop check, so a repeat of those files costs nothing here.
+export function changedSelection(base, cwd = process.cwd(), quickPassTree = null) {
   const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   if (!base) return null;
   const commit = git('rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`);
@@ -264,12 +264,16 @@ export function changedSelection(base, cwd = process.cwd()) {
       }
     }
   }
-  const imported = roots.length ? [...reachedTests(cwd, roots)].sort() : [];
+  const imported = roots.length ? [...directTests(cwd, roots)].sort() : [];
   for (const file of imported) selected.add(file);
-  const suite = roots.length ? mjsFiles(cwd, 'test').filter(testFile).length : 0;
   const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
-  // 3 * imported > 2 * suite is "imported exceeds two thirds", in whole numbers so an exact two thirds is not capped.
-  return { files, imported, suite, capped: imported.length * 3 > suite * 2 };
+  const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
+  const skippedQuick = Boolean(quickPassTree && quickPassTree === tree);
+  const quick = skippedQuick ? [] : QUICK.filter((f) => fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile());
+  const union = [...new Set([...quick, ...files])].sort();
+  const suite = mjsFiles(cwd, 'test').filter(testFile).length;
+  // 3 * union > 2 * suite is "the whole selection exceeds two thirds", in whole numbers so an exact two thirds is not capped.
+  return { files, union, imported, suite, skippedQuick, capped: union.length * 3 > suite * 2 };
 }
 
 // The changed suite files alone; null keeps the whole-suite fallback for an unusable base.
@@ -279,7 +283,7 @@ export function changedTests(base, cwd = process.cwd()) {
 
 // The most test files a model step may name in one run: naming every file one by one is the whole suite again.
 export const MAX_NAMED = 12;
-export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the project's checks once after your step, in a shared check slot, and names each failing test to you: with this repository's afterFix tier (npm run test:changed) the quick tier plus ${CHANGED_FILES}, using the last proven whole-suite head or the claim baseline, else the whole suite, which landing runs again on the integrated result.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
+export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the project's checks once after your step, in a shared check slot, and names each failing test to you: with this repository's afterFix tier (npm run test:changed) the quick tier (unless its pass is proven on this tree) plus ${CHANGED_FILES}, using the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else the claim baseline, and the whole suite when the whole selection is more than two thirds of it, which landing runs again on the integrated result.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
 
 // Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only:
 // an option, a pattern, a folder or another file could start the whole suite again, so none of them reaches node --test.
@@ -423,17 +427,25 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
   const args = process.argv.slice(2);
   const quick = args[0] === QUICK_OPTION;
-  // --changed: the quick tier, changed test files, tests of changed source modules and mapped text readers, or the whole suite
-  // when the base or diff is unusable or the graph's tests exceed two thirds of the suite.
+  // --changed: the quick tier (unless it already passed on this tree), changed test files, direct importers of changed
+  // source modules and mapped text readers, or the whole suite when the base or diff is unusable or the whole union
+  // exceeds two thirds of the suite (DH-1239).
   const base = process.env.HB_FULL_PASS_HEAD || process.env.HB_CHANGED_BASE;
-  const selection = args.length === 1 && args[0] === CHANGED_OPTION ? changedSelection(base) : undefined;
+  const selection = args.length === 1 && args[0] === CHANGED_OPTION ? changedSelection(base, process.cwd(), process.env.HB_QUICK_PASS_TREE) : undefined;
   if (selection !== undefined) {
     if (!selection) console.log(`${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
-    else if (selection.capped) console.log(`${CHANGED_OPTION}: the tests of changed source modules are ${selection.imported.length} of ${selection.suite} test files, more than two thirds of the suite, so the whole suite runs since ${base}`);
+    else if (selection.capped) console.log(`${CHANGED_OPTION}: the whole selection is ${selection.union.length} of ${selection.suite} test files, more than two thirds of the suite, so the whole suite runs since ${base}`);
+    else if (selection.skippedQuick) console.log(`${CHANGED_OPTION}: the quick tier already passed on this tree, so it is not run again; ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
     else console.log(`${CHANGED_OPTION}: the quick tier plus ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
   }
-  const files = quick ? QUICK : selection === undefined ? args : selection && !selection.capped ? [...new Set([...QUICK, ...selection.files])] : [];
+  const files = quick ? QUICK : selection === undefined ? args : selection && !selection.capped ? selection.union : [];
   const problem = argumentProblem(args);
+  // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
+  // whole-suite pattern must not stand in for an empty changed run (DH-1239).
+  if (!problem && selection && !selection.capped && !files.length) {
+    console.log(`${CHANGED_OPTION}: nothing changed since ${base} and the quick tier already passed on this tree, so no test runs`);
+    process.exit(0);
+  }
   if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {
     console.error(problem ?? REFUSAL);
     process.exit(2);

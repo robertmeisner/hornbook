@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { advance, git, makeReady, refine, setup, snapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, git, makeReady, refine, setup, sharedSnapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { laneCheck, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
 
 const COORD = 'claude:coord';
@@ -57,9 +58,12 @@ process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
   git(project, 'checkout', '-q', 'main');
   return p;
 }
-// A copy of the built state for each test; the check counts its runs in a file of that copy.
+// A copy of the built state for each test; the check counts its runs in a file of that copy. The state is a shared
+// template: built once for the machine and copied per case, so a later test file or run does not pay its build again.
+// This file's own hash is in the key, so a change to the builder is never read from an older template.
+const LANE_FIXTURE_KEY = createHash('sha256').update(fs.readFileSync(new URL(import.meta.url))).digest('hex').slice(0, 12);
 function fixture(opts = {}) {
-  const p = snapshot(`lane ${JSON.stringify(opts)}`, () => build(opts));
+  const p = sharedSnapshot(`lane ${LANE_FIXTURE_KEY} ${JSON.stringify(opts)}`, () => build(opts));
   process.env.LANE_CHECK_COUNTER = path.join(p.root, 'checks.count');
   return p;
 }

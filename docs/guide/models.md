@@ -75,7 +75,7 @@ To switch to `terra-sol-api`, first use a Hornbook builder that ships it: `hb do
     "personal": {
       "modelSet": "claude-only",
       "modelClass": "frontier",
-      "accounts": { "claude": { "claudeConfigDir": "/home/me/.claude-personal" } }
+      "accounts": { "claude": { "claudeConfigDir": "/srv/accounts/claude-personal" } }
     },
     "work": {
       "modelSet": "work-claude",
@@ -84,7 +84,7 @@ To switch to `terra-sol-api`, first use a Hornbook builder that ships it: `hb do
     },
     "gpt": {
       "mapping": { "default": "codex/gpt-6.2-sol high" },
-      "accounts": { "codex": { "codexHome": "/home/me/.codex-work" } }
+      "accounts": { "codex": { "codexHome": "/srv/accounts/codex-work" } }
     },
     "pi": {
       "mapping": { "default": "pi/openai/gpt-6.1-terra" },
@@ -98,7 +98,7 @@ To switch to `terra-sol-api`, first use a Hornbook builder that ships it: `hb do
 
 - `profiles` maps each profile id (lower-case letters, digits and `-`) to a definition. A definition sets exactly one of a shipped `modelSet` or a flat inline `mapping` of `key: value` pairs, with the same default, step, workflow and effort rules and the same `archon.effort` fallback as `workflow-models.yaml`; `mapping` is a JSON object, not a file. An optional nonblank `modelClass` label and the resolved effort map travel with the compiled profile for DH-1173.
 - `allowed` is a nonempty ordered list of distinct defined ids. `hb build` compiles only these, in list order; `failover` is `true` or `false` and defaults to `false`. A profile that `allowed` does not name is still validated but not built.
-- `accounts` holds references only, never a credential: an absolute `claudeConfigDir` for a profile whose mapping has Claude subscription steps; an absolute `codexHome` for Codex steps; and for each keyed Pi vendor a step uses, `apiKeyEnv.<vendor>` naming the environment variable the child variable takes its value from (the child is the one the provider table declares, `OPENAI_API_KEY` for the shipped openai vendor). A keyless vendor is omitted.
+- `accounts` holds references only, never a secret value. An absolute `claudeConfigDir` is required for a profile whose mapping has Claude subscription steps; an absolute `codexHome` for Codex steps; and for each keyed Pi vendor a step uses, `apiKeyEnv.<vendor>` names the environment variable the child variable takes its value from (the child is the one the provider table declares, `OPENAI_API_KEY` for the shipped openai vendor). A keyless vendor is omitted.
 - The `work-claude` set is the API route: it requires `accounts.claude.apiKeyEnv.anthropic` as the source of the child's `ANTHROPIC_API_KEY` and excludes `claudeConfigDir`. DeepSeek profiles keep the single-route rule and `DEEPSEEK_API_KEY`, and take no `accounts.claude`.
 - A profile that needs a reference it lacks, or gives one that conflicts (for example both fields, a relative folder, or an unknown vendor), fails the build with an error that names the profile and field and never repeats a supplied value. Build and candidate validation use only the references: no credential is read.
 

@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { advance, commitOnTaskBranch, git, makeReady, refine, setup, sharedSnapshot, stageOf, task, taskPath } from './backlog-helpers.mjs';
 
+// Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
+Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
+
 const PO = 'human:robert';
 // Reads reuse the clone's latest fetch: writes always fetch, so the origin refs are current without one per read.
 const WINDOW = { HB_FETCH_WINDOW: '30' };

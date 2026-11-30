@@ -12,6 +12,9 @@ import { normativeValues, parseTask, renderTask, taskFileName, taskVersion } fro
 import { buildModel, countedReceipts, directGaps } from '../components/backlog/lib/state.mjs';
 import { commitOnTaskBranch, fixtures, git, importCommits, link, makeReady, refine, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
+// Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
+Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
+
 const OWNER = 'human:robert';
 const PO = 'claude:po';
 const REVIEWER = 'claude:reviewer';

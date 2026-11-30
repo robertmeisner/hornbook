@@ -11,6 +11,9 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { RECOVERY, casWrite, clearRefs, gitPath } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, makeProject, run, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
+// Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
+Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COUNTER = ['--import', pathToFileURL(path.join(HERE, 'count-git.mjs')).href];
 // Stops the clock of a task process at HB_TEST_NOW, so two processes write the same receipts.

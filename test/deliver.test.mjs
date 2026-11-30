@@ -160,13 +160,12 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
     const status = task(p, ['status', 'DH-1', '--json']);
     assert.equal(status.inputs.taskBranch, one.head);
     assert.ok(!JSON.stringify(status.gates).includes('no commits after the batch baseline'), JSON.stringify(status.gates));
-    // #4: origin already at the run head.
+    // #4: origin already at the run head. The task is at VERIFY, so a second build is refused; --check still records it.
     const two = runCase({ commit: false });
     assert.equal(two.head, one.head);
     const launch2 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
-    assert.equal(launch2.status, 0, launch2.stderr);
-    assert.equal(launch2.out.run, two.run);
-    await settled();
+    assert.equal(launch2.status, 1);
+    assert.match(launch2.stderr, /DH-1 is at VERIFY, so its reviewed work is integrated rather than built again/);
     const r2 = hb('--check', two.run, '--as', 'codex:w1');
     assert.equal(r2.status, 0, r2.stderr);
     assert.equal(r2.out.recorded.droppedCoverage, undefined);
@@ -182,7 +181,8 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
     assert.deepEqual(r5.out.recorded.delivery, { branch: 'hb/task/DH-1', from: past, to: past, outcome: 'unchanged' });
     assert.deepEqual(receipts(two.run).find((r) => r.type === 'run'), originalReceipt, 'later observer keeps the first actor and evidence');
     assert.equal(origin(), past);
-    // #3: a run cut before that commit has diverged from origin.
+    // #3: a run cut before that commit has diverged from origin. The new head is unreviewed, so the task is at REVIEW
+    // and a build still starts; --check refuses the diverged delivery.
     const three = runCase({ from: one.head });
     const launch3 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
     assert.equal(launch3.status, 0, launch3.stderr);

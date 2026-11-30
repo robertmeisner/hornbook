@@ -6,10 +6,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { clone, commitOnTaskBranch, fixtures, gate, git, link, makeProject, refine, run, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
 
+// Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
+Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
+
+const WINDOW = { HB_FETCH_WINDOW: '30' };
+const read = (project, args, opts = {}) => task(project, args, { ...opts, env: { ...WINDOW, ...(opts.env ?? {}) } });
+
 describe('backlog flow', () => {
   test('status exposes the next gate and missing evidence', () => {
     const { project } = fixtures.tasks(1);
-    const status = task(project, ['status', 'DH-1', '--json']);
+    const status = read(project, ['status', 'DH-1', '--json']);
     assert.equal(status.actionable.next_action.includes('READY'), true);
     assert.ok(status.actionable.blockers.length);
     assert.ok(status.actionable.blockers.some((b) => b.references.length === 0));
@@ -19,12 +25,12 @@ describe('backlog flow', () => {
     const { project } = fixtures.tasks(2);
     link(project, 'DH-2', 'DH-1');
     task(project, ['pause', 'DH-2', '--reason', 'hold'], { as: 'claude:coord' });
-    const child = task(project, ['status', 'DH-2', '--json']);
+    const child = read(project, ['status', 'DH-2', '--json']);
     assert.match(child.actionable.next_action, /PO, owner or delegated human.*resume/);
     assert.match(child.actionable.next_action, /hb task resume DH-2 --channel "<channel>" --as <actor>/);
     const pause = child.actionable.blockers.find((b) => /paused.*hold/.test(b.message));
     assert.match(pause.references[0].value, new RegExp(`^${child.ledger}:receipts/DH-2/`));
-    const parent = task(project, ['status', 'DH-1', '--json']);
+    const parent = read(project, ['status', 'DH-1', '--json']);
     assert.match(parent.actionable.next_action, /children DH-2/);
     assert.ok(parent.actionable.blockers.some((b) => /DH-2:.*paused/.test(b.message)));
     assert.deepEqual(parent.gates, []);
@@ -34,21 +40,21 @@ describe('backlog flow', () => {
   test('review, verify and owner acceptance take the task to DONE, and a reject returns to the named stage', () => viaProgram(() => {
     const { project } = fixtures.claimed();
     const t = tmp();
-    const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+    const base = read(project, ['status', 'DH-1', '--json']).batchBaseline;
     let head = commitOnTaskBranch(project, 'DH-1');
-    assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'REVIEW');
+    assert.equal(read(project, ['status', 'DH-1', '--json']).stage, 'REVIEW');
     task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'r0.json', { base, head, findings: [] })], { as: 'codex:w1' });
     assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /review by an implementer/);
     task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'r1.json', { base, head, findings: [{ id: 'R1', severity: 'should', text: 'fix' }] })], { as: 'claude:reviewer' });
-    const review = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
-    const blocked = task(project, ['status', 'DH-1', '--json']);
+    const review = read(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+    const blocked = read(project, ['status', 'DH-1', '--json']);
     const finding = blocked.actionable.blockers.find((b) => b.message.includes(`${review}#R1`));
     assert.deepEqual(finding.references, [{ kind: 'ledger', value: `${blocked.ledger}:${review}` }]);
     task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: review, finding: 'R1', disposition: 'accepted' }] })], { as: 'claude:coord' });
     head = commitOnTaskBranch(project, 'DH-1');
     assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /not covered by a review or recheck/);
     task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'R1', result: 'resolved' }] })], { as: 'claude:reviewer' });
-    assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'VERIFY');
+    assert.equal(read(project, ['status', 'DH-1', '--json']).stage, 'VERIFY');
     // Integrate with unrelated main changes in between: patch-ids still match.
     git(project, 'checkout', '-q', 'main');
     git(project, 'pull', '-q', 'origin', 'main');
@@ -61,11 +67,11 @@ describe('backlog flow', () => {
     git(project, 'push', '-q', 'origin', 'main');
     const integrated = git(project, 'rev-parse', 'HEAD');
     task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
-    assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
+    assert.equal(read(project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
     task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'claude:coord' });
     assert.match(gate(project, 'DH-1', 'DONE').reasons.join(), /is not the owner/);
     task(project, ['reject', 'DH-1', '--to', 'IMPLEMENTING', '--reason', 'not yet', '--channel', 'chat: no'], { as: 'human:robert' });
-    const after = task(project, ['status', 'DH-1', '--json']);
+    const after = read(project, ['status', 'DH-1', '--json']);
     assert.equal(after.gates.find((g) => g.into === 'READY').ok, true, 'reject to IMPLEMENTING keeps READY');
     assert.equal(after.stage, 'READY', 'the claim is invalidated');
   }));
@@ -144,11 +150,11 @@ describe('backlog flow', () => {
     fs.writeFileSync(md, '# Backlog\n\n## DH-1: Old work\n\n- **Outcome:** it shipped.\n\n**R1.** reviewed.\n\n## DH-2: Current work\n\n- **Outcome:** in flight.\n');
     const base = git(project, 'rev-parse', 'HEAD');
     task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-2=claude:coord,hb/task/DH-2,${base}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
-    assert.equal(task(project, ['status', 'DH-1', '--json']).actionable.next_action, null);
-    const list = task(project, ['list', '--json']).tasks;
+    assert.equal(read(project, ['status', 'DH-1', '--json']).actionable.next_action, null);
+    const list = read(project, ['list', '--json']).tasks;
     assert.deepEqual(list.map((t) => [t.id, t.stage]), [['DH-1', 'DONE'], ['DH-2', 'IMPLEMENTING']]);
-    assert.match(task(project, ['show', 'DH-1', '--json']).sections.notes, /\*\*R1\.\*\* reviewed\./);
-    assert.equal(task(project, ['who', '--json']).claims[0].actor.id, 'claude:coord');
+    assert.match(read(project, ['show', 'DH-1', '--json']).sections.notes, /\*\*R1\.\*\* reviewed\./);
+    assert.equal(read(project, ['who', '--json']).claims[0].actor.id, 'claude:coord');
     assert.match(task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IDEA'], { as: 'claude:coord', fail: true }), /migrate runs once/);
   });
 
@@ -172,10 +178,10 @@ test('malformed task refuses backlog reads and claims until repaired', () => {
   }
   const verify = task(project, ['verify', '--json'], { anyExit: true });
   assert.ok(verify.problems.some((p) => /tasks\/broken\.md:.*line 3: bad line/.test(p)));
-  assert.equal(task(project, ['who', '--json']).claims.length, 0);
+  assert.equal(read(project, ['who', '--json']).claims.length, 0);
   fs.writeFileSync(file, '---\nid: DH-99\ntitle: repaired\nstatus: DONE\n---\n');
   git(wt, 'add', 'tasks/broken.md');
   git(wt, 'commit', '-qm', 'repair task');
   git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
-  assert.ok(task(project, ['list', '--json']).tasks.some((t) => t.id === 'DH-99'));
+  assert.ok(read(project, ['list', '--json']).tasks.some((t) => t.id === 'DH-99'));
 });

@@ -5,17 +5,76 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canonical, normativeValues, parseTask, renderTask, setField, sha256, taskVersion } from '../components/backlog/lib/format.mjs';
+import { canonical, normativeValues, parseTask, renderTask, setField, sha256, taskFileName, taskVersion } from '../components/backlog/lib/format.mjs';
+import { ensureCheckout } from '../components/backlog/lib/ledger.mjs';
 import { buildModel, deriveTask, ROLE_FIELDS } from '../components/backlog/lib/state.mjs';
-import { fixtures, gate, git, importCommits, ledgerTip, makeProject, makeReady, refine, run, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, gate, git, importCommits, ledgerTip, run, sharedSnapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
-const history = (project, id) => task(project, ['history', '--task', id, '--json']).history;
+// A read reuses the clone's latest fetch: writes always fetch, so the origin refs are current without one per read.
+const WINDOW = { HB_FETCH_WINDOW: '30' };
+const history = (project, id, env = WINDOW) => task(project, ['history', '--task', id, '--json'], { env }).history;
 const roleChanges = (project, id) => history(project, id).filter((r) => r.type === 'role-change');
 const drafts = (project, id) => history(project, id).filter((r) => r.type === 'draft');
 const receiptOf = (project, file) => JSON.parse(git(project, 'show', `origin/hb/backlog:${file}`));
 const snapshotOf = (project, version) => JSON.parse(git(project, 'show', `origin/hb/backlog:versions/${version}.json`));
-const status = (project, id) => task(project, ['status', id, '--json']);
+const status = (project, id) => task(project, ['status', id, '--json'], { env: WINDOW });
 const refused = (project, args, opts) => { const res = run(project, args, opts); assert.equal(res.status, 1, res.stdout + res.stderr); return res.stderr; };
+
+// A READY or migrated task, and the project owner default when a test needs one, written straight into the ledger so
+// the state costs one fast-import and is built once for every test file that copies it.
+const ROLE_SECTIONS = { description: 'Do it.', scope: 'The change.', excluded: 'Everything else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: '' };
+const CONFIG = 'task_prefix: DH\nstatuses: [IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE, DONE, CLOSED]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false';
+const taskMeta = (id, over = {}) => ({ id, title: `Task ${id.slice(3)}`, status: 'REFINING', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: Number(id.slice(3)),
+  po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: [`src/${id.toLowerCase()}`], ...over });
+function written({ stage = 'READY', owner = 'human:robert', defaultOwner, legacy = false } = {}) {
+  const p = fixtures.tasks(0);
+  const text = renderTask(taskMeta('DH-1', { status: stage, owner, ...(legacy ? { labels: ['migrated'] } : {}) }), ROLE_SECTIONS);
+  const V = taskVersion(parseTask(text));
+  const at = new Date().toISOString();
+  const actor = (id, session = 'unknown') => ({ kind: id.startsWith('human:') ? 'human' : 'agent', id, host: id.split(':')[0], model: 'unknown', session });
+  const data = (type, who, role, fields, n) => JSON.stringify({ task: 'DH-1', type, at: new Date(Date.parse(at) + n * 1000).toISOString(), actor: actor(who, who === 'codex:rev' ? 'r' : 'unknown'), role, harness: { release: 'unknown', scriptHash: 'test' }, ...fields });
+  const files = {
+    [`tasks/${taskFileName('DH-1', 'Task 1')}`]: text,
+    [`versions/${V}.json`]: JSON.stringify({ version: V, values: normativeValues(parseTask(text)) }),
+    ...(defaultOwner ? { 'config.yml': `${CONFIG}\nrole_defaults:\n  owner: ${defaultOwner}\n` } : {}),
+  };
+  if (legacy) {
+    files['receipts/DH-1/migrated.json'] = data('migrated', 'claude:coord', 'coordinator', { legacyStage: stage, history: 'backlog.md#DH-1', taskVersion: V }, 0);
+  } else {
+    files['receipts/DH-1/00-draft.json'] = data('draft', 'claude:coord', 'drafter', { taskVersion: V }, 0);
+    files['receipts/DH-1/01-grill.json'] = data('grill', 'codex:rev', 'reviewer', { taskVersion: V, findings: [] }, 1);
+    files['receipts/DH-1/02-po.json'] = data('po-decision', 'human:robert', 'po', { taskVersion: V, outcome: 'approve', channel: 'chat: approved' }, 2);
+  }
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files, message: 'role fixture' }]);
+  git(p.project, 'fetch', '-q', 'origin');
+  ensureCheckout(p.project);
+  return p;
+}
+const ownerDefaultEmpty = () => sharedSnapshot('roles owner default empty with task', () => written({ owner: '', defaultOwner: 'human:ann' }));
+const ownerDefaultRobert = () => sharedSnapshot('roles owner default robert with task', () => written({ owner: 'human:robert', defaultOwner: 'human:ann' }));
+const migratedIdea = () => sharedSnapshot('roles migrated idea with task', () => written({ stage: 'IDEA', legacy: true }));
+const migratedReady = () => sharedSnapshot('roles migrated ready with task', () => written({ stage: 'READY', legacy: true }));
+
+// Adds a task to a copied project's ledger with one fast-import: READY at `path` when asked, else a bare REFINING file.
+function addTask({ project, remote }, id, { path, stage, parent } = {}) {
+  const text = renderTask(taskMeta(id, { status: stage ?? 'REFINING', paths: [path ?? `src/${id.toLowerCase()}`], ...(parent ? { parent_task_id: parent } : {}) }), ROLE_SECTIONS);
+  const V = taskVersion(parseTask(text));
+  const at = new Date().toISOString();
+  const actor = (who, session = 'unknown') => ({ kind: who.startsWith('human:') ? 'human' : 'agent', id: who, host: who.split(':')[0], model: 'unknown', session });
+  const receipt = (type, who, role, fields, n) => JSON.stringify({ task: id, type, at: new Date(Date.parse(at) + n * 1000).toISOString(), actor: actor(who, who === 'codex:rev' ? 'r' : 'unknown'), role, harness: { release: 'unknown', scriptHash: 'test' }, ...fields });
+  const files = {
+    [`tasks/${taskFileName(id, `Task ${id.slice(3)}`)}`]: text,
+    [`versions/${V}.json`]: JSON.stringify({ version: V, values: normativeValues(parseTask(text)) }),
+  };
+  if (stage === 'READY') {
+    files[`receipts/${id}/00-draft.json`] = receipt('draft', 'claude:coord', 'drafter', { taskVersion: V }, 0);
+    files[`receipts/${id}/01-grill.json`] = receipt('grill', 'codex:rev', 'reviewer', { taskVersion: V, findings: [] }, 1);
+    files[`receipts/${id}/02-po.json`] = receipt('po-decision', 'human:robert', 'po', { taskVersion: V, outcome: 'approve', channel: 'chat: approved' }, 2);
+  }
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files, message: `add ${id}` }]);
+  git(project, 'fetch', '-q', 'origin');
+  ensureCheckout(project);
+}
 
 // Edits one role field of the task file in backlog/ and saves it.
 function setRole(project, id, field, value, as) {
@@ -33,12 +92,13 @@ describe('backlog role changes', () => {
     assert.equal(after.stage, 'READY');
     assert.notEqual(after.version, before.version);
     assert.equal(saved.version, after.version);
-    assert.equal(gate(project, 'DH-1', 'READY').ok, true);
-    assert.deepEqual(gate(project, 'DH-1', 'READY').reasons, []);
+    assert.equal(after.gates.find((g) => g.into === 'READY').ok, true);
+    assert.deepEqual(after.gates.find((g) => g.into === 'READY').reasons, []);
     // One new version and one role-change receipt, and no new draft receipt: the saver did not draft the new version.
-    const changes = roleChanges(project, 'DH-1');
+    const h = history(project, 'DH-1');
+    const changes = h.filter((r) => r.type === 'role-change');
     assert.equal(changes.length, 1);
-    assert.equal(drafts(project, 'DH-1').length, 1);
+    assert.equal(h.filter((r) => r.type === 'draft').length, 1);
     const receipt = receiptOf(project, changes[0].receipt);
     assert.deepEqual([receipt.from, receipt.to, receipt.attestation], [before.version, after.version, 'roles-only']);
     assert.deepEqual(receipt.roles, { po: 'human:alice', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents' });
@@ -81,25 +141,20 @@ describe('backlog role changes', () => {
   });
 
   test('a claimed task\'s claim paths follow a path change recorded after a role-only save', () => {
-    const { project } = fixtures.claimed();
+    const p = fixtures.claimed();
+    const { project } = p;
     setRole(project, 'DH-1', 'po', 'human:alice', 'claude:coord');
     task(project, ['paths', 'DH-1', 'src/moved'], { as: 'claude:coord' });
     const after = status(project, 'DH-1');
     assert.equal(after.stage, 'IMPLEMENTING');
     assert.deepEqual(after.claim.paths, ['src/moved']);
     // The path the claim now holds is what a second claim's overlap check reads.
-    task(project, ['new', 'Second task'], { as: 'claude:coord' });
-    refine(project, 'DH-2', 'claude:coord', { path: 'src/moved/file.mjs' });
-    makeReady(project, 'DH-2');
+    addTask(p, 'DH-2', { stage: 'READY', path: 'src/moved/file.mjs' });
     assert.match(refused(project, ['claim', 'DH-2'], { as: 'codex:w2' }), /DH-2 paths overlap DH-1/);
   });
 
   test('a role-only save on a migrated IDEA task keeps it at IDEA', () => {
-    const { root, project } = makeProject();
-    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    const md = path.join(root, 'legacy.md');
-    fs.writeFileSync(md, '## DH-1: Legacy idea\n\n- **Outcome:** it might work.\n');
-    task(project, ['migrate', md, '--stage', 'DH-1=IDEA', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    const { project } = migratedIdea();
     assert.equal(status(project, 'DH-1').stage, 'IDEA');
     setRole(project, 'DH-1', 'coordinator', 'claude:other', 'claude:coord');
     const after = status(project, 'DH-1');
@@ -208,11 +263,7 @@ describe('backlog role changes', () => {
   });
 
   test('a migrated READY task keeps its imported stage across a role-only save', () => {
-    const { root, project } = makeProject();
-    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    const md = path.join(root, 'legacy.md');
-    fs.writeFileSync(md, '## DH-1: Legacy work\n\n- **Outcome:** it worked.\n');
-    task(project, ['migrate', md, '--stage', 'DH-1=READY', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    const { project } = migratedReady();
     assert.equal(status(project, 'DH-1').stage, 'READY');
     setRole(project, 'DH-1', 'coordinator', 'claude:other', 'claude:coord');
     const after = status(project, 'DH-1');
@@ -243,7 +294,7 @@ describe('backlog role changes', () => {
     setRole(project, 'DH-1', 'po', 'human:alice', 'claude:coord');
     const after = status(project, 'DH-1');
     assert.equal(after.stage, 'READY');
-    assert.equal(gate(project, 'DH-1', 'READY').ok, true);
+    assert.equal(status(project, 'DH-1').gates.find((g) => g.into === 'READY').ok, true);
     assert.equal(roleChanges(project, 'DH-1').length, 1);
   });
 
@@ -261,9 +312,9 @@ describe('backlog role changes', () => {
   });
 
   test('a role-only save cannot link a child to an accepted task', () => {
-    const { project } = fixtures.at('DONE');
-    task(project, ['new', 'Second task'], { as: 'claude:coord' });
-    refine(project, 'DH-2', 'claude:coord');
+    const p = fixtures.at('DONE');
+    const { project } = p;
+    addTask(p, 'DH-2');
     const file = taskPath(project, 'DH-2');
     fs.writeFileSync(file, setField(fs.readFileSync(file, 'utf8'), 'parent_task_id', 'DH-1').replace(/^po:.*$/m, 'po: human:alice'));
     const stderr = refused(project, ['save', 'DH-2'], { as: 'claude:coord' });
@@ -271,13 +322,8 @@ describe('backlog role changes', () => {
   });
 
   test('the owner in force from the project default may move the owner', () => {
-    const { project } = makeProject();
-    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    task(project, ['role-default', 'owner=human:ann'], { as: 'human:ann' });
-    task(project, ['new', 'Task 1'], { as: 'claude:coord' });
-    refine(project, 'DH-1', 'claude:coord', { owner: '' });
-    makeReady(project, 'DH-1');
-    assert.equal(task(project, ['show', 'DH-1', '--json']).owner, 'human:ann');
+    const { project } = ownerDefaultEmpty();
+    assert.equal(task(project, ['show', 'DH-1', '--json'], { env: WINDOW }).owner, 'human:ann');
     const file = taskPath(project, 'DH-1');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^owner:.*$/m, 'owner: human:alice'));
     task(project, ['save', 'DH-1'], { as: 'human:ann' });
@@ -286,12 +332,7 @@ describe('backlog role changes', () => {
   });
 
   test('a later change of the project owner default leaves a role-only save in force', () => {
-    const { project } = makeProject();
-    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    task(project, ['role-default', 'owner=human:ann'], { as: 'human:ann' });
-    task(project, ['new', 'Task 1'], { as: 'claude:coord' });
-    refine(project, 'DH-1', 'claude:coord', { owner: '' });
-    makeReady(project, 'DH-1');
+    const { project } = ownerDefaultEmpty();
     const file = taskPath(project, 'DH-1');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^owner:.*$/m, 'owner: human:alice'));
     task(project, ['save', 'DH-1'], { as: 'human:ann' });
@@ -300,17 +341,12 @@ describe('backlog role changes', () => {
     task(project, ['role-default', 'owner=human:bob', '--channel', 'chat: bob takes over'], { as: 'human:ann' });
     const after = status(project, 'DH-1');
     assert.equal(after.stage, 'READY');
-    assert.equal(gate(project, 'DH-1', 'READY').ok, true);
+    assert.equal(status(project, 'DH-1').gates.find((g) => g.into === 'READY').ok, true);
     assert.equal(roleChanges(project, 'DH-1').length, 1);
   });
 
   test('a cleared owner recorded by the default owner keeps its authority when the default later changes', () => {
-    const { project } = makeProject();
-    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    task(project, ['role-default', 'owner=human:ann'], { as: 'human:ann' });
-    task(project, ['new', 'Task 1'], { as: 'claude:coord' });
-    refine(project, 'DH-1', 'human:robert');
-    makeReady(project, 'DH-1');
+    const { project } = ownerDefaultRobert();
     const file = taskPath(project, 'DH-1');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^owner:.*$/m, 'owner:'));
     task(project, ['save', 'DH-1'], { as: 'human:ann' });
@@ -321,7 +357,7 @@ describe('backlog role changes', () => {
     task(project, ['role-default', 'owner=human:bob', '--channel', 'chat: bob takes over'], { as: 'human:ann' });
     const after = status(project, 'DH-1');
     assert.equal(after.stage, 'READY');
-    assert.equal(gate(project, 'DH-1', 'READY').ok, true);
+    assert.equal(status(project, 'DH-1').gates.find((g) => g.into === 'READY').ok, true);
     assert.equal(roleChanges(project, 'DH-1').length, 1);
   });
 

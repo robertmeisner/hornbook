@@ -147,6 +147,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.1, gets its own provider and run store
   - [Spend limits](guide/models.md#spend-limits)
   - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step), including the `codex-sol` set and its requirements
+  - [Provider profiles](guide/models.md#provider-profiles): compile several prepared accounts and models into one verified release for run selection (DH-1170)
   - [Jev mode](guide/models.md#jev-mode)
   - [Learning from its own runs](guide/models.md#learning-from-its-own-runs)
 - [`guide/benchmark.md`](guide/benchmark.md): one command for a limited, repeatable cost and quality comparison.

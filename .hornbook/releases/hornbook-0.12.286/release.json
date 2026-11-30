@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.285",
+  "id": "hornbook-0.12.286",
   "name": "hornbook",
-  "version": "0.12.285",
-  "content": "de3418d1f8a3a84118ad33645c05a08c5c8d622514b1966d0fc8c992c6a613fd",
+  "version": "0.12.286",
+  "content": "14852a7859fab750479fafd39b423f329a49f9a9363d41b31e5b7709e9035a84",
   "lockFingerprint": "0317b68852ab3b8fb7a86afb642d646a69f3c45f18eb57b599840d4739d16aaa",
   "builder": {
-    "version": "0.12.285",
-    "fingerprint": "b4ff87ec2e1df28b5814a858b42ed3b04903d7ba4fc0b7d891364d9a66dde20f",
-    "hostFingerprint": "645c489847f27c2b31f64dde78c38c9178775b4aa3cf5bc4b07054b3bdef9291",
+    "version": "0.12.286",
+    "fingerprint": "2aa26a06e30d6d97e7c11caf1a2afe36301b991a3d3796d4024adfdb64386a96",
+    "hostFingerprint": "456148ae004b8df41b4aac6795ea7ec79c9e45a4daf3a01506110d5ba89c2ec9",
     "revision": null,
-    "sourceContent": "2c5279104451381ed2bea4c8cb9718e12149f716f22a35b8acaf1a9d981b158b",
-    "source": "files:2c5279104451381ed2bea4c8cb9718e12149f716f22a35b8acaf1a9d981b158b"
+    "sourceContent": "39a660d013dbfb4979fda23a8fe7307f702d5e5e30f17c75d2e96bd36ac7a44e",
+    "source": "files:39a660d013dbfb4979fda23a8fe7307f702d5e5e30f17c75d2e96bd36ac7a44e"
   },
   "components": {
     "archon": {
@@ -385,8 +385,8 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 691,
-        "seconds": 1978,
+        "runs": 695,
+        "seconds": 1999,
         "usd": null
       },
       "hornbook-groom": {
@@ -405,8 +405,8 @@
         "usd": null
       },
       "hornbook-recheck": {
-        "runs": 137,
-        "seconds": 497,
+        "runs": 140,
+        "seconds": 492,
         "usd": null
       },
       "hb-probe-1": {
@@ -427,14 +427,14 @@
         "usd": 7.71
       },
       "M": {
-        "tasks": 264,
+        "tasks": 265,
         "seconds": 3480,
-        "usd": 13.1
+        "usd": 13.15
       },
       "L": {
-        "tasks": 166,
+        "tasks": 167,
         "seconds": 4740,
-        "usd": 21.55
+        "usd": 21.64
       },
       "XL": {
         "tasks": 52,

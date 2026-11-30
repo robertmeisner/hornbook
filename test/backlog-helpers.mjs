@@ -1,5 +1,6 @@
 // Test helpers: a project with a bare remote and the backlog script installed at .harness/bin.
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
@@ -197,10 +198,15 @@ export function advance(project, id, to, { runs = true } = {}) {
     },
     ACCEPTANCE: () => task(project, ['accept', id, '--channel', 'chat: accepted'], { as: 'human:robert' }),
   };
-  // The first read fetches; later reads are made in the clone that just wrote, so they skip the fetch.
-  for (let s = task(project, ['status', id, '--json']); s.stage !== to; s = task(project, ['status', id, '--json', '--no-fetch'])) {
-    if (!steps[s.stage]) throw new Error(`cannot advance ${id} from ${s.stage} to ${to}`);
-    steps[s.stage](s);
+  // One status read: each step moves the stage one place and the facts a later step reads (the claimant and the batch
+  // baseline) do not change while it does, so a read between steps adds nothing.
+  const STAGES = ['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
+  const s = task(project, ['status', id, '--json']);
+  const from = STAGES.indexOf(s.stage), end = STAGES.indexOf(to);
+  if (from < 0 || end < 0 || end < from) throw new Error(`cannot advance ${id} from ${s.stage} to ${to}`);
+  for (let i = from; i < end; i++) {
+    if (!steps[STAGES[i]]) throw new Error(`cannot advance ${id} from ${s.stage} to ${to}`);
+    steps[STAGES[i]](s);
   }
 }
 
@@ -237,10 +243,8 @@ export function snapshotCopyError({ name, from, to, cause, version }) {
   ].join('\n'));
 }
 
-export function snapshot(name, build) {
-  if (!snapshots.has(name)) snapshots.set(name, build());
-  const from = snapshots.get(name);
-  const to = fs.mkdtempSync(path.join(TEST_TMP, 'copy-'));
+// Copies a snapshot's tree to `to` and points every clone and worktree at its new folder.
+function relocate(name, from, to) {
   // Timestamps are kept because the backlog cache picks its newest snapshot and prunes by mtime.
   fs.cpSync(from.root, to, { recursive: true, preserveTimestamps: true });
   try {
@@ -261,20 +265,125 @@ export function snapshot(name, build) {
   }
 }
 
+export function snapshot(name, build) {
+  if (!snapshots.has(name)) snapshots.set(name, build());
+  return relocate(name, snapshots.get(name), fs.mkdtempSync(path.join(TEST_TMP, 'copy-')));
+}
+
+// Fixture templates shared by every test file of a run, and by every run of the same program: a state is built once,
+// kept under the test root, and copied from there. The key covers every source that shapes the state - the backlog
+// component and this helper's own builders, and the state layout in src/names.mjs - and the Git release, so a code
+// change or a different Git never reads an older template.
+let fixtureKey;
+const fixtureCache = new Map();
+const hashDir = (hash, dir) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const p = path.join(dir, e.name);
+    hash.update(`${path.relative(COMPONENT, p)}\0`);
+    if (e.isDirectory()) hashDir(hash, p); else hash.update(fs.readFileSync(p));
+  }
+};
+const sourceKey = () => {
+  if (!fixtureKey) {
+    const hash = createHash('sha256');
+    hashDir(hash, COMPONENT);
+    for (const file of [fileURLToPath(import.meta.url), path.resolve(COMPONENT, '../../src/names.mjs')]) { hash.update(path.basename(file)); hash.update(fs.readFileSync(file)); }
+    hash.update(gitVersion() ?? 'unknown');
+    // The UTC day keeps folders apart; loadTemplate bounds a template's age, which is what keeps a claim unexpired.
+    fixtureKey = `${hash.digest('hex').slice(0, 20)}-${new Date().toISOString().slice(0, 10)}`;
+  }
+  return fixtureKey;
+};
+// A template is copied only while it is younger than two hours. The 24-hour claim lease minus the furthest a test moves
+// the clock forward (20 hours, test/dh-383-claims-and-capacity.test.mjs) leaves four, and the build adds seconds, so a
+// copied claim is never expired when a test asks. Older templates are rebuilt in place under the lock.
+const TEMPLATE_MAX_AGE_MS = 2 * 3600000;
+const templateDir = (name) => path.join(path.dirname(TEST_TMP), 'backlog-fixtures', `${sourceKey()}-${name.replace(/[^a-z0-9]+/gi, '-')}`);
+// A template's map names each absolute path under its root relative to the root, so it reads in this process.
+const encodeMap = (obj, root) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k,
+  typeof v === 'string' && path.isAbsolute(v) && under(v, root) ? { p: path.relative(root, path.resolve(v)) } : { v }]));
+const decodeMap = (map, root) => Object.fromEntries(Object.entries(map).map(([k, o]) => [k, o && typeof o === 'object' && 'p' in o ? path.join(root, o.p) : o?.v]));
+function loadTemplate(name) {
+  try {
+    const dir = templateDir(name);
+    const { map, built } = JSON.parse(fs.readFileSync(path.join(dir, 'map.json'), 'utf8'));
+    if (!(Date.now() - built < TEMPLATE_MAX_AGE_MS)) return null;
+    return decodeMap(map, path.join(dir, 'root'));
+  } catch { return null; }
+}
+const waitCell = new Int32Array(new SharedArrayBuffer(4));
+// Waits for another process to publish a template. The 60 s limit only turns a missing template into a private build
+// (docs/testing.md, "Event waits"), and a lock older than 10 minutes is a builder that died, so it is removed and the
+// waiter builds a private copy rather than rebuilding a folder a live reader may be copying.
+function waitForTemplate(name) {
+  const dir = templateDir(name);
+  const lock = `${dir}.lock`;
+  for (let end = performance.now() + 60000; performance.now() < end;) {
+    const from = loadTemplate(name);
+    if (from) return from;
+    const held = fs.statSync(lock, { throwIfNoEntry: false });
+    if (!held) return null;
+    if (Date.now() - held.mtimeMs > 600000) { fs.rmSync(lock, { recursive: true, force: true }); return null; }
+    Atomics.wait(waitCell, 0, 0, 20);
+  }
+  return null;
+}
+// Templates older than two days are never read again (the key holds the day) and are removed by a builder to keep the
+// test root small. Two days leaves a process that started just before midnight untouched.
+let pruned = false;
+function pruneTemplates() {
+  if (pruned) return;
+  pruned = true;
+  const base = path.dirname(templateDir('prune'));
+  for (const e of fs.readdirSync(base, { withFileTypes: true })) {
+    const entry = path.join(base, e.name);
+    try { if (fs.statSync(entry).mtimeMs < Date.now() - 2 * 86400000) fs.rmSync(entry, { recursive: true, force: true }); } catch { /* another run owns it */ }
+  }
+}
+// Builds the state in place under the lock and publishes the map in one rename; every other process copies it.
+function template(name, build) {
+  const dir = templateDir(name);
+  const lock = `${dir}.lock`;
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  let held = true;
+  try { fs.mkdirSync(lock); } catch (e) { if (e.code !== 'EEXIST') throw e; held = false; }
+  if (!held) return waitForTemplate(name);
+  try {
+    pruneTemplates();
+    const already = loadTemplate(name);
+    if (already) return already;
+    // A partial folder here is a builder that died before writing its map; no reader can be copying it.
+    fs.rmSync(dir, { recursive: true, force: true });
+    const root = path.join(dir, 'root');
+    fs.mkdirSync(root, { recursive: true });
+    const mapped = relocate(name, build(), root);
+    fs.writeFileSync(path.join(dir, 'map.tmp'), JSON.stringify({ built: Date.now(), map: encodeMap(mapped, root) }));
+    fs.renameSync(path.join(dir, 'map.tmp'), path.join(dir, 'map.json'));
+    return mapped;
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+}
+export function sharedSnapshot(name, build) {
+  if (!fixtureCache.has(name)) fixtureCache.set(name, loadTemplate(name) ?? template(name, build) ?? build());
+  return relocate(name, fixtureCache.get(name), fs.mkdtempSync(path.join(TEST_TMP, 'copy-')));
+}
+
 // Named states, each built by the same commands as the tests' own setup; each level starts from a copy of the one before.
+// They are shared templates: built once and copied from the test root by every file and run of the same program.
 export const fixtures = {
-  tasks: (n) => snapshot(`tasks ${n}`, () => setup(n)),
-  ready: () => snapshot('ready', () => {
+  tasks: (n) => sharedSnapshot(`tasks ${n}`, () => setup(n)),
+  ready: () => sharedSnapshot('ready', () => {
     const p = fixtures.tasks(1);
     makeReady(p.project, 'DH-1');
     return p;
   }),
-  claimed: () => snapshot('claimed', () => {
+  claimed: () => sharedSnapshot('claimed', () => {
     const p = fixtures.ready();
     task(p.project, ['claim', 'DH-1'], { as: 'codex:w1' });
     return p;
   }),
-  at: (stage) => snapshot(`at ${stage}`, () => {
+  at: (stage) => sharedSnapshot(`at ${stage}`, () => {
     const p = fixtures.claimed();
     advance(p.project, 'DH-1', stage);
     return p;

@@ -2,24 +2,37 @@
 // process. End-to-end: these start the real program with the git counter and hold real lock files.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import cp, { spawn } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { isLockRace } from '../components/backlog/lib/ledger.mjs';
-import { clone, git, ledgerTip, makeReady, run, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
+import { clone, git, ledgerTip, run, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const COUNTER = ['--import', pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'count-git.mjs')).href];
 const REF = 'refs/remotes/origin/hb/backlog';
 const MAIN = '+refs/heads/main:refs/remotes/origin/main';
 const AS = 'claude:coord';
 
-// DH-1 READY, DH-2 a draft, and a second clone `other` of the same remote.
-const race = () => snapshot('race', () => {
-  const p = setup(1);
-  makeReady(p.project, 'DH-1');
-  task(p.project, ['new', 'Task 2'], { as: AS });
+// DH-1 READY, DH-2 a draft, and a second clone `other` of the same remote. One migrate write makes the two tasks:
+// the fetches, ref updates and claims below are what this file checks, not how DH-1 became READY.
+const race = () => sharedSnapshot('fetch-race race', () => {
+  const p = setup(0);
+  const entry = (id, legacyStage) => ({
+    meta: {
+      id, title: id === 'DH-1' ? 'Task 1' : 'Task 2', labels: [], dependencies: [], ordinal: Number(id.split('-')[1]),
+      po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents',
+      baseline: 'main', integration: 'main', environment: 'local', paths: [`src/${id.toLowerCase()}`], permissions: 'none',
+    },
+    sections: {
+      description: `Do ${id}.`, scope: 'The change.', excluded: 'Everything else.',
+      acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: 'Build it',
+    },
+    legacyStage, history: `migrated test fixture ${id}`,
+  });
+  task(p.project, ['migrate', '--manifest', writeJsonFile(tmp(), 'race.json', { schema: 1, tasks: [entry('DH-1', 'READY'), entry('DH-2', 'REFINING')] }), '--json'], { as: AS });
   const other = clone(p.root, p.remote, 'o');
   task(other, ['list', '--json']);
   return { ...p, other };
@@ -30,9 +43,22 @@ const hold = (file) => fs.writeFileSync(file, '');
 const lines = (log) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const fetchesOf = (log) => lines(log).filter((l) => l.args[0] === 'fetch');
 const updatesOf = (log) => lines(log).filter((l) => l.args[0] === 'update-ref');
+// Runs the task script in this process, counting its git processes with a spawnSync patch and writing the same log
+// lines test/count-git.mjs writes, so the assertions read one shape.
 const counted = (project, args, env = {}, as) => {
   const log = path.join(tmp(), 'git.log');
-  const res = run(project, args, { as, nodeArgs: COUNTER, env: { HB_TEST_GIT_LOG: log, ...env } });
+  const rows = [];
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, a, options) {
+    const start = performance.now();
+    const result = original.call(this, command, a, options);
+    if (command === 'git') rows.push(JSON.stringify({ args: a, status: result.status, ms: Math.round(performance.now() - start) }));
+    return result;
+  };
+  syncBuiltinESMExports();
+  let res;
+  try { res = run(project, args, { as, env }); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+  fs.writeFileSync(log, rows.length ? `${rows.join('\n')}\n` : '');
   return { ...res, log };
 };
 const tasksOnOrigin = (remote) => git(remote, 'ls-tree', '--name-only', 'refs/heads/hb/backlog', 'tasks/').split('\n');
@@ -52,13 +78,14 @@ const diagnostics = (what, args, { status, stdout, stderr, log }) => [
   `git:\n${fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '(no log)'}`,
 ].join('\n');
 // Starts the program as run() does, but without waiting; `when(lines)` true runs `act` once, then the exit is awaited.
-async function start(project, args, { as, env = {}, when, act, lock } = {}) {
+// `count: false` skips the git counter for a run whose log the test does not read.
+async function start(project, args, { as, env = {}, when, act, lock, count = true } = {}) {
   const dir = tmp();
   const log = path.join(dir, 'git.log');
   const release = path.join(dir, 'release');
   const held = when ? { HB_TEST_GIT_HOLD: when.cmd, HB_TEST_GIT_RELEASE: release } : {};
-  const full = [...COUNTER, path.join(project, '.harness/bin/task.mjs'), ...args, ...(as ? ['--as', as] : [])];
-  const child = spawn(process.execPath, full, { cwd: project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', HB_TEST_GIT_LOG: log, ...held, ...env }, windowsHide: true });
+  const full = [...(count ? COUNTER : []), path.join(project, '.harness/bin/task.mjs'), ...args, ...(as ? ['--as', as] : [])];
+  const child = spawn(process.execPath, full, { cwd: project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...(count && { HB_TEST_GIT_LOG: log }), ...held, ...env }, windowsHide: true });
   let status = null, stdout = '', stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
@@ -212,7 +239,7 @@ describe('ledger fetch race', () => {
     const p = race();
     for (let round = 1; round <= 3; round++) {
       task(p.other, ['new', `Other ${round}`], { as: AS });
-      const both = await Promise.all(['a', 'b'].map((k) => start(p.project, ['new', `Mine ${round}${k}`], { as: AS })));
+      const both = await Promise.all(['a', 'b'].map((k) => start(p.project, ['new', `Mine ${round}${k}`], { as: AS, count: false })));
       for (const r of both) assert.equal(r.status, 0, r.stderr);
     }
     for (let round = 1; round <= 3; round++) for (const t of [`Other ${round}`, `Mine ${round}a`, `Mine ${round}b`]) assert.ok(has(p.remote, t), `${t}: ${tasksOnOrigin(p.remote).join(', ')}`);

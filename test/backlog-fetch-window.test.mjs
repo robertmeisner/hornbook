@@ -1,20 +1,30 @@
 // DH-77: reads reuse a ledger fetch made in the last HB_FETCH_WINDOW seconds; writes and dry runs always fetch.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import cp from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { ledgerTip, run, setup, tmp } from './backlog-helpers.mjs';
+import { ledgerTip, run, setup } from './backlog-helpers.mjs';
 
-const COUNTER = ['--import', pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'count-git.mjs')).href];
-
-// A process: the counter counts the fetches of one program run.
+// The fetches of one program run, counted in this process: the same spawnSync the counter patches in a child.
 function fetches(project, args, window, as) {
-  const log = path.join(tmp(), 'git.log');
-  const res = run(project, args, { as, nodeArgs: COUNTER, env: { HB_FETCH_WINDOW: window, HB_TEST_GIT_LOG: log } });
-  assert.equal(res.status, 0, res.stderr);
-  return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter((l) => l && JSON.parse(l).args[0] === 'fetch').length : 0;
+  let count = 0;
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, a, options) {
+    if (command === 'git' && a[0] === 'fetch') count++;
+    return original.call(this, command, a, options);
+  };
+  syncBuiltinESMExports();
+  try {
+    const res = run(project, args, { as, env: { HB_FETCH_WINDOW: window } });
+    assert.equal(res.status, 0, res.stderr);
+  } finally {
+    cp.spawnSync = original;
+    syncBuiltinESMExports();
+  }
+  return count;
 }
 
 describe('fetch window', () => {

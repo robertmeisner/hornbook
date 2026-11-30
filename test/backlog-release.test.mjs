@@ -1,7 +1,7 @@
 // DH-40: a release of finished work keeps the task's stage and evidence; an unfinished release still restarts it.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, commitOnTaskBranch, fixtures, git, makeReady, refine, run, sameInClone, setup, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, run, sameInClone, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const FUTURE = '2100-01-01T00:00:00.000Z';
 const status = (p, id = 'DH-1') => task(p, ['status', id, '--json']);
@@ -64,11 +64,8 @@ describe('finished releases', () => {
     assert.equal(s.stage, 'DONE');
     assert.ok(allOk(s));
     assert.ok(!typesAfter(project, 'DH-1', 'release').includes('claim'));
-    // With run receipts the head is known without the branch.
-    const second = setup();
-    makeReady(second.project, 'DH-1');
-    task(second.project, ['claim', 'DH-1'], { as: 'codex:w1' });
-    advance(second.project, 'DH-1', 'DONE');
+    // With run receipts the head is known without the branch: the DONE fixture carries them.
+    const second = fixtures.at('DONE');
     release(second.project);
     git(second.project, 'push', '-q', 'origin', '--delete', 'hb/task/DH-1');
     assert.equal(stageOf(second.project, 'DH-1'), 'DONE');

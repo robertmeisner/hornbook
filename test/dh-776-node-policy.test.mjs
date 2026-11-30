@@ -166,15 +166,15 @@ for (const provider of ['claude', 'codex']) {
   });
 
   // Shortening the engineering and testing guidance gave each fixture an initial reserve of at least 1,000 characters.
-  // Later instructions can use that reserve within the 25,000-character cap.
-  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 25,000 characters`, (t) => {
+  // Later instructions can use that reserve within the 26,000-character cap; DH-1243 raised it from 25,000 for the shared test-practice rules.
+  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 26,000 characters`, (t) => {
     const yaml = builds[provider].workflows['hornbook-task'];
     const lines = yaml.split('\n');
     const start = lines.findIndex((l) => /^ {6}prompt: \|$/.test(l));
     const end = lines.findIndex((l, i) => i > start && l.trim() && !l.startsWith(' '.repeat(8)));
     const size = lines.slice(start + 1, end).join('\n').length;
-    t.diagnostic(`the implement prompt is ${size} characters of 25,000`);
-    assert.ok(size > 10000 && size <= 25000, `the implement prompt is ${size} characters`);
+    t.diagnostic(`the implement prompt is ${size} characters of 26,000`);
+    assert.ok(size > 10000 && size <= 26000, `the implement prompt is ${size} characters`);
   });
 }
 

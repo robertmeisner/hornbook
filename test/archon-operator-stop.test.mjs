@@ -18,6 +18,9 @@ const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const STOP_AT = '2026-11-28T18:10:00Z';
 const CAUSE = `Workflow 'hornbook-task' stopped: the outcome of node 'implement' is unknown. Inspect it, then resume it (archon workflow resume ${ID}) or abandon it (archon workflow abandon ${ID}).`;
 const originalEnv = Object.fromEntries(['HB_HOME', 'ARCHON_HOME', 'NODE_OPTIONS', 'HB_READONLY'].map((k) => [k, process.env[k]]));
+// Build the delivery fixture once per file and let each case copy it: the build makes repositories and records, and that
+// time belongs to the fixture rather than to whichever case runs first (docs/testing.md, "The helpers").
+deliverProject();
 afterEach(() => {
   for (const [key, value] of Object.entries(originalEnv)) {
     if (value === undefined) delete process.env[key];

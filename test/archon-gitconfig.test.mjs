@@ -50,6 +50,12 @@ function fakeClock() {
   const clock = { t: 0, now: () => clock.t, sleep: (ms) => { clock.t += ms; } };
   return clock;
 }
+// A clock at a fifth of real time, sleeping for real: its 10 000-unit budget is 50 s of wall time, enough for a loaded
+// machine's Git writers to release the same lock, while it still waits for the real lock. The ten-second refusal stays
+// covered by the fake-clock cases above, which need no real time.
+function loadedClock() {
+  return { now: () => performance.now() / 5, sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) };
+}
 
 describe('the harness file', () => {
   test('includes each existing personal file, XDG first, with forward slashes; a missing file gets no section', () => {
@@ -151,7 +157,8 @@ describe('the harness file', () => {
     // A writer prints ready, then appends one ok or fail line per add to its own progress file. The test reads those files:
     // its own callbacks cannot run while a synchronous rewrite holds the thread. While the test's turn file names a
     // rewrite, each writer makes one add during it and then waits for the next, so three writers that take Git's lock
-    // in turn cannot keep it from the rewrite for its ten-second wait under load (a lock refusal, not a lost add).
+    // in turn cannot keep it from a rewrite that waits for them. A loaded machine's writers can hold the lock longer
+    // than the product's ten seconds, so each rewrite gets loadedClock, whose budget is 50 s of wall time.
     const WRITER = `const fs = require('fs'); const { spawnSync } = require('node:child_process');
 const [file, tag, stop, progress, turn] = process.argv.slice(1);
 const log = (line) => fs.appendFileSync(progress, line + '\\n');
@@ -194,7 +201,7 @@ log('done');`;
           fs.rmSync(c.xdgConfig, { force: true });
         }
         fs.writeFileSync(turn, String(rewrites));
-        harnessGitConfig(c.env);
+        harnessGitConfig(c.env, loadedClock());
       }
     } finally {
       fs.writeFileSync(stop, '');

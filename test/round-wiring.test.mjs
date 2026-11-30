@@ -122,6 +122,13 @@ function taskScenario(scenario) {
   const art = tmp('hb-rw-art-');
   const shared = path.join(cwd, '.archon/workflows/hornbook/.shared');
   writeJson(path.join(shared, 'identity.json'), { release: 'r1' });
+  // A scenario may give the run a node detail for the gates' run-state read; the stub answers without Archon.
+  let gateEnv = scenario.gateEnv ?? {};
+  if (scenario.runDetail) {
+    const stub = path.join(art, 'archon-stub.mjs');
+    fs.writeFileSync(stub, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(scenario.runDetail))});\n`, { mode: 0o755 });
+    gateEnv = { ...gateEnv, WORKFLOW_ID: 'run1', HB_ARCHON: stub };
+  }
   const childPid = path.join(art, 'child.pid');
   const fixture = path.join(art, 'check-fixture.mjs');
   if (scenario.infrastructure) {
@@ -149,7 +156,7 @@ function taskScenario(scenario) {
     writeJson(path.join(art, `fixes/${page(n)}.json`), { n: Number(n), reviewed: review.head, head: head(cwd), tree: git(cwd, 'rev-parse', 'HEAD^{tree}') });
   };
   const roundCheck = () => {
-    const guard = gate(cwd, ['rounds-ok', art]);
+    const guard = gate(cwd, ['rounds-ok', art], gateEnv);
     if (guard.status !== 0) return { state: 'failed', output: 'failed', stderr: guard.stderr };
     const done = gate(cwd, ['approved', art]);
     return { state: 'completed', output: done.status === 0 ? 'settled' : 'open' };
@@ -188,7 +195,7 @@ function taskScenario(scenario) {
     }
     if (/^review-cycle-check-r\d+$/.test(id)) return roundCheck();
     if (id === 'review-cycle') {
-      const guard = gate(cwd, ['rounds-ok', art]);
+      const guard = gate(cwd, ['rounds-ok', art], gateEnv);
       if (guard.status !== 0) return { state: 'failed', output: 'review-cycle stopped: a round failed', stderr: guard.stderr };
       const done = gate(cwd, ['approved', art]);
       return done.status === 0
@@ -196,9 +203,9 @@ function taskScenario(scenario) {
         : { state: 'failed', output: 'review-cycle reached its limit of 3 rounds without settling' };
     }
     if (id === 'final-gate') {
-      const guard = gate(cwd, ['rounds-ok', art]);
+      const guard = gate(cwd, ['rounds-ok', art], gateEnv);
       const done = guard.status === 0 ? gate(cwd, ['approved', art]) : guard;
-      return { state: guard.status === 0 && done.status === 0 && clean(cwd) ? 'completed' : 'failed' };
+      return { state: guard.status === 0 && done.status === 0 && clean(cwd) ? 'completed' : 'failed', stderr: guard.status === 0 ? '' : guard.stderr };
     }
     if (id === 'verify') return { state: scenario.verify ?? 'completed' };
     // These scenarios report no coordinator stop, so the decision node prints `none` and the wait is skipped.
@@ -255,14 +262,14 @@ test('the expanded hornbook-task guards every check and waits on the previous fi
   assert.match(graph.get('final-gate').body, /commits "\$ARTIFACTS_DIR"\n[^]*rounds-ok "\$ARTIFACTS_DIR"\n[^]*checks "\$ARTIFACTS_DIR" final-gate/);
 });
 
-test('a fix that committed nothing fails its round and skips every later inner node', () => {
+test('a fix that committed nothing fails its round and skips every later node and check', () => {
   const { state, log } = taskScenario({ reviews: { 1: 'changes' }, fix: { 1: 'none' } });
   assert.equal(state.get('fix-check-r1'), 'failed');
   assert.match(log.get('fix-check-r1').stderr.trimEnd().split('\n').at(-1), /^GATE FAILED: round 1: fix-r1 committed nothing; HEAD is still [0-9a-f]{40}; findings in reviews\/01\.json$/);
   assert.equal(state.get('review-cycle-check-r1'), 'failed');
   for (const r of [2, 3]) {
     for (const id of ['review-head', 'review', 'save-review', 'fix', 'fix-check']) assert.equal(state.get(`${id}-r${r}`), 'skipped', `${id}-r${r}`);
-    assert.equal(state.get(`review-cycle-check-r${r}`), 'failed');
+    assert.equal(state.get(`review-cycle-check-r${r}`), 'skipped', `review-cycle-check-r${r}`);
   }
   assert.equal(state.get('review-cycle'), 'failed');
   assert.equal(state.get('final-gate'), 'failed');
@@ -280,8 +287,7 @@ test('a fix that moves HEAD starts the next round, which can approve and settle'
   assert.equal(state.get('review-cycle-check-r2'), 'completed');
   assert.equal(output.get('review-cycle-check-r2'), 'settled');
   assert.equal(state.get('review-head-r3'), 'skipped');
-  assert.equal(state.get('review-cycle-check-r3'), 'completed');
-  assert.equal(output.get('review-cycle-check-r3'), 'settled');
+  assert.equal(state.get('review-cycle-check-r3'), 'skipped');
   assert.equal(state.get('review-cycle'), 'completed');
   assert.equal(output.get('review-cycle'), 'review-cycle settled');
   assert.equal(state.get('final-gate'), 'completed');
@@ -293,7 +299,10 @@ test('an approving round 1 skips the fix and settles at once', () => {
   assert.equal(state.get('fix-check-r1'), 'skipped');
   assert.equal(state.get('review-cycle-check-r1'), 'completed');
   assert.equal(output.get('review-cycle-check-r1'), 'settled');
-  for (const r of [2, 3]) assert.equal(state.get(`review-head-r${r}`), 'skipped');
+  for (const r of [2, 3]) {
+    assert.equal(state.get(`review-head-r${r}`), 'skipped');
+    assert.equal(state.get(`review-cycle-check-r${r}`), 'skipped');
+  }
   assert.equal(state.get('review-cycle'), 'completed');
   assert.equal(state.get('final-gate'), 'completed');
 });
@@ -305,11 +314,24 @@ test('a failed fix skips its check and stops the loop at the guard', () => {
   assert.equal(state.get('review-cycle-check-r1'), 'failed');
   for (const r of [2, 3]) {
     for (const id of ['review-head', 'review', 'save-review', 'fix', 'fix-check']) assert.equal(state.get(`${id}-r${r}`), 'skipped');
-    assert.equal(state.get(`review-cycle-check-r${r}`), 'failed');
+    assert.equal(state.get(`review-cycle-check-r${r}`), 'skipped');
   }
   assert.equal(state.get('review-cycle'), 'failed');
   assert.equal(output.get('review-cycle'), 'review-cycle stopped: a round failed');
   assert.equal(state.get('final-gate'), 'failed');
+});
+
+test('a failed review node fails its round check at once, skips the later checks, and both gate messages name the cause', () => {
+  const error = "Node 'review-r1' failed: provider reported unknown: API Error: 400 Content Exists Risk";
+  const { state, log } = taskScenario({ reviews: { 1: 'fail' }, runDetail: { nodes: [{ nodeId: 'review-r1', state: 'failed', error }] } });
+  assert.equal(state.get('review-cycle-check-r1'), 'failed');
+  for (const r of [2, 3]) assert.equal(state.get(`review-cycle-check-r${r}`), 'skipped', `review-cycle-check-r${r}`);
+  assert.equal(state.get('review-cycle'), 'failed');
+  assert.equal(state.get('final-gate'), 'failed');
+  for (const id of ['review-cycle', 'final-gate']) {
+    assert.match(log.get(id).stderr, /review-r1 failed:/, id);
+    assert.match(log.get(id).stderr, /Content Exists Risk/, id);
+  }
 });
 
 test('a failed fix with a forged receipt and no checks leaves the loop open and fails the final gate', () => {
@@ -371,7 +393,7 @@ test('cross-round evidence: breaking a round-1 receipt fails the round-2 check',
   assert.equal(state.get('fix-check-r2'), 'completed');
   assert.equal(state.get('review-cycle-check-r2'), 'failed');
   assert.equal(state.get('review-head-r3'), 'skipped');
-  assert.equal(state.get('review-cycle-check-r3'), 'failed');
+  assert.equal(state.get('review-cycle-check-r3'), 'skipped');
 });
 
 test('a failure in round 2 skips round 3 and stops the loop', () => {
@@ -380,7 +402,7 @@ test('a failure in round 2 skips round 3 and stops the loop', () => {
   assert.equal(state.get('fix-check-r2'), 'failed');
   assert.equal(state.get('review-cycle-check-r2'), 'failed');
   assert.equal(state.get('review-head-r3'), 'skipped');
-  assert.equal(state.get('review-cycle-check-r3'), 'failed');
+  assert.equal(state.get('review-cycle-check-r3'), 'skipped');
   assert.equal(output.get('review-cycle'), 'review-cycle stopped: a round failed');
   assert.equal(state.get('final-gate'), 'failed');
 });

@@ -30,7 +30,7 @@ remain visible either way, and doctor never calls a service itself.
 | F-JEV-4 | jev | jev-1.14.0 | recorded run 88926e75 and the DH-98 acceptance answer name their model | jev-adjudication, jev-acceptance | each answer reports a non-empty model | the reported model cannot be recorded or compared between probes |
 | F-DS-1 | deepseek | deepseek-flash | run ddb31044: a scratch groom completed with every AI node on deepseek-flash, about US$0.01 | deepseek-groom | hornbook-groom completes and every AI binding is claude/deepseek-flash | a workflow step is no longer on DeepSeek; re-read the model mapping and the price |
 | F-DS-2 | deepseek | deepseek-flash | a review on deepseek-flash found a defect planted in the reviewed commit | deepseek-review | a finding in review.json names src/wrong.mjs | DeepSeek review no longer finds a planted defect; re-read review routing and quality |
-| F-DS-3 | deepseek | deepseek-flash | run records price DeepSeek steps at Anthropic rates or leave costUsd null; real spend shows in the balance | deepseek-groom, deepseek-review | the run record keeps costUsd null | a cost appears in the run record; check whether it is a real DeepSeek price or an Anthropic stand-in |
+| F-DS-3 | deepseek | deepseek-flash | run 96080a6c: the Claude CLI reported 54.39 USD for a DeepSeek run whose recorded tokens DeepSeek prices at about 0.46 to 0.93 USD | deepseek-groom, deepseek-review | the run record's costUsd is positive and below its Claude CLI estimate | the run record no longer prices DeepSeek from the CLI's Anthropic rates, or the table price is no longer below that figure; re-read the price table and the run record |
 | F-ARCHON-1 | archon | 0.13.2 | a bash step names env, baseUrl and apiKey under workflow run --dry-run --json --exec-code | archon-ignored-keys | the dry run warns env, baseUrl and apiKey are ignored and prints the process ANTHROPIC_BASE_URL only when it is set | Archon now honours a step's own endpoint, key or environment; re-read the DeepSeek run environment |
 | F-ARCHON-2 | archon | 0.13.2 | a loop node names context.resume under validate workflows | archon-context-resume | validate workflows exits 1 with 'context.resume' is only supported on command and prompt nodes | context.resume becomes available on loop nodes; re-read the loop workflow guidance |
 | F-ARCHON-3 | archon | 0.13.2 | a foreground sleep 60 run under --no-worktree is cancelled from a second process | archon-cancel | workflow cancel says cannot be stopped from here and the run is still alive | a foreground run can be cancelled from another process; re-read run stop and recovery |
@@ -62,7 +62,7 @@ Before either probe runs anything, it prints `1 workflow run; <n> AI steps; high
 `US$0.25` (review), and refuses with a named cause when `DEEPSEEK_API_KEY` is unset, the balance reports
 `is_available` false, another currency holds a non-zero amount, or the high estimate would take this local calendar
 month's recorded DeepSeek spend in this project's history past US$5. Both record the balance before, after and the
-difference, and report the cost finding unchanged only when the run record's `costUsd` is null.
+difference, and report the cost finding unchanged only when the run record's `costUsd` is positive and, when the record keeps one, below its Claude CLI estimate.
 
 ## The Archon probes
 

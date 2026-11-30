@@ -1940,6 +1940,26 @@ async function fixRoute(outDir, raw) {
   console.log(route);
 }
 
+// The run's own node states, for a gate that must name the step that actually failed. One bounded local CLI call through
+// the Archon binary the run child environment carries (HB_ARCHON); it answers null when the run or binary is unknown,
+// the call fails, or the answer holds no node list, so the caller keeps its receipt message and no run is refused for a
+// read that failed.
+function runNodes() {
+  const run = process.env.WORKFLOW_ID, binary = process.env.HB_ARCHON;
+  if (!run || !binary) return null;
+  try {
+    const r = spawnHidden(binary, ['workflow', 'get', run, '--verbose', '--json'], { encoding: 'utf8', timeout: 15000 });
+    const nodes = JSON.parse(r.status === 0 ? r.stdout : '').nodes;
+    return Array.isArray(nodes) ? nodes : null;
+  } catch { return null; }
+}
+// The first of these nodes Archon records as failed with error text, as "<node> failed: <error>", the error on one line
+// cut at 300 characters the way the run record keeps it; null when none did or the states could not be read.
+const failedNode = (nodes, ids) => {
+  const n = (nodes ?? []).find((x) => ids.includes(x?.nodeId) && x.state === 'failed' && typeof x.error === 'string' && x.error.trim());
+  return n ? `${n.nodeId} failed: ${n.error.replace(/\s+/g, ' ').trim().slice(0, 300)}` : null;
+};
+
 // Every round's evidence must agree, and a fix must have moved HEAD; an unreadable or malformed file fails closed.
 function roundsOk(outDir) {
   const nums = (dir) => {
@@ -1950,11 +1970,14 @@ function roundsOk(outDir) {
   const max = Math.max(0, ...reviews, ...nums('review-heads'));
   const latest = Math.max(0, ...reviews);
   const now = git('rev-parse', 'HEAD').stdout.trim();
+  // Read once, only when a round fails: the failed step's own error names the cause better than a missing receipt does.
+  let nodes;
   const failRound = (n, review, reason) => {
     if (Array.isArray(review?.findings)) for (const f of review.findings) {
       if (f && typeof f.id === 'string' && SEVERITIES.has(f.severity) && typeof f.text === 'string') console.error(`${oneLine(f.id)} ${f.severity}: ${oneLine(f.text)}`);
     }
-    die(`round ${n} failed: ${reason}`);
+    if (nodes === undefined) nodes = runNodes();
+    die(`round ${n} failed: ${failedNode(nodes, [`review-head-r${n}`, `review-r${n}`, `save-review-r${n}`, `fix-r${n}`, `fix-check-r${n}`]) ?? reason}`);
   };
   const read = (dir, n, opts, review, onOk) => {
     const rel = `${dir}/${page(n)}.json`;
@@ -2882,7 +2905,10 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     }
     // An evaluation cut short leaves an interim verdict; the pending stop is what the run waits on.
     if (stop && !result.ok && !result.blocked && fs.existsSync(stopFile)) result = { ...result, blocked: true, message: stop.message };
-    if (!result.ok) die(result.blocked || result.cannotStart ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
+    // A blocked result, a resume judgement or a pending stop wins. Otherwise a failed implement node's own error names
+    // the cause in place of the missing-status or unfinished verdict, when the run's states can be read.
+    if (!result.ok && (result.blocked || result.cannotStart)) die(result.message);
+    if (!result.ok) die(failedNode(runNodes(), ['implement']) ?? `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
     return;
   }
   writeJson(saved, { ok: false, message: 'implement report is being evaluated', checks: 'not-run' });

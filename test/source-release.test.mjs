@@ -386,6 +386,29 @@ test('a source upgrade that fails before the switch makes doctor name the own up
   assert.deepEqual(verify(p), []);
 });
 
+test('an activated source upgrade stages the version records it prepared', async () => {
+  const { p, upgrade } = await fixture();
+  driftLock(p);
+  assert.equal((await upgrade(p, { locked: true, bump: 'patch', validate: ok })).release, 'hornbook-1.2.4');
+  const staged = run(p, 'diff', '--cached', '--name-only').split('\n').filter(Boolean);
+  for (const file of ['package.json', 'package-lock.json', 'docs/guide.md', 'harness.json']) {
+    assert.ok(staged.includes(file), `${file} is not staged; staged:\n${staged.join('\n')}`);
+  }
+  run(p, 'commit', '-qm', 'activation commit');
+  assert.equal(JSON.parse(run(p, 'show', 'HEAD:package.json')).version, '1.2.4');
+  assert.match(run(p, 'show', 'HEAD:docs/guide.md'), /^Applies to builder 1\.2\.4\.$/m);
+});
+
+test('an apply in a source checkout lists the version records its build prepared', async () => {
+  const { p, buildRelease, applyProject } = await fixture();
+  driftLock(p);
+  await buildRelease(p, { bump: 'patch' });
+  const result = await applyProject(p, applyOptions);
+  for (const file of ['harness.json', 'package.json', 'package-lock.json', 'docs/guide.md']) {
+    assert.ok(result.setup.paths.includes(file), `${file} is not in setup.paths: ${result.setup.paths.join(', ')}`);
+  }
+});
+
 test('doctor keeps hb activate for a rollback, an older target and records that already agree with the target', async () => {
   const { p, upgrade } = await fixture();
   const { verify } = await moduleOf(p, 'project.mjs');

@@ -161,7 +161,7 @@ test('node ledger lookup: a step loads its task from the private ledger at the p
   assert.notEqual(originRead.status, 0, originRead.stdout);
   assert.match(originRead.stderr, /GATE FAILED: cannot load DH-2/);
   const routedDir = out('routed-read');
-  const routedRead = step(routedDir, runChildEnv({}, readOnlyValue(f.p, f.route), 'main', f.route.prefix));
+  const routedRead = step(routedDir, runChildEnv({}, readOnlyValue(f.p, f.route), 'main', f.route.prefix, path.join(f.root, 'archon')));
   assert.equal(routedRead.status, 0, routedRead.stderr);
   const loaded = JSON.parse(fs.readFileSync(path.join(routedDir, 'task.json'), 'utf8'));
   assert.deepEqual([loaded.id, loaded.meta.title, loaded.ledger], ['DH-2', 'Only on the private ledger', ledger]);
@@ -171,7 +171,7 @@ test('node ledger lookup: a step loads its task from the private ledger at the p
 
 test('workflow write guard: a run over the private route gives its steps a guard that refuses a task CLI write to the private ledger', () => {
   const f = routed();
-  const env = runChildEnv({}, readOnlyValue(f.p, f.route), 'main', f.route.prefix);
+  const env = runChildEnv({}, readOnlyValue(f.p, f.route), 'main', f.route.prefix, path.join(f.root, 'archon'));
   assert.equal(env.HB_READONLY, `hb-workflow:${f.route.key}`);
   assert.doesNotMatch(env.HB_READONLY, new RegExp(f.privateRepo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'no endpoint in the step environment');
   const wt = path.join(f.root, 'run-worktree');

@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { formatMetrics, metricsReport, metricWindows, readMetricSources } from '../src/metrics.mjs';
+import { accounting } from '../src/costs.mjs';
+import { costMeasures } from '../src/metrics-costs.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const CLI = path.resolve('bin/hb.mjs');
@@ -174,6 +176,24 @@ test('USD rows are rounded to six decimals, without the binary noise a double su
   ]);
   assert.match(formatMetrics(result), /^task\.usd \| Task \| APP-6 \| 50\.139326 \| 1 \| 1 \| complete \| 0 \| –$/m);
   assert.doesNotMatch(JSON.stringify(result), /\d\.\d{7,}0*[1-9]/);
+});
+
+// DH-1223: a run record that accounting priced for DeepSeek reaches the task, step and model USD views as its table price.
+test('a DeepSeek record gives the task, step and model views its priced USD, and the measure names the table price', () => {
+  const f = fixture('deepseek-priced');
+  const detail = { metadata: { total_tokens_in: 2_000_000, total_cache_read_tokens: 1_000_000, total_tokens_out: 1_000_000, total_cost_usd: 54.39 },
+    nodes: [{ nodeId: 'review', state: 'completed', startedAt: '2026-11-02T02:00:00.000Z', durationMs: 1000,
+      execution: { node: { id: 'review', kind: 'agent' }, binding: { provider: 'claude', model: { requested: 'deepseek-flash' } },
+        spend: { tokens: { source: 'provider', value: { input: 2_000_000, cacheRead: 1_000_000, output: 1_000_000 } }, costUsd: { source: 'provider', value: 54.39 } } } }] };
+  const tokens = accounting(detail);
+  f.run('priced', '2026-11-02T02:00:00Z', { provenance: { task: 'APP-7' }, tokens, costUsd: tokens.run.costUsd, cliEstimateUsd: tokens.run.cliEstimateUsd,
+    bindings: { review: { provider: 'claude', requestedModel: 'deepseek-flash', effort: 'high' } } });
+  const { current } = report(f.project).projects[0];
+  const only = (measureId) => pick(current, measureId).map(([dims, value, samples]) => [dims, value, samples]);
+  assert.deepEqual(only('task.usd'), [[{}, 1.506, 1], [{ task: 'APP-7' }, 1.506, 1]]);
+  assert.deepEqual(only('step.usd'), [[{}, 1.506, 1], [{ workflow: 'hornbook-task', node: 'review' }, 1.506, 1]]);
+  assert.deepEqual(only('model.usd'), [[{}, 1.506, 1], [{ provider: 'claude', model: 'deepseek-flash', effort: 'high' }, 1.506, 1]]);
+  assert.match(costMeasures['task.usd'].definition, /DeepSeek.*table price/);
 });
 
 test('stopped-spend fixture adds a deduplicated outermost lower bound as a partial USD sample', () => {

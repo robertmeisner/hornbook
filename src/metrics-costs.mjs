@@ -87,7 +87,7 @@ const FIELDS = {
   cacheRead: ['Cache reads', 'input tokens read from the cache', 'tokens'],
   nonCached: ['Input minus cache reads', 'input tokens not read from the cache', 'tokens'],
   output: ['Output tokens', 'output tokens', 'tokens'],
-  usd: ['USD', 'USD the provider reported, never a bill or an inferred price; a spend-stopped run without a run total adds the positive sum of its outermost nodes as a partial sample', 'USD'],
+  usd: ['USD', "USD the provider reported, except a DeepSeek node's or DeepSeek run's USD, which is hb's table price for the recorded tokens; a spend-stopped run without a run total adds the positive sum of its outermost nodes as a partial sample", 'USD'],
 };
 const VIEWS = {
   task: ['by task', 'summed from run totals; a task is the one ID the launch rows, ledger receipts and run provenance name, else unattributed; samples count runs',

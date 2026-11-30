@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildBatch, checkRun } from '../src/archon.mjs';
+import { buildBatch, checkRun, updateCostRecord } from '../src/archon.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { writeDeliveryArchonShim, deliverProject } from './deliver-fixture.mjs';
@@ -65,6 +65,7 @@ function project() {
     });
   });
   const check = (run, as = 'claude:coord') => withEnv(home, env.NODE_OPTIONS, () => checkRun(p, run, as));
+  const costRecord = () => withEnv(home, env.NODE_OPTIONS, () => updateCostRecord(p));
   // The row the fake Archon's `workflow run` records, written directly where a case only needs the run to exist; the
   // launch command itself is covered by the first case and test/deliver-stop.test.mjs.
   const register = (r, message = 'DH-1') => fs.writeFileSync(`${fixture}.run`, JSON.stringify({ id: r.run, workflow_name: 'hornbook-task', status: 'completed', user_message: `Backlog task ${message} (version x): Task`, metadata: { execution_owner: { host: os.hostname(), pid: process.pid }, workflow_source: { origin: p } } }));
@@ -109,7 +110,7 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => git(p, 'show', `${ledger}:${h.receipt}`)).filter((t) => { const r = JSON.parse(t); return r.run === run && r.type === 'run'; });
   };
-  return { p, hb, hbAsync, check, register, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
+  return { p, hb, hbAsync, check, costRecord, register, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
 }
 
 const short = (s) => s.slice(0, 12);
@@ -199,7 +200,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
   test('the run receipt keeps the first snapshot; a recheck rewrites no receipt; mismatched provenance refuses delivery', async () => {
     // A first recording and its recheck with changed spend.
     const recording = async () => {
-      const { p, hbAsync, check, register, runCase, runReceipts, fixture } = project();
+      const { p, check, costRecord, register, runCase, runReceipts, fixture } = project();
       const one = runCase({
         execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
         metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
@@ -227,14 +228,13 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
       detail.nodes.find((n) => n.nodeId === 'review-r1').execution.spend = spend(2500, 1500, 80).spend;
       fs.writeFileSync(fixture, JSON.stringify(detail));
       fs.unlinkSync(fixture + '.run'); // The retained detail can be checked even when the project list is empty.
-      const r2 = await hbAsync('--check', one.run, '--as', 'claude:coord');
-      assert.equal(r2.status, 0, r2.stderr);
+      const r2 = await check(one.run);
       assert.deepEqual(runReceipts(one.run), stored);
       assert.equal(record().tokens.total.input, 3500);
       assert.equal(record().tokens.total.costUsd, null);
-      assert.match(r2.stderr, /^review-r1 +completed +2500 +1500 +1000 +80 +unknown$/m);
-      assert.match(r2.stderr, /^cost record updated: 0 runs$/m);
-      assert.ok(!/Archon run total|cost record/.test(r2.stdout), r2.stdout);
+      assert.match(stepTable(r2.tokens), /^review-r1 +completed +2500 +1500 +1000 +80 +unknown$/m);
+      const cost = await costRecord();
+      assert.equal(cost.updated, 0, JSON.stringify(cost));
       const regenerated = fs.readFileSync(path.join(p, 'docs/costs.md'), 'utf8');
       assert.ok(regenerated.startsWith('# Costs\n\n<!-- hb:costs:begin -->\n\n## Per task\n') && regenerated.endsWith('\n<!-- hb:costs:end -->\n\nhand-kept\n'), regenerated);
     };
@@ -259,7 +259,10 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     };
     // The message names DH-1; mismatched provenance refuses delivery.
     const mismatch = async () => {
-      const { hbAsync, runCase } = project();
+      const { p, hbAsync, runCase } = project();
+      // The CLI's step table and cost-record line stay checked here, on these stderr-only lines.
+      fs.mkdirSync(path.join(p, 'docs'));
+      fs.writeFileSync(path.join(p, 'docs/costs.md'), MARKED);
       const bad = runCase({ provenance: 'DH-99', execution: { verify: spend(10, 0, 1) } });
       const r4 = await hbAsync('--check', bad.run, '--as', 'claude:coord');
       assert.equal(r4.status, 1);
@@ -268,6 +271,9 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
       assert.equal(refused.recorded.delivery.outcome, 'refused');
       assert.match(refused.recorded.delivery.reason, /message names DH-1.*provenance names DH-99/);
       assert.match(r4.stderr, /task branch not delivered/);
+      assert.match(r4.stderr, /^verify +completed +10 +0 +10 +1 +unknown$/m);
+      assert.match(r4.stderr, /^cost record updated: \d+ runs$/m);
+      assert.ok(!/Archon run total|cost record/.test(r4.stdout), r4.stdout);
       assert.equal(JSON.parse(fs.readFileSync(path.join(bad.art, 'run-record.json'), 'utf8')).tokens.nodes.find((n) => n.node === 'verify').input, 10);
     };
     await Promise.all([recording(), oldReceipt(), mismatch()]);

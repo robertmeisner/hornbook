@@ -4,7 +4,7 @@ import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTask, renderTask, setField, taskFileName, taskVersion, normativeValues } from '../components/backlog/lib/format.mjs';
+import { parseTask, renderTask, taskFileName, taskVersion, normativeValues } from '../components/backlog/lib/format.mjs';
 import { PARALLEL_DEFAULTS, passedOver } from '../components/backlog/lib/groom.mjs';
 import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
 import { fixtures, git, importCommits, ledgerTip, run, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
@@ -14,8 +14,6 @@ const grillBy = (project, id, findings = []) => task(project, ['record', id, 'gr
 const approve = (project, id) => task(project, ['ready', id, ...CH], { as: 'human:robert' });
 // A refusal exits 1 and says why on stderr; any other status fails the test.
 const refused = (project, args, opts) => { const res = run(project, args, opts); assert.equal(res.status, 1, res.stdout + res.stderr); return res.stderr; };
-// Edits a task's file before its first refine, so the save that refine makes records the edit in the same commit.
-const edit = (project, id, change) => { const file = taskPath(project, id); fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'))); };
 
 // The states the command needs, built once for the file. A state is written straight into origin's ledger with one
 // fast-import, the receipts the commands would write, so the fixture costs no write per case.

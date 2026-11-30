@@ -31,9 +31,23 @@ test('a removed test, a new skip, fewer assertions and a deleted test file are e
     'T2 fewer-assertions test/a.test.mjs:11',
     'T3 new-skip test/b.test.mjs:4',
     'T4 fewer-assertions test/c.test.mjs:7',
-    'T5 deleted-file test/d.test.mjs:1',
+    'T5 narrowed-assertion test/c.test.mjs:7',
+    'T6 deleted-file test/d.test.mjs:1',
   ]);
   assert.match(testChanges(diff)[3].text, /^2 assertion lines removed and 1 added; the first removed: assert\.equal\(total, 3\);$/);
+});
+
+test('an assertion replaced in its hunk by a weaker one is listed with both texts, and one kept or strengthened is not', () => {
+  const a = testChanges(hunk('test/a.test.mjs', ['  assert.deepEqual(rows, expected);'], ['  assert.ok(rows);']));
+  assert.deepEqual(a.map((x) => `${x.id} ${x.kind} ${x.path}:${x.line}`), ['T1 narrowed-assertion test/a.test.mjs:10']);
+  assert.deepEqual([a[0].removed, a[0].added], ['assert.deepEqual(rows, expected);', 'assert.ok(rows);']);
+  assert.match(a[0].text, /assert\.deepEqual\(rows, expected\);.*assert\.ok\(rows\);/);
+  assert.deepEqual(kinds(hunk('test/b.test.mjs', ['  assert.equal(status, 404);'], ['  assert.match(status, /4\\d\\d/);'], 3)), ['T1 narrowed-assertion test/b.test.mjs:3']);
+  assert.deepEqual(kinds(hunk('test/c.test.mjs', ['  expect(run).toThrow();'], ['  expect(out).toContain(x);'])), ['T1 narrowed-assertion test/c.test.mjs:10']);
+  for (const [was, now] of [['assert.equal(a, 1);', 'assert.deepEqual(a, [1]);'], ['assert.equal(a, 1);', 'assert.equal(a, 2);'], ['assert.ok(a);', 'assert.equal(a, 1);'], ['assert.ok(a);', 'assert.match(a, /x/);'], ['assert.deepEqual(a, b);', 'assert.deepEqual(a, c);']]) {
+    assert.deepEqual(kinds(hunk('test/d.test.mjs', [`  ${was}`], [`  ${now}`])), [], `${was} -> ${now}`);
+  }
+  assert.deepEqual(kinds(hunk('src/a.mjs', ['assert.equal(a, 1);'], ['assert.ok(a);'])), []);
 });
 
 test('a moved or reworded test body, an added test and a change outside the tests list nothing', () => {
@@ -54,7 +68,19 @@ test('review-head writes the list before every review round, and the review prom
   assert.match(node('review-head'), /\n {12}node \.archon\/workflows\/hornbook\/\.shared\/test-changes\.mjs "\$ARTIFACTS_DIR" \|\| true\n/);
   const paragraph = node('review').split(/\n\s*\n/).filter((p) => p.includes('test-changes.json'));
   assert.equal(paragraph.length, 1);
-  assert.match(paragraph[0].replace(/\s+/g, ' '), /Check every entry in the diff\. An entry is a blocker, cited by its id, unless .* then name the id in advice/);
+  const text = paragraph[0].replace(/\s+/g, ' ');
+  assert.match(text, /Check every entry in the diff\. An entry is a blocker, cited by its id, unless .* then name the id in advice/);
+  assert.match(text, /narrowed-assertion/);
+  assert.match(text, /every entry .*in advice with `criterion #<n>` or a covering `<test path>:<line>`/);
+  assert.match(text, /final gate refuses an entry .*not named/);
+});
+
+test('the final gate runs the test-changes check after the review is approved', () => {
+  const yaml = fs.readFileSync(path.join(ROOT, 'components/workflows/hornbook-task/hornbook-task.yaml'), 'utf8').replace(/\r\n/g, '\n');
+  const gate = yaml.slice(yaml.indexOf('  - id: final-gate'));
+  const lines = gate.split('\n').map((l) => l.trim());
+  const at = lines.indexOf('node .archon/workflows/hornbook/.shared/gate.mjs test-changes "$ARTIFACTS_DIR"');
+  assert.ok(at > lines.indexOf('node .archon/workflows/hornbook/.shared/gate.mjs approved "$ARTIFACTS_DIR"') && at > 0);
 });
 
 test('a renamed test file is followed, and tests named by function are read too', () => {
@@ -97,4 +123,38 @@ test('the command writes test-changes.json for the range since the integration b
   assert.equal(none.status, 0, none.stderr);
   assert.match(none.stdout, /^test changes: not read \(/);
   assert.equal(fs.existsSync(path.join(out, 'test-changes.json')), false);
+});
+
+test('gate.mjs test-changes passes when every entry is named in the review advice and refuses each one that is not', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'test-proof-gate-'));
+  const gate = (out) => spawnSync(process.execPath, [path.join(ROOT, 'components/workflows/.shared/gate.mjs'), 'test-changes', out], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  const make = (name, advice) => {
+    const out = path.join(dir, name);
+    fs.mkdirSync(path.join(out, 'reviews'), { recursive: true });
+    const finding = (id, line) => ({ id, kind: 'narrowed-assertion', path: 'test/a.test.mjs', line, text: 'x' });
+    fs.writeFileSync(path.join(out, 'test-changes.json'), JSON.stringify({ v: 1, findings: [finding('T1', 4), finding('T2', 9)] }));
+    fs.writeFileSync(path.join(out, 'reviews/01.json'), JSON.stringify({ n: 1, verdict: 'changes', findings: [], advice: [{ id: 'old', text: 'T1 and T2 are fine' }] }));
+    fs.writeFileSync(path.join(out, 'reviews/02.json'), JSON.stringify({ n: 2, verdict: 'approve', findings: [], advice }));
+    return out;
+  };
+  const named = [{ id: 'a1', text: 'T1: criterion #2 still requires the exact value' }, { id: 'a2', text: 'T2 is asserted at test/a.test.mjs:12 now' }];
+  const ok = gate(make('named', named));
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /^test changes: 2 named in the review advice$/m);
+  // Only the latest review counts; an entry with no advice, and one named with neither a criterion nor a test path, are each refused.
+  const bad = gate(make('unnamed', [{ id: 'a2', text: 'T2 looks fine to me' }]));
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /GATE FAILED: .*T1 .*\n?.*T2/s);
+  assert.match(bad.stderr, /T1 narrowed-assertion test\/a\.test\.mjs:4/);
+  assert.match(bad.stderr, /T2 narrowed-assertion test\/a\.test\.mjs:9/);
+  const half = gate(make('half', named.slice(0, 1)));
+  assert.equal(half.status, 1);
+  assert.doesNotMatch(half.stderr, /T1 narrowed/);
+  assert.match(half.stderr, /T2 narrowed-assertion/);
+  const none = path.join(dir, 'empty');
+  fs.mkdirSync(none);
+  const nothing = gate(none);
+  assert.equal(nothing.status, 0, nothing.stderr);
+  assert.match(nothing.stdout, /test changes: nothing to account for/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

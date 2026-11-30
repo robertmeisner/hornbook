@@ -56,6 +56,7 @@ const median = (xs) => {
 // The reproduction a draft gives for each finding: the steps that make it appear again and what the record then shows.
 const REPRO = {
   'final-gate-failed': 'Run hornbook-task on a task whose final-gate command fails, for example a task whose tests fail at the final gate. The run record then has nodes["final-gate"] set to "failed", and hb reports the verdict "blocked".',
+  'provider-error': 'Start a hornbook-task run whose review-r1 node stops on a provider problem: a usage or credit limit, an HTTP 429 rate limit, a content filter or a cost cap. The run record then lists that node in nodeErrors with the provider wording, and retrospective.json lists provider-error:<class> instead of final-gate-failed.',
   'review-cycle-limit': 'Run hornbook-task on a task whose review-r1, review-r2 and review-r3 nodes all complete with findings. The run record then has review-cycle set to "failed".',
   'slow-step': 'Add three earlier rows for the workflow and node named in the cause to steps.jsonl in the state folder of the project, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes; retrospective.json then lists the cause.',
 };
@@ -64,6 +65,24 @@ const REFUSAL_REPRO = {
   'message-too-long': 'Start a run whose message is longer than its installed workflow accepts: over 24000 characters on the command-line route, or over 200000 through a message file. hb refuses the run before any paid work.',
   'stop-unanswered': 'Let a managed hornbook-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
 };
+
+// A provider problem a failed node's error names, if any: a provider limit, a rate limit, a content filter or a cost
+// cap. The first class in this order that matches wins; these are the same errors the runs report counts as provider
+// causes. A failed node with no error text names none, so the receipt-based final-gate-failed finding stays.
+const PROVIDER_ERRORS = [
+  ['provider-limit', /usage or credit limit/i],
+  ['rate-limit', /429 Too Many Requests/i],
+  ['content-filter', /400 Content Exists Risk/i],
+  ['cost-cap', /exceeded cost cap/i],
+];
+function providerError(record) {
+  const errors = Object.values(record.nodeErrors ?? {}).filter((e) => typeof e === 'string');
+  for (const [cls, pattern] of PROVIDER_ERRORS) {
+    const error = errors.find((e) => pattern.test(e));
+    if (error) return { cls, error };
+  }
+  return null;
+}
 
 function workflowPluginsRepro(name) {
   const plugin = name ? `${oneLine(name)}@skills-dir` : 'a configured workflow plugin';
@@ -77,7 +96,15 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
   const found = [];
   const nodes = record.nodes ?? {};
   const add = (detector, cause, title, summary, detail, repro = REPRO[detector]) => found.push({ detector, cause, title, summary, detail, repro });
-  if (nodes['final-gate'] === 'failed') {
+  // A provider stop is its own cause, not a generic final-gate failure: the failed step's error says the provider refused
+  // or could not take the work. The final-gate finding is skipped when it fires.
+  const provider = providerError(record);
+  if (provider) {
+    add('provider-error', `provider-error:${provider.cls}`, `A run stopped on a provider problem: ${provider.cls}`,
+      'A failed step reports that the provider refused or could not take the work, so the run did not finish.',
+      oneLine(provider.error));
+  }
+  if (nodes['final-gate'] === 'failed' && !provider) {
     add('final-gate-failed', 'final-gate-failed', 'The final gate of a run failed', 'A run ended with its final gate failed, so its result was not delivered.',
       oneLine(record.outputs?.['final-gate']) || 'final-gate failed');
   }

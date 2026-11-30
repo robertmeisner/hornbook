@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { engineHome } from './archon-home.mjs';
 import { stateRel, sharedWorkflowFile } from './names.mjs';
 import { toolPath } from './tools.mjs';
 import { readJson, storeDir, writeJsonAtomic } from './util.mjs';
@@ -256,7 +257,8 @@ function inputs({ release, releaseDir, env }) {
   const tool = release.tools.archon;
   if (tool?.version !== pin || tool.commit !== archonCommit) throw new Error(`Archon ${pin} is required`);
   const bin = toolPath('archon', tool, env);
-  const archonHome = env.ARCHON_HOME || path.join(os.homedir(), '.archon');
+  // A non-legacy engine's providers live in its own home (DH-1152, DH-1144): the legacy base holds 0.14.0's.
+  const archonHome = engineHome(tool.version, env);
   const receipt = path.join(archonHome, 'plugins/installed', provider, 'receipt.json');
   const pluginBin = path.join(archonHome, 'plugins', plugin);
   let pinned;

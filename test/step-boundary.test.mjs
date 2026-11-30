@@ -8,6 +8,7 @@ import { commitOnTaskBranch, fixtures, git, task, writeJsonFile } from './backlo
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { runsHolding } from '../src/activation.mjs';
+import { engineHome } from '../src/archon-home.mjs';
 import { preflightReport, withProtectedSpend } from '../src/archon.mjs';
 import { printDoctor } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
@@ -208,7 +209,9 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
 `;
 
 function installRuntime(root, metered) {
-  const archonHome = path.join(root, 'archon');
+  const archonBase = path.join(root, 'archon');
+  // The pinned 0.17.1 engine keeps its providers in its own home, which both routes below resolve (DH-1152, DH-1144).
+  const archonHome = engineHome(tool.version, { ARCHON_HOME: archonBase });
   const hbHome = path.join(root, 'hb-home');
   const binary = path.join(hbHome, '.hornbook/tools/archon', tool.version, tool.assets['linux-x64'].name);
   const copy = (src, dst) => {
@@ -223,7 +226,9 @@ function installRuntime(root, metered) {
   const receipt = JSON.parse(fs.readFileSync(path.join(archonHome, receiptPath)));
   assert.equal(receipt.commit, tool.commit);
   assert.equal(receipt.descriptor.version, tool.version);
-  assert.equal(sha256(fs.readFileSync(path.join(archonHome, 'plugins/archon-provider-codex'))), receipt.files[0].sha256);
+  const file = receipt.files.find((f) => f.path === 'archon-provider-codex');
+  assert.ok(file, 'the receipt lists the Codex provider by path');
+  assert.equal(sha256(fs.readFileSync(path.join(archonHome, 'plugins/archon-provider-codex'))), file.sha256);
   fs.chmodSync(binary, 0o700);
   fs.chmodSync(path.join(archonHome, 'plugins/archon-provider-codex'), 0o700);
   const home = path.join(root, 'home');

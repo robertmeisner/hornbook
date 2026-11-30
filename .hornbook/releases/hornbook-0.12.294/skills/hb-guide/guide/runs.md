@@ -236,7 +236,7 @@ It exits 0 only when every check passes and every sign-in or key is present, and
 
 ### Protected code rechecks
 
-Use a clean, trusted launch checkout with the active Hornbook release committed. This route requires Linux x64, system Python 3, Landlock ABI 6 or later, seccomp filtering, the installed Archon 0.14.0 executable and matching Codex provider, and working user, mount, PID and IPC namespaces. The host checks filesystem confinement, creation of an anonymous session keyring and the reviewer's restricted access to runtime state before starting Archon. The installed `hornbook-recheck.review` binding must be Codex without an environment key.
+Use a clean, trusted launch checkout with the active Hornbook release committed. This route requires Linux x64, system Python 3, Landlock ABI 6 or later, seccomp filtering, the installed Archon 0.17.1 executable and matching protocol-4 Codex provider, and working user, mount, PID and IPC namespaces. The host checks filesystem confinement, creation of an anonymous session keyring and the reviewer's restricted access to runtime state before starting Archon. The installed `hornbook-recheck.review` binding must be Codex without an environment key.
 
 Provision a separate Codex sign-in outside the checkout. Use a trusted standalone Codex executable. For an npm installation, select the native executable.
 

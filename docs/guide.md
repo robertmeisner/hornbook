@@ -101,7 +101,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
-  - [Protected code rechecks](guide/runs.md#protected-code-rechecks) covers Linux confinement and session keyring requirements, cancellation, uninstall and daily admission when provider token usage is unknown.
+  - [Protected code rechecks](guide/runs.md#protected-code-rechecks) covers the pinned Archon 0.17.1 and protocol-4 Codex provider, Linux confinement and session keyring requirements, cancellation, uninstall and daily admission when provider token usage is unknown.
   - [Long run messages and the message file](guide/runs.md#long-run-messages-and-the-message-file)
   - [Starting a run in the background, and waiting for it](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it)
   - [Operator stops](guide/runs.md#operator-stops) and the [cleanup exception](guide/runs.md#seeing-what-is-going-on)

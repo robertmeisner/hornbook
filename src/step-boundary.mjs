@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { engineHome } from './archon-home.mjs';
 import { stateRel, sharedWorkflowFile } from './names.mjs';
 import { toolPath } from './tools.mjs';
 import { readJson, storeDir, writeJsonAtomic } from './util.mjs';
@@ -11,10 +12,10 @@ export const BOUNDARY_WORKFLOW = 'hornbook-recheck';
 export const boundaryDotenv = (name) => /^\.env(?:\.|$)/.test(name);
 const provider = 'coleam00/Archon/plugins/provider-codex';
 const plugin = 'archon-provider-codex';
-const archonCommit = '8def159a6b2c23e832a5283b4131cfffd9af9344';
-const archonHash = '996d9989933bd7214645840723c48a803e781256435a0f0d22eb4fe645985bab';
-const providerHash = '40813c6ba7d8960f9dd9e8a5d0b38467aff789497f4090071817a94f4b661adb';
-const pin = '0.14.0';
+const archonCommit = '4bc397da7dd503be5de8822a6d868f394cacc205';
+const archonHash = '5e5b3c7f5ce602381b477d2258e97b6541a529c9539d042c6b4f2f6da547720f';
+const providerHash = 'd991c5cd95cac924117a0981b683db6c118da63a24db26bb2fc7f25301f4f2c3';
+const pin = '0.17.1';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const cleanEnv = {
@@ -256,7 +257,8 @@ function inputs({ release, releaseDir, env }) {
   const tool = release.tools.archon;
   if (tool?.version !== pin || tool.commit !== archonCommit) throw new Error(`Archon ${pin} is required`);
   const bin = toolPath('archon', tool, env);
-  const archonHome = env.ARCHON_HOME || path.join(os.homedir(), '.archon');
+  // A non-legacy engine's providers live in its own home (DH-1152, DH-1144): the legacy base holds 0.14.0's.
+  const archonHome = engineHome(tool.version, env);
   const receipt = path.join(archonHome, 'plugins/installed', provider, 'receipt.json');
   const pluginBin = path.join(archonHome, 'plugins', plugin);
   let pinned;

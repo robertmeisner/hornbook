@@ -46,39 +46,57 @@ const saveSetup = (setup) => {
 const headWarnings = () => doctor(dir).warnings.filter((w) => w.includes('the committed tree (HEAD) lacks'));
 const refusal = (options = {}) => { try { preflightRun(dir, 'hornbook-groom', 'x', options); return null; } catch (e) { return e; } };
 
-test('the first upgrade lists every release file Git does not track, ten names and then the count', async () => {
+test('the first upgrade stages every release file, and a plain commit leaves the doctor silent', async () => {
   const first = await upgrade(dir, pass);
   assert.equal(first.activated, true);
   assert.ok(first.setup.untracked.length > 10);
   assert.ok(first.setup.untracked.includes('.harness/bin/lib/acceptance.mjs'));
   assert.ok(first.setup.untracked.every((rel) => first.setup.paths.includes(rel)));
   for (const project of ['harness.json', '.harness/active.json']) assert.ok(!first.setup.untracked.includes(project), project);
+  // The upgrade staged the setup itself: the new installed file and a release-folder file are in the index.
+  assert.equal(first.setup.staged.ok, true);
+  assert.ok(first.setup.staged.commands.length > 0);
+  const staged = git(dir, 'diff', '--cached', '--name-only').split('\n');
+  assert.ok(staged.includes('.harness/bin/lib/acceptance.mjs'), staged.join('\n'));
+  assert.ok(staged.some((file) => file.startsWith(`.harness/releases/${first.release}/`)), staged.join('\n'));
+  assert.match(git(dir, 'status', '--porcelain'), /^A {2}\.harness\/bin\/lib\/acceptance\.mjs$/m);
   const text = formatUpgrade(first);
-  assert.match(text, /\nSetup files to save \(branch main\): \d+ path\(s\), and the release folder \S+ \(forced\); hb apply --json lists them\. Stage them with:\n  git add /);
-  assert.match(text, new RegExp(`\nNew files Git does not track yet \\(${first.setup.untracked.length}\\): ${first.setup.untracked.slice(0, 10).join(', ')} and ${first.setup.untracked.length - 10} more;`));
-  assert.ok(!text.includes(first.setup.untracked[10]));
-  // The project's HEAD still lacks them: the doctor and a run launch both say which.
+  assert.match(text, /\nSetup files to save \(branch main\): \d+ path\(s\), and the release folder \S+ \(forced\); hb apply --json lists them\.\n/);
+  assert.match(text, new RegExp(`The setup is staged: ${first.setup.paths.length} path\\(s\\), ${first.setup.untracked.length} release file\\(s\\) new to Git; a plain \`git commit\` now includes it\\.`));
+  assert.ok(!text.includes('Stage them with:'));
+  assert.ok(!text.includes('New files Git does not track yet'));
+  // HEAD still lacks them until the staged setup is committed: the doctor and a run launch both say which.
   // The warning names ten files and the count; the printed command carries them all, the guide's topic files among them (DH-992).
   assert.match(headWarnings()[0], /lacks \d+ file\(s\) the active release needs.*save them: git add -f -- .*:\(literal\)\.harness\/bin\/lib\/acceptance\.mjs/);
   assert.equal(refusal().refusal, 'release-files-unsaved');
-  saveSetup(first.setup);
+  // No git add first: the upgrade staged the setup, so the plain commit saves it.
+  git(dir, 'commit', '-qm', 'Activate');
+  assert.deepEqual(headWarnings(), []);
+  assert.deepEqual(missingFromTree(dir, 'HEAD'), []);
+  assert.equal(refusal(), null);
 });
 
-test('a release that adds a file: the upgrade names it, the printed command tracks it, and nothing is left to warn of', async () => {
+test('a release that adds an ignored file stages it, and the doctor still names a tree that lacks it', async () => {
   // Saved by the first release, so the committed tree is complete and the doctor says nothing.
   assert.deepEqual(headWarnings(), []);
   assert.equal(refusal(), null);
   writeFile(path.join(source, 'lib/extra.mjs'), 'export const extra = 1;\n');
-  // A project that ignores the new file still has it listed, forced.
+  // A project that ignores the new file still has it staged, forced.
   writeFile(path.join(dir, '.gitignore'), `${NEW_FILE}\n`);
   git(dir, 'add', '.gitignore');
   git(dir, 'commit', '-qm', 'ignore');
   const next = await upgrade(dir, pass);
   assert.deepEqual(next.setup.untracked, [NEW_FILE]);
-  assert.match(formatUpgrade(next), /New files Git does not track yet \(1\): \.harness\/bin\/lib\/extra\.mjs; `git add -u` alone leaves them out\./);
-  assert.ok(!git(dir, 'ls-files').split('\n').includes(NEW_FILE));
+  assert.equal(next.setup.staged.ok, true);
+  assert.ok(git(dir, 'ls-files').split('\n').includes(NEW_FILE));
+  assert.match(git(dir, 'status', '--porcelain'), /^A {2}\.harness\/bin\/lib\/extra\.mjs$/m);
+  const text = formatUpgrade(next);
+  assert.match(text, new RegExp('The setup is staged: \\d+ path\\(s\\), 1 release file\\(s\\) new to Git; a plain `git commit` now includes it\\.'));
+  assert.ok(!text.includes('Stage them with:'));
 
-  // `git add -u` would leave the new file out of the commit: the doctor warns, the launch refuses.
+  // Undo the staging to show what the old hand step left out: `git add -u` cannot see an ignored new file, so the
+  // doctor warns and the launch refuses.
+  git(dir, 'reset', '-q');
   git(dir, 'add', '-u');
   const warning = headWarnings();
   assert.equal(warning.length, 1);
@@ -97,6 +115,7 @@ test('a release that adds a file: the upgrade names it, the printed command trac
   assert.ok(report.lines.some((l) => l.startsWith('unmet: HEAD lacks 1 file(s)') && l.includes(NEW_FILE)), report.lines.join('\n'));
   assert.ok(preflightReport(dir, 'demo', { noWorktree: true, env }).lines.every((l) => !l.includes('HEAD lacks')));
 
+  // The commands the section prints stage the file when run by hand; the plain commit then leaves the doctor silent.
   saveSetup(next.setup);
   assert.ok(git(dir, 'ls-files').split('\n').includes(NEW_FILE));
   assert.deepEqual(headWarnings(), []);
@@ -108,12 +127,37 @@ test('an up-to-date or --no-activate upgrade adds and prints no setup section', 
   assert.equal(same.upToDate, true);
   assert.equal('setup' in same, false);
   assert.ok(!formatUpgrade(same).includes('Setup files to save'));
+  assert.ok(!formatUpgrade(same).includes('The setup is staged'));
 
   writeFile(path.join(source, 'lib/more.mjs'), 'export const more = 1;\n');
   const planned = await upgrade(dir, { ...pass, activateNow: false });
   assert.equal(planned.activated, false);
   assert.equal('setup' in planned, false);
   assert.ok(!formatUpgrade(planned).includes('Setup files to save'));
+  assert.ok(!formatUpgrade(planned).includes('The setup is staged'));
+});
+
+test('a stale .git/index.lock leaves the release active, names the failed command and prints the commands to run by hand', async () => {
+  writeFile(path.join(source, 'lib/locked.mjs'), 'export const locked = 1;\n');
+  fs.writeFileSync(path.join(dir, '.git/index.lock'), '');
+  let locked;
+  try { locked = await upgrade(dir, pass); } finally { fs.rmSync(path.join(dir, '.git/index.lock')); }
+  // A failed staging never fails or undoes the activation.
+  assert.equal(locked.activated, true);
+  assert.equal(readJson(path.join(dir, '.harness/active.json')).release, locked.release);
+  assert.equal(locked.setup.staged.ok, false);
+  assert.ok(locked.setup.staged.failed.command);
+  assert.match(locked.setup.staged.failed.error, /index\.lock|File exists/);
+  // The section still prints every command, then names the failure.
+  const text = formatUpgrade(locked);
+  assert.match(text, /Stage them with:/);
+  for (const command of locked.setup.commands) assert.ok(text.includes(command), command);
+  assert.match(text, /Staging failed: .*index\.lock/);
+  // Nothing was staged, so the doctor names the new release file until the commands are run by hand.
+  assert.ok(headWarnings().length > 0);
+  saveSetup(locked.setup);
+  assert.deepEqual(headWarnings(), []);
+  assert.deepEqual(missingFromTree(dir, 'HEAD'), []);
 });
 
 test('an upgrade of a folder that is not a Git work tree adds no setup', async () => {
@@ -182,13 +226,11 @@ test('a payload taken out of Git is restored with the documented command and hb 
   writeFile(path.join(project, '.harness/.gitignore'), 'build/\nreleases/\n');
   git(project, 'add', '-A');
   git(project, 'commit', '-qm', 'fixture');
-  const save = (setup) => {
-    for (const command of setup.commands) execFileSync('/bin/sh', ['-c', command], { cwd: project, stdio: 'pipe', windowsHide: true });
-    git(project, 'commit', '-qm', 'setup');
-  };
+  // The upgrade stages the setup, so saving it is one plain commit.
+  const save = () => git(project, 'commit', '-qm', 'setup');
 
   const first = await upgrade(project, pass);
-  save(first.setup);
+  save();
   const older = `.harness/releases/${first.release}`;
   const held = git(project, 'rev-parse', 'HEAD').trim();
   const oldFiles = git(project, 'ls-files', '-z', '--', older).split('\0').filter(Boolean);
@@ -199,7 +241,7 @@ test('a payload taken out of Git is restored with the documented command and hb 
   const second = await upgrade(project, pass);
   assert.notEqual(second.release, first.release);
   assert.deepEqual(second.setup.olderReleases, [older]);
-  save(second.setup);
+  save();
   assert.equal(git(project, 'ls-files', '--', older), '');
   assert.ok(oldFiles.every((rel) => fs.existsSync(path.join(project, rel))));
 

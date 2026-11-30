@@ -67,6 +67,13 @@ const leafDone = () => sharedSnapshot('acc-leaf-done', () => {
   return p;
 });
 
+// DH-1 at ACCEPTANCE with the owner's delegation to human:deputy, as an accept by that delegate needs it.
+const leafDelegated = () => sharedSnapshot('acc-leaf-delegated', () => {
+  const p = leafVerify();
+  task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+  return p;
+});
+
 // DH-2 is the parent of DH-1, which is DONE and accepted. DH-2 has a verify receipt written by hand and no decision.
 const parentChild = () => sharedSnapshot('acc-parent-child', () => {
   const p = leafDone();
@@ -125,8 +132,7 @@ describe('acceptance on the task page', () => {
   });
 
   test('a delegate accept names the delegation that authorised it, and ticks the same way', () => {
-    const p = leafVerify();
-    task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+    const p = leafDelegated();
     task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:deputy' });
     const delegation = lastOf(p.project, 'DH-1', 'delegation').receipt;
     const text = onLedger(p, 'DH-1');
@@ -198,12 +204,13 @@ describe('acceptance on the task page', () => {
       act(p);
       const text = onLedger(p, 'DH-1');
       const now = status(p.project);
+      const afterHistory = history(p.project);
       assert.ok(unticked(text), name);
       assert.equal(text.includes('## Final Summary'), true, `${name}: the section stays`);
       assert.match(text, new RegExp(`^status: ${now.stage}$`, 'm'), name);
       assert.notEqual(now.stage, 'DONE', name);
-      assert.equal(history(p.project).length, before.count + 1, name);
-      assert.equal(lastOf(p.project, 'DH-1', type).type, type, name);
+      assert.equal(afterHistory.length, before.count + 1, name);
+      assert.equal(afterHistory.filter((r) => r.type === type).at(-1).type, type, name);
       assert.equal(show(p.project).version === before.version, name !== 'new version', name);
       assert.notEqual(ledgerTip(p.remote), before.tip, name);
     }
@@ -417,8 +424,7 @@ describe('a bound owner decision', () => {
   });
 
   test('accepts when the acting actor is a current owner delegate, and an identical retry writes nothing twice', () => {
-    const p = leafVerify();
-    task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+    const p = leafDelegated();
     const expected = expectedOf(p);
     task(p.project, acceptArgs('DH-1', expected), { as: 'human:deputy' });
     assert.equal(status(p.project).stage, 'DONE');

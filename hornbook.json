@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.276",
+  "version": "0.12.286",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -53,9 +53,11 @@
   "modelSet": "codex-sol",
   "jev": true,
   "limits": {
-    "dayTokens": 4000000000,
-    "stepUsd": 15,
-    "runUsd": 50
+    "stepUsd": 9999,
+    "runUsd": 9999,
+    "dayUsd": 9999,
+    "runTokens": 100000000000,
+    "dayTokens": 1000000000000
   },
   "implementMaxTries": 15,
   "release": {

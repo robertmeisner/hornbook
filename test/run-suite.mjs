@@ -1,5 +1,6 @@
 // npm test for this repository: node --test on the test files, with the cap for the test runs going at once (DH-155). The test
-// process gets an isolated home, XDG and hb folders and an empty global Git config (DH-156), so no test reads the person's.
+// process gets an isolated home, XDG and hb folders and an empty global Git config (DH-156), so no test reads the person's, and
+// the launching shell's hb, Claude and provider settings do not reach it (DH-1183), so a build's checks depend on the code.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -65,9 +66,10 @@ const QUICK_NAMES = [
   // DH-1048's .gitignore regression spawns one git check-ignore per audited path and ran in 0.2 s solo on 2026-11-21.
   'dh-1048-gitignore-keys',
   'hb-archon', 'hb-coordinator', 'host-release', 'implement-config', 'integrate-fixture-publication', 'integrate', 'isolation',
-  'jev-build', 'jev-evidence',
-  'metrics-reliability', 'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
-  'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
+  'jev-build', 'jev-evidence', 'metrics-reliability', 'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
+  'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump',
+  // DH-1179 requires both quota files in quick; quota ran in 0.9 s and pump-quota in 0.7 s through the runner on 2026-11-29.
+  'pump-quota', 'quota', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
   'run-builder', 'run-release', 'run-reused-skills', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
   'sessions', 'shipped-text',
@@ -111,7 +113,7 @@ export function durationsFile({ env, args, root, now, pid }) {
 const FORM = 'npm test -- test/<file>.test.mjs';
 const QUICK_OPTION = '--quick';
 const CHANGED_OPTION = '--changed';
-const CHANGED_FILES = 'changed test files and affected text readers';
+const CHANGED_FILES = 'changed test files, tests of changed source modules and affected text readers';
 const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick tier plus ${CHANGED_FILES}` };
 
 // Repository-relative inputs for text assertions outside QUICK. Directory rules mirror a reader's walk, not import dependencies.
@@ -174,10 +176,69 @@ const TEXT_READERS = [
     'implement-exhaustion retrospect round-wiring run-suggestions task-size'],
 ];
 
-// The changed suite files and affected text readers (DH-931, DH-1070). null runs the whole suite when the base or diff is unusable.
+const dotFree = (f) => !f.split('/').some((x) => x.startsWith('.') || x === 'node_modules');
+const testFile = (f) => /^test\/.*\.test\.mjs$/.test(f) && dotFree(f);
+
+// Every repository-relative `.mjs` file under cwd's from folder, skipping dot folders and node_modules (DH-1204).
+function mjsFiles(cwd, from = '') {
+  const out = [];
+  const walk = (rel) => {
+    let entries;
+    try { entries = fs.readdirSync(path.join(cwd, rel), { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(child);
+      else if (entry.isFile() && entry.name.endsWith('.mjs')) out.push(child);
+    }
+  };
+  walk(from);
+  return out;
+}
+
+// The static import graph: each imported repository-relative `.mjs` path maps to the files that name it in a relative
+// `import` or `export ... from` specifier. A text read, not a parser: dynamic imports and bare or `node:` specifiers are skipped.
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*)['"]([^'"]+)['"]/g;
+export function importersOf(cwd) {
+  const graph = new Map();
+  for (const file of mjsFiles(cwd)) {
+    let text;
+    try { text = fs.readFileSync(path.join(cwd, file), 'utf8'); } catch { continue; }
+    for (const [, spec] of text.matchAll(SPECIFIER)) {
+      if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
+      if (target.startsWith('../') || !target.endsWith('.mjs')) continue;
+      if (!graph.has(target)) graph.set(target, new Set());
+      graph.get(target).add(file);
+    }
+  }
+  return graph;
+}
+
+// The tests a changed src/, bin/ or components/ module reaches through the graph: its importers and theirs, to any depth.
+function reachedTests(cwd, roots) {
+  const graph = importersOf(cwd);
+  const seen = new Set(roots);
+  const stack = [...roots];
+  const tests = new Set();
+  while (stack.length) {
+    for (const importer of graph.get(stack.pop()) ?? []) {
+      if (seen.has(importer)) continue;
+      seen.add(importer);
+      stack.push(importer);
+      if (testFile(importer) && fs.statSync(path.join(cwd, importer), { throwIfNoEntry: false })?.isFile()) tests.add(importer);
+    }
+  }
+  return tests;
+}
+
+// The changed suite files and affected text readers (DH-931, DH-1070) plus the tests of changed source modules (DH-1204).
+// null runs the whole suite when the base or diff is unusable; capped, when the graph's tests exceed two thirds of the suite,
+// so `--changed` runs the whole suite instead. The graph is built once, and only when the diff holds a src/, bin/ or
+// components/ `.mjs` file; a deleted module is such a root, and its importers still name it.
 // The base is the gate's HB_FULL_PASS_HEAD (the head of a proven whole-suite pass of the run), else its HB_CHANGED_BASE (the claim
 // baseline the gate checked against the host's launch record, DH-969): a base is never the run's start, which a resumed build is past.
-export function changedTests(base, cwd = process.cwd()) {
+export function changedSelection(base, cwd = process.cwd()) {
   const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   if (!base) return null;
   const commit = git('rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`);
@@ -187,17 +248,29 @@ export function changedTests(base, cwd = process.cwd()) {
   if (diff.status !== 0) return null;
   const fields = diff.stdout.split('\0');
   const selected = new Set();
+  const roots = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const status = fields[i];
     const file = fields[i + 1];
     if (status !== 'D') selected.add(file);
+    if (/^(?:src|bin|components)\/.+\.mjs$/.test(file)) roots.push(file);
     for (const [input, names] of TEXT_READERS) {
       if (typeof input === 'string' ? input === file : input.test(file)) {
         for (const name of names.split(' ')) selected.add(`test/${name}.test.mjs`);
       }
     }
   }
-  return [...selected].filter((f) => f.startsWith('test/') && f.endsWith('.test.mjs') && !f.split('/').some((x) => x.startsWith('.')) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
+  const imported = roots.length ? [...reachedTests(cwd, roots)].sort() : [];
+  for (const file of imported) selected.add(file);
+  const suite = roots.length ? mjsFiles(cwd, 'test').filter(testFile).length : 0;
+  const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
+  // 3 * imported > 2 * suite is "imported exceeds two thirds", in whole numbers so an exact two thirds is not capped.
+  return { files, imported, suite, capped: imported.length * 3 > suite * 2 };
+}
+
+// The changed suite files alone; null keeps the whole-suite fallback for an unusable base.
+export function changedTests(base, cwd = process.cwd()) {
+  return changedSelection(base, cwd)?.files ?? null;
 }
 
 // The most test files a model step may name in one run: naming every file one by one is the whole suite again.
@@ -294,8 +367,18 @@ export function removeSuite(file) {
 
 const IDENTITY = { GIT_AUTHOR_NAME: 'hb tests', GIT_AUTHOR_EMAIL: 'tests@example.invalid', GIT_COMMITTER_NAME: 'hb tests', GIT_COMMITTER_EMAIL: 'tests@example.invalid' };
 
-// The environment of a test process: its own home, XDG and hb folders and an empty global Git config, all under dir.
-// HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an overridden HOME, the account's home does not.
+// The launching shell's hb, Claude and provider settings do not reach a test process (DH-1183): only every HB_* name and the
+// Claude and provider variables below, except the suite's own HB_TEST_* protocol, which carries its results, stall folder and
+// temp root. A test's own documented opt-in flag is a test setting, not a launcher setting, so it passes too (DH-1152: the
+// two-engine rehearsal's flag is in the acceptance command). A build's checks depend on the code, not on the shell that
+// started its run.
+const TEST_OPT_INS = new Set(['HB_DH1131_REAL_ARCHON_TEST']);
+const LAUNCHER_NAMES = new Set(['CLAUDE_CONFIG_DIR', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY']);
+const launcherVariable = (k) => ((k.startsWith('HB_') && !k.startsWith('HB_TEST_')) && !TEST_OPT_INS.has(k)) || k.startsWith('ANTHROPIC_') || LAUNCHER_NAMES.has(k);
+
+// The environment of a test process: its own home, XDG and hb folders and an empty global Git config, all under dir, without
+// the launching shell's hb, Claude and provider settings. HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an
+// overridden HOME, the account's home does not.
 export function isolatedEnv(env, dir) {
   const home = path.join(dir, 'iso-home');
   const xdg = path.join(dir, 'iso-xdg');
@@ -303,8 +386,8 @@ export function isolatedEnv(env, dir) {
   const gitConfig = path.join(dir, 'iso-gitconfig');
   for (const d of [home, xdg, hbHome]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(gitConfig, '');
-  return {
-    ...env,
+  const out = {
+    ...Object.fromEntries(Object.entries(env).filter(([k]) => !launcherVariable(k))),
     HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
     // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
     ...IDENTITY,
@@ -319,8 +402,13 @@ export function isolatedEnv(env, dir) {
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
     // Marks a test process, so a wrapper a test starts is not taken for a model step's own run (agentOwnRun).
     HB_TEST_IN_SUITE: '1',
+    // From the input env, before the filter: the store the launching HB_HOME names, and the one a nested call keeps (DH-1183).
     HB_TEST_SOURCE_STORE: env.HB_TEST_SOURCE_STORE ?? storeDir(env),
   };
+  // The provider folders belong to the person; a test that needs one names it itself, so no test reads this machine's
+  // real subscription quota or Claude configuration.
+  for (const key of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'HB_CLAUDE_CONFIG_DIR']) delete out[key];
+  return out;
 }
 
 function realHome() {
@@ -331,11 +419,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
   const args = process.argv.slice(2);
   const quick = args[0] === QUICK_OPTION;
-  // --changed: the quick tier, changed test files and mapped text readers, or the whole suite when the base or diff is unusable.
+  // --changed: the quick tier, changed test files, tests of changed source modules and mapped text readers, or the whole suite
+  // when the base or diff is unusable or the graph's tests exceed two thirds of the suite.
   const base = process.env.HB_FULL_PASS_HEAD || process.env.HB_CHANGED_BASE;
-  const changed = args.length === 1 && args[0] === CHANGED_OPTION ? changedTests(base) : undefined;
-  if (changed !== undefined) console.log(changed ? `${CHANGED_OPTION}: the quick tier plus ${changed.length} selected test file(s) (${CHANGED_FILES}) since ${base}` : `${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
-  const files = quick ? QUICK : changed === undefined ? args : changed ? [...new Set([...QUICK, ...changed])] : [];
+  const selection = args.length === 1 && args[0] === CHANGED_OPTION ? changedSelection(base) : undefined;
+  if (selection !== undefined) {
+    if (!selection) console.log(`${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
+    else if (selection.capped) console.log(`${CHANGED_OPTION}: the tests of changed source modules are ${selection.imported.length} of ${selection.suite} test files, more than two thirds of the suite, so the whole suite runs since ${base}`);
+    else console.log(`${CHANGED_OPTION}: the quick tier plus ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
+  }
+  const files = quick ? QUICK : selection === undefined ? args : selection && !selection.capped ? [...new Set([...QUICK, ...selection.files])] : [];
   const problem = argumentProblem(args);
   if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {
     console.error(problem ?? REFUSAL);

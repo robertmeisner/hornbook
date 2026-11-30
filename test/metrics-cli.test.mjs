@@ -38,8 +38,8 @@ function success(result) {
   return result.stdout;
 }
 const json = (project, ...args) => JSON.parse(success(invoke(project, [...args, '--json'])));
-// DH-1165 adds reliability rows to every window; these tests read the run counts.
-const runRows = (window) => window.rows.filter(({ measureId }) => measureId === 'runs.count');
+// DH-1162 adds flow.* rows and DH-1165 reliability rows to every window; the tests in this file cover the runs.count rows.
+const runRows = (window) => window.rows.filter(row => row.measureId === 'runs.count');
 const rows = (window) => runRows(window).map(({ dimensions, value }) => [dimensions, value]);
 
 test('window fixture counts starts once in adjacent UTC windows and clips day and Monday-week rows', () => {

@@ -231,12 +231,37 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
   let state, lines;
   if (order === 'older') {
     const o = origin() ?? {};
-    const how = o.chosen === 'project'
-      ? `in the project, npm install --save-dev <the newer hornbook folder, or git+<its URL>#<commit>> moves its pin (package.json: hornbook ${o.pinned}), then run hb as npx hb`
-      : `${o.path && fs.existsSync(path.join(o.path, '.git')) ? `git -C ${o.path} pull, then ` : ''}npm install -g ${o.path ?? '<the newer hornbook folder>'}; hb --version checks it`;
+    let how, who;
+    let restart = `hb start --as ${you}`;
+    if (o.kind === 'path') {
+      const entry = path.join(o.path, 'bin', 'hb.mjs');
+      const tag = String(active.builder.version);
+      const commands = (apostrophe) => {
+        const quote = (value) => `'${value.replaceAll("'", apostrophe)}'`;
+        const folder = quote(o.path);
+        const hb = `node ${quote(entry)}`;
+        return {
+          how: `git -C ${folder} fetch --tags, then git -C ${folder} checkout ${quote(tag)} (or a newer version tag). Check with ${hb} --version`,
+          restart: `${hb} start --as ${you}`,
+        };
+      };
+      ({ how, restart } = commands("'\\''"));
+      if (process.platform === 'win32' && (o.path.includes("'") || tag.includes("'"))) {
+        const powershell = commands("''");
+        how = `In Git Bash, ${how}. In PowerShell, ${powershell.how}`;
+        restart = `in Git Bash, ${restart}, or in PowerShell, ${powershell.restart}`;
+      }
+      who = `whoever keeps the clone at ${o.path}`;
+    } else if (o.chosen === 'project') {
+      how = `in the project, npm install --save-dev <the newer hornbook folder, or git+<its URL>#<commit>> moves its pin (package.json: hornbook ${o.pinned}), then run hb as npx hb`;
+      who = 'whoever changes this project, since its package.json pins hb';
+    } else {
+      how = `${o.path && fs.existsSync(path.join(o.path, '.git')) ? `git -C ${o.path} pull, then ` : ''}npm install -g ${o.path ?? '<the newer hornbook folder>'}; hb --version checks it`;
+      who = 'the person who installed hb on this machine (a central install changes the machine: ask them)';
+    }
     state = 'ahead';
     lines = [head, `hb: this hb is older than the hb that built the release, so it does not know the release's skills, workflows and task script: nothing runs until hb itself is updated; nothing was written. The update: ${how}`,
-      `hb: who: ${o.chosen === 'project' ? 'whoever changes this project, since its package.json pins hb' : 'the person who installed hb on this machine (a central install changes the machine: ask them)'}; then hb start --as ${you}`];
+      `hb: who: ${who}; then ${restart}`];
   } else {
     const branch = integrationBranch(project, env);
     // Only a release this very hb built or activated is the way forward for this checkout; anything else is behind too.

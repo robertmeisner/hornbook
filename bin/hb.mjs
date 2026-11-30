@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, positionalTaskHint, preflightReport, refuseObsoleteWorkflow, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { operatorStopResult, operatorStops, storedRunVerdict } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
@@ -159,6 +159,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   run --adopt <run-id> --as host:name   adopt an ownerless terminal hornbook-task run into a new
     Archon run on the same worktree; the original run stays as it was
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
+  run --answer <run-id> --as host:name  answer a hornbook-task run paused for a coordinator decision once
+    every item has a recorded interpretation or --done answer, then let the same run continue
   run --check <run-id> --as host:name [--reverify]   re-check a paused or finished run and record its receipts;
     a run still going is reported as running and nothing is recorded; an adopted run
     reports its continuation; for an eligible recorded pass whose worktree is gone,
@@ -202,7 +204,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   metrics [--since <date or timestamp>] [--until <date or timestamp>] [--by day|week|release] [--project <path>]... [--json]
     compare recorded runs across two adjacent UTC periods
   guide                                 print the hb-guide skill for the active release
-  ui [--project <dir>]... [--port <n>]  open one page with Archon's Web UI and each named project's backlog board
+  ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with Archon's Web UI and each named project's backlog board
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only
@@ -403,9 +405,9 @@ const HELP = {
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
   promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
-  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>"',
+  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>"',
   guide: 'hb guide',
-  ui: 'hb ui [--project <dir>]... [--port <n>]',
+  ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
@@ -480,8 +482,8 @@ try {
     version: { type: 'boolean' },
     days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
-    detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
+    detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
     builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' },
@@ -643,7 +645,10 @@ function hostForRun(id) {
   // historical route: the host recorded for its own release.
   const query = hostRelease(project, { query: true });
   releaseTools(query.release, query.dir);
-  const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
+  // A pre-cutover run stays in the legacy home, so its owning home is found before the run is read (DH-1152). Without
+  // one, the selected route answers and its refusal stands, as before.
+  const found = runHomeFor(project, id);
+  const detail = found ? found.detail : archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
   const artifacts = runArtifactsOf(detail, id);
   const file = artifacts && path.join(artifacts, 'provenance.json');
   let provenance;
@@ -1131,6 +1136,14 @@ const commands = {
       const line = retireSettledRun(project, { runId: opts.retire, actor, reason: opts.reason, runs: listRuns(project) });
       return console.log(`hb: run ${line.run} retired by ${line.by} at ${line.retiredAt}: ${line.reason}`);
     }
+    if (opts.answer !== undefined) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'reason', 'message-file'].some(given)) {
+        throw new Error('--answer takes only a run id and --as');
+      }
+      if (!actor) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');
+      await recoverRelease(project);
+      return show(await answerRun(project, opts.answer, actor));
+    }
     if (opts.resume !== undefined && opts.adopt !== undefined) throw new Error('--resume and --adopt are different recoveries; give one');
     const resumeMode = opts.resume !== undefined ? 'resume' : opts.adopt !== undefined ? 'adopt' : null;
     if (resumeMode) {
@@ -1161,7 +1174,7 @@ const commands = {
     if (opts.head !== undefined && opts.check) throw new Error('--head goes with a new run; --check takes the captured head from the run');
     if (opts['recover-launch'] !== undefined) {
       if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'preflight'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
-      return show(recoverLaunch(project, opts['recover-launch'], actor, () => archonJson(project, ['workflow', 'runs', '--limit', '1000'])));
+      return show(recoverLaunch(project, opts['recover-launch'], actor, () => allRunsJson(project, ['workflow', 'runs', '--limit', '1000'])));
     }
     if (opts.preflight) {
       // Read only: the release's rendered workflows and shipped estimate, the injected sign-in probe and the same
@@ -1179,7 +1192,7 @@ const commands = {
     if (!readOnlyResult && !protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
       const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary });
-      if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
+      if (d.error) { console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return opts.json ? show(d.noWork) : console.log(d.noWork.message);
       const { supervisorPid, ...started } = d.started;
       return show(started);
@@ -1196,17 +1209,19 @@ const commands = {
       const delivery = r.recorded?.delivery;
       const blockers = (r.problems ?? []).map((message) => ({ message, references }));
       if (['failed', 'blocked'].includes(r.verdict) && !blockers.length) blockers.push({ message: `Run status is ${r.status}; no problem details recorded`, references });
-      if (r.verdict === 'paused') blockers.push({ message: 'Run is paused', references });
+      if (r.verdict === 'paused') blockers.push({ message: r.decisionWait ? `Paused for a coordinator decision${r.decisionWait.items?.length ? `: ${r.decisionWait.items.join('; ')}` : ''}` : 'Run is paused', references });
       if (r.recorded?.refused) blockers.push({ message: `Recording refused (run ${r.run}, verdict ${r.verdict}): ${r.recorded.refused}`, references });
       if (delivery?.outcome === 'refused') blockers.push({ message: `Delivery refused: ${delivery.reason}`, references });
       const check = `hb run --check ${r.run} --as <you>`;
       const next_action = r.verdict === 'running' ? `Check again later: ${check}`
+        : r.verdict === 'paused' && r.decisionWait ? `Answer the paused decision once every item is recorded: hb run --answer ${r.run} --as ${actor ?? '<you>'}`
         : r.verdict === 'paused' ? `Resolve the pause in the run, then check again: ${check}`
           : r.recorded?.refused ? `Fix the recording refusal and retry: ${check}`
           : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`
             : r.proposal ? `Inspect the proposal and confirm it: ${check} --digest ${r.proposal.digest}`
               : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
       const summary = { run: r.run, status: r.status, verdict: r.verdict, ...recordNotes(r), problems: r.problems, failedChecks: r.failedChecks, baselineFailures: r.baselineFailures, gates: r.gates,
+        ...(r.decisionWait && { decisionWait: r.decisionWait }),
         ...(r.claudeConfig && { claudeConfig: r.claudeConfig }),
         ...(r.stepBoundary && { stepBoundary: true, release: r.release }),
         ...(r.tokens && { tokens: { total: r.tokens.total, run: r.tokens.run } }),
@@ -1302,7 +1317,12 @@ const commands = {
       process.exitCode = 1;
     }
     for (const w of r.ledgerWrites ?? []) console.log(`ledger written during the run: ${w}`);
-    if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
+    if (r.verdict === 'paused' && r.decisionWait) {
+      // The check also records the paused run's artifacts, so the coordinator can record each answer here and continue.
+      const task = String(r.provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
+      console.log(`paused for a coordinator decision${r.decisionWait.items?.length ? `: ${r.decisionWait.items.join('; ')}` : ''}; record each answer with hb task interpret ${task ?? '<ID>'} --run ${r.run} --question '<item>' --as <po> (then --criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>'), then continue with: hb run --answer ${r.run} --as ${actor ?? '<you>'}`);
+    }
+    else if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;
     // The recorded task's next step for this actor, as every write words it; on stderr, so stdout keeps the run's JSON.
     groomNext(r, actor);
@@ -1322,7 +1342,7 @@ const commands = {
     if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of ${stateRel(project, 'releases')} (keep it for review), then run hb sync: it rebuilds the release for the current commit from the manifest and the lock, and checks it against the active release.`);
     process.stdout.write(readGuide(found.dir));
   },
-  async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port) }); },
+  async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']) }); },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {
     const now = isoTime('--now', opts.now);
@@ -1347,7 +1367,10 @@ const commands = {
       const guidance = readGuide(found.dir);
       if (!guidance.trim()) throw new Error(`${NO_START}; release hb-guide is empty`);
       const message = `active release: ${release}\nThis release has no start screen; read its stored guidance:\n${guidance}`;
-      if (opts.json) show({ release, guidance: message }); else console.log(message);
+      // The first line says which hb ran, as the start screen below does (DH-1126).
+      const origin = hbOrigin(project);
+      if (opts.json) show({ release, origin: originLine(origin), ...(origin.warning && { warning: origin.warning }), guidance: message });
+      else console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}\n${message}`);
       if (opts.as) {
         const session = agentSession();
         if (session && !session.unknown) {
@@ -1426,6 +1449,7 @@ if (asked) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
+    if (opts.answer !== undefined && cmd !== 'run') throw new Error('--answer applies only to hb run');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
     if (opts['require-step-boundary'] && cmd !== 'run') throw new Error('--require-step-boundary applies only to hb run');
     const dispatchRun = handler === commands.run;

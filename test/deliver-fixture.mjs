@@ -12,6 +12,43 @@ import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLoc
 const ROOT = path.resolve(import.meta.dirname, '..');
 export const GATES = ['provenance', 'verify', 'final-gate'];
 
+// Publish the dispatched message in the inventory only when the stand-in starts the run. The detail file keeps
+// each test's independent historical and provenance evidence for --check.
+export function writeDeliveryArchonShim(shim, fixture, { listing, launches } = {}) {
+  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+    const fs = require('fs'), path = require('path'), os = require('os');
+    const [, mode, workflow, ...args] = process.argv.slice(1);
+    const out = (value) => fs.writeSync(1, JSON.stringify(value));
+    if (path.basename(process.argv[1] ?? '') === 'project') { out({ projects: [] }); process.exit(0); }
+    const fixture = ${JSON.stringify(fixture)};
+    const listing = ${JSON.stringify(listing)};
+    const launches = ${JSON.stringify(launches)};
+    if (mode === 'runs' && listing && fs.existsSync(listing)) {
+      fs.writeSync(1, fs.readFileSync(listing));
+      process.exit(0);
+    }
+    const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+    const id = path.basename(detail.transcript_path ?? '', '.jsonl');
+    const registered = fixture + '.run';
+    if (mode === 'run') {
+      // The published row attributes the run by the checkout it started from, not by a working path: these fixtures
+      // keep their run worktrees for a recheck, where a real Archon run's path would let hb retire it.
+      const row = { id, workflow_name: workflow, status: detail.status, user_message: args.at(-1),
+        metadata: { execution_owner: { host: os.hostname(), pid: process.pid }, workflow_source: { origin: process.cwd() } } };
+      const temporary = registered + '.' + process.pid;
+      fs.writeFileSync(temporary, JSON.stringify(row));
+      fs.renameSync(temporary, registered);
+      if (launches) fs.appendFileSync(launches, 'launch\\n');
+    }
+    if (mode === 'runs') {
+      const row = fs.existsSync(registered) ? JSON.parse(fs.readFileSync(registered, 'utf8')) : null;
+      const runs = row?.id === id ? [row] : [];
+      out({ runs, total: runs.length });
+    } else out(detail);
+    process.exit(0);
+  }`);
+}
+
 function build() {
   const { project: p, root } = setup(2);
   const home = path.join(root, 'home');

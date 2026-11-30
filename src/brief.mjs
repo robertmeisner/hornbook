@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { archonBin, archonEnv, operatorStopResult, operatorStops, runArtifacts, runRoute, settledRunLine } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -13,6 +13,7 @@ import { startEnv } from './identity.mjs';
 import { uiStateText } from './ui-state.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
+import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -157,9 +158,23 @@ function elapsed(start, now) {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
-const activeRow = (r, now) => ({
+// A hornbook-task run paused at its decision wait: every coordinator item and the next command. The check records the
+// paused run's artifacts, which `hb task interpret` reads before the coordinator answers the wait; the brief writes
+// nothing itself, so a coordinator who saw the pause here runs that check first.
+function decisionOf(r, client) {
+  if (currentWorkflow(r.workflow_name) !== 'hornbook-task' || r.status !== 'paused') return {};
+  let detail = r;
+  if (client?.get) { try { detail = { ...r, ...client.get(r.id) }; } catch { /* the row alone */ } }
+  const wait = decisionWaitOf(detail);
+  if (!wait) return {};
+  const artifacts = runArtifactsOf(detail, r.id);
+  return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --check ${r.id} --as <you>` };
+}
+
+const activeRow = (r, now, client) => ({
   id: String(r.id).slice(0, 8), workflow: r.workflow_name ?? null, task: taskOf(r), status: r.status,
   currentStep: r.current_step_name ?? null, elapsed: elapsed(r.started_at, now),
+  ...decisionOf(r, client),
 });
 
 const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
@@ -433,17 +448,26 @@ function goalsOf(project, tasks) {
 
 function defaultArchon(project, limit = 100) {
   const cache = { runRows: null, details: new Map() };
-  const call = (args) => run(archonBin(project), args, { env: archonEnv(), cwd: project, timeout: 60000, killSignal: 'SIGKILL' });
+  // A project without an active release still gets a brief: the run list reports itself unavailable below.
+  let release = null;
+  try { release = activeRelease(project); } catch { /* no active harness */ }
+  const env = archonEnv(release);
+  const call = (bin, args, at = env) => run(bin, args, { env: at, cwd: project, timeout: 60000, killSignal: 'SIGKILL' });
   return {
     runs() {
       if (cache.runRows) return cache.runRows;
-      const data = JSON.parse(call(['workflow', 'runs', '--json', '--verbose', '--limit', String(limit)]).stdout);
+      // Both known homes: work started on either engine is part of the project's state.
+      const data = allRunsJson(project, ['workflow', 'runs', '--json', '--limit', String(limit)]);
+      if (!data) throw new Error("Archon's run list is unreadable");
       cache.runRows = data;
       return data;
     },
     get(id, { verbose = true } = {}) {
       const key = `${id}:${verbose}`;
-      if (!cache.details.has(key)) cache.details.set(key, JSON.parse(call(['workflow', 'get', id, '--json', ...(verbose ? ['--verbose'] : [])]).stdout));
+      if (!cache.details.has(key)) {
+        const found = runHomeFor(project, id);
+        cache.details.set(key, JSON.parse(call(found?.bin ?? archonBin(project), ['workflow', 'get', id, '--json', ...(verbose ? ['--verbose'] : [])], found ? { ...env, ARCHON_HOME: found.home } : env).stdout));
+      }
       return cache.details.get(key);
     },
   };
@@ -454,7 +478,7 @@ function defaultArchon(project, limit = 100) {
 // `as` (a host:name, or null for an unnamed caller) adds the `you` part: the caller's role and next step. The CLI always
 // passes it; a caller that leaves it out gets the parts as before. `ui` is the already-resolved src/ui-state.mjs answer
 // (the one health read is async and happens before this read-only, synchronous read of the rest).
-export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui } = {}) {
+export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, env = process.env } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
   // One fetch of the remote that holds the project's Hornbook refs (origin, or the private workflow route), so release
@@ -490,7 +514,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   if (fetchErr && !release.unavailable) release.fetchUnavailable = fetchErr;
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
-      : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now)),
+      : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now, client)),
     toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route })),
   };
   let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active, route));
@@ -511,6 +535,10 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     release, runs, staleBranches, backlog, changed,
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendOf(project)),
+    quota: part(() => {
+      const { rows } = readQuota({ env, now: Date.parse(now) || Date.now() });
+      return { rows, warnings: quotaWarnings(rows) };
+    }),
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks)),
     ...(you && { you }),
@@ -591,7 +619,9 @@ function releaseRows(release) {
 function activeRows(active) {
   const unavailable = unavailableRows(active);
   if (unavailable) return active.fix ? [...unavailable, `  fix: ${active.fix}`] : unavailable;
-  return active.map((r) => `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`);
+  return active.map((r) => (r.decision
+    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}`
+    : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`));
 }
 
 function toRecordRows(toRecord) {
@@ -628,6 +658,12 @@ function spendRows(spend) {
   return [`  runs ${spend.runs ?? '-'}; time ${spend.time ?? '-'}; usd ${spend.usd ?? '-'}`];
 }
 
+function quotaRows(quota) {
+  const unavailable = unavailableRows(quota);
+  if (unavailable) return unavailable;
+  return [...(quota.rows ?? []).map((row) => `  ${quotaLine(row)}`), ...(quota.warnings ?? []).map((w) => `  warn ${w}`)];
+}
+
 function rulesRows(rules) {
   const unavailable = unavailableRows(rules);
   if (unavailable) return unavailable;
@@ -657,6 +693,7 @@ export function briefText(result) {
   else lines.push(result.backlog?.text ?? 'unavailable: the backlog part is missing');
   section(lines, 'changed', changedRows(result.changed));
   section(lines, 'spend', spendRows(result.spend));
+  if (result.quota) section(lines, 'quota', quotaRows(result.quota));
   section(lines, 'rules', rulesRows(result.rules));
   section(lines, 'goals', goalsRows(result.goals));
   return lines.join('\n');

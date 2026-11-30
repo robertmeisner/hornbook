@@ -1,30 +1,30 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "0317b68852ab3b8fb7a86afb642d646a69f3c45f18eb57b599840d4739d16aaa",
+  "fingerprint": "cafdf1b47a5fcb436f6fb216ed6136ddc0fc0183acbfd9b235ee9a74d4ff4cd5",
   "components": {
     "archon": {
       "kind": "tool",
       "source": {
         "type": "github-release",
         "repo": "coleam00/Archon",
-        "constraint": "0.14.0"
+        "constraint": "0.17.1"
       },
-      "version": "0.14.0",
-      "tag": "v0.14.0",
-      "commit": "8def159a6b2c23e832a5283b4131cfffd9af9344",
+      "version": "0.17.1",
+      "tag": "v0.17.1",
+      "commit": "4bc397da7dd503be5de8822a6d868f394cacc205",
       "assets": {
         "win32-x64": {
           "name": "archon-windows-x64.exe",
-          "sha256": "aebc48ee8422ce9fbe426af730e17261f058923cd27293b46254d1cf9555744c"
+          "sha256": "34d5121004aeebdb6cb15655c395138166b8c4fdf47b5f99a2b5eb90cb8efff3"
         },
         "linux-x64": {
           "name": "archon-linux-x64",
-          "sha256": "996d9989933bd7214645840723c48a803e781256435a0f0d22eb4fe645985bab"
+          "sha256": "5e5b3c7f5ce602381b477d2258e97b6541a529c9539d042c6b4f2f6da547720f"
         },
         "darwin-arm64": {
           "name": "archon-darwin-arm64",
-          "sha256": "784cc0fc070edb046f410d1d5de6b30a925fb40ecf1f70a2de23731048c6d3a4"
+          "sha256": "941dbdf70912a7285ad41354bce7ababa9b6e00e79ff4279fc4e34365060cd10"
         }
       },
       "license": "MIT"
@@ -155,9 +155,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-17191e5a778b",
+      "version": "local-19c5e62c033b",
       "snapshot": "content",
-      "treeSha256": "17191e5a778b724fe3b740328c602bb9983bc0a55d2541d3291c89d1ae8d120f",
+      "treeSha256": "19c5e62c033b8524c3f1234c2bd9aed8e3ab388702e6a5fed960b5f191a49503",
       "license": "project"
     },
     "delivery": {
@@ -177,9 +177,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-07f56e5bdb35",
+      "version": "local-44b60796a2bc",
       "snapshot": "content",
-      "treeSha256": "07f56e5bdb3548323af439ff2c468b0df888983decbd7b391485164f0ac4f5ad",
+      "treeSha256": "44b60796a2bc9aa1c1a822a325845da8a84ded60e340b28b73ceca6cf46cbab3",
       "license": "project"
     },
     "authoring": {
@@ -188,9 +188,9 @@
         "type": "local",
         "path": "../../components/authoring"
       },
-      "version": "local-d95368ba3dd5",
+      "version": "local-50d36f632bbe",
       "snapshot": "content",
-      "treeSha256": "d95368ba3dd50991abc94d63e5939e0933bc60ebabd3dc0167a9c7349c0e9e47",
+      "treeSha256": "50d36f632bbe1695c6b03784d6b321c8d03dffdc8a0f1b7328ecd4239965427d",
       "license": "project"
     }
   }

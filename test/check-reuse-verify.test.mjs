@@ -115,7 +115,7 @@ test('afterFix: the changed base is the claim baseline only where provenance and
   r.commit('work.txt');
   const stray = { HB_CHANGED_BASE: 'stray', HB_FULL_PASS_HEAD: 'stray' };
   const verifyWith = (extra = {}) => {
-    const env = { ...process.env, WORKFLOW_ID: 'run', ...extra };
+    const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ...extra };
     delete env.ARCHON_NODE_EXECUTION;
     const res = spawnSync(process.execPath, [GATE, 'checks', r.out, 'verify'], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
     assert.equal(res.status, 0, res.stderr);
@@ -175,7 +175,7 @@ test('without an afterFix tier the stop check\'s verify phase and the first veri
 // a record that cleared it: a passing one without a usable results report is no evidence for the final gate, which then runs the full tier.
 test('afterFix: a malformed post-fix record stops rounds-ok before the final check; one without a results report clears it and the final gate runs the full tier (DH-969)', () => {
   const r = tieredRepo({ second: true });
-  const env = { ...process.env, WORKFLOW_ID: 'run', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: 'fix-check-r1' }) };
+  const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: 'fix-check-r1' }) };
   const gate = (...args) => spawnSync(process.execPath, [GATE, ...args], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
   const receipt = (dir, n, data) => { fs.mkdirSync(path.join(r.out, dir), { recursive: true }); fs.writeFileSync(path.join(r.out, dir, `${String(n).padStart(2, '0')}.json`), JSON.stringify({ n, ...data })); };
   const at = () => ({ head: r.git('rev-parse', 'HEAD'), tree: r.git('rev-parse', 'HEAD^{tree}') });

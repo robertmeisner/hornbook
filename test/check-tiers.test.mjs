@@ -27,7 +27,7 @@ test('tiers isolate and cache baseline and classify full failures without changi
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
-  const run = (cmd, args, cwd = repo) => spawnSync(cmd, args, { cwd, encoding: 'utf8', windowsHide: true });
+  const run = (cmd, args, cwd = repo) => spawnSync(cmd, args, { cwd, encoding: 'utf8', env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   const write = (f, data) => fs.writeFileSync(f, data);
   git('init', '-q');
@@ -121,7 +121,7 @@ test('failure classifications use valid same-check baseline evidence and cap iso
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
-  const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', windowsHide: true });
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   const write = (f, data) => fs.writeFileSync(f, data);
   git('init', '-q'); write(path.join(repo, '.git/info/exclude'), '.archon/\n');
@@ -154,7 +154,7 @@ test('a failed full check runs only its failing tests at the baseline, once per 
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
-  const run = (cmd, args, env = process.env) => spawnSync(cmd, args, { cwd: repo, env, encoding: 'utf8', windowsHide: true });
+  const run = (cmd, args, env = process.env) => spawnSync(cmd, args, { cwd: repo, env: { ...env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, encoding: 'utf8', windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   const write = (f, data) => fs.writeFileSync(f, data);
   const log = (name) => path.join(temp, name), seen = (name) => fs.existsSync(log(name)) ? fs.readFileSync(log(name), 'utf8').trim().split('\n') : [];
@@ -195,7 +195,7 @@ test('a path identity outside the checkout is unknown and never run at the basel
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
-  const run = (cmd, args, env = process.env) => spawnSync(cmd, args, { cwd: repo, env, encoding: 'utf8', windowsHide: true });
+  const run = (cmd, args, env = process.env) => spawnSync(cmd, args, { cwd: repo, env: { ...env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, encoding: 'utf8', windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   const write = (f, data) => fs.writeFileSync(f, data);
   const log = (name) => path.join(temp, name), seen = (name) => fs.existsSync(log(name)) ? fs.readFileSync(log(name), 'utf8').trim().split('\n') : [];
@@ -253,7 +253,7 @@ test('quick passes never satisfy a full gate even when commands are identical', 
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
-  const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', windowsHide: true });
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\n');
   fs.writeFileSync(path.join(repo, 'check.cjs'), `const fs=require('fs'); fs.appendFileSync(${JSON.stringify(path.join(temp, 'marker'))},'x'); if(process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS,'[]');`);

@@ -1,6 +1,7 @@
 // The run invocation of hornbook-integrate against the real Archon binary, in a throwaway repository with a local bare
-// origin. Uses the pinned cached Archon, or HB_TEST_REAL_ARCHON when set. It shows only how
-// Archon 0.13.2 cuts a worktree for the flags hb passes, not provider execution or authority over a real target.
+// origin. Uses the pinned cached Archon, or HB_TEST_REAL_ARCHON when set. It shows only how the pinned Archon
+// (0.17.1; 0.13.2 was the earlier observation) cuts a worktree for the flags hb passes, not provider execution or
+// authority over a real target.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -56,6 +57,7 @@ test('real Archon cuts the run worktree at --from, and refuses a --base that ori
   // A --base naming a branch origin lacks does not start: that is why the per-launch base is passed as --from.
   const refused = spawnSync(archon, ['workflow', 'run', 'probe', '--branch', 'probe-base', '--base', 'local-base', 'probe'], { cwd: proj, encoding: 'utf8', timeout: 240000, windowsHide: true });
   assert.notEqual(refused.status, 0);
-  assert.match(refused.stdout + refused.stderr, /not found on remote 'origin'/);
+  // 0.14.0 said "not found on remote 'origin'"; 0.17.1 names the branch it could not read.
+  assert.match(refused.stdout + refused.stderr, /not found on remote 'origin'|Cannot read origin\/local-base, the base branch/);
   assert.equal(worktreeOf(proj, 'probe-base'), null);
 });

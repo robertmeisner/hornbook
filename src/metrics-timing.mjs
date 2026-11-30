@@ -240,7 +240,7 @@ export function computeTiming(sources, [since, until], by, { groupKeyOf, groupDi
     const checkMs = sum(primary.map((e) => e.durationMs));
     const unaccounted = sum(Object.values(r.timing.gaps));
     const waits = r.timing.executions.map((e) => e.wait).filter((w) => w && w.ms !== null);
-    return { run: r.run, workflow: r.workflow, task: r.task ?? null, release: r.release, startedAt: r.startedAt,
+    return { run: r.run, workflow: r.workflow, task: r.task ?? null, release: r.release,
       wallMs: r.wallMs, checkMs, sharePercent: r.wallMs ? percent(checkMs, r.wallMs) : null, phases, executions: primary.length, unaccounted,
       waitMs: sum(waits.map((w) => w.ms)), rerunMs: sum(r.timing.reruns.map((x) => x.durationMs)),
       coverage: r.wallMs && !unaccounted ? 'complete' : 'partial' };

@@ -1391,6 +1391,9 @@ function provenance(outDir, runId, workflow, task) {
   let snapshot;
   // With a file route the message here is the short pointer; the checks below read the full message it names.
   task = fullMessage(task);
+  // The provider profile line hb writes for a profiled launch (DH-1170): the id and the compiled variant digest, echoed
+  // here so the run's own provenance carries the choice it settled against.
+  const profile = task.match(/^Provider profile: ([a-z][a-z0-9-]*) ([0-9a-f]{64})$/m);
   // The line says in words what it carries ("none", or the number of notes before the encoded list); a run started by
   // an older hb carries the encoded list alone.
   const input = task.match(/\nRun input: (?:none|(?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+))(?=\n\nClaim baseline: [^\n]+$|$)/);
@@ -1426,6 +1429,7 @@ function provenance(outDir, runId, workflow, task) {
     run: runId, workflow, task: originalTask, claimBaseline: workflow === 'hornbook-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/hornbook', workflow, `${workflow}.yaml`)),
+    ...(profile && { profile: { id: profile[1], variant: profile[2] } }),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
     node: process.version, startedAt: new Date().toISOString(),
   };

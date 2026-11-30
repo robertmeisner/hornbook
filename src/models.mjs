@@ -265,6 +265,9 @@ export function resolveModels(mapping, workflows, archon, agents) {
 // The release file that holds the authoritative provider-profile bundle (DH-1169). It is inside the content hash, so the
 // release.json copy is a mirror that host verification checks against it.
 export const PROFILES_FILE = 'provider-profiles.json';
+// The capability a release advertises when its launch host can select one of the compiled profiles at run time (DH-1170).
+// A bundle without it is roster-only: its profiles can be read, but an explicit --profile is refused on it.
+export const PROVIDER_SELECTION = 'profile-selection';
 
 // The allowed provider profiles, in list order, compiled from the manifest's providerProfiles policy (DH-1169): each
 // profile's mapping resolved against the release's workflow sources, its required account references checked against

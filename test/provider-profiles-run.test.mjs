@@ -1,0 +1,249 @@
+// DH-1170: a fresh run selects one of the release's compiled provider profiles, runs its variant on the selected
+// account, refuses an explicit profile a roster-only host cannot use, proves the profiled launch on settlement, and
+// continues only on the account the run was admitted on. No real account is touched: every credential is synthetic and
+// every home is disposable.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test, { afterEach } from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { preflightReport, prepareRun, verifyRun } from '../src/archon.mjs';
+import { continuationProfile, profileRecord, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
+import { toolPath } from '../src/tools.mjs';
+import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
+
+const RUN = 'run-profile';
+const START = '0123456789abcdef0123456789abcdef01234567';
+const platform = `${process.platform}-${process.arch}`;
+const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
+const SUB_MODEL = { provider: 'claude', model: 'opus', effort: 'high' };
+const WORK_MODEL = { provider: 'claude', model: 'sonnet', effort: 'high' };
+
+// A rendered variant whose parsed node bindings are exactly the profile's recorded models.
+const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
+
+function profile(id, folder, model, accounts) {
+  return {
+    id, modelClass: id, accounts, providers: [model.provider], efforts: { demo: { plan: model.effort } },
+    models: { demo: { plan: model } }, gates: { demo: ['final-gate'] }, sessions: { demo: {} }, stepCaps: {},
+  };
+}
+
+// A project with one active release. `runtime` undefined makes it roster-only: the roster is readable but the host
+// cannot select a profile at run time.
+function project({ runtime = 'profile-selection', capable = true } = {}) {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'profile-run-'));
+  const p = path.join(root, 'p');
+  const rel = path.join(p, '.harness/releases/test');
+  const subFolder = path.join(root, 'claude-sub');
+  fs.mkdirSync(subFolder, { recursive: true });
+  writeFile(path.join(subFolder, '.credentials.json'), JSON.stringify({ account: 'sub-account' }));
+  const sub = profile('sub', subFolder, SUB_MODEL, { claude: { claudeConfigDir: subFolder } });
+  const work = profile('work', null, WORK_MODEL, { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'WORK_CLAUDE_KEY' } } } });
+  for (const [def, model] of [[sub, SUB_MODEL], [work, WORK_MODEL]]) {
+    writeFile(variantFile(rel, def.id, 'demo'), variant(model));
+    def.variants = { demo: hashFile(variantFile(rel, def.id, 'demo')) };
+  }
+  const roster = { ...(capable ? { runtime } : {}), failover: false, profiles: [sub, work] };
+  writeJson(path.join(rel, 'provider-profiles.json'), roster);
+  const archon = { provider: 'claude', effort: 'high', models: { demo: { plan: SUB_MODEL } } };
+  writeJson(path.join(rel, 'release.json'), { id: 'test', gates: { demo: ['final-gate'] }, sessions: { demo: {} }, tools: { archon: ARCHON }, archon, providerProfiles: roster });
+  writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
+  writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
+  // The conventional installed tree a launch and preflight read for the workflow's shape, plus a model-free workflow.
+  for (const [name, text] of [['demo', variant(SUB_MODEL)], ['noai', 'name: noai\nnodes:\n  - id: go\n    command: echo hi\n']]) {
+    writeFile(path.join(p, `.archon/workflows/hornbook/${name}/${name}.yaml`), text);
+  }
+  return { root, p, rel, subFolder, roster, sub, work };
+}
+
+// The Archon stand-in: a copy of this node binary that prints the JSON a launch preparation reads, logging each call.
+function standIn(root) {
+  const home = path.join(root, 'home');
+  process.env.HB_HOME = home;
+  process.env.ARCHON_HOME = path.join(root, 'archon-home');
+  const tool = toolPath('archon', ARCHON);
+  fs.mkdirSync(path.dirname(tool), { recursive: true });
+  fs.copyFileSync(process.execPath, tool);
+  fs.chmodSync(tool, 0o755);
+  const log = path.join(root, 'archon-calls.jsonl');
+  const shim = path.join(root, 'archon-shim.cjs');
+  // Node executes its first argument as a script path, so the Archon subcommand lands in process.argv[2].
+  writeFile(shim, `const fs = require('fs'); const args = process.argv.slice(1); if (process.env.HB_SHIM_LOG) fs.appendFileSync(process.env.HB_SHIM_LOG, JSON.stringify(args) + '\\n'); const sub = process.argv[2]; const out = sub === 'runs' ? '{"runs":[],"total":0}' : sub === 'status' ? '{"runs":[]}' : require('path').basename(process.argv[1] ?? '') === 'project' ? '{"projects":[]}' : '{}'; process.stdout.write(out); process.exit(0);`);
+  process.env.HB_SHIM_LOG = log;
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  const calls = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+  return { home, tool, log, calls };
+}
+
+const env = (extra = {}) => ({ ...process.env, WORK_CLAUDE_KEY: 'synthetic-work-key', ...extra });
+const auth = () => ({ claude: true });
+const setters = [];
+function withEnv(values) {
+  const previous = {};
+  for (const [k, v] of Object.entries(values)) { previous[k] = process.env[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  setters.push(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+}
+afterEach(() => { while (setters.length) setters.pop()(); });
+
+test('profile selection: the CLI takes the release default and explicit profiles, and refuses the rest before Archon', () => {
+  const { p, root } = project();
+  withEnv({ WORK_CLAUDE_KEY: 'synthetic-work-key', HB_HOME: path.join(root, 'home'), ARCHON_HOME: path.join(root, 'archon-home') });
+  const report = (extra) => preflightReport(p, 'demo', { noWorktree: true, env: env(), auth, ...extra });
+  const defaulted = report({});
+  assert.ok(defaulted.lines.includes('profile: sub (variant ' + hashFile(variantFile(path.join(p, '.harness/releases/test'), 'sub', 'demo')).slice(0, 12) + '; accounts claude ' + path.join(root, 'claude-sub') + ')'), defaulted.lines.join('\n'));
+  assert.equal(defaulted.ok, true, defaulted.lines.join('\n'));
+  const explicit = report({ profile: 'work' });
+  assert.ok(explicit.lines.some((l) => l.startsWith('profile: work (')), explicit.lines.join('\n'));
+  assert.equal(explicit.ok, true, explicit.lines.join('\n'));
+  // Unknown and disallowed ids refuse with the allowed list.
+  const unknown = report({ profile: 'nope' });
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.lines.find((l) => l.startsWith('unmet:')), /provider profile "nope" is not allowed by release test; allowed profiles: sub, work/);
+  // An explicit profile on a model-free workflow, and on a protected recheck, is refused rather than silently ignored.
+  const noai = preflightReport(p, 'noai', { noWorktree: true, env: env(), auth, profile: 'sub' });
+  assert.equal(noai.ok, false);
+  assert.match(noai.lines.find((l) => l.startsWith('unmet:')), /workflow noai has no AI step, so it takes no --profile/);
+  const protectedReport = report({ profile: 'sub', requireStepBoundary: true });
+  assert.equal(protectedReport.ok, false);
+  assert.match(protectedReport.lines.find((l) => l.startsWith('unmet:')), /protected recheck uses its own dedicated account and takes no --profile/);
+});
+
+test('profile account: the run environment carries the selected account, never the launcher-wide one', () => {
+  const { p, root } = project();
+  const stand = standIn(root);
+  withEnv({ WORK_CLAUDE_KEY: 'synthetic-work-key', ANTHROPIC_API_KEY: 'launcher-wide-key', HB_HOME: stand.home, ARCHON_HOME: process.env.ARCHON_HOME });
+  const prep = prepareRun(p, 'demo', '', { noWorktree: true, profile: 'work' });
+  assert.equal(prep.profile.id, 'work');
+  assert.equal(prep.env.ANTHROPIC_API_KEY, 'synthetic-work-key', 'the selected account key reaches the run');
+  assert.notEqual(prep.env.ANTHROPIC_API_KEY, 'launcher-wide-key');
+  assert.deepEqual(prep.profile.accounts.find((a) => a.provider === 'claude'), { provider: 'claude', mode: 'api-key', reference: 'WORK_CLAUDE_KEY', accountId: prep.profile.accounts.find((a) => a.provider === 'claude').accountId });
+  assert.match(prep.profile.accounts[0].accountId, /^[a-f0-9]{64}$/);
+  // The selection and its evidence carry references and a digest only.
+  assert.doesNotMatch(JSON.stringify(prep.profile), /synthetic-work-key|launcher-wide-key/);
+  assert.match(prep.warnings.join('\n'), /^profile: work \(variant [a-f0-9]{12}; accounts claude WORK_CLAUDE_KEY\)$/m);
+  // The compiled variant, not the installed default, is the workflow source, and its bytes are the recorded variant.
+  const source = prep.where[prep.where.indexOf('--workflow-source') + 1];
+  assert.equal(fs.readFileSync(path.join(source, '.archon/workflows/hornbook/demo/demo.yaml'), 'utf8'), variant(WORK_MODEL));
+  assert.equal(prep.profile.variant, hashFile(variantFile(path.join(p, '.harness/releases/test'), 'work', 'demo')));
+  fs.rmSync(source, { recursive: true, force: true });
+});
+
+test('profile preflight: a roster-only release refuses an explicit profile in both CLI forms with the same diagnostic', () => {
+  const { p, root } = project({ capable: false });
+  const stand = standIn(root);
+  withEnv({ WORK_CLAUDE_KEY: 'synthetic-work-key', HB_HOME: stand.home, ARCHON_HOME: process.env.ARCHON_HOME });
+  const report = preflightReport(p, 'demo', { noWorktree: true, env: env(), auth, profile: 'sub' });
+  assert.equal(report.ok, false);
+  const preflightUnmet = report.lines.find((l) => l.startsWith('unmet:'));
+  assert.match(preflightUnmet, /carries a provider profile roster but its launch host cannot select a profile at runtime \(roster-only\), so --profile "sub" is refused/);
+  // The launch form refuses before any Archon read, as the pre-spawn check.
+  fs.rmSync(stand.log, { force: true });
+  assert.throws(() => prepareRun(p, 'demo', '', { noWorktree: true, profile: 'sub' }), /roster-only/);
+  assert.deepEqual(stand.calls(), [], 'no Archon process was asked anything');
+  // An omitted flag keeps the release's existing launch behaviour.
+  const omitted = preflightReport(p, 'demo', { noWorktree: true, env: env(), auth });
+  assert.equal(omitted.lines.some((l) => l.startsWith('profile:')), false);
+  assert.equal(omitted.ok, true, omitted.lines.join('\n'));
+  // A supported host reports the same profile for preflight and the launch preparation.
+  const supported = project();
+  const supportedStand = standIn(supported.root);
+  withEnv({ WORK_CLAUDE_KEY: 'synthetic-work-key', HB_HOME: supportedStand.home, ARCHON_HOME: process.env.ARCHON_HOME });
+  const good = preflightReport(supported.p, 'demo', { noWorktree: true, env: env(), auth, profile: 'work' });
+  assert.equal(good.ok, true, good.lines.join('\n'));
+  assert.ok(good.lines.some((l) => l.startsWith('profile: work (')));
+  const launched = prepareRun(supported.p, 'demo', '', { noWorktree: true, profile: 'work' });
+  assert.equal(launched.profile.id, 'work');
+  assert.equal(launched.profile.variant, hashFile(variantFile(path.join(supported.p, '.harness/releases/test'), 'work', 'demo')));
+  fs.rmSync(launched.where[launched.where.indexOf('--workflow-source') + 1], { recursive: true, force: true });
+});
+
+// A fake Archon that prints one run detail, as test/models-run.test.mjs does for verifyRun.
+function verifySetup(root, p, detail, runLines) {
+  process.env.HB_HOME = path.join(root, 'home');
+  process.env.ARCHON_HOME = path.join(root, 'archon-home');
+  const tool = toolPath('archon', ARCHON);
+  fs.mkdirSync(path.dirname(tool), { recursive: true });
+  fs.copyFileSync(process.execPath, tool);
+  const detailFile = path.join(root, 'detail.json');
+  writeJson(detailFile, detail);
+  const shim = path.join(root, 'verify-shim.cjs');
+  writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detailFile)}, 'utf8')); process.exit(0);`);
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  writeFile(path.join(p, '.harness/runs.jsonl'), runLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const wt = path.join(root, 'wt');
+  fs.mkdirSync(wt, { recursive: true });
+  const art = path.join(root, 'artifacts/runs', RUN);
+  fs.mkdirSync(art, { recursive: true });
+  return { wt, art };
+}
+
+test('profile proof: a profiled run settles only with both proof sources, and the legacy contract still passes without them', () => {
+  const { root, p } = project();
+  const art = verifySetup(root, p, {
+    events: [], status: 'completed', working_path: path.join(root, 'wt'), transcript_path: path.join(root, 'logs', `${RUN}.jsonl`),
+    checkout_baseline: { commit: START },
+    nodes: [
+      { nodeId: 'provenance', state: 'completed' },
+      { nodeId: 'plan', state: 'completed', execution: { binding: { provider: 'claude', model: { requested: 'opus' } } } },
+      { nodeId: 'final-gate', state: 'completed' },
+    ],
+  }, []);
+  const profileEntry = { id: 'sub', variant: hashFile(variantFile(path.join(p, '.harness/releases/test'), 'sub', 'demo')) };
+  const provenance = { run: RUN, workflow: 'demo', baseline: START, profile: profileEntry };
+  writeJson(path.join(art.art, 'provenance.json'), provenance);
+  const hostLine = { run: RUN, workflow: 'demo', profile: profileEntry };
+  const verifyWith = (host) => {
+    writeFile(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify(host)}\n`);
+    return verifyRun(p, RUN, 'demo', { surfaces: false });
+  };
+  // Intact proof against the starting variant passes, with model bindings that match the conventional render too.
+  const intact = verifyWith(hostLine);
+  assert.equal(intact.verdict, 'passed', intact.problems.join('\n'));
+  assert.deepEqual(intact.profile, profileEntry);
+  // Remove both the host profile entry and the provenance profile fields, keeping identical model bindings: blocked.
+  writeJson(path.join(art.art, 'provenance.json'), { run: RUN, workflow: 'demo', baseline: START });
+  const removed = verifyWith({ run: RUN, workflow: 'demo' });
+  assert.equal(removed.verdict, 'blocked');
+  assert.match(removed.problems.join('\n'), /neither its provenance nor its host launch evidence records one; the provider profile proof is missing/);
+  // A roster-only release has no runtime selection, so the original contract still accepts the same run.
+  const legacy = project({ capable: false });
+  const legacyArt = verifySetup(legacy.root, legacy.p, {
+    events: [], status: 'completed', working_path: path.join(legacy.root, 'wt'), transcript_path: path.join(legacy.root, 'logs', `${RUN}.jsonl`),
+    checkout_baseline: { commit: START },
+    nodes: [
+      { nodeId: 'provenance', state: 'completed' },
+      { nodeId: 'plan', state: 'completed', execution: { binding: { provider: 'claude', model: { requested: 'opus' } } } },
+      { nodeId: 'final-gate', state: 'completed' },
+    ],
+  }, [{ run: RUN, workflow: 'demo' }]);
+  writeJson(path.join(legacyArt.art, 'provenance.json'), { run: RUN, workflow: 'demo', baseline: START });
+  const legacyRun = verifyRun(legacy.p, RUN, 'demo', { surfaces: false });
+  assert.equal(legacyRun.verdict, 'passed', legacyRun.problems.join('\n'));
+});
+
+test('profile recovery: a continuation holds before authentication when its reference names another account', () => {
+  const { rel, subFolder } = project();
+  const release = readJson(path.join(rel, 'release.json'));
+  const steps = [{ node: 'plan' }];
+  // The admitted api-key selection, as a launch records it: references and account ids only, never a value.
+  const admitted = profileRecord(resolveRunProfile(release, rel, { workflow: 'demo', requested: 'work', steps, env: env() }), 'sha256-source');
+  assert.doesNotMatch(JSON.stringify(admitted), /synthetic-work-key/);
+  // With no profile recorded, a run keeps the old behaviour.
+  assert.equal(continuationProfile(release, rel, null, env()), null);
+  // The same reference resolving the same account authenticates as that account.
+  const same = continuationProfile(release, rel, admitted, env());
+  assert.equal(same.env.ANTHROPIC_API_KEY, 'synthetic-work-key');
+  // The same reference resolving a different account holds the run before authentication, naming no value.
+  assert.throws(() => continuationProfile(release, rel, admitted, env({ WORK_CLAUDE_KEY: 'another-key' })),
+    (e) => /run is held: the claude reference WORK_CLAUDE_KEY now resolves to a different account/.test(e.message) && !/another-key|synthetic-work-key/.test(e.message));
+  // A reference that cannot be established holds too.
+  assert.throws(() => continuationProfile(release, rel, admitted, { ...env(), WORK_CLAUDE_KEY: '' }),
+    /run is held: .*the variable WORK_CLAUDE_KEY it reads for ANTHROPIC_API_KEY is not set/);
+  // A folder whose login changed behind the same path also holds: the folder name alone is not the account.
+  const folder = profileRecord(resolveRunProfile(release, rel, { workflow: 'demo', requested: 'sub', steps, env: env() }), 'src');
+  assert.equal(folder.accounts[0].reference, subFolder);
+  writeFile(path.join(subFolder, '.credentials.json'), JSON.stringify({ account: 'someone-else' }));
+  assert.throws(() => continuationProfile(release, rel, folder, env()),
+    /run is held: the claude reference .* now resolves to a different account/);
+});

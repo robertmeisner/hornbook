@@ -260,7 +260,8 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   };
 
   let result;
-  try { result = await x.upgrade(project, { bump, locked: true }); } catch (e) { abandon('upgrade', e.message); return steps; }
+  // The release stages and commits once in commit(); a staged setup here would break its rollback paths.
+  try { result = await x.upgrade(project, { bump, locked: true, stageSetup: false }); } catch (e) { abandon('upgrade', e.message); return steps; }
   if (result?.upToDate) { step('upgrade', 'unchanged', `nothing was released: ${result.message}`); return steps; }
   if (result?.activated !== true) { abandon('upgrade', result?.message ?? 'the upgrade activated no release'); return steps; }
   step('upgrade', 'ok', `${result.release} is active; ${p.previous} was active`);

@@ -7,7 +7,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { install, readActive, readLedger, readRelease, releasePath, verify } from '../src/project.mjs';
-import { upgrade } from '../src/upgrade.mjs';
+import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
 import { hashFile, readJson, writeJson } from '../src/util.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -103,9 +103,15 @@ test('AC3: matching-content upgrade reactivates the same release and translates 
   const notice = hb(dir, 'version');
   assert.equal(notice.status, 0, notice.stderr);
   forward(dir);
-  const result = hb(dir, ...upgradeArgs);
+  const result = hb(dir, ...upgradeArgs, '--json');
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /Setup files to save/);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.setup.staged.ok, true);
+  assert.match(formatUpgrade(report), /Setup files to save/);
+  // The reconciled upgrade staged its moved activation files itself.
+  const staged = git(dir, 'diff', '--cached', '--name-only').split('\n').filter(Boolean);
+  assert.ok(staged.includes(`${to}/active.json`), staged.join('\n'));
+  assert.ok(staged.some((file) => file.startsWith(`${to}/releases/`)), staged.join('\n'));
   assert.equal(readActive(dir).release, id);
   const ledger = readLedger(dir);
   assert.equal(ledger.preexisting[`${to}/${preexisting}`], oldLedger.preexisting[`${from}/${preexisting}`]);

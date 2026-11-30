@@ -303,7 +303,7 @@ hb run hornbook-groom --task APP-1 --as claude:me
 hb run --check <run-id> --as claude:me
 ```
 
-- `--task <ID>` names the task and records the run at its end. Without `--task`, the message must start with the task id, and nothing is recorded until `hb run --check`.
+- `--task <ID>` names the task for the launch's task checks and admission. Without `--task`, the message must start with the task id. When the run ends, its supervisor records the verdict line, run record and receipts; a launch without an actor records nothing itself, and `hb run --check` records it later.
 - `--as <host>:<name>` is who records the result.
 - `--branch <name>` names the run's branch, and `--no-worktree` runs in your checkout instead of a new worktree. Neither is usually needed.
 - Extra text after the workflow name is added to the message after the task id.
@@ -391,7 +391,7 @@ The task from the ledger, the `split-state.json` verdict its fixed or open state
 
 ### What it records, and when
 
-It records at the end of `hb run --task`. A run started without `--task`, or one that was paused, is recorded later with `hb run --check <run-id> --as <actor>`. A paused run records nothing.
+It records at the end of `hb run --task`. A run with an actor has its supervisor write the ended run's verdict line and run record when it ends, and, for a groom whose message names the task, its receipts; only a launch without an actor is recorded later with `hb run --check <run-id> --as <actor>`. A paused run's pause record is written by that check, and the supervisor records the final verdict when the run then ends.
 
 - Each round becomes receipts: its draft, then the two reviewers' findings, as a Grill in round 1 and as rechecks in later rounds.
 - Only rounds whose files match what the round's own bash nodes printed, as Archon recorded it, are recorded: the round number, the task version, the proposal copy, the split drafts (by their count and combined hash), the reviewer files and the synthesis file by the hash `save-synthesis` printed. The gate also refuses to save a round twice, out of order, or from any node other than that round's own bash node.
@@ -655,7 +655,7 @@ hb run --adopt <run-id> --as codex:worker-1
 - `--resume <run-id>` and `--adopt <run-id>` continue an eligible stopped run on the worktree it already has, as [Continuing a stopped `hornbook-task` run](#continuing-a-stopped-hornbook-task-run) describes. `--resume` continues a failed run in place; `--adopt` starts a new run on the same worktree. Both take only a run id and `--as <the active claimant>`, keep the original release, claim and provenance authoritative, and refuse before writing or launching anything when a fact has moved.
 - `--as <host>:<name>` must be the actor that holds the claim.
 - `--branch <name>` names the run's branch. `--no-worktree` runs in your current checkout and branch instead of a new worktree, and skips the stale-branch check. It still refreshes `origin/<integration>` and is still refused when origin has no such branch.
-- Without `--task`, the free-text message is the whole instruction, the run starts from your current branch, and nothing is recorded until `hb run --check`. Such a run names no task integration branch, so its commit checks pass only when `HB_INTEGRATION_BRANCH` is set; otherwise re-run with `--task`. A run started without `--task` is never published: its commits stay on the branch it ran on. Its `hb run --check` never delivers it: a passed run is refused because Archon's run message names no backlog task. A blocked, failed or paused run is not delivered at all, so it never gets that refusal. `hb run` also refuses a run without `--task` whose message begins `Backlog task`, because that prefix names the task a run delivers.
+- Without `--task`, the free-text message is the whole instruction, the run starts from your current branch, and the supervisor still writes the run's verdict line and run record when it ends; no task receipt is recorded and nothing is published. Such a run names no task integration branch, so its commit checks pass only when `HB_INTEGRATION_BRANCH` is set; otherwise re-run with `--task`. A run started without `--task` is never published: its commits stay on the branch it ran on. Its `hb run --check` never delivers it: a passed run is refused because Archon's run message names no backlog task. A blocked, failed or paused run is not delivered at all, so it never gets that refusal. `hb run` also refuses a run without `--task` whose message begins `Backlog task`, because that prefix names the task a run delivers.
 
 ### Checks before it starts
 
@@ -720,7 +720,7 @@ The run message built from the task carries its labelled paths, permissions, env
 
 ### What it records, and when
 
-It records at the end of `hb run --task`. A run started without `--task`, or one that was paused, is recorded later with `hb run --check <run-id> --as <actor>`. A paused run records nothing. A blocked, failed or cancelled run is still recorded, with the verdict `blocked`. Delivery precedes review receipts: a refusal records only a null-headed run receipt, except missing artifacts or provenance records nothing. Fix the cause and retry with `hb run --check <run-id> --as <actor>`. Only reviews contained in the delivered branch are recorded. Explicit `--branch` and `--no-worktree` runs are refused, including passed runs; runs without `--task` are never published.
+It records at the end of `hb run --task`. A run with an actor has its supervisor write the ended run's verdict line, run record and, with `--task`, its receipts when it ends; only a launch without an actor is recorded later with `hb run --check <run-id> --as <actor>`. A paused run's pause record is written by that check, which records no receipts, and the supervisor records the final verdict when the run then ends. A blocked, failed or cancelled run is still recorded, with the verdict `blocked`. Delivery precedes review receipts: a refusal records only a null-headed run receipt, except missing artifacts or provenance records nothing. Fix the cause and retry with `hb run --check <run-id> --as <actor>`. Only reviews contained in the delivered branch are recorded. Explicit `--branch` and `--no-worktree` runs are refused, including passed runs; runs without `--task` are never published.
 
 - A `run` receipt: the actor, the verdict, the final commit and tree, the release, the starting commit, the claimant, and the implementer nodes.
 - One receipt per saved review: the first is a `review` against the batch baseline, and the later ones are code `recheck`s. Each holds its commit, verdict and findings.

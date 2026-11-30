@@ -20,12 +20,10 @@ import { readJson, userHome, writeJson } from './util.mjs';
 
 // Every value the page takes from a ledger, a manifest or a project is HTML-escaped.
 const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const attr = (text) => escape(text);
-const urlOf = (value) => escape(value);
 
 // DH-1017: the page's glyphs are drawn inline in code, so it fetches no asset and names no URL of its own.
 const ICONS = {
-  console: '<svg class="icon console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
+  console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   backlog: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
 };
@@ -118,7 +116,7 @@ h2{font-size:16px;margin:0 0 10px}
 .history .who,.history .outcome{color:var(--muted);font-size:13px}
 .stable{margin:0 0 24px;font-size:13px;color:var(--muted)}
 .help-inner{max-width:78ch}
-.help h3{margin:20px 0 6px;font-size:14px}
+.help h2{margin:20px 0 6px;font-size:15px}
 .help p{margin:0 0 10px;color:var(--muted)}
 .help ul,.help ol{padding-left:20px;color:var(--muted)}
 .help dt{margin:10px 0 1px}
@@ -132,7 +130,7 @@ h2{font-size:16px;margin:0 0 10px}
 function helpPane(named) {
   const command = ['hb ui', ...named.map((dir) => `--project ${dir}`)].join(' ');
   const commands = HELP_COMMANDS.map(([name, line]) => `<dt><code>${name}</code></dt><dd>${line}</dd>`).join('');
-  return `<div class="help-inner">
+  return `<div class="help help-inner">
 <h1>Help</h1>
 <h2>What each view shows</h2>
 <p><strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top. A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history. <strong>Help</strong> is this view. The <strong>Archon console</strong> link in the sidebar opens the harness console for run inspection; it is never embedded.</p>
@@ -193,6 +191,7 @@ function stageGroups(project, tasks) {
 
 function backlogView(project) {
   if (project.error) return errorView(project, project.error);
+  verifyScript(project);
   const list = taskJson(project, ['list', '--ref', project.ledger, '--no-fetch']);
   return `<h1>${escape(project.name)} <span class="badge">${escape(project.release)}</span></h1>
 <p class="lead">Backlog at ledger ${escape(String(project.ledger).slice(0, 12))}, read when this page started.</p>
@@ -208,6 +207,7 @@ function criterionLine(item) {
 // advice), the code-subject findings (code-review advice) and the receipt history.
 function taskView(project, id) {
   if (project.error) return errorView(project, project.error);
+  verifyScript(project);
   const show = taskJson(project, ['show', id, '--ref', project.ledger, '--no-fetch']);
   const code = taskJson(project, ['findings', id, '--subject', 'code', '--ref', project.ledger, '--no-fetch']);
   const history = taskJson(project, ['history', id, '--ref', project.ledger, '--no-fetch']);
@@ -238,15 +238,15 @@ function taskView(project, id) {
 function switcher(projects, current, view) {
   if (projects.length < 2) return '';
   const target = (p) => `/p/${encodeURIComponent(p.key)}/${view === 'help' ? 'help' : 'backlog'}`;
-  const options = projects.map((p) => `<option value="${attr(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)} (${escape(p.release)})</option>`).join('');
+  const options = projects.map((p) => `<option value="${escape(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)} (${escape(p.release)})</option>`).join('');
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${options}</select></label>`;
 }
 
 function shell(projects, current, view, content, { consoleUrl }) {
   const key = encodeURIComponent(current.key);
-  const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${urlOf(entry.url)}">${escape(entry.title)}</a>`).join('');
+  const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   const consoleLink = consoleUrl
-    ? `<a class="console-link" href="${urlOf(consoleUrl)}">${ICONS.console} Archon console</a>`
+    ? `<a class="console-link" href="${escape(consoleUrl)}">${ICONS.console} Archon console</a>`
     : `<span class="console-unavailable">${ICONS.console} Archon console unavailable</span>`;
   const projectLine = projects.length < 2 ? `<p class="project-note">${escape(current.name)} (${escape(current.release)})</p>` : '';
   return `<!doctype html>
@@ -451,31 +451,30 @@ const send = (res, status, body, method) => {
 // `/p/<key>/task/<id>` and `/p/<key>/help` serve the views. No path is read from disk.
 function handler(state) {
   const { projects, byKey } = state;
-  const render = (res, method, status, body) => send(res, status, body, method);
   return (req, res) => {
     try {
       const method = req.method ?? 'GET';
-      if (method !== 'GET' && method !== 'HEAD') return render(res, method, 405, '<!doctype html><p>Method not allowed.</p>');
+      if (method !== 'GET' && method !== 'HEAD') return send(res, 405, '<!doctype html><p>Method not allowed.</p>', method);
       const port = state.pagePort;
       const host = String(req.headers.host ?? '').toLowerCase();
-      if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return render(res, method, 403, '<!doctype html><p>Unrecognized Host.</p>');
+      if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return send(res, 403, '<!doctype html><p>Unrecognized Host.</p>', method);
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
       const parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
       const redirect = (to) => { res.writeHead(302, { ...HEADERS, location: to, 'content-length': 0 }); res.end(); };
       if (!parts.length) return redirect(`/p/${encodeURIComponent(projects[0].key)}/backlog`);
-      if (parts[0] !== 'p' || parts.length < 2) return render(res, method, 404, '<!doctype html><p>Not found.</p>');
+      if (parts[0] !== 'p' || parts.length < 2) return send(res, 404, '<!doctype html><p>Not found.</p>', method);
       const project = byKey.get(parts[1]);
-      if (!project) return render(res, method, 404, '<!doctype html><p>No such project.</p>');
+      if (!project) return send(res, 404, '<!doctype html><p>No such project.</p>', method);
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/backlog`);
       const view = parts[2];
-      if (view === 'backlog' && parts.length === 3) return render(res, method, 200, shell(projects, project, 'backlog', backlogView(project), { consoleUrl: state.consoleUrl }));
-      if (view === 'help' && parts.length === 3) return render(res, method, 200, shell(projects, project, 'help', helpPane(state.named), { consoleUrl: state.consoleUrl }));
+      if (view === 'backlog' && parts.length === 3) return send(res, 200, shell(projects, project, 'backlog', backlogView(project), { consoleUrl: state.consoleUrl }), method);
+      if (view === 'help' && parts.length === 3) return send(res, 200, shell(projects, project, 'help', helpPane(state.named), { consoleUrl: state.consoleUrl }), method);
       // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
-      if (view === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3])) return render(res, method, 200, shell(projects, project, 'task', taskView(project, parts[3]), { consoleUrl: state.consoleUrl }));
-      return render(res, method, 404, '<!doctype html><p>Not found.</p>');
+      if (view === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3])) return send(res, 200, shell(projects, project, 'task', taskView(project, parts[3]), { consoleUrl: state.consoleUrl }), method);
+      return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
       const status = /task: no task|no task /.test(String(e.message)) ? 404 : 500;
-      try { render(res, 'GET', status, `<!doctype html><p>${escape(e.message)}</p>`); } catch { /* the connection is already gone */ }
+      try { send(res, status, `<!doctype html><p>${escape(e.message)}</p>`, 'GET'); } catch { /* the connection is already gone */ }
     }
   };
 }
@@ -527,8 +526,8 @@ export async function openUi(named = [], options = {}) {
       await pageClosed;
     }
     const channels = started.splice(0);
-    const closes = channels.map((server) => closed(server.child));
-    for (const server of channels) await endImpl(server.child);
+    const closes = channels.map((child) => closed(child));
+    for (const child of channels) await endImpl(child);
     await Promise.all(closes);
   };
   try {
@@ -552,15 +551,21 @@ export async function openUi(named = [], options = {}) {
     const consolePortUsed = reused ? reused.port : await consolePort();
     const consoleUrl = `http://127.0.0.1:${consolePortUsed}/`;
     if (reused?.observation.restartRequired) note(uiLine(reused.observation));
+    let startedConsole = false;
     if (!reused) {
-      const child = consoleChild(projects[0].dir, consolePortUsed, {
-        spawnImpl: consoleSpawn, env: { ...consoleEnv, ARCHON_HOME: consoleHome }, detached: DETACHED,
-        engine: legacyConsole ? LEGACY_ENGINE : pin,
-      });
-      child.once('error', () => { /* the unavailable link reports it */ });
-      started.push({ label: 'Archon console', url: consoleUrl, child });
+      try {
+        const child = consoleChild(projects[0].dir, consolePortUsed, {
+          spawnImpl: consoleSpawn, env: { ...consoleEnv, ARCHON_HOME: consoleHome }, detached: DETACHED,
+          engine: legacyConsole ? LEGACY_ENGINE : pin,
+        });
+        child.once('error', () => { /* the unavailable link reports it */ });
+        started.push(child);
+        startedConsole = true;
+      } catch (e) {
+        note(`hb: the Archon console cannot start (${e.message})`);
+      }
     }
-    const available = reused ? true : await answersSoon(() => health(consolePortUsed), { timeoutMs: consoleWaitMs, pollMs, stopping: () => stopping });
+    const available = reused ? true : startedConsole && await answersSoon(() => health(consolePortUsed), { timeoutMs: consoleWaitMs, pollMs, stopping: () => stopping });
     if (available) state.consoleUrl = consoleUrl;
     if (stopping) { await finish(); return 0; }
     say(`hb: ui: http://127.0.0.1:${state.pagePort}/`);

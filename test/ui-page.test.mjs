@@ -223,6 +223,66 @@ test('two projects show one switcher that moves every view to the chosen project
   assert.equal((help.match(/id="project-switcher"/g) ?? []).length, 1, 'the Help view keeps the switcher');
   assert.match(help, /<option value="\/p\/lab\/help" selected>lab \(rel-1\)<\/option>/, 'the switcher moves Help to its project');
   assert.match(help, /<option value="\/p\/shop-b\/help">shop &amp; &lt;b&gt; \(rel-1\)<\/option>/);
+  const task = await readAt(new URL('/p/shop-b/task/DH-1', url).toString());
+  assert.equal((task.match(/id="project-switcher"/g) ?? []).length, 1, 'a task detail keeps the switcher');
+  assert.match(task, /<option value="\/p\/shop-b\/backlog" selected>/, 'the switcher names the task detail project');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test('the Help view keeps its named sections, rerun command and checkout commands', async (t) => {
+  const box = boxFor('help');
+  const a = install(shopFixture(), { name: 'shop' });
+  const b = install(labFixture(), { name: 'lab' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const body = await readAt(new URL('/p/shop/help', url).toString());
+  const at = body.indexOf('<div class="help help-inner">');
+  assert.ok(at >= 0, 'the Help pane carries the class its style rules target');
+  const pane = body.slice(at, body.indexOf('</div>', at));
+  const headings = [...pane.matchAll(/<h2>(.*?)<\/h2>/g)].map((match) => match[1]);
+  assert.deepEqual(headings, [
+    'What each view shows',
+    'Project selection and links',
+    'How to read the backlog',
+    'Who decides what',
+    'When something looks wrong or stale',
+    'Commands for a project checkout',
+  ], 'the Help view keeps its named sections');
+  assert.ok(pane.includes(`<code>hb ui --project ${a} --project ${b}</code>`), 'the pane prints the exact rerun command with the named projects');
+  for (const command of ['hb report', 'hb task list', 'hb task show', 'hb task decision list', 'hb task decision show', 'hb doctor']) {
+    assert.ok(pane.includes(`<dt><code>${command}`), `the pane lists ${command} with its line`);
+  }
+  assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
+  const words = pane.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
+  assert.ok(words < 450, `the Help pane stays under 450 words (${words})`);
+  assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test('the shell carries its light and dark palettes, visible focus and single-column narrow layout', async (t) => {
+  const box = boxFor('theme');
+  const dir = install(shopFixture(), { name: 'theme' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const body = await readPage(url);
+  const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
+  assert.match(css, /:root\{color-scheme:light dark;--bg:#f7f8fa[^}]*--text:#1b1f24/, 'the base palette is light and follows the system setting');
+  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\{[^}]*--bg:#12161b[^}]*--text:#eef1f5/, 'a dark block overrides the same tokens');
+  assert.match(css, /:focus-visible\{outline:2px solid var\(--accent\)/, 'keyboard focus is visible');
+  assert.match(css, /@media \(max-width:760px\)\{\.app\{grid-template-columns:1fr\}/, 'a narrow window lays the shell out as one column');
+  assert.match(css, /\.help-inner\{max-width:78ch\}/, 'the Help column is capped near 78 characters');
+  assert.match(css, /\.help p\{/, 'the Help paragraph rule targets the served pane');
+  assert.match(css, /\.help h2\{/, 'the Help section rule targets the served headings');
+  const help = await readAt(new URL('/p/theme/help', url).toString());
+  assert.match(help, /<div class="help help-inner">/, 'the Help pane carries both classes its rules target');
+  assert.match(body, /<svg class="icon glyph-console"/, 'the console icon has its own class');
+  assert.ok(!body.includes('class="icon console"'), 'the console icon does not inherit the footer style');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });
@@ -423,6 +483,35 @@ test('a named path that is not a project, unreadable, or without a release is re
   }
 });
 
+test('no --project carries the current folder', async (t) => {
+  const box = boxFor('cwd');
+  const dir = install(shopFixture(), { name: 'cwd-project' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [], optionsFor(box, out, { signals, extra: { cwd: dir } }));
+  const body = await readPage(await pageUrl(out));
+  assert.ok(body.includes('<h1>cwd-project <span class="badge">rel-1</span></h1>'), 'the page opens on the current folder');
+  assert.ok(body.includes('/p/cwd-project/task/DH-1'));
+  assert.equal(JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8')).project, dir, 'the current folder holds the page start record');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+  assert.equal(fs.existsSync(statePath(dir, 'ui-page.json')), false);
+});
+
+test('an earlier project with both store names is refused before a later ledger is fetched', async () => {
+  const box = boxFor('occupied');
+  const first = install(shopFixture(), { name: 'first' });
+  writeJson(path.join(first, 'hornbook.json'), { name: 'first' });
+  const trackingRef = 'refs/remotes/origin/hb/backlog';
+  git(first, 'update-ref', '-d', trackingRef);
+  const second = install(labFixture(), { name: 'last' });
+  const empty = path.join(box.root, 'empty.git');
+  git(box.root, 'init', '-q', '--bare', empty);
+  git(second, 'remote', 'set-url', 'origin', empty);
+  await assert.rejects(openUi([first, second], optionsFor(box, output(), { signals: new EventEmitter() })), /both hornbook\.json and harness\.json exist/);
+  assert.equal(git(first, 'for-each-ref', '--format=%(refname)', trackingRef), '', 'the collision is refused before any ledger is fetched');
+});
+
 test('a busy page port is refused before anything starts', async () => {
   const box = boxFor('busy');
   const dir = install(shopFixture(), { name: 'busy' });
@@ -477,35 +566,119 @@ test('a live recorded console is linked, left running and reported stale', async
   assert.deepEqual(ended, [], 'a reused console is left running');
 });
 
-test('the console follows the selected engine home and the legacy flag opens the base home', async (t) => {
+test('the console follows the selected engine home, records its identity and forwards detached', async (t) => {
   const box = boxFor('engine');
-  const dir = install(shopFixture(), { name: 'candidate', pin: '0.17.1' });
+  const first = install(shopFixture(), { name: 'candidate', pin: '0.17.1' });
+  const second = install(labFixture(), { name: 'other', pin: '0.17.1' });
   const base = path.join(box.root, 'archon-home');
   const out = output();
   const signals = new EventEmitter();
   const cons = fakeConsole();
-  const run = startUi(t, [dir], optionsFor(box, out, { signals, cons, consolePort: async () => 6604, extra: {
+  const ended = [];
+  const run = startUi(t, [first, second], optionsFor(box, out, { signals, cons, ended, consolePort: async () => 6604, extra: {
     archonHome: base, health: async (port) => (port === 6604 ? { version: '0.17.1' } : null),
   } }));
   await readPage(await pageUrl(out));
   assert.equal(cons.calls.length, 1);
+  assert.equal(cons.calls[0].cmd, toolPath('archon', archonTool('0.17.1')), 'the active release pinned Archon binary starts');
+  assert.deepEqual(cons.calls[0].args, ['serve', '--port', '6604']);
   assert.equal(cons.calls[0].opts.env.ARCHON_HOME, path.join(base, 'hornbook-engines', '0.17.1'), 'the console points at the selected engine home');
+  assert.equal(cons.calls[0].opts.cwd, first);
+  assert.equal(cons.calls[0].opts.windowsHide, true);
+  assert.equal(cons.calls[0].opts.detached, process.platform === 'win32' ? undefined : true, 'the detached process group is forwarded');
+  await until(() => fs.existsSync(statePath(first, 'ui.json')), 'the console start record');
+  const record = JSON.parse(fs.readFileSync(statePath(first, 'ui.json'), 'utf8'));
+  assert.equal(record.pid, 70000);
+  assert.equal(record.port, 6604);
+  assert.equal(record.project, fs.realpathSync(first));
+  assert.equal(record.host, os.hostname());
+  assert.equal(record.release, 'rel-1');
+  assert.equal(record.pin, '0.17.1');
+  assert.match(record.startedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.equal(fs.existsSync(statePath(second, 'ui.json')), false, 'the record belongs to the first named project only');
   assert.ok(out.noted.some((l) => /hb ui --legacy-console/.test(l)), 'operators are told how to open the legacy console');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
+  assert.deepEqual(ended, [cons.calls[0].child], 'the console this command started is stopped');
+  assert.equal(fs.existsSync(statePath(first, 'ui.json')), false, 'its start record goes with it');
+});
 
-  const legacyBox = boxFor('legacy');
-  const legacy = install(shopFixture(), { name: 'candidate', pin: '0.14.0' });
+test('the legacy flag starts the legacy engine against the base home', async (t) => {
+  const box = boxFor('legacy-start');
+  const dir = install(shopFixture(), { name: 'candidate', pin: '0.17.1' });
+  const base = path.join(box.root, 'archon-home');
+  writeFile(toolPath('archon', archonTool('0.14.0')), 'fake archon 0.14.0');
+  const out = output();
+  const signals = new EventEmitter();
+  const cons = fakeConsole();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, cons, consolePort: async () => 6608, extra: {
+    archonHome: base, legacyConsole: true, health: async (port) => (port === 6608 ? { version: '0.14.0' } : null),
+  } }));
+  await readPage(await pageUrl(out));
+  assert.equal(cons.calls[0].cmd, toolPath('archon', archonTool('0.14.0')), 'the legacy engine starts, not the selected one');
+  assert.deepEqual(cons.calls[0].args, ['serve', '--port', '6608']);
+  assert.equal(cons.calls[0].opts.env.ARCHON_HOME, base, '--legacy-console opens the base home');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test("Archon's own server.json names a live console when the project records none", async (t) => {
+  const box = boxFor('server-json');
+  const dir = install(shopFixture(), { name: 'server' });
+  const archonHome = path.join(box.root, 'archon-home');
+  writeJson(path.join(archonHome, 'server.json'), { pid: process.pid, port: 6602, host: '0.0.0.0', version: '0.14.0' });
+  const out = output();
+  const signals = new EventEmitter();
+  const ended = [];
+  const cons = fakeConsole();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, ended, cons, extra: {
+    archonHome, health: async (port) => (port === 6602 ? { version: '0.14.0' } : null),
+  } }));
+  const body = await readPage(await pageUrl(out));
+  assert.ok(body.includes('href="http://127.0.0.1:6602/"'), "the server.json console is linked");
+  assert.equal(cons.calls.length, 0, 'a live server.json console is not started again');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+  assert.deepEqual(ended, [], 'the reused console is left running');
+});
+
+test('a console recorded in the other engine home is not reused, and the legacy flag leaves its own live console running', async (t) => {
+  const box = boxFor('other-home');
+  const dir = install(shopFixture(), { name: 'switched', pin: '0.17.1' });
+  const base = path.join(box.root, 'archon-home');
+  const candidateHome = path.join(base, 'hornbook-engines', '0.17.1');
+  const record = () => writeJson(statePath(dir, 'ui.json'), { pid: process.pid, port: 6605, project: fs.realpathSync(dir), host: os.hostname(), release: 'rel-1', pin: '0.14.0', home: base, startedAt: '2026-11-19T00:00:00.000Z' });
+  record();
+  const out = output();
+  const signals = new EventEmitter();
+  const cons = fakeConsole();
+  const ended = [];
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, cons, ended, consolePort: async () => 6606, extra: {
+    archonHome: base, health: async (port) => ([6605, 6606].includes(port) ? { version: '0.14.0' } : null),
+  } }));
+  const body = await readPage(await pageUrl(out));
+  assert.ok(!body.includes('href="http://127.0.0.1:6605/"'), 'the console recorded in the legacy home is not the selected one');
+  assert.equal(cons.calls.length, 1, 'a console is started for the selected engine and home');
+  assert.equal(cons.calls[0].opts.env.ARCHON_HOME, candidateHome);
+  assert.ok(body.includes('href="http://127.0.0.1:6606/"'), 'the page links the console it started');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+  assert.deepEqual(ended, [cons.calls[0].child]);
+  // The explicit legacy route reuses this project's own live console in the base home and leaves it running.
+  record();
   const legacyOut = output();
   const legacySignals = new EventEmitter();
   const legacyCons = fakeConsole();
-  const legacyRun = startUi(t, [legacy], optionsFor(legacyBox, legacyOut, { signals: legacySignals, cons: legacyCons, consolePort: async () => 6605, extra: {
+  const legacyEnded = [];
+  const legacyRun = startUi(t, [dir], optionsFor(box, legacyOut, { signals: legacySignals, cons: legacyCons, ended: legacyEnded, extra: {
     archonHome: base, legacyConsole: true, health: async (port) => (port === 6605 ? { version: '0.14.0' } : null),
   } }));
-  await readPage(await pageUrl(legacyOut));
-  assert.equal(legacyCons.calls[0].opts.env.ARCHON_HOME, base, '--legacy-console opens the base home');
+  const legacyBody = await readPage(await pageUrl(legacyOut));
+  assert.ok(legacyBody.includes('href="http://127.0.0.1:6605/"'), 'the legacy console this project started is reused on request');
+  assert.equal(legacyCons.calls.length, 0, 'no new console is started for the legacy route');
   legacySignals.emit('SIGINT');
   assert.equal(await legacyRun, 0);
+  assert.deepEqual(legacyEnded, [], 'the reused legacy console is left running');
 });
 
 test('a newly fetched ledger commit appears on the next page', async (t) => {

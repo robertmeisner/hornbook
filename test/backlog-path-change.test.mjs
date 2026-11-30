@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { canonical, normativeValues, parseTask, renderTask, sha256, taskFileName, taskVersion } from '../components/backlog/lib/format.mjs';
 import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
-import { clone, commitOnTaskBranch, fixtures, gate, git, importCommits, ledgerTip, run, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, commitOnTaskBranch, fixtures, gate, git, importCommits, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
 
 // A read reuses the clone's latest fetch: writes always fetch, so the origin refs are current without one per read.
 const WINDOW = { HB_FETCH_WINDOW: '30' };
@@ -183,12 +183,19 @@ describe('backlog path changes', () => {
   });
 
   test('a fast-lane task keeps its lane but must attest the diff again for the version a path change creates', () => {
-    const { project } = fastLaneReady();
+    const p = fastLaneReady();
+    const { project } = p;
     task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
     const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
-    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
     const base = status(project, 'DH-1').batchBaseline;
-    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+    // The run and review that bring the claimed task to VERIFY, in one fast-import; the attestations below are the test.
+    const at = new Date().toISOString();
+    const receipt = (type, who, role, fields) => JSON.stringify({ task: 'DH-1', type, at, actor: { kind: 'agent', id: who, host: who.split(':')[0], model: 'unknown', session: 'unknown' }, role, harness: { release: 'unknown', scriptHash: 'test' }, ...fields });
+    importCommits(p.remote, 'refs/heads/hb/backlog', [{ message: 'fast lane verify', files: {
+      'receipts/DH-1/run.json': receipt('run', 'codex:w1', 'implementer', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1' }),
+      'receipts/DH-1/review.json': receipt('review', 'claude:reviewer', 'reviewer', { base, head, findings: [] }),
+    } }]);
+    git(project, 'fetch', '-q', 'origin');
     assert.equal(status(project, 'DH-1').stage, 'VERIFY');
     const digest = task(project, ['fast-lane-diff', 'DH-1', '--json']).digest;
     task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', digest], { as: 'claude:coord' });

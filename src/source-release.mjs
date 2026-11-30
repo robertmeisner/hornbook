@@ -93,8 +93,11 @@ export function checkSourcePayload(dir, id, version) {
   }
 }
 
+// The version records prepareSource rewrites, and saveReleaseFiles restores: one list so a saved record is a staged one.
+export const sourceVersionRecords = ['package.json', 'package-lock.json', 'docs/guide.md'];
+
 export function saveReleaseFiles(project, own) {
-  const files = [manifestName(project), lockName(project), stateRel(project, '.gitignore'), ...(own ? ['package.json', 'package-lock.json', 'docs/guide.md'] : [])];
+  const files = [manifestName(project), lockName(project), stateRel(project, '.gitignore'), ...(own ? sourceVersionRecords : [])];
   return Object.fromEntries(files.map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
 }
 

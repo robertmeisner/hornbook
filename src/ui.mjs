@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { LINE_MS, activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, runRoute, uiLine } from './archon.mjs';
+import { LEGACY_ENGINE, archonBase, engineHome } from './archon-home.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
@@ -284,11 +285,14 @@ function bindPage(server, port) {
   });
 }
 
-// The first named project's recorded console, else the one Archon's own server.json names: a live pid that answers
-// /api/health on 127.0.0.1. A reused console is never started and never stopped.
-async function liveConsole(project, { health, archonHome }) {
+// The first named project's recorded console for the requested engine home, else the one Archon's own server.json
+// names: a live pid that answers /api/health on 127.0.0.1. A console this project started in the other engine's home
+// is left to that home and reused only when it is the one requested (--legacy-console asks for the base). A reused
+// console is never started and never stopped.
+async function liveConsole(project, { health, archonHome, legacyHome }) {
   const seen = await observeUi(project, { health });
-  if (seen.owned && seen.observed) return { port: seen.configured.port, observation: seen };
+  // A record with no home predates the engine folders; it was started in the legacy base.
+  if (seen.owned && seen.observed && path.resolve(seen.home ?? legacyHome) === path.resolve(archonHome)) return { port: seen.configured.port, observation: seen };
   let server = null;
   try { server = readJson(path.join(archonHome, 'server.json'), null); } catch { server = null; }
   const pid = Number(server?.pid), port = Number(server?.port);
@@ -354,7 +358,7 @@ export async function openUi(named = [], options = {}) {
     port = 3090, cwd = process.cwd(), health = readUiHealth, ready = answersAt,
     spawnImpl = startBoard, consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
-    archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'),
+    archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     timeoutMs = WAIT_MS, pollMs = 250, lineMs = LINE_MS, tempRoot = os.tmpdir(),
     consolePort = () => freeAnyPort(), boardPort = freeBoardPort,
   } = options;
@@ -406,7 +410,13 @@ export async function openUi(named = [], options = {}) {
       writeJson(file, { pid: process.pid, port: pagePort, project: project.dir, host: os.hostname(), startedAt: new Date().toISOString() });
       pageRecords.push(file);
     }
-    const reused = await liveConsole(projects[0].dir, { health, archonHome });
+    // The page's console follows the first named project's selected engine and home (DH-1152). The legacy 0.14.0
+    // console is opened explicitly with --legacy-console, so choosing the new engine never starts or reuses the old one.
+    const base = archonBase({ ...process.env, ARCHON_HOME: archonHome });
+    const pin = activeFacts(projects[0].dir).pin;
+    const consoleHome = legacyConsole ? base : engineHome(pin, { ...process.env, ARCHON_HOME: archonHome });
+    const reused = await liveConsole(projects[0].dir, { health, archonHome: consoleHome, legacyHome: base });
+    if (consoleHome !== base) note(`hb: the legacy console for ${base} is opened with: hb ui --legacy-console`);
     const consolePortUsed = reused ? reused.port : await consolePort();
     const consoleUrl = `http://127.0.0.1:${consolePortUsed}/`;
     if (reused?.observation.restartRequired) note(uiLine(reused.observation));
@@ -435,7 +445,10 @@ export async function openUi(named = [], options = {}) {
       track({ label: `${board.project.name} board`, url, child: spawnImpl(board.port, snapshots[i]), probe: () => ready(url) });
     });
     if (!reused) {
-      const child = consoleChild(projects[0].dir, consolePortUsed, { spawnImpl: consoleSpawn, env: consoleEnv, detached: DETACHED });
+      const child = consoleChild(projects[0].dir, consolePortUsed, {
+        spawnImpl: consoleSpawn, env: { ...consoleEnv, ARCHON_HOME: consoleHome }, detached: DETACHED,
+        engine: legacyConsole ? LEGACY_ENGINE : pin,
+      });
       track({ label: 'Archon console', url: consoleUrl, child, probe: () => health(consolePortUsed) });
     }
     for (const server of started) await waitServer(server, { timeoutMs, pollMs, lineMs, note, stopping: () => stopping });

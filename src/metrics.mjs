@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
+import { computeFlowWindow, flowCatalogue } from './metrics-flow.mjs';
 import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metrics-costs.mjs';
@@ -115,7 +117,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     if ((launched && observation.at === null) || (hasStatus && statusAt === null)) journal.unknownTimes++;
     if (final.has(row.verdict)) latest.set(row.run, row);
   }
-  const ledger = receiptLinks(project);
+  const receipts = receiptLinks(project);
   const readRecord = runRecordReader(project);
   const candidates = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed')
     .map(entry => ({ entry, ...readRecord(label(entry.artifacts)) }));
@@ -160,12 +162,15 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     }
     const release = startingReleases.size === 1 ? startingReleases.values().next().value : null;
     const provenanceTask = typeof record.provenance?.task === 'string' ? record.provenance.task.match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] : null;
-    const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...ledger.links.get(entry.run) ?? [], provenanceTask]);
+    const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
     runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release, usage });
   }
+  const ledger = readLedgerHistory(project);
   const reliability = readReliability(content, { timestamp, readRecord });
-  return { runs, launches, statuses, activations: activation.activations, reliability,
-    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, reliability: { undated: reliability.undated } } };
+  return {
+    runs, launches, statuses, activations: activation.activations, ledger, reliability,
+    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, receipts: receipts.coverage, reliability: { undated: reliability.undated } },
+  };
 }
 
 export const metricCatalogue = {
@@ -177,6 +182,7 @@ export const metricCatalogue = {
     calculate(runs) { return runs.length; },
   },
   ...costMeasures,
+  ...flowCatalogue,
   ...reliabilityCatalogue,
 };
 
@@ -219,6 +225,7 @@ function countWindow(sources, [since, until], by) {
   };
   for (const key of keys) rows.push(row(dims(key), groups.get(key)));
   rows.push(...costRows(entries, by && { keys, of: groupOf, dims }, gaps));
+  rows.push(...computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, iso }));
   rows.push(...reliabilityRows(sources, [since, until]));
   return { since: iso(since), until: iso(until), rows };
 }
@@ -234,6 +241,12 @@ export function metricsReport(projects, windows, by) {
 
 const textLabel = value => value.replace(/[\\|\p{Cc}\p{Cf}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`);
 function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sourceCoverage }) {
+  const tail = [value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage];
+  if (d.stage) {
+    const [group, scope] = Object.hasOwn(d, 'release') ? ['Stage / Release', `${d.stage} / ${d.release ?? 'unattributed'}`]
+      : d.since ? ['Stage / UTC bucket', `${d.stage} / ${d.since} to ${d.until}`] : ['Stage', d.stage];
+    return [measureId, group, textLabel(scope), ...tail];
+  }
   const parts = [];
   if (Object.hasOwn(d, 'task')) parts.push(['Task', d.task ?? 'unattributed']);
   if (Object.hasOwn(d, 'node')) parts.push(['Step', `${d.workflow} ${d.node}`]);
@@ -243,7 +256,7 @@ function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sou
   if (d.cause) parts.push(['Cause', d.cause]);
   if (Object.hasOwn(d, 'release')) parts.push(['Release', d.release ?? 'unattributed']);
   if (d.since) parts.push(['UTC bucket', `${d.since} to ${d.until}`]);
-  if (!parts.length) parts.push(['Total', 'all runs']);
+  if (!parts.length) parts.push(['Total', measureId.startsWith('flow.') ? 'all tasks' : 'all runs']);
   return [measureId, parts.map(([group]) => group).join(', '), parts.map(([, scope]) => textLabel(scope)).join(', '),
     value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage];
 }
@@ -253,9 +266,12 @@ export function formatMetrics(report) {
     lines.push(`${measure.name} (${id}) | ${measure.definition} | Unit ${measure.unit} | Source ${measure.source}`);
   }
   for (const p of report.projects) {
-    const { journal, runRecords, activations, ledger, reliability } = p.coverage;
+    const { journal, runRecords, activations, ledger, receipts, reliability } = p.coverage;
+    const ledgerSummary = ledger
+      ? ` | ledger ${ledger.status}${ledger.route ? ` (${textLabel(ledger.route)})` : ''}, ${ledger.commits} commits${ledger.incompleteHistory ? ', incomplete history' : ''}, ${ledger.missingObjects} missing objects, ${ledger.parseErrors} parse errors, ${ledger.branchFactGaps} branch gaps, ${ledger.authorityGaps} authority gaps, ${ledger.backwardTimestamps} backward timestamps`
+      : '';
     lines.push('', textLabel(p.project),
-      `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries | hb/backlog ${ledger.status}, ${ledger.invalid} invalid receipts | reliability ${reliability.undated} undated incidents`);
+      `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries${ledgerSummary} | hb/backlog ${receipts.status}, ${receipts.invalid} invalid receipts | reliability ${reliability.undated} undated incidents`);
     for (const period of ['current', 'previous']) {
       const { since, until, rows } = p[period];
       const usage = rows.filter(r => Object.hasOwn(costMeasures, r.measureId));

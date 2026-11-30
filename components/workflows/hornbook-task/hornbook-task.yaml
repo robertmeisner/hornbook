@@ -76,18 +76,85 @@ nodes:
 
         Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
-  - id: implement-result
+  # The decision output is the pending coordinator stop, or the literal `none`. The wait below pauses the run only on an
+  # item and its attention text names the items; with none it is skipped and the run goes straight on.
+  - id: implement-decision
     depends_on: [implement]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs implement-decision "$ARTIFACTS_DIR"
+
+  - id: implement-decision-wait
+    depends_on: [implement-decision]
+    when: "$implement-decision.output != 'none'"
+    wait:
+      attention: $implement-decision.output
+      form: message
+
+  # The coordinator answered every item in place. This step resumes the implement session and applies the answers hb
+  # pinned into run-input.json, then reports like any implement try; the stop check below judges that report.
+  - id: implement-continue
+    depends_on: [implement-decision-wait]
+    when: "$implement-decision.output != 'none'"
+    context: { resume: implement }
+    #hb-claude plugins: {{workflowPlugins}}
+    prompt: |
+      The run paused at a coordinator decision and the answer to every item was recorded. Continue the same session and finish the work.
+
+      Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
+
+      Read $ARTIFACTS_DIR/run-input.json now: it holds the run-local notes and, appended at its end, the answer to each coordinator item of this pause. Apply every recorded answer to the work that already exists on this branch. Do not raise an item again that the run input answers. An answer cannot widen the task's scope, criteria or permissions.
+
+      Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.
+
+      If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
+
+      The approved task authorizes ordinary local implementation: choose project files, helpers, method and proportionate related refactoring needed for the outcome. Paths and Implementation Plan are advisory, not exhaustive file or method limits. Permissions describes additional authority beyond ordinary local implementation. Explicit user instructions, Scope, Excluded, read-only roles and restrictions on secrets, generated files, outside-repository access, external actions, publication or spending remain binding; context notes cannot grant new authority.
+
+      Keep the sessions and the rules of the implement step: commit as you go, run the closest checks one at a time, and never end a turn while a test or command is still running. If .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once before your closest checks. When you write or change tests, follow {{skill:hb-testing}}.
+
+      Then write a fresh $ARTIFACTS_DIR/implement-status.json in the same format the implement step uses: {"complete": boolean, "remaining": ["..."]} with every item prefixed "run:", "coordinator:" or "verify:". Set complete true only when the committed branch meets the source implementation requirements. A second coordinator item stops the run as today; it does not pause again.
+
+      A commit on this branch whose subject starts with `hb checkpoint:` holds edits an earlier run left uncommitted; finish or correct its work.
+
+      The policy rules that bind this step follow; they are part of this prompt, so no file read is needed.
+
+      {{policy-core}}
+
+      {{skill-rules:ponytail}}
+
+      {{skill-rules:hb-engineering}}
+
+      {{skill-rules:hb-testing}}
+
+      Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
+
+  # The same stop check that ends the implement loop judges the continued try: it consumes the fresh report, runs the
+  # commits gate and the configured checks, and leaves a second coordinator item as the stop the final node fails on.
+  - id: implement-continue-check
+    depends_on: [implement-continue]
+    when: "$implement-decision.output != 'none'"
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR"
+
+  - id: implement-result
+    depends_on: [implement, implement-continue-check]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final {{implementMaxTries}}
 
   # verify runs the project's afterFix tier when its check tiers name one, and the whole suite otherwise; the final gate and landing keep the whole suite (DH-969).
+  # A conditional ancestor (the decision wait) requires all_done here, so verify also starts after a failed implement; the
+  # first line keeps a failed implement from spending checks on it.
   - id: verify # hb:gate
-    depends_on: [implement, implement-result]
+    depends_on: [implement-result]
+    trigger_rule: all_done
     bash: |
       set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs implement-passed "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
 
@@ -178,7 +245,9 @@ nodes:
 
             Round-3 rule, which applies only from round 3: when the round number above is 3 or more, and never in rounds 1 and 2, a new blocker (one that `$ARTIFACTS_DIR/findings-ledger.json` does not hold) is limited to two kinds, whether this session continues the earlier review or reviews the whole change. (a) A defect that this run's fix commits introduced and no earlier round has reviewed: the commits after the `head` recorded in the latest file of $ARTIFACTS_DIR/reviews/, the base the re-review sentence above uses, including a defect on a line those commits did not edit but affect, such as a caller, a test or a document that one of them broke. (b) Irreversible data loss or security loss that an input can reach, in any code of the change, even code an earlier round reviewed; for (b) only, this overrides the sentence "Do not raise new findings on code the earlier round already reviewed". Every other new finding, however real, goes in advice, the nonblocking list that has no severity and is the complete record, and never in blockers: it stays visible and nothing is dropped. You may also write the most important of those as suggestions of kind `task` in the suggestions file the suggestion channel line names, within its limit of three. Blockers still open from earlier rounds are returned as blockers, judged exactly as before.
 
-            On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. On a private workflow route that line names the route's tracking ref of the integration branch (`refs/hb/workflow/<key>/<integration>`, also in $HB_WORKFLOW_REFS) instead of origin/<integration>, and the task branch is `refs/hb/workflow/<key>/hb/task/<task id>`: read those refs wherever this step names origin's. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use {{skill:hb-engineering}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
+            On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. On a private workflow route that line names the route's tracking ref of the integration branch (`refs/hb/workflow/<key>/<integration>`, also in $HB_WORKFLOW_REFS) instead of origin/<integration>, and the task branch is `refs/hb/workflow/<key>/hb/task/<task id>`: read those refs wherever this step names origin's. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use {{skill:hb-engineering}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that the task's acceptance criteria or a normal supported use reaches, one that weakens the tests guarding the change, or one that loses data, breaks security or breaks the build, each citing file:line and how it fails.
+            A defect that only a rare case reaches — a platform or route the project does not test, a corrupted or partial repository, or an unusual input nobody reported — goes in advice with a proposed follow-up title, not in blockers; data loss, security loss and a broken build still block.
+            Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
             {{skill-rules:hb-engineering}}
 
             Put leanness findings in advice only, never in blockers. Leanness means code that need not exist, a helper the project already has, or a smaller way to the same result. It never adds or removes a blocker: a leanness point that is also a defect under the blocker rule above (wrong or unrequested behaviour, a change the task excludes, a broken acceptance criterion, a weakened test, a risk to data or safety) stays a blocker for that defect. The rules below are the standard the change was written to; their reply-format and session lines do not apply, because your reply is the structured output.

@@ -1,0 +1,117 @@
+// Which Archon home a pinned engine uses (DH-1152). Archon keeps its provider receipts, executables and run database
+// under ARCHON_HOME. The baseline engine 0.14.0 keeps the effective base so existing runs and projects stay where they
+// are; every other engine gets its own versioned folder under that base, so one project's upgrade never changes the
+// providers, executables or records another engine and another project use.
+import { AsyncLocalStorage } from 'node:async_hooks';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { readJson } from './util.mjs';
+
+export const ENGINE_DIR = 'hornbook-engines';
+// The engine this transition keeps in the existing base; older releases were built for it.
+export const LEGACY_ENGINE = '0.14.0';
+// The providers maintained for this transition. A receipt of one of these, for the selected tag, is reused.
+export const MAINTAINED_PROVIDERS = ['claude', 'codex', 'pi'];
+// Where Archon 0.17.1 records an installed provider receipt inside a home.
+export const PROVIDER_RECEIPTS = ['plugins', 'installed', 'coleam00', 'Archon', 'plugins'];
+
+const route = new AsyncLocalStorage();
+
+// The effective base: the caller's ARCHON_HOME, else the person's Archon home. An environment hb set for a run on
+// another engine holds that engine's home (a nested hb call or a step environment), so the base is derived from it:
+// the other engines' homes and the legacy store are still found, and the engine home is never mistaken for the base.
+export function archonBase(env = process.env) {
+  const home = env.ARCHON_HOME || path.join(os.homedir(), '.archon');
+  const parent = path.dirname(home);
+  return path.basename(parent) === ENGINE_DIR ? path.dirname(parent) : home;
+}
+
+export const isLegacyEngine = (version) => !version || version === LEGACY_ENGINE;
+
+// The home a pinned engine uses inside a base. A caller's scratch base keeps both stores isolated, and an environment
+// that already holds this engine's home resolves to the same folder, so the home is applied once.
+export function engineHome(version, env = process.env) {
+  const base = archonBase(env);
+  return isLegacyEngine(version) ? base : path.join(base, ENGINE_DIR, version);
+}
+
+// The home a read is bound to. A run's owning route wins over the selected engine's home.
+export const boundEngine = () => route.getStore() ?? null;
+export const boundHome = (env = process.env) => route.getStore()?.home ?? null;
+export const boundBin = () => route.getStore()?.bin ?? null;
+
+// Runs fn with every Archon read and write it makes routed to one engine home and binary. Nested hb calls keep the
+// caller's base in ARCHON_HOME, so routing is applied once.
+export function withArchonHome(context, fn) {
+  return route.run(context, fn);
+}
+
+// The engine homes a project may hold. The legacy base is always known; a versioned folder counts once it exists,
+// because a folder that was never created holds no rows.
+export function engineHomes(env = process.env) {
+  const base = archonBase(env);
+  const homes = [{ home: base, version: LEGACY_ENGINE }];
+  let names;
+  try { names = fs.readdirSync(path.join(base, ENGINE_DIR)); } catch { return homes; }
+  for (const name of names.sort()) {
+    const home = path.join(base, ENGINE_DIR, name);
+    try { if (fs.statSync(home).isDirectory()) homes.push({ home, version: name }); } catch { /* vanished while read */ }
+  }
+  return homes;
+}
+
+export const engineTag = (version) => `v${version}`;
+
+// The provider receipts a home holds, with the fields delivery and registration read. An unreadable home has none.
+export function providerReceipts(home) {
+  const dir = path.join(home, ...PROVIDER_RECEIPTS);
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const out = [];
+  for (const name of names.sort()) {
+    const receipt = readJson(path.join(dir, name, 'receipt.json'), null);
+    if (!receipt || typeof receipt !== 'object') continue;
+    const id = receipt.descriptor?.id ?? (String(receipt.manifest?.name ?? '').replace(/^provider-/, '') || null);
+    if (!id) continue;
+    out.push({
+      id, home,
+      tag: receipt.tag ?? null,
+      protocol: receipt.descriptor?.protocol ?? null,
+      executable: typeof receipt.manifest?.executable === 'string' ? path.join(dir, name, receipt.manifest.executable) : null,
+      receipt: path.join(dir, name, 'receipt.json'),
+    });
+  }
+  return out;
+}
+
+const inside = (file, dir) => {
+  const rel = path.relative(path.resolve(dir), path.resolve(file));
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+// What `hb apply`, `hb sync` and `hb tools` register in the selected home: the release's configured providers plus the
+// maintained ones this transition carries. A receipt for the selected tag is reused, including after a rollback. A
+// maintained provider may replace an older receipt only inside the selected home; a community provider is left alone
+// and a destination that would move or mix it is refused before anything is written.
+export function planProviderRegistration({ home, version, configured = [], maintained = MAINTAINED_PROVIDERS }) {
+  const wanted = [...new Set([...configured, ...maintained].filter(Boolean))];
+  const receipts = providerReceipts(home);
+  const byProvider = new Map(receipts.map((r) => [r.id, r]));
+  const add = [];
+  for (const provider of wanted) {
+    const receipt = byProvider.get(provider);
+    if (receipt?.executable && !inside(receipt.executable, home)) {
+      return { add: [], refuse: `provider ${provider}'s receipt in ${home} names ${receipt.executable}, outside that home; the destination is ambiguous, so hb does not register over it` };
+    }
+    if (receipt && !maintained.includes(provider)) {
+      // A community provider already registered for this engine is left as it is; an older one is never replaced here.
+      if (receipt.tag === engineTag(version)) continue;
+      return { add: [], refuse: `provider ${provider} in ${home} is not one of the maintained providers (${maintained.join(', ')}); hb leaves a community provider in its own home and does not replace it` };
+    }
+    if (receipt?.tag === engineTag(version)) continue;
+    add.push(provider);
+  }
+  const community = receipts.filter((r) => !wanted.includes(r.id)).map((r) => r.id);
+  return { add, reused: receipts.filter((r) => wanted.includes(r.id)).map((r) => r.id), community };
+}

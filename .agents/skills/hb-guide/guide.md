@@ -3,9 +3,9 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.276.
+Applies to builder 0.12.286.
 
-The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
+The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
 ## Moving from legacy names
 
@@ -47,6 +47,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Where work goes: branches and releases](guide/overview.md#where-work-goes-branches-and-releases)
 - [`guide/getting-started.md`](guide/getting-started.md): install it in a new project or one that already has code.
   - [Getting started](guide/getting-started.md#getting-started)
+    - [A clone of hb for one project](guide/getting-started.md#a-clone-of-hb-for-one-project) covers running hb by path and updating it by tag without a global install, the PATH warning it still gets, and the tag-based recovery when it is older than a release's builder.
   - [Adding it to a project that already has code](guide/getting-started.md#adding-it-to-a-project-that-already-has-code)
     - [Prerequisites](guide/getting-started.md#prerequisites)
     - [Before you start](guide/getting-started.md#before-you-start)
@@ -93,6 +94,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
   - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
+  - [Measuring task flow from ledger history](guide/runs.md#measuring-task-flow-from-ledger-history): lead and cycle time (median milliseconds), time by stage, human decision wait, work in progress and throughput, grouped by UTC day, Monday week or release, with coverage gaps
   - [Run interruptions and time lost](guide/runs.md#run-interruptions-and-time-lost) counts failures, pauses and stops by outcome and cause, sums the elapsed milliseconds they account for with the number of measured intervals, and names interruptions without a start, end or time.
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
@@ -107,7 +109,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Unsafe commands](guide/parallel.md#unsafe-commands)
   - [Working in parallel](guide/parallel.md#working-in-parallel)
   - [Integrating several tasks in one batch](guide/parallel.md#integrating-several-tasks-in-one-batch) covers solo reruns of failed tests and the owning tests for direct-child process leaks reported in the suite's failure summary, and explains when the lane stays failed.
-  - [Keeping the places full](guide/parallel.md#keeping-the-places-full) covers how the pump retries builds and grooms while the launcher catches up to an active release.
+  - [Keeping the places full](guide/parallel.md#keeping-the-places-full) covers how the pump defers competing builds and grooms, retries eligible tasks, and skips grooms of a selected fast-lane task that waits only for PO approval.
 - [`guide/roles.md`](guide/roles.md): guards, the coordinator and the role skills, goals and the optimisation log.
   - [Claude Code guard](guide/roles.md#claude-code-guard)
   - [Instructions planted in content](guide/roles.md#instructions-planted-in-content)
@@ -119,6 +121,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.
+  - [A task branch built on an older release](guide/updating.md#keeping-the-harness-up-to-date): `hb run` and `hb deliver` bring it to the active release themselves when the merge is clean; a conflict stops with the files named, and `hb pump`'s failed-start refresh remains the fallback.
   - [Rename the built-in workflows](guide/updating.md#rename-the-built-in-workflows)
   - [Upgrading the Claude guards](guide/updating.md#upgrading-the-claude-guards)
   - [Move an existing project to the Hornbook names](guide/updating.md#move-an-existing-project-to-the-hornbook-names)
@@ -139,6 +142,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness), with `hb extract`
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
+  - [Archon engines and their homes](guide/models.md#engines-and-their-homes): 0.14.0 keeps the base, a newer engine gets its own provider and run store
   - [Spend limits](guide/models.md#spend-limits)
   - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step), including the `codex-sol` set and its requirements
   - [Jev mode](guide/models.md#jev-mode)
@@ -156,13 +160,17 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide, preparing a local review candidate and building a Bun-compiled hb.
   - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
     - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)
-    - [Trial driver](guide/maintainers.md#trial-driver)
+    - [Trial driver](guide/maintainers.md#trial-driver) covers delivery admission and the launch lock shared with manual runs and the pump.
       - [Recovering from stale source runs](guide/maintainers.md#recovering-from-stale-source-runs). For an ended task build missing launch proof, the run's provenance and Archon's checkout ledger must agree on a different release from the active one, with no conflicting receipt. If only stale attempts remain, delivery prints `hb run hornbook-task --task <id> --as <actor>`.
       - [Delivery lock recovery](guide/maintainers.md#delivery-lock-recovery)
     - [Agent guidance after an update](guide/maintainers.md#agent-guidance-after-an-update)
     - [Yielded commands](guide/maintainers.md#yielded-commands)
   - [Preparing a local review candidate](guide/maintainers.md#preparing-a-local-review-candidate)
   - [Building a Bun-compiled hb](guide/maintainers.md#building-a-bun-compiled-hb)
+
+## Subscription quota
+
+`hb brief` and `hb doctor` read the quota each subscription account exposes locally, with no network call: Codex's `rate_limits` in its session files, and Claude Code's usage-limit report in the config folder the runs use. Each account gets one row with its used percent, remaining share, window and reset in ISO form, or `unknown` when no readable record exists. Both warn at 80% used and more strongly at 95% used or when a limit is reached. A reading expires once its reset time passes and is ignored when older than seven days. `hb pump` starts at most one new run of a workflow whose mapped steps use an account at or above 80% used, and none at or above 95% or at a reached limit, until the reset; it names the account, the reading and the reset once and records the readings as `quota.json` in the project's state folder. DeepSeek steps and ambient-key model sets such as `work-claude` never pace on a Claude subscription reading.
 
 ## What it does not promise
 
@@ -189,7 +197,7 @@ Run `npm test -- test/dh-776-node-policy.test.mjs` in the builder checkout to se
 - [docs/decision-record.md](decision-record.md): why it is built this way.
 - [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
 - [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs the files named `*.test.mjs` under `test/`, and `npm test -- <file>...` only the existing `*.test.mjs` files it names, wherever they are; helpers and fixtures may live there too. Each test may run for at most 30 minutes; a test that does not settle by then fails, and its file's other tests still run.
-- This repository’s [changed tier](testing.md#the-changed-tier) runs the quick tier, changed test files and mapped documentation, help and shipped-text readers. It uses a committed diff and falls back to the whole suite when the base or diff is unusable. The lane check covers dependencies outside the map.
+- This repository’s [changed tier](testing.md#the-changed-tier) runs the quick tier, changed test files, tests of changed source modules and mapped documentation, help and shipped-text readers. It uses a committed diff and falls back to the whole suite when the base or diff is unusable, or when the changed modules reach more than two thirds of the suite. The lane check covers dependencies outside the map.
 - [Python and Go fixture checks](guide/getting-started.md#python-and-go-fixture-checks) exercise native test commands through installed Hornbook check gates.
 - This repository's `npm test -- test/<file>.test.mjs` runs only the files it names, and the whole suite runs its quick source scans first and stops when one fails. A launch is confirmed within 5 minutes and a status read is given 60 seconds, because the machine is busy as a rule; [docs/testing.md](testing.md#time-limits-on-a-busy-machine) gives the rules for time limits.
 - The tool itself explains what is missing: run `hb task status <id>`, `hb doctor`, or `hb` with no arguments.

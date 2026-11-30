@@ -15,7 +15,9 @@ import { branchName, leftoverCommand, supervisionOf, unconfirmedCleanup } from '
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { builderIdentity } from '../src/build.mjs';
+import { hashFile, walk } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
@@ -57,7 +59,7 @@ fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test',
 spawnSync('git', ['add', '-f', '.harness/active.json', '.harness/ledger.json'], { cwd: p, windowsHide: true });
 spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
 const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
-importHost(ROOT, builder, { HB_HOME: home });
+const host = importHost(ROOT, builder, { HB_HOME: home });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER }));
 const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, process.env[k]]));
@@ -65,9 +67,10 @@ Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.rep
 after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
+// A record file read while its writer appends can end mid-line; an unparsable line is simply not written yet.
+const jsonLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }) : []);
 const calls = (sub) => {
-  const f = path.join(STATE, 'argv.jsonl');
-  const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const all = jsonLines(path.join(STATE, 'argv.jsonl'));
   return sub ? all.filter((a) => a[0] === sub) : all;
 };
 // The supervisor's spend poll is a --verbose get; a launcher's confirmation read never is, so a launch that stops at
@@ -75,7 +78,7 @@ const calls = (sub) => {
 const launcherGets = () => calls('get').filter((a) => !a.includes('--verbose'));
 // EPERM means a process exists that this one may not signal; only ESRCH means it is gone.
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
-const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+const runsLines = () => jsonLines(path.join(p, '.harness/runs.jsonl'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Polls a condition the code reaches on its own; the limit only turns a missing event into a failure. It is generous
 // because the stand-in Archon starts in about a second on Windows and several suite files share the machine.
@@ -105,7 +108,11 @@ const server = net.createServer((sock) => {
 });
 await new Promise((r) => server.listen(PIPE, r));
 after(() => { server.close(); for (const sock of sockets) sock.destroy(); });
-const peer = (role) => until(() => peers.find((x) => x.role === role && !x.taken), `the stand-in ${role}`).then((x) => { x.taken = true; return x; });
+const peer = (role, launcher) => until(() => {
+  const found = peers.find((x) => x.role === role && !x.taken);
+  if (!found && launcher?.result) throw new Error(JSON.stringify(launcher.result));
+  return found;
+}, `the stand-in ${role}`).then((x) => { x.taken = true; return x; });
 
 // Everything a test starts is ended at its end, so no process or folder is left behind. Each record a started process
 // wrote about itself in STATE is ended separately, even after an assertion failed; the supervisor records itself too.
@@ -120,6 +127,7 @@ const cleanup = async () => {
   for (const sock of sockets) sock.destroy();
   peers.length = 0;
   await sleep(100);
+  fs.rmSync(path.join(root, 'arch'), { recursive: true, force: true });
   resetStandInDirectory(fs, STATE);
   publishStandInState(fs, STATE, { runs: [] });
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
@@ -140,6 +148,62 @@ async function finishDetached(result, detail) {
   run.sock.end();
   await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to finish');
   return fs.readFileSync(result.started.log, 'utf8');
+}
+
+const heartbeatCount = (log) => (fs.readFileSync(log, 'utf8').match(/heartbeat [0-9a-f]{24} /g) ?? []).length;
+const supervisorPidOf = (log) => Number(fs.readFileSync(log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null;
+const verdictLines = (run = UUID) => runsLines().filter((l) => l.run === run && l.verdict);
+const artifactOf = (transcript) => path.join(path.dirname(path.dirname(transcript)), 'artifacts/runs', UUID);
+const runRecordOf = (transcript) => path.join(artifactOf(transcript), 'run-record.json');
+// A run whose artifacts this release can verify: a real baseline commit and the release's provenance.
+function recordable(transcript = path.join(root, 'arch/logs', `${UUID}.jsonl`), worktree = p) {
+  const artifacts = artifactOf(transcript);
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+  return { transcript_path: transcript, working_path: worktree, checkout_baseline: { commit: baseline } };
+}
+// Every process whose parent chain reaches root, read from /proc (Linux only), so a kill of the launcher's tree is exact.
+function descendantsOf(rootPid) {
+  const parent = new Map();
+  for (const entry of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      const stat = fs.readFileSync(`/proc/${entry}/stat`, 'utf8');
+      parent.set(Number(entry), Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]));
+    } catch { /* the process ended */ }
+  }
+  const found = [];
+  for (const pid of parent.keys()) {
+    let p = parent.get(pid);
+    for (let n = 0; p && n < 64; n++) { if (p === rootPid) { found.push(pid); break; } p = parent.get(p); }
+  }
+  return found;
+}
+// A session leader that starts hb and stays alive, like a shell queue or a --wait caller: the launch runs in its tree.
+async function launchThroughSession(t, extra = []) {
+  const wrapper = `const { spawn } = require('node:child_process');
+const child = spawn(process.execPath, process.argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+let stdout = '', stderr = '';
+child.stdout.on('data', d => stdout += d);
+child.stderr.on('data', d => stderr += d);
+child.on('error', e => { process.stdout.write(JSON.stringify({ error: e.message }) + '\\n'); });
+child.on('close', code => { process.stdout.write(JSON.stringify({ code, stdout, stderr }) + '\\n'); });
+process.stdin.resume();`;
+  const child = spawn(process.execPath, ['-e', wrapper, path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', 'hornbook-selftest', 'x', '--no-worktree', '--project', p, ...extra],
+    { env: { ...process.env, HB_ACTOR: '' }, detached: true, windowsHide: true });
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) await endTree(child, { graceMs: 0 }); });
+  return child;
+}
+async function sessionLaunch(t) {
+  const child = await launchThroughSession(t);
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  await until(() => stdout.includes('\n') || child.exitCode !== null || child.signalCode !== null, 'the session launcher to return');
+  assert.ok(stdout.includes('\n'), stderr);
+  const launched = JSON.parse(stdout);
+  assert.equal(launched.code, 0, launched.stderr ?? launched.error);
+  return { child, result: JSON.parse(launched.stdout), stdout: () => stdout, stderr: () => stderr };
 }
 
 describe('hb run --detach starts a run that outlives its command', () => {
@@ -168,6 +232,20 @@ ${fs.readFileSync(log, 'utf8')}`);
     // The wait sees a real launch as supervised, which needs the launch line to name the log the supervisor writes to.
     await until(() => supervisionOf(p, UUID).spendEnforced, 'a spend check line');
     assert.equal(supervisionOf(p, UUID).state, 'supervised');
+  });
+
+  // DH-1152 B1: the supervisor is started with the launch environment, whose ARCHON_HOME is the selected engine's home.
+  // Its own reads must keep that home; deriving the legacy base pairs the selected engine with the 0.14.0 store.
+  test("the supervisor reads through the run's own engine home", async () => {
+    fs.writeFileSync(path.join(STATE, 'home.log'), '');
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const engineHome = path.join(process.env.ARCHON_HOME, 'hornbook-engines', 'test');
+    // Only the supervisor polls with --verbose; the launcher's confirmation is a plain get. Wait for a poll, then every
+    // run-list or spend read it made must name the engine home.
+    await until(() => jsonLines(path.join(STATE, 'homes.jsonl')).some((h) => h.argv.includes('--verbose')), 'a supervisor spend poll');
+    const reads = jsonLines(path.join(STATE, 'homes.jsonl')).filter((h) => h.argv[0] === 'runs' || h.argv.includes('--verbose'));
+    for (const row of reads) assert.equal(row.home, engineHome, JSON.stringify(row));
   });
 
   test('polling survives a forward wall clock jump after it starts', async () => {
@@ -215,11 +293,12 @@ ${fs.readFileSync(log, 'utf8')}`);
     const { pid } = await peer('run');
   });
 
-  test('a terminal failure appends a precise structured evidence pointer without provider content or a verdict', async () => {
+  test('a terminal failure appends a precise structured evidence pointer without provider content, and records the run', async () => {
     const r = await launch();
     assert.ok(r.started, JSON.stringify(r));
     const transcript = path.join(STATE, 'archon with spaces', 'logs', `${UUID}.jsonl`);
-    const evidence = path.join(STATE, 'archon with spaces', 'artifacts', 'runs', UUID, 'failure-source.json');
+    const artifacts = artifactOf(transcript);
+    const evidence = path.join(artifacts, 'failure-source.json');
     const secret = 'sk-provider-secret-must-stay-out';
     const raw = 'PRIVATE PROVIDER TRANSCRIPT';
     fs.mkdirSync(path.dirname(transcript), { recursive: true });
@@ -227,23 +306,29 @@ ${fs.readFileSync(log, 'utf8')}`);
     fs.writeFileSync(transcript, `${secret}\n${raw}`);
     fs.writeFileSync(evidence, JSON.stringify({ step: 'required-check', file: 'checks.json', cause: `${secret} ${raw}` }));
     fs.writeFileSync(path.join(path.dirname(evidence), 'checks.json'), JSON.stringify([{ name: secret, log: raw, exitCode: 1 }]));
-    const before = runsLines();
-    const log = await finishDetached(r, { status: 'failed', transcript_path: transcript, error: secret, nodes: [{ nodeId: 'required-check', state: 'failed', outputPreview: raw }] });
+    fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+    const log = await finishDetached(r, { status: 'failed', transcript_path: transcript, error: secret, working_path: p, checkout_baseline: { commit: baseline }, nodes: [{ nodeId: 'required-check', state: 'failed', outputPreview: raw }] });
     assert.ok(log.includes(`hb: run ${UUID} failed; structured failure evidence: ${JSON.stringify(evidence)}`), log);
     assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
     assert.ok(!log.includes(secret) && !log.includes(raw), 'the new diagnostic never copies evidence contents or provider fields');
-    assert.deepEqual(runsLines(), before, 'the supervisor still records no verdict or receipts');
+    // The supervisor records the ended run itself: one verdict line and the run record, with no --check call.
+    await until(() => fs.existsSync(runRecordOf(transcript)), 'the supervisor to record the failed run');
+    assert.deepEqual(verdictLines().map((l) => l.verdict), ['blocked']);
+    assert.equal(JSON.parse(fs.readFileSync(runRecordOf(transcript), 'utf8')).run, UUID);
     assert.equal(calls('cancel').length, 0);
   });
 
   for (const located of [false, true]) test(`a terminal failure says evidence is unavailable when ${located ? 'the retained files are missing' : 'its artifact location is missing'}`, async () => {
     const r = await launch();
     assert.ok(r.started, JSON.stringify(r));
-    const log = await finishDetached(r, { status: 'failed', ...(located && { transcript_path: path.join(STATE, 'absent', 'logs', `${UUID}.jsonl`) }) });
+    const transcript = located ? path.join(STATE, 'absent', 'logs', `${UUID}.jsonl`) : path.join(root, 'arch/logs', `${UUID}.jsonl`);
+    const log = await finishDetached(r, { status: 'failed', transcript_path: transcript, working_path: p, checkout_baseline: { commit: baseline } });
     assert.ok(log.includes(`hb: run ${UUID} failed; structured failure evidence unavailable`), log);
     assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
     assert.ok(!log.includes('structured failure evidence:'), 'no nonexistent evidence is offered');
-    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
+    // The run ended, so the supervisor records it even though the evidence pointer was unavailable.
+    await until(() => verdictLines().length > 0, 'the supervisor to record the ended run');
+    assert.deepEqual(verdictLines().map((l) => l.verdict), ['blocked']);
   });
 
   test('a terminal status read that hangs ends with a truthful unavailable diagnostic', async () => {
@@ -257,12 +342,33 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
   });
 
-  test('a terminal success adds no failure diagnostic and still records no verdict', async () => {
+  test('a terminal success adds no failure diagnostic and the supervisor records the run', async () => {
     const r = await launch();
     assert.ok(r.started, JSON.stringify(r));
-    const log = await finishDetached(r, { status: 'completed' });
+    const detail = { status: 'completed', ...recordable() };
+    const log = await finishDetached(r, detail);
     assert.ok(!log.includes('failure evidence') && !log.includes(`run ${UUID} failed`), log);
-    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
+    await until(() => fs.existsSync(runRecordOf(detail.transcript_path)), 'the supervisor to record the completed run');
+    assert.deepEqual(verdictLines().map((l) => l.verdict), ['blocked']);
+  });
+
+  test('a checked decision-pause still records its final verdict when the run ends', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    // The run pauses at a coordinator decision and a check records the pause, as the coordinator's playbook does.
+    const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(state.runs.find((row) => row.id === UUID), { status: 'paused', ...recordable() });
+    publishStandInState(fs, STATE, state);
+    const check = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:test', '--project', p], { encoding: 'utf8', env: process.env, windowsHide: true });
+    assert.deepEqual(verdictLines().map((l) => l.verdict), ['paused'], check.stderr || check.stdout);
+    // The answer resumes the same run and attempt; when the run then ends, the supervisor records the final verdict.
+    const answered = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(answered.runs.find((row) => row.id === UUID), { status: 'completed', completed_at: new Date().toISOString() });
+    publishStandInState(fs, STATE, answered);
+    const run = await peer('run');
+    run.sock.end();
+    await until(() => verdictLines().some((l) => l.verdict !== 'paused'), 'the supervisor to record the final verdict', 120000);
+    assert.deepEqual(verdictLines().map((l) => l.verdict), ['paused', 'blocked']);
   });
 
   test('the supervisor stops a detached run at its spend limit after the launch has returned, with the reason in runs.jsonl', async () => {
@@ -272,13 +378,15 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.equal(stop.run, UUID);
     assert.match(stop.stopped, /^run limit \$40\.00 of \$30\.00 reached/);
     await until(() => calls('cancel').length > 0, 'Archon cancel');
-    // Windows keeps a process's id readable while a handle to it is open, so the supervisor's end is seen in its log:
-    // after the cancel line it writes no more heartbeats.
+    // The supervisor's end is seen in its own record, not in the spawned intermediate's; after the cancel line it writes
+    // no more heartbeats.
+    const owner = await recordOf(`supervisor-${r.supervisorPid}.pid`);
     await until(() => fs.readFileSync(r.started.log, 'utf8').includes('process cleanup unconfirmed'), 'the cancel line');
-    const size = fs.statSync(r.started.log).size;
-    await sleep(400);
-    assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
-    assert.ok(!fs.readFileSync(r.started.log, 'utf8').includes('failure evidence'), 'a spend stop keeps its own reason');
+    await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to finish');
+    const text = fs.readFileSync(r.started.log, 'utf8');
+    const at = text.indexOf('process cleanup unconfirmed');
+    assert.ok(!text.slice(at).includes('heartbeat '), 'no heartbeat follows the cancel');
+    assert.ok(!text.includes('failure evidence'), 'a spend stop keeps its own reason');
   });
 });
 
@@ -333,6 +441,292 @@ process.stdin.resume();`;
   assert.equal(summary.status, 'completed');
   assert.notEqual(summary.verdict, 'running');
   assert.ok(fs.existsSync(path.join(artifacts, 'run-record.json')));
+});
+
+// AC #1 and #2: the supervisor leaves the launcher's process tree and records the ended run itself, with the launching
+// session gone and no --check call.
+test('a supervisor outside the launching session\'s process tree survives its kill and records the ended run', { skip: process.platform !== 'linux' }, async (t) => {
+  t.after(cleanup);
+  await cleanup();
+  // The status read hangs, so hb stays in the launcher while the session is killed: the launch is never confirmed here.
+  flag('get.hang');
+  const wrapper = await launchThroughSession(t, ['--as', 'claude:test']);
+  const line = await until(() => runsLines().find((l) => l.launch && l.run === UUID), 'the launch line', 60000);
+  const log = line.log;
+  const supervisor = supervisorPidOf(log);
+  assert.ok(supervisor && alive(supervisor), `the supervisor is running; log:\n${fs.readFileSync(log, 'utf8')}`);
+  const tree = descendantsOf(wrapper.pid);
+  assert.ok(!tree.includes(supervisor), `the supervisor (${supervisor}) is outside the launching session's process tree (${tree.join(', ') || 'none'})`);
+  const beats = heartbeatCount(log);
+  // A kill of the launcher's process tree, as a stopped shell queue does.
+  for (const pid of tree) { try { process.kill(pid, 'SIGKILL'); } catch { /* already ended */ } }
+  try { process.kill(wrapper.pid, 'SIGKILL'); } catch { /* already ended */ }
+  await until(() => wrapper.signalCode !== null || wrapper.exitCode !== null, 'the launching session to end', 30000);
+  fs.rmSync(path.join(STATE, 'get.hang'));
+  await until(() => heartbeatCount(log) > beats, 'a heartbeat after the launching session ended');
+  assert.ok(alive(supervisor), 'the supervisor survived its launcher');
+  // The run ends normally; with no check call the supervisor records it through the verified path.
+  flag('complete.on.signal');
+  const run = await peer('run');
+  const detail = { status: 'completed', ...recordable() };
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  Object.assign(state.runs.find((r) => r.id === UUID), detail);
+  publishStandInState(fs, STATE, state);
+  run.sock.write('complete');
+  try { await until(() => verdictLines().length > 0, 'the supervisor to record the run', 120000); }
+  catch (e) { throw new Error(`${e.message}\nLOG:\n${fs.readFileSync(log, 'utf8')}`); }
+  assert.deepEqual(verdictLines().map((l) => l.verdict), ['blocked']);
+  assert.equal(JSON.parse(fs.readFileSync(runRecordOf(detail.transcript_path), 'utf8')).run, UUID);
+});
+
+// AC #2, managed part: a task run recorded by its supervisor also writes its task run receipt.
+test('the supervisor records a managed task run and its task run receipt', async (t) => {
+  t.after(cleanup);
+  await cleanup();
+  const { project } = setup();
+  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
+  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+  git(project, 'add', '-f', '.harness');
+  git(project, 'commit', '-qm', 'activate test release');
+  git(project, 'push', '-q', 'origin', 'main');
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  // The stand-in does not record a task message, so the launch is left unconfirmed while the run goes on; the message
+  // the supervisor passed to Archon is then published on the run, as a real Archon would carry it.
+  const journal = path.join(project, '.harness/runs.jsonl');
+  const launchLine = () => (fs.existsSync(journal) ? fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse).find((l) => l.launch && l.run) : null);
+  const realNow = performance.now.bind(performance);
+  let start;
+  t.mock.method(performance, 'now', () => {
+    if (start === undefined) return (start = realNow());
+    return launchLine() ? start + FAST.confirmMs - 0.5 : start;
+  });
+  const r = await launchDetached(project, 'hornbook-task', '', { task: 'DH-1', actor: 'codex:w1', timing: FAST });
+  assert.match(r.error, /was named but its status was not read in time/);
+  const line = launchLine();
+  const runId = line.run;
+  const message = calls('run')[0].at(-1);
+  const proof = fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse).find((l) => l.run === runId && l.deliveryLaunch).deliveryLaunch;
+  const wt = path.join(root, 'managed-wt');
+  git(project, 'worktree', 'add', '-q', '-b', proof.branch, wt, proof.baseline);
+  const transcript = path.join(root, 'managed-arch/logs', `${runId}.jsonl`);
+  const artifacts = path.join(path.dirname(path.dirname(transcript)), 'artifacts/runs', runId);
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ run: runId, workflow: 'hornbook-task', task: message, branch: proof.branch,
+    baseline: proof.baseline, release: 'test', lockFingerprint, builder, claimBaseline: proof.claimBaseline, criteriaSnapshot: { id: 'DH-1', version: String(proof.version).slice(0, 12) } }));
+  const run = await peer('run');
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  Object.assign(state.runs.find((x) => x.id === runId), { status: 'completed', user_message: message, working_path: wt, checkout_baseline: { commit: proof.baseline }, transcript_path: transcript, nodes: [] });
+  publishStandInState(fs, STATE, state);
+  run.sock.end();
+  await until(() => fs.readFileSync(journal, 'utf8').split('\n').some((row) => { try { const line = JSON.parse(row); return line.run === runId && line.verdict; } catch { return false; } }), 'the supervisor to record the task run', 120000);
+  // The verdict line is written before the receipts; wait for the supervisor's own process to finish.
+  const owner = await recordOf(`supervisor-${supervisorPidOf(line.log)}.pid`);
+  await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to write the task run receipt', 120000);
+  const history = task(project, ['history', '--task', 'DH-1', '--json']);
+  const entry = history.history.find((item) => item.type === 'run');
+  assert.ok(entry, `the supervisor records the task run receipt; log:\n${fs.readFileSync(line.log, 'utf8')}`);
+  assert.equal(JSON.parse(git(project, 'show', `${history.ledger}:${entry.receipt}`)).run, runId);
+});
+
+// DoD #1: a run whose supervisor was killed is recorded by `hb run --check` with no extra flags.
+test('a run whose supervisor was killed is recorded by hb run --check with no extra flags', { skip: process.platform === 'win32' }, async (t) => {
+  t.after(cleanup);
+  await cleanup();
+  const r = await launch();
+  assert.ok(r.started, JSON.stringify(r));
+  const run = await peer('run');
+  const owner = await recordOf(`supervisor-${r.supervisorPid}.pid`);
+  await endRecordedPid(owner.pid, owner.startTime, { graceMs: 0 });
+  await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to end');
+  const detail = { status: 'completed', ...recordable() };
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  Object.assign(state.runs.find((x) => x.id === UUID), detail);
+  publishStandInState(fs, STATE, state);
+  run.sock.end();
+  await until(() => !alive(run.pid), 'the run process to end');
+  assert.ok(!fs.existsSync(runRecordOf(detail.transcript_path)), 'nothing recorded it before the check');
+  const check = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--check', UUID, '--as', 'test:me', '--project', p], { encoding: 'utf8', env: process.env, windowsHide: true });
+  assert.equal(check.status, 1, check.stderr);
+  const summary = JSON.parse(check.stdout);
+  assert.equal(summary.status, 'completed');
+  assert.notEqual(summary.verdict, 'running');
+  assert.ok(fs.existsSync(runRecordOf(detail.transcript_path)));
+});
+
+const launchCli = (project, ...args) => {
+  const child = spawn(process.execPath, [path.join(host, 'bin/hb.mjs'), ...args, '--project', project], {
+    env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const launcher = { child };
+  launcher.done = new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code) => {
+      launcher.result = { code, stdout, stderr };
+      resolve(launcher.result);
+    });
+  });
+  return launcher;
+};
+
+const positionalGroom = (project, id) => launchCli(project, 'run', 'hornbook-groom', id, '--as', 'claude:test', '--no-worktree', '--detach');
+const otherId = 'fedcba98-7654-4321-abcd-0123456789ab';
+const allowAnotherRun = () => {
+  for (const name of ['print.none', 'run.unlisted']) fs.rmSync(path.join(STATE, name), { force: true });
+  fs.writeFileSync(path.join(STATE, 'run.id'), otherId);
+};
+
+test('the task launch window stays locked before naming and until inventory visibility', async (t) => {
+  t.after(cleanup);
+  flag('print.none', 'run.unlisted');
+  const first = positionalGroom(p, 'DH-71');
+  t.after(() => endTree(first.child, { graceMs: 0 }));
+  const run = await peer('run');
+  allowAnotherRun();
+  const blocked = await positionalGroom(p, 'DH-71').done;
+  assert.equal(blocked.code, 1, 'a competing launch must refuse before Archon prints an ID');
+  assert.match(blocked.stderr, /delivery lock.*DH-71/);
+  assert.equal(calls('run').length, 1);
+  run.sock.write('name');
+  await until(() => runsLines().some((line) => line.run === UUID), 'the printed ID to be journaled');
+  const named = await positionalGroom(p, 'DH-71').done;
+  assert.equal(named.code, 1);
+  assert.match(named.stderr, new RegExp(UUID));
+  assert.equal(calls('run').length, 1, 'the printed ID does not release the lock');
+  publishStandInState(fs, STATE, { runs: [{ id: UUID, workflow_name: 'hornbook-groom', user_message: 'DH-71', status: 'running',
+    metadata: { execution_owner: { host: os.hostname(), pid: run.pid }, workflow_source: { origin: p } } }] });
+  assert.equal((await first.done).code, 0);
+  const unrelated = await positionalGroom(p, 'DH-72').done;
+  assert.equal(unrelated.code, 0, unrelated.stderr);
+  assert.equal(JSON.parse(unrelated.stdout).run, otherId);
+  assert.equal(calls('run').length, 2);
+});
+
+function deliveryProject() {
+  const { project } = setup();
+  const release = path.join(project, '.harness/releases/test');
+  fs.cpSync(relDir, release, { recursive: true });
+  fs.cpSync(path.join(project, '.harness/bin'), path.join(release, 'bin'), { recursive: true });
+  const releaseFile = path.join(release, 'release.json');
+  const installed = { ...JSON.parse(fs.readFileSync(releaseFile, 'utf8')), content: releaseContent(release) };
+  fs.writeFileSync(releaseFile, JSON.stringify(installed));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content: installed.content, lockFingerprint, builder }));
+  installWorkflows(project, release);
+  const preexisting = Object.fromEntries(walk(path.join(project, '.harness/bin'))
+    .map((file) => [`.harness/bin/${file}`, hashFile(path.join(project, '.harness/bin', file))]));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), reused: {}, preexisting }));
+  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin', '.archon/workflows/hornbook/hornbook-selftest/hornbook-selftest.yaml');
+  git(project, 'commit', '-qm', 'activate test release');
+  git(project, 'push', '-q', 'origin', 'main');
+  return project;
+}
+
+for (const foreground of [true, false]) test(`the naming barrier covers ${foreground ? 'delivery before run' : 'run before delivery'}`, async (t) => {
+  t.after(cleanup);
+  const project = deliveryProject();
+  const ledgerGroom = () => launchCli(project, 'run', 'hornbook-groom', '--task', 'DH-1', '--as', 'claude:coord');
+  const deliverGroom = () => launchCli(project, 'deliver', 'DH-1', '--as', 'claude:coord', '--admission', 'fixture capacity');
+  const [start, compete] = foreground ? [deliverGroom, ledgerGroom] : [ledgerGroom, deliverGroom];
+  flag('print.none', 'run.unlisted');
+  const first = start();
+  t.after(() => endTree(first.child, { graceMs: 0 }));
+  const who = await peer('run', first);
+  allowAnotherRun();
+  flag('run.completes');
+  const early = await compete().done;
+  assert.match(early.stderr + early.stdout, /delivery lock.*DH-1/);
+  assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the ID is printed');
+  who.sock.write('name');
+  const journal = path.join(project, '.harness/runs.jsonl');
+  await until(() => fs.existsSync(journal) && fs.readFileSync(journal, 'utf8').includes(UUID), 'the printed ID to be journaled');
+  const named = await compete().done;
+  assert.match(named.stderr + named.stdout, new RegExp(UUID));
+  assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the printed ID is listed');
+  const message = calls('run')[0].at(-1);
+  publishStandInState(fs, STATE, { runs: [{ id: UUID, workflow_name: 'hornbook-groom', user_message: message, status: 'running',
+    metadata: { execution_owner: { host: os.hostname(), pid: who.pid }, workflow_source: { origin: project } } }] });
+  if (foreground) {
+    await until(() => !fs.existsSync(path.join(project, '.git/hb/delivery.lock')), 'the project lock to be released');
+  } else assert.equal((await first.done).code, 0);
+  assert.equal((await positionalGroom(project, 'DH-2').done).code, 0);
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  state.runs.find((row) => row.id === UUID).status = 'completed';
+  publishStandInState(fs, STATE, state);
+  who.sock.end();
+  await first.done;
+});
+
+test('a complete scope fallback distinguishes a linked worktree from a foreign task and refuses an incomplete list', async (t) => {
+  t.after(cleanup);
+  const linked = path.join(root, 'inventory-link'), foreign = path.join(root, 'inventory-foreign');
+  git(p, 'worktree', 'add', '--detach', linked, 'HEAD');
+  fs.mkdirSync(foreign);
+  git(foreign, 'init', '-q');
+  flag('runs.fallback');
+  let answer = await positionalGroom(p, 'DH-77').done;
+  assert.equal(answer.code, 0, answer.stderr);
+  assert.equal(calls('run').length, 1, 'a first task groom succeeds on an empty scope fallback');
+  const row = (origin, workflow_name) => ({ id: otherId, workflow_name, status: 'paused', user_message: 'DH-73', metadata: { workflow_source: { origin } } });
+  publishStandInState(fs, STATE, { runs: [row(linked, 'hornbook-task')] });
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 1, 'a paused build of the same task blocks a groom across linked worktrees');
+  assert.match(answer.stderr, new RegExp(`hb run --check ${otherId}`));
+  assert.equal(calls('run').length, 1);
+  publishStandInState(fs, STATE, { runs: [row(path.join(root, 'unknown-checkout'), 'hornbook-groom')] });
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 1);
+  assert.match(answer.stderr, /cannot attribute potentially conflicting run/);
+  assert.equal(calls('run').length, 1);
+  const liveBuild = { ...row(linked, 'hornbook-task'), id: '01234567-89ab-4cde-abcd-0123456789ab',
+    status: 'running', user_message: 'Backlog task DH-75 (version abc): Other task' };
+  const staleBuild = { id: '22222222-3333-4444-8555-666666666666', workflow_name: 'hornbook-task', status: 'running',
+    user_message: 'Backlog task DH-73 (version abc): Stale task',
+    metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID }, workflow_source: { origin: linked } } };
+  publishStandInState(fs, STATE, { runs: [row(foreign, 'hornbook-groom'), liveBuild, staleBuild] });
+  flag('runs.incomplete');
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 1);
+  assert.match(answer.stderr, /complete Archon run inventory/);
+  assert.equal(calls('run').length, 1);
+  fs.unlinkSync(path.join(STATE, 'runs.incomplete'));
+  fs.writeFileSync(path.join(STATE, 'run.id'), '33333333-4444-4555-8666-777777777777');
+  answer = await positionalGroom(p, 'DH-73').done;
+  assert.equal(answer.code, 0, answer.stderr);
+  assert.equal(calls('run').length, 2, 'a foreign groom, unrelated live build and proven stale run do not block a launch');
+  const invalid = path.join(p, '.git/hb/launch-DH-76.json');
+  fs.writeFileSync(invalid, 'null');
+  t.after(() => fs.rmSync(invalid, { force: true }));
+  answer = await positionalGroom(p, 'DH-76').done;
+  assert.equal(answer.code, 1);
+  assert.match(answer.stderr, /invalid task launch attempt/);
+  assert.equal(calls('run').length, 2, 'invalid attempt evidence cannot be treated as absence');
+});
+
+test('a linked worktree cannot race an attempt after its detached launcher exits', async (t) => {
+  t.after(cleanup);
+  const linked = path.join(root, 'attempt-link');
+  git(p, 'worktree', 'add', '--detach', linked, 'HEAD');
+  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(linked, '.harness/releases/test'), { recursive: true });
+  flag('print.none', 'run.unlisted', 'runs.fallback');
+  const first = positionalGroom(p, 'DH-74');
+  t.after(() => endTree(first.child, { graceMs: 0 }));
+  const run = await peer('run');
+  assert.equal(first.child.kill('SIGKILL'), true, 'only the original launcher exits');
+  await first.done;
+  allowAnotherRun();
+  const held = await positionalGroom(linked, 'DH-74').done;
+  assert.equal(held.code, 1, 'the first Archon process can still register');
+  assert.match(held.stderr, /^hb: launch deferred: launch attempt for DH-74 may still register/m);
+  assert.equal(calls('run').length, 1);
+  run.sock.end();
+  await until(() => startTimeOf(run.pid) !== run.startTime, 'the unnamed Archon process to exit');
+  const retry = await positionalGroom(linked, 'DH-74').done;
+  assert.equal(retry.code, 0, retry.stderr);
+  assert.equal(calls('run').length, 2);
 });
 
 // The record a stand-in process wrote about itself in STATE: a bounded wait, so a missing record fails the case.
@@ -602,14 +996,8 @@ for (const remaining of [0.5, 0]) {
 }
 
 test('expired confirmation preserves the actual task delivery launch proof', async (t) => {
-  const { project } = setup();
+  const project = deliveryProject();
   t.after(cleanup);
-  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
-  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
-  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
-  git(project, 'add', '-f', '.harness/ledger.json');
-  git(project, 'commit', '-qm', 'activate test release');
-  git(project, 'push', '-q', 'origin', 'main');
   makeReady(project, 'DH-1');
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   const journal = path.join(project, '.harness/runs.jsonl');

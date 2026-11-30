@@ -24,6 +24,8 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 - A backlog in your own repository, on the `hb/backlog` Git branch, with every approval, review and acceptance recorded.
 - Ready-made workflows that refine a task, build it, review it and land it, with checks between the steps.
 - A choice of model for each step, and spend limits per run, per step and per day.
+- `hb metrics` compares delivery between periods: run counts, interruptions and time lost, lead and cycle time, time by stage, waits on a person's decision, work in progress and throughput, and token and USD usage by task, step and model. See [measuring task flow](docs/guide/runs.md#measuring-task-flow-from-ledger-history) and [comparing local run counts](docs/guide/runs.md#comparing-local-run-counts).
+- `hb brief` and `hb doctor` show each subscription account's quota used, remaining share and reset, warn at 80% and 95% used, and `hb pump` paces new runs to last until the reset. See [subscription quota](docs/guide.md#subscription-quota).
 - One command, `hb`, to set it up, run the work and keep the harness up to date.
 
 ## How work moves
@@ -32,7 +34,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 
 <p align="center"><em>Every task passes the same eight stages. The full route and the fast lane differ only in REFINING and REVIEW, and both need the product owner's approval into READY.</em></p>
 
-Most tasks take the **full route**: in REFINING an agent drafts the task, two independent reviewers grill the draft, and the product owner approves it into READY. The **fast lane** is for eligible small fixes within the project's limits: the coordinator or product owner records the fast-lane selection in place of the full groom and its grills, and the same product owner approval moves the task to READY. On both routes the claimant builds the change and an independent reviewer checks it; a fast-lane change also needs the coordinator's or product owner's attestation of the reviewed diff before it lands. The coordinator or product owner then verifies and lands the checked change, alone or in a batch checked as one combined candidate, and the owner decides whether to accept it. A bug fix starts with a test that reproduces the bug.
+Most tasks take the **full route**: in REFINING an agent drafts the task, two independent reviewers grill the draft, and the product owner approves it into READY. The **fast lane** is for eligible small fixes within the project's limits: the coordinator or product owner records the fast-lane selection in place of the full groom and its grills, and the same product owner approval moves the task to READY. On both routes the claimant builds the change and an independent reviewer checks it; a fast-lane change also needs the coordinator's or product owner's attestation of the reviewed diff before it lands. The coordinator or product owner then verifies and lands the checked change, alone or in a batch checked as one combined candidate, and the owner decides whether to accept it. A bug fix starts with a test that reproduces the bug. When a build needs a decision, it pauses in place: the coordinator records the answer with the product owner's authority, and the same run continues, so a decision never restarts the work.
 
 ## How it fits together
 
@@ -40,7 +42,7 @@ Most tasks take the **full route**: in REFINING an agent drafts the task, two in
 
 <p align="center"><em>The Hornbook builder makes a versioned release for your project; its workflows read and record tasks and decisions in the project's Git ledger.</em></p>
 
-Archon runs the individual workflow steps; Hornbook supplies the releases, task records and gates around those runs. A project keeps using its active release until its coordinator chooses to upgrade.
+Archon runs the individual workflow steps; Hornbook supplies the releases, task records and gates around those runs. A project keeps using its active release until its coordinator chooses to upgrade. After a release, `hb run` and `hb deliver` bring a claimed task branch to the active release themselves when the merge is clean; a conflict stops with the conflicting files named, and `hb pump`'s failed-start refresh remains the fallback ([Keeping the harness up to date](docs/guide/updating.md#keeping-the-harness-up-to-date)).
 
 ## Quickstart
 
@@ -53,6 +55,8 @@ You need:
 - Approval for model spend: model usage can cost money, so review the default limits before a paid run.
 
 From the parent directory of your project, clone Hornbook locally and use its CLI. Replace the clone URL and actor with your own. This setup does not run an AI workflow.
+
+To keep this project's builder on a specific version and update it by tag, see [A clone of hb for one project](docs/guide/getting-started.md#a-clone-of-hb-for-one-project). Running the clone by path is its own kind of install: `hb doctor` reports it as this project's own clone, still warns about a different `hb` on PATH but gives it no global-install step, and when the clone is older than the release's builder the refusal says to fetch tags in the clone and check out that builder's version tag (or a newer one) there.
 
 ```sh
 git clone <hornbook-url> hornbook

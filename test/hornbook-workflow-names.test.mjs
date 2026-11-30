@@ -306,6 +306,70 @@ test('old task and groom verdicts use their own gates after activation and deliv
   assert.equal(readJson(path.join(build.artifacts, 'provenance.json')).workflow, oldTask);
 });
 
+test('a completed 0.17.1 groom is recorded after the rollback to the 0.14.0 routing release', () => {
+  const { project, root } = setup(1);
+  const home = path.join(root, 'home');
+  // A dedicated Archon base keeps the 0.17.1 engine home out of the person's own home.
+  const archonHome = path.join(root, 'archon-home');
+  fs.mkdirSync(path.join(archonHome, 'hornbook-engines/0.17.1'), { recursive: true });
+  const toolsFor = (version) => ({ archon: { version, bin: { [PLATFORM]: path.basename(process.execPath) } } });
+  for (const version of ['0.14.0', '0.17.1']) {
+    const file = path.join(home, `.dev-harness/tools/archon/${version}`, path.basename(process.execPath));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.copyFileSync(process.execPath, file);
+  }
+  fixtureRelease(project, 'routing-0.14.0', OLD_WORKFLOW_LAYOUT, gates, { tools: toolsFor('0.14.0'), withBacklog: true });
+  saveMain(project, 'routing release');
+  // The candidate release the groom started on, committed before the run so its baseline records it.
+  const candidate = fixtureRelease(project, 'candidate-0.17.1', OLD_WORKFLOW_LAYOUT, gates, { tools: toolsFor('0.17.1'), withBacklog: true });
+  saveMain(project, 'candidate release');
+  const baseline = git(project, 'rev-parse', 'HEAD');
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const taskBaseline = git(project, 'rev-parse', 'origin/hb/task/DH-1');
+  const wt = path.join(root, 'old-run');
+  git(project, 'worktree', 'add', '-q', '-b', 'hb/hornbook-groom-77', wt, taskBaseline);
+  writeFile(path.join(wt, 'src/dh-1/owned.txt'), 'change\n');
+  git(wt, 'add', 'src');
+  git(wt, 'commit', '-qm', 'run change');
+  const run = '22222222-3333-4444-8555-666666666666';
+  const artifacts = path.join(root, 'archon/artifacts/runs', run);
+  writeJson(path.join(artifacts, 'provenance.json'), { run, workflow: oldGroom, baseline, branch: 'main', release: candidate.id, lockFingerprint: candidate.lockFingerprint, builder: candidate.builder });
+  const detail = { id: run, workflow_name: oldGroom, status: 'completed', user_message: '',
+    checkout_baseline: { commit: baseline }, working_path: wt, nodes: gates[oldGroom].map((nodeId) => ({ nodeId, state: 'completed' })),
+    transcript_path: path.join(root, 'archon/logs', `${run}.jsonl`) };
+  const fixture = path.join(root, 'archon-fixtures.json');
+  writeJson(fixture, { [run]: detail });
+  // Only the run's own 0.17.1 home answers; the rolled-back 0.14.0 home has no such record.
+  const marker = path.join(root, 'read-from-0.17.1-home');
+  const shim = path.join(root, 'archon.cjs');
+  writeFile(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+    const fs = require('fs');
+    const data = JSON.parse(fs.readFileSync(${JSON.stringify(fixture)}, 'utf8'));
+    const own = String(process.env.ARCHON_HOME || '').endsWith('hornbook-engines/0.17.1');
+    const args = process.argv.slice(1);
+    if (own && args[1] === 'get' && args[2] === ${JSON.stringify(run)}) fs.writeFileSync(${JSON.stringify(marker)}, process.env.ARCHON_HOME);
+    if (args[1] === 'runs') return process.stdout.write(JSON.stringify(own ? { runs: Object.values(data), total: 1 } : { runs: [], total: 0 })), process.exit(0);
+    process.stdout.write(JSON.stringify(own ? data[args[2]] ?? data[run] : {}));
+    process.exit(0);
+  }\n`);
+  importHost(ROOT, candidate.builder, { HB_HOME: home });
+  // The coordinator commits the rollback activation; both the committed HEAD and the active release pin 0.14.0.
+  fixtureRelease(project, 'routing-0.14.0-rollback', OLD_WORKFLOW_LAYOUT, gates, { tools: toolsFor('0.14.0'), withBacklog: true });
+  saveMain(project, 'rollback activation');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8')).release, 'routing-0.14.0-rollback');
+  const env = { ...process.env, HB_HOME: home, ARCHON_HOME: archonHome, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
+  const result = cli(project, ['run', '--check', run, '--as', 'codex:w1', '--json'], env);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const out = JSON.parse(result.stdout);
+  assert.equal(out.verdict, 'passed', result.stdout + result.stderr);
+  assert.equal(out.gates['previous-final'], 'completed');
+  assert.equal(readJson(path.join(artifacts, 'run-record.json')).workflow, oldGroom);
+  assert.equal(readJson(path.join(artifacts, 'provenance.json')).release, candidate.id);
+  assert.ok(fs.existsSync(marker), 'the record was read from the run\'s own 0.17.1 home');
+  assert.equal(fs.readFileSync(marker, 'utf8'), path.join(archonHome, 'hornbook-engines/0.17.1'));
+});
+
 test('active source and documentation use the current workflow names and managed paths', () => {
   const namesCopies = ['src/names.mjs', 'components/backlog/lib/names.mjs', 'components/workflows/.shared/names.mjs'];
   const copies = namesCopies.map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8'));

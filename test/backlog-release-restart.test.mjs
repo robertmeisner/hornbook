@@ -3,9 +3,27 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { advance, fixtures, git, makeProject, run, sameInClone, stageOf, task, tmp } from './backlog-helpers.mjs';
+import { advance, fixtures, git, makeProject, run, sameInClone, sharedSnapshot, stageOf, task, tmp } from './backlog-helpers.mjs';
 
 const FUTURE = '2100-01-01T00:00:00.000Z';
+// A DONE task delivered without workflow runs, shared by every run like fixtures.at: the release below is what this
+// file checks, not how the stage was reached.
+const doneWithoutRuns = () => sharedSnapshot('release-restart done without runs', () => {
+  const p = fixtures.claimed();
+  advance(p.project, 'DH-1', 'DONE', { runs: false });
+  return p;
+});
+// The migrated pair the release checks read, built once and shared like the other fixtures.
+const migratedPair = () => sharedSnapshot('release-restart migrated pair', () => {
+  const p = makeProject();
+  task(p.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  const md = path.join(tmp(), 'backlog.md');
+  fs.writeFileSync(md, '# Backlog\n\n## DH-1: Old work\n\n- **Outcome:** shipped.\n\n## DH-2: Current work\n\n- **Outcome:** in flight.\n');
+  const base = git(p.project, 'rev-parse', 'HEAD');
+  task(p.project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-1=claude:old,hb/task/DH-1,${base}`,
+    '--claim', `DH-2=claude:old,hb/task/DH-2,${base}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+  return p;
+});
 const status = (p, id = 'DH-1') => task(p, ['status', id, '--json']);
 const allOk = (s) => s.gates.every((g) => g.ok);
 const release = (p, id = 'DH-1') => run(p, ['release', id, '--reason', 'work is in the release'], { as: 'claude:coord' });
@@ -16,16 +34,15 @@ const typesAfter = (p, id, type) => {
 
 describe('finished releases', () => {
   test('a task delivered without workflow runs, released at DONE, stays DONE', () => {
-    const { project } = fixtures.claimed();
-    advance(project, 'DH-1', 'DONE', { runs: false });
+    const { project } = doneWithoutRuns();
     assert.equal(JSON.parse(run(project, ['release', 'DH-1', '--reason', 'x', '--json'], { as: 'claude:coord' }).stdout).finished, true);
     assert.equal(stageOf(project, 'DH-1'), 'DONE');
   });
 
   test('an unfinished release restarts the task; DH-20 shape: new baseline, DONE, then a finished release', () => {
-    const { root, remote, project } = fixtures.claimed();
+    // The shared REVIEW state holds the same claimed task and its run and review receipts.
+    const { root, remote, project } = fixtures.at('REVIEW');
     const first = status(project).batchBaseline;
-    advance(project, 'DH-1', 'REVIEW');
     const res = release(project);
     assert.match(res.stdout, /released DH-1; it needs a new PO decision \(ready\) before it can be claimed again/);
     assert.match(res.stderr, /note: DH-1 moved from REVIEW to REFINING \(unfinished release\)/);
@@ -49,13 +66,7 @@ describe('finished releases', () => {
   });
 
   test('migrated tasks: a released DONE task stays DONE without a claim; a released IMPLEMENTING one drops', () => {
-    const { project } = makeProject();
-    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    const md = path.join(tmp(), 'backlog.md');
-    fs.writeFileSync(md, '# Backlog\n\n## DH-1: Old work\n\n- **Outcome:** shipped.\n\n## DH-2: Current work\n\n- **Outcome:** in flight.\n');
-    const base = git(project, 'rev-parse', 'HEAD');
-    task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-1=claude:old,hb/task/DH-1,${base}`,
-      '--claim', `DH-2=claude:old,hb/task/DH-2,${base}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    const { project } = migratedPair();
     assert.deepEqual(task(project, ['who', '--json']).claims.map((c) => c.task), ['DH-2']);
     assert.ok(task(project, ['status', 'DH-1', '--json']).claim);
     assert.match(release(project, 'DH-1').stdout, /stays DONE/);

@@ -1,7 +1,8 @@
 // hb run --detach: starts a run under a supervisor process that outlives the command, confirms the run and prints its id.
-// The supervisor runs `archon workflow run`, appends one launch line to the state folder's runs.jsonl once Archon names the run,
-// writes a heartbeat and a spend-check line to its log while the run goes, and enforces the spend limits. Nothing here
-// records receipts: a later hb run --wait or --check does that.
+// The supervisor starts outside the launcher's process tree, runs `archon workflow run`, appends one launch line to the
+// state folder's runs.jsonl once Archon names the run, writes a heartbeat and a spend-check line to its log while the run
+// goes, and enforces the spend limits. When the run ends it records the result through the verified check, with the
+// launch's actor when one was given; a run whose supervisor died is recorded by a later hb run --check or by hb pump.
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import net from 'node:net';
@@ -9,15 +10,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
-import { settleLaunch } from './integrate.mjs';
+import { ACTIVE, appendAdvice, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, gone, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
+import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { statePath } from './names.mjs';
+import { currentWorkflow, statePath } from './names.mjs';
 import { restoreBaseView } from './archon-gitconfig.mjs';
 import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
 import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
+
+import { beginTaskAttempt, deferredLaunch, handoffTaskAttempt, launchTaskId, matchingTaskRun, printedRun as idInLog, spawnTaskArchon, takeTaskLaunchLock, taskLaunchInventory } from './task-launch.mjs';
 
 const HERE = compiled ? path.join(builderRoot, 'src/detach.mjs') : fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -60,10 +63,11 @@ export async function cancelDetached(project, run) {
 // is a run that had ended under another name; the command still fails, because nothing here confirms the process
 // cleanup, but its message says what is true (the `ended` mark keeps it from being worded as an unconfirmed
 // cancellation). A run Archon still reports active, or no status at all, is the unconfirmed case; the supervisor's advice
-// text (what it saved, what is left, what abandon does, DH-934) follows its message, and an empty text adds nothing.
+// text (what it saved, what is left, what abandon does, DH-934) follows its message, and an empty text adds nothing. A
+// confirmed cancellation carries the delivery note of the commits its run branch held, when the supervisor gave one.
 export function cancelOutcome(run, status, result, text) {
   const cleanup = result ?? unconfirmedCleanup();
-  if (status === 'cancelled') return { run, status, cleanup: result ?? 'unknown' };
+  if (status === 'cancelled') return { run, status, cleanup: result ?? 'unknown', ...(text ? { text } : {}) };
   if (status === 'failed' || status === 'completed') {
     throw Object.assign(new Error(`the run had already ended as ${status}: Archon reports run ${run} ${status}, not cancelled; ${cleanup}`), { ended: true });
   }
@@ -79,24 +83,85 @@ function namesTask(detail, task) {
   return (words[0] === 'Backlog' && words[1] === 'task' ? words[2] : words[0]) === task;
 }
 
-// The run id Archon printed into this launch's log, when the log has one; it is named in failure messages.
-function idInLog(log) {
-  try { return fs.readFileSync(log, 'utf8').match(RUN_ID)?.[1] ?? null; } catch { return null; }
+// The supervisor's own pid, from the line it writes as soon as it starts; null before that line.
+function supervisorPidIn(log) {
+  try { return Number(fs.readFileSync(log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null; } catch { return null; }
 }
+
+// Whether the supervisor has written the line that Archon exited. The supervisor may stay alive after that to record
+// the ended run, so a launcher or recovery that needs Archon's end reads this instead of the supervisor's liveness.
+const archonExitedIn = (log) => {
+  try { return /^archon exited /m.test(fs.readFileSync(log, 'utf8')); } catch { return false; }
+};
+
+// Starts the supervisor outside this launcher's process tree. On POSIX a short-lived stager reads the spec, starts the
+// supervisor detached with its own session and process group, and exits, so the supervisor is reparented and a kill of the
+// launcher's tree (a parent walk, its shell or a queue) never reaches it. It waits for the supervisor to take the launch
+// attempt over before it exits, so the attempt never names the stager's dead pid while Archon starts. The stager runs
+// without NODE_OPTIONS, which some setups use to preload code that would end it; the supervisor gets that value back.
+// Windows keeps the direct spawn: it has no reparenting, and its job object already keeps the child detached.
+const STAGER = `const { spawn } = require('node:child_process');
+let spec = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => { spec += d; });
+process.stdin.on('error', () => process.exit(1));
+process.stdin.on('end', () => {
+  const env = { ...process.env };
+  const options = env.HB_STAGE_NODE_OPTIONS;
+  delete env.HB_STAGE_NODE_OPTIONS;
+  if (options) env.NODE_OPTIONS = options; else delete env.NODE_OPTIONS;
+  const child = spawn(process.execPath, [process.argv[1], '--supervise'], { stdio: ['pipe', 'inherit', 'inherit', 'ipc'], detached: true, windowsHide: true, env });
+  child.stdin.on('error', () => {});
+  child.on('message', () => process.exit(0));
+  child.on('exit', () => process.exit(0));
+  child.stdin.end(spec);
+});`;
+function startSupervisor(project, env, log) {
+  const fd = fs.openSync(log, 'a');
+  try {
+    if (process.platform === 'win32') return spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, ...startEnv(env), detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+    const stager = { ...env, HB_STAGE_NODE_OPTIONS: env.NODE_OPTIONS ?? '' };
+    delete stager.NODE_OPTIONS;
+    return spawn(process.execPath, ['-e', STAGER, HERE], { cwd: project, env: stager, ...startEnv(stager), detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+  } finally { fs.closeSync(fd); }
+}
+
 
 // Starts the supervisor with the spec on its stdin and waits for the run to be confirmed, without retrying. Returns
 // { noWork } when nothing launches, { error } with one reason when the launch is not confirmed, or { started } with the
 // run's id. The spawn environment carries the provider token; the spec does not.
 export async function launchDetached(project, workflow, message, opts = {}) {
+  const id = launchTaskId(workflow, opts.task, message);
+  if (!id) return startDetached(project, workflow, message, opts);
+  const inventory = (timeout = () => undefined) => taskLaunchInventory(project, id, (dir, args) => archonJson(dir, args, timeout()));
+  let release;
+  try {
+    release = takeTaskLaunchLock(project, id, opts.actor);
+    const guard = { id, inventory, release };
+    guard.check = () => {
+      const state = resolveTaskLaunch(project, id, opts.actor, inventory);
+      if (state.pending) throw deferredLaunch(state.pending);
+      const conflict = matchingTaskRun(state.rows, id, opts.actor);
+      if (conflict) throw deferredLaunch(conflict.reason);
+      guard.rows = state.rows;
+    };
+    return await startDetached(project, workflow, message, opts, guard);
+  } catch (error) {
+    if (error.launchDeferred) return { error: error.message, deferred: true };
+    throw error;
+  } finally { release?.(); }
+}
+
+async function startDetached(project, workflow, message, opts, guardedTaskLaunch) {
   const timing = { ...TIMING, ...opts.timing };
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
-  const prep = prepareRun(project, workflow, message, { ...opts, launchId: launch });
+  const prep = prepareRun(project, workflow, message, { ...opts, launchId: launch, guardedTaskLaunch });
   if (prep.noWork) return { noWork: prep.noWork };
   const token = randomBytes(12).toString('hex');
   const log = statePath(project, `last-run-${launch}.log`);
   const spec = {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
-    launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task,
+    launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, actor: opts.actor,
     ...(prep.boundary ? { boundary: prep.boundary } : { args: [...prep.where, prep.message] }),
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, log, timing,
     // The supervisor owns the run message folder and the per-run workflow source once it starts; it removes them when
@@ -107,13 +172,14 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     ...(prep.view && { view: prep.view }),
   };
   let child;
+  let attempt;
   try {
+    if (guardedTaskLaunch) attempt = beginTaskAttempt(project, guardedTaskLaunch.id, workflow, prep.message, guardedTaskLaunch.rows, log, prep.deliveryLaunch);
     const fd = fs.openSync(log, 'a');
     try {
       if (prep.boundary) fs.writeSync(fd, 'protected launch\n');
       // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
-      const env = prep.boundary ? {} : { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig };
-      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, ...startEnv(env), detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+      child = startSupervisor(project, prep.boundary ? {} : { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, log);
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(prep.messageFile?.dir);
@@ -121,36 +187,73 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     if (prep.boundary) finishBoundary(prep.boundary, { code: 1, status: null });
     throw e;
   }
-  let exit = null;
+  let exited = null;
+  // The deadline bounds every wait and read: none starts after it, and none runs past it.
+  const deadline = performance.now() + timing.confirmMs;
   // Until the supervisor writes its pid line it has taken neither folder; a supervisor that never started, or exited
-  // before that line, leaves them to this launcher.
+  // before that line, leaves them to this launcher. A stager that exits cleanly may still have a supervisor starting, so
+  // the folders are kept until the confirmation deadline.
   const removeUnowned = () => {
-    let owned = false;
-    try { owned = fs.readFileSync(log, 'utf8').includes(`supervisor-pid ${child.pid}`); } catch { /* no log yet */ }
-    if (owned) return;
+    if (supervisorPidIn(log)) return;
     removeMessageFile(prep.messageFile?.dir);
     removeTempDir(prep.workflowSourceDir);
     restoreBaseView(project, prep.view, null, true);
     if (prep.boundary) finishBoundary(prep.boundary, { code: 1, status: null });
   };
-  child.on('exit', (code, signal) => { exit = { code, signal }; removeUnowned(); });
-  child.on('error', (e) => { exit = { error: e.message }; removeUnowned(); });
+  // The intermediate this launcher spawned may exit at once; only the supervisor's pid line shows its own liveness.
+  const supervisorState = () => {
+    if (archonExitedIn(log)) return 'exited';
+    const pid = supervisorPidIn(log);
+    if (pid) return gone(pid) ? 'exited' : 'live';
+    // A stager that could not run the supervisor reports the same reason the direct spawn's exit did.
+    if (exited?.error || (exited?.code !== 0 && exited?.signal === null)) return 'exited';
+    // A clean stager exit may still precede the supervisor's pid line on a loaded machine: wait the whole confirmation.
+    if (exited && performance.now() >= deadline) return 'failed';
+    return 'starting';
+  };
+  child.on('exit', (code, signal) => { exited = { code, signal }; });
+  child.on('error', (e) => { exited = { error: e.message }; removeUnowned(); });
   child.stdin.on('error', () => {});
+  if (attempt && child.pid) {
+    try {
+      handoffTaskAttempt(attempt, child.pid);
+      spec.attempt = attempt;
+    } catch (error) {
+      child.stdin.end();
+      await new Promise((resolve) => child.once('close', resolve));
+      return { error: error.message, deferred: true };
+    }
+  }
   child.stdin.end(JSON.stringify(spec));
   // The pipe must not keep this command alive once the run is confirmed. Bun's pipe has no unref; it closes once written.
   child.stdin.unref?.();
   child.unref();
-  const fail = (reason, id = idInLog(log)) => ({
-    error: `${reason}; the run may have started; log: ${log}${id ? `; once it is confirmed, wait for it with: hb run --wait ${id} --as ${opts.actor ?? '<you>'}` : ''}${prep.launch ? `; recover the integration launch with: hb run --recover-launch ${prep.launch.launch} --as ${opts.actor ?? '<you>'}` : ''}`,
-    supervisorPid: child.pid,
-  });
-  // The deadline bounds every wait and read: none starts after it, and none runs past it.
-  const deadline = performance.now() + timing.confirmMs;
+  let visibility;
+  const confirmVisibility = (named) => {
+    if (!attempt || visibility?.settled) return;
+    const timeout = () => {
+      const remaining = Math.floor(Math.min(timing.readMs, deadline - performance.now()));
+      if (remaining < 1) throw new Error('launch confirmation expired');
+      return remaining;
+    };
+    try { visibility = resolveTaskLaunch(project, guardedTaskLaunch.id, opts.actor, () => guardedTaskLaunch.inventory(timeout), { named }); }
+    catch { return; } // Retain the attempt for the next lock holder.
+    if (visibility.settled) guardedTaskLaunch.release();
+  };
+  const fail = (reason, id = idInLog(log)) => {
+    removeUnowned();
+    return {
+      error: `${reason}; the run may have started; log: ${log}${id ? `; once it is confirmed, wait for it with: hb run --wait ${id} --as ${opts.actor ?? '<you>'}` : ''}${prep.launch ? `; recover the integration launch with: hb run --recover-launch ${prep.launch.launch} --as ${opts.actor ?? '<you>'}` : ''}`,
+      supervisorPid: supervisorPidIn(log), ...(attempt && { deferred: !visibility?.settled || !!visibility.row }),
+    };
+  };
   let line;
   for (;;) {
     line = launchLine(project, (r) => r.launch === launch);
     if (line) break;
-    if (exit) return fail('Archon exited before naming a run');
+    const state = supervisorState();
+    if (state === 'exited') { confirmVisibility(); return fail('Archon exited before naming a run'); }
+    if (state === 'failed') { confirmVisibility(); return fail('the supervisor did not start'); }
     if (performance.now() >= deadline) return fail('no confirmation within 5 minutes');
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
   }
@@ -158,14 +261,24 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     const remaining = deadline - performance.now();
     const timeout = Math.floor(Math.min(timing.readMs, remaining));
     if (timeout < 1) return fail(`no confirmation within 5 minutes: run ${line.run} was named but its status was not read in time`, line.run);
-    const detail = prep.boundary ? boundaryStatus(prep.boundary, line.run) : archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], timeout, prep.plain);
+    if (attempt && !visibility?.settled) {
+      confirmVisibility(line.run);
+      if (!visibility?.row) {
+        if (visibility?.settled) return fail('Archon exited without a matching run', line.run);
+        await sleep(Math.min(1000, Math.max(0, deadline - performance.now())));
+        continue;
+      }
+    }
+    const statusTimeout = Math.floor(Math.min(timing.readMs, deadline - performance.now()));
+    if (statusTimeout < 1) continue;
+    const detail = prep.boundary ? boundaryStatus(prep.boundary, line.run) : archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], statusTimeout, prep.plain);
     if (detail) {
       if (detail.workflow_name !== workflow) return fail(`the run named is a different workflow (${detail.workflow_name}, not ${workflow})`, line.run);
       if (prep.launch && detail.user_message !== prep.message) return fail('the integration run does not carry the pinned launch message', line.run);
       if (!namesTask(detail, opts.task)) return fail(`the run named does not carry task ${opts.task}`, line.run);
       if (prep.launch) settleLaunch(project, prep.launch, line.run);
       return { started: { run: line.run, workflow, status: detail.status, launch, log, ...(prep.boundary && { stepBoundary: true }),
-        wait: `hb run --wait ${line.run} --as ${opts.actor ?? '<you>'}` }, supervisorPid: child.pid };
+        wait: `hb run --wait ${line.run} --as ${opts.actor ?? '<you>'}` }, supervisorPid: supervisorPidIn(log) };
     }
     await sleep(Math.min(1000, Math.max(0, deadline - performance.now())));
   }
@@ -225,7 +338,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     }
   } catch (error) { removeMessageFile(messageFile?.dir); throw error; }
   const spec = {
-    launch, token, host: os.hostname(), project, bin: prep.bin, workflow,
+    launch, token, host: os.hostname(), project, bin: prep.bin, workflow, actor: prep.actor,
     // --resume works the same run id, so the supervisor learns it up front; --adopt names a new run and the supervisor
     // reads its id from Archon's output.
     argv: adopt ? ['workflow', 'run', workflow, argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
@@ -243,34 +356,47 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       // A continued run gets what a new run gets: the read-only backlog, HB_CLI and hb on PATH (envForRun).
       // A resumed run learns its attempt from HB_RESUME_ATTEMPT: its implement gate judges a coordinator stop again only then.
       const env = { ...(prep.envForRun ?? prep.env), HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig, ...(!adopt && { HB_RESUME_ATTEMPT: String(attempt) }) };
-      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, ...startEnv(env), detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+      child = startSupervisor(project, env, log);
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(messageFile?.dir);
     throw e;
   }
-  let exit = null;
+  let exited = null;
+  const deadline = performance.now() + timing.confirmMs;
   const removeUnownedMessage = () => {
-    if (!messageFile) return;
-    let owned = false;
-    try { owned = fs.readFileSync(log, 'utf8').includes(`supervisor-pid ${child.pid}`); } catch { /* no log yet */ }
-    if (!owned) removeMessageFile(messageFile.dir);
+    if (!messageFile || supervisorPidIn(log)) return;
+    removeMessageFile(messageFile.dir);
   };
-  child.on('exit', (code, signal) => { exit = { code, signal }; removeUnownedMessage(); });
-  child.on('error', (e) => { exit = { error: e.message }; removeUnownedMessage(); });
+  const supervisorState = () => {
+    if (archonExitedIn(log)) return 'exited';
+    const pid = supervisorPidIn(log);
+    if (pid) return gone(pid) ? 'exited' : 'live';
+    // A stager that could not run the supervisor reports the same reason the direct spawn's exit did.
+    if (exited?.error || (exited?.code !== 0 && exited?.signal === null)) return 'exited';
+    // A clean stager exit may still precede the supervisor's pid line on a loaded machine: wait the whole confirmation.
+    if (exited && performance.now() >= deadline) return 'failed';
+    return 'starting';
+  };
+  // The intermediate this launcher spawned may exit at once; only the supervisor's pid line shows its own liveness.
+  child.on('exit', (code, signal) => { exited = { code, signal }; });
+  child.on('error', (e) => { exited = { error: e.message }; removeUnownedMessage(); });
   child.stdin.on('error', () => {});
   child.stdin.end(JSON.stringify(spec));
   child.stdin.unref?.();
   child.unref();
-  const deadline = performance.now() + timing.confirmMs;
   const remaining = (cap) => Math.max(1, Math.floor(Math.min(cap, deadline - performance.now())));
-  const fail = (reason, id = adopt ? launchLine(project, (r) => r.launch === launch)?.run ?? null : prep.runId) => ({
-    error: `${reason}; the worktree and its uncommitted files are kept; read the run again with: hb run --check ${id ?? prep.runId} --as ${prep.actor}`,
-    run: id, mode: prep.mode, attempt, log, supervisorPid: child.pid,
-  });
-  const gone = () => {
-    if (!exit) return null;
-    return exit.error ? `error: ${exit.error}` : `code ${exit.code ?? 'none'}, signal ${exit.signal ?? 'none'}`;
+  const fail = (reason, id = adopt ? launchLine(project, (r) => r.launch === launch)?.run ?? null : prep.runId) => {
+    removeUnownedMessage();
+    return {
+      error: `${reason}; the worktree and its uncommitted files are kept; read the run again with: hb run --check ${id ?? prep.runId} --as ${prep.actor}`,
+      run: id, mode: prep.mode, attempt, log, supervisorPid: supervisorPidIn(log),
+    };
+  };
+  // Another supervisor may have exited before it named an adopted run; the run itself is not live yet.
+  const endedNow = () => {
+    if (!exited) return null;
+    return exited.error ? `error: ${exited.error}` : `code ${exited.code ?? 'none'}, signal ${exited.signal ?? 'none'}`;
   };
   if (adopt) {
     for (;;) {
@@ -284,11 +410,11 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
           const at = new Date().toISOString();
           appendRunsLine(project, { ...row, state: 'started', continuedBy: line.run, at });
           appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
-          return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: child.pid };
+          return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
         }
       }
-      const ended = gone();
-      if (ended) return fail(`the adoption was not confirmed: Archon exited (${ended})`);
+      if (supervisorState() === 'exited') return fail(`the adoption was not confirmed: Archon exited (${endedNow()})`);
+      if (supervisorState() === 'failed') return fail('the supervisor did not start');
       if (performance.now() >= deadline) return fail('no adopted run was confirmed within 5 minutes');
       await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
     }
@@ -303,10 +429,10 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       // The recovered supervisor replaces the original one as the run's watcher; its line is what --cancel connects to.
       appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
-      return { started: { run: prep.runId, workflow, status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: child.pid };
+      return { started: { run: prep.runId, workflow, status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
     }
-    const ended = gone();
-    if (ended) return fail(`the resume of run ${prep.runId} was not accepted: Archon exited (${ended})`);
+    if (supervisorState() === 'exited') return fail(`the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})`);
+    if (supervisorState() === 'failed') return fail('the supervisor did not start');
     if (performance.now() >= deadline) return fail(`run ${prep.runId} did not report a resumed state within 5 minutes; it may still be starting`);
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
   }
@@ -358,19 +484,24 @@ const readStdin = () => new Promise((resolve, reject) => {
   process.stdin.on('error', reject);
 });
 
-// The supervisor: runs the workflow, names it in the launch line, keeps its log alive and enforces the spend limits. It
-// exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
+// The supervisor: runs the workflow, names it in the launch line, keeps its log alive, enforces the spend limits and, once
+// Archon exits, records the ended run through the verified check. Its log is also where a wait reads its heartbeats and
+// diagnostics.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, workflowSourceDir, timing, boundary, view } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, workflowSourceDir, timing, boundary, view, attempt, actor } = spec;
   // The detached launcher created the run message folder and the per-run workflow source and hands them to this supervisor,
   // which removes them after Archon has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
   if (workflowSourceDir) process.on('exit', () => removeTempDir(workflowSourceDir));
   if (view) process.on('exit', () => restoreBaseView(project, view, null, true));
   const out = (text) => fs.writeSync(1, text);
+  // The channel to the stager is this supervisor's own and must not reach the run child.
+  delete process.env.NODE_CHANNEL_FD;
   const env = runEnvOf(process.env);
   delete process.env.HB_RUN_GIT_CONFIG_GLOBAL;
+  // The run child and its steps keep the read-only backlog; the supervisor's own recording of the ended run writes to it.
+  delete process.env.HB_READONLY;
   const plain = boundary ? null : archonEnv();
   // A resume works a run id that is known before Archon starts, so it writes no new launch line; a recovery of either mode
   // still names its mode and attempt on any line it writes.
@@ -403,10 +534,15 @@ export async function supervise() {
   const beat = () => out(`heartbeat ${token} ${new Date().toISOString()}\n`);
   out(`supervisor-pid ${process.pid}\n`);
   beat();
+  // The launcher handed the attempt to the stager that started this supervisor; take it over before Archon starts so the
+  // attempt names a live process even if the launcher and the stager are gone (a stopped queue). The stager waits for
+  // this message before it exits, so the attempt never names its dead pid with no handoff.
+  if (attempt) { try { handoffTaskAttempt(attempt, process.pid); } catch { /* spawnTaskArchon hands it to Archon below */ } }
+  try { process.send?.('owned', () => {}); } catch { /* the stager is already gone */ }
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env } };
-  const child = spawn(command.bin, command.args, { cwd: project, env: command.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
+  const child = spawnTaskArchon(attempt, command.bin, command.args, { cwd: project, env: command.env, detached: DETACHED });
   const end = () => {
     if (!boundary) return endTree(child);
     // unshare relays its death to namespace PID 1, whose death ends every member.
@@ -483,6 +619,8 @@ export async function supervise() {
   const finish = async (code) => {
     if (finishing) return;
     finishing = true;
+    // The launcher or recovery may wait on Archon's end; it never has to wait for the recording that follows.
+    out(`archon exited ${code ?? 'none'}\n`);
     clearTimeout(namingTimer);
     clearInterval(beatTimer);
     clearInterval(spendTimer);
@@ -518,8 +656,9 @@ export async function supervise() {
       if (status !== null) cleanup = cleanupResult(bin, project, runId, plain, timing.readMs);
     }
     if (limited) out(`${appendAdvice(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}`, text)}\n`);
+    // The status the recording below reads; the diagnostic uses it too.
+    const detail = !boundary && runId ? await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs) : null;
     if (!boundary && !limited && !clients.length && runId) {
-      const detail = await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
       const check = `hb run --check ${runId} --as <you> to verify and record the result`;
       if (detail?.status === 'failed') {
         const file = failureEvidence(detail, runId);
@@ -530,10 +669,35 @@ export async function supervise() {
     }
     server.close();
     if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }
-    const deadline = setTimeout(() => process.exit(code ?? 1), 2000);
-    await Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, text, proof: proof(token, challenge, status) }), resolve))));
-    clearTimeout(deadline);
+    // Answer a cancel caller before a recording that may take minutes.
+    await Promise.race([
+      Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, text, proof: proof(token, challenge, status) }), resolve)))),
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ]);
+    // A run Archon reports ended records its own result through the verified check, with the launch's actor when given.
+    // The record lock makes a concurrent wait or check harmless; an already recorded run changes nothing. A refusal stays
+    // in the log for the coordinator. An integration is never recorded here: finishing it pushes the candidate to the
+    // integration branch, which stays the coordinator's explicit `hb run --check`.
+    if (!boundary && runId && actor && currentWorkflow(detail?.workflow_name) !== INTEGRATE &&
+        ['completed', 'failed', 'cancelled'].includes(detail?.status) && !recordedVerdict()) {
+      try { await checkRun(project, runId, actor); }
+      catch (e) { out(`hb: recording run ${runId} was refused: ${e.message}; run hb run --check ${runId} --as ${actor} to verify and record the result\n`); }
+    }
     process.exit(code ?? 1);
+  };
+  // Whether a terminal verdict line for this run and this attempt is already in runs.jsonl: recording it again would
+  // change nothing. A paused line records no receipt, so a run that pauses, is checked and is then answered must record
+  // again when it ends. A resumed run keeps its id, so an earlier attempt's verdict must not stand in for this one.
+  const currentAttempt = Number(continuation?.attempt) || 0;
+  const recordedVerdict = () => {
+    try {
+      return fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').some((line) => {
+        try {
+          const row = JSON.parse(line);
+          return row.run === runId && (Number(row.attempt) || 0) === currentAttempt && ['passed', 'blocked', 'cancelled', 'continued'].includes(row.verdict);
+        } catch { return false; }
+      });
+    } catch { return false; }
   };
   child.on('error', (e) => { out(`hb: cannot start Archon: ${e.message}\n`); finish(1); });
   child.on(boundary ? 'close' : 'exit', (code) => setTimeout(async () => { await findRun().catch(() => {}); finish(code); }, 200));

@@ -78,7 +78,7 @@ test('task fixture groups input by task and UTC day, scoped per project, with mi
   assert.equal(json.status, 0, json.stderr);
   const [pa, pb] = JSON.parse(json.stdout).projects;
   assert.deepEqual(snapshot(a.project), before);
-  assert.deepEqual(pa.coverage.ledger, { status: 'readable', invalid: 0 });
+  assert.deepEqual(pa.coverage.receipts, { status: 'readable', invalid: 0 });
   const day = (date, next) => ({ since: date === '2026-11-01' ? '2026-11-01T12:00:00.000Z' : `${date}T00:00:00.000Z`, until: `${next}T00:00:00.000Z` });
   assert.deepEqual(pick(pa.current, 'task.input'), [
     [{}, 111, 3, 3], [{ task: 'APP-1' }, 100, 1, 1], [{ task: null }, 11, 2, 2],
@@ -90,7 +90,7 @@ test('task fixture groups input by task and UTC day, scoped per project, with mi
     [{}, 40, 1, 1], [{ task: 'APP-1' }, 40, 1, 1],
     [day('2026-10-30', '2026-10-31'), 40, 1, 1], [{ task: 'APP-1', ...day('2026-10-30', '2026-10-31') }, 40, 1, 1],
   ]);
-  assert.deepEqual(pb.coverage.ledger, { status: 'missing', invalid: 0 });
+  assert.deepEqual(pb.coverage.receipts, { status: 'missing', invalid: 0 });
   assert.deepEqual(pick(pb.current, 'task.input'), [
     [{}, 60, 1, 1], [{ task: 'APP-1' }, 60, 1, 1],
     [day('2026-11-03', '2026-11-04'), 60, 1, 1], [{ task: 'APP-1', ...day('2026-11-03', '2026-11-04') }, 60, 1, 1],

@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.276 466b15a64f688fb08fe9660d797831111d4b8f2e2e356df113065336bbfec636
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.286 1d5c23903db3be476e983afe6ad53104cef00b4ee89584f2154dafd9b8c4b2b9
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -52,25 +52,25 @@ nodes:
         wholeChangeRead: { type: boolean }
       required: [selected, newFindings, wholeChangeRead]
       additionalProperties: false
-    maxBudgetUsd: 15
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
-      You have no earlier context and you decide nothing: you recheck, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It names the recheck target, the selected findings and why the target needs a recheck. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/, the task is in $ARTIFACTS_DIR/evidence/task.json, and the task file itself is copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
+      You have no earlier context and you decide nothing: you recheck, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It names the recheck target, the selected findings and why the target needs a recheck; for "subject": "code" it also holds "mergeScope": null, or { from, merges } naming the integration-branch merges that follow the last independent review or code recheck when those merges are all that is new. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/, the task is in $ARTIFACTS_DIR/evidence/task.json, and the task file itself is copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
 
       Read the whole target, not only the findings:
       - For "subject": "task", read the task file at the captured version: its outcome, scope, exclusions, acceptance criteria, definition of done and plan, and the source receipts' findings. Judge whether the task is clear, complete and consistent enough to build.
-      - For "subject": "code", read the task and the complete change with git diff <batchBaseline> <head>, using the captured values in selection.json. Read affected code and tests at <head> with git show <head>:<path>. List merges with git rev-list --merges <batchBaseline>..<head> and inspect each with git show --remerge-diff <merge>, including conflict resolutions. Judge against the task, not the current checkout. If the baseline or any required evidence is unavailable, return a blocker explaining what could not be read.
+      - For "subject": "code", read the task and, when "mergeScope" is null, the complete change with git diff <batchBaseline> <head>, using the captured values in selection.json. Read affected code and tests at <head> with git show <head>:<path>. List merges with git rev-list --merges <batchBaseline>..<head> and inspect each with git show --remerge-diff <merge>, including conflict resolutions. Judge against the task, not the current checkout. If the baseline or any required evidence is unavailable, return a blocker explaining what could not be read.
 
       For "subject": "code", selection.json also holds "merges" (the merges of that range, as git rev-list --merges lists them) and "covered": null, or { receipt, hash, head, base, merges }, the latest recheck whose reviewer proved it read the whole change at covered.head. It decides what is a blocker, not what you read:
       - When "covered" is null, review the whole change for blockers, as above.
       - When "covered" is set, that code was already read in full, so a new blocker is only a defect caused by the change from covered.head to <head> (git diff <covered.head> <head>), or by a merge in "merges" that is not in covered.merges, including a conflict resolution and including one that shows on an unchanged line, or irreversible data loss or security loss reachable from an input. Any other new defect in covered code is a should finding: report it, never drop it and never call it a blocker.
       - Either way, a defect a merge merely inherited from an integration parent, not caused by the task or by the merge, is outside the review: do not report it.
-      - You still read the whole change and every merge, and return every selected finding exactly once.
+      - When "mergeScope" is set, read the task and each merge in "mergeScope.merges" with git show --remerge-diff <merge> instead of the complete change: a new finding must be a defect in one of those conflict resolutions, and the "covered" severity rule still decides whether it is a blocker or a should finding. When "mergeScope" is null you still read the whole change and every merge, and return every selected finding exactly once.
 
-      "wholeChangeRead": answer true only for "subject": "code", only when you read the whole change from <batchBaseline> to <head>, inspected every merge in "merges" and found nothing unreadable; otherwise, and for "subject": "task", answer false.
+      When "mergeScope" is set, answer "wholeChangeRead": false. Otherwise answer true only for "subject": "code", only when you read the whole change from <batchBaseline> to <head>, inspected every merge in "merges" and found nothing unreadable; otherwise, and for "subject": "task", answer false.
 
       For each entry in "findings" (the selected findings), decide unresolved: true when it is still a real problem for this target, false when it is fixed or does not apply. Give a short note with each answer: what still fails when true, or why it is fixed or does not apply when false. Keep its receipt and finding id unchanged.
-      For "newFindings", add a blocker or should finding the target itself has, with a new id and the text that a reader needs. Do not repeat an unresolved selected finding's id, and do not report nits. Return every selected finding exactly once and every new finding with id, severity and text. Do not edit anything.
+      For "newFindings", add a blocker or should finding the target itself has, with a new id and the text that a reader needs. A blocker is a defect that the task's acceptance criteria or a normal supported use reaches, one that weakens the tests guarding the change, or one that loses data, breaks security or breaks the build.
+      A defect that only a rare case reaches — a platform or route the project does not test, a corrupted or partial repository, or an unusual input nobody reported — is a should finding with a proposed follow-up title, not a blocker; data loss, security loss and a broken build still block. Where the covered rule above already decides severity, it still decides, and this bar applies wherever it leaves severity open. Do not repeat an unresolved selected finding's id, and do not report nits. Return every selected finding exactly once and every new finding with id, severity and text. Do not edit anything.
   - id: save-proposal
     depends_on: [review]
     bash: |
@@ -85,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.276 466b15a64f688fb08fe9660d797831111d4b8f2e2e356df113065336bbfec636
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.286 1d5c23903db3be476e983afe6ad53104cef00b4ee89584f2154dafd9b8c4b2b9
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

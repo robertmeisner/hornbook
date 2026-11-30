@@ -1,16 +1,25 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, commitOnTaskBranch, makeReady, refine, setup, task } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, makeReady, refine, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const FUTURE = '2100-01-01T00:00:00.000Z';
-// One READY task per entry, created in order, so ordinals follow the entries.
+// One READY task per entry, in one migrate write: the claims and stages below are what this file checks, not how a
+// task reaches READY.
 function readyTasks(paths) {
   const { project } = setup(0);
-  for (const [id, p] of Object.entries(paths)) {
-    task(project, ['new', id], { as: 'claude:coord' });
-    refine(project, id, 'claude:coord', { path: p });
-    makeReady(project, id);
-  }
+  const tasks = Object.entries(paths).map(([id, p], i) => ({
+    meta: {
+      id, title: id, labels: [], dependencies: [], ordinal: i + 1,
+      po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents',
+      baseline: 'main', integration: 'main', environment: 'local', paths: [p], permissions: 'none',
+    },
+    sections: {
+      description: `Do ${id}.`, scope: 'The change.', excluded: 'Everything else.',
+      acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: 'Build it',
+    },
+    legacyStage: 'READY', history: `migrated test fixture ${id}`,
+  }));
+  task(project, ['migrate', '--manifest', writeJsonFile(tmp(), 'ready.json', { schema: 1, tasks }), '--json'], { as: 'claude:coord' });
   return project;
 }
 const overlaps = (project) => task(project, ['groom', '--json', '--no-fetch']).findings.filter((f) => f.rule === 'overlap').map((f) => `${f.task}: ${f.message}`).sort();

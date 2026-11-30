@@ -56,14 +56,16 @@ test("deepseek-only puts every AI step of this repository's workflows on claude/
   await build(project({ modelSet: 'deepseek-only', agents: ['claude'] }));
 });
 
-test('a deepseek-only build maps every fixture step to claude/deepseek-flash and renders only the model differently', async () => {
+test('a deepseek-only build maps every fixture step to claude/deepseek-flash, renders no step cap and changes only the model', async () => {
   const ds = await build(project({ modelSet: 'deepseek-only' }));
   const rel = releaseOf(ds.dir);
   assert.deepEqual(rel.archon.models, every(DS));
   assert.deepEqual(rel.archon.providers, ['claude']);
   assert.equal(rel.archon.modelSource, 'set:deepseek-only');
   const claude = await build(project({ modelSet: 'claude-only' }));
-  const expected = flowOf(claude.dir).replaceAll('model: "opus"', 'model: "deepseek-flash"');
+  const expected = flowOf(claude.dir)
+    .replaceAll('model: "opus"', 'model: "deepseek-flash"')
+    .replace(/^ *maxBudgetUsd: .*\n/gm, '');
   assert.notEqual(expected, flowOf(claude.dir));
   assert.equal(flowOf(ds.dir), expected);
 });
@@ -149,7 +151,7 @@ function filesUnder(dir) {
 }
 
 test('hb run gives the fake Archon the DeepSeek environment, stops without the key, and writes no copy of it', async () => {
-  const vars = ['NODE_OPTIONS', 'HB_HOME', 'DEEPSEEK_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', ...MODEL_VARS, ...CREDENTIALS];
+  const vars = ['NODE_OPTIONS', 'HB_HOME', 'DEEPSEEK_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'HB_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', ...MODEL_VARS, ...CREDENTIALS];
   const previous = Object.fromEntries(vars.map((k) => [k, process.env[k]]));
   const sentinel = `  sk-dh95-sentinel-${process.pid}  `;
   const run = async (archon) => {
@@ -163,7 +165,7 @@ test('hb run gives the fake Archon the DeepSeek environment, stops without the k
     return { ...s, error, calls: fs.existsSync(calls) ? read(calls).trim().split('\n').map((l) => JSON.parse(l)) : null, env: fs.existsSync(envFile) ? readJson(envFile) : null };
   };
   try {
-    for (const k of [...MODEL_VARS, 'ANTHROPIC_AUTH_TOKEN']) delete process.env[k];
+    for (const k of ['HB_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', ...MODEL_VARS, 'ANTHROPIC_AUTH_TOKEN']) delete process.env[k];
     Object.assign(process.env, { ANTHROPIC_API_KEY: 'anthropic-made-up', CLAUDE_API_KEY: 'claude-made-up', CLAUDE_CODE_OAUTH_TOKEN: 'oauth-made-up', ANTHROPIC_BASE_URL: 'https://example.invalid' });
 
     delete process.env.DEEPSEEK_API_KEY;

@@ -129,7 +129,8 @@ test('pinned private checkout: the pinned Archon cuts the run worktree at the ex
   // Without the view, Archon's origin is the public remote, which does not have the private task branch.
   const refused = runArchon('probe-public');
   assert.notEqual(refused.status, 0, refused.stdout + refused.stderr);
-  assert.match(refused.stdout + refused.stderr, /not found on remote 'origin'/);
+  // 0.14.0 said "not found on remote 'origin'"; 0.17.1 names the branch it could not read.
+  assert.match(refused.stdout + refused.stderr, /not found on remote 'origin'|Cannot read origin\/hb\/task\/DH-1, the base branch/);
   const fetched = fetchBranch(f.p, 'hb/task/DH-1', f.route);
   assert.equal(git(f.p, 'rev-parse', fetched.ref), tip);
   const view = workflowBaseView(f.p, f.route, 'hb/task/DH-1', tip);

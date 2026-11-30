@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { engineHome } from './archon-home.mjs';
 import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
 import { toolPath } from './tools.mjs';
@@ -231,18 +232,26 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   return { release: found.release, dir: found.dir, builder: active.builder };
 }
 
-// Bind the terminal recovery to the engine proven by both releases, and recheck it before each query or write.
+// The Archon record contracts this reader can prove. A run is read with the engine and home its own release pinned
+// (DH-1152), while the query and the active release are each verified against their own recorded identity, so a
+// rollback to another engine leaves the historical record readable.
+export const RECOVERY_ENGINES = ['0.14.0', '0.17.1'];
+
 export function recoveryBinding(project, query, active, historical = query) {
   const identity = (bound) => {
     const tool = releaseTools(bound.release, bound.dir).archon;
     const lock = JSON.parse(fs.readFileSync(path.join(bound.dir, RELEASE_LOCK), 'utf8'));
-    if (!tool || tool.version !== '0.14.0') throw new Error('recovery requires the verified Archon 0.14.0 record contract');
+    if (!tool || !RECOVERY_ENGINES.includes(tool.version)) {
+      throw new Error(`recovery requires a verified Archon record contract (${RECOVERY_ENGINES.join(' or ')}); this release pins ${tool?.version ?? 'no Archon version'}`);
+    }
     return { tool, component: lock.components.archon, platform: `${process.platform}-${process.arch}` };
   };
   const originalActive = readActive(project);
-  const expected = identity(query);
-  if (!same(expected, identity(active)) || !same(expected, identity(historical))) throw new Error('unsupported external-engine change: historical, active and verified query engine identities differ');
-  const bin = fs.realpathSync(toolPath('archon', expected.tool));
+  identity(query);
+  identity(active);
+  const source = identity(historical);
+  const bin = fs.realpathSync(toolPath('archon', source.tool));
+  const home = engineHome(source.tool.version);
   const binaryHash = hashFile(bin);
   const releases = [query, active, historical].map((bound) => ({ ...bound, lockHash: hashFile(path.join(bound.dir, RELEASE_LOCK)) }));
   const verify = () => {
@@ -252,11 +261,11 @@ export function recoveryBinding(project, query, active, historical = query) {
         const now = readRelease(project, bound.release.id);
         if (now.missing || now.mismatch || !same(now.release, bound.release) || hashFile(path.join(bound.dir, RELEASE_LOCK)) !== bound.lockHash) throw new Error('verified release or lock changed');
       }
-      if (fs.realpathSync(toolPath('archon', expected.tool)) !== bin || hashFile(bin) !== binaryHash) throw new Error('query engine changed');
+      if (fs.realpathSync(toolPath('archon', source.tool)) !== bin || hashFile(bin) !== binaryHash) throw new Error('run engine changed');
     } catch (e) {
       throw Object.assign(new Error(`recovery binding invalidated (${e.message}); stop recording and inspect any completed writes`), { recoveryBinding: true });
     }
   };
   verify();
-  return { bin, verify };
+  return { bin, home, verify };
 }

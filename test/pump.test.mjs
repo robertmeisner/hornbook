@@ -7,7 +7,7 @@ import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
-import { launchingTasks, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
+import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -26,13 +26,23 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 // `running` is what hb's own run records list as running; null when they cannot be read. `launches` is what they show
 // being launched: { tasks, unnamed }, nothing by default; a test may change it between reads. `stages` is a task's
 // stage as read again just before its groom; REFINING with no condition by default.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {} } = {}) {
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {} } = {}) {
   const calls = [], lines = [];
   const boundStarts = [];
   let n = 0;
   const io = {
     runs: () => (runs instanceof Error ? (() => { throw runs; })() : runs.map((r) => ({ ...r }))),
     recorded: () => new Map(Object.entries(recorded)),
+    // A paused decision run: its items and the ones already answered, per run id; false when it is another pause.
+    decision(id) {
+      const d = decisions[id];
+      if (d instanceof Error) throw d;
+      return d ?? { decision: false };
+    },
+    answer(id) {
+      calls.push(`answer ${id}`);
+      return { run: id, answers: 1 };
+    },
     check(id) {
       calls.push(`check ${id}`);
       const out = checks[id] ?? { verdict: 'passed' };
@@ -117,6 +127,24 @@ test("only this project's runs are counted, and a run whose process is gone is n
   assert.throws(() => projectRuns([{ id: 'x', workflow_name: 'hornbook-task', status: 'mystery' }], checkout), /cannot read \(x, status mystery\)/);
 });
 
+test('an active run left by a moved or deleted checkout is named once and does not stop the cycle', async () => {
+  const project = path.join(TEST_TMP, 'inventory-project');
+  fs.mkdirSync(path.join(project, '.git'), { recursive: true });
+  const own = { id: 'own', workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-1 (version 1): x', started_at: at(5), metadata: { workflow_source: { origin: project } } };
+  // Another project's paused groom whose checkout is gone: Archon's all-projects list shows it, no repository claims it.
+  const leftover = { id: 'leftover', workflow_name: 'hornbook-groom', status: 'paused', user_message: 'DH-7', started_at: at(50), working_path: path.join(TEST_TMP, 'inventory-gone') };
+  const read = (_dir, args) => { const runs = args.includes('--all') ? [own, leftover] : [own]; return { runs, total: runs.length }; };
+  const runs = inventoryRuns(project, read);
+  assert.deepEqual(runs.map((r) => r.id), ['own']);
+  assert.deepEqual(runs.unattributed, ['leftover']);
+  const p = fake({ ready: ['DH-2'] });
+  p.io.runs = () => inventoryRuns(project, read);
+  assert.deepEqual(await p.cycle(2, 0), { builds: 2, grooms: 0 });
+  assert.deepEqual(p.calls, ['claim DH-2', 'start hornbook-task DH-2']);
+  await p.cycle(2, 0);
+  assert.equal(p.lines.filter((l) => l.startsWith('run leftover is active but cannot be attributed')).length, 1, p.lines.join('\n'));
+});
+
 test('an ended run is recorded once; a cancelled, an old, a recorded and an integration run are not', async () => {
   const p = fake({
     runs: [
@@ -133,6 +161,15 @@ test('an ended run is recorded once; a cancelled, an old, a recorded and an inte
   assert.ok(p.lines.includes('recorded DH-1 hornbook-task task-don: passed'), p.lines.join('\n'));
   assert.ok(p.lines.includes('recorded DH-2 hornbook-groom groom-fa: blocked (gate draft is failed)'), p.lines.join('\n'));
   assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: integration run integrate of DH-6 ended; finish it with hb run --check integrate --as ${ACTOR}`]);
+});
+
+// DoD #2: one pump cycle records an ended run it did not start whose supervisor is gone (nothing live watches it).
+test('one pump cycle records an ended run it did not start whose supervisor is gone', async () => {
+  const orphan = { ...run('orphan', 'task', 'DH-1', 'completed'), live: false, stale: false };
+  const p = fake({ runs: [orphan] });
+  await p.cycle(1, 0);
+  assert.deepEqual(p.calls, ['check orphan']);
+  assert.deepEqual(p.lines.filter((l) => l.startsWith('recorded DH-1')), ['recorded DH-1 hornbook-task orphan: passed']);
 });
 
 test('a run that cannot be recorded, a paused run and a stale run each need the coordinator, once', async () => {
@@ -344,6 +381,173 @@ test('a deferred build holds its refresh if a competing run or launch appears du
     assert.deepEqual(p.calls.slice(3), ['start hornbook-task DH-10', 'refresh DH-10', 'start hornbook-task DH-10']);
     assert.deepEqual(p.needs(), []);
   }
+});
+
+for (const diagnostic of ['delivery lock held by process 10 on host for task DH-10', 'launch attempt for DH-10 may still register']) {
+  test(`the CLI defers and retries the same claimed build after ${diagnostic}`, async () => {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const brief = { claims: [], next: [] };
+    const deferred = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: launch deferred: ${diagnostic}\n` });
+    const p = fake({
+      brief, ready: [id], claimReceipts: { [id]: 'original' },
+      stages: { [id]: { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } } },
+      starts: { [`hornbook-task ${id}`]: [deferred, deferred, { run: 'run-10' }] },
+    });
+    await p.cycle(1, 0);
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
+    assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10']);
+    await p.cycle(1, 0);
+    assert.deepEqual(p.calls.slice(2), ['start hornbook-task DH-10']);
+    assert.deepEqual(await p.cycle(1, 0), { builds: 1, grooms: 0 });
+    assert.deepEqual(p.boundStarts, [{ task: id, receipt: 'original' }, { task: id, receipt: 'original' }]);
+    assert.deepEqual(p.needs(), []);
+  });
+}
+
+// The launch-outcome rows a project's runs.jsonl holds, latest per task: what the pump's journal reader yields.
+function readOutcomes(file) {
+  const out = new Map();
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return out; }
+  for (const line of text.split('\n')) {
+    try {
+      const row = JSON.parse(line);
+      if (row?.task && (typeof row.deferred === 'string' || typeof row.launchRefused === 'string')) out.set(row.task, row);
+    } catch { /* a partial line */ }
+  }
+  return out;
+}
+
+// A fake pump whose launch outcomes live in a real project's runs.jsonl, so a new pump process reads them back.
+function journaled(p, project) {
+  fs.mkdirSync(statePath(project), { recursive: true });
+  const file = statePath(project, 'runs.jsonl');
+  p.io.recordOutcome = (row) => fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
+  p.io.outcomes = () => readOutcomes(file);
+  return file;
+}
+
+// One cycle of a new pump process over the same io: a fresh memo, as after hb pump was restarted.
+function restarted(p, builds, grooms = 0, memo = { said: new Set(), tried: new Set() }, now = NOW) {
+  return pumpCycle({ actor: ACTOR, builds, grooms, io: p.io, memo, now, say: (line) => p.lines.push(line) });
+}
+
+// The row an earlier pump writes when its launch of a claimed build is deferred.
+const deferral = (task, receipt, reason) => ({ workflow: 'hornbook-task', task, deferred: reason, actor: ACTOR, at: at(0.5), receipt });
+
+test('the pump starts again the build its earlier launch deferred', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'pump-deferred-restart-'));
+  try {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const reason = 'delivery lock held by process 10 on host for task DH-10';
+    const brief = { claims: [], next: [] }, stages = {};
+    const p = fake({ brief, stages, starts: { [`hornbook-task ${id}`]: { run: 'run-10' } } });
+    const file = journaled(p, project);
+    // An earlier pump process deferred this claimed build and recorded it; this process starts fresh.
+    fs.appendFileSync(file, `${JSON.stringify(deferral(id, 'original', reason))}\n`);
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: `run: hb run hornbook-task --task ${id} --as ${ACTOR}` });
+    stages[id] = { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } };
+    const places = await restarted(p, 1);
+    assert.deepEqual(p.lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')), [], p.lines.join('\n'));
+    assert.deepEqual(places, { builds: 1, grooms: 0 });
+    assert.ok(p.lines.includes('build of DH-10 started: run run-10'), p.lines.join('\n'));
+    assert.deepEqual(p.boundStarts, [{ task: id, receipt: 'original' }]);
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test('the pump says once that it retries the deferred build', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'pump-deferred-once-'));
+  try {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const reason = 'launch attempt for DH-10 may still register';
+    const brief = { claims: [], next: [] }, stages = {};
+    const p = fake({ brief, stages });
+    const file = journaled(p, project);
+    fs.appendFileSync(file, `${JSON.stringify(deferral(id, 'original', reason))}\n`);
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: `run: hb run hornbook-task --task ${id} --as ${ACTOR}` });
+    stages[id] = { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } };
+    const memo = { said: new Set(), tried: new Set() };
+    // No build place: the pump can only wait, and says once that it retries.
+    await restarted(p, 0, 0, memo);
+    await restarted(p, 0, 0, memo);
+    assert.deepEqual(p.lines.filter((l) => l.startsWith(`retrying the deferred build of ${id}: `)), [`retrying the deferred build of ${id}: ${reason}`]);
+    assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), []);
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test('a recorded launch refusal stops the deferred retry', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'pump-deferred-refused-'));
+  try {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const reason = 'delivery lock held by process 10 on host for task DH-10';
+    const refusal = 'the branch names an older harness release';
+    const deferred = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: launch deferred: ${reason}\n` });
+    const brief = { claims: [], next: [] }, stages = {};
+    const p = fake({
+      brief, stages, ready: [id], claimReceipts: { [id]: 'original' },
+      starts: { [`hornbook-task ${id}`]: [deferred, { error: refusal }] },
+    });
+    const file = journaled(p, project);
+    await p.cycle(1, 0);
+    const recorded = readOutcomes(file).get(id);
+    assert.equal(recorded?.deferred, reason, 'the pump records the deferral');
+    assert.equal(recorded?.task, id);
+    assert.equal(recorded?.receipt, 'original');
+    // The same claim and stage, in a later pump process.
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: `run: hb run hornbook-task --task ${id} --as ${ACTOR}` });
+    stages[id] = { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } };
+    const memo = { said: new Set(), tried: new Set() };
+    await restarted(p, 1, 0, memo);
+    const refused = readOutcomes(file).get(id);
+    assert.equal(refused?.launchRefused, refusal, 'the refused retry is recorded');
+    assert.equal(refused?.deferred, undefined, 'the refusal is a fresh row');
+    assert.equal(refused?.receipt, 'original');
+    const before = p.lines.length;
+    await restarted(p, 1, 0, memo);
+    const named = p.lines.slice(before).filter((l) => l.startsWith('NEEDS COORDINATOR: ') && l.includes(id) && l.includes(refusal));
+    assert.equal(named.length, 1, p.lines.join('\n'));
+    assert.equal(p.calls.filter((c) => c === `start hornbook-task ${id}`).length, 2, 'the deferred retry is not repeated');
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test('a replacement claim is not starved by an earlier deferral record', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'pump-deferred-replacement-'));
+  try {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const reason = 'delivery lock held by process 10 on host for task DH-10';
+    const deferred = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: launch deferred: ${reason}\n` });
+    const brief = { claims: [], next: [] }, stages = {};
+    const p = fake({
+      brief, stages, ready: [id], claimReceipts: { [id]: 'original' },
+      starts: { [`hornbook-task ${id}`]: [deferred, { run: 'run-10' }] },
+    });
+    journaled(p, project);
+    await p.cycle(1, 0);
+    // A replacement claim for the same task stands; the old deferral names no attempt of it.
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: `run: hb run hornbook-task --task ${id} --as ${ACTOR}` });
+    stages[id] = { stage: 'IMPLEMENTING', claim: { receipt: 'replacement', actor, at: at(1) } };
+    assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 });
+    // The stale record is not rebuilt: the replacement claim reaches its own idle recovery and line.
+    const before = p.calls.length;
+    await p.cycle(1, 0);
+    assert.equal(p.calls.length, before, 'the stale deferral starts nothing');
+    assert.ok(p.needs().some((l) => l.includes(id)), p.lines.join('\n'));
+    assert.deepEqual(await p.cycle(1, 0, NOW + 16 * 60000), { builds: 1, grooms: 0 });
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test('a groom deferred by the launcher is reconsidered in the next cycle', async () => {
+  const deferred = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: 'hb: launch deferred: delivery lock held by process 10 on host for task DH-10' });
+  const p = fake({ refining: ['DH-10'], starts: { 'hornbook-groom DH-10': [deferred, { run: 'run-10' }] } });
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 0 });
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-10', 'start hornbook-groom DH-10']);
+  assert.deepEqual(p.needs(), []);
 });
 
 test('a deferred REVIEW build uses the latest findings and review gate', async () => {
@@ -588,6 +792,21 @@ test('the pump skips a groom when the fast lane was confirmed after the brief re
   // The brief has no approval decision yet. The fresh status sees the selection while READY is still pending.
   assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
   assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
+});
+
+test('fresh fast-lane selection defers a groom until the task returns to the full route', async () => {
+  const id = 'DH-50', stages = {};
+  const p = fake({ refining: [id], stages });
+  const refining = p.io.refining;
+  p.io.refining = () => {
+    const rows = refining();
+    stages[id] ??= { fastLane: { selected: true }, gates: [{ into: 'READY', reasons: ['no PO approval for the current version'] }] };
+    return rows;
+  };
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 0 });
+  stages[id] = { fastLane: { selected: false } };
+  assert.deepEqual(await p.cycle(0, 1), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['start hornbook-groom DH-50']);
 });
 
 test('the pump grooms a selected fast-lane task that lacks a required field', async () => {
@@ -963,4 +1182,70 @@ test('the launch reader returns unbound build proofs and recent launch lines fro
     fs.writeFileSync(statePath(project, 'runs.jsonl'), `${lines.join('\n')}\n{"run":"part`);
     assert.deepEqual(launchingTasks(project, NOW - 5 * 60000).sort(), ['A', 'C']);
   } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test('a deferred or refused launch row does not count as a run of its task', () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'pump-outcome-row-'));
+  try {
+    const file = statePath(project, 'runs.jsonl');
+    fs.mkdirSync(statePath(project), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify({ run: 'run-1', workflow: 'hornbook-task', task: 'DH-1', at: at(10) })}\n`);
+    const running = runningTasks(project)?.running;
+    const launching = launchingTasks(project, NOW - 5 * 60000);
+    assert.deepEqual(running, ['DH-1']);
+    fs.appendFileSync(file, `${JSON.stringify(deferral('DH-2', 'receipt-2', 'delivery lock held'))}\n`);
+    fs.appendFileSync(file, `${JSON.stringify({ workflow: 'hornbook-task', task: 'DH-3', launchRefused: 'older release', actor: ACTOR, at: at(4), receipt: 'receipt-3' })}\n`);
+    const outcomes = launchOutcomes(project);
+    assert.equal(outcomes.get('DH-2')?.deferred, 'delivery lock held');
+    assert.equal(outcomes.get('DH-3')?.launchRefused, 'older release');
+    // A later refusal for the same task wins over its earlier deferral.
+    fs.appendFileSync(file, `${JSON.stringify({ workflow: 'hornbook-task', task: 'DH-2', launchRefused: 'older release', actor: ACTOR, at: at(0), receipt: 'receipt-2' })}\n`);
+    assert.equal(launchOutcomes(project).get('DH-2')?.launchRefused, 'older release');
+    assert.equal(launchOutcomes(project).get('DH-2')?.deferred, undefined);
+    assert.deepEqual(runningTasks(project)?.running, running);
+    assert.deepEqual(launchingTasks(project, NOW - 5 * 60000), launching);
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test('a paused decision run names every item and the exact command, and the pump answers once each item is recorded', async () => {
+  const item = 'coordinator: choose the migration path';
+  const p = fake({
+    runs: [run('decision-run', 'task', 'DH-1', 'paused'), run('answered-run', 'task', 'DH-2', 'paused')],
+    decisions: {
+      'decision-run': { decision: true, task: 'DH-1', items: [item], answered: [] },
+      'answered-run': { decision: true, task: 'DH-2', items: [item], answered: [item] },
+    },
+  });
+  await p.cycle(0, 0);
+  const needs = p.needs().join('\n');
+  assert.match(needs, new RegExp(`run decision-run of DH-1 is paused for a coordinator decision: ${item}; record each answer with hb task interpret DH-1 --run decision-run`));
+  assert.match(needs, new RegExp(`then continue with hb run --answer decision-run --as ${ACTOR}`));
+  assert.doesNotMatch(needs, /run answered-run of DH-2 is paused for a coordinator decision/);
+  assert.deepEqual(p.calls, ['check decision-run', 'check answered-run', 'answer answered-run'], 'each paused run records its artifacts once, then the answered one is answered');
+  assert.ok(p.lines.some((line) => line === 'answered run answered-run of DH-2: every item already had a recorded answer, and the same run continues'), p.lines.join('\n'));
+  await p.cycle(0, 0);
+  assert.equal(p.needs().length, 1, 'the decision line is said once per run');
+  assert.deepEqual(p.calls, ['check decision-run', 'check answered-run', 'answer answered-run'], 'the check and the answer are sent once');
+});
+
+// The fake io above never reaches projectIo.decision, so this pins its pure half: the task from the run message (the
+// re-exported name is not a local binding), the items from the artifacts, and only this run's recorded answers.
+test('the real decision path reads the task, the items and this run\'s answers', () => {
+  const base = fs.mkdtempSync(path.join(TEST_TMP, 'decision-'));
+  const id = '00000000-0000-4000-8000-0000000000aa';
+  const artifacts = path.join(base, 'artifacts', 'runs', id);
+  fs.mkdirSync(artifacts, { recursive: true });
+  const items = ['coordinator: choose the migration path', 'coordinator: run the migration'];
+  fs.writeFileSync(path.join(artifacts, 'implement-stop.json'), JSON.stringify({ coordinatorItems: items }));
+  const detail = {
+    user_message: 'Backlog task DH-1 (version abc): something',
+    transcript_path: path.join(base, 'logs', 'run.log'),
+    metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message' } },
+  };
+  const interpretations = [
+    { run: id, question: items[0], answer: 'Keep the approved behaviour.' },
+    { run: '00000000-0000-4000-8000-0000000000bb', question: items[1], answer: 'Another run answered this.' },
+    { run: id, question: 'coordinator: another', done: 'Done.' },
+  ];
+  assert.deepEqual(decisionOf(detail, id, interpretations), { decision: true, task: 'DH-1', items, answered: [items[0]] });
 });

@@ -11,6 +11,7 @@ import { deliver } from '../src/deliver.mjs';
 import { hashFile } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
+import { writeDeliveryArchonShim } from './deliver-fixture.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflow, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -58,7 +59,7 @@ function project() {
   const fixture = path.join(root, 'detail.json');
   const launches = path.join(root, 'provider-launches');
   const shim = path.join(root, 'archon-shim.cjs');
-  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (process.argv[1] === 'workflow' && process.argv[2] === 'run') require('fs').appendFileSync(${JSON.stringify(launches)}, 'launch\\n'); if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
+  writeDeliveryArchonShim(shim, fixture, { launches });
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   let proof;
   const hb = (...args) => {
@@ -67,6 +68,20 @@ function project() {
     let out = null;
     try { out = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
     return { ...r, out };
+  };
+  // The supervisor records a launched run itself once Archon exits; wait for it so the explicit check is the second
+  // observer rather than a race with it.
+  const settled = async () => {
+    for (let i = 0; i < 900; i++) {
+      const dir = path.join(p, '.harness');
+      const logs = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^last-run-.*\.log$/.test(f)) : [];
+      const live = logs.map((f) => {
+        try { return Number(fs.readFileSync(path.join(dir, f), 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null; } catch { return null; }
+      }).filter(Boolean).filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+      if (logs.length && !live.length) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail('the detached supervisor did not finish recording the run');
   };
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
@@ -109,14 +124,14 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => git(p, 'show', `${ledger}:${h.receipt}`)).filter((t) => { const r = JSON.parse(t); return r.run === run && r.type === 'run'; });
   };
-  return { p, hb, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
+  return { p, hb, runCase, origin, receipts, runReceipts, fixture, launches, env, root, settled };
 }
 
 const short = (s) => s.slice(0, 12);
 
 describe('hb run delivers a passing hornbook-task run to its task branch', () => {
-  test('a passing run is pushed; a contained head is unchanged; a diverged branch is refused', () => {
-    const { p, hb, runCase, origin, receipts } = project();
+  test('a passing run is pushed; a contained head is unchanged; a diverged branch is refused', async () => {
+    const { p, hb, runCase, origin, receipts, settled } = project();
     const base = origin();
     // #1, #2: fast-forward from the batch baseline.
     const one = runCase();
@@ -131,13 +146,16 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
     const launch1 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
     assert.equal(launch1.status, 0, launch1.stderr);
     assert.equal(launch1.out.run, one.run);
+    await settled();
     const r1 = hb('--check', one.run, '--as', 'codex:w1');
     assert.equal(r1.status, 0, r1.stderr);
     assert.equal(r1.out.verdict, 'passed');
-    assert.deepEqual(r1.out.recorded.droppedCoverage, dropped);
+    assert.equal(r1.out.recorded.unchanged, true, 'the supervisor recorded the run before this check');
+    assert.equal(r1.out.recorded.droppedCoverage, undefined);
+    assert.deepEqual(receipts(one.run).find((r) => r.type === 'review').coverage, [], 'stray coverage entries are dropped, not recorded');
     assert.equal(origin(), one.head);
     const delivered = { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' };
-    assert.deepEqual(r1.out.recorded.delivery, delivered);
+    assert.deepEqual(r1.out.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });
     assert.deepEqual(receipts(one.run).find((r) => r.type === 'run').delivery, delivered);
     const status = task(p, ['status', 'DH-1', '--json']);
     assert.equal(status.inputs.taskBranch, one.head);
@@ -148,6 +166,7 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
     const launch2 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
     assert.equal(launch2.status, 0, launch2.stderr);
     assert.equal(launch2.out.run, two.run);
+    await settled();
     const r2 = hb('--check', two.run, '--as', 'codex:w1');
     assert.equal(r2.status, 0, r2.stderr);
     assert.equal(r2.out.recorded.droppedCoverage, undefined);
@@ -168,6 +187,7 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
     const launch3 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
     assert.equal(launch3.status, 0, launch3.stderr);
     assert.equal(launch3.out.run, three.run);
+    await settled();
     const r3 = hb('--check', three.run, '--as', 'codex:w1');
     assert.equal(r3.status, 1);
     assert.equal(r3.out.verdict, 'passed');
@@ -183,8 +203,8 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
   const script = { spend: { tokens: { source: 'unavailable', reason: 'not_applicable' } } };
   const MARKED = '# Costs\n\n<!-- hb:costs:begin -->\nold\n<!-- hb:costs:end -->\n\nhand-kept\n';
 
-  test('the run receipt keeps the first snapshot; a recheck rewrites no receipt; mismatched provenance refuses delivery', () => {
-    const { p, hb, runCase, runReceipts, fixture } = project();
+  test('the run receipt keeps the first snapshot; a recheck rewrites no receipt; mismatched provenance refuses delivery', async () => {
+    const { p, hb, runCase, runReceipts, fixture, settled } = project();
     const one = runCase({
       execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
       metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
@@ -192,6 +212,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     const launch = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
     assert.equal(launch.status, 0, launch.stderr);
     assert.equal(launch.out.run, one.run);
+    await settled();
     const r1 = hb('--check', one.run, '--as', 'codex:w1');
     assert.equal(r1.status, 0, r1.stderr);
     const record = () => JSON.parse(fs.readFileSync(path.join(one.art, 'run-record.json'), 'utf8'));
@@ -214,6 +235,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
     detail.nodes.find((n) => n.nodeId === 'review-r1').execution.spend = spend(2500, 1500, 80).spend;
     fs.writeFileSync(fixture, JSON.stringify(detail));
+    fs.unlinkSync(fixture + '.run'); // The retained detail can be checked even when the project list is empty.
     const r2 = hb('--check', one.run, '--as', 'claude:coord');
     assert.equal(r2.status, 0, r2.stderr);
     assert.deepEqual(runReceipts(one.run), stored);

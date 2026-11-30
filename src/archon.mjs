@@ -2135,13 +2135,15 @@ function taskSizeClass(project, task) {
 
 // The environment of the Archon process a run starts. HB_CLI is the absolute entry point of the CLI that started the
 // run, so a node whose shell cannot find hb on PATH can run it with node; an inherited value is replaced, so the
-// variable can never be redirected to another CLI. An inherited HB_INTEGRATION_BRANCH is kept when hb run knows no
-// task integration branch, so a --task-less run can be pointed at one; `plain` stays for hb's own queries.
-// HB_WORKFLOW_REFS names the tracking-ref prefix of a private workflow route, where a step reads the ledger, task and
-// integration branches; it is never inherited, so a step on the origin route reads refs/remotes/origin as before.
-export function runChildEnv(env, origin, integration, refs) {
-  const { HB_STEP_BOUNDARY_SELECTION: _protectedInput, HB_WORKFLOW_REFS: _inherited, ...ordinary } = env;
-  return { ...ordinary, HB_READONLY: origin, HB_CLI: path.join(builderRoot, 'bin/hb.mjs'), ...(integration && { HB_INTEGRATION_BRANCH: integration }), ...(refs && { HB_WORKFLOW_REFS: refs }) };
+// variable can never be redirected to another CLI. HB_ARCHON is the absolute Archon binary the run uses, for a gate
+// that reads the run's own node states; an inherited value is replaced the same way. An inherited
+// HB_INTEGRATION_BRANCH is kept when hb run knows no task integration branch, so a --task-less run can be pointed at
+// one; `plain` stays for hb's own queries. HB_WORKFLOW_REFS names the tracking-ref prefix of a private workflow route,
+// where a step reads the ledger, task and integration branches; it is never inherited, so a step on the origin route
+// reads refs/remotes/origin as before.
+export function runChildEnv(env, origin, integration, refs, bin) {
+  const { HB_STEP_BOUNDARY_SELECTION: _protectedInput, HB_WORKFLOW_REFS: _inherited, HB_ARCHON: _inheritedArchon, ...ordinary } = env;
+  return { ...ordinary, HB_READONLY: origin, HB_CLI: path.join(builderRoot, 'bin/hb.mjs'), ...(bin && { HB_ARCHON: bin }), ...(integration && { HB_INTEGRATION_BRANCH: integration }), ...(refs && { HB_WORKFLOW_REFS: refs }) };
 }
 
 // The HB_READONLY a run's steps get: origin's URL, or 1 without one; on a private route the route's opaque identity, which
@@ -2451,7 +2453,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
     route, view, limits, dayBefore, billing, where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
@@ -2702,8 +2704,8 @@ const recoveryRefused = (message) => new Error(`${message}; nothing launched`);
 // The environment a continued run's nodes get: the run's own release, its route's readonly value, the task's integration
 // branch and the release's pinned rtk and LFS setting. Recovery and the decision answer both continue a run this way, so
 // Archon's process runs the rest of the workflow in the environment the run's nodes expect (DH-1175).
-function continuedEnv(project, release, env, route, integration) {
-  return { ...stepEnv(runChildEnv(env, readOnlyValue(project, route), integration, route.prefix), { rtk: pinnedRtk(release) }), ...lfsEnv(project, release.id) };
+function continuedEnv(project, release, env, route, integration, bin) {
+  return { ...stepEnv(runChildEnv(env, readOnlyValue(project, route), integration, route.prefix, bin), { rtk: pinnedRtk(release) }), ...lfsEnv(project, release.id) };
 }
 
 // Everything a continuation needs, read before anything is written or started. Every refusal names the route that
@@ -2886,7 +2888,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, claudeConfig: claude.config, claudeLine: claude.line,
-    envForRun: continuedEnv(project, release, env, route, integration), gitConfig: harnessGitConfig(process.env),
+    envForRun: continuedEnv(project, release, env, route, integration, bin), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,
@@ -3883,7 +3885,7 @@ export async function answerRun(project, runId, actor, {
   }
   // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
   // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
-  const env = { ...continuedEnv(project, current, runEnv(current, archonEnv()), runRoute(project), status.meta?.integration || 'main'), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
+  const env = { ...continuedEnv(project, current, runEnv(current, archonEnv()), runRoute(project), status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
   const lineOf = (item) => {
     const a = answerOf(item);
     return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;

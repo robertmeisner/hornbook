@@ -112,42 +112,57 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ ...active, release: 'newer' }));
     const prov = path.join(artifacts, 'provenance.json');
     fs.writeFileSync(prov, JSON.stringify({ run: UUID, workflow: 'hornbook-groom', release: 'test', lockFingerprint, builder: oldBuilder, baseline: oldBaseline }));
-    // Both commands read the same completed run, so they run side by side; each still names its own command line.
-    const cli = (command) => new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { windowsHide: true });
+    // The altered-release case gets a copy of the project and its own run, so it runs beside the normal case rather
+    // than after it; each command still names its own command line.
+    const ALTERED = '11111111-2222-4333-8444-555555555555';
+    const FAILED = '22222222-3333-4444-8555-666666666666';
+    const copyProject = (name) => { const dir = path.join(root, name); fs.cpSync(p, dir, { recursive: true }); return dir; };
+    // A run's artifacts folder is beside its transcript's logs folder: <root>/artifacts/runs/<id>.
+    const provenanceOf = (id) => {
+      const dir = path.join(root, 'artifacts', 'runs', id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ run: id, workflow: 'hornbook-groom', release: 'test', lockFingerprint, builder: oldBuilder, baseline: oldBaseline }));
+      return dir;
+    };
+    const alteredProject = copyProject('altered-project');
+    const alteredArtifacts = provenanceOf(ALTERED);
+    const failedProject = copyProject('failed-project');
+    const failedArtifacts = provenanceOf(FAILED);
+    const releaseFile = path.join(alteredProject, '.harness/releases/test/release.json');
+    fs.writeFileSync(releaseFile, '{');
+    const cli = (command, id = UUID, project = p) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, id, '--as', 'claude:wait', '--project', project], { windowsHide: true });
       let stdout = '', stderr = '';
       child.stdout.on('data', (b) => { stdout += b; });
       child.stderr.on('data', (b) => { stderr += b; });
       child.on('error', reject);
       child.on('close', (status) => resolve({ status, stdout, stderr }));
     });
+    const completed = (id, project, status = 'completed', nodes = [{ nodeId: 'x', state: status }]) => ({ id, workflow_name: 'hornbook-groom', status,
+      metadata: {}, checkout_baseline: { commit: oldBaseline }, working_path: project, transcript_path: path.join(root, 'logs', `${id}.jsonl`), nodes });
     try {
-      runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'completed' }] })]);
-      for (const result of await Promise.all(['--check', '--wait'].map(cli))) {
+      runs([completed(UUID, p), completed(ALTERED, alteredProject), completed(FAILED, failedProject, 'completed', [{ nodeId: 'x', state: 'failed' }])]);
+      const [normal, altered, failed] = await Promise.all([
+        Promise.all(['--check', '--wait'].map((command) => cli(command))),
+        Promise.all(['--check', '--wait'].map((command) => cli(command, ALTERED, alteredProject))),
+        cli('--check', FAILED, failedProject),
+      ]);
+      for (const result of normal) {
         assert.equal(result.status, 0, result.stderr + result.stdout);
         const record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json')));
         assert.equal(record.verdict, 'passed');
         assert.equal(record.provenance.release, 'test');
         assert.equal(record.baseline, oldBaseline);
       }
-      const releaseFile = path.join(p, '.harness/releases/test/release.json');
-      const originalRelease = fs.readFileSync(releaseFile);
-      fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
-      try {
-        fs.writeFileSync(releaseFile, '{');
-        for (const result of await Promise.all(['--check', '--wait'].map(cli))) {
-          assert.equal(result.status, 1, result.stderr + result.stdout);
-          assert.match(result.stderr, /release test is altered or unreadable/);
-          assert.match(result.stderr, /restore the recorded release and its baseline before retrying/);
-          assert.equal(fs.existsSync(path.join(artifacts, 'run-record.json')), false);
-        }
-      } finally {
-        fs.writeFileSync(releaseFile, originalRelease);
+      for (const result of altered) {
+        assert.equal(result.status, 1, result.stderr + result.stdout);
+        assert.match(result.stderr, /release test is altered or unreadable/);
+        assert.match(result.stderr, /restore the recorded release and its baseline before retrying/);
+        assert.equal(fs.existsSync(path.join(alteredArtifacts, 'run-record.json')), false);
       }
-      runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'failed' }] })]);
-      const failed = await cli('--check');
       assert.equal(failed.status, 1);
       assert.match(failed.stdout, /gate x is failed/);
+      assert.equal(fs.existsSync(path.join(failedArtifacts, 'run-record.json')), true);
     } finally {
       spawnSync('git', ['reset', '--soft', baseline], { cwd: p, windowsHide: true });
       spawnSync('git', ['reset', '-q'], { cwd: p, windowsHide: true });

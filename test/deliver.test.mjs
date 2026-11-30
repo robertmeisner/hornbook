@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -63,6 +64,9 @@ function project() {
     });
   });
   const check = (run, as = 'claude:coord') => withEnv(home, env.NODE_OPTIONS, () => checkRun(p, run, as));
+  // The row the fake Archon's `workflow run` records, written directly where a case only needs the run to exist; the
+  // launch command itself is covered by the first case and test/deliver-stop.test.mjs.
+  const register = (r, message = 'DH-1') => fs.writeFileSync(`${fixture}.run`, JSON.stringify({ id: r.run, workflow_name: 'hornbook-task', status: 'completed', user_message: `Backlog task ${message} (version x): Task`, metadata: { execution_owner: { host: os.hostname(), pid: process.pid }, workflow_source: { origin: p } } }));
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
   const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, execution = {}, metadata } = {}) => {
@@ -104,7 +108,7 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => git(p, 'show', `${ledger}:${h.receipt}`)).filter((t) => { const r = JSON.parse(t); return r.run === run && r.type === 'run'; });
   };
-  return { p, hb, hbAsync, check, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
+  return { p, hb, hbAsync, check, register, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
 }
 
 const short = (s) => s.slice(0, 12);
@@ -194,14 +198,12 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
   test('the run receipt keeps the first snapshot; a recheck rewrites no receipt; mismatched provenance refuses delivery', async () => {
     // A first recording and its recheck with changed spend.
     const recording = async () => {
-      const { p, hbAsync, runCase, runReceipts, fixture } = project();
+      const { p, hbAsync, register, runCase, runReceipts, fixture } = project();
       const one = runCase({
         execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
         metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
       });
-      const launch = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
-      assert.equal(launch.status, 0, launch.stderr);
-      assert.equal(launch.out.run, one.run);
+      register(one);
       const r1 = await hbAsync('--check', one.run, '--as', 'codex:w1');
       assert.equal(r1.status, 0, r1.stderr);
       const record = () => JSON.parse(fs.readFileSync(path.join(one.art, 'run-record.json'), 'utf8'));

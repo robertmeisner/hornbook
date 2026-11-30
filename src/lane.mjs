@@ -363,7 +363,7 @@ function rerunAlone(project, run, record, { results, singleTest, cwd, execution,
   }
   if (!failed.length || failed.length > MAX_ALONE || failed.some(unrunnable)) return record;
   const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(execution.limitSeconds * 1000)));
-  const loadSensitive = [];
+  const loadSensitive = [], reruns = [];
   for (const id of failed) {
     const own = path.join(path.dirname(results), `results-${randomBytes(8).toString('hex')}.json`), argv = singleTest.map((x) => (x === '{test}' ? id : x));
     const t = performance.now();
@@ -372,10 +372,12 @@ function rerunAlone(project, run, record, { results, singleTest, cwd, execution,
     const durationMs = Math.round(performance.now() - t), bytes = Buffer.from(`${res.stdout}${res.stderr}`), { output } = keepOutput(project, run, bytes);
     const passed = res.status === 0 && resultsList(own)?.find((x) => x.id === id)?.status === 'passed';
     notes.push(`  ${id}: ${passed ? 'passed' : 'failed'} alone in ${Math.round(durationMs / 1000)} s; output ${output}`);
-    if (!passed) return record;
+    // DH-1167: each actual rerun keeps its time and outcome, also when recovery fails; the verdict never reads it.
+    reruns.push({ id: randomBytes(16).toString('hex'), durationMs, outcome: passed ? 'passed' : res.status === null ? 'timed-out' : 'failed' });
+    if (!passed) return { ...record, reruns };
     loadSensitive.push({ id, durationMs, output, outputSha256: sha256(bytes) });
   }
-  return complete ? { ...record, exitCode: 0, suiteExitCode: record.exitCode, loadSensitive } : record;
+  return complete ? { ...record, exitCode: 0, suiteExitCode: record.exitCode, loadSensitive, reruns } : { ...record, reruns };
 }
 
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
@@ -434,7 +436,7 @@ export function laneCheck(project) {
           const results = path.join(hostFolder, `results-${randomBytes(8).toString('hex')}.json`), notes = [];
           let log = '';
           const r = keptHostCheck(project, lane.id, {
-            name, command, cwd: wt, candidate, execution, setup, env: { ...env, HB_TEST_RESULTS: results },
+            name, command, cwd: wt, candidate, execution, setup, env: { ...env, HB_TEST_RESULTS: results }, source: 'lane', release, results,
             settle: (rec) => {
               try {
                 log = fs.readFileSync(path.join(project, rec.output), 'utf8');

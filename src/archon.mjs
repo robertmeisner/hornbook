@@ -585,6 +585,26 @@ export function failedCheckDetails(workflow, nodes, artifacts) {
       ? line(r.failureDetail, 174) : r.exitCode === null ? 'no exit status; output unavailable' : `exit code ${r.exitCode}; output unavailable`}`);
 }
 
+// DH-1167: each timed node of a settlement snapshot, failed ones included, under its exact node ID and, where Archon names
+// one, its attempt ID; a node without an attempt ID is told apart by its start time. Entries the earlier snapshot held and
+// this one lacks are kept, because a settlement replaces run-record.json.
+export function stepTimings(nodes, prior) {
+  const kept = new Map();
+  const add = (n) => {
+    const key = `${n.node}\0${n.attempt ?? n.startedAt ?? ''}`;
+    kept.set(key, n);
+  };
+  for (const n of Array.isArray(prior) ? prior : []) {
+    if (typeof n?.node === 'string' && Number.isFinite(n.durationMs) && n.durationMs >= 0) add({ node: n.node, attempt: n.attempt ?? null, state: n.state ?? null, durationMs: n.durationMs, startedAt: n.startedAt ?? null });
+  }
+  for (const n of nodes) {
+    if (typeof n?.nodeId !== 'string' || !Number.isFinite(n.durationMs) || n.durationMs < 0) continue;
+    const attempt = n.execution?.attempt?.id;
+    add({ node: n.nodeId, attempt: typeof attempt === 'string' && attempt ? attempt : null, state: n.state ?? null, durationMs: n.durationMs, startedAt: n.startedAt ?? null });
+  }
+  return [...kept.values()];
+}
+
 // DH-732: a run recorded as passed on this working path was verified while its worktree existed; hb gives the worktree back
 // afterwards (retire), so a later look at it must not read the missing folder as a problem.
 function passedBefore(artifacts, wt) {
@@ -935,6 +955,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     // names and the baseline confirms, the setting is null and the retrospective writes nothing for the run.
     settings: release && typeof provenance?.release === 'string' && started.problems.length === 0
       ? { improvement: improvementConfig(release), jev: releaseJev(releasePath(project, started.id), release) } : null,
+    stepTimings: stepTimings(detail.nodes ?? [], readJson(path.join(artifacts, 'run-record.json'), null)?.stepTimings),
     stepUsage: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'completed').map((n) => {
       const input = n.execution?.spend?.tokens?.value?.input;
       const entry = { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null };

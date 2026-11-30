@@ -38,7 +38,7 @@ A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats the
 - Never edit generated paths: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/hornbook`, or the active project state folder and lock (normally `.hornbook/` and `hornbook.lock.json`).
 - Work by hand only in an emergency the harness cannot handle (a refusal the task itself must fix, a missing workflow, an outage), after `hb task lesson <text> --task <id> --as <you>` records the block.
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give its person steps to the person.
-- Models: `workflow-models.yaml` beside `hornbook.json` takes precedence over `modelSet`. See "Choosing the model for each step" in `guide.md`. After editing `checks` or `modelSet`, run `hb build --bump patch` and `hb apply`.
+- Models: `workflow-models.yaml` beside `hornbook.json` wins over `modelSet`; `providerProfiles` compiles profiles into variants. See `guide.md`. After editing, run `hb build --bump patch` and `hb apply`.
 - A PO declines this version of a task with `hb task ready <id> --decline` (it stays open), or closes a task the project will not do with `hb task close <id> --kind <kind> --reason "<one sentence>"` (status CLOSED; `hb task reopen` brings it back).
 - Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-batch` for several tasks at once.
 - `hb-archon` is for people who create or change harness workflows; add it with `hb component enable authoring`, then `hb upgrade`.

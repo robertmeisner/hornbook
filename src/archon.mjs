@@ -18,7 +18,7 @@ import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, removedNote } from './claude-config.mjs';
-import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes } from './models.mjs';
+import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
@@ -287,7 +287,11 @@ export async function installTools(project, { exec = run, onProvider = () => {},
   // alone and a mixed or ambiguous destination is refused before anything is written.
   const version = release.tools?.archon?.version;
   const home = engineHome(version);
-  const configured = release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []);
+  // The union of the conventional render's providers and every allowed profile's required providers (DH-1169), deduplicated
+  // after the bundle is verified against its hashed authority.
+  const profiles = release.providerProfiles ? providerProfileFacts(release, releasePath(project, release.id), {}) : null;
+  const profiled = (profiles?.profiles ?? []).flatMap((profile) => profile.providers ?? []);
+  const configured = [...new Set([...(release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : [])), ...profiled])];
   const plan = done.archon ? planProviderRegistration({ home, version, configured }) : { add: [] };
   if (plan.refuse) throw new Error(`provider registration refused: ${plan.refuse}`);
   if (done.archon) fs.mkdirSync(home, { recursive: true });

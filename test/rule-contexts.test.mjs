@@ -25,8 +25,8 @@ const plugin = (name, over = {}) => ({ id: `${name}@skills-dir`, enabled: true, 
 const ALL_PLUGINS = ['hb-core', 'hb-read-guard', 'ponytail', 'hb-shell-guard'].map((n) => plugin(n));
 const GUARDS = ['read-guard', 'shell-guard'].map((id) => ({ id, name: `hb-${id}`, dir: `hb-${id}` }));
 const RTK = { version: '1.1.0' };
-// The shipped profile's Archon pin, whose Codex provider was read to prepend systemPrompt (docs/evidence.md, DH-910).
-const READ = '0.14.0';
+// The shipped profile's Archon pin, whose Codex provider was read to prepend systemPrompt (docs/evidence.md: DH-910 for 0.14.0, DH-1144 for 0.17.1).
+const READ = '0.17.1';
 const release = (over = {}) => ({ agents: ['claude', 'codex'], plugins: GUARDS, skills: {}, tools: { archon: { version: READ }, rtk: RTK }, ...over });
 // Facts where every session cell is measured and enforcing; a case overrides what it tests.
 const facts = (over = {}) => ({
@@ -190,8 +190,8 @@ test('step cells: no AI node of the provider is absent, then the version gate, t
 test('AC 5: the Codex-step policy cell follows the recorded reading of the pinned Archon version and is unmeasured on one nobody read', () => {
   const workflows = { demo: file([node('a', [POLICY]), node('b', [POLICY])], 'codex') };
   const at = (version) => row('policy', { workflows, release: release({ tools: { archon: { version } } }) }).codexStep;
-  // The recorded readings (docs/evidence.md): both versions prepend, so the node rule decides on either.
-  assert.deepEqual(CODEX_SYSTEM_PROMPT_READ, { '0.13.2': 'prepends', '0.14.0': 'prepends' });
+  // The recorded readings (docs/evidence.md): every version read prepends, so the node rule decides on any of them.
+  assert.deepEqual(CODEX_SYSTEM_PROMPT_READ, { '0.13.2': 'prepends', '0.14.0': 'prepends', '0.17.1': 'prepends' });
   assert.equal(CODEX_SYSTEM_PROMPT_READ[READ], 'prepends');
   for (const version of Object.keys(CODEX_SYSTEM_PROMPT_READ)) {
     assert.equal(at(version).state, 'advisory', version);
@@ -199,7 +199,7 @@ test('AC 5: the Codex-step policy cell follows the recorded reading of the pinne
   }
   // A version nobody read, or no pin at all, is unmeasured and the reason names the versions read and the pin.
   assert.equal(at('0.15.0').state, 'unmeasured');
-  assert.match(at('0.15.0').reason, /0\.13\.2 prepends, 0\.14\.0 prepends.*pins 0\.15\.0/);
+  assert.match(at('0.15.0').reason, /0\.13\.2 prepends, 0\.14\.0 prepends, 0\.17\.1 prepends.*pins 0\.15\.0/);
   assert.equal(row('policy', { workflows, release: release({ tools: {} }) }).codexStep.state, 'unmeasured');
   assert.match(row('policy', { workflows, release: release({ tools: {} }) }).codexStep.reason, /pins no Archon version/);
   // On a version read as prepending the node rule decides: none, or some, of the Codex nodes carry the prompt.
@@ -386,6 +386,15 @@ test('AC 1: doctor carries the five rows in order, survives JSON, and prints the
   assert.match(out, /^rules by context/m);
   assert.match(out, /^ {2}read-guard +claude step +enforced: /m);
   assert.ok(out.search(/^policy +\S+ +enabled=/m) < out.search(/^rules by context/m), 'the component rows come first');
+});
+
+// DH-1144: the doctor cell follows the same table on the pinned 0.17.1; the workflow file has a non-loop Codex node carrying systemPrompt.
+test('AC 4: doctor reports the Codex-step policy cell advisory on a 0.17.1 release whose non-loop Codex node carries systemPrompt', () => {
+  const dir = scratch({ ...doctorRelease(), tools: { archon: { version: '0.17.1' } } });
+  writeFile(path.join(dir, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), file([node('implement', ['provider: codex', POLICY])]));
+  const r = report(dir);
+  assert.equal(r.contexts[0].codexStep.state, 'advisory');
+  assert.match(printed(r), /^ {2}policy +codex step +advisory: /m);
 });
 
 test('doctor returns before reading a release when none is active: no contexts, no block', () => {

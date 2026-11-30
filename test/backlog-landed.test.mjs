@@ -6,18 +6,24 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
-import { advance, clone, git, importCommits, ledgerTip, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, clone, git, importCommits, ledgerTip, makeReady, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { guideText } from './guide-text.mjs';
 import { privateRoute, publicHb } from './private-route-fixture.mjs';
+
+// Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
+Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
 
 const COORD = 'claude:coord';
 const OWNER = 'human:robert';
 const PR = 'https://github.com/acme/app/pull/12';
 const CHANNEL = 'chat 2026-11-17: "merged to main by pull request"';
+// Reads reuse the clone's latest fetch: writes always fetch, so the origin refs are current without one per read.
+const WINDOW = { HB_FETCH_WINDOW: '30' };
+const read = (p, args, opts = {}) => task(p.project, args, { ...opts, env: { ...WINDOW, ...(opts.env ?? {}) } });
 
 // DH-1 and DH-2 are DONE (integrated on main), DH-3 is still refining. Origin's `main` then takes commit `merged`, as a
 // pull request's squash merge would, and its `staging` branch holds the commit `stagingOnly`, which main does not.
-const built = () => snapshot('landed', () => {
+const built = () => sharedSnapshot('landed', () => {
   const p = setup(3);
   for (const id of ['DH-1', 'DH-2']) {
     makeReady(p.project, id);
@@ -40,15 +46,15 @@ const built = () => snapshot('landed', () => {
 const landed = (p, ids, extra = [], { as = COORD, ...opts } = {}) => task(p.project, ['landed', ...ids, '--on', 'main', '--commit', p.merged, '--channel', CHANNEL, ...extra], { as, ...opts });
 // The same landing on `staging`, the branch the tests delete or rewrite, since origin's HEAD is `main`.
 const onStaging = (p, ids, opts = {}) => task(p.project, ['landed', ...ids, '--on', 'staging', '--commit', p.stagingOnly, '--channel', CHANNEL], { as: COORD, ...opts });
-const show = (p, id = 'DH-1') => task(p.project, ['show', id, '--json']);
-const status = (p, id = 'DH-1') => task(p.project, ['status', id, '--json']);
-const ledgerCount = (p) => { git(p.project, 'fetch', '-q', 'origin'); return Number(git(p.project, 'rev-list', '--count', 'origin/hb/backlog')); };
+const show = (p, id = 'DH-1') => read(p, ['show', id, '--json']);
+const status = (p, id = 'DH-1') => read(p, ['status', id, '--json']);
+const ledgerCount = (p) => Number(git(p.project, 'rev-list', '--count', 'origin/hb/backlog'));
 const receipt = (p, file) => JSON.parse(git(p.project, 'show', `origin/hb/backlog:${file}`));
 
 describe('hb task landed', () => {
   test('records one landing receipt with the accepted verify and its integrated commit, and show lists it', () => {
     const p = built();
-    const verify = task(p.project, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'verify').receipt;
+    const verify = read(p, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'verify').receipt;
     const out = landed(p, ['DH-1'], ['--pr', PR]);
     assert.match(out, /recorded the landing of DH-1 on main/);
     const { landings } = show(p);
@@ -143,7 +149,8 @@ describe('hb task landed', () => {
     // The same landing as a later file that names no commit: the ledger commit that wrote it must not stand in for one.
     importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: { [file.replace(/\.json$/, '-nocommit.json')]: `${JSON.stringify(without)}\n` } }]);
     assert.equal(commit, p.merged);
-    assert.deepEqual(show(p).landings.map((l) => [l.receipt, l.commit]), [[file, p.merged]]);
+    // Read fresh: the import wrote straight to the bare remote, so the cached fetch would not see the invalid receipt.
+    assert.deepEqual(task(p.project, ['show', 'DH-1', '--json']).landings.map((l) => [l.receipt, l.commit]), [[file, p.merged]]);
   });
 
   test('repeating a recorded landing after origin\'s branch was deleted exits 0, says it is recorded and writes nothing', () => {

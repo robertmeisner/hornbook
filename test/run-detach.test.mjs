@@ -575,7 +575,7 @@ test('the supervisor records a managed task run and its task run receipt', async
   publishStandInState(fs, STATE, state);
   run.sock.end();
   await until(() => fs.readFileSync(journal, 'utf8').split('\n').some((row) => { try { const line = JSON.parse(row); return line.run === runId && line.verdict; } catch { return false; } }), 'the supervisor to record the task run', 120000);
-  // The verdict line is written before the receipts; wait for the supervisor's own process to finish.
+  // The verdict line is written after the receipts; wait for the supervisor's own process to finish.
   const owner = await recordOf(`supervisor-${supervisorPidOf(line.log)}.pid`);
   await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to write the task run receipt', 120000);
   const history = task(project, ['history', '--task', 'DH-1', '--json']);

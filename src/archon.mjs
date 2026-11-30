@@ -677,13 +677,15 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
   } catch { return false; }
 }
 
-export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, actor, recovery, recordStops = false } = {}) {
+export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, actor, recovery, recordStops = false, deferVerdict } = {}) {
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   const detail = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const workflow = detail.workflow_name ?? expectedWorkflow;
   const kind = currentWorkflow(workflow);
   const artifacts = runArtifacts(detail, runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
+  // A record marked unfinished asks for another recording, so its earlier verdict line does not stand for this one.
+  const unfinishedBefore = !!readJson(path.join(artifacts, 'run-record.json'), null)?.unfinished;
   if (recovery && (detail.id !== runId || detail.workflow_name !== expectedWorkflow || detail.status !== (recovery.status ?? 'failed') || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
   const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
   if (recovery && started.problems.length) throw new Error(`historical release evidence cannot be verified: ${started.problems.join('; ')}`);
@@ -843,10 +845,13 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // against the run's own release limits; an untrusted release is already blocked, so its limits are not read. The
   // limits are the run's launch limits raised by any limitsLive row the supervisor recorded, so a check agrees with it.
   const billing = billingFor(project, runId);
-  const spend = runSpend(detail, billing);
+  // The run log's marker alone decides a run's DeepSeek route (`runModes` reads it from any of the run's lines): a record
+  // an earlier check already marked stays priced, while DeepSeek bindings alone never re-price an older record.
+  const deepseek = runModes(project).get(runId) === 'deepseek';
+  const spend = runSpend(detail, billing, { priceDeepseek: deepseek });
   const launchLimits = release ? releaseLimits(releasePath(project, started.id)) : null;
   const limits = launchLimits && liveLimits(project, runId, launchLimits);
-  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && spendStop({ workflow, detail, limits, billing, final: true }));
+  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && spendStop({ workflow, detail, limits, billing, final: true, priceDeepseek: deepseek }));
   if (stopped) problems.push(`spend limit: ${stopped}`);
   // A groom run that stopped at its round limit keeps its final round, but only when Archon's record and the artifacts
   // show a clean, complete run; the host re-checks the worktree because a run node's evidence is not enough.
@@ -910,9 +915,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   }
   // Archon's shared project list is not read here: a project registered while the run went may belong to another job, so
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
-  const tokens = accounting(detail);
-  // A DeepSeek run: marked at launch, or shown by the bindings of its accounted steps (a run started outside hb has no marker).
-  const deepseek = runModes(project).get(runId) === 'deepseek' || tokens.run.cliEstimateUsd !== undefined;
+  const tokens = accounting(detail, { priceDeepseek: deepseek });
   const modelSource = release?.archon?.modelSource;
   // The folder is the launch's own, not this check's environment.
   const claudeConfig = claudeConfigOf(project, runId);
@@ -993,7 +996,10 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [] });
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
-  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), ...(deepseek && { deepseek: true }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
+  const verdictRow = { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), ...(deepseek && { deepseek: true }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped };
+  // A caller that writes the receipts after this read hands the line back and writes it once they are in, so a recording
+  // killed partway leaves no verdict line that makes the run look recorded.
+  if (deferVerdict) { deferVerdict.row = verdictRow; deferVerdict.unfinishedBefore = unfinishedBefore; } else appendRunsLine(project, verdictRow);
   return record;
 }
 
@@ -1099,11 +1105,12 @@ export function runModes(project) {
   return modes;
 }
 
-// The priced USD and tokens each finished DeepSeek run's verdict line recorded; a running DeepSeek run has no entry.
+// The priced USD and tokens each finished DeepSeek run's verdict line recorded; a running DeepSeek run has no entry. A
+// `paused` line is not final, so a paused DeepSeek run is still running and read from Archon until a final line prices it.
 export function deepseekSpend(project) {
   const spent = new Map();
   for (const r of journalLines(project)) {
-    if (typeof r.run === 'string' && r.run && r.deepseek === true && typeof r.verdict === 'string'
+    if (typeof r.run === 'string' && r.run && r.deepseek === true && typeof r.verdict === 'string' && r.verdict !== 'paused'
       && Number.isFinite(r.usd) && r.usd >= 0) spent.set(r.run, { usd: r.usd, tokens: Number.isFinite(r.tokens) ? r.tokens : 0 });
   }
   return spent;
@@ -2691,7 +2698,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
   const writeFoundRunLine = (id) => {
-    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }) };
+    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }) };
     if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
     // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
@@ -3401,13 +3408,24 @@ async function verifyAndRecord(project, runId, workflow, opts = {}) {
 // The recording pass alone: verify, write the receipts and collect suggestions under the run's record lock. The
 // retrospective is not part of it, so a caller that takes the lock around a status read can release it before the
 // retrospective's filing call, which may take minutes.
-async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery } = {}) {
+async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery, reverify = false } = {}) {
   const kind = currentWorkflow(workflow);
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   return withRecordLock(project, runId, () => {
-    const record = verifyRun(project, runId, workflow, { actor, recovery, recordStops: true });
-    if (record.operatorStop) return { result: record, record, retro: false };
+    const deferred = {};
+    const record = verifyRun(project, runId, workflow, { actor, recovery, recordStops: true, deferVerdict: deferred });
+    // The verdict line goes down once the receipts are in: a recording killed before then leaves the run unrecorded, so
+    // the next check or pump finishes it. A repeated plain check adds no second line for the same verdict, because the
+    // line already describes that completion; --reverify records the fresh verification again.
+    const writeVerdict = () => {
+      const row = deferred.row;
+      if (!row) return;
+      const duplicate = !reverify && !deferred.unfinishedBefore && journalLines(project).some((r) => r?.run === row.run && (Number(r.attempt) || 0) === (Number(row.attempt) || 0) && r.verdict === row.verdict);
+      if (!duplicate) appendRunsLine(project, row);
+    };
+    if (record.operatorStop) { writeVerdict(); return { result: record, record, retro: false }; }
     if (kind === ADJUDICATE || kind === RECHECK) {
+      writeVerdict();
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
       const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
       const recorded = kind === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
@@ -3420,6 +3438,7 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     let recorded = null;
     recovery?.verify();
     try { recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message, recovery); } catch (e) { if (e.recoveryBinding) throw e; unfinished('receipts not recorded'); throw e; }
+    writeVerdict();
     if (recorded?.delivery?.outcome === 'refused' || recorded?.refused) unfinished('delivery or receipts refused');
     recovery?.verify();
     const stepsError = stepRows(project, record);
@@ -3579,7 +3598,7 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery }) };
+    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify }) };
   }, lock);
   return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery) : settled.result;
 }

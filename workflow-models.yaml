@@ -1,12 +1,13 @@
-# 2026-11-29 ~09:45 CET, owner instruction in the coordinator session: run the workflow steps on DeepSeek
-# (topped up to 7.17 USD) instead of Opus on the personal Claude login. claude/deepseek-flash through
-# DeepSeek's Anthropic-compatible API, key from DEEPSEEK_API_KEY, with the codex-sol effort map so the
-# results compare as their own (lighter) cohort. Revert: delete this file (modelSet codex-sol applies).
-default: claude/deepseek-flash high
-hornbook-groom.draft: claude/deepseek-flash max
-hornbook-groom.grill-structure: claude/deepseek-flash max
-hornbook-groom.grill-risk: claude/deepseek-flash max
-hornbook-groom.synthesize: claude/deepseek-flash max
-hornbook-task.review: claude/deepseek-flash max
-hornbook-recheck.review: claude/deepseek-flash max
-hornbook-adjudicate.propose: claude/deepseek-flash max
+# 2026-11-30, owner instruction in the coordinator session: run the workflow steps on the personal Claude subscription
+# (CLAUDE_CONFIG_DIR=~/.claude), models and effort chosen by the coordinator for good quality at the lowest quota cost.
+# A step that resumes another step's session keeps that step's model, so the resumed turns stay in the prompt cache:
+# hornbook-task.fix and implement-continue resume implement (Sonnet, from default); every review round resumes the
+# previous round (Opus). Extra thinking goes where a miss costs most: the groom grills (max) and code review (Opus).
+# Revert: restore the DeepSeek file from git history, or delete this file to fall back to modelSet.
+default: claude/sonnet high
+hornbook-groom.grill-structure: claude/sonnet max
+hornbook-groom.grill-risk: claude/sonnet max
+hornbook-groom.synthesize: claude/haiku medium
+hornbook-task.review: claude/opus high
+hornbook-recheck.review: claude/opus high
+hornbook-adjudicate.propose: claude/haiku high

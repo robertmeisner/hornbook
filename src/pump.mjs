@@ -373,11 +373,14 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   // claim, and hb's own run records read afresh and not listing it. Unreadable times or records are not idle.
   const quiet = (ms) => now - ms >= IDLE_MS;
   const buildPending = (n) => n.stage === 'IMPLEMENTING' ? n.action?.startsWith('run:') : n.stage === 'REVIEW' && n.action?.startsWith('review: no review covering the batch');
-  const unlisted = (id, missingIsEmpty = false) => {
+  // What hb's own run records say about a task: 'listed' when a run of it has no recorded end, 'not listed' when the
+  // list is readable and names none, 'unknown' when the records cannot be read. The idle path keeps unlisted's answer.
+  const records = (id, missingIsEmpty = false) => {
     let listed = null;
     try { listed = io.running({ missingIsEmpty }); } catch { /* the records are not known */ }
-    return Array.isArray(listed) && !listed.includes(id);
+    return !Array.isArray(listed) ? 'unknown' : listed.includes(id) ? 'listed' : 'not listed';
   };
+  const unlisted = (id, missingIsEmpty = false) => records(id, missingIsEmpty) === 'not listed';
   const idle = (n) => {
     const claim = claims.get(n.id), since = Date.parse(claim?.since);
     if (claim?.actor?.id !== actor || !quiet(since) || !quiet(Date.parse(claim.lastActivity ?? claim.since))) return false;
@@ -429,9 +432,17 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       const since = Date.parse(claims.get(n.id)?.since);
       if (Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since)) dropped(n.id, pending.at);
       else {
-        if (pending.reason) tell(`retrying:${n.id}:${pending.receipt}`, `retrying the deferred build of ${n.id}: ${pending.reason}`);
         pending.stage = fresh.stage;
-        if (!Number.isFinite(since) || live('hornbook-task').length >= builds || !mine(n.id, 'its build') || !unlisted(n.id, pending.fromReady) || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) continue;
+        // A listed run still holds the retry; unreadable records are no proof of one, so the launcher's own checks decide.
+        const occupying = live('hornbook-task').length;
+        const listed = records(n.id, pending.fromReady);
+        const why = !Number.isFinite(since) ? 'its claim time cannot be read'
+          : listed === 'listed' ? "hb's run records list a run of it"
+          : occupying >= builds ? `no build place (${occupying} of ${builds} running)` : null;
+        const ours = mine(n.id, 'its build');
+        if (ours && why) { tell(`deferred-wait:${n.id}:${pending.receipt}:${why}`, `deferred build of ${n.id} is not retried yet: ${why}`); continue; }
+        if (!ours || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) continue;
+        if (pending.reason) tell(`retrying:${n.id}:${pending.receipt}`, `retrying the deferred build of ${n.id}: ${pending.reason}`);
         const result = await startBuild(n.id, pending, true);
         if (result !== false || pending.fromReady) continue;
         once(`idle:${n.id}`);

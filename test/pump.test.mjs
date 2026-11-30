@@ -302,11 +302,8 @@ test('after a refresh and launcher wait only the original claim gets an early bu
     stages[id] = { stage: 'IMPLEMENTING', claim: { receipt, actor } };
   }
   const project = path.join(TEST_TMP, 'first-build-journal');
-  const journal = statePath(project, 'runs.jsonl');
   p.io.running = (options) => runningTasks(project, options)?.running ?? null;
-  fs.mkdirSync(journal, { recursive: true });
-  assert.deepEqual(await p.cycle(2, 0), { builds: 0, grooms: 0 });
-  fs.rmdirSync(journal);
+  // With no readable run records of its own, the original claim's deferred build starts; the replacement claim waits.
   assert.deepEqual(await p.cycle(2, 0), { builds: 1, grooms: 0 });
   await p.cycle(2, 0);
   assert.deepEqual(p.calls.slice(firstCycle), ['start hornbook-task DH-10']);
@@ -457,7 +454,7 @@ test('the pump starts again the build its earlier launch deferred', async () => 
   } finally { fs.rmSync(project, { recursive: true, force: true }); }
 });
 
-test('the pump says once that it retries the deferred build', async () => {
+test('the pump says once why it does not retry the deferred build', async () => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'pump-deferred-once-'));
   try {
     const id = 'DH-10', actor = { id: ACTOR };
@@ -470,10 +467,61 @@ test('the pump says once that it retries the deferred build', async () => {
     brief.next.push({ id, stage: 'IMPLEMENTING', action: `run: hb run hornbook-task --task ${id} --as ${ACTOR}` });
     stages[id] = { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } };
     const memo = { said: new Set(), tried: new Set() };
-    // No build place: the pump can only wait, and says once that it retries.
+    // No build place: the pump says once why it waits, naming the current reason rather than the recorded one.
     await restarted(p, 0, 0, memo);
     await restarted(p, 0, 0, memo);
-    assert.deepEqual(p.lines.filter((l) => l.startsWith(`retrying the deferred build of ${id}: `)), [`retrying the deferred build of ${id}: ${reason}`]);
+    assert.deepEqual(p.lines.filter((l) => l.startsWith(`deferred build of ${id} is not retried yet: `)),
+      [`deferred build of ${id} is not retried yet: no build place (0 of 0 running)`]);
+    assert.deepEqual(p.lines.filter((l) => l.startsWith(`retrying the deferred build of ${id}`)), []);
+    assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), []);
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test("the pump starts a deferred build when hb's run records cannot be read", async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'pump-deferred-unreadable-'));
+  try {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const reason = 'delivery lock held by process 10 on host for task DH-10';
+    const brief = { claims: [], next: [] }, stages = {};
+    const p = fake({ brief, stages, starts: { [`hornbook-task ${id}`]: { run: 'run-10' } } });
+    const file = journaled(p, project);
+    fs.appendFileSync(file, `${JSON.stringify(deferral(id, 'original', reason))}\n`);
+    // An open launch with no task and a log that is gone makes hb's run records unreadable.
+    fs.appendFileSync(file, `${JSON.stringify({ run: 'untasked-1', token: 'a'.repeat(24), log: path.join(project, 'gone.log'), at: at(1) })}\n`);
+    p.io.running = (options) => runningTasks(project, options)?.running ?? null;
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: `run: hb run hornbook-task --task ${id} --as ${ACTOR}` });
+    stages[id] = { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } };
+    assert.equal(runningTasks(project)?.running ?? null, null, 'the run records cannot be read');
+    assert.deepEqual(await restarted(p, 1), { builds: 1, grooms: 0 });
+    assert.deepEqual(p.boundStarts, [{ task: id, receipt: 'original' }]);
+    const retrying = p.lines.indexOf(`retrying the deferred build of ${id}: ${reason}`);
+    assert.ok(retrying >= 0 && retrying < p.lines.indexOf(`build of ${id} started: run run-10`), p.lines.join('\n'));
+    assert.deepEqual(p.needs(), []);
+  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+});
+
+test("a deferred build whose run hb's records list waits and says so", async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'pump-deferred-listed-'));
+  try {
+    const id = 'DH-10', actor = { id: ACTOR };
+    const reason = 'delivery lock held by process 10 on host for task DH-10';
+    const brief = { claims: [], next: [] }, stages = {};
+    const p = fake({ brief, stages, starts: { [`hornbook-task ${id}`]: { run: 'run-10' } } });
+    const file = journaled(p, project);
+    fs.appendFileSync(file, `${JSON.stringify(deferral(id, 'original', reason))}\n`);
+    // A started run of the task with no recorded end: the list is readable and names DH-10.
+    fs.appendFileSync(file, `${JSON.stringify({ run: 'run-10', task: id, at: at(1) })}\n`);
+    p.io.running = (options) => runningTasks(project, options)?.running ?? null;
+    brief.claims.push({ task: id, actor, since: at(1) });
+    brief.next.push({ id, stage: 'IMPLEMENTING', action: `run: hb run hornbook-task --task ${id} --as ${ACTOR}` });
+    stages[id] = { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } };
+    const memo = { said: new Set(), tried: new Set() };
+    assert.deepEqual(runningTasks(project)?.running, [id], 'the run records list DH-10');
+    assert.deepEqual(await restarted(p, 1, 0, memo), { builds: 0, grooms: 0 });
+    await restarted(p, 1, 0, memo);
+    assert.deepEqual(p.lines.filter((l) => l.startsWith(`deferred build of ${id} is not retried yet: `)),
+      [`deferred build of ${id} is not retried yet: hb's run records list a run of it`]);
     assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), []);
   } finally { fs.rmSync(project, { recursive: true, force: true }); }
 });

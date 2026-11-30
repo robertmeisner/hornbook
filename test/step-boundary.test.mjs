@@ -8,6 +8,7 @@ import { commitOnTaskBranch, fixtures, git, task, writeJsonFile } from './backlo
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { runsHolding } from '../src/activation.mjs';
+import { engineHome } from '../src/archon-home.mjs';
 import { preflightReport, withProtectedSpend } from '../src/archon.mjs';
 import { printDoctor } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
@@ -208,7 +209,9 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
 `;
 
 function installRuntime(root, metered) {
-  const archonHome = path.join(root, 'archon');
+  const archonBase = path.join(root, 'archon');
+  // The pinned 0.17.1 engine keeps its providers in its own home, which both routes below resolve (DH-1152, DH-1144).
+  const archonHome = engineHome(tool.version, { ARCHON_HOME: archonBase });
   const hbHome = path.join(root, 'hb-home');
   const binary = path.join(hbHome, '.hornbook/tools/archon', tool.version, tool.assets['linux-x64'].name);
   const copy = (src, dst) => {
@@ -223,7 +226,9 @@ function installRuntime(root, metered) {
   const receipt = JSON.parse(fs.readFileSync(path.join(archonHome, receiptPath)));
   assert.equal(receipt.commit, tool.commit);
   assert.equal(receipt.descriptor.version, tool.version);
-  assert.equal(sha256(fs.readFileSync(path.join(archonHome, 'plugins/archon-provider-codex'))), receipt.files[0].sha256);
+  const file = receipt.files.find((f) => f.path === 'archon-provider-codex');
+  assert.ok(file, 'the receipt lists the Codex provider by path');
+  assert.equal(sha256(fs.readFileSync(path.join(archonHome, 'plugins/archon-provider-codex'))), file.sha256);
   fs.chmodSync(binary, 0o700);
   fs.chmodSync(path.join(archonHome, 'plugins/archon-provider-codex'), 0o700);
   const home = path.join(root, 'home');
@@ -237,6 +242,8 @@ function installRuntime(root, metered) {
   const env = { ...process.env, HB_HOME: hbHome, HOME: home, ARCHON_HOME: archonHome, CODEX_HOME: ordinary,
     ARBITRARY_SENTINEL: 'synthetic', HB_STEP_BOUNDARY_CODEX_HOME: profile, HB_STEP_BOUNDARY_CODEX_BIN: codex,
     PATH: `${path.dirname(codex)}:${process.env.PATH}` };
+  // Archon 0.17.1 honours an inherited database URL and Docker home selectors ahead of the scratch home (DH-1144).
+  for (const name of ['DATABASE_URL', 'ARCHON_DOCKER', 'WORKSPACE_PATH']) delete env[name];
   return { env, binary, ordinary };
 }
 
@@ -282,7 +289,7 @@ function prepareFixture({ metered = true } = {}) {
   const { root, project } = fixtures.claimed();
   const { env, binary, ordinary } = installRuntime(root, metered);
   const version = spawnSync(binary, ['--version'], { env, encoding: 'utf8', windowsHide: true });
-  assert.match(version.stdout, /0\.14\.0/);
+  assert.match(version.stdout, new RegExp(tool.version.replaceAll('.', '\\.')));
   const marker = path.join(root, 'marker');
   const sibling = path.join(root, 'sibling');
   fs.writeFileSync(marker, 'original');

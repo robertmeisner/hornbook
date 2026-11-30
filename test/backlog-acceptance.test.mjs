@@ -4,8 +4,11 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { advance, fixtures, git, ledgerTip, link, makeProject, makeReady, refine, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, fixtures, git, ledgerTip, link, makeProject, makeReady, refine, run, sharedSnapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { armRace, second } from './backlog-optimisation-helpers.mjs';
+
+// Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
+Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
 
 const CO = 'claude:coord';
 const ROBERT = 'human:robert';
@@ -49,7 +52,7 @@ const verifyFields = (p, id) => {
 };
 
 // DH-1 at ACCEPTANCE with a second verify receipt whose checks name a result and a source.
-const leafVerify = () => snapshot('acc-leaf-verify', () => {
+const leafVerify = () => sharedSnapshot('acc-leaf-verify', () => {
   const p = fixtures.at('ACCEPTANCE');
   const { integrated, integration, range, reviewedHead } = verifyFields(p, 'DH-1');
   const file = writeJsonFile(tmp(), 'v.json', { integrated, integration, range, reviewedHead, checks: [{ name: 'test', exitCode: 0 }, { name: 'lint', result: 'pass', source: 'ci' }] });
@@ -58,14 +61,21 @@ const leafVerify = () => snapshot('acc-leaf-verify', () => {
 });
 
 // DH-1 accepted by its owner, with its record.
-const leafDone = () => snapshot('acc-leaf-done', () => {
+const leafDone = () => sharedSnapshot('acc-leaf-done', () => {
   const p = leafVerify();
   task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
   return p;
 });
 
+// DH-1 at ACCEPTANCE with the owner's delegation to human:deputy, as an accept by that delegate needs it.
+const leafDelegated = () => sharedSnapshot('acc-leaf-delegated', () => {
+  const p = leafVerify();
+  task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+  return p;
+});
+
 // DH-2 is the parent of DH-1, which is DONE and accepted. DH-2 has a verify receipt written by hand and no decision.
-const parentChild = () => snapshot('acc-parent-child', () => {
+const parentChild = () => sharedSnapshot('acc-parent-child', () => {
   const p = leafDone();
   task(p.project, ['new', 'Parent'], { as: CO });
   refine(p.project, 'DH-2', CO);
@@ -77,9 +87,26 @@ const parentChild = () => snapshot('acc-parent-child', () => {
 });
 
 // The parent DH-2 accepted by its owner, so its own decision names its version.
-const parentAccepted = () => snapshot('acc-parent-accepted', () => {
+const parentAccepted = () => sharedSnapshot('acc-parent-accepted', () => {
   const p = parentChild();
   task(p.project, ['accept', 'DH-2', '--channel', 'chat: ok'], { as: ROBERT });
+  return p;
+});
+
+// Three empty-owner tasks at ACCEPTANCE, each claimed by a different builder, built once and copied per run.
+const ownerDefaults = () => sharedSnapshot('acc-owner-defaults', () => {
+  const p = makeProject();
+  const { project } = p;
+  task(project, ['init', '--prefix', 'DH'], { as: CO });
+  for (const id of ['DH-1', 'DH-2', 'DH-3']) {
+    task(project, ['new', `Task ${id}`], { as: CO });
+    refine(project, id, CO, { owner: '' });
+  }
+  for (const [id, as] of [['DH-1', 'codex:w1'], ['DH-2', 'codex:w2'], ['DH-3', 'codex:w3']]) {
+    makeReady(project, id);
+    task(project, ['claim', id], { as });
+    advance(project, id, 'ACCEPTANCE');
+  }
   return p;
 });
 
@@ -105,8 +132,7 @@ describe('acceptance on the task page', () => {
   });
 
   test('a delegate accept names the delegation that authorised it, and ticks the same way', () => {
-    const p = leafVerify();
-    task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+    const p = leafDelegated();
     task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:deputy' });
     const delegation = lastOf(p.project, 'DH-1', 'delegation').receipt;
     const text = onLedger(p, 'DH-1');
@@ -178,12 +204,13 @@ describe('acceptance on the task page', () => {
       act(p);
       const text = onLedger(p, 'DH-1');
       const now = status(p.project);
+      const afterHistory = history(p.project);
       assert.ok(unticked(text), name);
       assert.equal(text.includes('## Final Summary'), true, `${name}: the section stays`);
       assert.match(text, new RegExp(`^status: ${now.stage}$`, 'm'), name);
       assert.notEqual(now.stage, 'DONE', name);
-      assert.equal(history(p.project).length, before.count + 1, name);
-      assert.equal(lastOf(p.project, 'DH-1', type).type, type, name);
+      assert.equal(afterHistory.length, before.count + 1, name);
+      assert.equal(afterHistory.filter((r) => r.type === type).at(-1).type, type, name);
       assert.equal(show(p.project).version === before.version, name !== 'new version', name);
       assert.notEqual(ledgerTip(p.remote), before.tip, name);
     }
@@ -329,18 +356,8 @@ describe('acceptance on the task page', () => {
   // DH-711: a task with an empty owner field takes the project's owner default. Each decision stays judged by the owner
   // in force when it was made; a hand-over of the default applies only to what is not decided yet.
   test('the default owner sees and accepts an empty-owner task with ticks; a hand-over leaves earlier decisions standing', () => {
-    const p = makeProject();
+    const p = ownerDefaults();
     const { project } = p;
-    task(project, ['init', '--prefix', 'DH'], { as: CO });
-    for (const id of ['DH-1', 'DH-2', 'DH-3']) {
-      task(project, ['new', `Task ${id}`], { as: CO });
-      refine(project, id, CO, { owner: '' });
-    }
-    for (const [id, as] of [['DH-1', 'codex:w1'], ['DH-2', 'codex:w2'], ['DH-3', 'codex:w3']]) {
-      makeReady(project, id);
-      task(project, ['claim', id], { as });
-      advance(project, id, 'ACCEPTANCE');
-    }
     task(project, ['role-default', 'owner=human:ann', '--channel', 'chat: "I accept, as ann"'], { as: 'human:ann' });
     const start = (as) => JSON.parse(run(project, ['start', '--as', as, '--json']).stdout);
     const ann = start('human:ann');
@@ -407,8 +424,7 @@ describe('a bound owner decision', () => {
   });
 
   test('accepts when the acting actor is a current owner delegate, and an identical retry writes nothing twice', () => {
-    const p = leafVerify();
-    task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+    const p = leafDelegated();
     const expected = expectedOf(p);
     task(p.project, acceptArgs('DH-1', expected), { as: 'human:deputy' });
     assert.equal(status(p.project).stage, 'DONE');

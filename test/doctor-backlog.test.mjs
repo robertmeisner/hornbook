@@ -8,6 +8,10 @@ import { doctor, printDoctor } from '../src/doctor.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 import { git, link, makeProject, setup, snapshot, task } from './backlog-helpers.mjs';
 
+// Build the project fixture once per file and let the cases copy it: the build makes repositories and a ledger, and
+// that time belongs to the fixture rather than to whichever case runs first (docs/testing.md, "The helpers").
+snapshot('project', makeProject);
+
 test('doctor reads a real ledger without changing the last-seen tip', () => {
   const { project } = setup(1);
   const tipFile = path.join(project, '.git/hb/ledger-tip');

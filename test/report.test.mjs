@@ -174,6 +174,9 @@ const fixture = () => snapshot('report', buildReportFixture);
 const quiet = () => snapshot('report-quiet', buildQuietFixture);
 let readOnlyProject;
 const readOnlyFixture = () => (readOnlyProject ??= fixture());
+// Build the fixture once per file and let each case copy it: the build records ten tasks and their receipts, and that
+// time belongs to the fixture rather than to whichever case happens to run first (docs/testing.md, "The helpers").
+fixture();
 
 const panel = (project, opts = {}) => report(project, {
   now: NOW(), since: SINCE(), runs: async () => archonRuns(project), balance: async () => ({ total: '9.99', currency: 'USD' }), env: ENV, ...opts,

@@ -28,6 +28,10 @@ const emptyConfig = path.join(root, 'empty.gitconfig');
 fs.writeFileSync(emptyConfig, '');
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1' });
 delete process.env.GIT_LFS_SKIP_SMUDGE;
+// These cases check the LFS setting, not check admission or the stop path, so they take the documented test settings:
+// no heavy-check slot and no post-check grace. The product's limit and defaults stay as they are (docs/testing.md,
+// "Time limits on a busy machine").
+Object.assign(process.env, { HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
 
 const CONTENT = 'the LFS content\n';
 const POINTER = `version https://git-lfs.github.com/spec/v1\noid sha256:${createHash('sha256').update(CONTENT).digest('hex')}\nsize ${CONTENT.length}\n`;
@@ -62,6 +66,11 @@ function lfsFile(dir) {
   git(dir, 'config', 'filter.lfs.clean', `"${slash(process.execPath)}" "${slash(FILTER)}" clean`);
 }
 const pointers = (release) => writeJson(path.join(release, 'archon/hornbook/.shared/lfs.json'), { runs: 'pointers' });
+
+// Build the AC 3 fixtures once per file and let each case copy one: building them is fixture work, not a case's own
+// time (docs/testing.md, "The helpers").
+for (const release of [true, false]) integrateFixture({ checkSetup: probeSetup, hostCheck: probeCheck, ...(release && { lfs: { runs: 'pointers' } }) });
+laneFixture();
 
 describe('AC 1: the setting', () => {
   const m = { name: 'p', version: '1.0.0', components: {} };
@@ -107,7 +116,8 @@ describe('AC 2: the environment of a new and a resumed run', () => {
   const show = task(p, ['show', 'DH-1', '--json']);
   const claimed = task(p, ['status', 'DH-1', '--json']);
   fs.mkdirSync(path.dirname(bin), { recursive: true });
-  fs.copyFileSync(process.execPath, bin);
+  // Linked, not copied: the stand-in Archon is only executed.
+  try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
   const builder = builderIdentity();
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const releases = {};

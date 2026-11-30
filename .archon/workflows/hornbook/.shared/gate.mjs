@@ -1024,6 +1024,8 @@ function cannotStart(res, text, env, passedBefore) {
   if (!passedBefore && (shellCannotStart(res.status) || (process.platform === 'win32' && res.status === 9009))) return { declared: false, cause: `a command of the check is missing or cannot be run (exit code ${res.status})` };
   return null;
 }
+// The quick tier's passing stop-check result, kept apart from checks.json because the stop check deletes that before verify (DH-1239).
+const QUICK_PASS_FILE = 'quick-checks.json';
 // The check commands that have exited 0 in this run, kept in the run's artifacts.
 const PASSED_FILE = 'checks-passed.json';
 const passedCommands = (root) => { try { const list = readJson(path.join(root, PASSED_FILE)); return Array.isArray(list) ? list : []; } catch { return []; } };
@@ -1055,10 +1057,46 @@ function fullPassHead(root, tiers, release) {
   } catch { return null; }
 }
 
-// The base the changed tier may start from when no whole-suite pass is proven (DH-969): the run's claim baseline, so the work of
-// an earlier run and of every fix round is covered. A step can write provenance.json, so it counts only where it agrees with the launch
-// record the host pinned for this run (runs.jsonl in the project's state folder, outside this checkout), and only as an ancestor of
-// HEAD. null otherwise, and the changed tier then runs the whole suite. It is a base, never proof of a full pass.
+// The committed tree whose quick tier passed in this run's stop check (DH-1239), so the verify and post-fix commands can skip
+// those files when HEAD still has that tree. Proven only by a complete passing quick-tier list for one head and tree under
+// this release; anything else, including a caller's word for it, is not evidence.
+function quickPassTree(root, tiers, release) {
+  try {
+    const entries = readJson(path.join(root, QUICK_PASS_FILE)), list = Object.entries(tiers.quick), head = entries[0]?.head, tree = entries[0]?.tree;
+    const proven = release && Array.isArray(entries) && entries.length === list.length && commitOf(head) && /^[0-9a-f]{40}$/.test(tree ?? '')
+      && entries.every((r, i) => r.name === list[i][0] && sameCommand(r.command, list[i][1]) && r.exitCode === 0 && !r.timedOut
+        && r.head === head && r.tree === tree && r.key === checkKey(tree, { tier: 'quick', contract: tiers }, release));
+    return proven ? tree : null;
+  } catch { return null; }
+}
+
+// The head of the run's newest complete passing afterFix tier result (DH-1239): the newest post-fix/<n> result first, then the
+// verify result in the run root, under the afterFix key, execution contract and release. A failed or incomplete round is passed
+// over, so the previous passing head stays the base and its changes are covered again; null when none can be proven.
+function afterFixPassHead(root, tiers, release, execution) {
+  const list = Object.entries(tiers.afterFix);
+  const proven = (entries) => {
+    const head = entries?.[0]?.head;
+    return release && Array.isArray(entries) && entries.length === list.length && commitOf(head)
+      && entries.every((r, i) => r.name === list[i][0] && sameCommand(r.command, list[i][1]) && r.exitCode === 0 && !r.timedOut
+        && r.head === head && r.tree && r.key === checkKey(r.tree, { tier: 'afterFix', contract: tiers }, release)
+        && JSON.stringify(r.execution) === JSON.stringify(execution))
+      && git('merge-base', '--is-ancestor', head, 'HEAD').status === 0 ? head : null;
+  };
+  let rounds = [];
+  try { rounds = fs.readdirSync(path.join(root, 'post-fix')).filter((f) => /^\d+$/.test(f)).map(Number).sort((a, b) => b - a); } catch { /* no fix rounds */ }
+  for (const n of rounds) {
+    try { const hit = proven(readJson(path.join(root, 'post-fix', String(n), 'checks.json'))); if (hit) return hit; } catch { /* failed, missing or unreadable round */ }
+  }
+  try { return proven(readJson(path.join(root, 'checks.json'))); } catch { return null; }
+}
+
+// The base the changed tier may start from when no whole-suite pass is proven (DH-969, DH-1239): the run's claim baseline, so the
+// work of an earlier run and of every fix round is covered, replaced by the newest integration commit merged into HEAD when that
+// merge base descends from the claim baseline and is older than HEAD, so an integration merge is not re-tested. A step can write
+// provenance.json, so the claim baseline counts only where it agrees with the launch record the host pinned for this run (runs.jsonl
+// in the project's state folder, outside this checkout), and only as an ancestor of HEAD. null otherwise, and the changed tier then
+// runs the whole suite. It is a base, never proof of a full pass.
 function claimBase(root) {
   try {
     const run = process.env.WORKFLOW_ID, project = projectCheckout(), provenance = readJson(path.join(root, 'provenance.json')), base = provenance.claimBaseline;
@@ -1067,8 +1105,25 @@ function claimBase(root) {
     for (const line of fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n')) {
       try { const row = JSON.parse(line); if (row.run === run && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch) pinned = row.deliveryLaunch.claimBaseline; } catch { /* a partial journal line */ }
     }
-    return pinned === base && git('cat-file', '-t', base).stdout.trim() === 'commit' && git('merge-base', '--is-ancestor', base, 'HEAD').status === 0 ? base : null;
+    if (!(pinned === base && git('cat-file', '-t', base).stdout.trim() === 'commit' && git('merge-base', '--is-ancestor', base, 'HEAD').status === 0)) return null;
+    return integrationBase(base);
   } catch { return null; }
+}
+
+// The newest commit of the run's integration branch already merged into HEAD, when it descends from the claim baseline and is
+// older than HEAD: the merge base of HEAD and the ref the commit gate reads (DH-1239). An unreadable ref or merge base keeps
+// the claim baseline.
+function integrationBase(base) {
+  const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
+  if (!integration) return base;
+  const ref = routeRefs() ? routeRef(integration) : `origin/${integration}`;
+  const resolved = git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  if (resolved.status !== 0) return base;
+  const merged = git('merge-base', 'HEAD', resolved.stdout.trim());
+  const commit = merged.status === 0 ? merged.stdout.trim() : null;
+  const head = git('rev-parse', 'HEAD').stdout.trim();
+  return /^[0-9a-f]{40}$/.test(commit ?? '') && commit !== base && commit !== head && commitOf(commit)
+    && git('merge-base', '--is-ancestor', base, commit).status === 0 ? commit : base;
 }
 
 // The release's declaration that no internal check runs, read from the release copy in the project's state folder: a run
@@ -1161,15 +1216,22 @@ async function checks(outDir, step = null, flag) {
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
-  // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931), and else the
-  // run's claim baseline (DH-969); each is unset when it cannot be proven, and no value inherited from the caller is evidence.
+  // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931); else the run's
+  // last passing changed-tier head, else the newest merged integration commit or the claim baseline (DH-969, DH-1239). They also
+  // learn the tree whose quick tier already passed (DH-1239); each is unset when it cannot be proven, and no inherited value is
+  // evidence. HB_FULL_PASS_HEAD keeps its whole-suite meaning and still takes precedence.
   if (step === 'post-fix' || step === 'verify') {
     delete env.HB_FULL_PASS_HEAD;
     delete env.HB_CHANGED_BASE;
+    delete env.HB_QUICK_PASS_TREE;
     const full = tiers?.afterFix ? fullPassHead(root, tiers, release) : null;
-    const claim = tiers?.afterFix && !full ? claimBase(root) : null;
+    const passing = tiers?.afterFix && !full ? afterFixPassHead(root, tiers, release, execution) : null;
+    const claim = tiers?.afterFix && !full && !passing ? claimBase(root) : null;
+    const quick = tiers?.afterFix ? quickPassTree(root, tiers, release) : null;
     if (full) env.HB_FULL_PASS_HEAD = full;
+    if (passing) env.HB_CHANGED_BASE = passing;
     if (claim) env.HB_CHANGED_BASE = claim;
+    if (quick && tree === quick) env.HB_QUICK_PASS_TREE = quick;
   }
   const results = [];
   const stopHandlers = stoppable();
@@ -1230,6 +1292,11 @@ async function checks(outDir, step = null, flag) {
   }
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
+  // The stop check's quick pass is recorded apart from checks.json, which implementComplete deletes before verify (DH-1239).
+  if (step === 'implement' && tiers?.quick) {
+    if (key && results.length === list.length && results.every((r) => r.exitCode === 0 && !r.timedOut)) writeJson(path.join(root, QUICK_PASS_FILE), results);
+    else fs.rmSync(path.join(root, QUICK_PASS_FILE), { force: true });
+  }
   if (blockedBy) {
     writeJson(path.join(root, BLOCKED_FILE), blockedBy);
     die(`${blockedText(blockedBy)}. This is not a result about the change: fix the cause, then continue the run or start it again`);

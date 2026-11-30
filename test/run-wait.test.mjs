@@ -93,7 +93,8 @@ beforeEach(() => {
   for (const ref of RECORD_REFS().split('\n').filter(Boolean)) spawnSync('git', ['update-ref', '-d', ref], { cwd: p, windowsHide: true });
 });
 
-describe('hb run --wait reports progress and ends when the run pauses or ends', () => {
+// Each case is its own top-level test: the group is not a test, and its sum hid the individual cases from a report.
+{
   test('finished groom checks and waits use the recorded release after activation', async () => {
     const oldHost = path.join(root, 'old-host');
     for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(oldHost, dir), { recursive: true });
@@ -338,7 +339,7 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.equal(runsLines().filter((l) => l.run === UUID).length, 1);
     assert.equal(RECORD_REFS(), '');
   });
-});
+}
 
 // DH-882: a run Archon reports active may not have written provenance.json yet; the wait says so and polls, within a limit.
 // Each case is its own top-level test: the group is not a test, and its sum hid the individual cases from a report.

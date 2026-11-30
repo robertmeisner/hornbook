@@ -29,6 +29,9 @@ const probe = () => ({
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
+// The stand-in Archon is this node binary; its digest is the same for every case, and hashing the 126 MB file once per
+// file instead of once per manifest costs less without changing what the lock records.
+const NODE_SHA = sha256(fs.readFileSync(process.execPath));
 const REMOTE = 'hb-private';
 const COORD = 'claude:coord';
 const ID = 'SHOP-1';
@@ -98,7 +101,7 @@ function configure(s) {
     workflowRemote: REMOTE,
   };
   fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
-  const archon = { kind: 'tool', source: manifest.components.archon.source, version: 'test', tag: 'test', commit: 'a'.repeat(40), assets: { [PLATFORM]: { name: bin, sha256: sha256(fs.readFileSync(process.execPath)) } } };
+  const archon = { kind: 'tool', source: manifest.components.archon.source, version: 'test', tag: 'test', commit: 'a'.repeat(40), assets: { [PLATFORM]: { name: bin, sha256: NODE_SHA } } };
   fs.writeFileSync(path.join(s.project, 'hornbook.lock.json'), `${JSON.stringify({ components: { archon } }, null, 2)}\n`);
   git(s.project, 'remote', 'add', REMOTE, s.privateRepo);
 }
@@ -195,7 +198,10 @@ test('documented private setup, delivery, activation and landing keep every Horn
   ok(hb(s, ['task', 'claim', ID, '--as', COORD]));
   assert.match(git(s.privateRepo, 'ls-tree', '-r', '--name-only', 'refs/heads/hb/backlog', 'tasks'), /shop-1 - /);
 
-  // Private diagnostics: doctor, brief and the UI board read the private ledger.
+  // Private diagnostics: doctor, brief and the UI board read the private ledger. The two command-line reads are
+  // independent of the in-process report and board, so they run while those work.
+  const briefRun = hbStarted(s, ['brief', '--json', '--as', COORD]);
+  const listRun = hbStarted(s, ['task', 'list', '--json']);
   const report = doctor(s.project, { probe: probe(), external: { spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTokens: 0 }), projects: () => [] } });
   assert.equal(report.backlog.state, 'ok', report.backlog.reason);
   assert.deepEqual(report.backlog.claims.map((c) => [c.task, c.actor]), [[ID, COORD]]);
@@ -203,12 +209,12 @@ test('documented private setup, delivery, activation and landing keep every Horn
   assert.equal(report.components.find((c) => c.kind === 'workflows').active, `pushed to ${REMOTE}/main`);
   assert.match(report.claimReleases.guidance, /^Comparison uses the refs last fetched from the private workflow route hb-private\. Before relying on it, run hb task list;/);
   assert.doesNotMatch(report.claimReleases.guidance, /origin/);
-  const briefed = JSON.parse(ok(hb(s, ['brief', '--json', '--as', COORD])).stdout);
-  assert.ok(JSON.stringify(briefed.backlog).includes(ID), JSON.stringify(briefed.backlog));
-  assert.equal(briefed.release.pushed, 'pushed');
   const board = prepareBoard(s.project, TEST_TMP);
   assert.ok(fs.readdirSync(path.join(board, 'backlog/tasks')).some((f) => f.startsWith('shop-1 - ')));
-  assert.ok(JSON.parse(ok(hb(s, ['task', 'list', '--json'])).stdout).tasks.some((t) => t.id === ID));
+  const briefed = JSON.parse(ok(await briefRun).stdout);
+  assert.ok(JSON.stringify(briefed.backlog).includes(ID), JSON.stringify(briefed.backlog));
+  assert.equal(briefed.release.pushed, 'pushed');
+  assert.ok(JSON.parse(ok(await listRun).stdout).tasks.some((t) => t.id === ID));
   untouched();
 
   // The delivery runs on the activated release.

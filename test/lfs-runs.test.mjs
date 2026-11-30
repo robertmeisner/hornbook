@@ -63,6 +63,11 @@ function lfsFile(dir) {
 }
 const pointers = (release) => writeJson(path.join(release, 'archon/hornbook/.shared/lfs.json'), { runs: 'pointers' });
 
+// Build the AC 3 fixtures once per file and let each case copy one: building them is fixture work, not a case's own
+// time (docs/testing.md, "The helpers").
+for (const release of [true, false]) integrateFixture({ checkSetup: probeSetup, hostCheck: probeCheck, ...(release && { lfs: { runs: 'pointers' } }) });
+laneFixture();
+
 describe('AC 1: the setting', () => {
   const m = { name: 'p', version: '1.0.0', components: {} };
 

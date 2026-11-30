@@ -96,6 +96,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
   - [Measuring task flow from ledger history](guide/runs.md#measuring-task-flow-from-ledger-history): lead and cycle time (median milliseconds), time by stage, human decision wait, work in progress and throughput, grouped by UTC day, Monday week or release, with coverage gaps
   - [Run interruptions and time lost](guide/runs.md#run-interruptions-and-time-lost) counts failures, pauses and stops by outcome and cause, sums the elapsed milliseconds they account for with the number of measured intervals, and names interruptions without a start, end or time.
+  - [Delivery quality from recorded builds and reviews](guide/runs.md#delivery-quality-from-recorded-builds-and-reviews): first-pass build rate and median review rounds, rechecks and findings by severity and disposition, owner rejections and returned work, and failed lane checks, with their denominators, event clocks and coverage gaps
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)

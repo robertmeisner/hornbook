@@ -94,15 +94,16 @@ const ALL_STEPS = '(all steps)';
 const UNRECORDED = '(unrecorded)';
 
 // The completed review (task) or draft (groom) round a run reached; null for other workflows or when none completed.
-function rounds(workflow, record) {
+export function rounds(workflow, record) {
   const prefix = workflow === 'hornbook-task' ? 'review' : workflow === 'hornbook-groom' ? 'draft' : null;
   if (!prefix) return null;
   const ns = Object.entries(record.nodes && typeof record.nodes === 'object' ? record.nodes : {}).filter(([n, s]) => s === 'completed' && new RegExp(`^${prefix}-r\\d+$`).test(n)).map(([n]) => Number(n.match(/\d+$/)[0]));
   return ns.length ? Math.max(...ns) : null;
 }
 
-// A passed run; a task or groom run is first time only with one completed round. Shared by the day rows and the release rows.
-const firstTime = (workflow, { record, verdict }) => verdict === 'passed' && (!['hornbook-task', 'hornbook-groom'].includes(workflow) || rounds(workflow, record) === 1);
+// A passed run; a task or groom run is first time only with one completed round. Shared by the day rows, the release rows and metrics.
+export const firstTimeRound = (workflow, verdict, round) => verdict === 'passed' && (!['hornbook-task', 'hornbook-groom'].includes(workflow) || round === 1);
+export const firstTime = (workflow, { record, verdict }) => firstTimeRound(workflow, verdict, rounds(workflow, record));
 
 // The problem lines of a record, empty when the record has none.
 const problemsOf = (record) => (Array.isArray(record?.problems) ? record.problems : []).filter((p) => typeof p === 'string');

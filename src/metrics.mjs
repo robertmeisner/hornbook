@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { computeFlowWindow, flowCatalogue } from './metrics-flow.mjs';
 import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
+import { qualityCatalogue, qualityRows, readLaneEvidence } from './metrics-quality.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
-import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
+import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
 
 const NS_PER_MS = 1000000n;
@@ -157,13 +158,17 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       if (label(entry.release)) startingReleases.add(entry.release);
     }
     const release = startingReleases.size === 1 ? startingReleases.values().next().value : null;
-    runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release });
+    // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.
+    runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release,
+      rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });
   }
   const ledger = readLedgerHistory(project);
   const reliability = readReliability(content, { timestamp, readRecord });
+  const lane = readLaneEvidence(project);
   return {
-    runs, launches, statuses, activations: activation.activations, ledger, reliability,
-    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, reliability: { undated: reliability.undated } },
+    runs, launches, statuses, activations: activation.activations, ledger, reliability, lane,
+    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage,
+      reliability: { undated: reliability.undated }, lane: lane.coverage },
   };
 }
 
@@ -177,6 +182,7 @@ export const metricCatalogue = {
   },
   ...flowCatalogue,
   ...reliabilityCatalogue,
+  ...qualityCatalogue,
 };
 
 function countWindow(sources, [since, until], by) {
@@ -219,6 +225,7 @@ function countWindow(sources, [since, until], by) {
   }
   rows.push(...computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, iso }));
   rows.push(...reliabilityRows(sources, [since, until]));
+  rows.push(...qualityRows(sources, [since, until], by, { DAY, floorDiv, iso, timestamp }));
   return { since: iso(since), until: iso(until), rows };
 }
 
@@ -238,12 +245,13 @@ export function formatMetrics(report) {
     lines.push(`${measure.name} (${id}) | ${measure.definition} | Unit ${measure.unit} | Source ${measure.source}`);
   }
   for (const p of report.projects) {
-    const { journal, runRecords, activations, ledger, reliability } = p.coverage;
+    const { journal, runRecords, activations, ledger, reliability, lane } = p.coverage;
     const ledgerSummary = ledger
       ? ` | ledger ${ledger.status}${ledger.route ? ` (${textLabel(ledger.route)})` : ''}, ${ledger.commits} commits${ledger.incompleteHistory ? ', incomplete history' : ''}, ${ledger.missingObjects} missing objects, ${ledger.parseErrors} parse errors, ${ledger.branchFactGaps} branch gaps, ${ledger.authorityGaps} authority gaps, ${ledger.backwardTimestamps} backward timestamps`
       : '';
+    const laneSummary = lane ? ` | lane ${lane.status}, ${lane.undated} undated failures, ${lane.unmatched} unmatched failures` : '';
     lines.push('', textLabel(p.project),
-      `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries${ledgerSummary} | reliability ${reliability.undated} undated incidents`);
+      `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries${ledgerSummary}${laneSummary} | reliability ${reliability.undated} undated incidents`);
     for (const period of ['current', 'previous']) {
       const { since, until, rows } = p[period];
       lines.push(`${period} [${since}, ${until})`, 'Measure | Group | Scope | Value | Sample size | Eligible count | Coverage');
@@ -261,9 +269,14 @@ export function formatMetrics(report) {
             group = 'Stage';
             scope = d.stage;
           }
+        } else if (d.severity) {
+          const byRelease = Object.hasOwn(d, 'release') ? ' / Release' : '';
+          group = `Severity / Disposition${byRelease}`;
+          scope = `${d.severity} / ${d.disposition ?? 'none'}${byRelease ? ` / ${d.release ?? 'unattributed'}` : ''}`;
         } else {
           group = d.workflow ? 'Workflow' : d.outcome ? 'Outcome' : d.cause ? 'Cause' : Object.hasOwn(d, 'release') ? 'Release' : d.since ? 'UTC bucket' : 'Total';
-          scope = d.workflow ?? d.outcome ?? d.cause ?? (group === 'Release' ? d.release ?? 'unattributed' : d.since ? `${d.since} to ${d.until}` : (measureId.startsWith('flow.') ? 'all tasks' : 'all runs'));
+          const ledgerMeasure = ['quality.recheck_receipts', 'quality.findings', 'quality.owner_rejections', 'quality.returns'].includes(measureId);
+          scope = d.workflow ?? d.outcome ?? d.cause ?? (group === 'Release' ? d.release ?? 'unattributed' : d.since ? `${d.since} to ${d.until}` : (measureId.startsWith('flow.') || ledgerMeasure ? 'all tasks' : 'all runs'));
         }
         lines.push([measureId, group, textLabel(scope), value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage].join(' | '));
       }

@@ -3,12 +3,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { advance, commitOnTaskBranch, git, makeReady, refine, setup, snapshot, stageOf, task, taskPath } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, git, makeReady, refine, setup, sharedSnapshot, stageOf, task, taskPath } from './backlog-helpers.mjs';
 
 const PO = 'human:robert';
+// Reads reuse the clone's latest fetch: writes always fetch, so the origin refs are current without one per read.
+const WINDOW = { HB_FETCH_WINDOW: '30' };
+const read = (project, args, opts = {}) => task(project, args, { ...opts, env: { ...WINDOW, ...(opts.env ?? {}) } });
 const close = (project, ids, extra = [], opts = { as: PO }) => task(project, ['close', ...ids, ...extra], opts);
 const statusField = (project, id) => fs.readFileSync(taskPath(project, id), 'utf8').match(/^status: (.*)$/m)[1];
-const ledgerCommits = (project) => { git(project, 'fetch', '-q', 'origin'); return Number(git(project, 'rev-list', '--count', 'origin/hb/backlog')); };
+const ledgerCommits = (project) => Number(git(project, 'rev-list', '--count', 'origin/hb/backlog'));
 
 test('a closed task is at CLOSED with its kind and reason, takes no claim or approval, and reopens at the stage it had', () => {
   const { project } = setup(1);
@@ -16,15 +19,15 @@ test('a closed task is at CLOSED with its kind and reason, takes no claim or app
   assert.equal(close(project, ['DH-1'], ['--kind', 'not-a-fit', '--reason', 'It does not serve the goals of the project.']),
     'closed DH-1 as not-a-fit\nnext: to bring it back at the stage it had: hb task reopen DH-1 --channel "<the PO\'s words and where>" --as human:robert\n');
 
-  const closed = task(project, ['status', 'DH-1', '--json']);
+  const closed = read(project, ['status', 'DH-1', '--json']);
   assert.equal(closed.stage, 'CLOSED');
   assert.deepEqual({ kind: closed.closed.kind, reason: closed.closed.reason, from: closed.closed.from, by: closed.closed.by },
     { kind: 'not-a-fit', reason: 'It does not serve the goals of the project.', from: 'READY', by: PO });
   assert.ok(closed.gates.every((g) => !g.ok && /^DH-1 is closed \(not-a-fit\)/.test(g.reasons[0])));
   assert.equal(statusField(project, 'DH-1'), 'CLOSED');
-  assert.match(task(project, ['status', 'DH-1']), /^DH-1 CLOSED\n[^]*closed as not-a-fit by human:robert at \S+: It does not serve the goals of the project\. \(it was READY; reopen: hb task reopen DH-1 /);
-  assert.match(task(project, ['show', 'DH-1']), /^DH-1 CLOSED$/m);
-  assert.equal(task(project, ['show', 'DH-1', '--json']).derived.stage, 'CLOSED');
+  assert.match(read(project, ['status', 'DH-1']), /^DH-1 CLOSED\n[^]*closed as not-a-fit by human:robert at \S+: It does not serve the goals of the project\. \(it was READY; reopen: hb task reopen DH-1 /);
+  assert.match(read(project, ['show', 'DH-1']), /^DH-1 CLOSED$/m);
+  assert.equal(read(project, ['show', 'DH-1', '--json']).derived.stage, 'CLOSED');
 
   // Nothing moves a closed task but its reopening.
   assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w1', fail: true }), /DH-1 is closed \(not-a-fit\); its PO reopens it with hb task reopen DH-1/);
@@ -35,7 +38,7 @@ test('a closed task is at CLOSED with its kind and reason, takes no claim or app
   assert.equal(task(project, ['reopen', 'DH-1', '--channel', 'chat: "we want it after all"'], { as: PO }), ['reopened DH-1 READY', 'next: DH-1 is READY for its implementer (pool:agents): hb task claim DH-1 --as <an implementer>',
     'next: or, if the project will not do it, close it (kind declined, duplicate with --of <id>, obsolete or not-a-fit; hb task reopen brings it back):',
     'next: hb task close DH-1 --kind declined --reason "<one sentence>" --as human:robert', ''].join('\n'));
-  const reopened = task(project, ['status', 'DH-1', '--json']);
+  const reopened = read(project, ['status', 'DH-1', '--json']);
   assert.equal(reopened.stage, 'READY');
   assert.equal(reopened.closed, undefined);
   assert.equal(statusField(project, 'DH-1'), 'READY');
@@ -72,30 +75,30 @@ test('a closed task is absent from list, next, groom and the open counts of the 
   makeReady(project, 'DH-1');
   makeReady(project, 'DH-2');
   close(project, ['DH-1'], ['--kind', 'duplicate', '--of', 'DH-2', '--reason', 'DH-2 asks for the same change.']);
-  assert.equal(task(project, ['status', 'DH-1', '--json']).closed.duplicateOf, 'DH-2');
-  assert.match(task(project, ['status', 'DH-1']), /closed as duplicate of DH-2 by human:robert/);
+  assert.equal(read(project, ['status', 'DH-1', '--json']).closed.duplicateOf, 'DH-2');
+  assert.match(read(project, ['status', 'DH-1']), /closed as duplicate of DH-2 by human:robert/);
 
-  const ids = (...args) => task(project, ['list', ...args, '--json']).tasks.map((t) => `${t.id} ${t.stage}`);
+  const ids = (...args) => read(project, ['list', ...args, '--json']).tasks.map((t) => `${t.id} ${t.stage}`);
   assert.deepEqual(ids(), ['DH-2 READY', 'DH-3 REFINING']);
   assert.deepEqual(ids('--closed'), ['DH-1 CLOSED']);
   assert.deepEqual(ids('--status', 'CLOSED'), ['DH-1 CLOSED']);
   assert.deepEqual(ids('--all'), ['DH-1 CLOSED', 'DH-2 READY', 'DH-3 REFINING']);
-  assert.doesNotMatch(task(project, ['list']), /DH-1/);
+  assert.doesNotMatch(read(project, ['list']), /DH-1/);
 
-  const brief = task(project, ['brief', '--json']);
+  const brief = read(project, ['brief', '--json']);
   assert.deepEqual({ ...brief.stages, closed: brief.closed }, { IDEA: 0, REFINING: 1, READY: 1, IMPLEMENTING: 0, REVIEW: 0, VERIFY: 0, ACCEPTANCE: 0, DONE: 0, closed: 1 });
   assert.match(brief.text, /^stages\n  REFINING 1\n  READY 1\n  CLOSED 1$/m);
   assert.deepEqual([brief.plan.claim, brief.next.map((n) => n.id)], [['DH-2'], ['DH-2']]);
   assert.ok(!brief.decisions.some((d) => d.task === 'DH-1'));
 
-  const proposal = task(project, ['next', '--parallel', '3', '--json'], { as: 'codex:w1' });
+  const proposal = read(project, ['next', '--parallel', '3', '--json'], { as: 'codex:w1' });
   assert.deepEqual(proposal.tasks.map((t) => t.id), ['DH-2']);
   assert.ok(![...proposal.tasks, ...proposal.skipped].some((t) => t.id === 'DH-1'));
   // The groom reports nothing about the closed task itself, and tells the PO of the task that still waits for it.
-  const findings = task(project, ['groom', '--json']).findings;
+  const findings = read(project, ['groom', '--json']).findings;
   assert.ok(!findings.some((f) => f.task === 'DH-1'));
   assert.deepEqual(findings.filter((f) => f.rule === 'dependency-not-done-or-cycle'), [{ task: 'DH-3', rule: 'dependency-not-done-or-cycle', message: 'dependency DH-1 is CLOSED; drop the dependency, or have its PO reopen DH-1' }]);  // next claims the first READY task that is not closed, although the closed one comes first.
-  assert.equal(task(project, ['next', '--json'], { as: 'codex:w1' }).id, 'DH-2');
+  assert.equal(read(project, ['next', '--json'], { as: 'codex:w1' }).id, 'DH-2');
 });
 
 test('several tasks close and reopen in one ledger write, with one reason', () => {
@@ -104,19 +107,19 @@ test('several tasks close and reopen in one ledger write, with one reason', () =
   assert.equal(close(project, ['DH-1', 'DH-2', 'DH-3'], ['--kind', 'obsolete', '--reason', 'The feature they extend was removed.']),
     'closed DH-1, DH-2, DH-3 as obsolete\nnext: to bring them back at the stage each had: hb task reopen DH-1 DH-2 DH-3 --channel "<the PO\'s words and where>" --as human:robert\n');
   assert.equal(ledgerCommits(project), before + 1);
-  const closes = task(project, ['history', '--json']).history.filter((r) => r.type === 'close');
+  const closes = read(project, ['history', '--json']).history.filter((r) => r.type === 'close');
   assert.deepEqual(closes.map((r) => r.task).sort(), ['DH-1', 'DH-2', 'DH-3']);
   assert.equal(new Set(closes.map((r) => r.commit)).size, 1);
   for (const id of ['DH-1', 'DH-2', 'DH-3']) {
-    assert.equal(task(project, ['status', id, '--json']).closed.reason, 'The feature they extend was removed.');
+    assert.equal(read(project, ['status', id, '--json']).closed.reason, 'The feature they extend was removed.');
     assert.equal(statusField(project, id), 'CLOSED');
   }
-  assert.equal(task(project, ['list']), 'no tasks\n');
+  assert.equal(read(project, ['list']), 'no tasks\n');
   assert.match(git(project, 'show', 'origin/hb/backlog:config.yml'), /^statuses: \[.*DONE, CLOSED\]$/m);
 
   // A reopen of several tasks ends with each one's next step, the lines next-step prints for the same actor.
   const reopened = task(project, ['reopen', 'DH-1', 'DH-3', '--channel', 'chat: "two of them come back"'], { as: PO });
-  const steps = task(project, ['next-step', 'DH-1', 'DH-3'], { as: PO });
+  const steps = read(project, ['next-step', 'DH-1', 'DH-3'], { as: PO });
   assert.equal(reopened, `reopened DH-1 REFINING, DH-3 REFINING\n${steps}`);
   for (const id of ['DH-1', 'DH-3']) assert.match(steps, new RegExp(`^next: .*\\b${id}\\b`, 'm'), id);
   assert.equal(ledgerCommits(project), before + 2);
@@ -135,7 +138,7 @@ function unclaimedAt(project, id, stage) {
 
 // Built once per file and copied for each test: DH-1 VERIFY and DH-2 REVIEW with no claim, DH-3 VERIFY with a claim,
 // DH-4 ACCEPTANCE and DH-5 DONE, the last two still showing their claim.
-const later = () => snapshot('close later stages', () => {
+const later = () => sharedSnapshot('close later stages', () => {
   const p = setup(5);
   const { project } = p;
   unclaimedAt(project, 'DH-1', 'VERIFY');
@@ -146,13 +149,13 @@ const later = () => snapshot('close later stages', () => {
     advance(project, id, to);
   }
   task(project, ['accept', 'DH-5', '--channel', 'chat: accepted'], { as: PO });
-  const status = (id) => task(project, ['status', id, '--json']);
+  const status = (id) => read(project, ['status', id, '--json']);
   assert.deepEqual([1, 2, 3, 4, 5].map((n) => status(`DH-${n}`).stage), ['VERIFY', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE']);
   assert.deepEqual([1, 2].map((n) => status(`DH-${n}`).claim ?? null), [null, null]);
   return p;
 });
 const branchHead = (project, id) => git(project, 'ls-remote', 'origin', `refs/heads/hb/task/${id}`).split(/\s/)[0];
-const only = (project) => task(project, ['list', '--json']).tasks.map((t) => `${t.id} ${t.stage}`);
+const only = (project) => read(project, ['list', '--json']).tasks.map((t) => `${t.id} ${t.stage}`);
 
 test('a task with no claim at REVIEW or VERIFY is closed, leaves the list, and reopens at its stage with its branch kept', () => {
   const { project } = later();
@@ -161,7 +164,7 @@ test('a task with no claim at REVIEW or VERIFY is closed, leaves the list, and r
 
   assert.match(close(project, ['DH-1', 'DH-2'], ['--kind', 'obsolete', '--reason', 'Other work delivered its outcome.']), /^closed DH-1, DH-2 as obsolete\n/);
   for (const [id, from] of [['DH-1', 'VERIFY'], ['DH-2', 'REVIEW']]) {
-    const closed = task(project, ['status', id, '--json']);
+    const closed = read(project, ['status', id, '--json']);
     assert.deepEqual([closed.stage, closed.closed.from, closed.closed.kind], ['CLOSED', from, 'obsolete'], id);
   }
   assert.deepEqual(only(project), ['DH-3 VERIFY', 'DH-4 ACCEPTANCE', 'DH-5 DONE']);
@@ -176,7 +179,7 @@ test('an agent holding a PO delegation closes a paused task with no claim at REV
   for (const id of ['DH-1', 'DH-2']) {
     task(project, ['pause', id, '--reason', 'waiting for the PO'], { as: 'claude:coord' });
     task(project, ['delegate', id, '--role', 'po', '--delegate', 'claude:dh', '--channel', 'chat: "close it for me"'], { as: PO });
-    assert.equal(task(project, ['status', id, '--json']).condition, 'PAUSED', id);
+    assert.equal(read(project, ['status', id, '--json']).condition, 'PAUSED', id);
   }
   assert.equal(close(project, ['DH-1', 'DH-2'], ['--kind', 'obsolete', '--reason', 'Other work delivered its outcome.'], { as: 'claude:dh' }),
     'closed DH-1, DH-2 as obsolete\nnext: to bring them back at the stage each had: hb task reopen DH-1 DH-2 --channel "<the PO\'s words and where>" --as claude:dh\n');

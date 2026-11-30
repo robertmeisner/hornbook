@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { advance, fixtures, git, ledgerTip, link, makeProject, makeReady, refine, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, fixtures, git, ledgerTip, link, makeProject, makeReady, refine, run, sharedSnapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { armRace, second } from './backlog-optimisation-helpers.mjs';
 
 const CO = 'claude:coord';
@@ -49,7 +49,7 @@ const verifyFields = (p, id) => {
 };
 
 // DH-1 at ACCEPTANCE with a second verify receipt whose checks name a result and a source.
-const leafVerify = () => snapshot('acc-leaf-verify', () => {
+const leafVerify = () => sharedSnapshot('acc-leaf-verify', () => {
   const p = fixtures.at('ACCEPTANCE');
   const { integrated, integration, range, reviewedHead } = verifyFields(p, 'DH-1');
   const file = writeJsonFile(tmp(), 'v.json', { integrated, integration, range, reviewedHead, checks: [{ name: 'test', exitCode: 0 }, { name: 'lint', result: 'pass', source: 'ci' }] });
@@ -58,14 +58,14 @@ const leafVerify = () => snapshot('acc-leaf-verify', () => {
 });
 
 // DH-1 accepted by its owner, with its record.
-const leafDone = () => snapshot('acc-leaf-done', () => {
+const leafDone = () => sharedSnapshot('acc-leaf-done', () => {
   const p = leafVerify();
   task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
   return p;
 });
 
 // DH-2 is the parent of DH-1, which is DONE and accepted. DH-2 has a verify receipt written by hand and no decision.
-const parentChild = () => snapshot('acc-parent-child', () => {
+const parentChild = () => sharedSnapshot('acc-parent-child', () => {
   const p = leafDone();
   task(p.project, ['new', 'Parent'], { as: CO });
   refine(p.project, 'DH-2', CO);
@@ -77,9 +77,26 @@ const parentChild = () => snapshot('acc-parent-child', () => {
 });
 
 // The parent DH-2 accepted by its owner, so its own decision names its version.
-const parentAccepted = () => snapshot('acc-parent-accepted', () => {
+const parentAccepted = () => sharedSnapshot('acc-parent-accepted', () => {
   const p = parentChild();
   task(p.project, ['accept', 'DH-2', '--channel', 'chat: ok'], { as: ROBERT });
+  return p;
+});
+
+// Three empty-owner tasks at ACCEPTANCE, each claimed by a different builder, built once and copied per run.
+const ownerDefaults = () => sharedSnapshot('acc-owner-defaults', () => {
+  const p = makeProject();
+  const { project } = p;
+  task(project, ['init', '--prefix', 'DH'], { as: CO });
+  for (const id of ['DH-1', 'DH-2', 'DH-3']) {
+    task(project, ['new', `Task ${id}`], { as: CO });
+    refine(project, id, CO, { owner: '' });
+  }
+  for (const [id, as] of [['DH-1', 'codex:w1'], ['DH-2', 'codex:w2'], ['DH-3', 'codex:w3']]) {
+    makeReady(project, id);
+    task(project, ['claim', id], { as });
+    advance(project, id, 'ACCEPTANCE');
+  }
   return p;
 });
 
@@ -329,18 +346,8 @@ describe('acceptance on the task page', () => {
   // DH-711: a task with an empty owner field takes the project's owner default. Each decision stays judged by the owner
   // in force when it was made; a hand-over of the default applies only to what is not decided yet.
   test('the default owner sees and accepts an empty-owner task with ticks; a hand-over leaves earlier decisions standing', () => {
-    const p = makeProject();
+    const p = ownerDefaults();
     const { project } = p;
-    task(project, ['init', '--prefix', 'DH'], { as: CO });
-    for (const id of ['DH-1', 'DH-2', 'DH-3']) {
-      task(project, ['new', `Task ${id}`], { as: CO });
-      refine(project, id, CO, { owner: '' });
-    }
-    for (const [id, as] of [['DH-1', 'codex:w1'], ['DH-2', 'codex:w2'], ['DH-3', 'codex:w3']]) {
-      makeReady(project, id);
-      task(project, ['claim', id], { as });
-      advance(project, id, 'ACCEPTANCE');
-    }
     task(project, ['role-default', 'owner=human:ann', '--channel', 'chat: "I accept, as ann"'], { as: 'human:ann' });
     const start = (as) => JSON.parse(run(project, ['start', '--as', as, '--json']).stdout);
     const ann = start('human:ann');

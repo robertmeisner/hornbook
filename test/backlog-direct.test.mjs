@@ -7,17 +7,43 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runSync } from '../components/backlog/task.mjs';
+import { ensureCheckout } from '../components/backlog/lib/ledger.mjs';
+import { normativeValues, parseTask, renderTask, taskFileName, taskVersion } from '../components/backlog/lib/format.mjs';
 import { buildModel, countedReceipts, directGaps } from '../components/backlog/lib/state.mjs';
-import { commitOnTaskBranch, git, link, makeReady, refine, run, setup, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, importCommits, link, makeReady, refine, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const OWNER = 'human:robert';
 const PO = 'claude:po';
 const REVIEWER = 'claude:reviewer';
 const ENV = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0' };
+// Reads reuse the clone's latest fetch: writes always fetch, so the origin refs are current without one per read.
+const WINDOW = { HB_FETCH_WINDOW: '30' };
+const read = (p, args, opts = {}) => task(p.project, args, { ...opts, env: { ...WINDOW, ...(opts.env ?? {}) } });
 
-// n refined tasks, a ledger-wide PO delegate, and commit i (work-i.txt) integrated on main for task DH-i.
+// n refined tasks written straight into the ledger with one fast-import (REFINING, as `new` and `refine` write them), a
+// ledger-wide PO delegate, and commit i (work-i.txt) integrated on main for task DH-i.
+const SECTIONS = { description: 'Do it.', scope: 'The change.', excluded: 'Everything else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: '' };
+const taskMeta = (id) => ({ id, title: `Task ${id.slice(3)}`, status: 'REFINING', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: Number(id.slice(3)),
+  po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: [`src/${id.toLowerCase()}`] });
+function writtenTasks(n) {
+  const p = fixtures.tasks(0);
+  const at = new Date().toISOString();
+  const files = {};
+  for (let i = 1; i <= n; i++) {
+    const id = `DH-${i}`;
+    const text = renderTask(taskMeta(id), SECTIONS);
+    const V = taskVersion(parseTask(text));
+    files[`tasks/${taskFileName(id, `Task ${i}`)}`] = text;
+    files[`versions/${V}.json`] = JSON.stringify({ version: V, values: normativeValues(parseTask(text)) });
+    files[`receipts/${id}/00-draft.json`] = JSON.stringify({ task: id, type: 'draft', at, actor: { kind: 'agent', id: 'claude:coord', host: 'claude', model: 'unknown', session: 'unknown' }, role: 'drafter', harness: { release: 'unknown', scriptHash: 'test' }, taskVersion: V });
+  }
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files, message: 'direct fixture' }]);
+  git(p.project, 'fetch', '-q', 'origin');
+  ensureCheckout(p.project);
+  return p;
+}
 function project(n) {
-  const p = setup(n);
+  const p = writtenTasks(n);
   task(p.project, ['delegate', '*', '--role', 'po', '--delegate', PO, '--channel', 'chat: "you decide READY"'], { as: OWNER });
   const commits = [git(p.project, 'rev-parse', 'HEAD')];
   for (let i = 1; i <= n; i++) {
@@ -47,22 +73,22 @@ test('uppercase immutable review counts normally and delivers directly without r
   const p = project(1);
   makeReady(p.project, 'DH-1');
   task(p.project, ['claim', 'DH-1'], { as: PO });
-  const base = task(p.project, ['status', 'DH-1', '--json']).batchBaseline;
+  const base = read(p, ['status', 'DH-1', '--json']).batchBaseline;
   const head = commitOnTaskBranch(p.project, 'DH-1');
   task(p.project, ['record', 'DH-1', 'review', '--file', p.json('uppercase.json', { base, head, verdict: 'APPROVE', findings: [] })], { as: REVIEWER });
-  const before = task(p.project, ['status', 'DH-1', '--json']);
+  const before = read(p, ['status', 'DH-1', '--json']);
   assert.equal(before.stage, 'VERIFY');
   assert.equal(before.reviewedHead, head);
-  const receipt = task(p.project, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'review').receipt;
+  const receipt = read(p, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'review').receipt;
   const blob = git(p.project, 'rev-parse', 'origin/hb/backlog:' + receipt);
   git(p.project, 'push', '-q', 'origin', 'HEAD:main');
   p.checks = p.json('uppercase-checks.json', { commit: head, checks: [{ name: 'unit tests', command: 'npm test', exitCode: 0 }] });
   const result = direct(p, ['DH-1', '--range', base + '..' + head, '--implementer', PO]);
   assert.equal(result.status, 0, result.stderr);
-  const status = task(p.project, ['status', 'DH-1', '--json']);
+  const status = read(p, ['status', 'DH-1', '--json']);
   assert.equal(status.stage, 'ACCEPTANCE');
   assert.ok(status.gates.slice(0, 5).every((g) => g.ok && g.direct));
-  const delivery = task(p.project, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'direct').receipt;
+  const delivery = read(p, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'direct').receipt;
   assert.equal(JSON.parse(git(p.project, 'show', 'origin/hb/backlog:' + delivery)).review.receipt, receipt);
   assert.equal(git(p.project, 'rev-parse', 'origin/hb/backlog:' + receipt), blob);
 });
@@ -78,12 +104,12 @@ test('direct preserves case-compatible review and code-recheck receipts and miss
     const i = index + 1, id = 'DH-' + i;
     const payload = { base: p.commits[i - 1], head: p.commits[i], findings: [], verdict, ...(type === 'recheck' ? { subject: 'code' } : {}) };
     task(p.project, ['record', id, type, '--file', p.json('case-' + i + '.json', payload)], { as: REVIEWER });
-    const receipt = task(p.project, ['history', id, '--json']).history.findLast((r) => r.type === type).receipt;
+    const receipt = read(p, ['history', id, '--json']).history.findLast((r) => r.type === type).receipt;
     const blob = git(p.project, 'rev-parse', 'origin/hb/backlog:' + receipt);
     const result = direct(p, [id, ...range(p, i)]);
     assert.equal(result.status, 0, type + ' ' + String(verdict) + ': ' + result.stderr);
-    assert.equal(task(p.project, ['status', id, '--json']).stage, 'ACCEPTANCE');
-    const delivery = task(p.project, ['history', id, '--json']).history.findLast((r) => r.type === 'direct').receipt;
+    assert.equal(read(p, ['status', id, '--json']).stage, 'ACCEPTANCE');
+    const delivery = read(p, ['history', id, '--json']).history.findLast((r) => r.type === 'direct').receipt;
     assert.equal(JSON.parse(git(p.project, 'show', 'origin/hb/backlog:' + delivery)).review.receipt, receipt);
     assert.equal(git(p.project, 'rev-parse', 'origin/hb/backlog:' + receipt), blob);
   }
@@ -115,13 +141,13 @@ test('a direct record and a resume by the default owner stand after the owner de
   const r = direct(p, ['DH-1', ...range(p, 1)], { as: 'human:ann' });
   assert.equal(r.status, 0, r.stderr);
   task(p.project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'human:ann' });
-  assert.equal(task(p.project, ['status', 'DH-1', '--json']).condition, 'PAUSED');
+  assert.equal(read(p, ['status', 'DH-1', '--json']).condition, 'PAUSED');
   task(p.project, ['resume', 'DH-1', '--channel', 'chat: go on'], { as: 'human:ann' });
   task(p.project, ['role-default', 'owner=human:bob', '--channel', 'chat: "bob accepts from now on"'], { as: 'human:ann' });
-  const s = task(p.project, ['status', 'DH-1', '--json']);
+  const s = read(p, ['status', 'DH-1', '--json']);
   assert.equal(s.stage, 'ACCEPTANCE');
   assert.notEqual(s.condition, 'PAUSED');
-  const history = task(p.project, ['history', 'DH-1', '--json']).history;
+  const history = read(p, ['history', 'DH-1', '--json']).history;
   for (const type of ['direct', 'resume']) assert.equal(JSON.parse(git(p.project, 'show', `origin/hb/backlog:${history.find((x) => x.type === type).receipt}`)).owner, 'human:ann', type);
 });
 
@@ -135,15 +161,15 @@ test('direct records each task with its range, ledger review and checks in one w
   assert.match(r.stdout, /^recorded DH-1, DH-2 as delivered directly, outside the workflows; each is at ACCEPTANCE/);
   assert.equal(ledgerCommits(p), before + 1);
 
-  const status = task(p.project, ['status', 'DH-1', '--json']);
+  const status = read(p, ['status', 'DH-1', '--json']);
   assert.deepEqual([status.stage, status.route, status.direct.range, status.direct.files], ['ACCEPTANCE', 'direct', { base: p.commits[0], head: p.commits[1] }, ['work-1.txt']]);
   assert.ok(status.gates.slice(0, 5).every((g) => g.ok && g.direct));
-  assert.match(task(p.project, ['show', 'DH-1']), new RegExp(`^delivered directly, outside the workflows: receipts/DH-1/\\S+-direct-\\S+\\.json; range ${p.commits[0]}\\.\\.${p.commits[1]}; implementers claude:builder; review receipts/DH-1/\\S+-review-\\S+\\.json; checks on ${p.commits[2]}: unit tests \\(npm test\\) exit 0; files: work-1\\.txt$`, 'm'));
-  assert.match(task(p.project, ['list']), /^DH-1 +ACCEPTANCE .*Task 1 \(direct\)$/m);
-  const brief = task(p.project, ['brief', '--json']);
+  assert.match(read(p, ['show', 'DH-1']), new RegExp(`^delivered directly, outside the workflows: receipts/DH-1/\\S+-direct-\\S+\\.json; range ${p.commits[0]}\\.\\.${p.commits[1]}; implementers claude:builder; review receipts/DH-1/\\S+-review-\\S+\\.json; checks on ${p.commits[2]}: unit tests \\(npm test\\) exit 0; files: work-1\\.txt$`, 'm'));
+  assert.match(read(p, ['list']), /^DH-1 +ACCEPTANCE .*Task 1 \(direct\)$/m);
+  const brief = read(p, ['brief', '--json']);
   assert.deepEqual(brief.direct, ['DH-1', 'DH-2']);
   assert.match(brief.text, /^direct 2, delivered outside the workflows: DH-1, DH-2$/m);
-  const receipt = task(p.project, ['history', 'DH-1', '--json']).history.find((x) => x.type === 'direct').receipt;
+  const receipt = read(p, ['history', 'DH-1', '--json']).history.find((x) => x.type === 'direct').receipt;
   const stored = JSON.parse(git(p.project, 'show', `origin/hb/backlog:${receipt}`));
   assert.deepEqual([stored.actor.id, stored.role, stored.integration, stored.implementers, stored.review.reviewer, stored.checksCommit, stored.checks],
     [PO, 'po', 'main', [BUILDER], REVIEWER, p.commits[2], [{ name: 'unit tests', command: 'npm test', exitCode: 0 }]]);
@@ -161,9 +187,9 @@ test('direct records each task with its range, ledger review and checks in one w
   assert.equal(stageOf(p.project, 'DH-2'), 'DONE');
 
   // history <id> shows that task only; two ids or an unknown id are refused (DH-440).
-  assert.ok(task(p.project, ['history', 'DH-1', '--json']).history.every((x) => x.task === 'DH-1'));
-  assert.match(task(p.project, ['history', 'DH-1', 'DH-2'], { fail: true }), /usage: history \[<id> \| --task <id>\]/);
-  assert.match(task(p.project, ['history', 'DH-99'], { fail: true }), /no task DH-99/);
+  assert.ok(read(p, ['history', 'DH-1', '--json']).history.every((x) => x.task === 'DH-1'));
+  assert.match(read(p, ['history', 'DH-1', 'DH-2'], { fail: true }), /usage: history \[<id> \| --task <id>\]/);
+  assert.match(read(p, ['history', 'DH-99'], { fail: true }), /no task DH-99/);
 });
 
 test('the accept line next-step prints for a direct task names its direct record and is accepted as printed', () => {
@@ -171,7 +197,7 @@ test('the accept line next-step prints for a direct task names its direct record
   p.review('DH-1', 1);
   const r = direct(p, ['DH-1', ...range(p, 1)]);
   assert.equal(r.status, 0, r.stderr);
-  const { steps: [step] } = task(p.project, ['next-step', 'DH-1', '--json'], { as: OWNER });
+  const { steps: [step] } = read(p, ['next-step', 'DH-1', '--json'], { as: OWNER });
   const line = step.lines.find((l) => l.startsWith('hb task accept DH-1 '));
   assert.match(line ?? '', /--expect-verify receipts\/DH-1\/\S+-direct-\S+\.json --expect-integrated [0-9a-f]{40} /, step.lines.join('\n'));
   // The line as printed, with only the decision's words filled in.
@@ -258,7 +284,7 @@ test('direct refuses an accepted code finding with no repair evidence and a depe
   p.review('DH-1', 1);
   // A second reviewer's blocker, accepted by the coordinator: a repair is owed.
   p.review('DH-1', 1, 'claude:second', { verdict: 'request changes', findings: [{ id: 'B1', severity: 'blocker', text: 'breaks' }] });
-  const blocker = task(p.project, ['history', 'DH-1', '--json']).history.filter((x) => x.type === 'review' && x.actor.id === 'claude:second')[0].receipt;
+  const blocker = read(p, ['history', 'DH-1', '--json']).history.filter((x) => x.type === 'review' && x.actor.id === 'claude:second')[0].receipt;
   task(p.project, ['record', 'DH-1', 'adjudication', '--file', p.json('code.json', { subject: 'code', dispositions: [{ receipt: blocker, finding: 'B1', disposition: 'accepted', note: 'fix it' }] })], { as: 'claude:coord' });
   const r = direct(p, ['DH-1', ...range(p, 1)]);
   assert.equal(r.status, 1, r.stdout);
@@ -274,7 +300,7 @@ test('direct refuses an accepted code finding with no repair evidence and a depe
 
 function twoHeadFinding(p, severity, modern = {}) {
   p.review('DH-1', 1, REVIEWER, { verdict: 'request changes', findings: [{ id: 'F1', severity, text: 'breaks' }], ...modern });
-  return task(p.project, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'review').receipt;
+  return read(p, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'review').receipt;
 }
 
 test('direct records exact-range review coverage of an unadjudicated legacy should', () => {
@@ -283,7 +309,7 @@ test('direct records exact-range review coverage of an unadjudicated legacy shou
   p.review('DH-1', 2, REVIEWER, { base: p.commits[0], coverage: [{ receipt, finding: 'F1', result: 'resolved' }] });
   const result = direct(p, ['DH-1', ...range(p, 2, 0)]);
   assert.equal(result.status, 0, result.stderr);
-  const status = task(p.project, ['status', 'DH-1', '--json']);
+  const status = read(p, ['status', 'DH-1', '--json']);
   assert.deepEqual([status.stage, status.direct.range], ['ACCEPTANCE', { base: p.commits[0], head: p.commits[2] }]);
 });
 
@@ -305,7 +331,7 @@ test('direct counts reviewedRange coverage from a confirmed code recheck of an u
   p.review('DH-1', 2, REVIEWER, { base });
   const result = direct(p, ['DH-1', ...range(p, 2, 0)]);
   assert.equal(result.status, 0, result.stderr);
-  const status = task(p.project, ['status', 'DH-1', '--json']);
+  const status = read(p, ['status', 'DH-1', '--json']);
   assert.deepEqual([status.stage, status.direct.range], ['ACCEPTANCE', { base, head }]);
 });
 
@@ -353,12 +379,12 @@ test('direct refuses open or deferred code findings despite an exact-range appro
 
 test('direct honors the answer to an old task finding through approval, review and finished release', () => {
   const p = project(1);
-  const oldVersion = task(p.project, ['status', 'DH-1', '--json']).version;
+  const oldVersion = read(p, ['status', 'DH-1', '--json']).version;
   task(p.project, ['record', 'DH-1', 'grill', '--file', p.json('task-finding.json', { findings: [{ id: 'Q1', severity: 'blocker', text: 'Which store?' }] })], { as: REVIEWER });
-  const receipt = task(p.project, ['history', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').at(-1).receipt;
+  const receipt = read(p, ['history', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').at(-1).receipt;
   const ref = `${receipt}#Q1`;
   refine(p.project, 'DH-1', OWNER, { description: 'Use the file store for this work.' });
-  const repairedVersion = task(p.project, ['status', 'DH-1', '--json']).version;
+  const repairedVersion = read(p, ['status', 'DH-1', '--json']).version;
   assert.notEqual(repairedVersion, oldVersion);
 
   // The otherwise independently reviewed range is refused without the old finding's answer.
@@ -386,13 +412,13 @@ test('direct honors the answer to an old task finding through approval, review a
   task(p.project, ['record', 'DH-1', 'run', '--file', p.json('native-run.json', { run: 'native', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
   task(p.project, ['record', 'DH-1', 'review', '--file', p.json('native-review.json', { base: p.commits[1], head, verdict: 'approve', findings: [] })], { as: REVIEWER });
   assert.equal(task(p.project, ['release', 'DH-1', '--reason', 'finished', '--json'], { as: 'claude:coord' }).finished, true);
-  const state = task(p.project, ['status', 'DH-1', '--json']);
+  const state = read(p, ['status', 'DH-1', '--json']);
   assert.deepEqual(state.open.task, []);
-  const history = task(p.project, ['history', 'DH-1', '--json']).history;
+  const history = read(p, ['history', 'DH-1', '--json']).history;
   const answerReceipt = history.find((r) => r.type === 'answer');
   const names = git(p.project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
   const files = new Map(names.map((name) => [name, git(p.project, 'show', `origin/hb/backlog:${name}`)]));
-  const allHistory = task(p.project, ['history', '--json']).history;
+  const allHistory = read(p, ['history', '--json']).history;
   const order = new Map(allHistory.map((r, index) => [r.receipt, { index }]));
   const counted = countedReceipts(buildModel(files, order), 'DH-1');
   assert.ok(counted.valid.some((r) => r.file === answerReceipt.receipt));
@@ -429,7 +455,7 @@ test('direct task answers preserve chronology and never settle code findings or 
 test('direct leaves out groom findings a later round settled and refuses on the ones still open', () => {
   const p = project(1);
   const RUN = 'run-1129';
-  const taskVersion = task(p.project, ['status', 'DH-1', '--json']).version;
+  const taskVersion = read(p, ['status', 'DH-1', '--json']).version;
   // A groom run's receipt for one reviewer and round, as the host records it from the round files.
   const groomReceipt = (reviewer, round, findings, extra = {}) => ({
     type: round === 1 ? 'grill' : 'recheck', ...(round > 1 && { subject: 'task' }), task: 'DH-1', run: RUN, node: `${reviewer}-r${round}`, role: 'reviewer',
@@ -450,5 +476,5 @@ test('direct leaves out groom findings a later round settled and refuses on the 
   batch([groomReceipt('grill-risk', 2, [], { rechecked: [`run:${RUN}:grill-risk-r1#R1`] })]);
   const settled = direct(p, ['DH-1', ...range(p, 1)]);
   assert.equal(settled.status, 0, settled.stderr);
-  assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
+  assert.equal(read(p, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
 });

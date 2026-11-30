@@ -63,9 +63,9 @@ export const FINDINGS = [
   },
   {
     id: 'F-DS-3', service: 'deepseek', version: 'deepseek-flash',
-    evidence: 'run records price DeepSeek steps at Anthropic rates or leave costUsd null; real spend shows in the balance',
+    evidence: 'run 96080a6c: the Claude CLI reported 54.39 USD for a DeepSeek run whose recorded tokens DeepSeek prices at about 0.46 to 0.93 USD',
     probes: ['deepseek-groom', 'deepseek-review'],
-    expected: 'the run record keeps costUsd null',
+    expected: "the run record's costUsd is positive and below its Claude CLI estimate",
   },
   {
     id: 'F-ARCHON-1', service: 'archon', version: ARCHON_VERSION,
@@ -136,12 +136,12 @@ export const PROBES = [
   },
   {
     id: 'deepseek-groom', service: 'deepseek', paid: true, findings: ['F-DS-1', 'F-DS-3'],
-    expected: 'hornbook-groom completes with every AI binding claude/deepseek-flash and costUsd null',
+    expected: "hornbook-groom completes with every AI binding claude/deepseek-flash and the run record's costUsd is positive and below its Claude CLI estimate",
     workflow: 'hornbook-groom', requests: 1, estimateUsd: 0.05, run: deepseekGroom,
   },
   {
     id: 'deepseek-review', service: 'deepseek', paid: true, findings: ['F-DS-2', 'F-DS-3'],
-    expected: 'a review of probe-review finds src/wrong.mjs and costUsd is null',
+    expected: "a review of probe-review finds src/wrong.mjs and the run record's costUsd is positive and below its Claude CLI estimate",
     workflow: 'probe-review', requests: 1, estimateUsd: 0.25, run: deepseekReview,
   },
 ];
@@ -494,13 +494,13 @@ export function createContext(project, options = {}) {
       writeFixtureTask(dir);
       hb(dir, ['task', 'save', 'PR-1', '--as', 'probe:coordinator']);
       const record = await runWorkflow(dir, 'hornbook-groom', '', { task: 'PR-1', actor: 'probe:coordinator', noWorktree: true });
-      return { status: record.status, verdict: record.verdict, bindings: record.bindings, costUsd: record.tokens?.run?.costUsd ?? null, artifacts: record.artifacts };
+      return { status: record.status, verdict: record.verdict, bindings: record.bindings, costUsd: record.tokens?.run?.costUsd ?? null, cliEstimateUsd: record.cliEstimateUsd ?? record.tokens?.run?.cliEstimateUsd ?? null, artifacts: record.artifacts };
     }
     const target = path.join(dir, '.archon/workflows/hornbook', probe.workflow);
     fs.mkdirSync(target, { recursive: true });
     fs.copyFileSync(fixturePath('scratch', probe.workflow, `${probe.workflow}.yaml`), path.join(target, `${probe.workflow}.yaml`));
     const record = await runWorkflow(dir, probe.workflow, '', { noWorktree: true });
-    return { status: record.status, verdict: record.verdict, bindings: record.bindings, costUsd: record.tokens?.run?.costUsd ?? null, artifacts: record.artifacts };
+    return { status: record.status, verdict: record.verdict, bindings: record.bindings, costUsd: record.tokens?.run?.costUsd ?? null, cliEstimateUsd: record.cliEstimateUsd ?? record.tokens?.run?.cliEstimateUsd ?? null, artifacts: record.artifacts };
   });
 
   return {
@@ -780,7 +780,13 @@ function deepseekChecks(probe, outcome) {
       checks.push(check('F-DS-2', named, named ? 'a finding names src/wrong.mjs' : `review.json findings name ${findings.map((f) => f?.file).filter(Boolean).join(', ') || 'nothing'}`));
     }
   }
-  checks.push(check('F-DS-3', outcome.costUsd === null, `costUsd ${outcome.costUsd === null ? 'is null' : `is ${JSON.stringify(outcome.costUsd)}`}`));
+  // The table price is positive and, when the record keeps the Claude CLI figure, below it.
+  const observed = `costUsd ${outcome.costUsd === null || outcome.costUsd === undefined ? 'is null' : `is ${JSON.stringify(outcome.costUsd)}`}`
+    + (outcome.cliEstimateUsd === null || outcome.cliEstimateUsd === undefined ? '' : `; Claude CLI estimate is ${JSON.stringify(outcome.cliEstimateUsd)}`);
+  const priced = typeof outcome.costUsd === 'number' && outcome.costUsd > 0;
+  const below = outcome.cliEstimateUsd === null || outcome.cliEstimateUsd === undefined
+    || Number(outcome.cliEstimateUsd) > Number(outcome.costUsd);
+  checks.push(check('F-DS-3', priced && below, observed));
   return checks;
 }
 

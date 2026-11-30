@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
-import { buildBatch, checkRun, checkSpend, renderedSteps, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
+import { buildBatch, checkRun, checkSpend, deepseekReader, deepseekSpend, renderedSteps, runModes, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, capSteps } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { printDoctor } from '../src/doctor.mjs';
@@ -116,6 +116,13 @@ const node = (nodeId, kind, { usd, tokens, state = 'completed', start = 0, error
 });
 const agent = (id, usd, tokens, o = {}) => node(id, 'agent', { usd, tokens, ...o });
 const gate = { nodeId: 'gate', state: 'completed' };
+// A DeepSeek step: claude/deepseek-flash with its own token split, start and Claude CLI figure.
+const DS_SPLIT = { input: 2_000_000, cacheRead: 1_000_000, output: 1_000_000 };
+const dsNode = (nodeId, start, split, cost, state = 'completed') => ({
+  nodeId, state, startedAt: start, durationMs: 1000,
+  execution: { node: { id: nodeId, kind: 'agent' }, binding: { provider: 'claude', model: { requested: 'deepseek-flash' } },
+    spend: { tokens: { source: 'provider', value: { ...split, cacheWrite: 0 } }, costUsd: { source: 'provider', value: cost } } },
+});
 
 // --- limits.mjs, pure ---
 
@@ -165,6 +172,20 @@ describe('limits', () => {
     assert.deepEqual([runSpend(detail).chargedUsd, runSpend(detail).estimateUsd], [3.75, 0]);
   });
 
+  // DH-1223: a DeepSeek node is charged its table price; the CLI figure is kept apart and no cap counts it.
+  test('runSpend charges a DeepSeek node its table price and keeps the CLI figure as cliEstimateUsd', () => {
+    const detail = { nodes: [dsNode('plan', '2026-11-30T02:00:00.000Z', DS_SPLIT, 54.39)] };
+    const s = runSpend(detail);
+    assert.deepEqual([s.usd, s.chargedUsd, s.estimateUsd, s.cliEstimateUsd], [1.506, 1.506, 0, 54.39]);
+    assert.deepEqual(s.nodes.plan, { usd: 1.506, tokens: 3_000_000, cliEstimateUsd: 54.39 });
+    // A subscription run still counts its provider figure as the estimate.
+    const est = runSpend(detail, 'estimate');
+    assert.deepEqual([est.chargedUsd, est.estimateUsd, est.usd], [0, 1.506, 1.506]);
+    // A missing or invalid split keeps today's provider figure.
+    const bad = runSpend({ nodes: [dsNode('plan', '2026-11-30T02:00:00.000Z', { input: 10, cacheRead: 20, output: 0 }, 54.39)] });
+    assert.deepEqual([bad.chargedUsd, bad.nodes.plan.usd, bad.cliEstimateUsd], [54.39, 54.39, 54.39]);
+  });
+
   // DH-1180: the launch-time decision itself, not only the billing parameter the other cases pass.
   test('chargeMode calls a Claude step on a per-token API route charged and a subscription login an estimate', async () => {
     const { chargeMode, CLAUDE_CHARGE_VARS } = await import('../src/limits.mjs');
@@ -210,6 +231,41 @@ describe('limits', () => {
     const billing = new Map([['api', 'charged'], ['sub', 'estimate']]);
     const day = daySpend(listing, () => ({ nodes: [agent('x', 5, 300)] }), now, (id) => billing.get(id) ?? 'charged');
     assert.deepEqual(day, { usd: 7.5, chargedUsd: 2.5, estimateUsd: 5, tokens: 411, runs: 3 });
+  });
+
+  // DH-1223: a finished DeepSeek run counts at its run-log price and tokens; a running one is read from Archon.
+  test("daySpend counts a finished DeepSeek run at its log price and a running one from Archon", () => {
+    const now = new Date(2026, 10, 30, 15, 0);
+    const at = '2026-11-30T09:00:00.000Z';
+    const listing = { runs: [
+      { id: 'done', started_at: at, metadata: { total_tokens_in: 3_000_000, total_tokens_out: 1_000_000, total_cost_usd: 54.39 } },
+      { id: 'live', started_at: at, metadata: {} },
+    ] };
+    const seen = [];
+    const get = (id) => { seen.push(id); return { nodes: [dsNode(id, at, DS_SPLIT, 54.39)] }; };
+    const deepseekOf = (id) => (id === 'done' ? { usd: 1.506, tokens: 4_000_000 } : id === 'live' ? { running: true } : null);
+    assert.deepEqual(daySpend(listing, get, now, () => 'charged', deepseekOf), { usd: 3.012, chargedUsd: 3.012, estimateUsd: 0, tokens: 7_000_000, runs: 2 });
+    assert.deepEqual(seen, ['live']);
+  });
+
+  // DH-1223: the run log names each DeepSeek run's route, and a finished one's priced USD and tokens.
+  test('runModes, deepseekSpend and deepseekReader read the launch and verdict lines', () => {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'deepseek-log-'));
+    fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
+    const log = [
+      { launch: 'L', run: 'ds', deepseek: true, billing: 'charged' },
+      { launch: 'L2', run: 'plain' },
+      { launch: 'L3', run: 'live', deepseek: true },
+      { run: 'ds', verdict: 'passed', deepseek: true, usd: 1.506, tokens: 4_000_000 },
+      { run: 'plain', verdict: 'passed', usd: 54.39, tokens: 10 },
+      { run: 'live', limitsLive: { runUsd: 30, dayUsd: 1000 } },
+      'not json {',
+    ];
+    fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${log.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n')}\n`);
+    assert.deepEqual(runModes(dir), new Map([['ds', 'deepseek'], ['plain', null], ['live', 'deepseek']]));
+    assert.deepEqual(deepseekSpend(dir), new Map([['ds', { usd: 1.506, tokens: 4_000_000 }]]));
+    const of = deepseekReader(dir);
+    assert.deepEqual([of('ds'), of('live'), of('plain')], [{ usd: 1.506, tokens: 4_000_000 }, { running: true }, null]);
   });
 
   // DH-1180: both engine homes can list one run (a run in the project's own run log is evidence for each home), and the

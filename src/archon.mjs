@@ -17,7 +17,7 @@ import { capsLine, capStop, chargeMode, dayRefusal, daySpend, releaseLimits, run
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
-import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, removedNote } from './claude-config.mjs';
+import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, recordedFolderEnv, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
@@ -872,6 +872,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // Archon's shared project list is not read here: a project registered while the run went may belong to another job, so
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
   const tokens = accounting(detail);
+  // A DeepSeek run: marked at launch, or shown by the bindings of its accounted steps (a run started outside hb has no marker).
+  const deepseek = runModes(project).get(runId) === 'deepseek' || tokens.run.cliEstimateUsd !== undefined;
   const modelSource = release?.archon?.modelSource;
   // The folder is the launch's own, not this check's environment.
   const claudeConfig = claudeConfigOf(project, runId);
@@ -920,8 +922,10 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     ...(baselineEvidence && { baselineEvidence: baselineEvidence.digest, baselineSource: { source: baselineEvidence.source, run: baselineEvidence.run }, baselineFailures: baselineEvidence.failures }),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     ...(notApplicable && { checksNotApplicable: notApplicable }),
-    tokens, costUsd: tokens.run.costUsd, startedAt: detail.started_at, completedAt: detail.completed_at,
-    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, billing, limits, stopped: stopped || null,
+    tokens, costUsd: tokens.run.costUsd, ...(tokens.run.cliEstimateUsd !== undefined && { cliEstimateUsd: tokens.run.cliEstimateUsd }),
+    ...(deepseek && { deepseek: true }),
+    startedAt: detail.started_at, completedAt: detail.completed_at,
+    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing, limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
     weighedTokens: weighedRunTokens(detail),
     // The retrospective follows the setting of the release the run started on. Without a starting release that provenance
@@ -948,7 +952,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [] });
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
-  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
+  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), ...(deepseek && { deepseek: true }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
   return record;
 }
 
@@ -1029,6 +1033,35 @@ export function runBillings(project) {
   return billings;
 }
 export const billingFor = (project, runId) => runBillings(project).get(runId) ?? 'charged';
+
+// The route each run's launch and verdict lines recorded: `deepseek` for a run hb launched as a DeepSeek run, else null.
+// A run may name the marker on any of its lines, so a plain later line does not erase it.
+export function runModes(project) {
+  const modes = new Map();
+  for (const row of journalLines(project)) {
+    if (typeof row?.run !== 'string' || !row.run) continue;
+    if (row.deepseek === true || !modes.has(row.run)) modes.set(row.run, row.deepseek === true ? 'deepseek' : null);
+  }
+  return modes;
+}
+
+// The priced USD and tokens each finished DeepSeek run's verdict line recorded; a running DeepSeek run has no entry.
+export function deepseekSpend(project) {
+  const spent = new Map();
+  for (const r of journalLines(project)) {
+    if (typeof r.run === 'string' && r.run && r.deepseek === true && typeof r.verdict === 'string'
+      && Number.isFinite(r.usd) && r.usd >= 0) spent.set(r.run, { usd: r.usd, tokens: Number.isFinite(r.tokens) ? r.tokens : 0 });
+  }
+  return spent;
+}
+
+// The day and the cost page's route reader: a DeepSeek run's recorded price from the run log, `{ running: true }` for a
+// DeepSeek run that has not finished, and null for every other run.
+export function deepseekReader(project) {
+  const modes = runModes(project);
+  const spent = deepseekSpend(project);
+  return (id) => (modes.get(id) === 'deepseek' ? spent.get(id) ?? { running: true } : null);
+}
 
 const OPERATOR_STOP_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-selftest'];
 export const isOperatorStop = (detail) => detail?.status === 'failed' && detail.metadata?.stop_reason?.reason === 'outcome_unknown'
@@ -2081,9 +2114,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
-  // A DeepSeek step is left out as the estimate leaves out DeepSeek dollar figures: its reported cost is not its price (docs/findings.md F-DS-3).
+  // A DeepSeek step has no in-step cap either, and its table price is what the run limits count.
   const limits = releaseLimits(releasePath(project, release.id));
-  const gap = spendGapLine(steps.filter((s) => !onDeepseek(s)), limits);
+  const gap = spendGapLine(steps, limits);
   if (gap) lines.push(gap);
   // The caps the release was built with (DH-1051); a release built before derived caps has no record and prints no line.
   const caps = capsLine(workflow, limits.stepCaps);
@@ -2393,6 +2426,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
   try { aiSteps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+  const deepseek = aiSteps.some(onDeepseek);
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
   if (kind === 'hornbook-task') {
@@ -2416,10 +2450,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, release.id));
   const billings = runBillings(project);
-  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged'));
+  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project)));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
-  const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
+  const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek, limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point. A private route pins the base's private tip.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
@@ -2454,7 +2488,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
-    route, view, limits, dayBefore, billing, where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
+    route, view, limits, dayBefore, billing, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
@@ -2858,7 +2892,8 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const limits = releaseLimits(releasePath(project, current.id));
   const billings = runBillings(project);
   const billing = billings.get(runId) ?? runChargeMode(current, env, detail.workflow_name);
-  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged'));
+  const deepseek = runModes(project).get(runId) === 'deepseek';
+  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project)));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw recoveryRefused(refusal);
   const recorded = String(detail.user_message ?? '');
@@ -2887,7 +2922,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const integration = show.meta?.integration || 'main';
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
-    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, claudeConfig: claude.config, claudeLine: claude.line,
+    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, ...(deepseek && { deepseek: true }), claudeConfig: claude.config, claudeLine: claude.line,
     envForRun: continuedEnv(project, release, env, route, integration, bin), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
@@ -3277,11 +3312,11 @@ function finishRecord(project, { result, record, retro, stepsError, suggestions,
 // Today's spend of this project against the active release's daily limits, for hb doctor.
 // Today's spend across both known homes, or `unavailable` when a required home cannot be read: a check that could not
 // be made is not zero spend.
-export function homeDay(project, listings, billingOf = () => 'charged') {
+export function homeDay(project, listings, billingOf = () => 'charged', deepseekOf = () => null) {
   const tagged = listings.map((e) => (Array.isArray(e.listing?.runs)
     ? { ...e.listing, runs: e.listing.runs.map((r) => ({ ...r, _home: e.home })) }
     : e.listing));
-  const day = daySpend(tagged, (id, home) => runDetailAt(project, id, home), undefined, billingOf);
+  const day = daySpend(tagged, (id, home) => runDetailAt(project, id, home), undefined, billingOf, deepseekOf);
   const failed = listings.filter((e) => !Array.isArray(e.listing?.runs)).map((e) => e.home);
   return failed.length ? { ...day, unavailable: `an Archon home could not be read (${failed.join(', ')})` } : day;
 }
@@ -3292,9 +3327,10 @@ export function todaySpend(project, { listing, get } = {}) {
   const limits = releaseLimits(releasePath(project, release.id));
   const billings = runBillings(project);
   const billingOf = (id) => billings.get(id) ?? 'charged';
+  const deepseekOf = deepseekReader(project);
   const day = listing
-    ? daySpend(listing, get ?? ((id) => archonJson(project, ['workflow', 'get', id, '--verbose'])), undefined, billingOf)
-    : homeDay(project, engineListings(project, { limit: 1000, release }), billingOf);
+    ? daySpend(listing, get ?? ((id) => archonJson(project, ['workflow', 'get', id, '--verbose'])), undefined, billingOf, deepseekOf)
+    : homeDay(project, engineListings(project, { limit: 1000, release }), billingOf, deepseekOf);
   return { ...withProtectedSpend(project, day), dayUsd: limits.dayUsd, dayTokens: limits.dayTokens };
 }
 
@@ -3841,12 +3877,17 @@ function startAnswerProcess(bin, args, opts) {
 // answers are appended to run-input.json (which the implement-continue step reads), Archon is told the wait's occurrence,
 // and one journal line keeps the wait's form, item count, times and duration. Archon's answer command runs the rest of the
 // workflow itself, so it is started detached; hb waits only until the pause lifts.
-export async function answerRun(project, runId, actor, {
+export async function answerRun(project, runId, actor, options) {
+  if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId ?? '')) throw new Error('--answer needs the full run id; nothing recorded');
+  // The run may live in an engine home other than the selected one, so its first read, the answer launch and the poll all
+  // go through the home that owns it (withRunHome), as --check and --wait do (DH-1215).
+  return withRunHome(project, runId, () => answerRunInHome(project, runId, actor, options));
+}
+async function answerRunInHome(project, runId, actor, {
   read = archonJson, exec = startAnswerProcess, bin, now = () => new Date().toISOString(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), answerMs = 5 * 60 * 1000, pollMs = 500,
 } = {}) {
-  if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId ?? '')) throw new Error('--answer needs the full run id; nothing recorded');
   const detail = read(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   if (detail?.id !== runId) throw new Error(`run ${runId} was not found in this project; nothing recorded`);
   if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') throw new Error(`run ${runId} is ${detail.workflow_name}, not hornbook-task; --answer applies only to a hornbook-task decision pause; nothing recorded`);
@@ -3857,18 +3898,19 @@ export async function answerRun(project, runId, actor, {
   const provenance = readJson(path.join(artifacts, 'provenance.json'));
   const pinned = provenance?.criteriaSnapshot;
   if (typeof pinned?.id !== 'string' || typeof pinned?.version !== 'string') throw new Error(`run ${runId} has no pinned task in provenance.json; nothing recorded`);
-  // The answer's Archon process runs the rest of the workflow itself, so it continues on the release the run started on.
-  // A changed active release refuses here rather than migrating the run, as recovery does.
-  const active = readActive(project);
-  const current = active.release && active.release === provenance.release ? activeRelease(project) : null;
-  if (!current || current.id !== provenance.release) {
-    throw new Error(`the active release is ${active.release ?? 'none'}, but run ${runId} started on ${provenance.release ?? 'none'}; activate that release (hb activate ${provenance.release ?? '<release>'}) and answer again; nothing recorded`);
+  // The answer's Archon process runs the rest of the workflow itself, so it continues on the release the run started on,
+  // read from the release copy its provenance names even when a newer release is active. A copy that is missing or
+  // altered is refused with the route that restores it.
+  const found = readRelease(project, provenance.release);
+  if (found.missing || found.mismatch) {
+    throw new Error(`run ${runId} started on release ${provenance.release ?? 'none'}, but that copy is ${found.missing ? 'missing' : 'changed'}; restore the payload from a commit (docs/guide/updating.md, "Restoring a missing rollback payload") or start over with a fresh run; nothing recorded`);
   }
-  if (provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint) {
-    throw new Error(`run ${runId} was built by host ${provenance.builder.fingerprint}, but the active release records ${active.builder.fingerprint}; reactivate the release the run started on, or start over; nothing recorded`);
+  const current = found.release;
+  if (provenance.builder?.fingerprint && current.builder?.fingerprint && provenance.builder.fingerprint !== current.builder.fingerprint) {
+    throw new Error(`run ${runId} was built by host ${provenance.builder.fingerprint}, but release ${provenance.release} records ${current.builder.fingerprint}; start over with a fresh run; nothing recorded`);
   }
-  if (provenance.lockFingerprint && active.lockFingerprint && provenance.lockFingerprint !== active.lockFingerprint) {
-    throw new Error(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but the active release records ${active.lockFingerprint}; the release changed, so the run cannot be answered; nothing recorded`);
+  if (provenance.lockFingerprint && current.lockFingerprint && provenance.lockFingerprint !== current.lockFingerprint) {
+    throw new Error(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but release ${provenance.release} records ${current.lockFingerprint}; the release changed, so the run cannot be answered; nothing recorded`);
   }
   const items = decisionItems(artifacts);
   if (!items.length) throw new Error(`run ${runId} is paused at the decision wait but implement-stop.json names no items; nothing recorded`);
@@ -3885,7 +3927,8 @@ export async function answerRun(project, runId, actor, {
   }
   // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
   // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
-  const env = { ...continuedEnv(project, current, runEnv(current, archonEnv()), runRoute(project), status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
+  const plain = recordedFolderEnv(claudeConfigOf(project, runId), archonEnv(current));
+  const env = { ...continuedEnv(project, current, runEnv(current, plain), runRoute(project), status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
   const lineOf = (item) => {
     const a = answerOf(item);
     return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;
@@ -3894,6 +3937,19 @@ export async function answerRun(project, runId, actor, {
   let input = [];
   try { input = readJson(inputFile); } catch { /* no run input yet */ }
   if (!Array.isArray(input)) throw new Error(`${inputFile} is not a list of run notes; nothing recorded`);
+  // A file-route run's later gates re-read its message file, which the launch's temp folder can lose; put it back before
+  // Archon continues, so implement-result and the other gates can read the task. The folder is kept: the detached answer
+  // process runs the rest of the workflow.
+  if (releaseFileRoute(project, provenance.release, 'hornbook-task')) {
+    const recordedMessage = String(detail.user_message ?? '');
+    const pointer = messagePointer(recordedMessage);
+    if (pointer === undefined) throw new Error(`run ${runId}'s recorded message has a Run message line that does not parse, so its task cannot be read; nothing recorded`);
+    if (pointer) {
+      const rebuilt = recordedFullMessage(artifacts, recordedMessage);
+      if (rebuilt === null) throw new Error(`run ${runId}'s run message file ${pointer.file} is gone and its artifacts copy ${path.join(artifacts, 'message.md')} is missing or changed, so its task cannot be read; nothing recorded`);
+      restoreMessageFile(recordedMessage, rebuilt);
+    }
+  }
   const appended = items.map(lineOf).filter((text) => !input.includes(text));
   writeJsonAtomic(inputFile, [...input, ...appended]);
   const occurrence = wait.pauseId;
@@ -4767,12 +4823,12 @@ function taskSizes(project) {
   try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
 }
 
-// Regenerates the marked part of docs/costs.md from one run-list call, the task sizes and the known spend of the runs a spend
-// limit stopped. Never throws: the outcome is only reported. The run list is checked before the sizes and the run log are read,
-// so a refused list reports its own reason.
+// Regenerates the marked part of docs/costs.md from one run-list call, the task sizes, the known spend of the runs a spend
+// limit stopped and the priced USD of the finished DeepSeek runs. Never throws: the outcome is only reported. The run list
+// is checked before the sizes and the run log are read, so a refused list reports its own reason.
 // Each process writes its own temporary file and renames it, so the record is never half-written.
 // The run list is the project's whole inventory, both known homes (DH-1152), so a run from before a switch keeps its cost.
-export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend) {
+export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend, readDeepseek = deepseekSpend) {
   const file = path.join(project, 'docs/costs.md');
   let bytes;
   try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
@@ -4790,7 +4846,11 @@ export function updateCostRecord(project, listRuns = () => allRunsJson(project, 
   try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; }
   let spent;
   try { spent = readSpent(project); } catch (e) { return { error: `run log: ${e.message}` }; }
-  const out = renderCosts(list, sizes, spent);
+  let deepseek;
+  try { deepseek = readDeepseek(project); } catch (e) { return { error: `run log: ${e.message}` }; }
+  // renderCosts takes a Map from run id to its priced USD, as stoppedSpend gives one from run id to known spend.
+  const priced = new Map([...deepseek].map(([id, spend]) => [id, spend.usd]));
+  const out = renderCosts(list, sizes, spent, priced);
   if (out.refused) return { error: out.refused };
   verify();
   const tmp = path.join(path.dirname(file), `.costs.md.${process.pid}.tmp`);

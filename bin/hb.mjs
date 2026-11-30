@@ -207,7 +207,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   metrics [--since <date or timestamp>] [--until <date or timestamp>] [--by day|week|release] [--project <path>]... [--json]
     compare recorded runs across two adjacent UTC periods
   guide                                 print the hb-guide skill for the active release
-  ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with Archon's Web UI and each named project's backlog board
+  ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with the named projects' backlog, stable task links and an Archon console link
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only

@@ -51,7 +51,9 @@ const QUICK_NAMES = [
   'backlog-priority', 'backlog-readjudicate', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog', 'check-tier-quick',
   // DH-846 requires the CI workflow text test in quick; it reads two files with fs and ran in about 0.1 s solo on 2026-11-17.
   'ci-workflow',
-  'cli-help', 'continuation', 'costs', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
+  'cli-help', 'continuation', 'costs',
+  // DH-1223's pricing test is pure functions and ran in 0.1 s solo on 2026-11-30.
+  'deepseek-pricing', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
   // DH-829's DoD requires its new regression and the changed apply expectations in quick.
   'dh-31-apply', 'dh-829-untracked-release-files',
   // DH-1007's usage-line test starts three hb processes in empty folders and ran in 0.4 s solo on 2026-11-19.

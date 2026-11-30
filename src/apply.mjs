@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { gone, installTools as installPinnedTools } from './archon.mjs';
 import { buildRelease, releaseId } from './build.mjs';
 import { planLines, projectPlan } from './diff.mjs';
-import { ownCheckout, refuseShared, releaseFailure, saveReleaseFiles } from './source-release.mjs';
+import { ownCheckout, refuseShared, releaseFailure, saveReleaseFiles, sourceVersionRecords } from './source-release.mjs';
 import { assertCheckoutFree, git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowWrite, originRoute, remoteRoles, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { doctor as inspect } from './doctor.mjs';
@@ -141,7 +141,9 @@ export function applySetup(project) {
   const owned = new Set(Object.keys(readLedger(project).files ?? {}));
   const changed = changedPaths(project);
   const ignored = new Set(ignoredOwned(project, owned));
-  const paths = new Set([...owned, manifestName(project), lockName(project), ...setupState(project)].filter((rel) => changed.has(rel)));
+  // A source checkout's own upgrade prepares these version records (prepareSource), so the setup stages them too (DH-1224).
+  const records = ownCheckout(project) ? sourceVersionRecords : [];
+  const paths = new Set([...owned, manifestName(project), lockName(project), ...setupState(project), ...records].filter((rel) => changed.has(rel)));
   for (const rel of ignored) paths.add(rel);
   const removals = new Set();
   for (const rel of [...ledgerPaths(project, 'HEAD'), ...ledgerPaths(project, ':0')]) {

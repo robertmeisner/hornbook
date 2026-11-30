@@ -277,7 +277,7 @@ test('a completed DeepSeek groom records the balance before, after and the diffe
     run: async () => ({
       status: 'completed', verdict: 'passed', artifacts: '',
       bindings: { grill: { provider: 'claude', requestedModel: DEEPSEEK_MODEL, resolvedModel: DEEPSEEK_MODEL } },
-      costUsd: null,
+      costUsd: 0.46, cliEstimateUsd: 54.39,
     }),
   });
   const result = await runProbe(probeOf('deepseek-groom'), ctx);
@@ -291,7 +291,7 @@ test('a completed DeepSeek groom records the balance before, after and the diffe
   assert.equal(probeExit([result]), 0);
 });
 
-test('a DeepSeek review that names another file, or reports a cost, is a changed finding', async () => {
+test('a DeepSeek review that names another file is a changed finding, and a priced cost passes F-DS-3', async () => {
   const dir = project('ds-review');
   const artifacts = path.join(dir, 'artifacts');
   fs.mkdirSync(artifacts);
@@ -299,16 +299,37 @@ test('a DeepSeek review that names another file, or reports a cost, is a changed
   const { ctx } = deepseekContext(dir, {
     balances: [{ is_available: true, usd: 10, other: [] }, { is_available: true, usd: 9.8, other: [] }],
     run: async () => ({
-      status: 'completed', verdict: 'passed', artifacts, costUsd: 0.01,
+      status: 'completed', verdict: 'passed', artifacts, costUsd: 0.01, cliEstimateUsd: 54.39,
       bindings: { review: { provider: 'claude', requestedModel: DEEPSEEK_MODEL } },
     }),
   });
   const result = await runProbe(probeOf('deepseek-review'), ctx);
   assert.equal(result.record.result, 'changed');
   assert.match(result.record.detail, /F-DS-2: .*observed review\.json findings name src\/other\.mjs/);
-  assert.match(result.record.detail, /F-DS-3: .*observed costUsd is 0\.01/);
+  assert.doesNotMatch(result.record.detail, /F-DS-3/, 'a positive cost below the CLI estimate holds');
   assert.equal(result.record.balanceDifference, 0.2);
   assert.equal(probeExit([result]), 0, 'a changed finding alone exits 0');
+});
+
+// DH-1223: F-DS-3 fails when costUsd is not positive, or is not below the record's Claude CLI estimate.
+test('a DeepSeek run with no positive price, or an estimate that is not larger, changes F-DS-3', async () => {
+  for (const [costUsd, cliEstimateUsd, observed] of [
+    [null, 54.39, /F-DS-3: .*observed costUsd is null; Claude CLI estimate is 54\.39/],
+    [0, null, /F-DS-3: .*observed costUsd is 0/],
+    [60, 54.39, /F-DS-3: .*observed costUsd is 60; Claude CLI estimate is 54\.39/],
+  ]) {
+    const dir = project(`ds-cost-${String(costUsd)}`);
+    const { ctx } = deepseekContext(dir, {
+      balances: [{ is_available: true, usd: 10, other: [] }, { is_available: true, usd: 9.9, other: [] }],
+      run: async () => ({
+        status: 'completed', verdict: 'passed', costUsd, cliEstimateUsd,
+        bindings: { review: { provider: 'claude', requestedModel: DEEPSEEK_MODEL } },
+      }),
+    });
+    const result = await runProbe(probeOf('deepseek-review'), ctx);
+    assert.equal(result.record.result, 'changed', String(costUsd));
+    assert.match(result.record.detail, observed, String(costUsd));
+  }
 });
 
 test('a DeepSeek review whose run recorded no artifacts directory is a changed finding', async () => {
@@ -316,7 +337,7 @@ test('a DeepSeek review whose run recorded no artifacts directory is a changed f
   const { ctx } = deepseekContext(dir, {
     balances: [{ is_available: true, usd: 10, other: [] }, { is_available: true, usd: 9.9, other: [] }],
     run: async () => ({
-      status: 'completed', verdict: 'passed', costUsd: null,
+      status: 'completed', verdict: 'passed', costUsd: 0.46, cliEstimateUsd: 54.39,
       bindings: { review: { provider: 'claude', requestedModel: DEEPSEEK_MODEL } },
     }),
   });

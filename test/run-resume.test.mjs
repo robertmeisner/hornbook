@@ -320,7 +320,8 @@ describe('refusals land before anything is written or started', () => {
   });
 });
 
-describe('attempts, dedupe and the shared run lock', () => {
+// Each case is its own top-level test: the group is not a test, and its sum hid the individual cases from a report.
+{
   test('a recorded failure is followed by a successful attempt; the receipts name that attempt and a repeated check records nothing', async () => {
     await fresh();
     flag('resume.refuse');
@@ -414,7 +415,7 @@ describe('attempts, dedupe and the shared run lock', () => {
     assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
     assert.equal(lastAttemptOf(p, r.run), 1);
   });
-});
+}
 
 test('record-batch keeps each attempt of a run receipt and skips a repeated attempt', () => {
   const run = '00000000-0000-4000-8000-00000000f00d';

@@ -1,72 +1,54 @@
 // A passing hornbook-task run fast-forwards hb/task/<ID> on origin; every other case leaves it alone.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { git, importCommits, makeReady, setup, task } from './backlog-helpers.mjs';
-import { hashFile } from '../src/util.mjs';
-import { builderIdentity } from '../src/build.mjs';
-import { importHost } from '../src/host.mjs';
-import { writeDeliveryArchonShim } from './deliver-fixture.mjs';
-import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { git, importCommits, task } from './backlog-helpers.mjs';
+import { deliverProject, writeDeliveryArchonShim } from './deliver-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATES = ['provenance', 'verify', 'final-gate'];
+const HB = path.join(ROOT, 'bin/hb.mjs');
 
-// A project with DH-1 to DH-3 claimed by codex:w1, and a fake Archon that prints one detail fixture. DH-3 is the launch
-// target: DH-1 is built through its checks, and a task past building refuses a new build (DH-1189).
+// The fixture build is paid once at load, outside every test's duration (hb-testing: build a costly fixture once per file);
+// each test and each concurrent case below gets its own copy with its own bare remote.
+const warm = deliverProject();
+let warmUsed = false;
+const freshProject = () => (warmUsed ? deliverProject() : ((warmUsed = true), warm));
+
+// A project with DH-1 and DH-2 claimed by codex:w1, and a fake Archon that prints one detail fixture.
 function project() {
-  const { project: p, root } = setup(3);
-  const home = path.join(root, 'home');
-  const plat = `${process.platform}-${process.arch}`;
-  const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
-  fs.mkdirSync(path.dirname(archon), { recursive: true });
-  fs.copyFileSync(process.execPath, archon);
-  fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
-  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-  // The release copy holds the harness files the ledger names, as a build copies them, and its content hash is its folder's.
-  // A run that names this release is checked against it and against the baseline ledger, as an installed release is.
-  const relDir = path.join(p, '.harness/releases/test');
-  for (const f of git(p, 'ls-files', '.harness/bin').split('\n').filter(Boolean)) {
-    const dest = path.join(relDir, 'bin', f.slice('.harness/bin/'.length));
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(path.join(p, f), dest);
-  }
-  const gates = { 'hornbook-task': GATES };
-  const facts = writeWorkflows(relDir, gates, { 'hornbook-task': legacyWorkflow(GATES) });
-  installWorkflows(p, relDir);
-  git(p, 'add', '-f', '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml');
-  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
-  const lockFingerprint = writeLock(relDir, tools);
-  const content = releaseContent(relDir);
-  const builder = builderIdentity();
-  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
-  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
-  importHost(ROOT, builder, { HB_HOME: home });
-  // The task branches are cut from main, so main holds the active release and the run's surfaces are unchanged.
-  const preexisting = Object.fromEntries(git(p, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(p, f))]));
-  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), reused: {}, preexisting }));
-  git(p, 'add', '.harness/ledger.json', '.harness/active.json');
-  git(p, 'commit', '-qm', 'harness test');
-  git(p, 'push', '-q', 'origin', 'main');
-  for (const id of ['DH-1', 'DH-2', 'DH-3']) {
-    makeReady(p, id);
-    task(p, ['claim', id], { as: 'codex:w1' });
-  }
+  const { project: p, root, home, lockFingerprint, builder } = freshProject();
   const fixture = path.join(root, 'detail.json');
   const shim = path.join(root, 'archon-shim.cjs');
   writeDeliveryArchonShim(shim, fixture, { listing: path.join(root, 'source-runs.json') });
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   let proof;
+  const launch = (args) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
   const hb = (...args) => {
-    const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
+    const r = launch(args);
     if (args[0] === 'hornbook-task' && proof) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
     let out = null;
     try { out = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
     return { ...r, out };
   };
+  // The same call through an asynchronous start, so independent cases can run side by side.
+  const hbAsync = (...args) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [HB, 'run', ...args, '--project', p], { env, windowsHide: true });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('error', () => resolve({ status: null, stdout, stderr, out: null }));
+    child.on('close', (status) => {
+      if (args[0] === 'hornbook-task' && proof) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
+      let out = null;
+      try { out = JSON.parse(stdout.slice(0, stdout.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
+      resolve({ status, stdout, stderr, out });
+    });
+  });
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
   const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, output = '{\"verdict\":\"approve\"}', eventMetadata = {}, invalidReview = false } = {}) => {
@@ -98,27 +80,37 @@ function project() {
       nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}', execution: { attempt: { id: 'attempt-1' }, binding: { sessionOrigin: 'fresh' } } } : {}) })) }));
     return { run, head };
   };
+  // The row the fake Archon's `workflow run` records: a check finds the run's message and scope from it (the launch
+  // command itself is covered by test/deliver.test.mjs, so these delivery cases start from the same recorded row).
+  const register = (r, message = 'DH-1') => fs.writeFileSync(`${fixture}.run`, JSON.stringify({ id: r.run, workflow_name: 'hornbook-task', status: 'completed', user_message: `Backlog task ${message} (version x): Task`, metadata: { execution_owner: { host: os.hostname(), pid: process.pid }, workflow_source: { origin: p } } }));
   const origin = (id = 'DH-1') => git(p, 'ls-remote', 'origin', `refs/heads/hb/task/${id}`).split(/\s/)[0];
   // Every receipt this run wrote on the ledger, read raw.
   const receipts = (run) => {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => JSON.parse(git(p, 'show', `${ledger}:${h.receipt}`))).filter((r) => r.run === run);
   };
-  return { p, root, fixture, hb, runCase, origin, receipts };
+  return { p, root, fixture, hb, hbAsync, runCase, register, origin, receipts };
 }
 
 const short = (s) => s.slice(0, 12);
 
+// Runs thunks side by side, at most `limit` at once, and settles only when all have.
+async function pool(thunks, limit = 6) {
+  const queue = [...thunks];
+  const worker = async () => { while (queue.length) await queue.shift()(); };
+  await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, worker));
+}
+
 describe('hb run delivers a passing hornbook-task run to its task branch', () => {
-  test('--check delivers; a mismatched task, a non-passing run and a released claim leave the branch alone', () => {
-    const { p, hb, runCase, origin, receipts } = project();
-    let base = origin();
-    // Terminal stopped runs deliver; paused runs remain untouched.
-    for (const over of [{ status: 'failed' }, { status: 'cancelled' }, { status: 'paused' }, { nodes: { 'final-gate': 'failed' } }]) {
+  test('--check delivers; a mismatched task, a non-passing run and a released claim leave the branch alone', async () => {
+    // Each case is independent of the others, so the cases run side by side, each on its own copy of the project.
+    const terminal = [{ status: 'failed' }, { status: 'cancelled' }, { status: 'paused' }, { nodes: { 'final-gate': 'failed' } }].map((over) => async () => {
+      const { hbAsync, runCase, origin, receipts } = project();
       const why = JSON.stringify(over);
+      const base = origin();
       const r = runCase(over);
-      const res = hb('--check', r.run, '--as', 'claude:coord');
-      const json = hb('--check', r.run, '--as', 'claude:coord', '--json');
+      const res = await hbAsync('--check', r.run, '--as', 'claude:coord');
+      const json = await hbAsync('--check', r.run, '--as', 'claude:coord', '--json');
       assert.deepEqual(JSON.parse(json.stdout), json.out);
       assert.ok(json.out.actionable.next_action);
       assert.ok(json.out.actionable.blockers.length);
@@ -130,79 +122,94 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
       } else {
         assert.deepEqual(res.out.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: r.head, outcome: 'pushed' }, why);
         assert.equal(origin(), r.head, why);
-        base = r.head;
       }
       const written = receipts(r.run);
       assert.equal(written.length > 0, over.status !== 'paused', `${why} records receipts unless paused`);
       if (over.status !== 'paused') assert.equal(written.find((x) => x.type === 'run').delivery.outcome, 'pushed', why);
-    }
-    for (const output of ['{"verdict":"changes"}', '{']) {
-      const run = runCase({ output });
-      const result = hb('--check', run.run, '--as', 'claude:coord');
-      assert.equal(result.out.verdict, 'blocked');
-      assert.ok(receipts(run.run).every((r) => r.type === 'run'));
-    }
-    const partial = runCase({ eventMetadata: { has_more: true } });
-    const partialResult = hb('--check', partial.run, '--as', 'claude:coord');
-    assert.equal(partialResult.out.verdict, 'blocked');
-    assert.match(partialResult.out.problems.join(' '), /review unconfirmed/);
-    assert.ok(receipts(partial.run).every((r) => r.type === 'run'));
-    const invalid = runCase({ invalidReview: true });
-    const invalidResult = hb('--check', invalid.run, '--as', 'claude:coord');
-    assert.equal(invalidResult.out.verdict, 'blocked');
-    assert.match(invalidResult.out.problems.join(' '), /review mismatch: invalid review file/);
-    assert.ok(receipts(invalid.run).every((r) => r.type === 'run'));
-    base = origin();
-    // #7: a released claim is not written to.
-    task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
-    const late = runCase();
-    const r7 = hb('--check', late.run, '--as', 'claude:coord');
-    const jsonRefused = hb('--check', late.run, '--as', 'claude:coord', '--json');
-    assert.match(jsonRefused.out.actionable.next_action, /retry/i);
-    assert.match(jsonRefused.out.actionable.blockers.at(-1).message, /Delivery refused/);
-    assert.equal(r7.status, 1);
-    assert.equal(r7.out.verdict, 'passed');
-    assert.match(r7.stderr, /task branch not delivered: run branch hb\/hornbook-task-\d+: DH-1 has no active claim on hb\/task\/DH-1; not pushed/);
-    assert.equal(origin(), base);
-    // #9: --check on a passing run named DH-1 by Archon's run message, once DH-1 is claimed again.
-    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
-    const one = runCase();
-    const r9 = hb('--check', one.run, '--as', 'claude:coord');
-    const jsonPassed = hb('--check', one.run, '--as', 'claude:coord', '--json');
-    assert.equal(jsonPassed.out.actionable.next_action, null);
-    assert.deepEqual(JSON.parse(jsonPassed.stdout), jsonPassed.out);
-    assert.equal(r9.status, 0, r9.stderr);
-    assert.deepEqual(r9.out.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' });
-    assert.equal(origin(), one.head);
-    // #6: provenance names DH-1 while hb's message names DH-2, on the first check and on recheck.
-    const dh2 = origin('DH-2');
-    const mixed = runCase({ provenance: 'DH-1', message: 'DH-2' });
-    const mixedLaunch = hb('hornbook-task', '--task', 'DH-2', '--as', 'codex:w1');
-    assert.equal(mixedLaunch.status, 0, mixedLaunch.stderr);
-    assert.equal(mixedLaunch.out.run, mixed.run);
-    assert.equal(origin(), one.head);
-    for (const args of [['--check', mixed.run, '--as', 'codex:w1'], ['--check', mixed.run, '--as', 'claude:coord']]) {
-      const r = hb(...args);
-      assert.equal(r.status, 1, args.join(' '));
-      assert.equal(r.out.verdict, 'passed');
-      assert.match(r.stderr, /task branch not delivered: run branch hb\/hornbook-task-\d+: Archon's run message names DH-2 but the run's provenance names DH-1; not pushed/);
+    });
+    const blocked = [
+      ...['{"verdict":"changes"}', '{'].map((output) => async () => {
+        const { hbAsync, runCase, receipts } = project();
+        const run = runCase({ output });
+        const result = await hbAsync('--check', run.run, '--as', 'claude:coord');
+        assert.equal(result.out.verdict, 'blocked');
+        assert.ok(receipts(run.run).every((r) => r.type === 'run'));
+      }),
+      async () => {
+        const { hbAsync, runCase, receipts } = project();
+        const partial = runCase({ eventMetadata: { has_more: true } });
+        const partialResult = await hbAsync('--check', partial.run, '--as', 'claude:coord');
+        assert.equal(partialResult.out.verdict, 'blocked');
+        assert.match(partialResult.out.problems.join(' '), /review unconfirmed/);
+        assert.ok(receipts(partial.run).every((r) => r.type === 'run'));
+      },
+      async () => {
+        const { hbAsync, runCase, receipts } = project();
+        const invalid = runCase({ invalidReview: true });
+        const invalidResult = await hbAsync('--check', invalid.run, '--as', 'claude:coord');
+        assert.equal(invalidResult.out.verdict, 'blocked');
+        assert.match(invalidResult.out.problems.join(' '), /review mismatch: invalid review file/);
+        assert.ok(receipts(invalid.run).every((r) => r.type === 'run'));
+      },
+    ];
+    const late = async () => {
+      const { p, hbAsync, runCase, origin, receipts } = project();
+      const base = origin();
+      // #7: a released claim is not written to.
+      task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
+      const run = runCase();
+      const r7 = await hbAsync('--check', run.run, '--as', 'claude:coord');
+      const jsonRefused = await hbAsync('--check', run.run, '--as', 'claude:coord', '--json');
+      assert.match(jsonRefused.out.actionable.next_action, /retry/i);
+      assert.match(jsonRefused.out.actionable.blockers.at(-1).message, /Delivery refused/);
+      assert.equal(r7.status, 1);
+      assert.equal(r7.out.verdict, 'passed');
+      assert.match(r7.stderr, /task branch not delivered: run branch hb\/hornbook-task-\d+: DH-1 has no active claim on hb\/task\/DH-1; not pushed/);
+      assert.equal(origin(), base, 'a released claim leaves the branch alone');
+      assert.equal(receipts(run.run).find((x) => x.type === 'run').delivery.outcome, 'refused');
+    };
+    const passing = async () => {
+      const { hbAsync, runCase, origin } = project();
+      const base = origin();
+      // #9: --check on a passing run named DH-1 by Archon's run message.
+      const one = runCase();
+      const r9 = await hbAsync('--check', one.run, '--as', 'claude:coord');
+      const jsonPassed = await hbAsync('--check', one.run, '--as', 'claude:coord', '--json');
+      assert.equal(jsonPassed.out.actionable.next_action, null);
+      assert.deepEqual(JSON.parse(jsonPassed.stdout), jsonPassed.out);
+      assert.equal(r9.status, 0, r9.stderr);
+      assert.deepEqual(r9.out.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' });
       assert.equal(origin(), one.head);
-      assert.equal(origin('DH-2'), dh2);
-    }
-    // Initial verification and rechecks use the same recorded evidence, including when the preview looks approving.
-    // The passing case runs last: it carries DH-3 past building, and each run is cut from the branch the previous check
-    // delivered, so its delivery still fast-forwards.
-    for (const [output, verdict, diagnosis] of [
+    };
+    // #6: provenance names DH-2 while hb's message names DH-1, on the first check and on recheck.
+    const mixed = async () => {
+      const { hbAsync, runCase, register, origin } = project();
+      const base = runCase();
+      const delivered = await hbAsync('--check', base.run, '--as', 'claude:coord');
+      assert.equal(delivered.out.recorded.delivery.outcome, 'pushed', 'the first run delivers before the mixed case');
+      const dh2 = origin('DH-2');
+      const run = runCase({ provenance: 'DH-2' });
+      register(run, 'DH-1');
+      assert.equal(origin(), base.head);
+      for (const args of [['--check', run.run, '--as', 'codex:w1'], ['--check', run.run, '--as', 'claude:coord']]) {
+        const r = await hbAsync(...args);
+        assert.equal(r.status, 1, args.join(' '));
+        assert.equal(r.out.verdict, 'passed');
+        assert.match(r.stderr, /task branch not delivered: run branch hb\/hornbook-task-\d+: Archon's run message names DH-1 but the run's provenance names DH-2; not pushed/);
+        assert.equal(origin(), base.head);
+        assert.equal(origin('DH-2'), dh2);
+      }
+    };
+    const rechecks = [
+      [JSON.stringify({ findings: 'x'.repeat(300), verdict: 'approve' }), 'passed', null],
       ['{"verdict":"changes"}', 'blocked', /review mismatch/],
       ['{', 'blocked', /review unconfirmed/],
-      [JSON.stringify({ findings: 'x'.repeat(300), verdict: 'approve' }), 'passed', null],
-    ]) {
-      const run = runCase({ from: 'origin/hb/task/DH-3', message: 'DH-3', provenance: 'DH-3', output });
-      const launched = hb('hornbook-task', '--task', 'DH-3', '--as', 'codex:w1');
-      assert.equal(launched.status, 0, launched.stderr);
-      assert.equal(launched.out.run, run.run);
+    ].map(([output, verdict, diagnosis]) => async () => {
+      const { hbAsync, runCase, register, receipts } = project();
+      const run = runCase({ output });
+      register(run);
       for (const args of [['--check', run.run, '--as', 'codex:w1'], ['--check', run.run, '--as', 'claude:coord']]) {
-        const result = hb(...args);
+        const result = await hbAsync(...args);
         assert.ok(result.out, `${args.join(' ')}: ${result.stderr} ${result.stdout}`);
         assert.equal(result.out.verdict, verdict, args.join(' '));
         if (diagnosis) {
@@ -210,7 +217,8 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
           assert.ok(receipts(run.run).every((r) => r.type === 'run'));
         } else assert.ok(receipts(run.run).some((r) => r.type === 'review'));
       }
-    }
+    });
+    await pool([...terminal, ...blocked, late, passing, mixed, ...rechecks]);
   });
 });
 

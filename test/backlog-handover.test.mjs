@@ -6,7 +6,7 @@ import { runSync } from '../components/backlog/task.mjs';
 import { launchIntegrate } from '../src/integrate.mjs';
 import { laneDrop, laneLand } from '../src/lane.mjs';
 import { fixture as laneFixture, prepared, pushedWithoutRecord, message } from './lane-fixture.mjs';
-import { fixtures, snapshot, sharedSnapshot, refine, task, run, tmp, writeJsonFile, git, advance, importCommits, clone } from './backlog-helpers.mjs';
+import { fixtures, sharedSnapshot, refine, task, run, tmp, writeJsonFile, git, advance, importCommits, clone } from './backlog-helpers.mjs';
 import { lostLock, withFirstPush } from './lock-race.mjs';
 import { deliver } from '../src/deliver.mjs';
 

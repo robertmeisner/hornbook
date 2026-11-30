@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { RECOVERY, casWrite, clearRefs, gitPath } from '../components/backlog/lib/ledger.mjs';
-import { clone, fixtures, git, makeProject, run, setup, sharedSnapshot, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, fixtures, git, makeProject, run, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 // Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
 Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });

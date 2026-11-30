@@ -149,7 +149,8 @@ describe('hb task landed', () => {
     // The same landing as a later file that names no commit: the ledger commit that wrote it must not stand in for one.
     importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: { [file.replace(/\.json$/, '-nocommit.json')]: `${JSON.stringify(without)}\n` } }]);
     assert.equal(commit, p.merged);
-    assert.deepEqual(show(p).landings.map((l) => [l.receipt, l.commit]), [[file, p.merged]]);
+    // Read fresh: the import wrote straight to the bare remote, so the cached fetch would not see the invalid receipt.
+    assert.deepEqual(task(p.project, ['show', 'DH-1', '--json']).landings.map((l) => [l.receipt, l.commit]), [[file, p.merged]]);
   });
 
   test('repeating a recorded landing after origin\'s branch was deleted exits 0, says it is recorded and writes nothing', () => {

@@ -26,7 +26,8 @@ export function runTotals(meta) {
 const sumOf = (values) => (values.length ? values.reduce((a, b) => a + b, 0) : null);
 
 // A node inside an aggregate (refine-cycle.draft inside refine-cycle) is already counted by it, so only the outermost counts.
-export function accounting(detail) {
+// `priceDeepseek` false keeps the provider figures for a run whose log does not mark it DeepSeek.
+export function accounting(detail, { priceDeepseek = true } = {}) {
   const nodes = Array.isArray(detail?.nodes) ? detail.nodes : [];
   const aggregates = nodes.filter((n) => n?.execution?.accounting === 'aggregate').map((n) => String(n.nodeId)).sort((a, b) => a.length - b.length);
   const entries = nodes.map((n) => {
@@ -38,7 +39,7 @@ export function accounting(detail) {
     const use = reported ? 'reported' : t?.source === 'unavailable' && t.reason === 'not_applicable' ? 'none' : 'unknown';
     const providerUsd = use !== 'none' && spend?.costUsd?.source === 'provider' ? usd(spend.costUsd.value) : null;
     // A DeepSeek step is priced from its recorded split; its provider figure is Claude Code's Anthropic-rate estimate.
-    const deepseek = isDeepseekStep({ provider: binding?.provider, model: binding?.model?.requested });
+    const deepseek = priceDeepseek && isDeepseekStep({ provider: binding?.provider, model: binding?.model?.requested });
     const priced = deepseek && reported ? deepseekPrice(reported, n?.startedAt) : null;
     return { node, state: n?.state ?? null, use, ...(reported ?? NO_COUNTS), costUsd: priced ?? providerUsd,
       ...(deepseek && { cliEstimateUsd: providerUsd }), includedIn: aggregates.find((a) => node.startsWith(`${a}.`)) ?? null };

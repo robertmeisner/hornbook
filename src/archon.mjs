@@ -804,10 +804,13 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // against the run's own release limits; an untrusted release is already blocked, so its limits are not read. The
   // limits are the run's launch limits raised by any limitsLive row the supervisor recorded, so a check agrees with it.
   const billing = billingFor(project, runId);
-  const spend = runSpend(detail, billing);
+  // The run log's launch marker alone decides a run's DeepSeek route: DeepSeek bindings in an older record do not re-price
+  // it, and the priced figures are kept only when that marker is present.
+  const deepseek = runModes(project).get(runId) === 'deepseek';
+  const spend = runSpend(detail, billing, { priceDeepseek: deepseek });
   const launchLimits = release ? releaseLimits(releasePath(project, started.id)) : null;
   const limits = launchLimits && liveLimits(project, runId, launchLimits);
-  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && spendStop({ workflow, detail, limits, billing, final: true }));
+  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && spendStop({ workflow, detail, limits, billing, final: true, priceDeepseek: deepseek }));
   if (stopped) problems.push(`spend limit: ${stopped}`);
   // A groom run that stopped at its round limit keeps its final round, but only when Archon's record and the artifacts
   // show a clean, complete run; the host re-checks the worktree because a run node's evidence is not enough.
@@ -871,9 +874,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   }
   // Archon's shared project list is not read here: a project registered while the run went may belong to another job, so
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
-  const tokens = accounting(detail);
-  // A DeepSeek run: marked at launch, or shown by the bindings of its accounted steps (a run started outside hb has no marker).
-  const deepseek = runModes(project).get(runId) === 'deepseek' || tokens.run.cliEstimateUsd !== undefined;
+  const tokens = accounting(detail, { priceDeepseek: deepseek });
   const modelSource = release?.archon?.modelSource;
   // The folder is the launch's own, not this check's environment.
   const claudeConfig = claudeConfigOf(project, runId);
@@ -1045,11 +1046,12 @@ export function runModes(project) {
   return modes;
 }
 
-// The priced USD and tokens each finished DeepSeek run's verdict line recorded; a running DeepSeek run has no entry.
+// The priced USD and tokens each finished DeepSeek run's verdict line recorded; a running DeepSeek run has no entry. A
+// `paused` line is not final, so a paused DeepSeek run is still running and read from Archon until a final line prices it.
 export function deepseekSpend(project) {
   const spent = new Map();
   for (const r of journalLines(project)) {
-    if (typeof r.run === 'string' && r.run && r.deepseek === true && typeof r.verdict === 'string'
+    if (typeof r.run === 'string' && r.run && r.deepseek === true && typeof r.verdict === 'string' && r.verdict !== 'paused'
       && Number.isFinite(r.usd) && r.usd >= 0) spent.set(r.run, { usd: r.usd, tokens: Number.isFinite(r.tokens) ? r.tokens : 0 });
   }
   return spent;
@@ -2570,7 +2572,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
   const writeFoundRunLine = (id) => {
-    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }) };
+    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.deepseek && { deepseek: true }) };
     if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
     // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });

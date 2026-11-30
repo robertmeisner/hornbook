@@ -68,18 +68,24 @@ export function chargeMode(providers = [], env = {}) {
 // One run's charged USD and list-price estimate. A subscription run's provider-reported USD is the estimate, an API
 // route's is the charge; `usd` stays their total, the figure the reports and run records always carried. A DeepSeek AI
 // node is charged its table price, and its Claude CLI figure is kept apart as `cliEstimateUsd`, which no cap counts.
-export function runSpend(detail, billing = 'charged') {
+// A node inside an aggregate Archon records counts through the aggregate only. `priceDeepseek` false keeps the provider
+// figures for a run whose log does not mark it DeepSeek.
+export function runSpend(detail, billing = 'charged', { priceDeepseek = true } = {}) {
   const spend = { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, nodes: {}, unmetered: [], last: null };
   const add = (value) => { if (billing === 'estimate') spend.estimateUsd += value; else spend.chargedUsd += value; };
+  const nodes = detail?.nodes ?? [];
+  const aggregates = nodes.filter((n) => n?.execution?.accounting === 'aggregate').map((n) => String(n.nodeId)).sort((a, b) => a.length - b.length);
+  const includedIn = (id) => aggregates.find((a) => id.startsWith(`${a}.`));
   let lastEnd = -Infinity;
   let cliEstimateUsd = null;
-  for (const n of detail?.nodes ?? []) {
+  for (const n of nodes) {
     if (!AI.has(n.execution?.node?.kind)) continue;
+    if (includedIn(String(n.nodeId))) continue;
     const { costUsd, tokens } = n.execution.spend ?? {};
     const usd = costUsd?.source === 'provider' ? Number(costUsd.value) || 0 : null;
     const tok = tokens?.source === 'provider' ? (Number(tokens.value?.input) || 0) + (Number(tokens.value?.output) || 0) : null;
     const binding = n.execution?.binding;
-    const deepseek = isDeepseekStep({ provider: binding?.provider, model: binding?.model?.requested });
+    const deepseek = priceDeepseek && isDeepseekStep({ provider: binding?.provider, model: binding?.model?.requested });
     const priced = deepseek
       ? deepseekPrice(tokens?.source === 'provider' ? { input: tokens.value?.input, cacheRead: tokens.value?.cacheRead, output: tokens.value?.output } : null, n.startedAt)
       : null;
@@ -197,8 +203,8 @@ const allowedReview = (n) => n.execution?.node?.kind === 'agent' && provider(n) 
 // supervisor and the final check share. It is overLimit's answer, except a hornbook-task run that the uncapped steps carried over
 // its run limit (its capped steps alone are under it, no day limit is reached) lets a running review finish and is stopped
 // when any other AI step runs, or when the allowed reviews' own spend reaches stepUsd while an AI step runs. Bash steps are never stopped.
-export function spendStop({ workflow, detail, dayBefore, limits, billing = 'charged', final = false }) {
-  const spend = runSpend(detail, billing);
+export function spendStop({ workflow, detail, dayBefore, limits, billing = 'charged', final = false, priceDeepseek = true }) {
+  const spend = runSpend(detail, billing, { priceDeepseek });
   const weighed = weighedRunTokens(detail);
   const full = overLimit({ run: spend, dayBefore, weighed }, limits, { day: !final });
   if (!full || currentWorkflow(workflow) !== 'hornbook-task') return full;
@@ -207,8 +213,8 @@ export function spendStop({ workflow, detail, dayBefore, limits, billing = 'char
   if (!runOnly || dayOver) return full;
   const nodes = detail.nodes ?? [];
   const capped = { nodes: nodes.filter((n) => !uncapped(n)) };
-  if (overLimit({ run: runSpend(capped, billing), weighed: weighedRunTokens(capped) }, limits, { day: false })) return full;
-  const carrier = runSpend({ nodes: nodes.filter(uncapped) }, billing).last ?? spend.last;
+  if (overLimit({ run: runSpend(capped, billing, { priceDeepseek }), weighed: weighedRunTokens(capped) }, limits, { day: false })) return full;
+  const carrier = runSpend({ nodes: nodes.filter(uncapped) }, billing, { priceDeepseek }).last ?? spend.last;
   const reason = overLimit({ run: { ...spend, last: carrier }, weighed }, limits, { day: false });
   const reviews = nodes.filter(allowedReview);
   if (final) return reviews.length ? `${reason}; the review was allowed to finish` : full;

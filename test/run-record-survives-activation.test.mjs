@@ -14,7 +14,6 @@ import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { armStallDump } from './stall-dump.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
-import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { inventoryRuns, pumpCycle } from '../src/pump.mjs';
 import { taskScript } from '../src/archon.mjs';
@@ -191,7 +190,9 @@ async function startSupervisor(head) {
     const file = fs.readdirSync(STATE).find((n) => /^supervisor-\d+\.pid$/.test(n));
     return file ? JSON.parse(fs.readFileSync(path.join(STATE, file), 'utf8')) : null;
   }, 'the supervisor pid');
-  return { child, log, run, owner };
+  // Waited for by its parent, so the killed process is reaped and its pid stops naming a live holder of the record lock.
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  return { child, exited, log, run, owner };
 }
 
 // Ends the Archon side of the run with its terminal record, as Archon writes it when the workflow completes.
@@ -201,7 +202,7 @@ function finishRun(run, detail) {
   publishStandInState(fs, STATE, state);
   run.sock.end();
 }
-const supervisorEnded = async (owner) => until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to end');
+const supervisorEnded = async (exited, owner) => { await exited; await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to end'); };
 
 // The parts of hb's pump facts this case needs, taken from the real code: Archon's run list, the journal verdicts, and
 // the same hb run --check the pump runs. The task-script facts answer from the fixture script.
@@ -227,15 +228,16 @@ const lockRef = () => spawnSync('git', ['for-each-ref', `refs/hb/record/${UUID}`
 
 test('a recording finishes when the shared code moves under it, and a following check adds no second verdict line', async () => {
   const host = supervisorHost();
-  const { log, run, owner } = await startSupervisor(host);
+  const manual = [];
+  const { log, run, owner, exited } = await startSupervisor(host);
   fs.writeFileSync(path.join(CONTROL, 'mode'), 'activate');
   finishRun(run, { status: 'completed', completed_at: new Date().toISOString(), ...recordable() });
   await until(() => verdictLines().length === 1, 'the supervisor to record the ended run');
-  await supervisorEnded(owner);
+  await supervisorEnded(exited, owner);
   // The supervisor wrote it itself: no command here checked or waited on the run.
+  assert.deepEqual(manual, [], 'no manual hb run --check or --wait recorded the run');
   assert.deepEqual(verdictLines().map((row) => row.verdict), ['blocked']);
   assert.equal(taskArgv().filter((cmd) => cmd === 'record-batch').length, 1, fs.readFileSync(log, 'utf8'));
-  const manual = [];
   // A later plain check finds the run recorded and adds nothing, so the journal keeps one verdict line.
   const check = spawnSync(process.execPath, [HB, 'run', '--check', UUID, '--as', ACTOR, '--json', '--project', p], { cwd: p, encoding: 'utf8', env: process.env, windowsHide: true });
   manual.push(`hb run --check ${UUID}`);
@@ -247,10 +249,10 @@ test('a recording finishes when the shared code moves under it, and a following 
 
 test('a supervisor killed mid-recording leaves the run unrecorded, and one pump cycle finishes it once', async () => {
   const host = supervisorHost();
-  const { run, owner } = await startSupervisor(host);
+  const { run, owner, exited } = await startSupervisor(host);
   fs.writeFileSync(path.join(CONTROL, 'mode'), 'kill');
   finishRun(run, { status: 'completed', completed_at: new Date().toISOString(), ...recordable() });
-  await supervisorEnded(owner);
+  await supervisorEnded(exited, owner);
   // The verdict line is written only once the receipts are in, so the killed recording left none.
   assert.deepEqual(verdictLines(), []);
   fs.writeFileSync(path.join(CONTROL, 'mode'), 'ok');
@@ -263,10 +265,10 @@ test('a supervisor killed mid-recording leaves the run unrecorded, and one pump 
 
 test('a recording that throws is reported in exactly one line naming the run and the failure', async () => {
   const host = supervisorHost();
-  const { log, run, owner } = await startSupervisor(host);
+  const { log, run, owner, exited } = await startSupervisor(host);
   fs.writeFileSync(path.join(CONTROL, 'mode'), 'throw');
   finishRun(run, { status: 'completed', completed_at: new Date().toISOString(), ...recordable() });
-  await supervisorEnded(owner);
+  await supervisorEnded(exited, owner);
   const lines = fs.readFileSync(log, 'utf8').split('\n');
   const start = lines.findIndex((line) => line.startsWith(`hb: recording run ${UUID} was refused:`));
   assert.notEqual(start, -1, lines.join('\n'));

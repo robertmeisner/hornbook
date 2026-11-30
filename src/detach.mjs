@@ -2,7 +2,8 @@
 // The supervisor starts outside the launcher's process tree, runs `archon workflow run`, appends one launch line to the
 // state folder's runs.jsonl once Archon names the run, writes a heartbeat and a spend-check line to its log while the run
 // goes, and enforces the spend limits. When the run ends it records the result through the verified check, with the
-// launch's actor when one was given; a run whose supervisor died is recorded by a later hb run --check or by hb pump.
+// launch's actor when one was given; the verdict line is written only once the receipts are in, so a run whose supervisor
+// died partway is still unrecorded and a later hb run --check or hb pump finishes it.
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import net from 'node:net';
@@ -704,7 +705,11 @@ export async function supervise() {
     if (!boundary && runId && actor && currentWorkflow(detail?.workflow_name) !== INTEGRATE &&
         ['completed', 'failed', 'cancelled'].includes(detail?.status) && !recordedVerdict()) {
       try { await checkRun(project, runId, actor); }
-      catch (e) { out(`hb: recording run ${runId} was refused: ${e.message}; run hb run --check ${runId} --as ${actor} to verify and record the result\n`); }
+      catch (e) {
+        // One log line, so the run and its failure read whole without spilling over the lines that follow.
+        const why = String(e?.message ?? e).replace(/\s+/g, ' ').trim();
+        out(`hb: recording run ${runId} was refused: ${why}; run hb run --check ${runId} --as ${actor} to verify and record the result\n`);
+      }
     }
     process.exit(code ?? 1);
   };

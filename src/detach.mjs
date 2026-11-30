@@ -253,7 +253,14 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     line = launchLine(project, (r) => r.launch === launch);
     if (line) break;
     const state = supervisorState();
-    if (state === 'exited') { confirmVisibility(); return fail('Archon exited before naming a run'); }
+    if (state === 'exited') {
+      // A line read taken just before the supervisor's append, followed by an exit observation, is not a failed launch:
+      // the supervisor names the run from its own log before it writes the exit line, so read the record once more.
+      line = launchLine(project, (r) => r.launch === launch);
+      if (line) break;
+      confirmVisibility();
+      return fail('Archon exited before naming a run');
+    }
     if (state === 'failed') { confirmVisibility(); return fail('the supervisor did not start'); }
     if (performance.now() >= deadline) return fail('no confirmation within 5 minutes');
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
@@ -401,7 +408,10 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   };
   if (adopt) {
     for (;;) {
-      const line = launchLine(project, (r) => r.launch === launch);
+      let line = launchLine(project, (r) => r.launch === launch);
+      const state = supervisorState();
+      // A line read taken just before the supervisor's append, followed by an exit observation, is not a failed adoption.
+      if (!line?.run && state === 'exited') line = launchLine(project, (r) => r.launch === launch);
       if (line?.run) {
         const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], remaining(timing.readMs), prep.plain);
         if (detail) {
@@ -414,26 +424,32 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
           return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
         }
       }
-      if (supervisorState() === 'exited') return fail(`the adoption was not confirmed: Archon exited (${endedNow()})`);
-      if (supervisorState() === 'failed') return fail('the supervisor did not start');
+      if (state === 'exited') return fail(`the adoption was not confirmed: Archon exited (${endedNow()})`);
+      if (state === 'failed') return fail('the supervisor did not start');
       if (performance.now() >= deadline) return fail('no adopted run was confirmed within 5 minutes');
       await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
     }
   }
+  // Archon moves a resumed run off its terminal state before it re-executes; an attempt that fails again at once still
+  // changes a time or a node, so a refusal that changes nothing is never taken for a start.
+  const resumed = (detail) => !!detail && (detail.status !== prep.before.status || (detail.completed_at ?? null) !== prep.before.completedAt
+    || (detail.started_at ?? null) !== prep.before.startedAt
+    || (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(',') !== prep.before.nodes);
   for (;;) {
-    const detail = archonTry(prep.bin, project, ['workflow', 'get', prep.runId, '--verbose', '--json'], remaining(timing.readMs), prep.plain);
-    // Archon moves a resumed run off its terminal state before it re-executes; an attempt that fails again at once still
-    // changes a time or a node, so a refusal that changes nothing is never taken for a start.
-    if (detail && (detail.status !== prep.before.status || (detail.completed_at ?? null) !== prep.before.completedAt
-      || (detail.started_at ?? null) !== prep.before.startedAt
-      || (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(',') !== prep.before.nodes)) {
+    const readStatus = () => archonTry(prep.bin, project, ['workflow', 'get', prep.runId, '--verbose', '--json'], remaining(timing.readMs), prep.plain);
+    let detail = readStatus();
+    const state = supervisorState();
+    // A status read taken before Archon writes the resumed state returns the old snapshot while the exit is already
+    // observed; read the run's status once more before reporting the start as refused.
+    if (!resumed(detail) && state === 'exited') detail = readStatus();
+    if (resumed(detail)) {
       // The recovered supervisor replaces the original one as the run's watcher; its line is what --cancel connects to.
       appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, billing: prep.billing, ...(prep.deepseek && { deepseek: true }), actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
       return { started: { run: prep.runId, workflow, status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
     }
-    if (supervisorState() === 'exited') return fail(`the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})`);
-    if (supervisorState() === 'failed') return fail('the supervisor did not start');
+    if (state === 'exited') return fail(`the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})`);
+    if (state === 'failed') return fail('the supervisor did not start');
     if (performance.now() >= deadline) return fail(`run ${prep.runId} did not report a resumed state within 5 minutes; it may still be starting`);
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
   }
@@ -620,6 +636,12 @@ export async function supervise() {
   const finish = async (code) => {
     if (finishing) return;
     finishing = true;
+    // A launcher or recovery that observes the exit line reads the launch line again; name the run from this supervisor's
+    // own log first, so a start whose output this process missed is never reported as Archon exiting before naming a run.
+    if (!runId) {
+      const named = idInLog(log);
+      if (named) { try { nameRun(named); } catch { /* the launcher still has the log and the run list */ } }
+    }
     // The launcher or recovery may wait on Archon's end; it never has to wait for the recording that follows.
     out(`archon exited ${code ?? 'none'}\n`);
     clearTimeout(namingTimer);

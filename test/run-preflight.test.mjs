@@ -474,13 +474,17 @@ test('a --no-worktree run refreshes origin/<integration> before Archon starts', 
   assert.equal(git(fx.project, 'rev-parse', 'refs/remotes/origin/main'), ahead);
 });
 
-test('runChildEnv adds the absolute CLI entry and the integration branch only when one is known, and never keeps an inherited CLI', () => {
+test('runChildEnv adds the absolute CLI entry, the Archon binary and the integration branch only when one is known, and never keeps an inherited CLI or Archon', () => {
   const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+  const archon = path.join(TEST_TMP, 'archon');
   assert.ok(path.isAbsolute(cli) && fs.existsSync(cli));
-  assert.deepEqual(runChildEnv({ A: '1' }, 'url', 'main'), { A: '1', HB_READONLY: 'url', HB_CLI: cli, HB_INTEGRATION_BRANCH: 'main' });
-  assert.deepEqual(runChildEnv({ A: '1' }, 'url'), { A: '1', HB_READONLY: 'url', HB_CLI: cli });
+  assert.ok(path.isAbsolute(archon));
+  assert.deepEqual(runChildEnv({ A: '1' }, 'url', 'main', undefined, archon), { A: '1', HB_READONLY: 'url', HB_CLI: cli, HB_ARCHON: archon, HB_INTEGRATION_BRANCH: 'main' });
+  assert.deepEqual(runChildEnv({ A: '1' }, 'url', undefined, undefined, archon), { A: '1', HB_READONLY: 'url', HB_CLI: cli, HB_ARCHON: archon });
   assert.deepEqual(runChildEnv({ HB_INTEGRATION_BRANCH: 'kept' }, 'url'), { HB_INTEGRATION_BRANCH: 'kept', HB_READONLY: 'url', HB_CLI: cli });
   assert.equal(runChildEnv({ HB_CLI: '/elsewhere/hb.mjs' }, 'url').HB_CLI, cli);
+  assert.equal(runChildEnv({ HB_ARCHON: '/elsewhere/archon' }, 'url', undefined, undefined, archon).HB_ARCHON, archon);
+  assert.equal(runChildEnv({ HB_ARCHON: '/elsewhere/archon' }, 'url').HB_ARCHON, undefined);
 });
 
 test('runWorkflow gives the task integration branch to the Archon child', async () => {

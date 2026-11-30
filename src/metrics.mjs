@@ -4,6 +4,7 @@ import { aggregateToolWindow, collectRunToolEvidence, extractRunTask, summarizeP
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { computeFlowWindow, flowCatalogue } from './metrics-flow.mjs';
 import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
+import { computeTiming, formatTiming, readBuildTiming, readHostTiming, readStepTiming, timingCatalogue, timingRows } from './metrics-timing.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metrics-costs.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
@@ -181,14 +182,17 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     });
     const provenanceTask = typeof record.provenance?.task === 'string' ? record.provenance.task.match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] : null;
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
-    runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage });
+    const wallMs = completedAt !== null && completedAt > startedAt ? Number((completedAt - startedAt) / NS_PER_MS) : null;
+    runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage, wallMs,
+      timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes) });
   }
   const evidence = summarizeProjectEvidence(runs);
   const ledger = readLedgerHistory(project);
   const reliability = readReliability(content, { timestamp, readRecord });
+  const hostTiming = readHostTiming(project, { timestamp });
   return {
-    runs, launches, statuses, activations: activation.activations, ledger, reliability,
-    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, evidence, receipts: receipts.coverage, reliability: { undated: reliability.undated } },
+    runs, launches, statuses, activations: activation.activations, ledger, reliability, hostTiming,
+    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, evidence, receipts: receipts.coverage, reliability: { undated: reliability.undated }, timing: { hostLegacy: hostTiming.gaps.legacy, hostInvalid: hostTiming.gaps.invalid } },
   };
 }
 
@@ -245,6 +249,7 @@ export const metricCatalogue = {
   ...costMeasures,
   ...flowCatalogue,
   ...reliabilityCatalogue,
+  ...timingCatalogue,
 };
 
 function countWindow(sources, [since, until], by) {
@@ -291,6 +296,8 @@ function countWindow(sources, [since, until], by) {
   rows.push(...costRows(entries, by && { keys, of: groupKeyOf, dims: groupDimensionsOf }, gaps));
   rows.push(...computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, iso }));
   rows.push(...reliabilityRows(sources, [since, until]));
+  const timing = computeTiming(sources, [since, until], by, { groupKeyOf, groupDimensionsOf });
+  rows.push(...timingRows(timing));
   const toolWindow = aggregateToolWindow(sources, [since, until], by, { groupKeyOf, groupDimensionsOf });
   rows.push(...toolWindow.catalogueRows);
   return {
@@ -301,6 +308,7 @@ function countWindow(sources, [since, until], by) {
     rollups: toolWindow.rollups,
     components: toolWindow.components,
     evidenceCoverage: toolWindow.evidenceCoverage,
+    timing,
   };
 }
 
@@ -339,6 +347,9 @@ function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sou
   if (Object.hasOwn(d, 'node')) parts.push(['Step', `${d.workflow} ${d.node}`]);
   else if (d.workflow) parts.push(['Workflow', d.workflow]);
   if (Object.hasOwn(d, 'provider')) parts.push(['Model', d.provider === null ? 'unattributed' : `${d.provider} ${d.model} effort ${d.effort}`]);
+  if (d.tier) parts.push(['Tier', d.tier]);
+  if (d.check) parts.push(['Check', d.check]);
+  if (d.source) parts.push(['Source', d.source]);
   if (d.outcome) parts.push(['Outcome', d.outcome]);
   if (d.cause) parts.push(['Cause', d.cause]);
   if (Object.hasOwn(d, 'release')) parts.push(['Release', d.release ?? 'unattributed']);
@@ -366,7 +377,7 @@ export function formatMetrics(report) {
       lines.push(`Evidence | archon logs ${a.complete} complete, ${a.partial} partial, ${a.missing} missing, ${a.unreadable} unreadable, ${a.mismatched} mismatched | claude sessions ${c.complete} complete, ${c.partial} partial, ${c.missing} missing, ${c.unreadable} unreadable, ${c.mismatched} mismatched, ${c.incompleteResumeSource} incomplete resume source | component loads skills ${l.skills}, plugins ${l.plugins}`);
     }
     for (const period of ['current', 'previous']) {
-      const { since, until, rows, tools = [], rollups = {}, components = [], evidenceCoverage = [] } = p[period];
+      const { since, until, rows, tools = [], rollups = {}, components = [], evidenceCoverage = [], timing } = p[period];
       const usage = rows.filter(r => Object.hasOwn(costMeasures, r.measureId));
       lines.push(`${period} [${since}, ${until})`, 'Measure | Group | Scope | Value | Sample size | Eligible count | Coverage');
       for (const row of rows.filter(r => !Object.hasOwn(costMeasures, r.measureId))) lines.push(cells(row).join(' | '));
@@ -423,6 +434,7 @@ export function formatMetrics(report) {
           ].join(' | '));
         }
       }
+      if (timing) lines.push(...formatTiming(timing, textLabel));
       if (evidenceCoverage.length) {
         lines.push('Evidence coverage', 'Run | Workflow | Task | Step | Provider | Source | Status | Coverage | Calls | Skipped lines | Missing sessions | Outcome coverage | Timing coverage | Skill loads | Plugin loads | Pre-tool hooks | Session hooks');
         for (const r of evidenceCoverage) {

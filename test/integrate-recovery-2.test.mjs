@@ -4,10 +4,62 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
 import { git } from './backlog-helpers.mjs';
 import { closeIntegrate } from '../src/integrate.mjs';
 import { check, COORD, fixture, hb, integrate, journal, journalDir, journalFiles, originMain, refusal, ROOT, useArchon, verifies } from './integrate-helpers.mjs';
 import { killed, worktreeOf } from './integrate-recovery-helpers.mjs';
+
+// The launcher's first launch-line read is stalled until the supervisor has recorded the line, and is then answered
+// with the stale content it saw first; each log read waits for the supervisor's exit line. Together they reproduce the
+// race in which the line is written as the launcher reads, and the start is reported as Archon exiting before naming.
+const STALE_LAUNCH = `const fs = require('node:fs');
+const read = fs.readFileSync;
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+if (!process.argv.includes('--supervise') && !/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+  let stalled = false;
+  fs.readFileSync = function (file, ...args) {
+    const name = String(file);
+    const stack = new Error().stack ?? '';
+    if (!stalled && /runs\\.jsonl$/.test(name) && stack.includes('launchLine') && stack.includes('startDetached')) {
+      stalled = true;
+      const stale = read.call(this, file, ...args);
+      for (let end = Date.now() + 60000; Date.now() < end;) {
+        if (String(read.call(this, file, ...args)) !== String(stale)) return stale;
+        pause(10);
+      }
+      return stale;
+    }
+    const value = read.call(this, file, ...args);
+    if (/last-run-.*\\.log$/.test(name) && !String(value).includes('archon exited')) {
+      for (let end = Date.now() + 60000; Date.now() < end;) {
+        const now = read.call(this, file, ...args);
+        if (String(now).includes('archon exited')) return now;
+        pause(10);
+      }
+    }
+    return value;
+  };
+}`;
+
+test('a launch line the supervisor records as Archon exits is not reported as a failed launch', () => {
+  const p = fixture();
+  useArchon(p);
+  // A state folder has a run journal before a launch; the launcher's first launch-line read sees it empty, and the
+  // supervisor's append lands while that read is being answered.
+  fs.writeFileSync(path.join(p.project, '.harness/runs.jsonl'), '');
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-stale-launch-'));
+  const preload = path.join(dir, 'stale-launch.cjs');
+  fs.writeFileSync(preload, STALE_LAUNCH);
+  const r = hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD], {
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require=${JSON.stringify(preload)}`].filter(Boolean).join(' '),
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const started = JSON.parse(r.stdout);
+  assert.match(started.run, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(started.workflow, 'hornbook-integrate');
+  assert.equal(journal(p, started.run).run, started.run, 'the integration journal names the confirmed run');
+});
 
 test('after the run\'s worktree is removed, reconcile still records, from the host evidence and the pinned candidate', async () => {
   const p = fixture();

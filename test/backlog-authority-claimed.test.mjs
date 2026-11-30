@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commitOnTaskBranch, fixtures, gate, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, gate, git, importCommits, receiptFile, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const status = (p, id) => task(p, ['status', id, '--json']);
 
@@ -72,15 +72,20 @@ describe('ledger integrity and multiple agents', () => {
 
 describe('batch reviews', () => {
   test('findings of every independent batch review must be adjudicated', () => {
-    const { project } = fixtures.claimed();
-    const t = tmp();
+    // The two reviews and their adjudication are ledger states the gate reads, written in two fast-imports.
+    const p = fixtures.claimed();
+    const { project } = p;
     const base = status(project, 'DH-1').batchBaseline;
     const head = commitOnTaskBranch(project, 'DH-1');
-    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'a.json', { base, head, findings: [{ id: 'A1', severity: 'should', text: 'a' }] })], { as: 'claude:reviewer-a' });
-    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'b.json', { base, head, findings: [] })], { as: 'claude:reviewer-b' });
-    assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /unadjudicated material findings: .*#A1/);
-    const a = task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'review').receipt;
-    task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'd.json', { subject: 'code', dispositions: [{ receipt: a, finding: 'A1', disposition: 'rejected', note: 'not a defect' }] })], { as: 'claude:coord' });
+    const [a, b] = [
+      receiptFile('DH-1', 'review', 'claude:reviewer-a', 0, { base, head, findings: [{ id: 'A1', severity: 'should', text: 'a' }] }, 'reviewer'),
+      receiptFile('DH-1', 'review', 'claude:reviewer-b', 1, { base, head, findings: [] }, 'reviewer'),
+    ];
+    const push = (files) => { importCommits(p.remote, 'refs/heads/hb/backlog', [{ files, message: 'batch review' }]); git(project, 'fetch', '-q', 'origin'); };
+    push({ [a[0]]: a[1], [b[0]]: b[1] });
+    assert.match(status(project, 'DH-1').gates.find((g) => g.into === 'VERIFY').reasons.join(), /unadjudicated material findings: .*#A1/);
+    const [d] = [receiptFile('DH-1', 'adjudication', 'claude:coord', 2, { subject: 'code', dispositions: [{ receipt: a[0], finding: 'A1', disposition: 'rejected', note: 'not a defect' }] }, 'coordinator')];
+    push({ [d[0]]: d[1] });
     assert.equal(status(project, 'DH-1').stage, 'VERIFY');
   });
 });

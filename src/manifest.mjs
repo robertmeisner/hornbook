@@ -102,6 +102,77 @@ function mergeProviders(base = {}, own = {}) {
   return Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(own)])].map((id) => [id, { keys: { ...base[id]?.keys, ...own[id]?.keys } }]));
 }
 
+// The optional providerProfiles policy (DH-1169): a profiles map, a nonempty ordered allowed list and failover. The whole
+// policy is inherited or replaced whole, never merged key by key. Checked per layer for shape, then again on the merged
+// manifest, where a Pi vendor is checked against the shipped table plus the project's own providers. A credential is
+// never a reference: no value is repeated in a refusal.
+const PROFILE_ID = /^[a-z][a-z0-9-]*$/;
+const SOURCE_VAR = /^[A-Z][A-Z0-9_]*$/;
+const PROFILE_FIELDS = new Set(['modelSet', 'mapping', 'modelClass', 'accounts']);
+const ACCOUNT_FIELDS = { claude: new Set(['claudeConfigDir', 'apiKeyEnv']), codex: new Set(['codexHome']), pi: new Set(['apiKeyEnv']) };
+const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+function checkApiKeyEnv(value, provider, at, fail) {
+  if (!object(value) || !Object.keys(value).length) fail(`${at} must be a nonempty map of ${provider === 'pi' ? 'vendors' : 'anthropic'} to source variable names`);
+  for (const [key, source] of Object.entries(value)) {
+    if (provider === 'claude' && key !== 'anthropic') fail(`${at}.${key} is not a reference; the work-claude route reads anthropic`);
+    if (provider === 'pi' && !VENDOR.test(key)) fail(`${at}.${key}: vendor name must match ${VENDOR}`);
+    // Only the shape here; the merged manifest checks the vendor against the shipped and project tables.
+    if (!(typeof source === 'string' && SOURCE_VAR.test(source))) fail(`${at}.${key} must name an environment variable, not a credential value`);
+  }
+}
+function checkAccounts(accounts, id, fail) {
+  const at = `providerProfiles.profiles.${id}.accounts`;
+  if (!object(accounts)) fail(`${at} must be an object of provider account references`);
+  for (const [provider, entry] of Object.entries(accounts)) {
+    const fields = ACCOUNT_FIELDS[provider];
+    if (!fields) fail(`${at}.${provider} is not a provider; use claude, codex or pi`);
+    if (!object(entry)) fail(`${at}.${provider} must be an object of account references`);
+    for (const [field, value] of Object.entries(entry)) {
+      const where = `${at}.${provider}.${field}`;
+      if (!fields.has(field)) fail(`${where} is not a supported ${provider} account reference; use ${[...fields].join(' or ')}`);
+      if (field === 'claudeConfigDir' || field === 'codexHome') {
+        if (!(typeof value === 'string' && path.isAbsolute(value))) fail(`${where} must be an absolute folder path`);
+      } else checkApiKeyEnv(value, provider, where, fail);
+    }
+    if (provider === 'claude' && entry.claudeConfigDir !== undefined && entry.apiKeyEnv !== undefined) fail(`${at}.claude sets both claudeConfigDir and apiKeyEnv; the subscription folder and the API route are exclusive`);
+  }
+}
+export function checkProviderProfiles(p, MANIFEST = 'the manifest', vendors = null) {
+  const fail = (msg) => { throw new Error(`${MANIFEST}: ${msg}`); };
+  if (!object(p)) fail('providerProfiles must be an object with profiles, allowed and optional failover');
+  for (const k of Object.keys(p)) if (!['profiles', 'allowed', 'failover'].includes(k)) fail(`providerProfiles.${k} is not a setting; use profiles, allowed or failover`);
+  if (p.failover !== undefined && typeof p.failover !== 'boolean') fail('providerProfiles.failover must be true or false');
+  if (!object(p.profiles) || !Object.keys(p.profiles).length) fail('providerProfiles.profiles must be a nonempty map of profile ids to definitions');
+  for (const [id, def] of Object.entries(p.profiles)) {
+    const at = `providerProfiles.profiles.${id}`;
+    if (!PROFILE_ID.test(id)) fail(`${at}: a profile id must match ${PROFILE_ID}`);
+    if (!object(def)) fail(`${at} must be an object`);
+    for (const k of Object.keys(def)) if (!PROFILE_FIELDS.has(k)) fail(`${at}.${k} is not a setting; use modelSet, mapping, modelClass or accounts`);
+    if ((def.modelSet === undefined) === (def.mapping === undefined)) fail(`${at} must set exactly one of modelSet or mapping`);
+    if (def.modelSet !== undefined) {
+      if (typeof def.modelSet !== 'string' || !modelSets().includes(def.modelSet)) fail(`${at}.modelSet must be a shipped set; use one of ${modelSets().join(', ')}`);
+    } else if (!object(def.mapping) || !Object.keys(def.mapping).length || Object.values(def.mapping).some((v) => typeof v !== 'string' || !v.trim())) {
+      fail(`${at}.mapping must be a nonempty map of model keys to "<provider>/<model> [effort]" strings`);
+    }
+    if (def.modelClass !== undefined && !(typeof def.modelClass === 'string' && def.modelClass.trim())) fail(`${at}.modelClass must be a nonempty label`);
+    if (def.accounts !== undefined) checkAccounts(def.accounts, id, fail);
+  }
+  if (!Array.isArray(p.allowed) || !p.allowed.length) fail('providerProfiles.allowed must be a nonempty ordered list of profile ids');
+  const seen = new Set();
+  for (const [i, id] of p.allowed.entries()) {
+    if (typeof id !== 'string' || !Object.hasOwn(p.profiles, id)) fail(`providerProfiles.allowed[${i}] names ${JSON.stringify(id)}, which is not a defined profile`);
+    if (seen.has(id)) fail(`providerProfiles.allowed names ${id} more than once; list each profile once`);
+    seen.add(id);
+  }
+  if (vendors) for (const [id, def] of Object.entries(p.profiles)) {
+    for (const [vendor, source] of Object.entries(def.accounts?.pi?.apiKeyEnv ?? {})) {
+      const at = `providerProfiles.profiles.${id}.accounts.pi.apiKeyEnv.${vendor}`;
+      if (!Object.hasOwn(vendors, vendor)) fail(`${at} is not a Pi vendor; use ${Object.keys(vendors).join(', ')}`);
+      if (vendors[vendor] === null) fail(`${at}: vendor ${vendor} needs no key, so omit the entry`);
+    }
+  }
+}
+
 // The shipped profiles pin every outside component, so an update is an edit of its pin. Checked per file, before
 // the merge, so a project's own override cannot hide a range in the profile it extends.
 export function checkShippedPins(file, components) {
@@ -215,6 +286,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
     if (raw.checks === 'none' && !checksNoneAt) checksNoneAt = from ? { ref: from } : { file };
     if ('optimisation' in raw) checkOptimisation(raw.optimisation, MANIFEST);
     if ('providers' in raw) checkProviders(raw.providers, MANIFEST);
+    if ('providerProfiles' in raw) checkProviderProfiles(raw.providerProfiles, MANIFEST);
     const lim = raw.limits;
     if ('limits' in raw && (lim === null || typeof lim !== 'object' || Array.isArray(lim))) throw new Error(`${MANIFEST}: limits must be an object`);
     const imp = raw.improvement;
@@ -320,6 +392,9 @@ export function validate(m, MANIFEST = 'the manifest') {
   if (m.modelSet != null) {
     if (typeof m.modelSet !== 'string') fail('modelSet must be a set name or null');
     if (!modelSets().includes(m.modelSet)) fail(`modelSet ${m.modelSet} is not a model set; use one of ${modelSets().join(', ')}`);
+  }
+  if (m.providerProfiles !== undefined) {
+    checkProviderProfiles(m.providerProfiles, MANIFEST, { ...PROVIDER_TABLE.pi.keys, ...(m.providers?.pi?.keys ?? {}) });
   }
   resolveLimits(m.limits, MANIFEST);
   for (const [k, v] of Object.entries(m.improvement ?? {})) {

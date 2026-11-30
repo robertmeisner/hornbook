@@ -188,7 +188,8 @@ beforeEach(() => {
   state([]);
 });
 
-describe('a signal while the Archon run is alive', () => {
+// Each case is its own top-level test: the group is not a test, and its sum hid the individual cases from a report.
+{
   for (const mode of ['whole', 'split']) {
     test(`names the run as soon as Archon prints its log path (${mode}), then SIGINT cancels it and records no verdict`, async (t) => {
       if (mode === 'split') flag('print.split');
@@ -319,7 +320,7 @@ describe('a signal while the Archon run is alive', () => {
     assert.ok(!alive(run.pid), 'the stand-in Archon has ended');
     await gone(grandchild.pid);
   });
-});
+}
 
 describe('a signal before Archon names the run', () => {
   test('cancels the one new run this Archon process owns', async (t) => {

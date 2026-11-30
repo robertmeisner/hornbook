@@ -320,7 +320,8 @@ describe('refusals land before anything is written or started', () => {
   });
 });
 
-describe('attempts, dedupe and the shared run lock', () => {
+// Each case is its own top-level test: the group is not a test, and its sum hid the individual cases from a report.
+{
   test('a recorded failure is followed by a successful attempt; the receipts name that attempt and a repeated check records nothing', async () => {
     await fresh();
     flag('resume.refuse');
@@ -357,6 +358,21 @@ describe('attempts, dedupe and the shared run lock', () => {
     assert.equal(again.recorded.unchanged, true, 'repeating the check records no second receipt');
     const after_ = task(p, ['history', '--task', 'DH-1', '--json']);
     assert.equal(after_.history.length, before.history.length);
+  });
+
+  test('a status read that returns the pre-resume snapshot while the resumed run starts is not reported as a failed resume', async () => {
+    await fresh();
+    flag('resume.completes', 'resume.stale');
+    const r = sourceRun();
+    // The status a read may see while Archon's state write is still on its way: the run exactly as it was before the
+    // resume. The stand-in answers one status read with it, after the supervisor wrote its exit line.
+    fs.writeFileSync(path.join(STATE, 'get.stale'), JSON.stringify(state().runs.find((x) => x.id === r.run)));
+    // The supervisor's spend poll is not this case's subject and must not take the stale read.
+    const result = await recover('resume', r.run, { timing: { ...FAST, spendMs: 60000 } });
+    assert.ok(result.started, result.error);
+    assert.deepEqual([result.started.mode, result.started.status], ['resume', 'completed']);
+    assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
+    assert.equal(fs.existsSync(path.join(r.wt, 'uncommitted.txt')), true, 'the worktree and its uncommitted file are kept');
   });
 
   test('a run whose resumed attempt stopped stays adoptable, and the adoption becomes its next attempt', async () => {
@@ -414,7 +430,7 @@ describe('attempts, dedupe and the shared run lock', () => {
     assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
     assert.equal(lastAttemptOf(p, r.run), 1);
   });
-});
+}
 
 test('record-batch keeps each attempt of a run receipt and skips a repeated attempt', () => {
   const run = '00000000-0000-4000-8000-00000000f00d';

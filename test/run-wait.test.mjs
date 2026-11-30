@@ -93,8 +93,9 @@ beforeEach(() => {
   for (const ref of RECORD_REFS().split('\n').filter(Boolean)) spawnSync('git', ['update-ref', '-d', ref], { cwd: p, windowsHide: true });
 });
 
-describe('hb run --wait reports progress and ends when the run pauses or ends', () => {
-  test('finished groom checks and waits use the recorded release after activation', () => {
+// Each case is its own top-level test: the group is not a test, and its sum hid the individual cases from a report.
+{
+  test('finished groom checks and waits use the recorded release after activation', async () => {
     const oldHost = path.join(root, 'old-host');
     for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(oldHost, dir), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(oldHost, 'package.json'));
@@ -112,35 +113,57 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ ...active, release: 'newer' }));
     const prov = path.join(artifacts, 'provenance.json');
     fs.writeFileSync(prov, JSON.stringify({ run: UUID, workflow: 'hornbook-groom', release: 'test', lockFingerprint, builder: oldBuilder, baseline: oldBaseline }));
+    // The altered-release case gets a copy of the project and its own run, so it runs beside the normal case rather
+    // than after it; each command still names its own command line.
+    const ALTERED = '11111111-2222-4333-8444-555555555555';
+    const FAILED = '22222222-3333-4444-8555-666666666666';
+    const copyProject = (name) => { const dir = path.join(root, name); fs.cpSync(p, dir, { recursive: true }); return dir; };
+    // A run's artifacts folder is beside its transcript's logs folder: <root>/artifacts/runs/<id>.
+    const provenanceOf = (id) => {
+      const dir = path.join(root, 'artifacts', 'runs', id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ run: id, workflow: 'hornbook-groom', release: 'test', lockFingerprint, builder: oldBuilder, baseline: oldBaseline }));
+      return dir;
+    };
+    const alteredProject = copyProject('altered-project');
+    const alteredArtifacts = provenanceOf(ALTERED);
+    const failedProject = copyProject('failed-project');
+    const failedArtifacts = provenanceOf(FAILED);
+    const releaseFile = path.join(alteredProject, '.harness/releases/test/release.json');
+    fs.writeFileSync(releaseFile, '{');
+    const cli = (command, id = UUID, project = p) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, id, '--as', 'claude:wait', '--project', project], { windowsHide: true });
+      let stdout = '', stderr = '';
+      child.stdout.on('data', (b) => { stdout += b; });
+      child.stderr.on('data', (b) => { stderr += b; });
+      child.on('error', reject);
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+    const completed = (id, project, status = 'completed', nodes = [{ nodeId: 'x', state: status }]) => ({ id, workflow_name: 'hornbook-groom', status,
+      metadata: {}, checkout_baseline: { commit: oldBaseline }, working_path: project, transcript_path: path.join(root, 'logs', `${id}.jsonl`), nodes });
     try {
-      for (const command of ['--check', '--wait']) {
-        runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'completed' }] })]);
-        const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
-        assert.equal(cli.status, 0, cli.stderr + cli.stdout);
+      runs([completed(UUID, p), completed(ALTERED, alteredProject), completed(FAILED, failedProject, 'completed', [{ nodeId: 'x', state: 'failed' }])]);
+      const [normal, altered, failed] = await Promise.all([
+        Promise.all(['--check', '--wait'].map((command) => cli(command))),
+        Promise.all(['--check', '--wait'].map((command) => cli(command, ALTERED, alteredProject))),
+        cli('--check', FAILED, failedProject),
+      ]);
+      for (const result of normal) {
+        assert.equal(result.status, 0, result.stderr + result.stdout);
         const record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json')));
         assert.equal(record.verdict, 'passed');
         assert.equal(record.provenance.release, 'test');
         assert.equal(record.baseline, oldBaseline);
       }
-      const releaseFile = path.join(p, '.harness/releases/test/release.json');
-      const originalRelease = fs.readFileSync(releaseFile);
-      fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
-      try {
-        fs.writeFileSync(releaseFile, '{');
-        for (const command of ['--check', '--wait']) {
-          const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
-          assert.equal(cli.status, 1, cli.stderr + cli.stdout);
-          assert.match(cli.stderr, /release test is altered or unreadable/);
-          assert.match(cli.stderr, /restore the recorded release and its baseline before retrying/);
-          assert.equal(fs.existsSync(path.join(artifacts, 'run-record.json')), false);
-        }
-      } finally {
-        fs.writeFileSync(releaseFile, originalRelease);
+      for (const result of altered) {
+        assert.equal(result.status, 1, result.stderr + result.stdout);
+        assert.match(result.stderr, /release test is altered or unreadable/);
+        assert.match(result.stderr, /restore the recorded release and its baseline before retrying/);
+        assert.equal(fs.existsSync(path.join(alteredArtifacts, 'run-record.json')), false);
       }
-      runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'failed' }] })]);
-      const failed = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
       assert.equal(failed.status, 1);
       assert.match(failed.stdout, /gate x is failed/);
+      assert.equal(fs.existsSync(path.join(failedArtifacts, 'run-record.json')), true);
     } finally {
       spawnSync('git', ['reset', '--soft', baseline], { cwd: p, windowsHide: true });
       spawnSync('git', ['reset', '-q'], { cwd: p, windowsHide: true });
@@ -201,11 +224,12 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.equal(RECORD_REFS(), '', 'the record lock is released');
   });
 
-  test('after a slow status read the wait sleeps only what is left of 25 seconds, and not at all after a read that took longer', async () => {
+  test('after a slow status read the wait sleeps only what is left of its line interval, and not at all after a read that took longer', async () => {
     assert.deepEqual([lineWait(20000), lineWait(30000), lineWait(0), lineWait(300, 200)], [5000, 0, 25000, 0]);
-    // The stand-in's read hangs until readMs ends it: each read takes at least 300 ms.
+    // The stand-in's read hangs until readMs ends it: each read takes at least 300 ms. The line interval is shortened for
+    // this case (the pure checks above pin the product default) so the wait costs what it tests, not 25 real seconds.
     flag('get.hang');
-    for (const [lineMs, most] of [[25000, 24700], [200, 0]]) {
+    for (const [lineMs, most] of [[3000, 2700], [200, 0]]) {
       const sig = new EventEmitter();
       const paused = new EventEmitter();
       const pauses = [];
@@ -315,10 +339,11 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.equal(runsLines().filter((l) => l.run === UUID).length, 1);
     assert.equal(RECORD_REFS(), '');
   });
-});
+}
 
 // DH-882: a run Archon reports active may not have written provenance.json yet; the wait says so and polls, within a limit.
-describe('hb run --wait on a run that has not written its provenance.json yet', () => {
+// Each case is its own top-level test: the group is not a test, and its sum hid the individual cases from a report.
+{
   const starting = (file = path.join(root, 'nowhere/provenance.json')) => Object.assign(new Error(`run ${UUID} has no readable provenance; restore its recorded artifacts and retry`), { starting: file });
   // A fake clock: sleeping moves it, so ten minutes of waiting take no time.
   const fake = (readable = () => false) => {
@@ -453,7 +478,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
     }
   });
 
-  describe('through the CLI', () => {
+  {
     const HB = path.join(ROOT, 'bin/hb.mjs');
     const file = path.join(artifacts, 'provenance.json');
     const written = fs.readFileSync(file);
@@ -461,8 +486,11 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
     // Bounded: a refused wait that wrongly polls for a starting run is stopped rather than hanging the file.
     const cli = (args, env = process.env, timeout = 60000) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env, timeout });
     const refusal = `hb: run ${UUID} has no readable provenance; restore its recorded artifacts and retry`;
-    beforeEach(() => fs.rmSync(file, { force: true }));
-    afterEach(() => fs.writeFileSync(file, written));
+    // Each case starts with no provenance.json and leaves the recorded one behind, as the suite hooks did.
+    const cliTest = (name, body) => test(name, async (t) => {
+      fs.rmSync(file, { force: true });
+      try { return await body(t); } finally { fs.writeFileSync(file, written); }
+    });
     // A child whose stderr is collected and waited on until a line or its exit, whichever comes first.
     const watched = (args, cwd) => {
       const child = spawn(process.execPath, [HB, 'run', ...args, '--project', p], { cwd, windowsHide: true });
@@ -478,7 +506,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       return { state, exit, line };
     };
 
-    test('a decision pause records the run and prints the interpret and answer route', () => {
+    cliTest('a decision pause records the run and prints the interpret and answer route', () => {
       fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(written), task: 'Backlog task DH-1 - do it' }));
       const items = ['coordinator: choose the recorded path'];
       fs.writeFileSync(path.join(artifacts, 'implement-stop.json'), JSON.stringify({ coordinatorItems: items, remaining: items }));
@@ -496,7 +524,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       }
     });
 
-    test('a running run without provenance.json is waited for with one still-starting line, then recorded once the file is readable', async () => {
+    cliTest('a running run without provenance.json is waited for with one still-starting line, then recorded once the file is readable', async () => {
       const proposal = Buffer.from('{"dispositions":[]}\n');
       fs.writeFileSync(path.join(artifacts, 'proposal.json'), proposal);
       const child = spawn(process.execPath, [HB, 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { windowsHide: true });
@@ -520,7 +548,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       }
     });
 
-    test('a run Archon reports ended or paused with no readable provenance.json is refused at once, with nothing recorded', () => {
+    cliTest('a run Archon reports ended or paused with no readable provenance.json is refused at once, with nothing recorded', () => {
       for (const status of ['completed', 'paused']) {
         runs([run(status, { working_path: p, nodes: [] })]);
         fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
@@ -532,7 +560,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       }
     });
 
-    test('a --wait that is refused for its usage, including --reconcile and --close, does not poll for a starting run', () => {
+    cliTest('a --wait that is refused for its usage, including --reconcile and --close, does not poll for a starting run', () => {
       for (const [args, message] of [
         [['--wait', UUID], /--wait <run-id> needs --as/],
         [['--wait', UUID, '--as', 'claude:wait', '--task', 'DH-1'], /--wait <run-id> does not go with --task/],
@@ -547,7 +575,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       }
     });
 
-    test('SIGINT during the starting phase prints that the run keeps going and exits 130, recording nothing', async () => {
+    cliTest('SIGINT during the starting phase prints that the run keeps going and exits 130, recording nothing', async () => {
       const { state, exit, line } = watched(['--wait', UUID, '--as', 'claude:wait']);
       try {
         assert.equal(await Promise.race([line(/still starting/), exit.then((code) => `exit ${code}: ${state.err}`)]), 'line', state.err);
@@ -559,7 +587,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       } finally { state.child.kill(); await exit; }
     });
 
-    test('a starting run whose owner on this machine is gone is reported stale, not waited to the limit', () => {
+    cliTest('a starting run whose owner on this machine is gone is reported stale, not waited to the limit', () => {
       runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } })]);
       const r = cli(['--wait', UUID, '--as', 'claude:wait']);
       assert.equal(r.status, 1, r.stderr);
@@ -569,7 +597,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 0);
     });
 
-    test('a run without an absolute transcript_path never reads a provenance.json relative to the working directory', async () => {
+    cliTest('a run without an absolute transcript_path never reads a provenance.json relative to the working directory', async () => {
       const cwd = path.join(root, 'spawn-cwd');
       const decoy = path.join(cwd, 'artifacts/runs', UUID, 'provenance.json');
       fs.mkdirSync(path.dirname(decoy), { recursive: true });
@@ -584,13 +612,13 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       } finally { state.child.kill(); await exit; }
     });
 
-    test('--check on a running run without provenance.json keeps refusing at once', () => {
+    cliTest('--check on a running run without provenance.json keeps refusing at once', () => {
       const r = cli(['--check', UUID, '--as', 'claude:wait']);
       assert.equal(r.status, 1, r.stderr);
       assert.equal(r.stderr.trim(), refusal);
     });
-  });
-});
+  }
+}
 
 describe('hb run --retire settles a run whose artifacts are gone', () => {
   const HB = path.join(ROOT, 'bin/hb.mjs');

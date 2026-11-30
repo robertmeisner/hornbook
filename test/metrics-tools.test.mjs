@@ -929,6 +929,83 @@ test('N2: a project-level evidence gap reaches workflow and grouped tool and com
   assert.equal(groupComp.eligibleCount, null);
 });
 
+test('N3: a project-level evidence gap reaches the per-tool summary and every tool rollup', () => {
+  const f = makeFixture('gap-rollups');
+  const SID_CALLS = 'SID_GAP_ROLLUP_CALLS';
+  const SID_EMPTY = 'SID_GAP_ROLLUP_EMPTY';
+  f.addRun('run-gap-rollup', CUR_TS, {
+    task: 'APP-88',
+    steps: {
+      implement: { provider: 'claude', model: 'sonnet', state: 'completed', sessionIds: [SID_CALLS], origin: 'fresh', resumeFrom: null },
+      'review-r1': { provider: 'claude', model: 'sonnet', state: 'completed', sessionIds: [SID_EMPTY], origin: 'fresh', resumeFrom: null },
+    },
+    bindings: {
+      implement: { provider: 'claude', requestedModel: 'sonnet', effort: 'high' },
+      'review-r1': { provider: 'claude', requestedModel: 'sonnet', effort: 'high' },
+    },
+    claudeSessions: {
+      [SID_CALLS]: [
+        claudeAssistant('r-a1', '2026-11-03T10:00:01.000Z', [
+          { type: 'tool_use', id: 'r-t1', name: 'Read', input: { file_path: 'a.mjs' } },
+        ], SID_CALLS),
+        claudeUser('r-u1', '2026-11-03T10:00:01.050Z', [
+          { type: 'tool_result', tool_use_id: 'r-t1', is_error: false, content: 'ok' },
+        ], SID_CALLS),
+      ],
+      [SID_EMPTY]: [
+        claudeHook('r-h1', {
+          type: 'hook_success', hookEvent: 'SessionStart', command: 'node .claude/skills/hb-core/hooks/session-start.mjs',
+          stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: '# Effective harness policy' } }),
+        }, SID_EMPTY),
+      ],
+    },
+  });
+  // A recorded verdict whose run record is gone is a project-level gap: no tool table can claim full coverage.
+  f.append({ run: 'run-ghost-rollup', workflow: 'hornbook-task', verdict: 'passed', artifacts: path.join(f.root, 'gone-rollup'), at: CUR_TS });
+
+  const { data, text } = runBoth(f.project, [...CURRENT, '--by', 'day']);
+  const cur = data.projects[0].current;
+
+  const toolRow = cur.tools.find((r) => r.tool === 'Read');
+  assert.equal(toolRow.sourceCoverage, 'partial');
+  assert.equal(toolRow.calls, 1);
+
+  const stepCall = cur.rollups.steps.find((r) => r.step === 'implement');
+  assert.equal(stepCall.sourceCoverage, 'partial');
+  assert.equal(stepCall.calls, 1);
+  const stepEmpty = cur.rollups.steps.find((r) => r.step === 'review-r1');
+  assert.equal(stepEmpty.sourceCoverage, 'unavailable');
+  assert.equal(stepEmpty.calls, null);
+
+  const runRow = cur.rollups.runs.find((r) => r.run === 'run-gap-rollup');
+  assert.equal(runRow.sourceCoverage, 'partial');
+  assert.equal(runRow.calls, 1);
+  const taskRow = cur.rollups.tasks.find((r) => r.task === 'APP-88');
+  assert.equal(taskRow.sourceCoverage, 'partial');
+  assert.equal(taskRow.calls, 1);
+  const stepToolRow = cur.rollups.stepTools.find((r) => r.step === 'implement' && r.tool === 'Read');
+  assert.equal(stepToolRow.sourceCoverage, 'partial');
+  assert.equal(stepToolRow.calls, 1);
+  const bindingRow = cur.rollups.bindings.find((r) => r.provider === 'claude');
+  assert.equal(bindingRow.sourceCoverage, 'partial');
+  assert.equal(bindingRow.calls, 1);
+  assert.equal(cur.rollups.groups.length, 1);
+  assert.equal(cur.rollups.groups[0].sourceCoverage, 'partial');
+  assert.equal(cur.rollups.groups[0].calls, 1);
+
+  // Text/JSON parity: the same coverage shows in the text tables.
+  const textTools = parseSectionLines(text, data.projects[0].project, 'current', 'Tools');
+  const textTool = textTools.find((cols) => cols[0] === 'Read');
+  assert.equal(textTool[7], toolRow.sourceCoverage);
+  const textSteps = parseSectionLines(text, data.projects[0].project, 'current', 'Tool rollups (steps)');
+  for (const row of cur.rollups.steps) {
+    const textRow = textSteps.find((cols) => cols[1] === row.step);
+    assert.ok(textRow, `text has a step row for ${row.step}`);
+    assert.equal(textRow[5], row.calls === null ? 'unavailable' : String(row.calls));
+    assert.equal(textRow[11], row.sourceCoverage);
+  }
+});
+
 test('in-process metricsReport and formatMetrics match CLI output and handle empty windows cleanly', () => {
   const f = makeFixture('empty-window');
   const sources = [{ project: f.project, sources: readMetricSources(f.project) }];

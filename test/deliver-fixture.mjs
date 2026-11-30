@@ -53,8 +53,9 @@ function build() {
   const { project: p, root } = setup(2);
   const home = path.join(root, 'home');
   const plat = `${process.platform}-${process.arch}`;
-  // The tool folder exists (so the store resolves to the old .dev-harness name); the binary itself is linked per copy.
-  fs.mkdirSync(path.dirname(path.join(home, ARCHON_REL)), { recursive: true });
+  const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+  fs.mkdirSync(path.dirname(archon), { recursive: true });
+  fs.copyFileSync(process.execPath, archon);
   fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   // The release copy holds the harness files the ledger names, as a build copies them, and its content hash is its folder's.
@@ -89,13 +90,4 @@ function build() {
   return { root, project: p, home, lockFingerprint, builder };
 }
 
-// The stand-in Archon is this node binary. It is linked into each copy rather than built into the snapshot: a 126 MB copy
-// inside every snapshot copy cost more time than the fixture it served, and the binary is only ever executed.
-const ARCHON_REL = path.join('.dev-harness/tools/archon/test', path.basename(process.execPath));
-function linkArchon(p) {
-  const dest = path.join(p.home, ARCHON_REL);
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  try { fs.linkSync(process.execPath, dest); } catch { fs.copyFileSync(process.execPath, dest); }
-}
-
-export const deliverProject = () => { const p = snapshot('deliver project', build); linkArchon(p); return p; };
+export const deliverProject = () => snapshot('deliver project', build);

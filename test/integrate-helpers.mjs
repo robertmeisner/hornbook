@@ -21,8 +21,7 @@ const plat = `${process.platform}-${process.arch}`;
 const home = fs.mkdtempSync(path.join(TEST_TMP, 'hb-integrate-home-'));
 const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 fs.mkdirSync(path.dirname(archon), { recursive: true });
-// Linked rather than copied: the 126 MB binary is only executed, and one copy per test-file process is enough.
-try { fs.linkSync(process.execPath, archon); } catch { fs.copyFileSync(process.execPath, archon); }
+fs.copyFileSync(process.execPath, archon);
 const shim = path.join(home, 'shim.cjs');
 fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) require(${JSON.stringify(path.join(ROOT, 'test/fixtures/integrate/fake-archon.cjs'))});\n`);
 

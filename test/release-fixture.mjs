@@ -44,10 +44,8 @@ export function writeWorkflows(dir, gates, texts = {}, layout = workflowLayout(d
 }
 
 // The lock pins the tool versions the release records, and its fingerprint authenticates them.
-let nodeSha256;
-const nodeAssetSha = () => (nodeSha256 ??= sha256(fs.readFileSync(process.execPath)));
 export function writeLock(dir, tools) {
-  const components = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, { kind: 'tool', version: tool.version, commit: 'a'.repeat(40), assets: tool.assets ?? (name === 'archon' ? { [PLATFORM]: { name: path.basename(process.execPath), sha256: nodeAssetSha() } } : {}) }]));
+  const components = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, { kind: 'tool', version: tool.version, commit: 'a'.repeat(40), assets: tool.assets ?? (name === 'archon' ? { [PLATFORM]: { name: path.basename(process.execPath), sha256: sha256(fs.readFileSync(process.execPath)) } } : {}) }]));
   const fingerprint = lockFingerprint(components);
   fs.writeFileSync(path.join(dir, 'harness.lock.json'), JSON.stringify({ lockVersion: 1, name: 'fixture', fingerprint, components }));
   return fingerprint;

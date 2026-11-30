@@ -4,24 +4,49 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { currentWorkflow } from './names.mjs';
-import { exists, readJson } from './util.mjs';
+import { bareFileName, exists, readJson } from './util.mjs';
+
+export const isInsideDir = (target, root) => {
+  const rel = path.relative(root, target);
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+};
 
 // Claude Code names a working path's transcript folder with every character that is not a letter or digit as a hyphen.
 // Claude Code keeps its folders under its config folder (a run's claudeConfig, else the OS home's .claude), not under HB_HOME,
 // which only moves the harness store.
 export const transcriptFolder = (workingPath, claudeDir = path.join(os.homedir(), '.claude')) => path.join(claudeDir, 'projects', workingPath.replace(/[^A-Za-z0-9]/g, '-'));
 
-// Rows of one session's transcript. A line that does not parse is skipped and counted, never echoed.
-export function readTranscript(folder, sessionId) {
-  const file = folder && path.join(folder, `${sessionId}.jsonl`);
-  if (!file || !exists(file)) return { rows: [], problem: 'missing', skipped: 0 };
+// Rows of one session's transcript. Enforces bare session IDs and resolved containment inside `folder` before opening.
+// A line that does not parse is skipped and counted, never echoed.
+export function readTranscript(folder, sessionId, { validateSession = false } = {}) {
+  if (!folder) return { rows: [], problem: 'missing', skipped: 0 };
+  if (!bareFileName(sessionId) || sessionId.includes('\0')) return { rows: [], problem: 'mismatched', skipped: 0 };
+  let realFolder;
+  try { realFolder = fs.realpathSync.native(folder); }
+  catch (e) { return { rows: [], problem: e.code === 'ENOENT' ? 'missing' : 'unreadable', skipped: 0 }; }
+  const file = path.join(folder, `${sessionId}.jsonl`);
+  try { fs.lstatSync(file); }
+  catch (e) { return { rows: [], problem: e.code === 'ENOENT' ? 'missing' : 'unreadable', skipped: 0 }; }
+  let realFile;
+  try { realFile = fs.realpathSync.native(file); }
+  catch (e) { return { rows: [], problem: e.code === 'ENOENT' ? 'missing' : 'unreadable', skipped: 0 }; }
+  if (!isInsideDir(realFile, realFolder)) return { rows: [], problem: 'mismatched', skipped: 0 };
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return { rows: [], problem: 'unreadable', skipped: 0 }; }
+  try {
+    if (!fs.statSync(realFile).isFile()) return { rows: [], problem: 'unreadable', skipped: 0 };
+    text = fs.readFileSync(realFile, 'utf8');
+  } catch { return { rows: [], problem: 'unreadable', skipped: 0 }; }
   const rows = [];
   let skipped = 0;
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
-    try { rows.push(JSON.parse(line)); } catch { skipped++; }
+    try {
+      const parsed = JSON.parse(line);
+      if (validateSession && typeof parsed?.sessionId === 'string' && parsed.sessionId !== sessionId) {
+        return { rows: [], problem: 'mismatched', skipped: 0 };
+      }
+      rows.push(parsed);
+    } catch { skipped++; }
   }
   return { rows, problem: null, skipped };
 }
@@ -41,7 +66,7 @@ export function ownRows(rows, source) {
       continue;
     }
     const content = blocks(row);
-    const kept = content.filter((b) => !(b.type === 'tool_use' && source.toolIds.has(b.id)));
+    const kept = content.filter((b) => !((b.type === 'tool_use' && source.toolIds.has(b.id)) || (b.type === 'tool_result' && source.toolIds.has(b.tool_use_id))));
     if (kept.length === content.length) out.push(row);
     else if (kept.length) out.push({ ...row, message: { ...row.message, content: kept } });
   }
@@ -88,7 +113,7 @@ export function pipedKind(original, updated) {
 }
 
 // A plain name or one namespace (plugin:name); a name with more parts, spaces or other text is not shown.
-const SAFE_SKILL = /^[A-Za-z0-9._-]{1,64}(:[A-Za-z0-9._-]{1,64})?$/;
+export const SAFE_SKILL = /^[A-Za-z0-9._-]{1,64}(:[A-Za-z0-9._-]{1,64})?$/;
 
 // Counts over one node's own records. Each tool call counts once by its id, however many later records repeat it.
 export function countStep(rows) {
@@ -196,6 +221,76 @@ export function stepRead(nodeId, steps, folder, sources = {}) {
   const own = readSessions(step.sessionIds, folder, warnings, 'transcript');
   if (own.problem) return unknown('transcript-missing', `transcript ${own.problem}`);
   return { ...base, boundary: 'known', counts: countStep(ownRows(own.rows, source)) };
+}
+
+// Metrics reader for one Claude step: preserves a partial subtotal when own sessions are partially readable, while
+// keeping a resumed step unavailable if any source session is missing, unreadable, mismatched or has skipped lines.
+export function readStepTranscripts(nodeId, steps, folder, sources = {}, { validateSession = true } = {}) {
+  const step = steps[nodeId];
+  const empty = (status, coverage = 'unavailable', extra = {}) => ({
+    node: nodeId, status, coverage, rows: [], skippedLines: 0, missingSessions: 0, ...extra,
+  });
+  if (!step || step.provider !== 'claude') return empty('not-measured', 'unavailable');
+  const sessionIds = Array.isArray(step.sessionIds) ? step.sessionIds : [];
+  if (!sessionIds.length) {
+    if (step.state === 'skipped') return empty('not-run', 'complete');
+    return empty('missing', 'unavailable');
+  }
+  const readSourceComplete = (ids, srcFolder) => {
+    if (!ids.length || !srcFolder) return { ok: false, status: 'incomplete-resume-source' };
+    let rows = [];
+    for (const id of ids) {
+      const t = readTranscript(srcFolder, id, { validateSession });
+      if (t.problem === 'mismatched') return { ok: false, status: 'mismatched' };
+      if (t.problem || t.skipped > 0) return { ok: false, status: 'incomplete-resume-source' };
+      rows = rows.concat(t.rows);
+    }
+    return { ok: true, source: { uuids: new Set(rows.map((r) => r.uuid).filter(Boolean)), toolIds: new Set(rows.flatMap(toolIdsOf)) } };
+  };
+  let source = null;
+  const cross = sources[nodeId] ?? null;
+  if (cross) {
+    const ids = (cross.sessionIds ?? []).filter((id) => typeof id === 'string' && id);
+    const res = readSourceComplete(ids, cross.folder);
+    if (!res.ok) return empty(res.status, 'unavailable');
+    source = res.source;
+  } else if (step.origin === 'resumed') {
+    const from = step.resumeFrom ? steps[step.resumeFrom] : null;
+    const ids = Array.isArray(from?.sessionIds) ? from.sessionIds : [];
+    const res = readSourceComplete(ids, folder);
+    if (!res.ok) return empty(res.status, 'unavailable');
+    source = res.source;
+  } else if (step.origin !== 'fresh') {
+    return empty('origin-unrecorded', 'unavailable');
+  }
+  let ownAll = [];
+  let skippedLines = 0;
+  let readableSessions = 0;
+  let missingSessions = 0;
+  let unreadableSessions = 0;
+  for (const id of sessionIds) {
+    const t = readTranscript(folder, id, { validateSession });
+    if (t.problem === 'mismatched') return empty('mismatched', 'unavailable');
+    if (t.problem === 'missing') { missingSessions++; continue; }
+    if (t.problem === 'unreadable') { unreadableSessions++; continue; }
+    if (t.rows.length === 0 && t.skipped > 0) { unreadableSessions++; skippedLines += t.skipped; continue; }
+    readableSessions++;
+    skippedLines += t.skipped;
+    ownAll = ownAll.concat(t.rows);
+  }
+  if (readableSessions === 0) {
+    return empty(unreadableSessions ? 'unreadable' : 'missing', 'unavailable', { skippedLines, missingSessions: missingSessions + unreadableSessions });
+  }
+  const rows = ownRows(ownAll, source);
+  const partial = missingSessions > 0 || unreadableSessions > 0 || skippedLines > 0;
+  return {
+    node: nodeId,
+    status: partial ? 'partial' : 'complete',
+    coverage: partial ? 'partial' : 'complete',
+    rows,
+    skippedLines,
+    missingSessions: missingSessions + unreadableSessions,
+  };
 }
 
 // The current verdict of a run is the verdict of its last line in file order that carries one.

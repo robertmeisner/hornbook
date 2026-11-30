@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { aggregateToolWindow, collectRunToolEvidence, extractRunTask, summarizeProjectEvidence } from './metrics-tools.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { computeFlowWindow, flowCatalogue } from './metrics-flow.mjs';
 import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
@@ -74,7 +76,7 @@ const nonFinal = new Set(['queued', 'pending', 'running', 'starting', 'paused', 
 const final = new Set(['passed', 'blocked', 'launch-failed']);
 const contradicts = (a, b) => a != null && b != null && a !== b;
 
-export function readMetricSources(project, activation = readMetricActivations(project)) {
+export function readMetricSources(project, activation = readMetricActivations(project), { home } = {}) {
   const journal = { status: 'readable', invalid: 0, unknownTimes: 0 };
   const runRecords = { missing: 0, invalid: 0, mismatched: 0 };
   let content;
@@ -83,7 +85,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     if (content === null) journal.status = 'missing';
   } catch { journal.status = 'invalid'; }
   const launches = [], statuses = [], runs = [];
-  const latest = new Map(), launchesByRun = new Map(), launchTasks = new Map();
+  const latest = new Map(), launchesByRun = new Map(), launchTasksByRun = new Map(), claudeConfigByRun = new Map(), launchTasks = new Map();
   for (const { row } of runJournalRows(content)) {
     if (!object(row) || (row.run !== undefined && !label(row.run))
       || (row.verdict !== undefined && !final.has(row.verdict) && !nonFinal.has(row.verdict))) {
@@ -100,6 +102,15 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const hasStatus = status || row.verdict || row.retired === true;
     const statusAt = row.retired === true ? timestamp(row.retiredAt) : observation.at;
     const launched = row.launch || row.deliveryLaunch || (!hasStatus && (row.task || row.claudeConfig));
+    if (object(row.claudeConfig) && label(row.claudeConfig.dir)) {
+      claudeConfigByRun.set(row.run, row.claudeConfig);
+    }
+    const launchTask = label(row.deliveryLaunch?.task) ?? label(row.task);
+    if (launchTask) {
+      const list = launchTasksByRun.get(row.run) ?? [];
+      list.push({ workflow: observation.workflow, task: launchTask });
+      launchTasksByRun.set(row.run, list);
+    }
     if (launched) {
       const release = label(row.deliveryLaunch?.release) ?? (row.verdict ? null : label(row.release));
       const launch = { ...observation, release };
@@ -161,15 +172,23 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       if (label(entry.release)) startingReleases.add(entry.release);
     }
     const release = startingReleases.size === 1 ? startingReleases.values().next().value : null;
+    const task = extractRunTask(workflow, record, launchTasksByRun.get(entry.run) ?? []);
+    const artifactsDir = label(entry.artifacts) ? path.resolve(project, label(entry.artifacts)) : null;
+    const toolEvidence = collectRunToolEvidence({
+      run: entry.run, workflow, task, artifacts: artifactsDir, record,
+      claudeConfig: claudeConfigByRun.get(entry.run) ?? (object(entry.claudeConfig) ? entry.claudeConfig : null),
+      ...(home !== undefined && { home }),
+    });
     const provenanceTask = typeof record.provenance?.task === 'string' ? record.provenance.task.match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] : null;
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
-    runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release, usage });
+    runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage });
   }
+  const evidence = summarizeProjectEvidence(runs);
   const ledger = readLedgerHistory(project);
   const reliability = readReliability(content, { timestamp, readRecord });
   return {
     runs, launches, statuses, activations: activation.activations, ledger, reliability,
-    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, receipts: receipts.coverage, reliability: { undated: reliability.undated } },
+    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, evidence, receipts: receipts.coverage, reliability: { undated: reliability.undated } },
   };
 }
 
@@ -181,6 +200,48 @@ export const metricCatalogue = {
     source: 'runs.jsonl and referenced run-record.json files',
     calculate(runs) { return runs.length; },
   },
+  'tools.calls': {
+    name: 'Tool calls',
+    definition: 'Observed tool and command-family calls attributed to workflow steps in the window',
+    unit: 'calls',
+    source: 'Archon event logs and owned Claude session transcripts',
+  },
+  'tools.failures': {
+    name: 'Confirmed tool failures',
+    definition: 'Observed tool calls with a confirmed failed terminal outcome in the window',
+    unit: 'failures',
+    source: 'Archon event logs and owned Claude session transcripts',
+  },
+  'tools.duration_ms.total': {
+    name: 'Total tool elapsed time',
+    definition: 'Sum of elapsed milliseconds across timed tool calls in the window',
+    unit: 'ms',
+    source: 'Archon event logs and owned Claude session transcripts',
+  },
+  'tools.duration_ms.median': {
+    name: 'Median tool elapsed time',
+    definition: 'Median elapsed milliseconds computed directly from timed tool call samples in the window',
+    unit: 'ms',
+    source: 'Archon event logs and owned Claude session transcripts',
+  },
+  'components.firings': {
+    name: 'Observed hook firings',
+    definition: 'Observed harness and project hook firings evidenced by workflow steps in the window',
+    unit: 'firings',
+    source: 'Owned Claude session transcripts and Archon hook events',
+  },
+  'components.loads': {
+    name: 'Evidenced component loads',
+    definition: 'Skill and plugin loads evidenced by step load records in the window',
+    unit: 'loads',
+    source: 'Owned Claude session transcripts',
+  },
+  'components.uses': {
+    name: 'Evidenced component uses',
+    definition: 'Skill invocations and plugin uses attributable to hooks or skills in the window',
+    unit: 'uses',
+    source: 'Owned Claude session transcripts and Archon hook events',
+  },
   ...costMeasures,
   ...flowCatalogue,
   ...reliabilityCatalogue,
@@ -191,19 +252,24 @@ function countWindow(sources, [since, until], by) {
   const entries = runs.filter(run => since <= run.startedAt && run.startedAt < until);
   const gaps = coverage.journal.status !== 'readable' || coverage.journal.invalid > 0
     || Object.values(coverage.runRecords).some(count => count > 0);
-  const workflows = new Map(), groups = new Map();
-  const groupOf = run => {
+  const groupKeyOf = (run) => {
     if (by === 'release') return run.release;
     const utcDay = floorDiv(run.startedAt, DAY);
     const daysSinceMonday = ((utcDay + 3n) % 7n + 7n) % 7n;
     return (by === 'day' ? utcDay : utcDay - daysSinceMonday) * DAY;
   };
+  const groupDimensionsOf = (key) => {
+    if (by === 'release') return { release: key };
+    const end = key + (by === 'week' ? 7n : 1n) * DAY;
+    return { since: iso(since > key ? since : key), until: iso(until < end ? until : end) };
+  };
+  const workflows = new Map(), groups = new Map();
   for (const run of entries) {
     const matches = workflows.get(run.workflow) ?? [];
     matches.push(run);
     workflows.set(run.workflow, matches);
     if (!by) continue;
-    const key = groupOf(run);
+    const key = groupKeyOf(run);
     const grouped = groups.get(key) ?? [];
     grouped.push(run);
     groups.set(key, grouped);
@@ -219,15 +285,23 @@ function countWindow(sources, [since, until], by) {
   for (const workflow of [...workflows.keys()].sort()) rows.push(row({ workflow }, workflows.get(workflow)));
   const keys = [...groups.keys()].filter(key => key !== null).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   if (groups.has(null)) keys.push(null);
-  const dims = key => {
-    const end = by === 'release' ? null : key + (by === 'week' ? 7n : 1n) * DAY;
-    return by === 'release' ? { release: key } : { since: iso(since > key ? since : key), until: iso(until < end ? until : end) };
-  };
-  for (const key of keys) rows.push(row(dims(key), groups.get(key)));
-  rows.push(...costRows(entries, by && { keys, of: groupOf, dims }, gaps));
+  for (const key of keys) {
+    rows.push(row(groupDimensionsOf(key), groups.get(key)));
+  }
+  rows.push(...costRows(entries, by && { keys, of: groupKeyOf, dims: groupDimensionsOf }, gaps));
   rows.push(...computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, iso }));
   rows.push(...reliabilityRows(sources, [since, until]));
-  return { since: iso(since), until: iso(until), rows };
+  const toolWindow = aggregateToolWindow(sources, [since, until], by, { groupKeyOf, groupDimensionsOf });
+  rows.push(...toolWindow.catalogueRows);
+  return {
+    since: iso(since),
+    until: iso(until),
+    rows,
+    tools: toolWindow.tools,
+    rollups: toolWindow.rollups,
+    components: toolWindow.components,
+    evidenceCoverage: toolWindow.evidenceCoverage,
+  };
 }
 
 export function metricsReport(projects, windows, by) {
@@ -239,7 +313,20 @@ export function metricsReport(projects, windows, by) {
   })) };
 }
 
-const textLabel = value => value.replace(/[\\|\p{Cc}\p{Cf}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`);
+const textLabel = value => String(value).replace(/[\\|\p{Cc}\p{Cf}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`);
+const dimText = (value, fallback = 'unattributed') => (value == null ? fallback : textLabel(value));
+const metricVal = (value) => (value == null ? 'unavailable' : String(value));
+const optionalVal = (value, applicable) => (!applicable ? '–' : value == null ? 'unavailable' : String(value));
+const callCols = (r) => [
+  metricVal(r.calls), metricVal(r.failures), metricVal(r.outcomes),
+  metricVal(r.totalMs), metricVal(r.medianMs), String(r.timingSamples),
+  r.sourceCoverage, r.outcomeCoverage, r.timingCoverage,
+];
+const reasonsText = (reasons) => {
+  const pairs = Object.entries(reasons ?? {});
+  return pairs.length ? pairs.map(([k, v]) => `${textLabel(k)}=${v}`).join(', ') : 'none';
+};
+
 function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sourceCoverage }) {
   const tail = [value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage];
   if (d.stage) {
@@ -266,20 +353,88 @@ export function formatMetrics(report) {
     lines.push(`${measure.name} (${id}) | ${measure.definition} | Unit ${measure.unit} | Source ${measure.source}`);
   }
   for (const p of report.projects) {
-    const { journal, runRecords, activations, ledger, receipts, reliability } = p.coverage;
+    const { journal, runRecords, activations, ledger, evidence, receipts, reliability } = p.coverage;
     const ledgerSummary = ledger
       ? ` | ledger ${ledger.status}${ledger.route ? ` (${textLabel(ledger.route)})` : ''}, ${ledger.commits} commits${ledger.incompleteHistory ? ', incomplete history' : ''}, ${ledger.missingObjects} missing objects, ${ledger.parseErrors} parse errors, ${ledger.branchFactGaps} branch gaps, ${ledger.authorityGaps} authority gaps, ${ledger.backwardTimestamps} backward timestamps`
       : '';
     lines.push('', textLabel(p.project),
       `Sources | runs.jsonl ${journal.status}, ${journal.invalid} invalid rows, ${journal.unknownTimes} rows with unknown observation times | run-record.json ${runRecords.missing} missing, ${runRecords.invalid} invalid, ${runRecords.mismatched} mismatched | active.json ${activations.status}, ${activations.invalid} incomplete entries${ledgerSummary} | hb/backlog ${receipts.status}, ${receipts.invalid} invalid receipts | reliability ${reliability.undated} undated incidents`);
+    if (evidence) {
+      const a = evidence.archonLogs;
+      const c = evidence.claudeSessions;
+      const l = evidence.componentLoads;
+      lines.push(`Evidence | archon logs ${a.complete} complete, ${a.partial} partial, ${a.missing} missing, ${a.unreadable} unreadable, ${a.mismatched} mismatched | claude sessions ${c.complete} complete, ${c.partial} partial, ${c.missing} missing, ${c.unreadable} unreadable, ${c.mismatched} mismatched, ${c.incompleteResumeSource} incomplete resume source | component loads skills ${l.skills}, plugins ${l.plugins}`);
+    }
     for (const period of ['current', 'previous']) {
-      const { since, until, rows } = p[period];
+      const { since, until, rows, tools = [], rollups = {}, components = [], evidenceCoverage = [] } = p[period];
       const usage = rows.filter(r => Object.hasOwn(costMeasures, r.measureId));
       lines.push(`${period} [${since}, ${until})`, 'Measure | Group | Scope | Value | Sample size | Eligible count | Coverage');
       for (const row of rows.filter(r => !Object.hasOwn(costMeasures, r.measureId))) lines.push(cells(row).join(' | '));
-      if (!usage.length) continue;
-      lines.push('Measure | Group | Scope | Value | Sample size | Eligible count | Coverage | Partial USD samples | Runs without node inventory');
-      for (const row of usage) lines.push([...cells(row), row.partialSamples ?? '–', row.unavailableInventories ?? '–'].join(' | '));
+      if (usage.length) {
+        lines.push('Measure | Group | Scope | Value | Sample size | Eligible count | Coverage | Partial USD samples | Runs without node inventory');
+        for (const row of usage) lines.push([...cells(row), row.partialSamples ?? '–', row.unavailableInventories ?? '–'].join(' | '));
+      }
+      if (tools.length) {
+        lines.push('Tools', 'Tool | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+        for (const r of tools) lines.push([textLabel(r.tool), ...callCols(r)].join(' | '));
+      }
+      if (rollups.runs?.length) {
+        lines.push('Tool rollups (runs)', 'Run | Workflow | Task | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+        for (const r of rollups.runs) lines.push([textLabel(r.run), textLabel(r.workflow), dimText(r.task), ...callCols(r)].join(' | '));
+      }
+      if (rollups.tasks?.length) {
+        lines.push('Tool rollups (tasks)', 'Task | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+        for (const r of rollups.tasks) lines.push([dimText(r.task), ...callCols(r)].join(' | '));
+      }
+      if (rollups.steps?.length) {
+        lines.push('Tool rollups (steps)', 'Workflow | Step | Provider | Model | Effort | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+        for (const r of rollups.steps) lines.push([textLabel(r.workflow), dimText(r.step), dimText(r.provider), dimText(r.model), dimText(r.effort, '–'), ...callCols(r)].join(' | '));
+      }
+      if (rollups.stepTools?.length) {
+        lines.push('Tool rollups (step tools)', 'Workflow | Step | Provider | Model | Effort | Tool | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+        for (const r of rollups.stepTools) lines.push([textLabel(r.workflow), dimText(r.step), dimText(r.provider), dimText(r.model), dimText(r.effort, '–'), textLabel(r.tool), ...callCols(r)].join(' | '));
+      }
+      if (rollups.bindings?.length) {
+        lines.push('Tool rollups (bindings)', 'Provider | Model | Effort | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+        for (const r of rollups.bindings) lines.push([dimText(r.provider), dimText(r.model), dimText(r.effort, '–'), ...callCols(r)].join(' | '));
+      }
+      if (rollups.groups?.length) {
+        lines.push('Tool rollups (groups)', 'Group | Scope | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+        for (const r of rollups.groups) {
+          const d = r.dimensions;
+          const group = Object.hasOwn(d, 'release') ? 'Release' : 'UTC bucket';
+          const scope = group === 'Release' ? dimText(d.release) : `${d.since} to ${d.until}`;
+          lines.push([group, textLabel(scope), ...callCols(r)].join(' | '));
+        }
+      }
+      if (components.length) {
+        lines.push('Harness components', 'Kind | Component | Plugin | Loads | Uses | Firings | Allowances | Blocks | Block reasons | Rewrites | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Load coverage | Outcome coverage | Timing coverage');
+        for (const r of components) {
+          const isHook = r.kind === 'hook';
+          lines.push([
+            textLabel(r.kind), textLabel(r.component), dimText(r.plugin, '–'),
+            optionalVal(r.loads, !isHook), optionalVal(r.uses, !isHook),
+            optionalVal(r.firings, isHook), optionalVal(r.allowances, isHook),
+            optionalVal(r.blocks, isHook), isHook ? reasonsText(r.blockReasons) : '–',
+            optionalVal(r.rewrites, isHook),
+            metricVal(r.failures), metricVal(r.outcomes),
+            metricVal(r.totalMs), metricVal(r.medianMs), String(r.timingSamples),
+            r.sourceCoverage, r.loadCoverage, r.outcomeCoverage, r.timingCoverage,
+          ].join(' | '));
+        }
+      }
+      if (evidenceCoverage.length) {
+        lines.push('Evidence coverage', 'Run | Workflow | Task | Step | Provider | Source | Status | Coverage | Calls | Skipped lines | Missing sessions | Outcome coverage | Timing coverage | Skill loads | Plugin loads | Pre-tool hooks | Session hooks');
+        for (const r of evidenceCoverage) {
+          lines.push([
+            textLabel(r.run), textLabel(r.workflow), dimText(r.task), dimText(r.step), dimText(r.provider),
+            textLabel(r.sourceKind), textLabel(r.sourceStatus), r.sourceCoverage, metricVal(r.calls),
+            String(r.skippedLines), String(r.missingSessions), r.outcomeCoverage, r.timingCoverage,
+            r.componentLoadCoverage.skills, r.componentLoadCoverage.plugins,
+            r.componentFiringCoverage.preTool, r.componentFiringCoverage.session,
+          ].join(' | '));
+        }
+      }
     }
   }
   return lines.join('\n');

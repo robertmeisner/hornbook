@@ -237,6 +237,8 @@ function installRuntime(root, metered) {
   const env = { ...process.env, HB_HOME: hbHome, HOME: home, ARCHON_HOME: archonHome, CODEX_HOME: ordinary,
     ARBITRARY_SENTINEL: 'synthetic', HB_STEP_BOUNDARY_CODEX_HOME: profile, HB_STEP_BOUNDARY_CODEX_BIN: codex,
     PATH: `${path.dirname(codex)}:${process.env.PATH}` };
+  // Archon 0.17.1 honours an inherited database URL and Docker home selectors ahead of the scratch home (DH-1144).
+  for (const name of ['DATABASE_URL', 'ARCHON_DOCKER', 'WORKSPACE_PATH']) delete env[name];
   return { env, binary, ordinary };
 }
 
@@ -282,7 +284,7 @@ function prepareFixture({ metered = true } = {}) {
   const { root, project } = fixtures.claimed();
   const { env, binary, ordinary } = installRuntime(root, metered);
   const version = spawnSync(binary, ['--version'], { env, encoding: 'utf8', windowsHide: true });
-  assert.match(version.stdout, /0\.14\.0/);
+  assert.match(version.stdout, new RegExp(tool.version.replaceAll('.', '\\.')));
   const marker = path.join(root, 'marker');
   const sibling = path.join(root, 'sibling');
   fs.writeFileSync(marker, 'original');

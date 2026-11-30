@@ -186,6 +186,22 @@ describe('limits', () => {
     assert.deepEqual([bad.chargedUsd, bad.nodes.plan.usd, bad.cliEstimateUsd], [54.39, 54.39, 54.39]);
   });
 
+  // DH-1236: a loop Archon records as one aggregate is priced once, through the aggregate, not again through its children.
+  test('runSpend counts an aggregate loop once and skips its children (refine-cycle)', () => {
+    const at = '2026-11-30T02:00:00.000Z';
+    const aggregate = dsNode('refine-cycle', at, { input: 2_254_240, cacheRead: 1_936_640, output: 24_923 }, 0);
+    aggregate.execution.node.kind = 'loop';
+    aggregate.execution.accounting = 'aggregate';
+    aggregate.execution.spend.costUsd = { source: 'unavailable', reason: 'incomplete' };
+    const draft = dsNode('refine-cycle.draft', at, { input: 500_000, cacheRead: 400_000, output: 9_000 }, 1);
+    const grill = dsNode('refine-cycle.grill-risk', at, { input: 352_089, cacheRead: 300_000, output: 4_000 }, 0.5);
+    const s = runSpend({ nodes: [aggregate, draft, grill] });
+    assert.deepEqual([s.usd, s.tokens, Object.keys(s.nodes)], [0.136807, 2_279_163, ['refine-cycle']]);
+    // Pricing the children too would give 0.202234 and 3,144,252.
+    const twice = runSpend({ nodes: [{ ...aggregate, execution: { ...aggregate.execution, accounting: undefined } }, draft, grill] });
+    assert.deepEqual([Number(twice.usd.toFixed(6)), twice.tokens], [0.202234, 3_144_252]);
+  });
+
   // DH-1180: the launch-time decision itself, not only the billing parameter the other cases pass.
   test('chargeMode calls a Claude step on a per-token API route charged and a subscription login an estimate', async () => {
     const { chargeMode, CLAUDE_CHARGE_VARS } = await import('../src/limits.mjs');
@@ -256,16 +272,23 @@ describe('limits', () => {
       { launch: 'L', run: 'ds', deepseek: true, billing: 'charged' },
       { launch: 'L2', run: 'plain' },
       { launch: 'L3', run: 'live', deepseek: true },
+      // A paused line is not a run's price: the run is still going, and a later final line prices it.
+      { launch: 'L4', run: 'paused', deepseek: true },
+      { launch: 'L5', run: 'resumed', deepseek: true },
       { run: 'ds', verdict: 'passed', deepseek: true, usd: 1.506, tokens: 4_000_000 },
       { run: 'plain', verdict: 'passed', usd: 54.39, tokens: 10 },
       { run: 'live', limitsLive: { runUsd: 30, dayUsd: 1000 } },
+      { run: 'paused', verdict: 'paused', deepseek: true, usd: 38.19, tokens: 5_000_000 },
+      { run: 'resumed', verdict: 'paused', deepseek: true, usd: 10, tokens: 1 },
+      { run: 'resumed', verdict: 'passed', deepseek: true, usd: 1.506, tokens: 4_000_000 },
       'not json {',
     ];
     fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${log.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n')}\n`);
-    assert.deepEqual(runModes(dir), new Map([['ds', 'deepseek'], ['plain', null], ['live', 'deepseek']]));
-    assert.deepEqual(deepseekSpend(dir), new Map([['ds', { usd: 1.506, tokens: 4_000_000 }]]));
+    assert.deepEqual(runModes(dir), new Map([['ds', 'deepseek'], ['plain', null], ['live', 'deepseek'], ['paused', 'deepseek'], ['resumed', 'deepseek']]));
+    assert.deepEqual(deepseekSpend(dir), new Map([['ds', { usd: 1.506, tokens: 4_000_000 }], ['resumed', { usd: 1.506, tokens: 4_000_000 }]]));
     const of = deepseekReader(dir);
-    assert.deepEqual([of('ds'), of('live'), of('plain')], [{ usd: 1.506, tokens: 4_000_000 }, { running: true }, null]);
+    assert.deepEqual([of('ds'), of('live'), of('plain'), of('paused'), of('resumed')],
+      [{ usd: 1.506, tokens: 4_000_000 }, { running: true }, null, { running: true }, { usd: 1.506, tokens: 4_000_000 }]);
   });
 
   // DH-1180: both engine homes can list one run (a run in the project's own run log is evidence for each home), and the
@@ -613,9 +636,13 @@ describe('builds beside runs', { concurrency: true }, () => {
     const builder = builderIdentity();
     importHost(ROOT, builder, { HB_HOME: home });
     let baseline;
-    const useLimits = (own) => {
+    const useLimits = (own, workflow) => {
       if (own) writeJson(limitsFile, { ...DEFAULT_LIMITS, ...own }); else fs.rmSync(limitsFile, { force: true });
+      // A workflow text replaces w's rendered workflow for this test; the next beforeEach writes the plain one back.
+      const facts = writeWorkflows(REL, { w: ['gate'] }, workflow ? { w: workflow } : {});
       const release = readJson(path.join(REL, 'release.json'));
+      release.gates = facts.gates;
+      release.sessions = facts.sessions;
       const surface = '.archon/workflows/hornbook/.shared/limits.json';
       for (const dir of [p, wt]) fs.rmSync(path.join(dir, surface), { force: true });
       installWorkflows(p, REL);
@@ -639,6 +666,20 @@ describe('builds beside runs', { concurrency: true }, () => {
     const detail = (status, nodes) => ({ checkout_baseline: { commit: baseline }, id: RUN, workflow_name: 'w', status, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), working_path: wt, nodes, metadata: {}, started_at: '2026-11-05T12:00:00.000Z', completed_at: '2026-11-05T12:05:00.000Z' });
     const today = (id, usd, tokens = 0) => ({ id, workflow_name: 'w', status: 'completed', started_at: new Date().toISOString(), metadata: { total_tokens_in: tokens, total_tokens_out: 0, total_cost_usd: usd } });
     const runsLog = () => fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    // A workflow with one DeepSeek step: a run of it is a DeepSeek run from launch.
+    const DEEPSEEK_WORKFLOW = `name: w
+provider: claude
+model: test
+effort: high
+nodes:
+  - id: gate # hb:gate
+    bash: "true"
+  - id: plan
+    provider: claude
+    model: deepseek-flash
+    context: fresh
+    prompt: hi
+`;
 
     // Runs w in this process with a fast poll; stderr lines are kept. The stand-in run lasts ms, or until hb ends it (hold),
     // or until answers polls are answered. Both waits end at 120,000 ms, and then the test fails naming that limit.
@@ -899,6 +940,54 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.ok(r.problems.some((x) => x.startsWith('release tampered-1.0.0 named in provenance.json does not match its content hash')), r.problems.join('; '));
         assert.deepEqual([r.verdict, r.stopped, r.limits], ['blocked', null, null]);
         fs.rmSync(dir, { recursive: true });
+      });
+    });
+
+    // DH-1236: every run hb starts records its route at launch, so hb deliver and hb probe --run DeepSeek runs read as DeepSeek while they go.
+    describe('the launch route', () => {
+      test('a run of a DeepSeek workflow writes deepseek on its launch line, read as DeepSeek while it goes', async (t) => {
+        useLimits(null, DEEPSEEK_WORKFLOW);
+        let seen;
+        const { r } = await go(t, { polls: [{ nodes: [] }], final: detail('completed', [gate]), answers: 1, onNamed: () => {
+          const first = runsLog().find((line) => line.run === RUN);
+          seen = { deepseek: first?.deepseek, mode: runModes(p).get(RUN) };
+        } });
+        assert.deepEqual(seen, { deepseek: true, mode: 'deepseek' });
+        assert.equal(r.verdict, 'passed', r.problems.join('; '));
+      });
+    });
+
+    // DH-1236: the launch line alone decides a run's route, so a re-check never re-prices a record made before the pricing.
+    describe('the run record route', () => {
+      test('verifyRun prices a run only when its launch line marks it DeepSeek; an unmarked record keeps the CLI figure', () => {
+        const at = '2026-11-30T02:00:00.000Z';
+        const deep = {
+          ...detail('completed', [dsNode('plan', at, DS_SPLIT, 5), gate]),
+          metadata: { total_tokens_in: 3_000_000, total_cache_read_tokens: 1_000_000, total_tokens_out: 1_000_000, total_cost_usd: 5 },
+        };
+        // Marked at launch: the record's cost is the table price, and the CLI figure stays as cliEstimateUsd.
+        fresh();
+        fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: RUN, deepseek: true })}\n`);
+        provenance();
+        put('final.json', deep);
+        const marked = verifyRun(p, RUN, 'w');
+        assert.deepEqual([marked.costUsd, marked.deepseek, marked.cliEstimateUsd, marked.spend.usd], [1.506, true, 5, 1.506]);
+        assert.deepEqual(deepseekSpend(p).get(RUN), { usd: 1.506, tokens: 3_000_000 });
+        // The same detail with no launch line: DeepSeek bindings alone do not re-price an older record.
+        fresh();
+        provenance();
+        put('final.json', deep);
+        const plain = verifyRun(p, RUN, 'w');
+        assert.deepEqual([plain.costUsd, plain.deepseek, plain.cliEstimateUsd], [5, undefined, undefined]);
+        assert.equal(plain.tokens.nodes[0].costUsd, 5);
+        assert.equal(plain.tokens.total.costUsd, 5);
+        assert.equal(plain.spend.usd, 5);
+        assert.deepEqual(plain.spend.nodes.plan, { usd: 5, tokens: 3_000_000 });
+        assert.equal(deepseekSpend(p).has(RUN), false);
+        // spendStop carries the same option: the provider figure crosses runUsd where the table price does not.
+        const limits = { ...DEFAULT_LIMITS, runUsd: 2, stepUsd: 2 };
+        assert.equal(spendStop({ workflow: 'w', detail: deep, limits, final: true }), null);
+        assert.equal(spendStop({ workflow: 'w', detail: deep, limits, final: true, priceDeepseek: false }), 'run limit $5.00 of $2.00 reached after step plan');
       });
     });
 

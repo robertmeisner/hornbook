@@ -6,7 +6,7 @@ import { runSync } from '../components/backlog/task.mjs';
 import { launchIntegrate } from '../src/integrate.mjs';
 import { laneDrop, laneLand } from '../src/lane.mjs';
 import { fixture as laneFixture, prepared, pushedWithoutRecord, message } from './lane-fixture.mjs';
-import { fixtures, snapshot, refine, task, run, tmp, writeJsonFile, git, advance, importCommits, clone } from './backlog-helpers.mjs';
+import { fixtures, snapshot, sharedSnapshot, refine, task, run, tmp, writeJsonFile, git, advance, importCommits, clone } from './backlog-helpers.mjs';
 import { lostLock, withFirstPush } from './lock-race.mjs';
 import { deliver } from '../src/deliver.mjs';
 
@@ -15,6 +15,16 @@ Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto',
 
 const old = 'claude:coord', next = 'codex:new';
 const allRoles = ['po', 'owner', 'coordinator', 'implementer'];
+// The lane fixture built once as a shared template and copied per test; fixture() sets the counter path for its own copy.
+// The recorded check command names the build's own folder, so point it at this copy, whose files the check reads.
+const laneFixtureCopy = () => {
+  const p = sharedSnapshot('handover lane fixture', () => laneFixture());
+  process.env.LANE_CHECK_COUNTER = path.join(p.root, 'checks.count');
+  const rel = path.join(p.project, '.harness/releases/test');
+  fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'),
+    JSON.stringify({ test: `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
+  return p;
+};
 const show = (p, id = 'DH-1') => task(p, ['show', id, '--json']);
 const status = (p, id = 'DH-1') => task(p, ['status', id, '--json']);
 const history = (p, id = 'DH-1') => task(p, ['history', '--task', id, '--json']);
@@ -27,7 +37,7 @@ function handover(p, ids = ['DH-1'], changes = {}, options = {}) {
 const passed = (r) => { assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
 const actor = (id) => ({ id, kind: 'agent', host: id.split(':')[0], session: 'earlier-session', model: 'test' });
 function readyAgents() {
-  return snapshot('handover agents ready', () => {
+  return sharedSnapshot('handover agents ready', () => {
     const p = fixtures.tasks(2);
     for (const id of ['DH-1', 'DH-2']) {
       refine(p.project, id, 'human:robert', Object.fromEntries(allRoles.map((role) => [role, old])));
@@ -38,7 +48,7 @@ function readyAgents() {
   });
 }
 function atAcceptance() {
-  return snapshot('handover agents acceptance', () => {
+  return sharedSnapshot('handover agents acceptance', () => {
     const p = readyAgents();
     task(p.project, ['claim', 'DH-1'], { as: old, env: { HB_SESSION: 'original-session' } });
     advance(p.project, 'DH-1', 'ACCEPTANCE');
@@ -331,7 +341,7 @@ test('wildcard grant identity survives set reordering and rejects a changed requ
 });
 
 test('lane landing and give-up use effective PO authority and refuse the retired holders', () => {
-  const p = laneFixture();
+  const p = laneFixtureCopy();
   prepared(p);
   // The original coordinator performs the authorized push before its authority is replaced.
   pushedWithoutRecord(p);
@@ -339,7 +349,7 @@ test('lane landing and give-up use effective PO authority and refuse the retired
   assert.match(message(() => laneDrop(p.project, { giveUp: 'DH-1', actor: 'human:robert' })), /not the coordinator.*PO/);
   const given = laneDrop(p.project, { giveUp: 'DH-1', actor: next });
   assert.equal(given.ok, true);
-  const q = laneFixture();
+  const q = laneFixtureCopy();
   prepared(q);
   passed(handover(q.project, ['DH-1', 'DH-2'], { tasks: ['DH-1', 'DH-2'], roles: ['po', 'coordinator'] }));
   assert.match(message(() => laneLand(q.project, { actor: old })), /not the coordinator.*PO/);

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { RECOVERY, casWrite, clearRefs, gitPath } from '../components/backlog/lib/ledger.mjs';
-import { clone, fixtures, git, makeProject, run, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, fixtures, git, makeProject, run, setup, sharedSnapshot, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 // Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
 Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
@@ -148,7 +148,7 @@ describe('ledger commit builder', () => {
 
 describe('backlog writes', () => {
   test('init, save, record, record-batch and claim build with one fast-import, add no other ref and leave backlog/ clean at the tip (AC3, AC5)', () => {
-    const fresh = makeProject().project;
+    const fresh = sharedSnapshot('write fresh project', () => makeProject()).project;
     const before = refNames(fresh);
     const init = ok(counted(fresh, ['init', '--prefix', 'DH'], { as: 'claude:coord' }));
     assert.deepEqual(init.cmds.filter((c) => BUILD.includes(c)), []);
@@ -254,7 +254,7 @@ describe('backlog writes', () => {
       return p;
     };
     const saves = ['without', 'with'].map((cache) => {
-      const { project } = snapshot('dh79 other clone wrote', build);
+      const { project } = sharedSnapshot('dh79 other clone wrote', build);
       if (cache === 'without') fs.rmSync(path.join(commonDir(project), 'hb/cache'), { recursive: true, force: true });
       const dh1 = taskFile(project, 'DH-1');
       fs.writeFileSync(dh1, fs.readFileSync(dh1, 'utf8').replace('Do DH-1.', 'Do DH-1, edited.'));

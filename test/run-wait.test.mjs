@@ -341,7 +341,8 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
 });
 
 // DH-882: a run Archon reports active may not have written provenance.json yet; the wait says so and polls, within a limit.
-describe('hb run --wait on a run that has not written its provenance.json yet', () => {
+// Each case is its own top-level test: the group is not a test, and its sum hid the individual cases from a report.
+{
   const starting = (file = path.join(root, 'nowhere/provenance.json')) => Object.assign(new Error(`run ${UUID} has no readable provenance; restore its recorded artifacts and retry`), { starting: file });
   // A fake clock: sleeping moves it, so ten minutes of waiting take no time.
   const fake = (readable = () => false) => {
@@ -476,7 +477,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
     }
   });
 
-  describe('through the CLI', () => {
+  {
     const HB = path.join(ROOT, 'bin/hb.mjs');
     const file = path.join(artifacts, 'provenance.json');
     const written = fs.readFileSync(file);
@@ -484,8 +485,11 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
     // Bounded: a refused wait that wrongly polls for a starting run is stopped rather than hanging the file.
     const cli = (args, env = process.env, timeout = 60000) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env, timeout });
     const refusal = `hb: run ${UUID} has no readable provenance; restore its recorded artifacts and retry`;
-    beforeEach(() => fs.rmSync(file, { force: true }));
-    afterEach(() => fs.writeFileSync(file, written));
+    // Each case starts with no provenance.json and leaves the recorded one behind, as the suite hooks did.
+    const cliTest = (name, body) => test(name, async (t) => {
+      fs.rmSync(file, { force: true });
+      try { return await body(t); } finally { fs.writeFileSync(file, written); }
+    });
     // A child whose stderr is collected and waited on until a line or its exit, whichever comes first.
     const watched = (args, cwd) => {
       const child = spawn(process.execPath, [HB, 'run', ...args, '--project', p], { cwd, windowsHide: true });
@@ -501,7 +505,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       return { state, exit, line };
     };
 
-    test('a decision pause records the run and prints the interpret and answer route', () => {
+    cliTest('a decision pause records the run and prints the interpret and answer route', () => {
       fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(written), task: 'Backlog task DH-1 - do it' }));
       const items = ['coordinator: choose the recorded path'];
       fs.writeFileSync(path.join(artifacts, 'implement-stop.json'), JSON.stringify({ coordinatorItems: items, remaining: items }));
@@ -519,7 +523,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       }
     });
 
-    test('a running run without provenance.json is waited for with one still-starting line, then recorded once the file is readable', async () => {
+    cliTest('a running run without provenance.json is waited for with one still-starting line, then recorded once the file is readable', async () => {
       const proposal = Buffer.from('{"dispositions":[]}\n');
       fs.writeFileSync(path.join(artifacts, 'proposal.json'), proposal);
       const child = spawn(process.execPath, [HB, 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { windowsHide: true });
@@ -543,7 +547,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       }
     });
 
-    test('a run Archon reports ended or paused with no readable provenance.json is refused at once, with nothing recorded', () => {
+    cliTest('a run Archon reports ended or paused with no readable provenance.json is refused at once, with nothing recorded', () => {
       for (const status of ['completed', 'paused']) {
         runs([run(status, { working_path: p, nodes: [] })]);
         fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
@@ -555,7 +559,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       }
     });
 
-    test('a --wait that is refused for its usage, including --reconcile and --close, does not poll for a starting run', () => {
+    cliTest('a --wait that is refused for its usage, including --reconcile and --close, does not poll for a starting run', () => {
       for (const [args, message] of [
         [['--wait', UUID], /--wait <run-id> needs --as/],
         [['--wait', UUID, '--as', 'claude:wait', '--task', 'DH-1'], /--wait <run-id> does not go with --task/],
@@ -570,7 +574,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       }
     });
 
-    test('SIGINT during the starting phase prints that the run keeps going and exits 130, recording nothing', async () => {
+    cliTest('SIGINT during the starting phase prints that the run keeps going and exits 130, recording nothing', async () => {
       const { state, exit, line } = watched(['--wait', UUID, '--as', 'claude:wait']);
       try {
         assert.equal(await Promise.race([line(/still starting/), exit.then((code) => `exit ${code}: ${state.err}`)]), 'line', state.err);
@@ -582,7 +586,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       } finally { state.child.kill(); await exit; }
     });
 
-    test('a starting run whose owner on this machine is gone is reported stale, not waited to the limit', () => {
+    cliTest('a starting run whose owner on this machine is gone is reported stale, not waited to the limit', () => {
       runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } })]);
       const r = cli(['--wait', UUID, '--as', 'claude:wait']);
       assert.equal(r.status, 1, r.stderr);
@@ -592,7 +596,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 0);
     });
 
-    test('a run without an absolute transcript_path never reads a provenance.json relative to the working directory', async () => {
+    cliTest('a run without an absolute transcript_path never reads a provenance.json relative to the working directory', async () => {
       const cwd = path.join(root, 'spawn-cwd');
       const decoy = path.join(cwd, 'artifacts/runs', UUID, 'provenance.json');
       fs.mkdirSync(path.dirname(decoy), { recursive: true });
@@ -607,13 +611,13 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       } finally { state.child.kill(); await exit; }
     });
 
-    test('--check on a running run without provenance.json keeps refusing at once', () => {
+    cliTest('--check on a running run without provenance.json keeps refusing at once', () => {
       const r = cli(['--check', UUID, '--as', 'claude:wait']);
       assert.equal(r.status, 1, r.stderr);
       assert.equal(r.stderr.trim(), refusal);
     });
-  });
-});
+  }
+}
 
 describe('hb run --retire settles a run whose artifacts are gone', () => {
   const HB = path.join(ROOT, 'bin/hb.mjs');

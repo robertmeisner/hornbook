@@ -149,7 +149,8 @@ async function finishDetached(result, detail) {
   return fs.readFileSync(result.started.log, 'utf8');
 }
 
-describe('hb run --detach starts a run that outlives its command', () => {
+// Each case is its own top-level test: the group is not a test, and its sum hid the individual cases from a report.
+{
   // Processes this file starts are ended before the folder is removed; Windows will not remove a folder in use.
   after(cleanup);
   test('the run id is confirmed from Archon, and the run and its supervisor go on after the launch returns', async () => {
@@ -301,7 +302,7 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
     assert.ok(!fs.readFileSync(r.started.log, 'utf8').includes('failure evidence'), 'a spend stop keeps its own reason');
   });
-});
+}
 
 test('a default CLI launch survives its session and a later check records completion', async (t) => {
   t.after(cleanup);

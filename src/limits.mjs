@@ -68,19 +68,13 @@ export function chargeMode(providers = [], env = {}) {
 // One run's charged USD and list-price estimate. A subscription run's provider-reported USD is the estimate, an API
 // route's is the charge; `usd` stays their total, the figure the reports and run records always carried. A DeepSeek AI
 // node is charged its table price, and its Claude CLI figure is kept apart as `cliEstimateUsd`, which no cap counts.
-// A node inside an aggregate Archon records counts through the aggregate only. `priceDeepseek` false keeps the provider
-// figures for a run whose log does not mark it DeepSeek.
+// A node inside an aggregate Archon records counts through the aggregate only when the aggregate reports a price;
+// otherwise the children's USD is taken, as before. `priceDeepseek` false keeps the provider figures for a run whose log
+// does not mark it DeepSeek.
 export function runSpend(detail, billing = 'charged', { priceDeepseek = true } = {}) {
   const spend = { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, nodes: {}, unmetered: [], last: null };
   const add = (value) => { if (billing === 'estimate') spend.estimateUsd += value; else spend.chargedUsd += value; };
-  const nodes = detail?.nodes ?? [];
-  const aggregates = nodes.filter((n) => n?.execution?.accounting === 'aggregate').map((n) => String(n.nodeId)).sort((a, b) => a.length - b.length);
-  const includedIn = (id) => aggregates.find((a) => id.startsWith(`${a}.`));
-  let lastEnd = -Infinity;
-  let cliEstimateUsd = null;
-  for (const n of nodes) {
-    if (!AI.has(n.execution?.node?.kind)) continue;
-    if (includedIn(String(n.nodeId))) continue;
+  const read = (n) => {
     const { costUsd, tokens } = n.execution.spend ?? {};
     const usd = costUsd?.source === 'provider' ? Number(costUsd.value) || 0 : null;
     const tok = tokens?.source === 'provider' ? (Number(tokens.value?.input) || 0) + (Number(tokens.value?.output) || 0) : null;
@@ -89,6 +83,22 @@ export function runSpend(detail, billing = 'charged', { priceDeepseek = true } =
     const priced = deepseek
       ? deepseekPrice(tokens?.source === 'provider' ? { input: tokens.value?.input, cacheRead: tokens.value?.cacheRead, output: tokens.value?.output } : null, n.startedAt)
       : null;
+    return { usd, tok, deepseek, priced };
+  };
+  const nodes = detail?.nodes ?? [];
+  const pricedAggregates = nodes
+    .filter((n) => n?.execution?.accounting === 'aggregate')
+    .map((n) => [String(n.nodeId), read(n)])
+    .filter(([, { usd, priced }]) => usd !== null || priced !== null)
+    .map(([id]) => id)
+    .sort((a, b) => a.length - b.length);
+  const includedIn = (id) => pricedAggregates.find((a) => id.startsWith(`${a}.`));
+  let lastEnd = -Infinity;
+  let cliEstimateUsd = null;
+  for (const n of nodes) {
+    if (!AI.has(n.execution?.node?.kind)) continue;
+    if (includedIn(String(n.nodeId))) continue;
+    const { usd, tok, deepseek, priced } = read(n);
     const finished = FINISHED.has(n.state);
     if (finished) {
       const end = (Date.parse(n.startedAt) || 0) + (Number(n.durationMs) || 0);

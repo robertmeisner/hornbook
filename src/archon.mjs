@@ -804,8 +804,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // against the run's own release limits; an untrusted release is already blocked, so its limits are not read. The
   // limits are the run's launch limits raised by any limitsLive row the supervisor recorded, so a check agrees with it.
   const billing = billingFor(project, runId);
-  // The run log's launch marker alone decides a run's DeepSeek route: DeepSeek bindings in an older record do not re-price
-  // it, and the priced figures are kept only when that marker is present.
+  // The run log's marker alone decides a run's DeepSeek route (`runModes` reads it from any of the run's lines): a record
+  // an earlier check already marked stays priced, while DeepSeek bindings alone never re-price an older record.
   const deepseek = runModes(project).get(runId) === 'deepseek';
   const spend = runSpend(detail, billing, { priceDeepseek: deepseek });
   const launchLimits = release ? releaseLimits(releasePath(project, started.id)) : null;

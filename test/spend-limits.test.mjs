@@ -200,6 +200,12 @@ describe('limits', () => {
     // Pricing the children too would give 0.202234 and 3,144,252.
     const twice = runSpend({ nodes: [{ ...aggregate, execution: { ...aggregate.execution, accounting: undefined } }, draft, grill] });
     assert.deepEqual([Number(twice.usd.toFixed(6)), twice.tokens], [0.202234, 3_144_252]);
+    // A Claude loop's completed aggregate can report no USD (`incomplete`, run c9859315) while a child does: the run keeps
+    // the child's USD rather than reporting $0, as it did before the aggregate rule.
+    const claudeLoop = { ...aggregate, execution: { ...aggregate.execution, binding: undefined } };
+    const fallback = runSpend({ nodes: [claudeLoop, agent('refine-cycle.draft', 1, 509_000), agent('refine-cycle.grill-risk', null, 356_089)] });
+    assert.deepEqual([fallback.usd, fallback.tokens, Object.keys(fallback.nodes)],
+      [1, 3_144_252, ['refine-cycle', 'refine-cycle.draft', 'refine-cycle.grill-risk']]);
   });
 
   // DH-1180: the launch-time decision itself, not only the billing parameter the other cases pass.

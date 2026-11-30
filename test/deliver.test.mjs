@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildBatch } from '../src/archon.mjs';
+import { buildBatch, checkRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { writeDeliveryArchonShim, deliverProject } from './deliver-fixture.mjs';
 
@@ -19,6 +19,19 @@ const HB = path.join(ROOT, 'bin/hb.mjs');
 const warm = deliverProject();
 let warmUsed = false;
 const freshProject = () => (warmUsed ? deliverProject() : ((warmUsed = true), warm));
+
+// An in-process check reads its copy's Archon home from the process environment, so one runs at a time; the delivery
+// cases that assert only the check's result use it, and the CLI shape stays covered by the cases that assert its text.
+let envLock = Promise.resolve();
+async function withEnv(home, nodeOptions, fn) {
+  let release;
+  const previous = envLock;
+  envLock = new Promise((resolve) => { release = resolve; });
+  await previous;
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS, HB_ACTOR: process.env.HB_ACTOR };
+  Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: nodeOptions, HB_ACTOR: '' });
+  try { return await fn(); } finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; release(); }
+}
 
 // A project with DH-1 and DH-2 claimed by codex:w1, and a fake Archon that prints one detail fixture.
 function project() {
@@ -49,6 +62,7 @@ function project() {
       resolve({ status, stdout, stderr, out: parse(stdout) });
     });
   });
+  const check = (run, as = 'claude:coord') => withEnv(home, env.NODE_OPTIONS, () => checkRun(p, run, as));
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
   const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, execution = {}, metadata } = {}) => {
@@ -90,7 +104,7 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => git(p, 'show', `${ledger}:${h.receipt}`)).filter((t) => { const r = JSON.parse(t); return r.run === run && r.type === 'run'; });
   };
-  return { p, hb, hbAsync, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
+  return { p, hb, hbAsync, check, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
 }
 
 const short = (s) => s.slice(0, 12);
@@ -99,7 +113,7 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
   test('a passing run is pushed; a contained head is unchanged; a diverged branch is refused', async () => {
     // #1, #2: fast-forward from the batch baseline.
     const fastForward = async () => {
-      const { p, hbAsync, runCase, origin, receipts } = project();
+      const { p, hbAsync, check, runCase, origin, receipts } = project();
       const base = origin();
       const one = runCase();
       const dropped = [
@@ -113,13 +127,12 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
       const launch1 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
       assert.equal(launch1.status, 0, launch1.stderr);
       assert.equal(launch1.out.run, one.run);
-      const r1 = await hbAsync('--check', one.run, '--as', 'codex:w1');
-      assert.equal(r1.status, 0, r1.stderr);
-      assert.equal(r1.out.verdict, 'passed');
-      assert.deepEqual(r1.out.recorded.droppedCoverage, dropped);
+      const r1 = await check(one.run, 'codex:w1');
+      assert.equal(r1.verdict, 'passed');
+      assert.deepEqual(r1.recorded.droppedCoverage, dropped);
       assert.equal(origin(), one.head);
       const delivered = { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' };
-      assert.deepEqual(r1.out.recorded.delivery, delivered);
+      assert.deepEqual(r1.recorded.delivery, delivered);
       assert.deepEqual(receipts(one.run).find((r) => r.type === 'run').delivery, delivered);
       const status = task(p, ['status', 'DH-1', '--json']);
       assert.equal(status.inputs.taskBranch, one.head);
@@ -127,54 +140,45 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
     };
     // #4, #5: an unchanged head, then a later observer keeps the first actor and evidence.
     const contained = async () => {
-      const { p, hbAsync, runCase, origin, receipts } = project();
-      const one = await deliveredRun(hbAsync, runCase, origin);
+      const { p, hbAsync, check, runCase, origin, receipts } = project();
+      const one = deliveredRun(p, runCase, origin);
       // #4: origin already at the run head.
       const two = runCase({ commit: false });
       assert.equal(two.head, one.head);
       const launch2 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
       assert.equal(launch2.status, 0, launch2.stderr);
       assert.equal(launch2.out.run, two.run);
-      const r2 = await hbAsync('--check', two.run, '--as', 'codex:w1');
-      assert.equal(r2.status, 0, r2.stderr);
-      assert.equal(r2.out.recorded.droppedCoverage, undefined);
-      assert.deepEqual(r2.out.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });
+      const r2 = await check(two.run, 'codex:w1');
+      assert.equal(r2.recorded.droppedCoverage, undefined);
+      assert.deepEqual(r2.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });
       assert.equal(receipts(two.run).find((r) => r.type === 'run').delivery.outcome, 'unchanged');
       const originalReceipt = receipts(two.run).find((r) => r.type === 'run');
       assert.equal(originalReceipt.actor.id, 'codex:w1');
       assert.equal(origin(), one.head);
       // #5: origin one commit past the run head; --check leaves it alone.
       const past = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/x.txt');
-      const r5 = await hbAsync('--check', two.run, '--as', 'claude:coord');
-      assert.equal(r5.status, 0, r5.stderr);
-      assert.deepEqual(r5.out.recorded.delivery, { branch: 'hb/task/DH-1', from: past, to: past, outcome: 'unchanged' });
+      const r5 = await check(two.run, 'claude:coord');
+      assert.deepEqual(r5.recorded.delivery, { branch: 'hb/task/DH-1', from: past, to: past, outcome: 'unchanged' });
       assert.deepEqual(receipts(two.run).find((r) => r.type === 'run'), originalReceipt, 'later observer keeps the first actor and evidence');
       assert.equal(origin(), past);
     };
     // #3: a run cut before that commit has diverged from origin.
     const diverged = async () => {
-      const { p, hbAsync, runCase, origin } = project();
-      const one = await deliveredRun(hbAsync, runCase, origin);
+      const { p, check, runCase, origin } = project();
+      const one = deliveredRun(p, runCase, origin);
       const past = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/x.txt');
       const three = runCase({ from: one.head });
-      const launch3 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
-      assert.equal(launch3.status, 0, launch3.stderr);
-      assert.equal(launch3.out.run, three.run);
-      const r3 = await hbAsync('--check', three.run, '--as', 'codex:w1');
-      assert.equal(r3.status, 1);
-      assert.equal(r3.out.verdict, 'passed');
-      const reason = `run branch hb/hornbook-task-\\d+: origin hb/task/DH-1 is at ${short(past)}, which is not an ancestor of run head ${short(three.head)}; not pushed; fix the cause and retry with hb run --check ${three.run} --as <actor>`;
-      assert.match(r3.stderr, new RegExp(`task branch not delivered: ${reason}`));
+      const r3 = await check(three.run, 'codex:w1');
+      assert.equal(r3.verdict, 'passed');
+      const reason = `run branch hb/hornbook-task-${Number(three.run.slice(-12))}: origin hb/task/DH-1 is at ${short(past)}, which is not an ancestor of run head ${short(three.head)}; not pushed; fix the cause and retry with hb run --check ${three.run} --as <actor>`;
+      assert.deepEqual(r3.recorded.delivery, { branch: 'hb/task/DH-1', from: past, to: null, outcome: 'refused', reason });
       assert.equal(origin(), past);
     };
-    // The passing delivery the later cases start from, as the CLI delivers it.
-    const deliveredRun = async (hbAsync, runCase, origin) => {
+    // The origin state the later cases start from: the first run's head is on the task branch. The delivery itself is
+    // the fast-forward case above, so this setup only moves the branch.
+    const deliveredRun = (p, runCase, origin) => {
       const one = runCase();
-      const launch = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
-      assert.equal(launch.status, 0, launch.stderr);
-      const r = await hbAsync('--check', one.run, '--as', 'codex:w1');
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.out.recorded.delivery.outcome, 'pushed');
+      git(p, 'push', '-q', 'origin', `${one.head}:refs/heads/hb/task/DH-1`);
       assert.equal(origin(), one.head);
       return one;
     };
@@ -233,7 +237,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     };
     // A receipt recorded before DH-23, without tokens, is left exactly as it is.
     const oldReceipt = async () => {
-      const { p, hbAsync, runCase, runReceipts } = project();
+      const { p, check, runCase, runReceipts } = project();
       const two = runCase({ commit: false });
       const provenance = JSON.parse(fs.readFileSync(path.join(two.art, 'provenance.json'), 'utf8'));
       const { batch } = buildBatch({ run: two.run, workflow: 'hornbook-task', verdict: 'passed', provenance, nodes: {} },
@@ -245,8 +249,8 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
       assert.equal(old.length, 1);
       assert.ok(!('tokens' in JSON.parse(old[0])));
       // The run is at the reviewed head, so DH-1 stays in VERIFY.
-      const r3 = await hbAsync('--check', two.run, '--as', 'claude:coord');
-      assert.equal(r3.status, 0, r3.stderr);
+      const r3 = await check(two.run);
+      assert.ok(r3.recorded, 'the check records the old receipt as it stands');
       assert.deepEqual(runReceipts(two.run), old);
       assert.ok(Array.isArray(JSON.parse(fs.readFileSync(path.join(two.art, 'run-record.json'), 'utf8')).tokens.nodes));
     };
@@ -302,7 +306,7 @@ describe('a recording refusal and retained passed coverage', () => {
     };
     // A retained passed run whose joined reference the pre-fix recorder refused records now, and a repeat adds nothing.
     const retained = async () => {
-      const { p, hbAsync, runCase, receipts, launches } = project();
+      const { p, check, runCase, receipts, launches } = project();
       const source = sourceOf(p);
       const kept = runCase();
       const keptReview = path.join(kept.art, 'reviews/1.json');
@@ -317,21 +321,18 @@ describe('a recording refusal and retained passed coverage', () => {
       try {
         fs.writeFileSync(script, fixed.replace('fields.coverage.map(normalizeCoverage)', 'fields.coverage')
           .replace('attestCoverage(model, id, fields, a, earlier, type, dropped)', 'attestCoverage(model, id, fields, a, earlier, type)'));
-        refusedEarlier = await hbAsync('--check', kept.run, '--as', 'claude:coord');
+        refusedEarlier = await check(kept.run);
       } finally { fs.writeFileSync(script, fixed); }
-      assert.equal(refusedEarlier.status, 1, refusedEarlier.stderr);
-      assert.equal(refusedEarlier.out.verdict, 'passed');
-      assert.match(refusedEarlier.out.recorded.refused, /unknown code finding .*#F1#F1/);
+      assert.equal(refusedEarlier.verdict, 'passed');
+      assert.match(refusedEarlier.recorded.refused, /unknown code finding .*#F1#F1/);
       assert.deepEqual(receipts(kept.run), []);
-      const recorded = await hbAsync('--check', kept.run, '--as', 'claude:coord');
-      assert.equal(recorded.status, 0, recorded.stderr);
-      assert.equal(recorded.out.verdict, 'passed');
+      const recorded = await check(kept.run);
+      assert.equal(recorded.verdict, 'passed');
       const saved = receipts(kept.run);
       const review = saved.find((r) => r.type === 'review');
       assert.deepEqual(review.coverage.map(({ receipt, finding, result }) => ({ receipt, finding, result })), [{ receipt: source, finding: 'F1', result: 'resolved' }]);
-      const repeat = await hbAsync('--check', kept.run, '--as', 'claude:coord', '--json');
-      assert.equal(repeat.status, 0, repeat.stderr);
-      assert.equal(repeat.out.recorded.unchanged, true);
+      const repeat = await check(kept.run);
+      assert.equal(repeat.recorded.unchanged, true);
       assert.deepEqual(receipts(kept.run), saved);
       assert.deepEqual(fs.readFileSync(keptReview), originalReview);
       assert.deepEqual(fs.readFileSync(path.join(kept.art, 'provenance.json')), provenance);

@@ -67,6 +67,20 @@ export const removedNote = (name, removed) => (removed?.includes(name) ? ` (${HB
 export const claudeConfigLine = (config, removed) =>
   `hb: Claude config folder ${config.dir} (from ${config.source}); removed from the run environment: ${removed.length ? removed.join(', ') : 'nothing, none was set'}`;
 
+// The folder a run recorded at launch replaces the answering shell's own Claude variables before runEnv judges the
+// release's needs: an hb-chosen folder goes back as HB_CLAUDE_CONFIG_DIR so runEnv validates it and removes credentials,
+// an ambient folder as CLAUDE_CONFIG_DIR, and the default as neither. A run that recorded none keeps the environment as
+// it is.
+export function recordedFolderEnv(recorded, env) {
+  if (!recorded) return env;
+  const out = { ...env };
+  delete out[HB_VAR];
+  delete out[AMBIENT_VAR];
+  if (recorded.source === HB_VAR) out[HB_VAR] = recorded.dir;
+  else if (recorded.source === AMBIENT_VAR) out[AMBIENT_VAR] = recorded.dir;
+  return out;
+}
+
 // A resume continues under the folder the run recorded at launch. A run recorded before this change carries none.
 // The fix names the variable the launch took the folder from: HB_CLAUDE_CONFIG_DIR would switch on the credential removal.
 export function claudeConfigMismatch(recorded, config) {

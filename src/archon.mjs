@@ -17,7 +17,7 @@ import { capsLine, capStop, chargeMode, dayRefusal, daySpend, releaseLimits, run
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
-import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, removedNote } from './claude-config.mjs';
+import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, recordedFolderEnv, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
@@ -3839,12 +3839,17 @@ function startAnswerProcess(bin, args, opts) {
 // answers are appended to run-input.json (which the implement-continue step reads), Archon is told the wait's occurrence,
 // and one journal line keeps the wait's form, item count, times and duration. Archon's answer command runs the rest of the
 // workflow itself, so it is started detached; hb waits only until the pause lifts.
-export async function answerRun(project, runId, actor, {
+export async function answerRun(project, runId, actor, options) {
+  if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId ?? '')) throw new Error('--answer needs the full run id; nothing recorded');
+  // The run may live in an engine home other than the selected one, so its first read, the answer launch and the poll all
+  // go through the home that owns it (withRunHome), as --check and --wait do (DH-1215).
+  return withRunHome(project, runId, () => answerRunInHome(project, runId, actor, options));
+}
+async function answerRunInHome(project, runId, actor, {
   read = archonJson, exec = startAnswerProcess, bin, now = () => new Date().toISOString(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), answerMs = 5 * 60 * 1000, pollMs = 500,
 } = {}) {
-  if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId ?? '')) throw new Error('--answer needs the full run id; nothing recorded');
   const detail = read(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   if (detail?.id !== runId) throw new Error(`run ${runId} was not found in this project; nothing recorded`);
   if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') throw new Error(`run ${runId} is ${detail.workflow_name}, not hornbook-task; --answer applies only to a hornbook-task decision pause; nothing recorded`);
@@ -3855,18 +3860,19 @@ export async function answerRun(project, runId, actor, {
   const provenance = readJson(path.join(artifacts, 'provenance.json'));
   const pinned = provenance?.criteriaSnapshot;
   if (typeof pinned?.id !== 'string' || typeof pinned?.version !== 'string') throw new Error(`run ${runId} has no pinned task in provenance.json; nothing recorded`);
-  // The answer's Archon process runs the rest of the workflow itself, so it continues on the release the run started on.
-  // A changed active release refuses here rather than migrating the run, as recovery does.
-  const active = readActive(project);
-  const current = active.release && active.release === provenance.release ? activeRelease(project) : null;
-  if (!current || current.id !== provenance.release) {
-    throw new Error(`the active release is ${active.release ?? 'none'}, but run ${runId} started on ${provenance.release ?? 'none'}; activate that release (hb activate ${provenance.release ?? '<release>'}) and answer again; nothing recorded`);
+  // The answer's Archon process runs the rest of the workflow itself, so it continues on the release the run started on,
+  // read from the release copy its provenance names even when a newer release is active. A copy that is missing or
+  // altered is refused with the route that restores it.
+  const found = readRelease(project, provenance.release);
+  if (found.missing || found.mismatch) {
+    throw new Error(`run ${runId} started on release ${provenance.release ?? 'none'}, but that copy is ${found.missing ? 'missing' : 'changed'}; restore the payload from a commit (docs/guide/updating.md, "Restoring a missing rollback payload") or start over with a fresh run; nothing recorded`);
   }
-  if (provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint) {
-    throw new Error(`run ${runId} was built by host ${provenance.builder.fingerprint}, but the active release records ${active.builder.fingerprint}; reactivate the release the run started on, or start over; nothing recorded`);
+  const current = found.release;
+  if (provenance.builder?.fingerprint && current.builder?.fingerprint && provenance.builder.fingerprint !== current.builder.fingerprint) {
+    throw new Error(`run ${runId} was built by host ${provenance.builder.fingerprint}, but release ${provenance.release} records ${current.builder.fingerprint}; start over with a fresh run; nothing recorded`);
   }
-  if (provenance.lockFingerprint && active.lockFingerprint && provenance.lockFingerprint !== active.lockFingerprint) {
-    throw new Error(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but the active release records ${active.lockFingerprint}; the release changed, so the run cannot be answered; nothing recorded`);
+  if (provenance.lockFingerprint && current.lockFingerprint && provenance.lockFingerprint !== current.lockFingerprint) {
+    throw new Error(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but release ${provenance.release} records ${current.lockFingerprint}; the release changed, so the run cannot be answered; nothing recorded`);
   }
   const items = decisionItems(artifacts);
   if (!items.length) throw new Error(`run ${runId} is paused at the decision wait but implement-stop.json names no items; nothing recorded`);
@@ -3883,7 +3889,8 @@ export async function answerRun(project, runId, actor, {
   }
   // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
   // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
-  const env = { ...continuedEnv(project, current, runEnv(current, archonEnv()), runRoute(project), status.meta?.integration || 'main'), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
+  const plain = recordedFolderEnv(claudeConfigOf(project, runId), archonEnv(current));
+  const env = { ...continuedEnv(project, current, runEnv(current, plain), runRoute(project), status.meta?.integration || 'main'), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
   const lineOf = (item) => {
     const a = answerOf(item);
     return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;
@@ -3892,6 +3899,19 @@ export async function answerRun(project, runId, actor, {
   let input = [];
   try { input = readJson(inputFile); } catch { /* no run input yet */ }
   if (!Array.isArray(input)) throw new Error(`${inputFile} is not a list of run notes; nothing recorded`);
+  // A file-route run's later gates re-read its message file, which the launch's temp folder can lose; put it back before
+  // Archon continues, so implement-result and the other gates can read the task. The folder is kept: the detached answer
+  // process runs the rest of the workflow.
+  if (releaseFileRoute(project, provenance.release, 'hornbook-task')) {
+    const recordedMessage = String(detail.user_message ?? '');
+    const pointer = messagePointer(recordedMessage);
+    if (pointer === undefined) throw new Error(`run ${runId}'s recorded message has a Run message line that does not parse, so its task cannot be read; nothing recorded`);
+    if (pointer) {
+      const rebuilt = recordedFullMessage(artifacts, recordedMessage);
+      if (rebuilt === null) throw new Error(`run ${runId}'s run message file ${pointer.file} is gone and its artifacts copy ${path.join(artifacts, 'message.md')} is missing or changed, so its task cannot be read; nothing recorded`);
+      restoreMessageFile(recordedMessage, rebuilt);
+    }
+  }
   const appended = items.map(lineOf).filter((text) => !input.includes(text));
   writeJsonAtomic(inputFile, [...input, ...appended]);
   const occurrence = wait.pauseId;

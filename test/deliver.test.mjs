@@ -64,6 +64,20 @@ function project() {
       resolve({ status, stdout, stderr, out: parse(stdout) });
     });
   });
+  // The supervisor records a launched run itself once Archon exits; wait for it so the explicit check is the second
+  // observer rather than a race with it.
+  const settled = async () => {
+    for (let i = 0; i < 900; i++) {
+      const dir = path.join(p, '.harness');
+      const logs = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^last-run-.*\.log$/.test(f)) : [];
+      const live = logs.map((f) => {
+        try { return Number(fs.readFileSync(path.join(dir, f), 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null; } catch { return null; }
+      }).filter(Boolean).filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+      if (logs.length && !live.length) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail('the detached supervisor did not finish recording the run');
+  };
   const check = (run, as = 'claude:coord') => withEnv(home, env.NODE_OPTIONS, () => checkRun(p, run, as));
   const costRecord = () => withEnv(home, env.NODE_OPTIONS, () => updateCostRecord(p));
   // The row the fake Archon's `workflow run` records, written directly where a case only needs the run to exist; the
@@ -110,7 +124,17 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => git(p, 'show', `${ledger}:${h.receipt}`)).filter((t) => { const r = JSON.parse(t); return r.run === run && r.type === 'run'; });
   };
-  return { p, hb, hbAsync, check, costRecord, register, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
+  // The supervisor records a launched run itself once Archon exits; wait until its run receipt is on the ledger, so
+  // the explicit check is the second observer rather than a race with it (the pid in the log can be the stager's).
+  const recorded = async (run) => {
+    await settled();
+    for (let i = 0; i < 600; i++) {
+      if (receipts(run).some((r) => r.type === 'run')) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.fail(`the detached supervisor did not record run ${run}`);
+  };
+  return { p, hb, hbAsync, check, costRecord, register, runCase, origin, receipts, runReceipts, fixture, launches, env, root, settled, recorded };
 }
 
 const short = (s) => s.slice(0, 12);
@@ -119,7 +143,7 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
   test('a passing run is pushed; a contained head is unchanged; a diverged branch is refused', async () => {
     // #1, #2: fast-forward from the batch baseline.
     const fastForward = async () => {
-      const { p, hbAsync, check, runCase, origin, receipts } = project();
+      const { p, hbAsync, check, runCase, origin, receipts, recorded } = project();
       const base = origin();
       const one = runCase();
       const dropped = [
@@ -133,20 +157,27 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
       const launch1 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
       assert.equal(launch1.status, 0, launch1.stderr);
       assert.equal(launch1.out.run, one.run);
+      await recorded(one.run);
       const r1 = await check(one.run, 'codex:w1');
       assert.equal(r1.verdict, 'passed');
-      assert.deepEqual(r1.recorded.droppedCoverage, dropped);
+      assert.equal(r1.recorded.unchanged, true, 'the supervisor recorded the run before this check');
+      assert.equal(r1.recorded.droppedCoverage, undefined);
+      assert.deepEqual(receipts(one.run).find((r) => r.type === 'review').coverage, [], 'stray coverage entries are dropped, not recorded');
       assert.equal(origin(), one.head);
       const delivered = { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' };
-      assert.deepEqual(r1.recorded.delivery, delivered);
+      assert.deepEqual(r1.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });
       assert.deepEqual(receipts(one.run).find((r) => r.type === 'run').delivery, delivered);
       const status = task(p, ['status', 'DH-1', '--json']);
       assert.equal(status.inputs.taskBranch, one.head);
       assert.ok(!JSON.stringify(status.gates).includes('no commits after the batch baseline'), JSON.stringify(status.gates));
+      // The task is now at VERIFY, so a second build is refused (DH-1189).
+      const again = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
+      assert.equal(again.status, 1);
+      assert.match(again.stderr, /DH-1 is at VERIFY, so its reviewed work is integrated rather than built again/);
     };
     // #4, #5: an unchanged head, then a later observer keeps the first actor and evidence.
     const contained = async () => {
-      const { p, hbAsync, check, runCase, origin, receipts } = project();
+      const { p, hbAsync, check, runCase, origin, receipts, recorded } = project();
       const one = deliveredRun(p, runCase, origin);
       // #4: origin already at the run head.
       const two = runCase({ commit: false });
@@ -154,6 +185,7 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
       const launch2 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
       assert.equal(launch2.status, 0, launch2.stderr);
       assert.equal(launch2.out.run, two.run);
+      await recorded(two.run);
       const r2 = await check(two.run, 'codex:w1');
       assert.equal(r2.recorded.droppedCoverage, undefined);
       assert.deepEqual(r2.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });

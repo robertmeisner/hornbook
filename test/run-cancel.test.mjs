@@ -191,7 +191,7 @@ beforeEach(() => {
 // Each case is its own top-level test: the group is not a test, and its sum hid the individual cases from a report.
 {
   for (const mode of ['whole', 'split']) {
-    test(`names the run as soon as Archon prints its log path (${mode}), then SIGINT cancels it and records nothing`, async (t) => {
+    test(`names the run as soon as Archon prints its log path (${mode}), then SIGINT cancels it and records no verdict`, async (t) => {
       if (mode === 'split') flag('print.split');
       const s = start(t);
       const { pid, sock } = await s.peer('run');
@@ -211,7 +211,10 @@ beforeEach(() => {
       assert.equal(calls('abandon').length, 0);
       assert.equal(calls('get').filter((a) => a.includes('--verbose')).length, 0);
       assert.ok(!alive(pid), 'the stand-in run has exited');
-      assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')));
+      // DH-1180: the launch line records the run's charge mode; a cancelled run still records no verdict.
+      const journal = fs.existsSync(path.join(p, '.harness/runs.jsonl'))
+        ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+      assert.deepEqual(journal.map((l) => [l.run, l.billing, l.verdict, l.stopped]), [[UUID, 'charged', undefined, undefined]]);
     });
   }
 

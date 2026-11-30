@@ -44,7 +44,7 @@ test('the day counts raw tokens, for recorded totals and for runs summed from th
     { id: 'running', started_at: at, metadata: {} },
   ] };
   const day = daySpend(listing, (id) => { assert.equal(id, 'running'); return { nodes: [step('plan', 500, 400, 20, 0.5)] }; }, now);
-  assert.deepEqual(day, { usd: 2.5, tokens: 1100 + 520, runs: 2 });
+  assert.deepEqual(day, { usd: 2.5, chargedUsd: 2.5, estimateUsd: 0, tokens: 1100 + 520, runs: 2 });
   const run = runSpend({ nodes: [step('plan', 500, 400, 20, 0.5)] });
   assert.equal(overLimit({ run, dayBefore: { usd: 0, tokens: 1000 }, weighed: 160 }, { ...DEFAULT_LIMITS, dayTokens: 1500 }), 'daily limit 1520 of 1500 tokens reached after step plan');
 });

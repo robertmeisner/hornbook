@@ -44,7 +44,7 @@ test('AC 3: hb init prints one stderr line with the limits and how to raise them
 });
 
 test('AC 4: the defaults are unchanged', () => {
-  assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 });
+  assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000, countEstimates: false });
 });
 
 test('apply announces limits only when it creates the manifest', () => {

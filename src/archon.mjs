@@ -13,7 +13,7 @@ import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs'
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { capsLine, capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
+import { capsLine, capStop, chargeMode, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
@@ -35,6 +35,7 @@ import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repo
 import { stillWorking, withProgress } from './progress.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
+import { holdRefusal, holdsForWorkflow, recordHolds } from './route-hold.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -110,6 +111,14 @@ function claudeLaunch(release, plain) {
 export function launchEnv(release, plain, unbound) {
   const claude = claudeLaunch(release, plain);
   return unbound ? { claude: { ...claude, line: null }, env: plain } : { claude, env: runEnv(release, plain) };
+}
+
+// The charge mode a run of this release records at launch (DH-1180), from the providers the launched workflow's own
+// picks name and the environment the run gets. A Pi vendor mapped in another workflow does not mark a Claude run charged;
+// a workflow the mapping does not name falls back to the release's own provider.
+export function runChargeMode(release, env, workflow) {
+  const picks = Object.values(release.archon?.models?.[currentWorkflow(workflow)] ?? {}).map((p) => p?.provider);
+  return chargeMode(picks.length ? picks : [release.archon?.provider], env);
 }
 
 // hb tools installs only enabled tools, so advising it for a disabled Archon would not help.
@@ -788,10 +797,13 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     }
   }
   // A spend stop is what hb run recorded while the run went, what Archon recorded for a capped step, or the final spend
-  // against the run's own release limits; an untrusted release is already blocked, so its limits are not read.
-  const spend = runSpend(detail);
-  const limits = release ? releaseLimits(releasePath(project, started.id)) : null;
-  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && spendStop({ workflow, detail, limits, final: true }));
+  // against the run's own release limits; an untrusted release is already blocked, so its limits are not read. The
+  // limits are the run's launch limits raised by any limitsLive row the supervisor recorded, so a check agrees with it.
+  const billing = billingFor(project, runId);
+  const spend = runSpend(detail, billing);
+  const launchLimits = release ? releaseLimits(releasePath(project, started.id)) : null;
+  const limits = launchLimits && liveLimits(project, runId, launchLimits);
+  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && spendStop({ workflow, detail, limits, billing, final: true }));
   if (stopped) problems.push(`spend limit: ${stopped}`);
   // A groom run that stopped at its round limit keeps its final round, but only when Archon's record and the artifacts
   // show a clean, complete run; the host re-checks the worktree because a run node's evidence is not enough.
@@ -905,7 +917,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     ...(notApplicable && { checksNotApplicable: notApplicable }),
     tokens, costUsd: tokens.run.costUsd, startedAt: detail.started_at, completedAt: detail.completed_at,
-    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, limits, stopped: stopped || null,
+    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, billing, limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
     weighedTokens: weighedRunTokens(detail),
     // The retrospective follows the setting of the release the run started on. Without a starting release that provenance
@@ -924,7 +936,12 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     // in the runs report. A failed node with no error text is left out.
     nodeErrors: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string').map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 300)]).filter(([, text]) => text)),
   };
+  // A credits-exhausted failure, or a limit whose reset is later than the five-minute window, is kept in the project
+  // state folder by the check that first records the run: a launch-time read of the journal cannot see either later, and
+  // a later re-check of an old run must not re-add a hold the coordinator has cleared.
+  const firstRecord = !exists(path.join(artifacts, 'run-record.json'));
   recovery?.verify();
+  if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [] });
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
   appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
@@ -999,6 +1016,15 @@ export function journalLines(project) {
     try { const r = JSON.parse(line); return r && typeof r === 'object' && !Array.isArray(r) ? [r] : []; } catch { return []; }
   });
 }
+
+// The charge mode each run's launch recorded, newest line winning. A run with none (started from hb ui or the Archon
+// command line) is absent here and counts as charged, the conservative default.
+export function runBillings(project) {
+  const billings = new Map();
+  for (const row of journalLines(project)) if (typeof row?.run === 'string' && typeof row.billing === 'string') billings.set(row.run, row.billing);
+  return billings;
+}
+export const billingFor = (project, runId) => runBillings(project).get(runId) ?? 'charged';
 
 const OPERATOR_STOP_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-selftest'];
 export const isOperatorStop = (detail) => detail?.status === 'failed' && detail.metadata?.stop_reason?.reason === 'outcome_unknown'
@@ -1463,19 +1489,24 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
       `Commit and push the activation of ${active} to ${integration}${route.key ? ` on ${remote}` : ''}, or bring this checkout to the release ${remote}/${integration} holds, then run again.`].join('\n'));
   }
   const tmp = `"${path.join(os.tmpdir(), `hb-fix-${id}`).replace(/\\/g, '/')}"`;
+  // One command does the merge alternative below (DH-644); the hand route stays as the fallback.
+  const refresh = `hb task refresh ${id} --as ${actor}`;
   const merge = ['Run these in this checkout; they merge in a temporary worktree and leave this checkout\'s branch and files unchanged:',
     route.key ? `hb task list --json (it fetches ${remote}'s branches into ${route.prefix}/)` : 'git fetch origin', `git worktree add --detach ${tmp} ${shown(branch)}`, `git -C ${tmp} merge --no-edit ${shown(integration)}`,
     `git -C ${tmp} push ${remote} HEAD:${branch}`, `git worktree remove ${tmp}`,
     `If the merge stops on a conflict, resolve and commit it in ${tmp}, then continue with the push.`];
   // true: the branch has no commit that origin/<integration> lacks; false or an error keeps the merge-only route.
   if (ancestor(project, task.ref, main.ref) !== true) {
-    throw stale([head, `${remote}/${integration} holds ${active}. Merge it into the task branch and push.`, ...merge].join('\n'));
+    throw stale([head, `${remote}/${integration} holds ${active}. Merge it into the task branch and push, or let one command do it:`, refresh,
+      'The merge route by hand, if you need it:', ...merge].join('\n'));
   }
   throw stale([head,
     `${branch} has no commits of its own, so release it and claim again: the new claim moves it to ${remote}/${integration} and starts its baseline there. A released task needs the PO's approval again, with hb task ready ${id} --channel "<the PO's words>", before the claim.`,
     `hb task release ${id} --reason "stale harness branch" --as ${actor}`,
     `hb task claim ${id} --as ${actor}`,
-    `Or merge ${remote}/${integration} into the task branch and push it. A merge keeps the old claim baseline; the commits which came in with the merge are left out of the review:`,
+    `Or merge ${remote}/${integration} into the task branch and push it; one command does the merge alternative:`,
+    refresh,
+    `A merge keeps the old claim baseline; the commits which came in with the merge are left out of the review:`,
     ...merge].join('\n'));
 }
 
@@ -1700,6 +1731,14 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     }
     if (status?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to run. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
     if (status?.condition === 'PAUSED') throw refused(`${task} is paused; nothing to run`, 'task-paused');
+    // A task past building is not built again: its work is integrated and waits to land or be accepted (DH-1189). A
+    // VERIFY task with an accepted finding still owed keeps the repair run hb deliver names.
+    const stageRoute = {
+      VERIFY: `${task} is at VERIFY, so its reviewed work is integrated rather than built again: run the lane with hb lane prep ${task}, hb lane check and hb lane land --as <coordinator>, or hb run hornbook-integrate --task ${task} --as ${actor}. The owner then records hb task accept ${task} --as <owner> --channel "<where and when the owner said it>" or hb task reject ${task} --to REVIEW --reason <reason> --as <owner> --channel "<where and when the owner said it>".`,
+      ACCEPTANCE: `${task} is at ACCEPTANCE, so its work is integrated and waits for the owner's decision: hb task accept ${task} --as <owner> --channel "<where and when the owner said it>", or hb task reject ${task} --to REVIEW --reason <reason> --as <owner> --channel "<where and when the owner said it>".`,
+      DONE: `${task} is DONE; its work is accepted, so there is nothing to build.`,
+    }[status?.stage];
+    if (stageRoute && !(status.stage === 'VERIFY' && (status.open?.owed ?? []).length)) throw new Error(stageRoute);
     if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');
     if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
     integration = show.meta.integration || 'main';
@@ -2258,10 +2297,11 @@ function prepareProtectedRun(project, workflow, options) {
   if (refusal) throw new Error(refusal);
   const boundary = stageBoundary(project, options.launchId, { ...approved, workflowFile: workflowFile(dir, workflow) }, selection, baseline);
   const message = `${selection.id} code ${selection.head} --hb-protected-recheck`;
+  const billing = runChargeMode(release, process.env, workflow);
   const control = { ...boundary, release: release.id, lockFingerprint: release.lockFingerprint, builder: release.builder,
-    ...step, workflow, message };
+    ...step, workflow, message, billing };
   writeJsonAtomic(path.join(boundary.dir, 'launch.json'), control);
-  return { boundary: control, limits, dayBefore, message, ledgerBefore: selection.ledger };
+  return { boundary: control, limits, dayBefore, billing, message, ledgerBefore: selection.ledger };
 }
 
 export function prepareRun(project, workflow, message, options) {
@@ -2342,6 +2382,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The effort this task's implementation run applies: the card's level, else the release's manifest level.
   const effort = kind === 'hornbook-task' && task ? runEffort(release, task, pre.effortCard) : null;
   const { env, claude } = launchEnv(release, plain, launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length);
+  const billing = runChargeMode(release, env, workflow);
   const bin = archonBinFor(release);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
@@ -2358,11 +2399,18 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const selectedListing = listings.find((e) => e.selected)?.listing;
   if (!Array.isArray(selectedListing?.runs)) throw new Error('Archon did not answer with this project\'s run list; nothing launched');
   const listing = selectedListing;
+  // A route is held by a quota wait this project's run list shows, a fresh failure it recorded, or an uncleared credits
+  // hold. A launch waits when one of the workflow's own step routes is held; other workflows start as before.
+  const held = holdsForWorkflow(project, workflow, {
+    steps: aiSteps, runs: listing.runs, readDetail: (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], queryTimeout, release),
+  });
+  if (held.length) throw new Error(holdRefusal(held[0], actor));
   const baselineRuns = guardedTaskLaunch?.rows ?? (namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout, release), listing) : listing.runs);
   const before = new Set(baselineRuns.map((r) => r.id));
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, release.id));
-  const dayBefore = withProtectedSpend(project, homeDay(project, listings));
+  const billings = runBillings(project);
+  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged'));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
   const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
@@ -2400,7 +2448,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
-    route, view, limits, dayBefore, where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
+    route, view, limits, dayBefore, billing, where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
@@ -2482,11 +2530,11 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
   const writeFoundRunLine = (id) => {
-    const folder = prep.claudeConfig && { claudeConfig: prep.claudeConfig };
+    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }) };
     if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
     // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
-    else if (folder) writeDeliveryLine(project, { run: id, workflow, ...folder });
+    else if (Object.keys(folder).length) writeDeliveryLine(project, { run: id, workflow, ...folder });
   };
   // Called once, with the run's id, when the run is named (by the output, by the run list at the naming bound, else by the run
   // list after the process ended). An error it throws is kept like bindingError and rethrown when the run ends, never raised
@@ -2584,7 +2632,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], queryTimeout, plain);
         // A run that has just ended is left to the final check, so a finished run is never cancelled.
         if (!ACTIVE.includes(detail?.status) || stop || exited()) return;
-        limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore });
+        limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing: prep.billing });
         if (!limited) return;
         console.error(`hb: stopped: ${limited}`);
         // Archon stops a foreground run only from its own process, which cannot be interrupted from here on Windows,
@@ -2802,7 +2850,9 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const bin = archonBin(project);
   const listings = engineListings(project, { limit: 1000, release });
   const limits = releaseLimits(releasePath(project, current.id));
-  const dayBefore = withProtectedSpend(project, homeDay(project, listings));
+  const billings = runBillings(project);
+  const billing = billings.get(runId) ?? runChargeMode(current, env, detail.workflow_name);
+  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged'));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw recoveryRefused(refusal);
   const recorded = String(detail.user_message ?? '');
@@ -2819,16 +2869,19 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
       messageText = rebuilt;
     }
   }
+  // The adopted run starts on this worktree, so its own start baseline is the worktree's HEAD, not the source run's
+  // baseline; an older adoption proof carries the source baseline, which the historical check still accepts.
+  const adoptBaseline = mode === 'adopt' ? git(workingPath, 'rev-parse', 'HEAD').stdout.trim() : null;
   const adoptProof = mode === 'adopt' ? {
     task, branch: proof.branch, ...(proof.route && { route: proof.route }), taskBranch: proof.taskBranch ?? `hb/task/${task}`, actor, originalActor: proof.actor,
     version: proof.version, claimBaseline: proof.claimBaseline, claimReceipt: proof.claimReceipt,
-    baseline: proof.baseline, release: proof.release, messageHash: createHash('sha256').update(messageText).digest('hex'),
+    baseline: /^[0-9a-f]{7,64}$/.test(adoptBaseline ?? '') ? adoptBaseline : proof.baseline, release: proof.release, messageHash: createHash('sha256').update(messageText).digest('hex'),
     continuation: { mode: 'adopt', sourceRun: runId },
   } : null;
   const integration = show.meta?.integration || 'main';
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
-    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, claudeConfig: claude.config, claudeLine: claude.line,
+    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, claudeConfig: claude.config, claudeLine: claude.line,
     envForRun: continuedEnv(project, release, env, route, integration), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
@@ -3083,10 +3136,36 @@ export function unconfirmedCleanup(dir, platform = process.platform) {
   return `process cleanup unconfirmed; to look for leftovers run: ${leftoverCommand(dir, platform).map(word).join(' ')}`;
 }
 
-// The spend check both launch paths share: the reason a run has reached a limit, or null. The reason goes to runs.jsonl
-// first, so the verdict (and hb run --check) reads it from there.
-export function checkSpend(project, { runId, workflow, detail, limits, dayBefore }) {
-  const reason = spendStop({ workflow, detail, dayBefore, limits });
+// The money caps a going run uses (DH-1180): the higher `runUsd` and `dayUsd` of its launch values, every limitsLive row
+// already recorded and, for a live supervisor, the active release. So a raise or removal reaches a run that goes and a
+// later lower never stops it. `hb run --check` reads the rows only, so it agrees with what the supervisor used instead of
+// falling back to the started release.
+const liveRows = (project, runId) => journalLines(project).filter((row) => row?.run === runId && row.limitsLive && Number.isFinite(row.limitsLive.runUsd) && Number.isFinite(row.limitsLive.dayUsd));
+export function liveLimits(project, runId, launch, { active = false } = {}) {
+  let { runUsd, dayUsd } = launch;
+  for (const row of liveRows(project, runId)) {
+    runUsd = Math.max(runUsd, row.limitsLive.runUsd);
+    dayUsd = Math.max(dayUsd, row.limitsLive.dayUsd);
+  }
+  if (active) {
+    try {
+      const current = releaseLimits(releasePath(project, activeRelease(project).id));
+      runUsd = Math.max(runUsd, current.runUsd);
+      dayUsd = Math.max(dayUsd, current.dayUsd);
+    } catch { /* no readable active release: the run keeps its own limits */ }
+  }
+  return { ...launch, runUsd, dayUsd };
+}
+
+// The spend check both launch paths share: the reason a run has reached a limit, or null. The effective limits go to
+// runs.jsonl when they change, then the reason, so the verdict (and hb run --check) reads them from there.
+export function checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing }) {
+  const live = liveLimits(project, runId, limits, { active: true });
+  const last = liveRows(project, runId).at(-1)?.limitsLive ?? { runUsd: limits.runUsd, dayUsd: limits.dayUsd };
+  if (live.runUsd !== last.runUsd || live.dayUsd !== last.dayUsd) {
+    appendRunsLine(project, { run: runId, limitsLive: { runUsd: live.runUsd, dayUsd: live.dayUsd }, at: new Date().toISOString() });
+  }
+  const reason = spendStop({ workflow, detail, dayBefore, limits: live, billing });
   if (reason) appendRunsLine(project, { run: runId, workflow, stopped: reason, at: new Date().toISOString() });
   return reason;
 }
@@ -3192,41 +3271,51 @@ function finishRecord(project, { result, record, retro, stepsError, suggestions,
 // Today's spend of this project against the active release's daily limits, for hb doctor.
 // Today's spend across both known homes, or `unavailable` when a required home cannot be read: a check that could not
 // be made is not zero spend.
-export function homeDay(project, listings) {
+export function homeDay(project, listings, billingOf = () => 'charged') {
   const tagged = listings.map((e) => (Array.isArray(e.listing?.runs)
     ? { ...e.listing, runs: e.listing.runs.map((r) => ({ ...r, _home: e.home })) }
     : e.listing));
-  const day = daySpend(tagged, (id, home) => runDetailAt(project, id, home));
+  const day = daySpend(tagged, (id, home) => runDetailAt(project, id, home), undefined, billingOf);
   const failed = listings.filter((e) => !Array.isArray(e.listing?.runs)).map((e) => e.home);
   return failed.length ? { ...day, unavailable: `an Archon home could not be read (${failed.join(', ')})` } : day;
 }
 
-export function todaySpend(project) {
+// `listing` and `get` let a caller that already read Archon's runs (hb brief) reuse them; without them both known homes are read.
+export function todaySpend(project, { listing, get } = {}) {
   const release = activeRelease(project);
   const limits = releaseLimits(releasePath(project, release.id));
-  const day = homeDay(project, engineListings(project, { limit: 1000, release }));
+  const billings = runBillings(project);
+  const billingOf = (id) => billings.get(id) ?? 'charged';
+  const day = listing
+    ? daySpend(listing, get ?? ((id) => archonJson(project, ['workflow', 'get', id, '--verbose'])), undefined, billingOf)
+    : homeDay(project, engineListings(project, { limit: 1000, release }), billingOf);
   return { ...withProtectedSpend(project, day), dayUsd: limits.dayUsd, dayTokens: limits.dayTokens };
 }
 
 export function withProtectedSpend(project, day, now = new Date()) {
   const today = now.toDateString();
+  const out = { ...day, chargedUsd: day.chargedUsd ?? day.usd ?? 0, estimateUsd: day.estimateUsd ?? 0 };
+  out.usd = day.usd ?? out.chargedUsd + out.estimateUsd;
+  const billings = runBillings(project);
   const launches = new Map(journalLines(project).filter((row) => row.stepBoundary && new Date(row.at).toDateString() === today).map((row) => [row.run, row]));
   for (const [id, launch] of launches) {
     const control = protectedControl(launch, id);
     const detail = control.outcome ? null : boundaryStatus(control, id, '--verbose');
+    const billing = billings.get(id) ?? 'charged';
     const spend = control.outcome
       ? (['completed', 'failed', 'cancelled'].includes(control.outcome.workflowStatus) ? control.outcome.spend : null)
-      : detail && runSpend(detail);
+      : detail && runSpend(detail, billing);
     const usage = control.outcome ? control.outcome.tokens : accounting(detail);
     if (!spend || !usage?.nodes?.some((node) => node.node === 'review' && node.use === 'reported') ||
         ![spend.usd, spend.tokens].every((value) => Number.isFinite(value) && value >= 0)) {
       return { ...day, unavailable: `protected run ${id} has unknown spend today` };
     }
-    day.usd += spend.usd;
-    day.tokens += spend.tokens;
-    day.runs += 1;
+    if (billing === 'estimate') out.estimateUsd += spend.usd; else out.chargedUsd += spend.usd;
+    out.usd += spend.usd;
+    out.tokens += spend.tokens;
+    out.runs += 1;
   }
-  return day;
+  return out;
 }
 
 // The CLI can exit before the run's final status is written; wait briefly for a settled status.

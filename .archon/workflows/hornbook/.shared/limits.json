@@ -4,6 +4,7 @@
   "stepUsd": 9999,
   "dayUsd": 9999,
   "dayTokens": 1000000000000,
+  "countEstimates": false,
   "stepCaps": {
     "hornbook-adjudicate": {},
     "hornbook-groom": {},

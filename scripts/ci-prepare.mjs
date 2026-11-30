@@ -1,26 +1,51 @@
 // Hosted-run preparation: node scripts/ci-prepare.mjs, run by ci.yml after setup-node and before npm test.
-// A fresh runner lacks the tools this machine has installed, so the suite's real-Archon tests would fail. This runs
-// `hb tools` from this checkout, as a child of this script (so the agent-session gate sees no agent): it downloads the
-// tools pinned in hornbook.lock.json into the home's tool store and runs `archon provider add` for each provider this
-// project configures, which puts the provider plugins in the Archon home (~/.archon/plugins when ARCHON_HOME is unset).
-// The suite also validates a release with Codex steps (test/workflow-plugins.test.mjs), so the pinned Archon adds the
-// codex provider too. Exits non-zero naming the step that failed.
+// A fresh runner lacks the tools this machine has installed, so the suite's real-Archon tests would fail. This stages,
+// from this checkout's lock (DH-1153), the engine the suite validates with even while the active release still pins an
+// older one: the pinned executable is downloaded and verified, and the matching-tag provider plugins are registered
+// beside it (tools/archon/<version>/plugins), which is the credential-free fixture the tests copy from the source store.
+// It also stages the retained 0.14.0 executable the historical-recovery and rollback cases need, verified against
+// test/fixtures/archon/engines.json. A missing or mismatched byte fails here, never inside a test. Exits non-zero
+// naming the step that failed.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installTool } from '../src/tools.mjs';
+import { readJson, storeDir } from '../src/util.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const platform = `${process.platform}-${process.arch}`;
 const fail = (step, r) => {
-  console.error(`ci-prepare: ${step} failed (${r.error?.message ?? `exit ${r.status}`})`);
+  console.error(`ci-prepare: ${step} failed (${r?.error?.message ?? `exit ${r?.status}`})`);
   process.exit(1);
 };
-const opts = { cwd: root, encoding: 'utf8', stdio: ['inherit', 'pipe', 'inherit'], windowsHide: true };
-const tools = spawnSync(process.execPath, [path.join(root, 'bin', 'hb.mjs'), 'tools'], opts);
-process.stdout.write(tools.stdout ?? '');
-if (tools.error || tools.status !== 0) fail('hb tools', tools);
-// hb tools prints the installed tools' paths as JSON.
-const archon = JSON.parse(tools.stdout).archon;
-const codex = spawnSync(archon, ['provider', 'add', 'codex'], { ...opts, env: { ...process.env, DO_NOT_TRACK: '1' } });
-process.stdout.write(codex.stdout ?? '');
-if (codex.error || codex.status !== 0) fail('archon provider add codex', codex);
-console.log('ci-prepare: ok');
+const asTool = (entry) => ({
+  version: entry.version,
+  tag: entry.tag,
+  repo: entry.source.repo,
+  assets: entry.assets,
+  bin: { [platform]: entry.assets[platform]?.name },
+});
+
+// The providers the suite's real-engine validations load: the Claude-only releases and the mixed Claude/Codex release.
+const PROVIDERS = ['claude', 'codex'];
+
+async function main() {
+  const locked = readJson(path.join(root, 'hornbook.lock.json')).components.archon;
+  const historical = readJson(path.join(root, 'test/fixtures/archon/engines.json')).historical;
+  // The candidate first: it is the engine this checkout pins, whatever release is active.
+  const candidate = await installTool('archon', asTool(locked));
+  const fixtureHome = path.join(storeDir(), 'tools/archon', locked.version);
+  for (const provider of PROVIDERS) {
+    const r = spawnSync(candidate, ['provider', 'add', provider], {
+      cwd: root, encoding: 'utf8', stdio: ['inherit', 'pipe', 'inherit'],
+      env: { ...process.env, ARCHON_HOME: fixtureHome, DO_NOT_TRACK: '1' },
+    });
+    process.stdout.write(r.stdout ?? '');
+    if (r.error || r.status !== 0) fail(`archon provider add ${provider}`, r);
+  }
+  // The retained engine for the historical cases; its fixture digest proves the downloaded bytes.
+  const retained = await installTool('archon', asTool(historical));
+  console.log(`ci-prepare: ok ${locked.version} ${candidate} providers ${PROVIDERS.join(',')}; retained ${historical.version} ${retained}`);
+}
+
+main().catch((error) => fail('prepare', { error }));

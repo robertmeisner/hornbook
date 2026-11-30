@@ -14,7 +14,7 @@ import { processStart } from '../src/retrospect.mjs';
 import { ON_BRANCH } from '../src/limits.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
-import { hashFile, treeHash } from '../src/util.mjs';
+import { hashFile, storeDir, treeHash } from '../src/util.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
@@ -3057,20 +3057,40 @@ test('an actor that is neither the coordinator nor the PO, a task claimed by ano
 const RUN_UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
 const DECISION_ITEM = 'coordinator: use the recorded path';
 
+// The engine versions the answer fixtures pin: the run's own release, and a newer release that becomes active.
+const RUN_ENGINE = '0.16.0';
+const NEW_ENGINE = '0.17.1';
+
 // The artifacts a paused decision run leaves: provenance, pinned task context, the pending stop and the empty run input.
-// The run started on the active release 'test', which the answer process must use.
-function pausedDecisionRun(project, { items = [DECISION_ITEM], version, run = RUN_UUID } = {}) {
+// The run started on release `release`, whose installed copy verifies against its content hash and pins `engine`.
+function pausedDecisionRun(project, {
+  items = [DECISION_ITEM], version, run = RUN_UUID, release = 'test', engine = RUN_ENGINE,
+  activeRelease = release, activeExtra = {}, workflow, claudeStep = false, claude,
+} = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'decision-'));
   const art = path.join(root, 'artifacts/runs', run);
   fs.mkdirSync(art, { recursive: true });
-  fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', lockFingerprint: 'lock', tools: {} }));
-  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', history: [] }));
-  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, workflow: 'hornbook-task', release: 'test', lockFingerprint: 'lock', criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } }));
+  const relDir = path.join(project, `.harness/releases/${release}`);
+  fs.rmSync(relDir, { recursive: true, force: true });
+  fs.mkdirSync(relDir, { recursive: true });
+  if (workflow) {
+    const dir = path.join(relDir, 'archon/hornbook/hornbook-task');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'hornbook-task.yaml'), workflow);
+  }
+  const content = treeHash(relDir);
+  const builder = { fingerprint: 'builder' };
+  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({
+    id: release, lockFingerprint: 'lock', builder, content,
+    ...(claudeStep && { archon: { provider: 'claude' } }),
+    tools: { archon: { version: engine, bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } },
+  }));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: activeRelease, history: [], ...activeExtra }));
+  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, workflow: 'hornbook-task', release, lockFingerprint: 'lock', builder, criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } }));
   fs.writeFileSync(path.join(art, 'task-context.json'), JSON.stringify({ id: 'DH-1', version }));
   fs.writeFileSync(path.join(art, 'implement-stop.json'), JSON.stringify({ coordinatorItems: items, remaining: items }));
   fs.writeFileSync(path.join(art, 'run-input.json'), JSON.stringify([]));
-  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run, workflow: 'hornbook-task', verdict: 'paused', artifacts: art }) + '\n');
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run, workflow: 'hornbook-task', verdict: 'paused', artifacts: art, ...(claude && { claudeConfig: claude }) }) + '\n');
   return { root, art, transcript: path.join(root, 'logs', `${run}.jsonl`) };
 }
 const interpretArgs = (run, item, extra) => ['interpret', 'DH-1', '--run', run, '--question', item,
@@ -3164,17 +3184,167 @@ test('hb run --answer refuses unanswered items and records an unknown duration w
     { durationMs: null, startedAt: '2026-01-01T00:00:00.000Z', answeredAt: '2026-01-01T00:02:00.000Z' });
 });
 
-test('hb run --answer refuses when the active release is not the run\'s release, as recovery does', async () => {
+const RUN_UUID_2 = 'abcdef01-2345-4789-abcd-ef0123456790';
+
+const pausedDetailOf = (paused, run = RUN_UUID, extra = {}) => ({
+  id: run, workflow_name: 'hornbook-task', status: 'paused', transcript_path: paused.transcript,
+  metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1', waitingSince: '2026-01-01T00:00:00.000Z' } },
+  ...extra,
+});
+
+// Calls the answer with a read that lifts the pause on the first status read after the answer is sent, capturing the
+// started child's argv and environment.
+async function answerCapturing(project, run, detail, options = {}) {
+  const calls = [];
+  let childEnv = null;
+  let answered = false;
+  const read = (_project, args) => {
+    if (args.includes('--events')) return { events: [] };
+    return answered ? { ...detail, status: 'running', metadata: {} } : detail;
+  };
+  const exec = (bin, args, opts) => {
+    calls.push([bin, ...args]);
+    childEnv = opts.env;
+    answered = true;
+    return { once: (event, cb) => { if (event === 'spawn') setImmediate(cb); }, unref: () => {} };
+  };
+  const result = await sourceApi.answerRun(project, run, 'claude:coord', {
+    read, exec, bin: 'fake-archon', sleep: async () => {}, now: () => '2026-01-01T00:02:00.000Z', ...options,
+  });
+  return { calls, childEnv, result };
+}
+
+test('hb run --answer continues a paused run on the release and engine home it started on when a newer release is active', async () => {
   const { project } = setup(1);
   const show = ledgerTask(project, ['show', 'DH-1', '--json']);
-  const paused = pausedDecisionRun(project, { version: show.version });
-  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'other', history: [] }));
+  const po = show.meta.po ?? 'claude:coord';
+  // A newer release is active, with lock and builder fingerprints that differ from the run's release.
+  const paused = pausedDecisionRun(project, {
+    version: show.version, activeRelease: 'newer',
+    activeExtra: { lockFingerprint: 'newer-lock', builder: { fingerprint: 'newer-builder' } },
+  });
+  const newerDir = path.join(project, '.harness/releases/newer');
+  fs.mkdirSync(newerDir, { recursive: true });
+  fs.writeFileSync(path.join(newerDir, 'release.json'), JSON.stringify({
+    id: 'newer', lockFingerprint: 'newer-lock', builder: { fingerprint: 'newer-builder' },
+    tools: { archon: { version: NEW_ENGINE, bin: {} } },
+  }));
+  ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM), { as: po });
+  // The run's own engine home, and a stand-in Archon binary installed for its pinned version
+  // (the pattern of test/archon-projects.test.mjs:28-29).
+  const base = path.join(TEST_TMP, 'answer-base');
+  const home = path.join(base, 'hornbook-engines', RUN_ENGINE);
+  fs.mkdirSync(home, { recursive: true });
+  const detail = pausedDetailOf(paused);
+  const state = path.join(TEST_TMP, 'answer-stand-in.json');
+  const shim = path.join(TEST_TMP, 'answer-stand-in.cjs');
+  fs.writeFileSync(state, JSON.stringify(detail));
+  const marker = `${path.sep}tools${path.sep}archon${path.sep}`;
+  fs.writeFileSync(shim, `if (process.execPath.includes(${JSON.stringify(marker)})) { process.stdout.write(require('fs').readFileSync(${JSON.stringify(state)}, 'utf8')); process.exit(0); }\n`);
+  const installDir = path.join(storeDir(), 'tools', 'archon', RUN_ENGINE);
+  fs.mkdirSync(installDir, { recursive: true });
+  const standIn = path.join(installDir, path.basename(process.execPath));
+  fs.copyFileSync(process.execPath, standIn);
+  fs.chmodSync(standIn, 0o755);
+  const saved = { ARCHON_HOME: process.env.ARCHON_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.ARCHON_HOME = base;
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  let seen;
+  try {
+    seen = await answerCapturing(project, RUN_UUID, detail, { bin: undefined });
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  assert.equal(seen.calls.length, 1);
+  assert.equal(seen.calls[0][0], standIn, 'the answer starts the run release\'s installed engine');
+  assert.deepEqual(seen.calls[0].slice(1, 6), ['workflow', 'answer', RUN_UUID, '--occurrence', 'occ-1']);
+  assert.equal(seen.childEnv.ARCHON_HOME, home, 'the continued run keeps the engine home that owns it');
+  assert.notEqual(seen.childEnv.ARCHON_HOME, path.join(base, 'hornbook-engines', NEW_ENGINE), 'not the newer release\'s home');
+});
+
+test('hb run --answer refuses when the run\'s own release is missing or does not match its content hash', async () => {
+  const { project } = setup(1);
+  const show = ledgerTask(project, ['show', 'DH-1', '--json']);
+  const po = show.meta.po ?? 'claude:coord';
+  const missing = pausedDecisionRun(project, { version: show.version });
+  ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM), { as: po });
+  fs.rmSync(path.join(project, '.harness/releases/test'), { recursive: true, force: true });
   let calls = 0;
   const exec = () => { calls += 1; return { once: () => {}, unref: () => {} }; };
-  const detail = { id: RUN_UUID, workflow_name: 'hornbook-task', status: 'paused', transcript_path: paused.transcript,
-    metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1', waitingSince: '2026-01-01T00:00:00.000Z' } } };
-  await assert.rejects(sourceApi.answerRun(project, RUN_UUID, 'claude:coord', { read: () => detail, exec, bin: 'fake-archon', sleep: async () => {} }),
-    /the active release is other, but run .* started on test; activate that release/);
-  assert.equal(calls, 0, 'nothing is started on another release');
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(paused.art, 'run-input.json'), 'utf8')), []);
+  await assert.rejects(sourceApi.answerRun(project, RUN_UUID, 'claude:coord', { read: () => pausedDetailOf(missing), exec, bin: 'fake-archon', sleep: async () => {} }),
+    /started on release test, but that copy is missing; restore the payload from a commit .* or start over with a fresh run/);
+  assert.equal(calls, 0, 'Archon is not started for a missing copy');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(missing.art, 'run-input.json'), 'utf8')), []);
+  // The same release with an extra file no longer matches its content hash.
+  const altered = pausedDecisionRun(project, { version: show.version, run: RUN_UUID_2 });
+  ledgerTask(project, interpretArgs(RUN_UUID_2, DECISION_ITEM), { as: po });
+  fs.writeFileSync(path.join(project, '.harness/releases/test/extra.txt'), 'changed\n');
+  await assert.rejects(sourceApi.answerRun(project, RUN_UUID_2, 'claude:coord', { read: () => pausedDetailOf(altered, RUN_UUID_2), exec, bin: 'fake-archon', sleep: async () => {} }),
+    /started on release test, but that copy is changed; restore the payload from a commit .* or start over with a fresh run/);
+  assert.equal(calls, 0, 'Archon is not started for an altered copy');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(altered.art, 'run-input.json'), 'utf8')), []);
+});
+
+test('hb run --answer restores the run message file the continued gates read', async () => {
+  const { project } = setup(1);
+  const show = ledgerTask(project, ['show', 'DH-1', '--json']);
+  const po = show.meta.po ?? 'claude:coord';
+  const text = 'Backlog task DH-1 (version v): restore the message\n\nRun input: none\n';
+  const bytes = Buffer.from(text, 'utf8');
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  const paused = pausedDecisionRun(project, { version: show.version, workflow: 'name: hornbook-task\ngates: gate.mjs run-message\n' });
+  ledgerTask(project, interpretArgs(RUN_UUID, DECISION_ITEM), { as: po });
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-run-message-'));
+  const file = path.join(dir, 'message.md');
+  const recorded = `${text.split('\n')[0]}\nRun message: sha256 ${sha} at ${file.split(path.sep).join('/')}`;
+  fs.writeFileSync(path.join(paused.art, 'message.md'), bytes);
+  const { calls } = await answerCapturing(project, RUN_UUID, pausedDetailOf(paused, RUN_UUID, { user_message: recorded }));
+  assert.equal(calls.length, 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), text, 'the pointer file holds the run\'s message.md bytes again');
+  // Without the artifacts copy, the answer refuses before recording or starting anything.
+  const paused2 = pausedDecisionRun(project, { version: show.version, run: RUN_UUID_2, workflow: 'name: hornbook-task\ngates: gate.mjs run-message\n' });
+  ledgerTask(project, interpretArgs(RUN_UUID_2, DECISION_ITEM), { as: po });
+  const dir2 = fs.mkdtempSync(path.join(TEST_TMP, 'hb-run-message-'));
+  const file2 = path.join(dir2, 'message.md');
+  const recorded2 = `${text.split('\n')[0]}\nRun message: sha256 ${sha} at ${file2.split(path.sep).join('/')}`;
+  let heard = 0;
+  const exec = () => { heard += 1; return { once: () => {}, unref: () => {} }; };
+  await assert.rejects(sourceApi.answerRun(project, RUN_UUID_2, 'claude:coord', { read: () => pausedDetailOf(paused2, RUN_UUID_2, { user_message: recorded2 }), exec, bin: 'fake-archon', sleep: async () => {} }),
+    /run message file .* is gone and its artifacts copy .* is missing or changed/);
+  assert.equal(heard, 0, 'no answer is sent without the restored message');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(paused2.art, 'run-input.json'), 'utf8')), []);
+});
+
+test('hb run --answer continues under the Claude config folder the launch recorded', async () => {
+  const { project } = setup(1);
+  const show = ledgerTask(project, ['show', 'DH-1', '--json']);
+  const po = show.meta.po ?? 'claude:coord';
+  const shellHb = path.join(TEST_TMP, 'shell-hb');
+  const shellAmbient = path.join(TEST_TMP, 'shell-ambient');
+  const recordedAmbient = path.join(TEST_TMP, 'recorded-ambient');
+  const recordedHb = path.join(TEST_TMP, 'recorded-hb');
+  for (const dir of [shellHb, shellAmbient, recordedAmbient, recordedHb]) fs.mkdirSync(dir, { recursive: true });
+  const saved = { HB_CLAUDE_CONFIG_DIR: process.env.HB_CLAUDE_CONFIG_DIR, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY };
+  process.env.HB_CLAUDE_CONFIG_DIR = shellHb;
+  process.env.CLAUDE_CONFIG_DIR = shellAmbient;
+  process.env.ANTHROPIC_API_KEY = 'shell-key';
+  const cases = [
+    { run: RUN_UUID, recorded: { dir: path.join(TEST_TMP, 'recorded-default'), source: 'default' },
+      check: (env) => { assert.ok(!('HB_CLAUDE_CONFIG_DIR' in env), 'a default launch carries no hb folder'); assert.ok(!('CLAUDE_CONFIG_DIR' in env), 'a default launch carries no ambient folder'); } },
+    { run: RUN_UUID_2, recorded: { dir: recordedAmbient, source: 'CLAUDE_CONFIG_DIR' },
+      check: (env) => { assert.equal(env.CLAUDE_CONFIG_DIR, recordedAmbient); assert.ok(!('HB_CLAUDE_CONFIG_DIR' in env)); } },
+    { run: 'abcdef01-2345-4789-abcd-ef0123456791', recorded: { dir: recordedHb, source: 'HB_CLAUDE_CONFIG_DIR' },
+      check: (env) => { assert.equal(env.CLAUDE_CONFIG_DIR, recordedHb); assert.ok(!('ANTHROPIC_API_KEY' in env), 'the hb folder removes the answering shell\'s key'); } },
+  ];
+  try {
+    for (const { run, recorded, check } of cases) {
+      const paused = pausedDecisionRun(project, { version: show.version, run, claudeStep: true, claude: recorded });
+      ledgerTask(project, interpretArgs(run, DECISION_ITEM), { as: po });
+      const { calls, childEnv } = await answerCapturing(project, run, pausedDetailOf(paused, run));
+      assert.equal(calls.length, 1, `the ${recorded.source} launch is answered`);
+      check(childEnv);
+    }
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
 });

@@ -322,3 +322,27 @@ test('AC #5 decisions fixture counts distinct rejected tasks and returns per win
   assert.equal(rowOf(now, 'quality.returns').value, 1);
   assert.equal(rowOf(now, 'quality.returns', { release: 'rel-2' }).value, 1);
 });
+
+test('AC #4 a failed execution that only its host record retains is an undated failure; recovered, setup and integration records are not', () => {
+  const f = fixture('quality-lane-orphans');
+  const lane = 'lane-mabc123-0123abcd';
+  const host = (folder, id, record) => {
+    const dir = path.join(f.project, '.hornbook/integration/host-checks', folder);
+    f.write(path.join(dir, `${id}.json`), record);
+    return `.hornbook/integration/host-checks/${folder}/${id}.log`;
+  };
+  // An earlier failed run of the lane's check, since overwritten by the lane's later result.
+  host(lane, 'a'.repeat(32), { name: 'test', exitCode: 1, output: `.hornbook/integration/host-checks/${lane}/${'a'.repeat(32)}.log` });
+  const later = host(lane, 'b'.repeat(32), { name: 'test', exitCode: 0, suiteExitCode: 1, output: `.hornbook/integration/host-checks/${lane}/${'b'.repeat(32)}.log` });
+  host(lane, 'c'.repeat(32), { command: ['npm', 'ci'], exitCode: 1, output: `.hornbook/integration/host-checks/${lane}/${'c'.repeat(32)}.log` });
+  host('integration-run-1', 'd'.repeat(32), { name: 'test', exitCode: 1, output: '.hornbook/integration/host-checks/integration-run-1/d.log' });
+  f.write(path.join(f.state, 'integration/lane/current.json'), {
+    id: lane, result: { release: 'rel-2', at: '2026-11-02T05:00:00.000Z', records: [{ name: 'test', exitCode: 0, suiteExitCode: 1, output: later }] },
+  });
+  const project = report(f.project).projects[0];
+  assert.deepEqual(project.coverage.lane, { status: 'complete', invalid: 0, undated: 1, unmatched: 0 });
+  const total = rowOf(project.current, 'quality.lane_failures');
+  assert.equal(total.sampleSize, 0);
+  assert.equal(total.sourceCoverage, 'unavailable');
+  assert.equal(total.value, null);
+});

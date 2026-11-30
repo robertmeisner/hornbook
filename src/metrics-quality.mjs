@@ -9,6 +9,9 @@ import { statePath } from './names.mjs';
 import { readJson } from './util.mjs';
 
 const BUILD_WORKFLOW = 'hornbook-task';
+// A lane's host check folder is named by its lane id; an integration run's folder is not, so it stays outside the count.
+const LANE_ID = /^lane-[0-9a-z]+-[0-9a-f]{8}$/;
+const HOST_RECORD = /^[0-9a-f]{32}\.json$/;
 const LANE_SOURCE = 'active and archived lane state with the retained host check records it names';
 
 export const qualityCatalogue = {
@@ -99,6 +102,31 @@ export function readLaneEvidence(project) {
       const at = parseLaneTime(result.at);
       failures.push({ lane: lane.id, output, release, at });
       if (at === null) undated += 1;
+    }
+  }
+  // An earlier execution survives only as its host record once a later lane result overwrites the lane state. Its lane,
+  // output and exit code are still evidenced; its time and release are not, so it is counted as an undated failure.
+  const hostFolder = statePath(project, 'integration/host-checks');
+  let lanesWithHostRecords = [];
+  try { lanesWithHostRecords = fs.readdirSync(hostFolder, { withFileTypes: true }).filter((e) => e.isDirectory() && LANE_ID.test(e.name)); }
+  catch (e) { if (e.code !== 'ENOENT') { invalid += 1; status = 'partial'; } }
+  for (const { name: laneId } of lanesWithHostRecords) {
+    let files = [];
+    try { files = fs.readdirSync(path.join(hostFolder, laneId)).filter((f) => HOST_RECORD.test(f)); }
+    catch { invalid += 1; status = 'partial'; continue; }
+    for (const file of files) {
+      let host;
+      try { host = readJson(path.join(hostFolder, laneId, file)); }
+      catch { invalid += 1; status = 'partial'; continue; }
+      // A setup record has no check name; a passed or recovered check is not a failure.
+      if (!object(host) || !text(host.name) || !Number.isInteger(host.exitCode) || host.exitCode === 0) continue;
+      const output = text(host.output);
+      if (!output) continue;
+      const key = `${laneId}\0${output}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      failures.push({ lane: laneId, output, release: null, at: null });
+      undated += 1;
     }
   }
   return { failures, coverage: { status, invalid, undated, unmatched } };
@@ -305,7 +333,7 @@ function laneRows(sources, [since, until]) {
   }
   return [...groups.values()].map(({ dimensions, total, placed }) => ({
     measureId: 'quality.lane_failures', dimensions,
-    value: gap && !total ? null : placed,
+    value: gap && !placed ? null : placed,
     sampleSize: placed,
     eligibleCount: gap ? null : total,
     sourceCoverage: gap ? (placed ? 'partial' : 'unavailable') : 'complete',

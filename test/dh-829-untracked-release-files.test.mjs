@@ -114,6 +114,7 @@ test('a release that adds an ignored file stages it, and the doctor still names 
   assert.equal(report.ok, false);
   assert.ok(report.lines.some((l) => l.startsWith('unmet: HEAD lacks 1 file(s)') && l.includes(NEW_FILE)), report.lines.join('\n'));
   assert.ok(preflightReport(dir, 'demo', { noWorktree: true, env }).lines.every((l) => !l.includes('HEAD lacks')));
+  fs.rmSync(path.join(dir, '.archon/workflows/hornbook/demo'), { recursive: true, force: true });
 
   // The commands the section prints stage the file when run by hand; the plain commit then leaves the doctor silent.
   saveSetup(next.setup);

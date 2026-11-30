@@ -173,6 +173,22 @@ export function applySetup(project) {
   };
 }
 
+// Runs the setup's staging commands in the order hb release runs them, stopping at the first failure. It never throws:
+// an activated upgrade keeps its release when a command fails and names the command that did.
+export function stageSetup(project, setup = applySetup(project)) {
+  const commands = setup.commands ?? [];
+  const ran = [];
+  for (const command of commands) {
+    const res = run(command, [], { cwd: project, shell: true, allowFail: true });
+    ran.push(command);
+    if (!res.ok) {
+      const error = (res.stderr || res.stdout || res.error?.message || `exited ${res.status}`).trim().split('\n').slice(-5).join('\n');
+      return { ok: false, commands: ran, failed: { command, error } };
+    }
+  }
+  return { ok: true, commands: ran };
+}
+
 // Whether this apply would create the backlog ledger: origin has no hb/backlog and the harness has a backlog. Origin is
 // asked, never a local remote-tracking ref, which can be stale (the branch deleted on origin, origin re-pointed).
 // Without an origin, or offline, it does not say so: apply refuses for the missing origin, or the backlog init fails;
@@ -375,11 +391,18 @@ export function setupLines(setup) {
   const release = setup.release ? `, and the release folder ${setup.release} (forced)` : '';
   const past = older.length ? `, and ${older.length} older release folder(s) to remove from Git (their files stay on disk)` : '';
   const names = setup.untracked ?? [];
-  return [
-    `Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${release}${past}; hb apply --json lists them. Stage them with:`,
+  const first = `Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${release}${past}; hb apply --json lists them.`;
+  const staged = setup.staged;
+  if (staged?.ok) {
+    return [first, `The setup is staged: ${setup.paths.length} path(s), ${names.length} release file(s) new to Git; a plain \`git commit\` now includes it.`];
+  }
+  const lines = [
+    `${first} Stage them with:`,
     ...setup.commands.map((command) => `  ${command}`),
     ...(names.length ? [`New files Git does not track yet (${names.length}): ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}; \`git add -u\` alone leaves them out.`] : []),
   ];
+  if (staged) lines.push(`Staging failed: ${staged.failed.command} (${staged.failed.error}); run the commands above by hand.`);
+  return lines;
 }
 
 const printSetup = (setup) => { for (const line of setupLines(setup)) console.log(line); };

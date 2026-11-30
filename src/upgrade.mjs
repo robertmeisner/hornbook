@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { applySetup, setupLines } from './apply.mjs';
+import { applySetup, setupLines, stageSetup as runStageSetup } from './apply.mjs';
 import { observeUi, runRoute, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
 import { planLines, projectPlan, releasePlan } from './diff.mjs';
@@ -117,10 +117,14 @@ function pushReadiness(project, setup) {
 // What an upgrade leaves ready besides the new release, in one line each: an integration.allow entry for the actor, the
 // activation commit on the project's own bare origin, and the integration journals that would block a launch. The allow
 // write comes before the setup list is computed, so the manifest is listed as a path to save.
-function readiness(project, actor) {
+function readiness(project, actor, { stage = false } = {}) {
   const allow = ensureIntegrationAllow(project, actor);
   const setup = applySetup(project);
-  return { setup, lines: [allow.line, pushReadiness(project, setup), ...readyIntegrations(project)] };
+  const lines = [allow.line, pushReadiness(project, setup), ...readyIntegrations(project)];
+  // Staging runs after the setup and the readiness lines, so the push advice still waits for the commit, and it never
+  // throws: a failed command leaves the release active and the section prints the commands to run by hand.
+  if (stage) setup.staged = runStageSetup(project, setup);
+  return { setup, lines };
 }
 
 function guardPluginMigrations(project, previousId, candidate, activateNow) {
@@ -143,7 +147,7 @@ function guardPluginMigrations(project, previousId, candidate, activateNow) {
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
 // unless validation passes, a failed upgrade leaves the manifest and the lock as they were, and the
 // previous release stays one `hb rollback` away.
-export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, plan = releasePlan, locked = false, health, ignoreUnreadableRuns, actor = null } = {}) {
+export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, plan = releasePlan, locked = false, health, ignoreUnreadableRuns, actor = null, stageSetup = true } = {}) {
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
   refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : []), ...(actor ? ['--as', actor] : [])]);
   const active = readActive(project);
@@ -177,7 +181,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
             restorationAttempted = false;
             const result = activate(project, active.release, { expectedActive: active, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
             const ui = await observeUi(project, { health });
-            const ready = workTree(project) ? readiness(project, actor) : null;
+            const ready = workTree(project) ? readiness(project, actor, { stage: stageSetup }) : null;
             return {
               release: active.release, lockDiff: diff, activated: true, previous: active.previous ?? null, written: result.written,
               active: ui.active ?? active.release, pin: ui.pin, ui,
@@ -227,7 +231,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     // The files the person still has to save, as hb apply lists them, and what an upgrade leaves ready beside the
     // release; a folder that is not a Git work tree, and --no-activate, add neither.
     if (activateNow && workTree(project)) {
-      const ready = readiness(project, actor);
+      const ready = readiness(project, actor, { stage: stageSetup });
       out.setup = ready.setup;
       out.readiness = ready.lines;
     }

@@ -26,6 +26,8 @@ const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, name));
 // One wrapper run's test root; its registry is <root>/running-suites, and no other run uses that root.
 const rootFor = (name) => tmp(`${name}-`);
 const registry = (root) => path.join(root, 'running-suites');
+// The cap at the wrapper's default heavy-check limit of 2.
+const CAP = Math.max(2, Math.floor(cores / 2));
 const names = (dir) => fs.readdirSync(dir).sort();
 
 const PASS = "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest('passes', () => assert.equal(1, 1));\n";
@@ -84,8 +86,11 @@ function fixture(files) {
 }
 
 // The wrapper's environment: its own test root, and no inherited test context or options, so the nested run reports normally.
+// The heavy-check limit is fixed and its slot store is the run's own, so the cap is the same wherever the file runs (DH-1241).
 function wrapperEnv(root, extra = {}) {
-  const env = { ...process.env, HB_TEST_TMP: root, ...extra };
+  const env = { ...process.env, HB_TEST_TMP: root, HB_HOME: path.join(root, 'hb-home'), HB_HEAVY_CHECKS: '2', ...extra };
+  delete env.HB_HEAVY_ADMITTED;
+  delete env.HB_HEAVY_CUSTODY;
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_OPTIONS;
   return env;
@@ -187,14 +192,42 @@ test('runningSuites throws on a path that is a file; registerSuite throws when a
   assert.doesNotThrow(() => removeSuite(path.join(dir, 'missing')));
 });
 
-test('a lone run prints value null and runningSuites 1, and leaves no entry once its test process passes or fails', () => {
+// A preload for the wrapper process only: writes the arguments of the node process it starts to ARGS_FILE.
+function recordSpawn() {
+  const file = path.join(tmp('preload-'), 'record.mjs');
+  fs.writeFileSync(file, `import cp from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const spawn = cp.spawn;
+cp.spawn = function (command, args, ...rest) {
+  fs.writeFileSync(process.env.ARGS_FILE, JSON.stringify(args));
+  return spawn.call(this, command, args, ...rest);
+};
+syncBuiltinESMExports();
+`);
+  return ['--import', pathToFileURL(file).href];
+}
+
+test('a lone run prints the fixed cap for the heavy-check limit and runningSuites 1, and leaves no entry once its test process passes or fails (DH-1241)', () => {
   for (const [file, text, status] of [['pass.test.mjs', PASS, 0], ['fail.test.mjs', FAIL, 1]]) {
     const root = rootFor(`lone-${status}`);
-    const run = runWrapper(root, fixture({ [file]: text }));
+    const argsFile = path.join(root, 'args.json');
+    const run = runWrapper(root, fixture({ [file]: text }), { execArgv: recordSpawn(), env: { HB_HEAVY_CHECKS: '3', ARGS_FILE: argsFile } });
     assert.equal(run.status, status, run.stdout + run.stderr);
-    assert.deepEqual(recordOf(run.stdout), { value: null, runningSuites: 1, cores });
+    const value = Math.max(2, Math.floor(cores / 3));
+    assert.deepEqual(recordOf(run.stdout), { value, runningSuites: 1, cores });
+    assert.ok(JSON.parse(fs.readFileSync(argsFile, 'utf8')).includes(`--test-concurrency=${value}`));
     assert.deepEqual(names(registry(root)), []);
   }
+});
+
+test('a heavy-check limit of 0 leaves the cap off: a lone run prints value null and starts its test process without --test-concurrency (DH-1241)', () => {
+  const root = rootFor('limit-0');
+  const argsFile = path.join(root, 'args.json');
+  const run = runWrapper(root, fixture({ 'pass.test.mjs': PASS }), { execArgv: recordSpawn(), env: { HB_HEAVY_CHECKS: '0', ARGS_FILE: argsFile } });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.deepEqual(recordOf(run.stdout), { value: null, runningSuites: 1, cores });
+  assert.ok(!JSON.parse(fs.readFileSync(argsFile, 'utf8')).some((a) => a.startsWith('--test-concurrency')));
 });
 
 test('a run with one other live entry counts 2, prints the cap for two, and leaves that other entry alone', () => {
@@ -262,7 +295,7 @@ test('a registry that cannot be made does not change the exit status, and says s
   assert.equal(run.status, cleanStatus, run.stderr);
   assert.equal(run.stderr.trim().split(/\r?\n/).length, 1);
   assert.ok(run.stderr.includes(registry(root)));
-  assert.deepEqual(recordOf(run.stdout), { value: null, runningSuites: 1, cores });
+  assert.deepEqual(recordOf(run.stdout), { value: CAP, runningSuites: 1, cores });
 });
 
 test('a count that fails after the run\'s entry is written does not change the exit status, and says so once on stderr', () => {
@@ -274,7 +307,7 @@ test('a count that fails after the run\'s entry is written does not change the e
   assert.equal(run.status, cleanStatus, run.stderr);
   assert.equal(run.stderr.trim().split(/\r?\n/).length, 1);
   assert.ok(run.stderr.includes(dir));
-  assert.deepEqual(recordOf(run.stdout), { value: null, runningSuites: 1, cores });
+  assert.deepEqual(recordOf(run.stdout), { value: CAP, runningSuites: 1, cores });
   assert.deepEqual(names(dir), []);
 });
 
@@ -287,7 +320,7 @@ test('an entry that cannot be removed changes nothing: the run keeps its status 
   const run = runWrapper(root, clean, breakRegistry('rm', dir));
   assert.equal(run.status, cleanStatus, run.stderr);
   assert.equal(run.stderr, '');
-  assert.deepEqual(recordOf(run.stdout), { value: null, runningSuites: 1, cores });
+  assert.deepEqual(recordOf(run.stdout), { value: CAP, runningSuites: 1, cores });
   assert.equal(runningSuites(dir), 0);
   assert.deepEqual(names(dir), []);
 });

@@ -562,6 +562,8 @@ describe('a run the spend limit stopped', () => {
       const DS = { runs: [stopped('d1111111-x', 'DH-40', 'completed', 54.39)], total: 1 };
       assert.deepEqual(updateCostRecord(dir, () => DS), { updated: 1 });
       assert.match(cells(record(dir), 'd1111111'), /\| \$1\.51 \|$/);
+      // The Per task row takes the same priced figure, not Archon's 54.39 CLI total.
+      assert.match(row(record(dir), 'DH-40'), /\| \$1\.51 \|$/);
     });
 
     test('a run log that cannot be read leaves the record unchanged and names the reason', () => {

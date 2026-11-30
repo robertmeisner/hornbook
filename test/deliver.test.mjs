@@ -164,6 +164,7 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
       // #5: origin one commit past the run head; --check leaves it alone.
       const past = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/x.txt');
       const r5 = await check(two.run, 'claude:coord');
+      assert.equal(r5.recorded?.refused, undefined, 'the later observer recorded without refusing');
       assert.deepEqual(r5.recorded.delivery, { branch: 'hb/task/DH-1', from: past, to: past, outcome: 'unchanged' });
       assert.deepEqual(receipts(two.run).find((r) => r.type === 'run'), originalReceipt, 'later observer keeps the first actor and evidence');
       assert.equal(origin(), past);
@@ -206,7 +207,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
         metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
       });
       register(one);
-      // The first recording only needs its result; the recheck below keeps the CLI whose table and cost record it asserts.
+      // Both recordings only need their result; their table and cost record are asserted through stepTable and updateCostRecord.
       const r1 = await check(one.run, 'codex:w1');
       const record = () => JSON.parse(fs.readFileSync(path.join(one.art, 'run-record.json'), 'utf8'));
       const first = record();
@@ -229,6 +230,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
       fs.writeFileSync(fixture, JSON.stringify(detail));
       fs.unlinkSync(fixture + '.run'); // The retained detail can be checked even when the project list is empty.
       const r2 = await check(one.run);
+      assert.equal(r2.recorded?.refused, undefined, 'the recheck recorded without refusing');
       assert.deepEqual(runReceipts(one.run), stored);
       assert.equal(record().tokens.total.input, 3500);
       assert.equal(record().tokens.total.costUsd, null);
@@ -253,7 +255,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
       assert.ok(!('tokens' in JSON.parse(old[0])));
       // The run is at the reviewed head, so DH-1 stays in VERIFY.
       const r3 = await check(two.run);
-      assert.ok(r3.recorded, 'the check records the old receipt as it stands');
+      assert.equal(r3.recorded?.refused, undefined, 'the check recorded the old receipt without refusing it');
       assert.deepEqual(runReceipts(two.run), old);
       assert.ok(Array.isArray(JSON.parse(fs.readFileSync(path.join(two.art, 'run-record.json'), 'utf8')).tokens.nodes));
     };

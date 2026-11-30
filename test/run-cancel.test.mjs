@@ -1,7 +1,7 @@
 // DH-96: hb run cancels its own Archon run when it is stopped, names the run at start and reports stale runs.
 // A copied node binary under tools/archon/ is the stand-in Archon; a --require shim answers from files in STATE.
 // Each started process records its own pid and start time, and a cleanup ends it only by that record (DH-174).
-import { after, beforeEach, describe, test } from 'node:test';
+import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -183,6 +183,8 @@ function start(t, queryTimeout = 30000, extra = {}) {
 }
 
 beforeEach(() => {
+  // A hello that arrived before this case began, such as one an earlier failed case left, is not this case's.
+  for (const x of peers) x.taken = true;
   resetStandInDirectory(fs, STATE);
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
   state([]);
@@ -611,12 +613,16 @@ test('a normal launch returns while the run continues and cancellation by ID sto
       } catch { /* not a record, or it ended before its record was read */ }
     }
   });
-  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', 'hornbook-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
+  // HB_TEST_SLOW_START names a preload that holds the launcher's stager start, to reproduce a launcher slow under load.
+  const slow = process.env.HB_TEST_SLOW_START;
+  const launcherEnv = { ...process.env, HB_ACTOR: '', ...(slow ? { NODE_OPTIONS: `${process.env.NODE_OPTIONS} --require="${slow.replaceAll('\\', '/')}"` } : {}) };
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', 'hornbook-selftest', 'x', '--no-worktree', '--project', p], { env: launcherEnv, windowsHide: true });
   t.after(async () => { if (child.exitCode === null && child.signalCode === null) await endTree(child, { graceMs: 0 }); });
   let stdout = '', stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
-  const code = await within(new Promise((resolve) => child.on('close', resolve)), 'the launcher to exit');
+  // A command the test starts and waits for gets 120 s (docs/testing.md, "Time limits on a busy machine").
+  const code = await within(new Promise((resolve) => child.on('close', resolve)), 'the launcher to exit', 120000);
   assert.equal(code, 0, stderr);
   const result = JSON.parse(stdout);
   assert.equal(result.run, UUID);
@@ -704,4 +710,28 @@ test('a signal before the run id is printed saves the generated task branch proo
   const proof = lines.find((line) => line.run === UUID && line.deliveryLaunch);
   assert.equal(proof.deliveryLaunch.task, 'DH-1');
   assert.match(proof.deliveryLaunch.branch, /^hb\/hornbook-task-\d+$/);
+});
+
+// DH-1237: a run hello that arrived before the case began (an earlier failed case leaves one) is never taken as the case's own.
+// The group's `before` runs ahead of the file's beforeEach, as the earlier case's leftover does.
+describe('a run hello left by an earlier case', () => {
+  let leftover, client;
+  before(async () => {
+    client = net.connect(PIPE);
+    client.on('error', () => {});
+    client.write(JSON.stringify({ role: 'run', pid: DEAD_PID, startTime: 'left over' }) + '\n');
+    leftover = await first(peers, arrived, (y) => y.pid === DEAD_PID, 'the left-over hello');
+    assert.ok(!leftover.taken, 'the hello is untaken when the group starts');
+  });
+  after(() => client.destroy());
+
+  test("a run hello left by an earlier case is not taken as this case's run", async (t) => {
+    const s = start(t);
+    const run = await s.peer('run');
+    assert.notEqual(run, leftover);
+    assert.notEqual(run.pid, DEAD_PID);
+    assert.ok(alive(run.pid), "the case's own run is the one taken");
+    s.signals.emit('SIGINT');
+    assert.equal((await s.done()).status, 'cancelled');
+  });
 });

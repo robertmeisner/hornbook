@@ -68,7 +68,7 @@ test('the playbook states the lane rule under Parallel work and conflicts', () =
 
 test('the guide and the README reference state the lane rule where they describe a lane', () => {
   present(subsection(read('docs/guide/parallel.md'), '### Integrating several tasks in one batch'), LANE_RULE, 'the guide section on integrating a batch');
-  const paragraph = read('docs/readme-reference.md').split('\n').find((l) => l.startsWith('Several tasks at VERIFY are integrated as one batch with `hb lane`'));
+  const paragraph = read('docs/readme-reference.md').split('\n').find((l) => l.includes('Several tasks at VERIFY are integrated as one batch with `hb lane`'));
   assert.ok(paragraph, 'the README reference has its lane paragraph');
   present(paragraph, LANE_RULE, 'the README reference lane paragraph');
 });

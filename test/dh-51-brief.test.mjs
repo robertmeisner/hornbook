@@ -643,8 +643,42 @@ describe('hb brief: the whole project', () => {
       '| **Total** | 3 | 4 | 1h | 1000 | 400 | 600 | 20 | $1.23 |',
       '',
     ].join('\n'));
-    assert.deepEqual(brief(project, { fetch: false, now: NOW, archon: emptyArchon }).spend, { runs: '3', time: '1h', usd: '$1.23' });
-    assert.match(briefText(brief(project, { fetch: false, now: NOW, archon: emptyArchon })), /spend\n {2}runs 3; time 1h; usd \$1\.23/);
+    const b = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.deepEqual(b.spend, { runs: '3', time: '1h', usd: '$1.23', today: { unavailable: 'no active harness in this project' } });
+    assert.match(briefText(b), /spend\n {2}cost record: runs 3; time 1h; usd \$1\.23\n {2}today unavailable: no active harness in this project/);
+  });
+
+  // DH-1180: the spend part names the cost record and, beside the day limits, today's charged USD and list-price
+  // estimate as separate figures; the JSON carries both.
+  test("brief prints today's charged spend and estimate beside the day limits, in text and JSON", () => {
+    const { project } = fixtures.empty();
+    fs.mkdirSync(path.join(project, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'docs/costs.md'), [
+      '| Task | Runs | Workflows | Time | Input all | Cached | Non-cached | Output | USD |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| **Total** | 3 | 4 | 1h | 1000 | 400 | 600 | 20 | $1.23 |',
+      '',
+    ].join('\n'));
+    const release = path.join(project, '.harness/releases/rel-1');
+    fs.mkdirSync(path.dirname(path.join(release, 'archon/hornbook/.shared/limits.json')), { recursive: true });
+    fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
+    writeJsonFile(release, 'release.json', { id: 'rel-1' });
+    writeJsonFile(release, 'archon/hornbook/.shared/limits.json', { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 50, dayTokens: 4000000000, countEstimates: false });
+    writeJsonFile(project, '.harness/active.json', { release: 'rel-1' });
+    const today = new Date().toISOString();
+    fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), [
+      JSON.stringify({ launch: 'L1', run: 'api', billing: 'charged' }),
+      JSON.stringify({ launch: 'L2', run: 'sub', billing: 'estimate' }),
+      '',
+    ].join('\n'));
+    const rows = [
+      runRow('api', { started_at: today, status: 'completed', metadata: { total_tokens_in: 100, total_tokens_out: 0, total_cost_usd: 2 } }),
+      runRow('sub', { started_at: today, status: 'completed', metadata: { total_tokens_in: 10, total_tokens_out: 0, total_cost_usd: 5 } }),
+    ];
+    const b = brief(project, { fetch: false, now: today, archon: archon(rows) });
+    assert.deepEqual(b.spend.today, { usd: 7, chargedUsd: 2, estimateUsd: 5, tokens: 110, runs: 2, dayUsd: 50, dayTokens: 4000000000 });
+    const text = briefText(b);
+    assert.match(text, /spend\n {2}cost record: runs 3; time 1h; usd \$1\.23\n {2}spend today \$2\.00 charged, \$5\.00 estimate of \$50\.00, 110 of 4000000000 tokens, 2 runs/);
   });
 });
 

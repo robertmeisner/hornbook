@@ -9,6 +9,9 @@ import { fastLaneSettings, fastLaneDiff } from '../components/backlog/lib/fast-l
 // Build the delivery fixture once per file and let the case copy it: the build makes repositories and records, and
 // that time belongs to the fixture rather than to the case that runs it (docs/testing.md, "The helpers").
 deliveryFixture({ fastLane: true, delivery: true });
+// These cases check lane selection and delivery, not check admission, so the checks the delivery runs take the
+// documented test settings: no heavy-check slot and no post-check grace (docs/testing.md, "Time limits on a busy machine").
+Object.assign(process.env, { HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
 
 test('fast lane requires explicit valid settings and defaults to conservative limits', () => {
   assert.equal(fastLaneSettings({}).enabled, false);

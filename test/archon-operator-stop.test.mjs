@@ -21,6 +21,9 @@ const originalEnv = Object.fromEntries(['HB_HOME', 'ARCHON_HOME', 'NODE_OPTIONS'
 // Build the delivery fixture once per file and let each case copy it: the build makes repositories and records, and that
 // time belongs to the fixture rather than to whichever case runs first (docs/testing.md, "The helpers").
 deliverProject();
+// These cases check the operator stop, not check admission, so the checks they run take the documented test settings:
+// no heavy-check slot and no post-check grace (docs/testing.md, "Time limits on a busy machine").
+Object.assign(process.env, { HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
 afterEach(() => {
   for (const [key, value] of Object.entries(originalEnv)) {
     if (value === undefined) delete process.env[key];

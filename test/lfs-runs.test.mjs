@@ -28,6 +28,10 @@ const emptyConfig = path.join(root, 'empty.gitconfig');
 fs.writeFileSync(emptyConfig, '');
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1' });
 delete process.env.GIT_LFS_SKIP_SMUDGE;
+// These cases check the LFS setting, not check admission or the stop path, so they take the documented test settings:
+// no heavy-check slot and no post-check grace. The product's limit and defaults stay as they are (docs/testing.md,
+// "Time limits on a busy machine").
+Object.assign(process.env, { HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
 
 const CONTENT = 'the LFS content\n';
 const POINTER = `version https://git-lfs.github.com/spec/v1\noid sha256:${createHash('sha256').update(CONTENT).digest('hex')}\nsize ${CONTENT.length}\n`;

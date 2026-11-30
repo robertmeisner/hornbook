@@ -32,6 +32,10 @@ const HB = path.join(ROOT, 'bin/hb.mjs');
 // The stand-in Archon is this node binary; its digest is the same for every case, and hashing the 126 MB file once per
 // file instead of once per manifest costs less without changing what the lock records.
 const NODE_SHA = sha256(fs.readFileSync(process.execPath));
+// This case checks the private route and the refs each command leaves, not check admission or the stop path, so the
+// checks its delivery runs take the documented test settings: no heavy-check slot and no post-check grace. The
+// product's limits and defaults stay as they are (docs/testing.md, "Time limits on a busy machine").
+Object.assign(process.env, { HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
 const REMOTE = 'hb-private';
 const COORD = 'claude:coord';
 const ID = 'SHOP-1';

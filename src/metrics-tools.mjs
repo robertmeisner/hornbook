@@ -1034,15 +1034,15 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
 
   const tools = [...byTool.entries()]
     .sort(([a], [b]) => cmpStr(a, b))
-    .map(([tool, bucket]) => ({ tool, ...finalizeCallBucket(bucket) }));
+    .map(([tool, bucket]) => ({ tool, ...finalizeCallBucket(bucket, runGaps) }));
 
   const runsRollup = [...byRun.values()]
     .sort((a, b) => cmpStr(a.run, b.run))
-    .map(({ run, workflow, task, bucket }) => ({ run, workflow, task, ...finalizeCallBucket(bucket) }));
+    .map(({ run, workflow, task, bucket }) => ({ run, workflow, task, ...finalizeCallBucket(bucket, runGaps) }));
 
   const tasksRollup = [...byTask.values()]
     .sort((a, b) => compareNullable(a.task, b.task))
-    .map(({ task, bucket }) => ({ task, ...finalizeCallBucket(bucket) }));
+    .map(({ task, bucket }) => ({ task, ...finalizeCallBucket(bucket, runGaps) }));
 
   const stepsRollup = [...byStep.values()]
     .sort((a, b) => cmpStr(a.workflow, b.workflow)
@@ -1051,7 +1051,7 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
       || compareNullable(a.model, b.model)
       || compareNullable(a.effort, b.effort))
     .map(({ workflow, step, provider, model, effort, bucket }) => ({
-      workflow, step, provider, model, effort, ...finalizeCallBucket(bucket),
+      workflow, step, provider, model, effort, ...finalizeCallBucket(bucket, runGaps),
     }));
 
   const stepToolsRollup = [...byStepTool.values()]
@@ -1062,7 +1062,7 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
       || compareNullable(a.effort, b.effort)
       || cmpStr(a.tool, b.tool))
     .map(({ workflow, step, provider, model, effort, tool, bucket }) => ({
-      workflow, step, provider, model, effort, tool, ...finalizeCallBucket(bucket),
+      workflow, step, provider, model, effort, tool, ...finalizeCallBucket(bucket, runGaps),
     }));
 
   const bindingsRollup = [...byBinding.values()]
@@ -1070,7 +1070,7 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
       || compareNullable(a.model, b.model)
       || compareNullable(a.effort, b.effort))
     .map(({ provider, model, effort, bucket }) => ({
-      provider, model, effort, ...finalizeCallBucket(bucket),
+      provider, model, effort, ...finalizeCallBucket(bucket, runGaps),
     }));
 
   const groupKeys = by
@@ -1079,7 +1079,7 @@ export function aggregateToolWindow({ runs, coverage }, [since, until], by, { gr
   if (by && byGroup.has(null)) groupKeys.push(null);
   const groupsRollup = groupKeys.map((key) => ({
     dimensions: groupDimensionsOf(key),
-    ...finalizeCallBucket(byGroup.get(key)),
+    ...finalizeCallBucket(byGroup.get(key), runGaps),
   }));
 
   const kindOrder = { hook: 0, skill: 1, plugin: 2 };

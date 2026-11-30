@@ -64,6 +64,12 @@ process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
 const LANE_FIXTURE_KEY = createHash('sha256').update(fs.readFileSync(new URL(import.meta.url))).digest('hex').slice(0, 12);
 function fixture(opts = {}) {
   const p = sharedSnapshot(`lane ${LANE_FIXTURE_KEY} ${JSON.stringify(opts)}`, () => build(opts));
+  // build() names the release check by absolute path, so each copy must point at its own check script, not the one in the
+  // process that built the template.
+  const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
+  const checks = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
+  checks.test = `"${process.execPath.replaceAll('\\', '/')}" "${path.join(p.project, '.harness/releases/test/check.cjs').replaceAll('\\', '/')}"`;
+  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(checks));
   process.env.LANE_CHECK_COUNTER = path.join(p.root, 'checks.count');
   return p;
 }

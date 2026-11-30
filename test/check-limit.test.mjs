@@ -433,9 +433,12 @@ test('SIGTERM ends the running check, releases the slot after its tree stopped, 
 
 // The release waits in its own process without reaping, so each holder is a helper process, and the supervisor it records
 // is a child of this test, which ends and reaps it. The wait is then decided by the variable: the 5000 ms default gives
-// neither a 100 ms release that returns within 2500 ms nor a release that outlasts it and still removes the slot.
+// neither a 100 ms release that returns within 2500 ms nor a release that outlasts it and still removes the slot. The
+// release's custody scan reads HB_TEST_PROC_ROOT, so it reads an empty list instead of the machine's churning /proc.
 test('HB_TEST_HEAVY_CHECK_STOP_WAIT_MS decides how long a release waits for the check tree to stop', async () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-stop-wait-'));
+  const procs = path.join(dir, 'proc');
+  fs.mkdirSync(procs);
   const helper = path.join(dir, 'holder.mjs');
   fs.writeFileSync(helper, [
     `import fs from 'node:fs';`,
@@ -453,7 +456,7 @@ test('HB_TEST_HEAVY_CHECK_STOP_WAIT_MS decides how long a release waits for the 
     const home = heavyHome(`stop-wait-${name}`);
     const supervisor = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     const began = path.join(dir, `${name}-began`);
-    const env = heavyEnv(home, `run-${name}`, { HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: String(stopWaitMs) });
+    const env = heavyEnv(home, `run-${name}`, { HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: String(stopWaitMs), HB_TEST_PROC_ROOT: procs });
     const child = spawn(process.execPath, [helper, String(supervisor.pid), began], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';

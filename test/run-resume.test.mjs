@@ -360,6 +360,21 @@ describe('refusals land before anything is written or started', () => {
     assert.equal(after_.history.length, before.history.length);
   });
 
+  test('a status read that returns the pre-resume snapshot while the resumed run starts is not reported as a failed resume', async () => {
+    await fresh();
+    flag('resume.completes', 'resume.stale');
+    const r = sourceRun();
+    // The status a read may see while Archon's state write is still on its way: the run exactly as it was before the
+    // resume. The stand-in answers one status read with it, after the supervisor wrote its exit line.
+    fs.writeFileSync(path.join(STATE, 'get.stale'), JSON.stringify(state().runs.find((x) => x.id === r.run)));
+    // The supervisor's spend poll is not this case's subject and must not take the stale read.
+    const result = await recover('resume', r.run, { timing: { ...FAST, spendMs: 60000 } });
+    assert.ok(result.started, result.error);
+    assert.deepEqual([result.started.mode, result.started.status], ['resume', 'completed']);
+    assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
+    assert.equal(fs.existsSync(path.join(r.wt, 'uncommitted.txt')), true, 'the worktree and its uncommitted file are kept');
+  });
+
   test('a run whose resumed attempt stopped stays adoptable, and the adoption becomes its next attempt', async () => {
     await fresh();
     const r = sourceRun();

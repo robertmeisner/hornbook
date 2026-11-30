@@ -83,6 +83,27 @@ if (process.argv.includes('--supervise')) {
   // descendant that inherits its output, so the output stays open until the descendant ends.
   if (sub === 'get') {
     const spend = process.argv.includes('--verbose');
+    // A stale status read: once the resumed run has started, answer with the snapshot taken before the resume, after the
+    // supervisor wrote its exit line, so the read the launcher takes just before Archon's state write is reproduced.
+    if (spend && has('get.stale') && has('resume.started')) {
+      const stale = fs.readFileSync(f('get.stale'), 'utf8');
+      fs.rmSync(f('get.stale'));
+      fs.writeFileSync(f('get.stale.served'), '');
+      const root = process.cwd();
+      const dir = path.join(root, fs.existsSync(path.join(root, '.hornbook')) ? '.hornbook' : '.harness');
+      const exited = () => {
+        try {
+          const logs = fs.readdirSync(dir).filter((n) => /^last-run-.*\\.log$/.test(n))
+            .map((n) => ({ file: path.join(dir, n), at: fs.statSync(path.join(dir, n)).mtimeMs }))
+            .sort((a, b) => b.at - a.at);
+          return logs.length > 0 && /^archon exited /m.test(fs.readFileSync(logs[0].file, 'utf8'));
+        } catch { return false; }
+      };
+      const deadline = Date.now() + 60000;
+      while (!exited() && Date.now() < deadline) sleep(10);
+      fs.writeSync(1, stale);
+      return;
+    }
     if (spend && has('spend.grandchild')) require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(HELLO_GRANDCHILD)}, f('spend-grandchild.pid')], { stdio: 'inherit', cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
     if (has('get.hang') || (spend && has('spend.hang'))) hang();
     const run = state().runs.find((r) => r.id === id) ?? {};
@@ -112,6 +133,13 @@ if (process.argv.includes('--supervise')) {
     // The attempt hb hands the resumed run, which its nodes inherit.
     fs.writeFileSync(f('resume.attempt'), process.env.HB_RESUME_ATTEMPT ?? '(none)');
     fs.writeSync(1, 'Resuming workflow: ' + r.workflow_name + '\\nPath: ' + (r.working_path ?? '') + '\\n\\n');
+    // The stale-read case: this resumed run waits until the launcher's stale status read was answered, so that read is
+    // taken while the run is starting, not before or after it.
+    if (has('resume.stale')) {
+      fs.writeFileSync(f('resume.started'), '');
+      const startDeadline = Date.now() + 60000;
+      while (!has('get.stale.served') && Date.now() < startDeadline) sleep(10);
+    }
     if (has('resume.refuse')) process.exit(1);
     if (has('resume.keep')) { sleep(200); process.exit(0); }
     if (has('resume.completes')) { r.status = 'completed'; r.completed_at = new Date().toISOString(); save(s); process.exit(0); }

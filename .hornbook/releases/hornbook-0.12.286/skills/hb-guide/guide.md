@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.285.
+Applies to builder 0.12.286.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -167,6 +167,10 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Yielded commands](guide/maintainers.md#yielded-commands)
   - [Preparing a local review candidate](guide/maintainers.md#preparing-a-local-review-candidate)
   - [Building a Bun-compiled hb](guide/maintainers.md#building-a-bun-compiled-hb)
+
+## Subscription quota
+
+`hb brief` and `hb doctor` read the quota each subscription account exposes locally, with no network call: Codex's `rate_limits` in its session files, and Claude Code's usage-limit report in the config folder the runs use. Each account gets one row with its used percent, remaining share, window and reset in ISO form, or `unknown` when no readable record exists. Both warn at 80% used and more strongly at 95% used or when a limit is reached. A reading expires once its reset time passes and is ignored when older than seven days. `hb pump` starts at most one new run of a workflow whose mapped steps use an account at or above 80% used, and none at or above 95% or at a reached limit, until the reset; it names the account, the reading and the reset once and records the readings as `quota.json` in the project's state folder. DeepSeek steps and ambient-key model sets such as `work-claude` never pace on a Claude subscription reading.
 
 ## What it does not promise
 

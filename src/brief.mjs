@@ -14,6 +14,7 @@ import { uiStateText } from './ui-state.mjs';
 import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
+import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -490,7 +491,7 @@ function defaultArchon(project, limit = 100) {
 // `as` (a host:name, or null for an unnamed caller) adds the `you` part: the caller's role and next step. The CLI always
 // passes it; a caller that leaves it out gets the parts as before. `ui` is the already-resolved src/ui-state.mjs answer
 // (the one health read is async and happens before this read-only, synchronous read of the rest).
-export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui } = {}) {
+export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, env = process.env } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
   // One fetch of the remote that holds the project's Hornbook refs (origin, or the private workflow route), so release
@@ -548,6 +549,10 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     release, runs, staleBranches, backlog, changed,
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendParts(project, { listing, listErr, get: (id) => client.get(id, { verbose: true }) })),
+    quota: part(() => {
+      const { rows } = readQuota({ env, now: Date.parse(now) || Date.now() });
+      return { rows, warnings: quotaWarnings(rows) };
+    }),
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks)),
     ...(you && { you }),
@@ -670,6 +675,12 @@ function spendRows(spend) {
   return [`  cost record: runs ${spend.runs ?? '-'}; time ${spend.time ?? '-'}; usd ${spend.usd ?? '-'}`, ...today];
 }
 
+function quotaRows(quota) {
+  const unavailable = unavailableRows(quota);
+  if (unavailable) return unavailable;
+  return [...(quota.rows ?? []).map((row) => `  ${quotaLine(row)}`), ...(quota.warnings ?? []).map((w) => `  warn ${w}`)];
+}
+
 function rulesRows(rules) {
   const unavailable = unavailableRows(rules);
   if (unavailable) return unavailable;
@@ -699,6 +710,7 @@ export function briefText(result) {
   else lines.push(result.backlog?.text ?? 'unavailable: the backlog part is missing');
   section(lines, 'changed', changedRows(result.changed));
   section(lines, 'spend', spendRows(result.spend));
+  if (result.quota) section(lines, 'quota', quotaRows(result.quota));
   section(lines, 'rules', rulesRows(result.rules));
   section(lines, 'goals', goalsRows(result.goals));
   return lines.join('\n');

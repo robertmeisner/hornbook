@@ -45,6 +45,9 @@ const KEY = /^(?:([A-Za-z0-9_-]+)\.)?([A-Za-z0-9_*-]+)$/;
 // when it is unset, as it does for a vendor's key.
 const SET_ROUTE_KEYS = { 'work-claude': 'ANTHROPIC_API_KEY' };
 const routeKey = (modelSource) => SET_ROUTE_KEYS[String(modelSource ?? '').replace(/^set:/, '')] ?? null;
+// The ambient-key variable a model set authenticates its Claude steps with (work-claude), or null for any other source.
+// A route that sets it is not the Claude subscription, so its steps are never paced by a Claude quota reading.
+export const ambientKey = (modelSource) => routeKey(modelSource);
 
 // DeepSeek's Anthropic-compatible API; Claude steps reach it when hb run points the Archon process at it.
 export const DEEPSEEK = { url: 'https://api.deepseek.com/anthropic', key: 'DEEPSEEK_API_KEY', background: 'deepseek-flash' };

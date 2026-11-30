@@ -38,7 +38,7 @@ A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats the
 - Never edit generated paths: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/hornbook`, or the active project state folder and lock (normally `.hornbook/` and `hornbook.lock.json`).
 - Work by hand only in an emergency the harness cannot handle (a refusal the task itself must fix, a missing workflow, an outage), after `hb task lesson <text> --task <id> --as <you>` records the block.
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give its person steps to the person.
-- Models: `workflow-models.yaml` beside `hornbook.json` takes precedence over `modelSet`. See "Choosing the model for each step" in `guide.md`. After editing `checks` or `modelSet`, run `hb build --bump patch` and `hb apply`.
+- Models: `workflow-models.yaml` beside `hornbook.json` wins over `modelSet`; `providerProfiles` compiles profiles into variants. See `guide.md`. After editing, run `hb build --bump patch` and `hb apply`.
 - A PO declines this version of a task with `hb task ready <id> --decline` (it stays open), or closes a task the project will not do with `hb task close <id> --kind <kind> --reason "<one sentence>"` (status CLOSED; `hb task reopen` brings it back).
 - Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-batch` for several tasks at once.
 - `hb-archon` is for people who create or change harness workflows; add it with `hb component enable authoring`, then `hb upgrade`.
@@ -75,13 +75,13 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.286`.
-- Lock fingerprint: `0317b68852ab3b8fb7a86afb642d646a69f3c45f18eb57b599840d4739d16aaa`.
-- Builder version: `0.12.286`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.294`.
+- Lock fingerprint: `e5c21864845c1332b81bc6a7e3a9cc70197830ca65e8c93feab8ef7769461d59`.
+- Builder version: `0.12.294`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
-- `archon`: tool, version 0.14.0, enabled.
+- `archon`: tool, version 0.17.1, enabled.
 - `rtk`: tool, version 1.2.1, enabled.
 - `ponytail`: plugin, version 5.3.3, enabled.
 - `egm`: plugin, version 0.1.1, enabled.
@@ -89,10 +89,10 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-f4018fb8f7e9, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-1950fc3a1343, enabled.
-- `backlog`: backlog, version local-17191e5a778b, enabled.
-- `delivery`: plugin, version local-afda29209710, enabled.
-- `workflows`: workflows, version local-07f56e5bdb35, enabled.
-- `authoring`: skills, version local-d95368ba3dd5, enabled.
+- `backlog`: backlog, version local-19c5e62c033b, enabled.
+- `delivery`: plugin, version local-66f156d8636e, enabled.
+- `workflows`: workflows, version local-bb8bd790aa8a, enabled.
+- `authoring`: skills, version local-b49c1068d111, enabled.
 
 ### Workflows
 

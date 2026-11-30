@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
-import { buildBatch, checkRun, checkSpend, renderedSteps, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
+import { buildBatch, checkRun, checkSpend, deepseekReader, deepseekSpend, renderedSteps, runModes, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, capSteps } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { printDoctor } from '../src/doctor.mjs';
@@ -19,6 +19,7 @@ import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { statePath } from '../src/names.mjs';
 import { guideText } from './guide-text.mjs';
+import { preparedProviderReceipt, requirePrepared } from './archon-fixtures.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -115,17 +116,28 @@ const node = (nodeId, kind, { usd, tokens, state = 'completed', start = 0, error
 });
 const agent = (id, usd, tokens, o = {}) => node(id, 'agent', { usd, tokens, ...o });
 const gate = { nodeId: 'gate', state: 'completed' };
+// A DeepSeek step: claude/deepseek-flash with its own token split, start and Claude CLI figure.
+const DS_SPLIT = { input: 2_000_000, cacheRead: 1_000_000, output: 1_000_000 };
+const dsNode = (nodeId, start, split, cost, state = 'completed') => ({
+  nodeId, state, startedAt: start, durationMs: 1000,
+  execution: { node: { id: nodeId, kind: 'agent' }, binding: { provider: 'claude', model: { requested: 'deepseek-flash' } },
+    spend: { tokens: { source: 'provider', value: { ...split, cacheWrite: 0 } }, costUsd: { source: 'provider', value: cost } } },
+});
 
 // --- limits.mjs, pure ---
 
 describe('limits', () => {
   test('defaults, merge over them and validation that names the key', () => {
-    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 });
+    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000, countEstimates: false });
     assert.deepEqual(resolveLimits(), DEFAULT_LIMITS);
     assert.deepEqual(resolveLimits({ runUsd: 12.5 }), { ...DEFAULT_LIMITS, runUsd: 12.5 });
     for (const v of [0, -1, '10', null, Infinity, NaN, true]) {
       assert.throws(() => resolveLimits({ dayUsd: v }, 'harness.json'), /^Error: harness\.json: limits\.dayUsd must be a positive finite number/);
     }
+    // DH-1180: countEstimates is the one non-numeric limit, a boolean that defaults to false.
+    assert.equal(resolveLimits().countEstimates, false);
+    assert.equal(resolveLimits({ countEstimates: true }).countEstimates, true);
+    for (const v of ['yes', 1, null]) assert.throws(() => resolveLimits({ countEstimates: v }, 'harness.json'), /harness\.json: limits\.countEstimates must be true or false/);
     assert.throws(() => resolveLimits({ foo: 1 }, 'harness.json'), /harness\.json: limits\.foo is not a limit/);
     assert.throws(() => resolveLimits({ stepUsd: 31 }, 'harness.json'), /harness\.json: limits\.stepUsd \(31\) must not exceed limits\.runUsd \(30\)/);
     for (const v of [null, [], 'x']) assert.throws(() => resolveLimits(v, 'harness.json'), /harness\.json: limits must be an object/);
@@ -142,10 +154,75 @@ describe('limits', () => {
       { nodeId: 'old', state: 'completed' },
     ] });
     assert.deepEqual(s, {
-      usd: 3.25, tokens: 1800, last: 'implement', unmetered: ['quiet'],
+      usd: 3.25, chargedUsd: 3.25, estimateUsd: 0, tokens: 1800, last: 'implement', unmetered: ['quiet'],
       nodes: { plan: { usd: 2.25, tokens: 1000 }, review: { usd: 0, tokens: 500 }, implement: { usd: 1, tokens: 300 } },
     });
-    assert.deepEqual(runSpend({ nodes: [node('a', 'exec'), { nodeId: 'b', state: 'failed' }] }), { usd: 0, tokens: 0, nodes: {}, unmetered: [], last: null });
+    assert.deepEqual(runSpend({ nodes: [node('a', 'exec'), { nodeId: 'b', state: 'failed' }] }), { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, nodes: {}, unmetered: [], last: null });
+  });
+
+  // DH-1180: a subscription run's provider USD is a list-price estimate; an API run's is a charge. `usd` stays the total.
+  test('a subscription run records its provider USD as the estimate and an API run as the charge', () => {
+    const detail = { nodes: [agent('plan', 2.25, 1000), agent('review', 1.5, 500, { start: 5 })] };
+    const estimate = runSpend(detail, 'estimate');
+    assert.deepEqual([estimate.usd, estimate.chargedUsd, estimate.estimateUsd], [3.75, 0, 3.75]);
+    assert.deepEqual([estimate.nodes.plan.usd, estimate.nodes.review.usd], [2.25, 1.5]);
+    const charged = runSpend(detail, 'charged');
+    assert.deepEqual([charged.usd, charged.chargedUsd, charged.estimateUsd], [3.75, 3.75, 0]);
+    // A run with no recorded charge mode counts as charged, the conservative default.
+    assert.deepEqual([runSpend(detail).chargedUsd, runSpend(detail).estimateUsd], [3.75, 0]);
+  });
+
+  // DH-1223: a DeepSeek node is charged its table price; the CLI figure is kept apart and no cap counts it.
+  test('runSpend charges a DeepSeek node its table price and keeps the CLI figure as cliEstimateUsd', () => {
+    const detail = { nodes: [dsNode('plan', '2026-11-30T02:00:00.000Z', DS_SPLIT, 54.39)] };
+    const s = runSpend(detail);
+    assert.deepEqual([s.usd, s.chargedUsd, s.estimateUsd, s.cliEstimateUsd], [1.506, 1.506, 0, 54.39]);
+    assert.deepEqual(s.nodes.plan, { usd: 1.506, tokens: 3_000_000, cliEstimateUsd: 54.39 });
+    // A subscription run still counts its provider figure as the estimate.
+    const est = runSpend(detail, 'estimate');
+    assert.deepEqual([est.chargedUsd, est.estimateUsd, est.usd], [0, 1.506, 1.506]);
+    // A missing or invalid split keeps today's provider figure.
+    const bad = runSpend({ nodes: [dsNode('plan', '2026-11-30T02:00:00.000Z', { input: 10, cacheRead: 20, output: 0 }, 54.39)] });
+    assert.deepEqual([bad.chargedUsd, bad.nodes.plan.usd, bad.cliEstimateUsd], [54.39, 54.39, 54.39]);
+  });
+
+  // DH-1236: a loop Archon records as one aggregate is priced once, through the aggregate, not again through its children.
+  test('runSpend counts an aggregate loop once and skips its children (refine-cycle)', () => {
+    const at = '2026-11-30T02:00:00.000Z';
+    const aggregate = dsNode('refine-cycle', at, { input: 2_254_240, cacheRead: 1_936_640, output: 24_923 }, 0);
+    aggregate.execution.node.kind = 'loop';
+    aggregate.execution.accounting = 'aggregate';
+    aggregate.execution.spend.costUsd = { source: 'unavailable', reason: 'incomplete' };
+    const draft = dsNode('refine-cycle.draft', at, { input: 500_000, cacheRead: 400_000, output: 9_000 }, 1);
+    const grill = dsNode('refine-cycle.grill-risk', at, { input: 352_089, cacheRead: 300_000, output: 4_000 }, 0.5);
+    const s = runSpend({ nodes: [aggregate, draft, grill] });
+    assert.deepEqual([s.usd, s.tokens, Object.keys(s.nodes)], [0.136807, 2_279_163, ['refine-cycle']]);
+    // Pricing the children too would give 0.202234 and 3,144,252.
+    const twice = runSpend({ nodes: [{ ...aggregate, execution: { ...aggregate.execution, accounting: undefined } }, draft, grill] });
+    assert.deepEqual([Number(twice.usd.toFixed(6)), twice.tokens], [0.202234, 3_144_252]);
+    // A Claude loop's completed aggregate can report no USD (`incomplete`, run c9859315) while a child does: the run keeps
+    // the child's USD rather than reporting $0, as it did before the aggregate rule.
+    const claudeLoop = { ...aggregate, execution: { ...aggregate.execution, binding: undefined } };
+    const fallback = runSpend({ nodes: [claudeLoop, agent('refine-cycle.draft', 1, 509_000), agent('refine-cycle.grill-risk', null, 356_089)] });
+    assert.deepEqual([fallback.usd, fallback.tokens, Object.keys(fallback.nodes)],
+      [1, 3_144_252, ['refine-cycle', 'refine-cycle.draft', 'refine-cycle.grill-risk']]);
+  });
+
+  // DH-1180: the launch-time decision itself, not only the billing parameter the other cases pass.
+  test('chargeMode calls a Claude step on a per-token API route charged and a subscription login an estimate', async () => {
+    const { chargeMode, CLAUDE_CHARGE_VARS } = await import('../src/limits.mjs');
+    const { runChargeMode } = await import('../src/archon.mjs');
+    assert.equal(chargeMode(['claude'], {}), 'estimate');
+    for (const key of CLAUDE_CHARGE_VARS) assert.equal(chargeMode(['claude'], { [key]: 'x' }), 'charged', key);
+    assert.equal(chargeMode(['pi'], {}), 'charged');
+    assert.equal(chargeMode(['codex'], {}), 'charged');
+    assert.equal(chargeMode(['claude', 'pi'], {}), 'charged');
+    // Only the launched workflow's own picks decide: a Pi vendor in another workflow does not mark a Claude run charged.
+    const mixed = { archon: { models: { 'claude-wf': { a: { provider: 'claude' } }, 'pi-wf': { b: { provider: 'pi' } } } } };
+    assert.equal(runChargeMode(mixed, {}, 'claude-wf'), 'estimate');
+    assert.equal(runChargeMode(mixed, {}, 'pi-wf'), 'charged');
+    assert.equal(runChargeMode({ archon: { models: { w: { a: { provider: 'claude' }, b: { provider: 'pi' } } } } }, {}, 'w'), 'charged');
+    assert.equal(runChargeMode({ archon: { provider: 'claude' } }, { ANTHROPIC_API_KEY: 'key' }, 'w'), 'charged');
   });
 
   test('daySpend counts this local day only, sums runs without totals from their nodes, and none on a scope fallback', () => {
@@ -159,9 +236,75 @@ describe('limits', () => {
     ] };
     const asked = [];
     const get = (id) => { asked.push(id); return { nodes: [agent('x', 2, 300)] }; };
-    assert.deepEqual(daySpend(listing, get, now), { usd: 3.5, tokens: 1555, runs: 3 });
+    assert.deepEqual(daySpend(listing, get, now), { usd: 3.5, chargedUsd: 3.5, estimateUsd: 0, tokens: 1555, runs: 3 });
     assert.deepEqual(asked, ['b']);
-    assert.deepEqual(daySpend({ ...listing, scopeFallback: true }, () => assert.fail('no detail'), now), { usd: 0, tokens: 0, runs: 0 });
+    assert.deepEqual(daySpend({ ...listing, scopeFallback: true }, () => assert.fail('no detail'), now), { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, runs: 0 });
+  });
+
+  // DH-1180: the day splits each run by its launch line's charge mode; a run with no record counts as charged.
+  test('daySpend puts a subscription run in the estimate and an API run in the charge, from the charge mode it is given', () => {
+    const now = new Date(2026, 10, 5, 15, 0);
+    const at = new Date(2026, 10, 5, 9, 0).toISOString();
+    const listing = { runs: [
+      { id: 'api', started_at: at, metadata: { total_tokens_in: 100, total_tokens_out: 10, total_cost_usd: 2 } },
+      { id: 'sub', started_at: at, metadata: {} },
+      { id: 'outside', started_at: at, metadata: { total_tokens_in: 1, total_tokens_out: 0, total_cost_usd: 0.5 } },
+    ] };
+    const billing = new Map([['api', 'charged'], ['sub', 'estimate']]);
+    const day = daySpend(listing, () => ({ nodes: [agent('x', 5, 300)] }), now, (id) => billing.get(id) ?? 'charged');
+    assert.deepEqual(day, { usd: 7.5, chargedUsd: 2.5, estimateUsd: 5, tokens: 411, runs: 3 });
+  });
+
+  // DH-1223: a finished DeepSeek run counts at its run-log price and tokens; a running one is read from Archon.
+  test("daySpend counts a finished DeepSeek run at its log price and a running one from Archon", () => {
+    const now = new Date(2026, 10, 30, 15, 0);
+    const at = '2026-11-30T09:00:00.000Z';
+    const listing = { runs: [
+      { id: 'done', started_at: at, metadata: { total_tokens_in: 3_000_000, total_tokens_out: 1_000_000, total_cost_usd: 54.39 } },
+      { id: 'live', started_at: at, metadata: {} },
+    ] };
+    const seen = [];
+    const get = (id) => { seen.push(id); return { nodes: [dsNode(id, at, DS_SPLIT, 54.39)] }; };
+    const deepseekOf = (id) => (id === 'done' ? { usd: 1.506, tokens: 4_000_000 } : id === 'live' ? { running: true } : null);
+    assert.deepEqual(daySpend(listing, get, now, () => 'charged', deepseekOf), { usd: 3.012, chargedUsd: 3.012, estimateUsd: 0, tokens: 7_000_000, runs: 2 });
+    assert.deepEqual(seen, ['live']);
+  });
+
+  // DH-1223: the run log names each DeepSeek run's route, and a finished one's priced USD and tokens.
+  test('runModes, deepseekSpend and deepseekReader read the launch and verdict lines', () => {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'deepseek-log-'));
+    fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
+    const log = [
+      { launch: 'L', run: 'ds', deepseek: true, billing: 'charged' },
+      { launch: 'L2', run: 'plain' },
+      { launch: 'L3', run: 'live', deepseek: true },
+      // A paused line is not a run's price: the run is still going, and a later final line prices it.
+      { launch: 'L4', run: 'paused', deepseek: true },
+      { launch: 'L5', run: 'resumed', deepseek: true },
+      { run: 'ds', verdict: 'passed', deepseek: true, usd: 1.506, tokens: 4_000_000 },
+      { run: 'plain', verdict: 'passed', usd: 54.39, tokens: 10 },
+      { run: 'live', limitsLive: { runUsd: 30, dayUsd: 1000 } },
+      { run: 'paused', verdict: 'paused', deepseek: true, usd: 38.19, tokens: 5_000_000 },
+      { run: 'resumed', verdict: 'paused', deepseek: true, usd: 10, tokens: 1 },
+      { run: 'resumed', verdict: 'passed', deepseek: true, usd: 1.506, tokens: 4_000_000 },
+      'not json {',
+    ];
+    fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${log.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n')}\n`);
+    assert.deepEqual(runModes(dir), new Map([['ds', 'deepseek'], ['plain', null], ['live', 'deepseek'], ['paused', 'deepseek'], ['resumed', 'deepseek']]));
+    assert.deepEqual(deepseekSpend(dir), new Map([['ds', { usd: 1.506, tokens: 4_000_000 }], ['resumed', { usd: 1.506, tokens: 4_000_000 }]]));
+    const of = deepseekReader(dir);
+    assert.deepEqual([of('ds'), of('live'), of('plain'), of('paused'), of('resumed')],
+      [{ usd: 1.506, tokens: 4_000_000 }, { running: true }, null, { running: true }, { usd: 1.506, tokens: 4_000_000 }]);
+  });
+
+  // DH-1180: both engine homes can list one run (a run in the project's own run log is evidence for each home), and the
+  // day must count it once. Two distinct runs in two homes both count, which test/archon-provider-move.test.mjs pins.
+  test('a run both engine homes list is counted once in the day', () => {
+    const now = new Date(2026, 10, 5, 15, 0);
+    const at = new Date(2026, 10, 5, 9, 0).toISOString();
+    const row = { id: 'shared', started_at: at, metadata: { total_tokens_in: 100, total_tokens_out: 10, total_cost_usd: 2 } };
+    const detail = () => assert.fail('a recorded total needs no detail read');
+    assert.deepEqual(daySpend([{ runs: [row] }, { runs: [row] }], detail, now), { usd: 2, chargedUsd: 2, estimateUsd: 0, tokens: 110, runs: 1 });
   });
 
   test('overLimit, capStop, dayRefusal and the doctor line', () => {
@@ -179,7 +322,24 @@ describe('limits', () => {
     assert.equal(capStop([agent('a', 1, 1, { state: 'failed', error: 'other' })]), null);
     assert.equal(dayRefusal({ usd: 999.99, tokens: 0, runs: 2 }, L), null);
     assert.match(dayRefusal({ usd: 0, tokens: 4000000000, runs: 2 }, L), /4000000000 of 4000000000 tokens, across 2 runs/);
-    assert.equal(spendLine({ usd: 0, tokens: 0, runs: 0 }, L), 'spend today $0.00 of $1000.00, 0 of 4000000000 tokens, 0 runs');
+    assert.equal(spendLine({ usd: 0, tokens: 0, runs: 0 }, L), 'spend today $0.00 charged, $0.00 estimate of $1000.00, 0 of 4000000000 tokens, 0 runs');
+    assert.equal(spendLine({ chargedUsd: 2, estimateUsd: 5, tokens: 10, runs: 1 }, L), 'spend today $2.00 charged, $5.00 estimate of $1000.00, 10 of 4000000000 tokens, 1 runs');
+  });
+
+  // DH-1180: the money caps count charged USD; the list-price estimate counts only with limits.countEstimates.
+  test('overLimit and dayRefusal compare charged USD, or charged plus estimate with countEstimates', () => {
+    const run = { usd: 12, chargedUsd: 2, estimateUsd: 10, tokens: 0, last: 'plan' };
+    const limits = { ...DEFAULT_LIMITS, runUsd: 5, dayUsd: 5 };
+    assert.equal(overLimit({ run }, limits), null);
+    assert.equal(overLimit({ run }, { ...limits, countEstimates: true }), 'run limit $12.00 of $5.00 reached after step plan');
+    const dayBefore = { usd: 4, chargedUsd: 4, estimateUsd: 0, tokens: 0 };
+    const dayLimits = { ...DEFAULT_LIMITS, runUsd: 100, dayUsd: 5 };
+    assert.equal(overLimit({ run, dayBefore }, dayLimits), 'daily limit $6.00 of $5.00 reached after step plan');
+    const est = { ...run, chargedUsd: 0, estimateUsd: 10 };
+    assert.equal(overLimit({ run: est, dayBefore }, dayLimits), null);
+    assert.equal(overLimit({ run: est, dayBefore }, { ...dayLimits, countEstimates: true }), 'daily limit $14.00 of $5.00 reached after step plan');
+    assert.equal(dayRefusal({ chargedUsd: 4.99, estimateUsd: 100, tokens: 0, runs: 1 }, limits), null);
+    assert.match(dayRefusal({ chargedUsd: 4.99, estimateUsd: 100, tokens: 0, runs: 1 }, { ...limits, countEstimates: true }), /today's spend for this project is \$104\.99 of \$5\.00/);
   });
 });
 
@@ -293,11 +453,20 @@ describe('builds beside runs', { concurrency: true }, () => {
     test('a release has the defaults, or the base profile and the project merged key by key', async () => {
       const plain = await buildRelease(tiny());
       // DH-1051: a release with a workflows component records every capped Claude step, with the configured cap until runs measure it.
-      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000, stepCaps: { w: {} } });
+      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { ...DEFAULT_LIMITS, stepCaps: { w: {} } });
       const profile = fs.mkdtempSync(path.join(root, 'profile-'));
       writeJson(path.join(profile, 'harness.json'), { name: 'base', version: '0.1.0', limits: { dayUsd: 100 }, components: {} });
       const merged = await buildRelease(tiny({ extend: profile, limits: { runUsd: 10 } }));
       assert.deepEqual(readJson(path.join(merged.dir, LIMITS_FILE)), { ...DEFAULT_LIMITS, dayUsd: 100, runUsd: 10, stepCaps: { w: {} } });
+    });
+
+    // DH-1180: countEstimates is accepted, defaults to false and rides into the release's limits record.
+    test('a release carries limits.countEstimates, false by default and true when the project asks', async () => {
+      const plain = await buildRelease(tiny());
+      assert.equal(readJson(path.join(plain.dir, LIMITS_FILE)).countEstimates, false);
+      const asks = await buildRelease(tiny({ limits: { countEstimates: true } }));
+      assert.equal(readJson(path.join(asks.dir, LIMITS_FILE)).countEstimates, true);
+      await assert.rejects(buildRelease(tiny({ limits: { countEstimates: 'yes' } })), /limits\.countEstimates must be true or false/);
     });
 
     test('a bad limit fails the build, names the key and writes no release', async () => {
@@ -420,13 +589,11 @@ describe('builds beside runs', { concurrency: true }, () => {
       const named = new Set(WORKFLOWS.flatMap((w) => [...text(claude, w).matchAll(/^ +skills: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((x) => x.trim()))));
       for (const s of named) writeFile(path.join(project, '.claude/skills', s, 'SKILL.md'), `---\nname: ${s}\ndescription: stub\n---\nstub\n`);
       // The test's own Archon home (temp-root) starts with no provider plugins, and `provider add` downloads one. Validation
-      // reads only the provider's install receipt, so a version-matched Claude receipt (based on a repository fixture,
-      // see test/fixtures/archon/provider-claude/README.md) goes into that home: no network, and the person's home is not read.
+      // reads only the provider's install receipt, so the matching-tag Claude receipt staged beside the pinned engine
+      // (test/archon-fixtures.mjs) goes into that home: no network, and the person's home is not read.
       const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
       fs.mkdirSync(path.dirname(receipt), { recursive: true });
-      const provider = readJson(path.join(ROOT, 'test/fixtures/archon/provider-claude/receipt.json'));
-      provider.descriptor.version = repoArchon.version;
-      writeJson(receipt, provider);
+      fs.copyFileSync(requirePrepared(preparedProviderReceipt(repoArchon.version), `the Archon ${repoArchon.version} Claude provider receipt`), receipt);
       const validate = (w) => new Promise((resolve) => {
         const child = spawn(archon, ['validate', 'workflows', w, '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
         let output = '';
@@ -475,9 +642,13 @@ describe('builds beside runs', { concurrency: true }, () => {
     const builder = builderIdentity();
     importHost(ROOT, builder, { HB_HOME: home });
     let baseline;
-    const useLimits = (own) => {
+    const useLimits = (own, workflow) => {
       if (own) writeJson(limitsFile, { ...DEFAULT_LIMITS, ...own }); else fs.rmSync(limitsFile, { force: true });
+      // A workflow text replaces w's rendered workflow for this test; the next beforeEach writes the plain one back.
+      const facts = writeWorkflows(REL, { w: ['gate'] }, workflow ? { w: workflow } : {});
       const release = readJson(path.join(REL, 'release.json'));
+      release.gates = facts.gates;
+      release.sessions = facts.sessions;
       const surface = '.archon/workflows/hornbook/.shared/limits.json';
       for (const dir of [p, wt]) fs.rmSync(path.join(dir, surface), { force: true });
       installWorkflows(p, REL);
@@ -501,10 +672,24 @@ describe('builds beside runs', { concurrency: true }, () => {
     const detail = (status, nodes) => ({ checkout_baseline: { commit: baseline }, id: RUN, workflow_name: 'w', status, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), working_path: wt, nodes, metadata: {}, started_at: '2026-11-05T12:00:00.000Z', completed_at: '2026-11-05T12:05:00.000Z' });
     const today = (id, usd, tokens = 0) => ({ id, workflow_name: 'w', status: 'completed', started_at: new Date().toISOString(), metadata: { total_tokens_in: tokens, total_tokens_out: 0, total_cost_usd: usd } });
     const runsLog = () => fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    // A workflow with one DeepSeek step: a run of it is a DeepSeek run from launch.
+    const DEEPSEEK_WORKFLOW = `name: w
+provider: claude
+model: test
+effort: high
+nodes:
+  - id: gate # hb:gate
+    bash: "true"
+  - id: plan
+    provider: claude
+    model: deepseek-flash
+    context: fresh
+    prompt: hi
+`;
 
     // Runs w in this process with a fast poll; stderr lines are kept. The stand-in run lasts ms, or until hb ends it (hold),
     // or until answers polls are answered. Both waits end at 120,000 ms, and then the test fails naming that limit.
-    async function go(t, { polls = [{ nodes: [] }], final, ms = 0, hold = false, answers = 0 } = {}) {
+    async function go(t, { polls = [{ nodes: [] }], final, ms = 0, hold = false, answers = 0, onNamed } = {}) {
       put('polls.json', polls.map((d) => ({ status: 'running', ...d })));
       put('final.json', final);
       put('run.ms', ms);
@@ -513,7 +698,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       const errors = [];
       t.mock.method(console, 'error', (m) => errors.push(String(m)));
       t.mock.method(console, 'log', () => {});
-      const done = await runWorkflow(p, 'w', 'x', { noWorktree: true, signals: new EventEmitter(), queryTimeout: 30000, pollMs: 50 }).then((value) => ({ value }), (error) => ({ error }));
+      const done = await runWorkflow(p, 'w', 'x', { noWorktree: true, signals: new EventEmitter(), queryTimeout: 30000, pollMs: 50, ...(onNamed && { onNamed }) }).then((value) => ({ value }), (error) => ({ error }));
       t.mock.restoreAll();
       const limit = path.join(STATE, 'limit.json');
       if (fs.existsSync(limit)) {
@@ -707,6 +892,27 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.deepEqual([a.r.verdict, a.r.problems, a.r.exitCode], ['passed', [], 0]);
       });
 
+      // DH-1180: a raised money cap reaches a run that is going at its next spend check; its final check uses the
+      // effective limits the supervisor recorded. The run is launched under dayUsd 60, and the release active during
+      // the run raises it to 300, so reaching 70 neither stops it nor blocks it.
+      test('a run launched under dayUsd 60 reaches 70 after the active release raised it to 300 and ends passed', async (t) => {
+        useLimits({ runUsd: 1000, dayUsd: 60 });
+        const nodes = [agent('first', 70, 10)];
+        const raise = () => {
+          const dir = path.join(p, '.harness/releases/test2');
+          fs.mkdirSync(dir, { recursive: true });
+          writeJson(path.join(dir, LIMITS_FILE), { ...DEFAULT_LIMITS, runUsd: 1000, dayUsd: 300 });
+          writeJson(path.join(dir, 'release.json'), { ...readJson(path.join(REL, 'release.json')), id: 'test2' });
+          writeJson(path.join(p, '.harness/active.json'), { release: 'test2' });
+        };
+        const { r, stopped } = await go(t, { polls: [{ nodes }], final: detail('completed', [...nodes, gate]), answers: 1, onNamed: raise });
+        assert.deepEqual(stopped, []);
+        assert.equal(r.verdict, 'passed', r.problems.join('; '));
+        assert.equal(r.stopped, null);
+        const live = runsLog().filter((line) => line.run === RUN && line.limitsLive).at(-1);
+        assert.deepEqual([live.limitsLive.runUsd, live.limitsLive.dayUsd], [1000, 300]);
+      });
+
       test('a step stopped at its cap is reported from Archon\'s node error alone', async (t) => {
         const capped = agent('first', 0.03, 10, { state: 'failed', error: 'Claude Code stopped: exceeded cost cap of $0.02.' });
         put('final.json', detail('failed', [capped, { nodeId: 'gate', state: 'skipped' }]));
@@ -743,6 +949,54 @@ describe('builds beside runs', { concurrency: true }, () => {
       });
     });
 
+    // DH-1236: every run hb starts records its route at launch, so hb deliver and hb probe --run DeepSeek runs read as DeepSeek while they go.
+    describe('the launch route', () => {
+      test('a run of a DeepSeek workflow writes deepseek on its launch line, read as DeepSeek while it goes', async (t) => {
+        useLimits(null, DEEPSEEK_WORKFLOW);
+        let seen;
+        const { r } = await go(t, { polls: [{ nodes: [] }], final: detail('completed', [gate]), answers: 1, onNamed: () => {
+          const first = runsLog().find((line) => line.run === RUN);
+          seen = { deepseek: first?.deepseek, mode: runModes(p).get(RUN) };
+        } });
+        assert.deepEqual(seen, { deepseek: true, mode: 'deepseek' });
+        assert.equal(r.verdict, 'passed', r.problems.join('; '));
+      });
+    });
+
+    // DH-1236: the launch line alone decides a run's route, so a re-check never re-prices a record made before the pricing.
+    describe('the run record route', () => {
+      test('verifyRun prices a run only when its launch line marks it DeepSeek; an unmarked record keeps the CLI figure', () => {
+        const at = '2026-11-30T02:00:00.000Z';
+        const deep = {
+          ...detail('completed', [dsNode('plan', at, DS_SPLIT, 5), gate]),
+          metadata: { total_tokens_in: 3_000_000, total_cache_read_tokens: 1_000_000, total_tokens_out: 1_000_000, total_cost_usd: 5 },
+        };
+        // Marked at launch: the record's cost is the table price, and the CLI figure stays as cliEstimateUsd.
+        fresh();
+        fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: RUN, deepseek: true })}\n`);
+        provenance();
+        put('final.json', deep);
+        const marked = verifyRun(p, RUN, 'w');
+        assert.deepEqual([marked.costUsd, marked.deepseek, marked.cliEstimateUsd, marked.spend.usd], [1.506, true, 5, 1.506]);
+        assert.deepEqual(deepseekSpend(p).get(RUN), { usd: 1.506, tokens: 3_000_000 });
+        // The same detail with no launch line: DeepSeek bindings alone do not re-price an older record.
+        fresh();
+        provenance();
+        put('final.json', deep);
+        const plain = verifyRun(p, RUN, 'w');
+        assert.deepEqual([plain.costUsd, plain.deepseek, plain.cliEstimateUsd], [5, undefined, undefined]);
+        assert.equal(plain.tokens.nodes[0].costUsd, 5);
+        assert.equal(plain.tokens.total.costUsd, 5);
+        assert.equal(plain.spend.usd, 5);
+        assert.deepEqual(plain.spend.nodes.plan, { usd: 5, tokens: 3_000_000 });
+        assert.equal(deepseekSpend(p).has(RUN), false);
+        // spendStop carries the same option: the provider figure crosses runUsd where the table price does not.
+        const limits = { ...DEFAULT_LIMITS, runUsd: 2, stepUsd: 2 };
+        assert.equal(spendStop({ workflow: 'w', detail: deep, limits, final: true }), null);
+        assert.equal(spendStop({ workflow: 'w', detail: deep, limits, final: true, priceDeepseek: false }), 'run limit $5.00 of $2.00 reached after step plan');
+      });
+    });
+
     describe('the daily limit at start', () => {
       for (const [what, run] of [['dayUsd', today('a', 1000)], ['dayTokens', today('a', 0, 4000000000)]]) {
         test(`hb run refuses before any workflow run once today reaches ${what}`, () => {
@@ -775,19 +1029,21 @@ describe('builds beside runs', { concurrency: true }, () => {
     });
 
     describe('doctor and receipts', () => {
-      test('todaySpend matches the listing; the doctor prints it, or why it is unavailable', (t) => {
+      test('todaySpend splits charged USD from the list-price estimate; the doctor prints both, or why it is unavailable', (t) => {
         put('listing.json', { runs: [today('a', 1.25, 300), { id: 'b', started_at: new Date().toISOString(), metadata: {} }] });
         put('details.json', { b: { nodes: [agent('x', 0.75, 200)] } });
+        // DH-1180: run b launched on a subscription, so its provider USD is an estimate, not a charge.
+        fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ launch: 'L', run: 'b', billing: 'estimate' })}\n`);
         useLimits({ dayUsd: 50 });
         const spend = todaySpend(p);
-        assert.deepEqual(spend, { usd: 2, tokens: 500, runs: 2, dayUsd: 50, dayTokens: 4000000000 });
+        assert.deepEqual(spend, { usd: 2, chargedUsd: 1.25, estimateUsd: 0.75, tokens: 500, runs: 2, dayUsd: 50, dayTokens: 4000000000 });
         const out = [];
         t.mock.method(console, 'log', (m) => out.push(String(m)));
         const report = { project: p, active: 'test', previous: null, backlog: { state: 'not installed' }, claimReleases: { state: 'unavailable', reason: 'backlog unavailable', guidance: '', claims: [] }, components: [], warnings: [], drift: [] };
         printDoctor({ ...report, spend });
         printDoctor({ ...report, spend: { unavailable: 'Archon is not installed; run: hb tools' } });
         t.mock.restoreAll();
-        assert.ok(out.includes('spend today $2.00 of $50.00, 500 of 4000000000 tokens, 2 runs'), out.join('\n'));
+        assert.ok(out.includes('spend today $1.25 charged, $0.75 estimate of $50.00, 500 of 4000000000 tokens, 2 runs'), out.join('\n'));
         assert.ok(out.includes('spend unavailable: Archon is not installed; run: hb tools'));
       });
 

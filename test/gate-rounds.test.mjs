@@ -17,7 +17,7 @@ const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio
 
 // The checks node of a hornbook-task run has the caller variables set, so every case starts without them.
 function gate(cwd, args, caller = {}, input = '') {
-  const env = { ...process.env };
+  const env = { ...process.env, HB_HEAVY_CHECKS: '0' };
   delete env.WORKFLOW_ID;
   delete env.ARCHON_NODE_EXECUTION;
   Object.assign(env, caller);
@@ -84,12 +84,48 @@ const roundsOk = (cwd) => gate(cwd, ['rounds-ok', 'art']);
 const approved = (cwd) => gate(cwd, ['approved', 'art']);
 const finding = (id, severity, text) => ({ id, severity, text });
 
+// A stand-in Archon binary in the artifacts folder (git-excluded): it runs this Node source, so the gate's run-state
+// read needs no Archon, model call or network.
+let stubCount = 0;
+function stubArchon(dir, source) {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `archon-stub-${++stubCount}.mjs`);
+  fs.writeFileSync(file, `#!/usr/bin/env node\n${source}\n`, { mode: 0o755 });
+  return file;
+}
+const runDetail = (nodes) => `process.stdout.write(${JSON.stringify(JSON.stringify({ nodes }))});`;
+
 // A changed round: capture the head, save a review, and return it.
 function reviewed(cwd, n, verdict = 'changes', findings = []) {
   capture(cwd, n);
   ok(save(cwd, n, verdict, findings));
   return readJson(path.join(art(cwd), `reviews/${page(n)}.json`));
 }
+
+test('rounds-ok names the failed node of the round and its error through the run binary', () => {
+  const cwd = repo();
+  capture(cwd, 1);
+  const stub = stubArchon(art(cwd), runDetail([{ nodeId: 'review-r1', state: 'failed', error: "Node 'review-r1' failed: provider reported unknown: API Error: 400 Content Exists Risk" }]));
+  const res = gate(cwd, ['rounds-ok', 'art'], { WORKFLOW_ID: 'run1', HB_ARCHON: stub });
+  assert.equal(res.status, 1);
+  assert.equal(res.stdout, '');
+  assert.match(res.stderr, /round 1 failed: review-r1 failed:/);
+  assert.match(res.stderr, /Content Exists Risk/);
+});
+
+test('rounds-ok keeps its receipt message when the run states cannot be read', () => {
+  const cwd = repo();
+  capture(cwd, 1);
+  const receipt = /GATE FAILED: round 1 failed: review-heads\/01\.json has no reviews\/01\.json$/;
+  const noBinary = roundsOk(cwd);
+  assert.equal(noBinary.status, 1);
+  assert.match(noBinary.stderr.trimEnd(), receipt);
+  for (const source of ['process.exit(1);', 'process.stdout.write(JSON.stringify({ status: "completed" }));']) {
+    const res = gate(cwd, ['rounds-ok', 'art'], { WORKFLOW_ID: 'run1', HB_ARCHON: stubArchon(art(cwd), source) });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr.trimEnd(), receipt);
+  }
+});
 
 test('a fix that commits nothing fails with the findings and the summary as the last stderr line', () => {
   const cwd = repo();

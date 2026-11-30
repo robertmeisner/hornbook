@@ -329,6 +329,9 @@ nodes:
   assert.equal(deps('cycle-check-r1'), 'cont-r1');
   assert.equal(deps('cycle-check-r2'), 'cont-r2, cycle-check-r1');
   assert.match(out, /- id: cycle-check-r1\n    depends_on: \[cont-r1\]\n    trigger_rule: all_done\n    bash: \|\n      if ! test -f guard; then echo failed; exit 1; fi\n      if test -f ok; then echo settled; else echo open; fi\n/);
+  // After round 1 each check runs only when the previous check printed open, so a failed or settled round skips the rest.
+  assert.doesNotMatch(out, /- id: cycle-check-r1\n    depends_on: \[cont-r1\]\n    trigger_rule: all_done\n    when:/);
+  assert.match(out, /- id: cycle-check-r2\n    depends_on: \[cont-r2, cycle-check-r1\]\n    trigger_rule: all_done\n    when: "\$cycle-check-r1\.output == 'open'"\n    bash: \|/);
   assert.match(out, /- id: cycle\n[^]*?    bash: \|\n      if ! test -f guard; then echo "cycle stopped: a round failed"; exit 1; fi\n      if test -f ok; then echo "cycle settled"; else echo "cycle reached its limit of 2 rounds without settling"; exit 1; fi\n/);
   assert.throws(() => expandRounds(src.replace(/^      guard_bash: .*\n/m, ''), 'w.yaml'), /^Error: w\.yaml: cycle: hb_rounds needs both guard_bash and continue_after$/);
   assert.throws(() => expandRounds(src.replace(/^      continue_after: .*\n/m, ''), 'w.yaml'), /^Error: w\.yaml: cycle: hb_rounds needs both guard_bash and continue_after$/);

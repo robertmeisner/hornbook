@@ -5,12 +5,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { advance, fixtures, git, ledgerTip, makeReady, refine, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, fixtures, git, ledgerTip, makeReady, refine, setup, sharedSnapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+
+// Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
+Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
 
 const ID = 'DH-1';
 const BRANCH = `hb/task/${ID}`;
 const LEDGER = '.harness/ledger.json';
 const ACTIVE = '.harness/active.json';
+// Reads reuse the clone's latest fetch: writes always fetch, so the origin refs are current without one per read.
+const WINDOW = { HB_FETCH_WINDOW: '30' };
+const read = (project, args, opts = {}) => task(project, args, { ...opts, env: { ...WINDOW, ...(opts.env ?? {}) } });
 
 function writeRelease(dir, release) {
   fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
@@ -57,7 +63,7 @@ function buildStale() {
   setActive(project, 'rel-2');
   return p;
 }
-const stale = () => snapshot('refresh stale', buildStale);
+const stale = () => sharedSnapshot('refresh stale', buildStale);
 
 // main never reaches rel-2: the target lacks the active release.
 function buildStaleTarget() {
@@ -72,7 +78,7 @@ function buildStaleTarget() {
   setActive(project, 'rel-2');
   return p;
 }
-const staleTarget = () => snapshot('refresh stale target', buildStaleTarget);
+const staleTarget = () => sharedSnapshot('refresh stale target', buildStaleTarget);
 
 // The task's integration is the non-default branch "release": main stays at rel-1 while release moves to rel-2.
 function buildOtherTarget() {
@@ -95,7 +101,7 @@ function buildOtherTarget() {
   setActive(project, 'rel-2');
   return p;
 }
-const otherTarget = () => snapshot('refresh other target', buildOtherTarget);
+const otherTarget = () => sharedSnapshot('refresh other target', buildOtherTarget);
 
 // A claim taken after rel-1: the branch is still at rel-1 with no work of its own, so the task stays IMPLEMENTING.
 function buildJustClaimed() {
@@ -112,7 +118,7 @@ function buildJustClaimed() {
   setActive(project, 'rel-2');
   return p;
 }
-const justClaimed = () => snapshot('refresh just claimed', buildJustClaimed);
+const justClaimed = () => sharedSnapshot('refresh just claimed', buildJustClaimed);
 
 // The branch already names the active release: there is nothing to refresh.
 function buildFresh() {
@@ -126,7 +132,7 @@ function buildFresh() {
   setActive(project, 'rel-2');
   return p;
 }
-const fresh = () => snapshot('refresh fresh', buildFresh);
+const fresh = () => sharedSnapshot('refresh fresh', buildFresh);
 
 // Both sides change app.txt after rel-1: the merge conflicts and no branch may move.
 function buildConflict() {
@@ -145,7 +151,7 @@ function buildConflict() {
   setActive(project, 'rel-2');
   return p;
 }
-const conflict = () => snapshot('refresh conflict', buildConflict);
+const conflict = () => sharedSnapshot('refresh conflict', buildConflict);
 
 // A branch cut before any release commit has no ledger to compare.
 function buildNoBranchLedger() {
@@ -162,7 +168,7 @@ function buildNoBranchLedger() {
   setActive(project, 'rel-2');
   return p;
 }
-const noBranchLedger = () => snapshot('refresh no branch ledger', buildNoBranchLedger);
+const noBranchLedger = () => sharedSnapshot('refresh no branch ledger', buildNoBranchLedger);
 
 // A task taken through integration first; main then moves to the next release.
 function buildAt(stage) {
@@ -180,21 +186,21 @@ function buildAt(stage) {
   setActive(project, 'rel-2');
   return p;
 }
-const atVerify = () => snapshot('refresh verify', () => buildAt('VERIFY'));
-const atAcceptance = () => snapshot('refresh acceptance', () => buildAt('ACCEPTANCE'));
-const atDone = () => snapshot('refresh done', () => buildAt('DONE'));
+const atVerify = () => sharedSnapshot('refresh verify', () => buildAt('VERIFY'));
+const atAcceptance = () => sharedSnapshot('refresh acceptance', () => buildAt('ACCEPTANCE'));
+const atDone = () => sharedSnapshot('refresh done', () => buildAt('DONE'));
 
 // The stale branch at REVIEW with an independent review of its head that raised one unadjudicated material finding.
 function buildReviewed() {
   const p = buildStale();
   const { project } = p;
-  const base = task(project, ['status', ID, '--json', '--no-fetch']).batchBaseline;
+  const base = read(project, ['status', ID, '--json', '--no-fetch']).batchBaseline;
   const head = originHead(p);
   task(project, ['record', ID, 'review', '--file', writeJsonFile(tmp(), 'r.json', { base, head, findings: [{ id: 'F1', severity: 'blocker', text: 'check the edge case' }] })], { as: 'claude:reviewer' });
   return { ...p, reviewed: head };
 }
-const reviewed = () => snapshot('refresh reviewed', buildReviewed);
-const verifyReasons = (p) => task(p.project, ['status', ID, '--json']).gates.find((g) => g.into === 'VERIFY').reasons;
+const reviewed = () => sharedSnapshot('refresh reviewed', buildReviewed);
+const verifyReasons = (p) => read(p.project, ['status', ID, '--json']).gates.find((g) => g.into === 'VERIFY').reasons;
 const notCovered = (head) => `task branch head ${head.slice(0, 12)} is not covered by a review or recheck`;
 
 // The temporary worktrees this test process's refreshes create, named hb-refresh-<id>-<pid>-<hex>.
@@ -219,7 +225,7 @@ describe('hb task refresh', () => {
     const { project } = p;
     fs.appendFileSync(path.join(project, 'app.txt'), 'uncommitted edit\n');
     const before = branches(p);
-    const baseline = task(project, ['status', ID, '--json', '--no-fetch']).claim.baseline;
+    const baseline = read(project, ['status', ID, '--json', '--no-fetch']).claim.baseline;
     const oldHead = originHead(p);
 
     const out = task(project, ['refresh', ID, '--json'], { as: 'codex:w1' });
@@ -234,10 +240,12 @@ describe('hb task refresh', () => {
     assert.equal(out.to, newHead);
     assert.equal(releaseOn(p, `origin/${BRANCH}`), 'rel-2');
     assert.equal(git(project, 'show', `origin/${BRANCH}:work.txt`), 'task work');
+    // DH-1189: a branch with its own commit plus the refreshed integration target still reaches REVIEW.
+    assert.equal(stageOf(project, ID), 'REVIEW');
 
     // The caller's checkout, working tree, worktrees and ledger are exactly as they were.
     assert.deepEqual(branches(p), before);
-    assert.equal(task(project, ['status', ID, '--json', '--no-fetch']).claim.baseline, baseline);
+    assert.equal(read(project, ['status', ID, '--json', '--no-fetch']).claim.baseline, baseline);
     assert.deepEqual(refreshDirs(), []);
   });
 
@@ -252,6 +260,10 @@ describe('hb task refresh', () => {
     assert.equal(originHead(p), out.to);
     assert.equal(releaseOn(p, `origin/${BRANCH}`), 'rel-2');
     assert.doesNotThrow(() => git(p.project, 'merge-base', '--is-ancestor', oldHead, out.to));
+    // DH-1189: the refreshed branch holds only the integration commit, so it has no work of its own to review.
+    const status = read(p.project, ['status', ID, '--json']);
+    assert.equal(status.stage, 'IMPLEMENTING');
+    assert.deepEqual(status.gates.find((g) => g.into === 'REVIEW').reasons, ['no commits after the batch baseline']);
   });
 
   test('uses the task integration branch rather than main', () => {
@@ -412,13 +424,13 @@ describe('hb task refresh', () => {
     const findingOnly = verifyReasons(p);
     assert.equal(findingOnly.length, 1);
     assert.match(findingOnly[0], /unadjudicated material findings/);
-    const codeTarget = () => task(project, ['recheck-target', ID, '--subject', 'code', '--json']);
+    const codeTarget = () => read(project, ['recheck-target', ID, '--subject', 'code', '--json']);
     const selected = codeTarget().findings;
 
     const out = task(project, ['refresh', ID, '--json'], { as: 'codex:w1' });
     assert.equal(out.outcome, 'pushed');
     const head = originHead(p);
-    const s = task(project, ['status', ID, '--json']);
+    const s = read(project, ['status', ID, '--json']);
     assert.deepEqual(s.inputs.refreshMerges, [head]);
     assert.equal(s.reviewedHead, p.reviewed);
     const target = codeTarget();

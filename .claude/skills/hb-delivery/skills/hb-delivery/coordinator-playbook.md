@@ -58,7 +58,7 @@ Save validates changed nonblank targets, approval and source copy validate both 
 
 Delivery is half of backlog work; the other half is one authoritative list that a person and the next agent can read. Read [Managing the backlog](backlog.md) before you create, edit, split or groom a task. It covers finding an existing task first, the roles and delegations a task names, baseline and integration targets, environment, ownership paths and permissions, milestone and priority, dependencies, the parser's headings and marker lines, a complete task example that parses and round-trips, normative versus non-normative edits and their effect on the task version, grill and approval, safe front-matter edits including a possible BOM and the `status` copy, the existing size budget and split procedure, decline records and backlog health. Its examples are placeholders; use the project's own prefix, recorded actors and configured target.
 
-When a person wants to see the backlog, read [Viewing the backlog on a scratch board](board.md). For several coordinated projects at once, `hb ui --project <dir> --project <dir>` serves one page with Archon first and one board per named project, each board from a disposable snapshot of that project's fetched ledger. A project may declare `ui.menu` entries in its manifest, and `hb ui` renders them as tabs. For one project alone, the scratch route serves it from a disposable copy of the ledger with `npx -y -p backlog.md@1.55.3 backlog browser`. Give them the link, refresh the copy instead of writing to the ledger, and stop the server when they are done.
+When a person wants to see the backlog, read [Viewing the backlog on a scratch board](board.md). For several coordinated projects at once, `hb ui --project <dir> --project <dir>` serves one read-only page whose native Backlog opens on the selected project with one switcher between projects; each task has a stable address `/p/<project>/task/<id>`, and Archon's console is one sidebar link, not an embedded tab. A project may declare `ui.menu` entries in its manifest, and `hb ui` shows them as sidebar links for that project. A project whose ledger cannot be read is named in its views while the others stay served; a new `hb ui` run is the refresh, and the page never writes to a ledger. For one project alone, the scratch route serves it from a disposable copy of the ledger with `npx -y -p backlog.md@1.55.3 backlog browser`. Give them the link, refresh the copy instead of writing to the ledger, and stop the server when they are done.
 
 ## Refine and READY
 
@@ -288,7 +288,7 @@ At least once a week, run the explicit read-only `hb outdated` check and check H
 
 ### The Archon console after an update
 
-Run the console in the foreground from a stable, project-explicit command; repeat `--project` for each project whose backlog board the one page should carry:
+Run the console in the foreground from a stable, project-explicit command; repeat `--project` for each project whose backlog the one page should carry:
 
 ```sh
 hb ui --project /absolute/path/to/project --project /absolute/path/to/other-project

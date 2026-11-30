@@ -46,7 +46,13 @@ function sequence(rand, label) {
     return [name, `${JSON.stringify(data)}\n`];
   };
   const model = (f = files) => buildModel(f, order);
-  const derive = (m, id) => deriveTask(m, id, { repo: null });
+  // A model is rebuilt for every try, so one memo per model makes its repeated reads of the same derivation free.
+  const memos = new WeakMap();
+  const derive = (m, id) => {
+    let memo = memos.get(m);
+    if (!memo) memos.set(m, (memo = new Map()));
+    return deriveTask(m, id, { repo: null, memo });
+  };
   const commit = (changes) => { for (const [f, c] of changes) { files.set(f, c); if (f.startsWith('receipts/')) order.set(f, { index: n++, commit: null }); } };
 
   for (const id of ['DH-1', 'DH-2']) {
@@ -118,8 +124,10 @@ function sequence(rand, label) {
   }
 
   const passed = (d) => d.gates.filter((g, i) => d.gates.slice(0, i + 1).every((x) => x.ok)).map((g) => g.into);
+  // The model committed at the end of a step is the next step's model, so build each ledger once.
+  let current = model();
   for (let s = 0; s < STEPS; s++) {
-    const before = model();
+    const before = current;
     const id = rand() < 0.65 ? 'DH-1' : 'DH-2';
     const saved = structuredClone(content);
     const p = plan(before, id);
@@ -143,6 +151,7 @@ function sequence(rand, label) {
       continue;
     }
     commit(changes);
+    current = after;
     // DONE is left only by an explicit reopen made in this write (or a reopened dependency).
     for (const c of guard.changes) {
       if (c.from !== 'DONE') continue;

@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { engineHome } from './archon-home.mjs';
+import { parsedModels, providerProfileFacts } from './models.mjs';
+export { providerProfileFacts };
 import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
 import { toolPath } from './tools.mjs';
@@ -145,6 +148,9 @@ export function releaseTools(release, dir) {
 // gates and sessions from the rendered workflows (inside the content hash) through the parser of the host recorded for
 // the release, node provider bindings from the same workflows, and tools from the pinned lock. Any release.json field
 // the operation uses must match; a field that cannot be derived refuses the operation before provider work or a receipt.
+// A workflow that declares no session carries no fact to prove, so an omitted or empty entry loses nothing.
+const bound = (m) => Object.fromEntries(Object.entries(m ?? {}).filter(([, nodes]) => nodes && Object.keys(nodes).length));
+
 export function releaseFacts(release, dir, parser = {}) {
   const id = release?.id ?? '(unknown)';
   const artifact = dir;
@@ -166,31 +172,11 @@ export function releaseFacts(release, dir, parser = {}) {
     } else if (release.sessions?.[name] && Object.keys(release.sessions[name]).length) {
       refuse(`sessions for ${name}`, 'the recorded builder cannot read them; retain its host snapshot with hb host import');
     }
-    if (!parseNodes) continue;
-    let parsed;
-    try { parsed = parseNodes(text); } catch (e) { refuse(`archon.models for ${name}`, e.message); }
-    const value = (node, key) => {
-      const found = node.keys.find((x) => x.name === key && !x.claudeOnly);
-      if (!found) return undefined;
-      const line = parsed.lines[found.line];
-      const raw = line.slice(line.indexOf(':') + 1).replace(/#.*$/, '').trim();
-      if (raw === '') return '';
-      if (/^".*"$/.test(raw) || /^'.*'$/.test(raw)) { try { return JSON.parse(raw); } catch { return raw.slice(1, -1); } }
-      return raw;
-    };
-    for (const node of parsed.nodes.filter((n) => n.ai)) {
-      const provider = value(node, 'provider');
-      const model = value(node, 'model');
-      if (provider === undefined && model === undefined) continue;
-      if (provider === undefined || model === undefined) refuse(`archon.models for ${name}`, `node ${node.id} has an incomplete provider or model binding`);
-      const logical = node.id.replace(/-r\d+$/, '').replace(/-fresh$/, '');
-      if (models[name][logical] && !same(models[name][logical], { provider, model })) refuse(`archon.models for ${name}`, `node ${logical} has conflicting round bindings`);
-      models[name][logical] = { provider, model };
+    if (parseNodes) {
+      try { models[name] = parsedModels(parseNodes, text); } catch (e) { refuse(`archon.models for ${name}`, e.message); }
     }
   }
   if (!same(release.gates ?? {}, gates)) refuse('gates', 'release.json disagrees with the gates in its rendered workflows');
-  // A workflow that declares no session carries no fact to prove, so an omitted or empty entry loses nothing.
-  const bound = (m) => Object.fromEntries(Object.entries(m ?? {}).filter(([, nodes]) => nodes && Object.keys(nodes).length));
   if (typeof parser.checkSessionRules === 'function' && !same(bound(release.sessions), bound(sessions))) refuse('sessions', 'release.json disagrees with the sessions in its rendered workflows');
   const recorded = release.archon?.models;
   const picks = (mapping) => Object.fromEntries(Object.entries(mapping ?? {}).map(([workflow, nodes]) => [workflow, Object.fromEntries(Object.entries(nodes ?? {}).map(([node, pick]) => [node, { provider: pick?.provider ?? null, model: pick?.model ?? null }]))]));
@@ -200,7 +186,8 @@ export function releaseFacts(release, dir, parser = {}) {
   } else if (Object.values(models).some((workflow) => Object.keys(workflow).length)) {
     refuse('archon.models', 'its rendered workflows bind node models but release.json records no mapping');
   }
-  return { gates, sessions, models, tools: releaseTools(release, dir) };
+  const providerProfiles = providerProfileFacts(release, dir, parser);
+  return { gates, sessions, models, tools: releaseTools(release, dir), ...(providerProfiles && { providerProfiles }) };
 }
 
 // Bind the host to the activation at the run's own Git baseline, not the unhashed release.json builder.
@@ -231,18 +218,26 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   return { release: found.release, dir: found.dir, builder: active.builder };
 }
 
-// Bind the terminal recovery to the engine proven by both releases, and recheck it before each query or write.
+// The Archon record contracts this reader can prove. A run is read with the engine and home its own release pinned
+// (DH-1152), while the query and the active release are each verified against their own recorded identity, so a
+// rollback to another engine leaves the historical record readable.
+export const RECOVERY_ENGINES = ['0.14.0', '0.17.1'];
+
 export function recoveryBinding(project, query, active, historical = query) {
   const identity = (bound) => {
     const tool = releaseTools(bound.release, bound.dir).archon;
     const lock = JSON.parse(fs.readFileSync(path.join(bound.dir, RELEASE_LOCK), 'utf8'));
-    if (!tool || tool.version !== '0.14.0') throw new Error('recovery requires the verified Archon 0.14.0 record contract');
+    if (!tool || !RECOVERY_ENGINES.includes(tool.version)) {
+      throw new Error(`recovery requires a verified Archon record contract (${RECOVERY_ENGINES.join(' or ')}); this release pins ${tool?.version ?? 'no Archon version'}`);
+    }
     return { tool, component: lock.components.archon, platform: `${process.platform}-${process.arch}` };
   };
   const originalActive = readActive(project);
-  const expected = identity(query);
-  if (!same(expected, identity(active)) || !same(expected, identity(historical))) throw new Error('unsupported external-engine change: historical, active and verified query engine identities differ');
-  const bin = fs.realpathSync(toolPath('archon', expected.tool));
+  identity(query);
+  identity(active);
+  const source = identity(historical);
+  const bin = fs.realpathSync(toolPath('archon', source.tool));
+  const home = engineHome(source.tool.version);
   const binaryHash = hashFile(bin);
   const releases = [query, active, historical].map((bound) => ({ ...bound, lockHash: hashFile(path.join(bound.dir, RELEASE_LOCK)) }));
   const verify = () => {
@@ -252,11 +247,11 @@ export function recoveryBinding(project, query, active, historical = query) {
         const now = readRelease(project, bound.release.id);
         if (now.missing || now.mismatch || !same(now.release, bound.release) || hashFile(path.join(bound.dir, RELEASE_LOCK)) !== bound.lockHash) throw new Error('verified release or lock changed');
       }
-      if (fs.realpathSync(toolPath('archon', expected.tool)) !== bin || hashFile(bin) !== binaryHash) throw new Error('query engine changed');
+      if (fs.realpathSync(toolPath('archon', source.tool)) !== bin || hashFile(bin) !== binaryHash) throw new Error('run engine changed');
     } catch (e) {
       throw Object.assign(new Error(`recovery binding invalidated (${e.message}); stop recording and inspect any completed writes`), { recoveryBinding: true });
     }
   };
   verify();
-  return { bin, verify };
+  return { bin, home, verify };
 }

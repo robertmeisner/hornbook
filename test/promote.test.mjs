@@ -50,6 +50,7 @@ function pushCommit(p, branch, subject) {
 // DH-1 and DH-2 are DONE, accepted on `staging`, which origin's `main` does not hold. DH-3 is reviewed and waits for its
 // integration.
 const built = () => snapshot('promote', () => {
+
   const p = setup(3);
   for (const id of ['DH-1', 'DH-2', 'DH-3']) {
     makeReady(p.project, id);
@@ -61,6 +62,10 @@ const built = () => snapshot('promote', () => {
   accept(p, 'DH-2');
   return { ...p, integrated };
 });
+
+// Build the fixture once per file and let each case copy it: the build makes repositories and records, and that time
+// belongs to the fixture rather than to whichever case happens to run first (docs/testing.md, "The helpers").
+built();
 
 const stub = () => {
   const dir = tmp();

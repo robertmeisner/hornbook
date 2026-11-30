@@ -5,17 +5,86 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canonical, normativeValues, parseTask, renderTask, sha256, taskVersion } from '../components/backlog/lib/format.mjs';
+import { canonical, normativeValues, parseTask, renderTask, sha256, taskFileName, taskVersion } from '../components/backlog/lib/format.mjs';
 import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
-import { clone, commitOnTaskBranch, fixtures, gate, git, ledgerTip, makeProject, makeReady, refine, run, setup, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, commitOnTaskBranch, fixtures, gate, git, importCommits, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
 
-const history = (project, id) => task(project, ['history', '--task', id, '--json']).history;
-const pathChanges = (project, id) => history(project, id).filter((r) => r.type === 'path-change');
+// A read reuses the clone's latest fetch: writes always fetch, so the origin refs are current without one per read.
+const WINDOW = { HB_FETCH_WINDOW: '30' };
+const history = (project, id, env = WINDOW) => task(project, ['history', '--task', id, '--json'], { env }).history;
+const pathChanges = (project, id, env = WINDOW) => history(project, id, env).filter((r) => r.type === 'path-change');
 const receiptOf = (project, file) => JSON.parse(git(project, 'show', `origin/hb/backlog:${file}`));
 const snapshotOf = (project, version) => JSON.parse(git(project, 'show', `origin/hb/backlog:versions/${version}.json`));
-const status = (project, id) => task(project, ['status', id, '--json']);
-const claimOf = (project, id) => task(project, ['who', '--json']).claims.find((c) => c.task === id);
+const status = (project, id, env = WINDOW) => task(project, ['status', id, '--json'], { env });
+const gateOf = (project, id, into) => status(project, id).gates.find((g) => g.into === into);
+const claimOf = (project, id, env = WINDOW) => task(project, ['who', '--json'], { env }).claims.find((c) => c.task === id);
 const refused = (project, args, opts) => { const res = run(project, args, opts); assert.equal(res.status, 1, res.stdout + res.stderr); return res.stderr; };
+
+// READY or claimed tasks written straight into origin's ledger with the receipts the commands write, so a state costs
+// one fast-import instead of a save per task.
+const STATE_SECTIONS = { description: 'Do it.', scope: 'The change.', excluded: 'Everything else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: '' };
+const taskMeta = (id, over = {}) => ({ id, title: `Task ${id.slice(3)}`, status: 'REFINING', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: Number(id.slice(3)),
+  po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: [`src/${id.toLowerCase()}`], ...over });
+function ledgerState(tasks) {
+  const p = fixtures.tasks(0);
+  const files = {};
+  const base = Date.now();
+  let n = 0;
+  const receipt = (id, type, actor, fields, role) => {
+    const at = new Date(base + n++ * 1000).toISOString();
+    const data = { task: id, type, at, actor: { kind: actor.startsWith('human:') ? 'human' : 'agent', id: actor, host: actor.split(':')[0], model: 'unknown', session: actor === 'codex:rev' ? 'r' : 'unknown' }, role, harness: { release: 'unknown', scriptHash: 'test' }, ...fields };
+    files[`receipts/${id}/${at.replace(/[-:]/g, '').replace('.', '')}-${type}-${String(n).padStart(6, '0')}.json`] = JSON.stringify(data);
+  };
+  for (const t of tasks) {
+    const text = renderTask(taskMeta(t.id, t.meta), STATE_SECTIONS);
+    const V = taskVersion(parseTask(text));
+    files[`tasks/${taskFileName(t.id, `Task ${t.id.slice(3)}`)}`] = text;
+    files[`versions/${V}.json`] = JSON.stringify({ version: V, values: normativeValues(parseTask(text)) });
+    receipt(t.id, 'draft', 'claude:coord', { taskVersion: V }, 'drafter');
+    receipt(t.id, 'grill', 'codex:rev', { taskVersion: V, findings: [] }, 'reviewer');
+    receipt(t.id, 'po-decision', 'human:robert', { taskVersion: V, outcome: 'approve', channel: 'chat: approved' }, 'po');
+    if (t.claim) receipt(t.id, 'claim', t.claim, { taskVersion: V, branch: `hb/task/${t.id}`, baseline: 'a'.repeat(40), paths: t.meta?.paths ?? [`src/${t.id.toLowerCase()}`] }, 'implementer');
+  }
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files, message: 'path fixture' }]);
+  git(p.project, 'fetch', '-q', 'origin');
+  return p;
+}
+// A READY task with the fast lane selected, as set, fast-lane and ready write it.
+function fastLaneReady() {
+  const p = fixtures.tasks(0);
+  const text = renderTask(taskMeta('DH-1', { status: 'READY' }), STATE_SECTIONS);
+  const V = taskVersion(parseTask(text));
+  const at = new Date().toISOString();
+  const actor = (id, session = 'unknown') => ({ kind: id.startsWith('human:') ? 'human' : 'agent', id, host: id.split(':')[0], model: 'unknown', session });
+  const data = (type, who, role, fields) => JSON.stringify({ task: 'DH-1', type, at, actor: actor(who, who === 'codex:rev' ? 'r' : 'unknown'), role, harness: { release: 'unknown', scriptHash: 'test' }, ...fields });
+  const files = {
+    [`tasks/${taskFileName('DH-1', 'Task 1')}`]: text,
+    [`versions/${V}.json`]: JSON.stringify({ version: V, values: normativeValues(parseTask(text)) }),
+    'hb.json': JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration: 'main', fastLane: { enabled: true } }),
+    'receipts/DH-1/00-draft.json': data('draft', 'claude:coord', 'drafter', { taskVersion: V }),
+    'receipts/DH-1/01-grill.json': data('grill', 'codex:rev', 'reviewer', { taskVersion: V, findings: [] }),
+    'receipts/DH-1/02-po.json': data('po-decision', 'human:robert', 'po', { taskVersion: V, outcome: 'approve', channel: 'chat: approved' }),
+    'receipts/DH-1/03-fast-lane.json': data('fast-lane', 'claude:coord', 'coordinator', { taskVersion: V, attestation: 'observable' }),
+  };
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files, message: 'fast lane fixture' }]);
+  git(p.project, 'fetch', '-q', 'origin');
+  return p;
+}
+// A task migrated READY as a legacy import writes it.
+function migratedReady(fields = {}) {
+  const p = fixtures.tasks(0);
+  const text = renderTask(taskMeta('DH-1', { status: 'READY', labels: ['migrated'], ...fields }), STATE_SECTIONS);
+  const V = taskVersion(parseTask(text));
+  const file = `tasks/${taskFileName('DH-1', 'Task 1')}`;
+  const files = {
+    [file]: text,
+    [`versions/${V}.json`]: JSON.stringify({ version: V, values: normativeValues(parseTask(text)) }),
+    'receipts/DH-1/migrated.json': JSON.stringify({ task: 'DH-1', type: 'migrated', at: new Date().toISOString(), actor: { kind: 'agent', id: 'claude:coord', host: 'claude', model: 'unknown', session: 'unknown' }, role: 'coordinator', harness: { release: 'unknown', scriptHash: 'test' }, legacyStage: 'READY', history: `backlog.md#DH-1`, taskVersion: V }),
+  };
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files, message: 'migrated fixture' }]);
+  git(p.project, 'fetch', '-q', 'origin');
+  return p;
+}
 
 describe('backlog path changes', () => {
   test('replaces only the paths of a READY task and records the two computed versions with a paths-only attestation', () => {
@@ -27,7 +96,7 @@ describe('backlog path changes', () => {
     const after = status(project, 'DH-1');
     assert.equal(after.stage, 'READY');
     assert.notEqual(after.version, before.version);
-    assert.deepEqual(task(project, ['show', 'DH-1', '--json']).meta.paths, ['src/new-a.mjs', 'src/new-b.mjs']);
+    assert.deepEqual(task(project, ['show', 'DH-1', '--json'], { env: WINDOW }).meta.paths, ['src/new-a.mjs', 'src/new-b.mjs']);
     const [change] = pathChanges(project, 'DH-1');
     assert.equal(change.actor.id, 'claude:coord');
     const receipt = receiptOf(project, change.receipt);
@@ -82,11 +151,9 @@ describe('backlog path changes', () => {
   });
 
   test('a fast-lane task keeps its lane, stage and claim across path changes', () => {
-    const { project } = fixtures.tasks(1);
-    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-    task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
-    task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+    const { project } = fastLaneReady();
     assert.equal(status(project, 'DH-1').stage, 'READY');
+    assert.equal(status(project, 'DH-1').fastLane.selected, true);
     task(project, ['paths', 'DH-1', 'src/fast-a.mjs'], { as: 'claude:coord' });
     const ready = status(project, 'DH-1');
     assert.equal(ready.stage, 'READY');
@@ -102,11 +169,7 @@ describe('backlog path changes', () => {
   });
 
   test('a migrated READY task keeps its imported stage and admission through a path change', () => {
-    const { root, project } = makeProject();
-    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    const md = path.join(root, 'legacy.md');
-    fs.writeFileSync(md, '## DH-1: Legacy work\n\n- **Outcome:** it worked.\n');
-    task(project, ['migrate', md, '--stage', 'DH-1=READY', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    const { project } = migratedReady();
     const before = status(project, 'DH-1');
     assert.equal(before.stage, 'READY');
     task(project, ['paths', 'DH-1', 'src/legacy.mjs'], { as: 'claude:coord' });
@@ -120,15 +183,19 @@ describe('backlog path changes', () => {
   });
 
   test('a fast-lane task keeps its lane but must attest the diff again for the version a path change creates', () => {
-    const { project } = fixtures.tasks(1);
-    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-    task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
-    task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+    const p = fastLaneReady();
+    const { project } = p;
     task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
     const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
-    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
     const base = status(project, 'DH-1').batchBaseline;
-    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+    // The run and review that bring the claimed task to VERIFY, in one fast-import; the attestations below are the test.
+    const at = new Date().toISOString();
+    const receipt = (type, who, role, fields) => JSON.stringify({ task: 'DH-1', type, at, actor: { kind: 'agent', id: who, host: who.split(':')[0], model: 'unknown', session: 'unknown' }, role, harness: { release: 'unknown', scriptHash: 'test' }, ...fields });
+    importCommits(p.remote, 'refs/heads/hb/backlog', [{ message: 'fast lane verify', files: {
+      'receipts/DH-1/run.json': receipt('run', 'codex:w1', 'implementer', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1' }),
+      'receipts/DH-1/review.json': receipt('review', 'claude:reviewer', 'reviewer', { base, head, findings: [] }),
+    } }]);
+    git(project, 'fetch', '-q', 'origin');
     assert.equal(status(project, 'DH-1').stage, 'VERIFY');
     const digest = task(project, ['fast-lane-diff', 'DH-1', '--json']).digest;
     task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', digest], { as: 'claude:coord' });
@@ -165,14 +232,12 @@ describe('backlog path changes', () => {
   });
 
   test('a claimed change onto another claim is refused without writes, naming every blocking task', () => {
-    const { project, remote } = setup(3);
-    refine(project, 'DH-1', 'claude:coord', { path: 'src/one.mjs' });
-    refine(project, 'DH-2', 'claude:coord', { path: 'package-lock.json' });
-    refine(project, 'DH-3', 'claude:coord', { path: 'package.json' });
-    for (const id of ['DH-1', 'DH-2', 'DH-3']) makeReady(project, id);
-    task(project, ['claim', 'DH-1'], { as: 'codex:a' });
-    task(project, ['claim', 'DH-2'], { as: 'codex:b' });
-    task(project, ['claim', 'DH-3'], { as: 'codex:c' });
+    // Three claimed tasks, written straight into the ledger; the change below is the behaviour under test.
+    const { project, remote } = ledgerState([
+      { id: 'DH-1', meta: { status: 'READY', paths: ['src/one.mjs'] }, claim: 'codex:a' },
+      { id: 'DH-2', meta: { status: 'READY', paths: ['package-lock.json'] }, claim: 'codex:b' },
+      { id: 'DH-3', meta: { status: 'READY', paths: ['package.json'] }, claim: 'codex:c' },
+    ]);
     const tip = ledgerTip(remote);
     const held = claimOf(project, 'DH-1').paths;
     const stderr = refused(project, ['paths', 'DH-1', 'src/ok.mjs', 'package-lock.json', 'package.json'], { as: 'claude:coord' });
@@ -182,12 +247,10 @@ describe('backlog path changes', () => {
   });
 
   test('a claimed change onto a shared file is allowed and reported', () => {
-    const { project } = setup(2);
-    refine(project, 'DH-1', 'claude:coord', { path: 'src/one.mjs' });
-    refine(project, 'DH-2', 'claude:coord', { path: 'src/shared.mjs' });
-    for (const id of ['DH-1', 'DH-2']) makeReady(project, id);
-    task(project, ['claim', 'DH-2'], { as: 'codex:b' });
-    task(project, ['claim', 'DH-1'], { as: 'codex:a' });
+    const { project } = ledgerState([
+      { id: 'DH-1', meta: { status: 'READY', paths: ['src/one.mjs'] }, claim: 'codex:a' },
+      { id: 'DH-2', meta: { status: 'READY', paths: ['src/shared.mjs'] }, claim: 'codex:b' },
+    ]);
     const res = run(project, ['paths', 'DH-1', 'src/shared.mjs', 'src/own.mjs'], { as: 'claude:coord' });
     assert.equal(res.status, 0, res.stderr);
     assert.equal(res.stderr, 'note: DH-1 shares src/shared.mjs with DH-2; integration lands them one at a time and merges the files\n');
@@ -201,12 +264,14 @@ describe('backlog path changes', () => {
     const first = task(project, ['paths', 'DH-1', 'src/from-one.mjs'], { as: 'claude:coord' });
     assert.match(first, /paths changed/);
     task(other, ['paths', 'DH-1', 'src/from-two.mjs'], { as: 'human:robert' });
-    const changes = pathChanges(project, 'DH-1');
+    // Another clone pushed after this one's last fetch, so these reads fetch again.
+    const fresh = { HB_FETCH_WINDOW: '0' };
+    const changes = pathChanges(project, 'DH-1', fresh);
     assert.equal(changes.length, 2);
     assert.equal(receiptOf(project, changes[1].receipt).from, receiptOf(project, changes[0].receipt).to);
     for (const clone of [project, other]) {
-      assert.equal(status(clone, 'DH-1').stage, 'IMPLEMENTING');
-      assert.deepEqual(claimOf(clone, 'DH-1').paths, ['src/from-two.mjs']);
+      assert.equal(status(clone, 'DH-1', clone === project ? fresh : WINDOW).stage, 'IMPLEMENTING');
+      assert.deepEqual(claimOf(clone, 'DH-1', clone === project ? fresh : WINDOW).paths, ['src/from-two.mjs']);
     }
   });
 

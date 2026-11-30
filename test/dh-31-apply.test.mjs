@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { applyNext, applyProject, printApply } from '../src/apply.mjs';
+import { applyNext, applyProject, printApply, setupLines } from '../src/apply.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
@@ -89,6 +89,9 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   // hb apply ends with its next steps: the setup to save when there is some, then hb doctor.
   assert.deepEqual(applyNext(first), [...(first.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []), 'next: hb doctor']);
   assert.deepEqual(applyNext({ setup: { commands: ['git add -f -- x'] } }), ['next: save the setup: run the commands listed under "Setup files to save", in order', 'next: hb doctor']);
+  // An apply never stages the setup: `staged` is an activated upgrade's report, so its section keeps the commands.
+  assert.equal('staged' in first.setup, false);
+  assert.ok(!setupLines(first.setup).some((line) => line.includes('is staged')));
   const repeated = await applyProject(project, options);
   assert.equal(repeated.restartWarning, null);
   assert.equal(repeated.integration, null);

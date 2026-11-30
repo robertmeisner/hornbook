@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runSync } from '../components/backlog/task.mjs';
 import { resumeDecision, buildBatch } from '../src/archon.mjs';
-import { fixtures, git, run, task, tmp, writeJsonFile, commitOnTaskBranch, refine } from './backlog-helpers.mjs';
+import { fixtures, git, importCommits, run, task, tmp, writeJsonFile, commitOnTaskBranch, refine } from './backlog-helpers.mjs';
 
 const version = 'a'.repeat(64);
 const question = 'coordinator: Which interpretation?';
@@ -123,30 +123,27 @@ test('owner-backed coordinator appointment preserves a task and refuses unauthor
 
 
 test('malformed owner proof cannot record or confer an appointment', () => {
-  for (const scope of ['*', 'DH-1']) for (const channel of [undefined, null, '', '  ', 42]) {
-    const { project } = fixtures.ready();
-    const ledger = path.join(project, 'backlog');
-    const dir = path.join(ledger, scope === '*' ? 'receipts/_global' : 'receipts/DH-1');
-    fs.mkdirSync(dir, { recursive: true });
-    const proof = { task: scope, type: 'delegation', at: '2026-01-01T00:00:00.000Z', actor: { id: 'human:robert', kind: 'human', host: 'human', session: 's', model: 'm' }, role: 'owner', harness: { release: 'test', scriptHash: 'test' }, scope, delegate: 'codex:deputy' };
-    if (channel !== undefined) proof.channel = channel;
-    fs.writeFileSync(path.join(dir, 'bad-proof.json'), JSON.stringify(proof));
-    git(ledger, 'add', '-A');
-    git(ledger, 'commit', '-qm', 'malformed proof');
-    git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
-    const head = git(project, 'rev-parse', 'origin/hb/backlog');
-    const result = run(project, ['appoint-coordinator', scope, '--delegate', 'codex:deputy', '--channel', 'chat: appointment', '--as', 'codex:deputy'], { cli: true });
-    assert.notEqual(result.status, 0);
-    assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), head);
-    const global = path.join(ledger, 'receipts/_global');
-    fs.mkdirSync(global, { recursive: true });
-    const appointment = { task: '*', type: 'appointment', at: '2026-01-02T00:00:00.000Z', actor: { id: 'codex:deputy', kind: 'agent', host: 'codex', session: 's', model: 'm' }, role: 'owner', harness: proof.harness, scope, delegate: 'codex:deputy', owner: 'human:robert', channel: 'chat: appointed', proof: `receipts/${scope === '*' ? '_global' : scope}/bad-proof.json` };
-    fs.writeFileSync(path.join(global, 'bad-appointment.json'), JSON.stringify(appointment));
-    git(ledger, 'add', '-A');
-    git(ledger, 'commit', '-qm', 'appointment with malformed proof');
-    git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
-    assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, []);
-  }
+  // One copy for every case: each case replaces the one malformed proof and appointment the ledger holds, written
+  // straight to origin's ledger so the state costs one fast-import.
+  const { project, remote, root } = fixtures.ready();
+  const proofFiles = ['receipts/_global/bad-proof.json', 'receipts/DH-1/bad-proof.json'];
+  // The appoint command fetches the ledger it reads and the show below fetches; the remote's own tip is enough here.
+  const push = (files) => importCommits(remote, 'refs/heads/hb/backlog', [{ files, message: 'appointment fixture' }]);
+  try {
+    for (const scope of ['*', 'DH-1']) for (const channel of [undefined, null, '', '  ', 42]) {
+      const proofFile = `receipts/${scope === '*' ? '_global' : scope}/bad-proof.json`;
+      const proof = { task: scope, type: 'delegation', at: '2026-01-01T00:00:00.000Z', actor: { id: 'human:robert', kind: 'human', host: 'human', session: 's', model: 'm' }, role: 'owner', harness: { release: 'test', scriptHash: 'test' }, scope, delegate: 'codex:deputy' };
+      if (channel !== undefined) proof.channel = channel;
+      push({ ...Object.fromEntries([...proofFiles, 'receipts/_global/bad-appointment.json'].filter((f) => f !== proofFile).map((f) => [f, null])), [proofFile]: JSON.stringify(proof) });
+      const head = git(remote, 'rev-parse', 'refs/heads/hb/backlog');
+      const result = run(project, ['appoint-coordinator', scope, '--delegate', 'codex:deputy', '--channel', 'chat: appointment', '--as', 'codex:deputy']);
+      assert.notEqual(result.status, 0);
+      assert.equal(git(remote, 'rev-parse', 'refs/heads/hb/backlog'), head);
+      const appointment = { task: '*', type: 'appointment', at: '2026-01-02T00:00:00.000Z', actor: { id: 'codex:deputy', kind: 'agent', host: 'codex', session: 's', model: 'm' }, role: 'owner', harness: proof.harness, scope, delegate: 'codex:deputy', owner: 'human:robert', channel: 'chat: appointed', proof: proofFile };
+      push({ 'receipts/_global/bad-appointment.json': JSON.stringify(appointment) });
+      assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, []);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('appointment counts later code adjudications but not earlier unauthorized decisions', () => {

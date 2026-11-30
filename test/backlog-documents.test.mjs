@@ -4,17 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { documents, refused, sources } from '../components/backlog/lib/documents.mjs';
-import { makeProject, git, task } from './backlog-helpers.mjs';
+import { fixtures, git, task } from './backlog-helpers.mjs';
 
  test('refresh copies committed documents and preserves unchanged copies', () => {
-  const { root, project } = makeProject();
+  // A project whose ledger is already initialised is a shared template, so this file copies it instead of making one.
+  const { root, project } = fixtures.tasks(0);
   try {
     for (const [source] of sources) {
       fs.mkdirSync(path.dirname(path.join(project, source)), { recursive: true });
       fs.writeFileSync(path.join(project, source), 'first\r\nsecond\rthird\n');
     }
     git(project, 'add', '.'); git(project, 'commit', '-qm', 'sources');
-    task(project, ['init', '--prefix', 'DH'], { as: 'test:actor' });
     const before = task(project, ['list', '--json']);
     const sourceHead = git(project, 'rev-parse', 'HEAD');
     const ledgerHead = git(path.join(project, 'backlog'), 'rev-parse', 'HEAD');
@@ -104,7 +104,7 @@ test('repository sources pass the copy rule at HEAD', () => {
 });
 
 test('the committed repository sources refresh in a temporary project with dry-run', () => {
-  const { root, project } = makeProject();
+  const { root, project } = fixtures.tasks(0);
   try {
     for (const [source] of sources) {
       fs.mkdirSync(path.dirname(path.join(project, source)), { recursive: true });
@@ -112,7 +112,6 @@ test('the committed repository sources refresh in a temporary project with dry-r
       fs.writeFileSync(path.join(project, source), content);
     }
     git(project, 'add', '.'); git(project, 'commit', '-qm', 'repository sources');
-    task(project, ['init'], { as: 'test:actor' });
     const output = task(project, ['docs', 'refresh', '--dry-run'], { as: 'test:actor' });
     assert.equal((output.match(/ added/g) ?? []).length, 9);
     assert.match(output, /nothing was written/);
@@ -133,13 +132,12 @@ test('the committed repository sources refresh in a temporary project with dry-r
 
 // A project whose commit holds the nine sources and the given guide files (path under docs/guide/ -> text), with an initialised ledger.
 function guideProject(guide) {
-  const { root, project } = makeProject();
+  const { root, project } = fixtures.tasks(0);
   const put = (file, text) => { fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true }); fs.writeFileSync(path.join(project, file), text); };
   for (const [source] of sources) put(source, 'nine\n');
   for (const [file, text] of Object.entries(guide)) put(`docs/guide/${file}`, text);
   git(project, 'add', '.'); git(project, 'commit', '-qm', 'sources');
-  task(project, ['init', '--prefix', 'DH'], { as: 'test:actor' });
-  return { root, project, put, commit: (message) => { git(project, 'add', '-A'); git(project, 'commit', '-qm', message); } };
+  return { root, project, put, commit: (message) => git(project, 'commit', '-qam', message) };
 }
 
 test('refresh copies each guide topic file as its own document and removes the copy of a deleted topic', () => {

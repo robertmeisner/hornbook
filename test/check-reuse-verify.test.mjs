@@ -108,15 +108,18 @@ test('afterFix: a failing afterFix result at verify fails the gate and is not ow
   assert.equal(r.letters(), 'AAF');
 });
 
-// AC2 of DH-969 on the gate's side: what the changed tier is told to start from.
+// AC2 of DH-969 on the gate's side, DH-1239: what the changed tier is told to start from.
 test('afterFix: the changed base is the claim baseline only where provenance and the host\'s launch record agree on an ancestor, and never a value the caller gave (DH-969)', () => {
   const r = tieredRepo();
   const claim = r.git('rev-parse', 'HEAD');
   r.commit('work.txt');
   const stray = { HB_CHANGED_BASE: 'stray', HB_FULL_PASS_HEAD: 'stray' };
   const verifyWith = (extra = {}) => {
-    const env = { ...process.env, WORKFLOW_ID: 'run', ...extra };
+    // A passing verify result from an earlier call outranks the claim baseline (DH-1239); each case reads the claim input alone.
+    fs.rmSync(path.join(r.out, 'checks.json'), { force: true });
+    const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ...extra };
     delete env.ARCHON_NODE_EXECUTION;
+    delete env.HB_INTEGRATION_BRANCH;
     const res = spawnSync(process.execPath, [GATE, 'checks', r.out, 'verify'], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
     assert.equal(res.status, 0, res.stderr);
     return [r.base(), r.seen()];
@@ -137,20 +140,103 @@ test('afterFix: the changed base is the claim baseline only where provenance and
   fs.rmSync(path.join(r.out, 'provenance.json'));
   fs.rmSync(path.join(r.repo, '.harness/runs.jsonl'));
   assert.deepEqual(verifyWith(stray), ['unset', 'unset'], 'no provenance and no launch record');
-  // The base is the same claim baseline at the first verify and in every fix round, so the work of each earlier round counts.
+  // The base is the verify's own head at the first fix, then the previous fix's head, so each earlier round's work counts (DH-1239).
   r.pin({ base: claim });
+  const verified = r.git('rev-parse', 'HEAD');
   r.commit('fix1.txt');
   postFixAt(r, 1, stray);
-  assert.deepEqual([r.base(), r.seen()], [claim, 'unset']);
+  assert.deepEqual([r.base(), r.seen()], [verified, 'unset']);
+  const firstFix = r.git('rev-parse', 'HEAD');
   r.commit('fix2.txt');
   postFixAt(r, 2);
-  assert.deepEqual([r.base(), r.seen()], [claim, 'unset']);
-  // A later proven whole-suite pass is the base instead, and the claim baseline is not offered beside it.
+  assert.deepEqual([r.base(), r.seen()], [firstFix, 'unset']);
+  // A later proven whole-suite pass is the base instead, and no changed-tier head is offered beside it.
   assert.equal(r.gate('final-gate').status, 0);
   const pass = r.git('rev-parse', 'HEAD');
   r.commit('fix3.txt');
   postFixAt(r, 3, stray);
   assert.deepEqual([r.base(), r.seen()], ['unset', pass]);
+});
+
+// DH-1239: an integration branch merged into the task branch is not re-tested: the base is its newest merged commit.
+test('the changed base is the newest integration commit merged into HEAD', () => {
+  const r = tieredRepo();
+  const claim = r.git('rev-parse', 'HEAD');
+  r.pin({ base: claim });
+  const branch = r.git('rev-parse', '--abbrev-ref', 'HEAD');
+  r.git('checkout', '-q', '-b', 'integration-work');
+  fs.writeFileSync(path.join(r.repo, 'm1.txt'), 'x'); r.git('add', 'm1.txt'); r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'm1');
+  fs.writeFileSync(path.join(r.repo, 'm2.txt'), 'x'); r.git('add', 'm2.txt'); r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'm2');
+  const merged = r.git('rev-parse', 'HEAD');
+  r.git('checkout', '-q', branch);
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-ff', '-m', 'merge integration', 'integration-work');
+  r.git('update-ref', 'refs/remotes/origin/integration-work', merged);
+  const baseWith = (extra) => {
+    fs.rmSync(path.join(r.out, 'checks.json'), { force: true });
+    const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ...extra };
+    delete env.ARCHON_NODE_EXECUTION;
+    const res = spawnSync(process.execPath, [GATE, 'checks', r.out, 'verify'], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
+    assert.equal(res.status, 0, res.stderr);
+    return r.base();
+  };
+  assert.equal(baseWith({ HB_INTEGRATION_BRANCH: 'integration-work' }), merged);
+  assert.equal(baseWith({}), claim, 'no integration ref named');
+  // A merge base that does not descend from the claim baseline, and a ref that does not resolve, keep the claim baseline.
+  const orphan = r.git('commit-tree', 'HEAD^{tree}', '-m', 'orphan');
+  r.git('update-ref', 'refs/remotes/origin/integration-work', orphan);
+  assert.equal(baseWith({ HB_INTEGRATION_BRANCH: 'integration-work' }), claim);
+  assert.equal(baseWith({ HB_INTEGRATION_BRANCH: 'no-such-branch' }), claim);
+});
+
+// DH-1239: every post-fix check starts from the run's last passing afterFix head, so earlier rounds are not re-tested.
+test('post-fix starts from the run\'s last passing afterFix head', () => {
+  const r = tieredRepo();
+  const claim = r.git('rev-parse', 'HEAD');
+  r.pin({ base: claim });
+  assert.equal(r.gate('verify').status, 0);
+  const verified = r.git('rev-parse', 'HEAD');
+  r.commit('fix1.txt');
+  postFixAt(r, 1);
+  assert.deepEqual([r.base(), r.seen()], [verified, 'unset']);
+  const firstFix = r.git('rev-parse', 'HEAD');
+  r.commit('fix2.txt');
+  postFixAt(r, 2);
+  assert.deepEqual([r.base(), r.seen()], [firstFix, 'unset']);
+  const secondFix = r.git('rev-parse', 'HEAD');
+  // A failed or incomplete round is passed over, so the last passing head stays the base.
+  r.commit('fix3.txt');
+  const thirdFix = r.git('rev-parse', 'HEAD');
+  const third = path.join(r.out, 'post-fix', '3');
+  fs.mkdirSync(third, { recursive: true });
+  fs.writeFileSync(path.join(third, 'checks.json'), JSON.stringify([{ name: 'test', command: r.tiers.afterFix.test, exitCode: 1, head: thirdFix, tree: r.git('rev-parse', 'HEAD^{tree}'), key: r.key('afterFix'), execution: EXECUTION, log: 'unreadable' }]));
+  r.commit('fix4.txt');
+  postFixAt(r, 4);
+  assert.deepEqual([r.base(), r.seen()], [secondFix, 'unset']);
+});
+
+// DH-1239: the stop check's quick pass is handed to the afterFix commands for that exact tree only.
+test('the afterFix commands at verify learn the quick tree that already passed', () => {
+  const r = tieredRepo();
+  const tree = r.git('rev-parse', 'HEAD^{tree}');
+  const verify = (extra = {}) => {
+    fs.rmSync(path.join(r.out, 'checks.json'), { force: true });
+    const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ...extra };
+    delete env.ARCHON_NODE_EXECUTION;
+    const res = spawnSync(process.execPath, [GATE, 'checks', r.out, 'verify'], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
+    assert.equal(res.status, 0, res.stderr);
+    return res;
+  };
+  // No quick result: none is given, and the caller's value is no evidence.
+  verify({ HB_QUICK_PASS_TREE: 'stray' });
+  assert.equal(r.tree(), 'unset');
+  // The stop check's quick tier passed on this tree, so the verify's afterFix command learns it.
+  assert.equal(r.gate('implement').status, 0);
+  verify();
+  assert.equal(r.tree(), tree);
+  // Another tree is not covered by that pass.
+  r.commit('later.txt');
+  verify();
+  assert.equal(r.tree(), 'unset');
 });
 
 test('without an afterFix tier the stop check\'s verify phase and the first verify run the full tier and owe nothing (DH-969)', () => {
@@ -175,7 +261,7 @@ test('without an afterFix tier the stop check\'s verify phase and the first veri
 // a record that cleared it: a passing one without a usable results report is no evidence for the final gate, which then runs the full tier.
 test('afterFix: a malformed post-fix record stops rounds-ok before the final check; one without a results report clears it and the final gate runs the full tier (DH-969)', () => {
   const r = tieredRepo({ second: true });
-  const env = { ...process.env, WORKFLOW_ID: 'run', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: 'fix-check-r1' }) };
+  const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: 'fix-check-r1' }) };
   const gate = (...args) => spawnSync(process.execPath, [GATE, ...args], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
   const receipt = (dir, n, data) => { fs.mkdirSync(path.join(r.out, dir), { recursive: true }); fs.writeFileSync(path.join(r.out, dir, `${String(n).padStart(2, '0')}.json`), JSON.stringify({ n, ...data })); };
   const at = () => ({ head: r.git('rev-parse', 'HEAD'), tree: r.git('rev-parse', 'HEAD^{tree}') });

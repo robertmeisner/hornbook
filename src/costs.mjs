@@ -1,4 +1,5 @@
 import { currentWorkflow } from './names.mjs';
+import { deepseekPrice, isDeepseekStep } from './deepseek.mjs';
 // Token accounting from Archon's run detail and run list. Pure: no I/O, and no input shape makes it throw.
 // An unknown value stays null; it is never filled in as zero, estimated, or taken from another total. The one exception is
 // a run's USD: when Archon has no total for a run, a caller-given map of known spend (a spend-stopped run's `usd` from the
@@ -25,17 +26,23 @@ export function runTotals(meta) {
 const sumOf = (values) => (values.length ? values.reduce((a, b) => a + b, 0) : null);
 
 // A node inside an aggregate (refine-cycle.draft inside refine-cycle) is already counted by it, so only the outermost counts.
-export function accounting(detail) {
+// `priceDeepseek` false keeps the provider figures for a run whose log does not mark it DeepSeek.
+export function accounting(detail, { priceDeepseek = true } = {}) {
   const nodes = Array.isArray(detail?.nodes) ? detail.nodes : [];
   const aggregates = nodes.filter((n) => n?.execution?.accounting === 'aggregate').map((n) => String(n.nodeId)).sort((a, b) => a.length - b.length);
   const entries = nodes.map((n) => {
     const node = String(n?.nodeId);
     const spend = n?.execution?.spend;
+    const binding = n?.execution?.binding;
     const t = spend?.tokens;
     const reported = t?.source === 'provider' ? counts(t.value?.input, t.value?.cacheRead, t.value?.output) : null;
     const use = reported ? 'reported' : t?.source === 'unavailable' && t.reason === 'not_applicable' ? 'none' : 'unknown';
-    const costUsd = use !== 'none' && spend?.costUsd?.source === 'provider' ? usd(spend.costUsd.value) : null;
-    return { node, state: n?.state ?? null, use, ...(reported ?? NO_COUNTS), costUsd, includedIn: aggregates.find((a) => node.startsWith(`${a}.`)) ?? null };
+    const providerUsd = use !== 'none' && spend?.costUsd?.source === 'provider' ? usd(spend.costUsd.value) : null;
+    // A DeepSeek step is priced from its recorded split; its provider figure is Claude Code's Anthropic-rate estimate.
+    const deepseek = priceDeepseek && isDeepseekStep({ provider: binding?.provider, model: binding?.model?.requested });
+    const priced = deepseek && reported ? deepseekPrice(reported, n?.startedAt) : null;
+    return { node, state: n?.state ?? null, use, ...(reported ?? NO_COUNTS), costUsd: priced ?? providerUsd,
+      ...(deepseek && { cliEstimateUsd: providerUsd }), includedIn: aggregates.find((a) => node.startsWith(`${a}.`)) ?? null };
   });
   const counted = entries.filter((e) => e.includedIn === null);
   const rep = counted.filter((e) => e.use === 'reported');
@@ -45,7 +52,11 @@ export function accounting(detail) {
     costUsd: rep.every((e) => e.costUsd !== null) ? sumOf(rep.map((e) => e.costUsd)) : null,
     steps: { reported: rep.length, unknown: counted.filter((e) => e.use === 'unknown').length },
   };
-  return { nodes: entries, total, run: runTotals(detail?.metadata) };
+  // A DeepSeek run's own cost is the priced total; Archon's total is Claude Code's Anthropic-rate estimate.
+  const archon = runTotals(detail?.metadata);
+  const run = entries.some((e) => 'cliEstimateUsd' in e)
+    ? { ...archon, costUsd: total.costUsd, cliEstimateUsd: archon.costUsd } : archon;
+  return { nodes: entries, total, run };
 }
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -62,6 +73,15 @@ const exactSum = (values) => {
   const ds = values.map(decimal);
   const scale = Math.max(2, ...ds.map(([, s]) => s));
   return [ds.reduce((a, [d, s]) => a + d * 10n ** BigInt(scale - s), 0n), scale];
+};
+// The exact decimal sum of USD values, rounded half up to six decimal places: a stable number whatever binary noise the
+// provider figures carry (8.566896100000001 is $8.566896), so text rows and JSON compare exactly.
+const USD_PLACES = 6;
+export const usdSum = (values) => {
+  const [d, s] = exactSum(values);
+  const places = Math.min(s, USD_PLACES);
+  const unit = 10n ** BigInt(s - places);
+  return Number(`${(d + unit / 2n) / unit}e-${places}`);
 };
 // An exact sum rounded half up to whole cents.
 const roundCents = ([d, scale]) => {
@@ -92,11 +112,13 @@ export function stepTable(tokens) {
   const row = (name, state, t, nonCached) => [name, state, n(t.input), n(t.cacheRead), n(nonCached), n(t.output), t.costUsd === null ? 'unknown' : money([t.costUsd])];
   const label = total.steps.reported === 0 ? 'no reported use'
     : total.steps.unknown > 0 ? `partial: ${total.steps.unknown} steps with unknown use` : 'total';
+  // A DeepSeek run's Archon total is Claude Code's Anthropic-rate estimate; the priced total is the row above it.
+  const archon = run.cliEstimateUsd !== undefined ? { ...run, costUsd: run.cliEstimateUsd } : run;
   const rows = [
     ['node', 'state', 'input (all)', 'cached', 'non-cached', 'output', 'USD'],
     ...nodes.filter((e) => e.use !== 'none').map((e) => row(e.includedIn ? `${e.node} (in ${e.includedIn})` : e.node, String(e.state ?? ''), e, e.nonCached)),
     row(label, '', total, total.nonCached),
-    row('Archon run total', '', run, run.input !== null && run.cacheRead !== null ? run.input - run.cacheRead : null),
+    row(`Archon run total${run.cliEstimateUsd !== undefined ? ' (Claude CLI estimate)' : ''}`, '', archon, run.input !== null && run.cacheRead !== null ? run.input - run.cacheRead : null),
   ];
   const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
   return rows.map((r) => r.map((c, i) => (i < 2 ? c.padEnd(widths[i]) : c.padStart(widths[i]))).join('  ').trimEnd()).join('\n');
@@ -122,20 +144,22 @@ function taskOrder(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function runRow(r, stoppedUsd) {
+function runRow(r, stoppedUsd, deepseekUsd) {
   const started = Date.parse(r.started_at);
   const time = Date.parse(r.completed_at) - started;
   const t = runTotals(r.metadata);
   const id = String(r.id ?? '');
+  // A finished DeepSeek run's priced USD is in its run-log verdict line; Archon's own total is the CLI estimate.
+  const priced = deepseekUsd instanceof Map ? usd(deepseekUsd.get(id)) : null;
   // Archon's own total always wins; only a run without one takes the known spend, which is a lower bound, not a total.
   const known = t.costUsd === null && stoppedUsd instanceof Map ? stoppedUsd.get(id) : undefined;
-  const partial = Number.isFinite(known) && known > 0;
+  const partial = priced === null && Number.isFinite(known) && known > 0;
   return {
     id, started: Number.isFinite(started) ? started : Infinity, workflow: String(r.workflow_name ?? ''),
     // A cancelled run's completed_at is when someone cancelled it, hours after it may have stopped working, and the run list
     // holds no step times: its time is unknown, so it is a dash and counts in no total or mean.
     task: taskOf(r.user_message), status: r.status, time: r.status !== 'cancelled' && Number.isFinite(time) && time >= 0 ? time : null,
-    ...t, ...(partial && { costUsd: known, partial }), nonCached: t.input !== null && t.cacheRead !== null ? t.input - t.cacheRead : null,
+    ...t, costUsd: priced ?? t.costUsd, ...(partial && { costUsd: known, partial }), nonCached: t.input !== null && t.cacheRead !== null ? t.input - t.cacheRead : null,
   };
 }
 
@@ -205,15 +229,16 @@ function sizeTables(tasks, byTask) {
 }
 
 // The headers stay `USD`: estimateFromCosts (build.mjs) and spendOf (brief.mjs) read the page by them.
-const LEGEND = 'USD in every table below is the list-price estimate the AI client reports, not a bill; – means none was reported.';
+const LEGEND = "USD in every table below is the AI client's list-price estimate, not a bill, except a DeepSeek run, whose USD is hb's table price for its recorded tokens; its Claude CLI figure is kept as an estimate in the run record; – means none was reported.";
 
-// The generated part of docs/costs.md, from `archon workflow runs --json` and, when given, the task sizes (`task.mjs sizes`)
-// and a Map from run id to the known spend of a run Archon has no total for. A run that takes it has `partial` in its own
-// Per run USD cell; Per task, Total and the size tables add the value in the plain form.
-export function renderCosts(list, sizes = null, stoppedUsd = null) {
+// The generated part of docs/costs.md, from `archon workflow runs --json` and, when given, the task sizes (`task.mjs sizes`),
+// a Map from run id to the known spend of a run Archon has no total for, and a Map from a finished DeepSeek run's id to the
+// priced USD its run log recorded. A run that takes the first has `partial` in its own Per run USD cell; Per task, Total and
+// the size tables add the value in the plain form.
+export function renderCosts(list, sizes = null, stoppedUsd = null, deepseekUsd = null) {
   const refused = checkRunList(list);
   if (refused) return { refused };
-  const runs = list.runs.filter((r) => SETTLED.includes(r?.status)).map((r) => runRow(r, stoppedUsd))
+  const runs = list.runs.filter((r) => SETTLED.includes(r?.status)).map((r) => runRow(r, stoppedUsd, deepseekUsd))
     .sort((a, b) => (a.started !== b.started ? (a.started < b.started ? -1 : 1) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const byTask = Map.groupBy(runs, (r) => r.task);
   const perTask = [...byTask.keys()].sort(taskOrder).map((t) => [t, byTask.get(t).length, workflows(byTask.get(t)), ...sums(byTask.get(t))]);

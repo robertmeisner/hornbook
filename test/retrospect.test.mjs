@@ -132,6 +132,23 @@ test('the final-gate detector fires only for a failed final gate', () => {
   for (const state of ['completed', 'skipped']) assert.deepEqual(detect(record(p, 'r2', { nodes: { 'final-gate': state } })), []);
 });
 
+test('a failed node error naming a provider limit, rate limit, content filter or cost cap is filed instead of the final gate', () => {
+  const p = project();
+  for (const [cls, error] of [
+    ['provider-limit', "Node 'review-r1' failed: provider reported unknown: usage or credit limit reached"],
+    ['rate-limit', "Node 'review-r1' failed: provider reported unknown: 429 Too Many Requests"],
+    ['content-filter', "Node 'review-r1' failed: provider reported unknown: API Error: 400 Content Exists Risk"],
+    ['cost-cap', "Node 'review-r1' exceeded cost cap of $15.00."],
+  ]) {
+    const found = detect({ ...gateFailed(p, `p-${cls}`), nodeErrors: { 'review-r1': error } });
+    assert.deepEqual(found.map((f) => f.cause), [`provider-error:${cls}`]);
+    assert.equal(found[0].detector, 'provider-error');
+  }
+  // A failed final gate with no provider error in a failed node keeps its own cause.
+  assert.deepEqual(detect({ ...gateFailed(p, 'genuine'), nodeErrors: { 'review-r1': "Node 'review-r1' failed: a harness problem" } }).map((f) => f.cause), ['final-gate-failed']);
+  assert.deepEqual(detect(gateFailed(p, 'no-errors')).map((f) => f.cause), ['final-gate-failed']);
+});
+
 test('the review-cycle detector fires only when every configured round completed and the cycle then failed', () => {
   const p = project();
   const rounds = Object.fromEntries(Array.from({ length: REVIEW_ROUNDS }, (_, i) => [`review-r${i + 1}`, 'completed']));

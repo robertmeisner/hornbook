@@ -19,9 +19,21 @@ test('current CLI records a historical failed task with committed and uncommitte
   const { project } = setup(1);
   const home = path.join(root, 'real-recovery-home');
   const platform = `${process.platform}-${process.arch}`;
-  const binary = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
+  // The stand-in Archon answers for whichever run id a check asks about, from a file the test can extend.
+  const detailsFile = path.join(root, 'real-archon-details.json');
+  // On POSIX a small script stands in for Archon. hb hashes the engine path on every check to prove it did not change,
+  // and the 126 MB node binary made each check read that copy; the script answers the same reads in a few milliseconds.
+  // Windows keeps the node binary, which the shim below loads, because a shebang script is not a Windows executable.
+  const standalone = process.platform !== 'win32';
+  const binName = standalone ? 'archon-standin' : path.basename(process.execPath);
+  const binary = path.join(home, '.dev-harness/tools/archon/0.14.0', binName);
   fs.mkdirSync(path.dirname(binary), { recursive: true });
-  fs.copyFileSync(process.execPath, binary);
+  if (standalone) {
+    fs.writeFileSync(binary, `#!/usr/bin/env node\nconst fs = require('fs');\nconst details = JSON.parse(fs.readFileSync(${JSON.stringify(detailsFile)}, 'utf8'));\nconst d = details[process.argv[process.argv.indexOf('get') + 1]] ?? Object.values(details)[0];\nprocess.stdout.write(JSON.stringify(process.argv.includes('runs') ? { runs: Object.values(details), total: Object.values(details).length } : d));\n`, { mode: 0o755 });
+  } else {
+    // Linked, not copied: this stand-in is only executed, so another 126 MB copy buys nothing.
+    try { fs.linkSync(process.execPath, binary); } catch { fs.copyFileSync(process.execPath, binary); }
+  }
   const historical = path.join(root, 'historical-source');
   fs.mkdirSync(historical);
   const revision = git(process.cwd(), 'rev-parse', 'cd9b31de06c87ee1fa6d298940bd2ea3bf4fe6d1');
@@ -31,7 +43,8 @@ test('current CLI records a historical failed task with committed and uncommitte
   assert.equal(unpack.status, 0, String(unpack.stderr));
   const builder = { revision, fingerprint: treeHash(historical, walk(historical).filter((f) => /^(bin|src)\/|^package\.json$/.test(f))) };
   importHost(process.cwd(), builder, { HB_HOME: home });
-  const tools = { archon: { version: '0.14.0', bin: { [platform]: path.basename(process.execPath) } } };
+  const binSha = createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
+  const tools = { archon: { version: '0.14.0', bin: { [platform]: binName }, assets: { [platform]: { name: binName, sha256: binSha } } } };
   const oldPrefix = `${revision}:.harness/releases/hornbook-0.12.127`;
   const workflow = git(process.cwd(), 'show', `${oldPrefix}/archon/harness/harness-task/harness-task.yaml`) + '\n';
   const originalRelease = JSON.parse(git(process.cwd(), 'show', `${oldPrefix}/release.json`));
@@ -76,10 +89,15 @@ test('current CLI records a historical failed task with committed and uncommitte
   fs.writeFileSync(path.join(project, 'docs/costs.md'), '<!-- hb:costs:begin -->\nold\n<!-- hb:costs:end -->\n');
   fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: 'harness-task', task: pointer, branch, baseline, release: old.release, lockFingerprint: old.lockFingerprint, builder, claimBaseline: claim.baseline, criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } }));
   const detail = { id, workflow_name: 'harness-task', status: 'failed', user_message: pointer, working_path: wt, checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'real-archon/logs', `${id}.jsonl`), nodes: [{ nodeId: 'implement', state: 'failed' }], started_at: '2026-11-01T00:00:00Z', completed_at: '2026-11-01T00:01:00Z' };
+  // The stand-in Archon answers for whichever run id a check asks about, from a file the test can extend.
+  const details = { [id]: detail };
+  const writeDetails = () => fs.writeFileSync(detailsFile, JSON.stringify(details));
+  writeDetails();
+  // Windows runs the node stand-in through this shim; POSIX runs the tiny script written above.
   const shim = path.join(root, 'real-archon-shim.cjs');
-  fs.writeFileSync(shim, `if (process.execPath === ${JSON.stringify(binary)}) { const d=${JSON.stringify(detail)}; process.stdout.write(JSON.stringify(process.argv.includes('runs') ? {runs:[d],total:1} : d)); process.exit(0); }`);
-  const env = { ...process.env, HB_HOME: home, ARCHON_HOME: path.join(root, 'isolated-archon-home'), NODE_OPTIONS: `--require=${JSON.stringify(shim)}` };
-  const hb = (extra = [], extraEnv = {}) => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'run', '--check', id, '--as', 'codex:w1', '--project', project, '--json', ...extra], { encoding: 'utf8', env: { ...env, ...extraEnv }, windowsHide: true });
+  if (!standalone) fs.writeFileSync(shim, `if (process.execPath === ${JSON.stringify(binary)}) { const fs = require('fs'); const details = JSON.parse(fs.readFileSync(${JSON.stringify(detailsFile)}, 'utf8')); const d = details[process.argv[process.argv.indexOf('get') + 1]] ?? Object.values(details)[0]; process.stdout.write(JSON.stringify(process.argv.includes('runs') ? { runs: Object.values(details), total: Object.values(details).length } : d)); process.exit(0); }`);
+  const env = { ...process.env, HB_HOME: home, ARCHON_HOME: path.join(root, 'isolated-archon-home'), ...(standalone ? {} : { NODE_OPTIONS: `--require=${JSON.stringify(shim)}` }) };
+  const hb = (extra = [], extraEnv = {}, run = id) => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'run', '--check', run, '--as', 'codex:w1', '--project', project, '--json', ...extra], { encoding: 'utf8', env: { ...env, ...extraEnv }, windowsHide: true });
   const current = install('current-real');
   git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.archon/workflows/harness');
   git(project, 'commit', '-qm', 'new release');
@@ -141,4 +159,41 @@ test('current CLI records a historical failed task with committed and uncommitte
   assert.equal(receipt.checkout_baseline, baseline);
   const lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.ok(lines.some((row) => row.run === id && row.verdict === 'blocked' && row.release === old.release));
+
+  // An ended run of a newer release, with its own provenance and a launch proof, for the adoption and mismatch cases.
+  const journal = path.join(project, '.harness/runs.jsonl');
+  const startedRun = (runId, launchProof) => {
+    const art = path.join(root, 'real-archon/artifacts/runs', runId);
+    fs.mkdirSync(art, { recursive: true });
+    fs.writeFileSync(path.join(art, 'message.md'), message);
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: runId, workflow: 'harness-task', task: pointer, branch, baseline,
+      release: old.release, lockFingerprint: old.lockFingerprint, builder, claimBaseline: claim.baseline, criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } }));
+    fs.appendFileSync(journal, JSON.stringify({ run: runId, workflow: 'harness-task', deliveryLaunch: launchProof }) + '\n');
+    details[runId] = { ...detail, id: runId, transcript_path: path.join(root, 'real-archon/logs', `${runId}.jsonl`) };
+    writeDetails();
+    return art;
+  };
+
+  // AC #3: an adopted run's launch proof carries the source run's baseline; the adopted run records with its own
+  // baseline and the original attribution.
+  const adoptedId = 'fedcba98-7654-4321-fedc-ba9876543210';
+  const sourceBaseline = '8679367c164d93ce43c3b6967ef600159a0a7f0d';
+  const adoptedArt = startedRun(adoptedId, { ...proof, actor: 'codex:w2', originalActor: 'codex:w1', baseline: sourceBaseline, continuation: { mode: 'adopt', sourceRun: id } });
+  fs.appendFileSync(journal, JSON.stringify({ run: adoptedId, workflow: 'harness-task', recovery: 'adopt', attempt: 1, state: 'started', actor: 'codex:w2', originalActor: 'codex:w1', sourceRun: id }) + '\n');
+  const adopted = JSON.parse(hb([], {}, adoptedId).stdout);
+  assert.equal(adopted.verdict, 'blocked', adopted.problems?.join('\n'));
+  assert.equal(adopted.recorded.task, 'DH-1');
+  const adoptedRecord = JSON.parse(fs.readFileSync(path.join(adoptedArt, 'run-record.json')));
+  assert.equal(adoptedRecord.baseline, baseline, "the adopted run records its own start baseline");
+  assert.equal(adoptedRecord.continuation?.originalActor, 'codex:w1', 'the original attribution is kept');
+
+  // AC #4: a changed proof field is named with its recorded and proof values, and nothing is recorded.
+  const changedId = '11111111-2222-4333-8444-555566667777';
+  const changedArt = startedRun(changedId, { ...proof, branch: 'hb/other-branch' });
+  const changed = JSON.parse(hb([], {}, changedId).stdout);
+  assert.equal(changed.recorded, null);
+  const branchProblem = (changed.problems ?? []).find((problem) => problem.includes('branch'));
+  assert.ok(branchProblem && branchProblem.includes('hb/other-branch') && branchProblem.includes(branch), (changed.problems ?? []).join('\n'));
+  assert.equal((changed.problems ?? []).length, 1, 'only the changed field is named');
+  assert.equal(fs.existsSync(path.join(changedArt, 'run-record.json')), false, 'nothing was recorded');
 });

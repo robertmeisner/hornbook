@@ -211,7 +211,7 @@ test('AC 10: a DeepSeek release prints no USD figure, and a release without evid
   const report = preflightReport(w.project, 'demo', { env: { DEEPSEEK_API_KEY: 'key' }, auth: () => ({}) });
   assert.ok(report.lines.includes('estimate: demo about 16m per run (sample: 3 completed runs; source: docs/costs.md)'));
   assert.ok(report.lines.includes('estimate: no USD figure is shown because this release runs its AI steps on DeepSeek'));
-  assert.equal(report.lines.some((line) => line.includes('$')), false);
+  assert.equal(report.lines.some((line) => line.startsWith('estimate:') && line.includes('$')), false);
 
   const old = world({ yaml: NO_AI, estimate: null });
   assert.ok(preflightReport(old.project, 'demo', {}).lines.includes('estimate: no estimate is available for this release; original evidence is unavailable'));
@@ -222,7 +222,7 @@ test('AC 10: a DeepSeek release prints no USD figure, and a release without evid
 test('DH-786: a preflight names every AI step with no dollar cap inside it, once, with the limits that bind only after it', () => {
   const w = world({ yaml: SPEND_GAP, limits: { runUsd: 12.5, runTokens: 1000000 } });
   const spend = preflightReport(w.project, 'demo', { env: {}, auth: () => ({}) }).lines.filter((line) => line.startsWith('spend:'));
-  assert.deepEqual(spend, ["spend: no dollar cap inside step implement (loop on claude), review (codex), polish (pi); hb reads a step's spend only when it ends, so one such step can take a run past its limits of $12.50 and 1000000 tokens by its whole cost (USD limits count provider-reported cost; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling"]);
+  assert.deepEqual(spend, ["spend: no dollar cap inside step implement (loop on claude), review (codex), polish (pi); hb reads a step's spend only when it ends, so one such step can take a run past its limits of $12.50 and 1000000 tokens by its whole cost (USD limits count provider-reported charges, and a DeepSeek step at its table price; a subscription login's list-price estimate counts only with limits.countEstimates; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling"]);
   const unmarked = world({ yaml: SPEND_GAP });
   assert.match(preflightReport(unmarked.project, 'demo', { env: {}, auth: () => ({}) }).lines.find((line) => line.startsWith('spend:')), /limits of \$30\.00 and 400000000 tokens by/, 'a release without a limits file shows the defaults');
 });
@@ -230,14 +230,22 @@ test('DH-786: a preflight names every AI step with no dollar cap inside it, once
 test('DH-949: a Pi-only preflight names its uncapped step and configured limits', () => {
   const w = world({ yaml: PI_ONLY, limits: { runUsd: 12.5, runTokens: 1000000 } });
   const spend = preflightReport(w.project, 'demo', { env: {}, auth: () => ({}) }).lines.filter((line) => line.startsWith('spend:'));
-  assert.deepEqual(spend, ["spend: no dollar cap inside step write (pi); hb reads a step's spend only when it ends, so one such step can take a run past its limits of $12.50 and 1000000 tokens by its whole cost (USD limits count provider-reported cost; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling"]);
+  assert.deepEqual(spend, ["spend: no dollar cap inside step write (pi); hb reads a step's spend only when it ends, so one such step can take a run past its limits of $12.50 and 1000000 tokens by its whole cost (USD limits count provider-reported charges, and a DeepSeek step at its table price; a subscription login's list-price estimate counts only with limits.countEstimates; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling"]);
 });
 
-test('DH-786: no spend line when every AI step is a capped Claude step, or the only AI step is on DeepSeek', () => {
-  for (const yaml of [ALL_CAPPED, DEEPSEEK, NO_AI]) {
+test('DH-786: no spend line when every AI step is a capped Claude step, or when a workflow has no AI step', () => {
+  for (const yaml of [ALL_CAPPED, NO_AI]) {
     const w = world({ yaml });
     assert.deepEqual(preflightReport(w.project, 'demo', { env: { DEEPSEEK_API_KEY: 'key' }, auth: () => ({ claude: true }) }).lines.filter((line) => line.startsWith('spend:')), []);
   }
+});
+
+// DH-1223: a DeepSeek step has no in-step cap, and its table price is what the run limits count.
+test('the spend line names a DeepSeek step and says it counts at its table price', () => {
+  const w = world({ yaml: DEEPSEEK });
+  const spend = preflightReport(w.project, 'demo', { env: { DEEPSEEK_API_KEY: 'key' }, auth: () => ({ claude: true }) }).lines.filter((line) => line.startsWith('spend:'));
+  assert.equal(spend.length, 1);
+  assert.match(spend[0], /^spend: no dollar cap inside step think \(claude\); .*a DeepSeek step at its table price.*worst case: no ceiling$/);
 });
 
 test('estimateFromCosts means completed runs and classes, and gives no USD mean when a sampled run has none', () => {

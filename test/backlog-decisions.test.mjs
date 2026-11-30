@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { listLine, readDecisions } from '../components/backlog/lib/decisions.mjs';
-import { git, ledgerTip, run, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
+import { fixtures, git, importCommits, ledgerTip, run, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
 
 const NOW = '2026-11-12T08:00:00.000Z';
 const fresh = () => snapshot('decisions', () => setup(1));
@@ -176,10 +176,11 @@ const SAMPLES = {
 };
 
 test('a file Backlog.md rewrites keeps its fields and text, and list and show still read it', () => {
-  const p = fresh();
-  const chain = [{ title: 'Use Node', task: 'DH-1' }, { title: 'Use Node 22', task: 'DH-1', partlySupersedes: 'decision-1', replaces: 'the runtime version' }, { title: "Don't pin: use Node 24", supersedes: 'decision-2' }];
-  for (const spec of chain) record(p, { ...spec, consequences: 'A start-up cost.' });
-  // Backlog.md changed the status line and nothing else of what the script wrote.
+  // The three files as Backlog.md leaves them, in one commit: `record` produced them in the tests above (exact text and
+  // both supersessions); this test reads the files after Backlog.md's rewrite.
+  const { remote } = fixtures.tasks(0);
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: Object.fromEntries(Object.entries(SAMPLES).map(([name, text]) => [`decisions/${name}`, text])), message: 'Backlog.md edits' }]);
+  const p = { remote };
   for (const [name, sample] of Object.entries(SAMPLES)) assert.equal(sample, show(p, `decisions/${name}`).replace(/^status: .*$/m, 'status: rejected'), name);
   const read = readDecisions(new Map(Object.entries(SAMPLES).map(([name, text]) => [`decisions/${name}`, text])));
   assert.deepEqual(read.map(listLine), ['decision-1  rejected  DH-1  Use Node', 'decision-2  rejected  DH-1  Use Node 22', "decision-3  rejected  -  Don't pin: use Node 24"]);

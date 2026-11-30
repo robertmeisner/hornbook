@@ -2,7 +2,7 @@ import { currentWorkflow, workflowMigration } from './names.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EFFORTS } from '../components/backlog/lib/format.mjs';
-import { exists } from './util.mjs';
+import { exists, hashFile } from './util.mjs';
 import { builderRoot } from './identity.mjs';
 
 // The levels a mapping value or a task card may name; one list, shared with the task script (DH-1032).
@@ -260,6 +260,138 @@ export function resolveModels(mapping, workflows, archon, agents) {
   if (unused) throw new Error(`${at(unused)}: matches no AI node`);
   if (on.length && off.length) throw new Error(`${label}: a release runs every AI step on DeepSeek or none, because hb run points the whole Archon process at DeepSeek; on DeepSeek: ${on.join(', ')}; not on DeepSeek: ${off.join(', ')}`);
   return models;
+}
+
+// The release file that holds the authoritative provider-profile bundle (DH-1169). It is inside the content hash, so the
+// release.json copy is a mirror that host verification checks against it.
+export const PROFILES_FILE = 'provider-profiles.json';
+
+// The allowed provider profiles, in list order, compiled from the manifest's providerProfiles policy (DH-1169): each
+// profile's mapping resolved against the release's workflow sources, its required account references checked against
+// the providers its steps use, and the resolved efforts kept for DH-1173. `workflows` is { name: source text }.
+export function compileProfiles(manifest, workflows, agents) {
+  const policy = manifest.providerProfiles;
+  if (!policy) return null;
+  const table = providerTable(manifest);
+  const profiles = policy.allowed.map((id) => {
+    const def = policy.profiles[id];
+    const mapping = def.modelSet
+      ? readModelSet(def.modelSet)
+      : parseModels(Object.entries(def.mapping).map(([key, value]) => `${key}: ${value}`).join('\n'), `profile ${id} mapping`, table);
+    return compileProfile(id, def, mapping, resolveModels(mapping, workflows, manifest.archon, agents), table);
+  });
+  return { failover: policy.failover === true, profiles };
+}
+
+function compileProfile(id, def, mapping, models, table) {
+  const at = `providerProfiles.profiles.${id}`;
+  const fail = (msg) => { throw new Error(`${at}: ${msg}`); };
+  const picks = Object.values(models).flatMap((nodes) => Object.values(nodes));
+  const providers = [...new Set(picks.map((pick) => pick.provider))];
+  const deepseek = deepseekRelease(models);
+  const workClaude = def.modelSet === 'work-claude';
+  const subscription = providers.includes('claude') && !deepseek && !workClaude;
+  const accounts = def.accounts ?? {};
+  const compiled = {};
+  if (deepseek) {
+    if (accounts.claude !== undefined) fail('a DeepSeek profile authenticates with DEEPSEEK_API_KEY, so it takes no accounts.claude reference');
+  } else if (workClaude) {
+    if (accounts.claude?.claudeConfigDir !== undefined) fail('the work-claude set uses the API route, so it excludes accounts.claude.claudeConfigDir');
+    if (!accounts.claude?.apiKeyEnv?.anthropic) fail('the work-claude set requires accounts.claude.apiKeyEnv.anthropic');
+    compiled.claude = { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: accounts.claude.apiKeyEnv.anthropic } } };
+  } else if (subscription) {
+    if (!accounts.claude?.claudeConfigDir) fail('mapped Claude subscription steps require accounts.claude.claudeConfigDir');
+    compiled.claude = { claudeConfigDir: accounts.claude.claudeConfigDir };
+  }
+  if (providers.includes('codex')) {
+    if (!accounts.codex?.codexHome) fail('mapped Codex steps require accounts.codex.codexHome');
+    compiled.codex = { codexHome: accounts.codex.codexHome };
+  }
+  // Each keyed Pi vendor a step uses needs its source; a keyless vendor is omitted from the compiled references.
+  const vendors = new Map();
+  for (const pick of picks) if (pick.provider === 'pi' && pick.key) vendors.set(pick.model.split('/')[0], pick.key);
+  if (vendors.size) {
+    compiled.pi = { apiKeyEnv: {} };
+    for (const [vendor, child] of vendors) {
+      const source = accounts.pi?.apiKeyEnv?.[vendor];
+      if (!source) fail(`the Pi vendor ${vendor} requires accounts.pi.apiKeyEnv.${vendor}`);
+      compiled.pi.apiKeyEnv[vendor] = { child, source };
+    }
+  }
+  const efforts = Object.fromEntries(Object.entries(models).map(([workflow, nodes]) =>
+    [workflow, Object.fromEntries(Object.entries(nodes).map(([node, pick]) => [node, pick.effort]))]));
+  return { id, modelClass: def.modelClass ?? null, mapping, accounts: compiled, providers, efforts, models };
+}
+
+// Key-order-blind equality for JSON values compared between a recorded roster and the files it records.
+const stable = (value) => Array.isArray(value) ? value.map(stable)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, stable(value[k])])) : value;
+export const same = (a, b) => JSON.stringify(stable(a ?? {})) === JSON.stringify(stable(b ?? {}));
+// A workflow that declares no session carries no fact to prove, so an omitted or empty entry loses nothing.
+const bound = (m) => Object.fromEntries(Object.entries(m ?? {}).filter(([, nodes]) => nodes && Object.keys(nodes).length));
+
+// The provider and model each AI node of one rendered workflow binds. Throws on an incomplete or conflicting binding.
+export function parsedModels(parseNodes, text) {
+  const parsed = parseNodes(text);
+  const value = (node, key) => {
+    const found = node.keys.find((x) => x.name === key && !x.claudeOnly);
+    if (!found) return undefined;
+    const line = parsed.lines[found.line];
+    const raw = line.slice(line.indexOf(':') + 1).replace(/#.*$/, '').trim();
+    if (raw === '') return '';
+    if (/^".*"$/.test(raw) || /^'.*'$/.test(raw)) { try { return JSON.parse(raw); } catch { return raw.slice(1, -1); } }
+    return raw;
+  };
+  const models = {};
+  for (const node of parsed.nodes.filter((n) => n.ai)) {
+    const provider = value(node, 'provider');
+    const model = value(node, 'model');
+    if (provider === undefined && model === undefined) continue;
+    if (provider === undefined || model === undefined) throw new Error(`node ${node.id} has an incomplete provider or model binding`);
+    const logical = node.id.replace(/-r\d+$/, '').replace(/-fresh$/, '');
+    if (models[logical] && !same(models[logical], { provider, model })) throw new Error(`node ${logical} has conflicting round bindings`);
+    models[logical] = { provider, model };
+  }
+  return models;
+}
+
+// The provider profile bundle a release records (DH-1169): the hashed roster in provider-profiles.json is the authority,
+// release.json is a copy, and each variant is checked against its recorded bytes and its own effective workflow facts.
+// It lives here, away from host.mjs, so both the builder host and the engine provisioning can verify it without a cycle.
+export function providerProfileFacts(release, dir, parser = {}) {
+  const recorded = release?.providerProfiles;
+  if (!recorded) return null;
+  const id = release?.id ?? '(unknown)';
+  const refuse = (why) => { throw new Error(`release ${id} providerProfiles cannot be verified from its recorded release files (${why}); nothing was started and no receipt was written; restore ${dir} from the recorded local release and retry`); };
+  let authority;
+  try { authority = JSON.parse(fs.readFileSync(path.join(dir, PROFILES_FILE), 'utf8')); } catch { refuse(`${PROFILES_FILE} is missing or unreadable`); }
+  if (!same(authority, recorded)) refuse(`release.json disagrees with the hashed roster in ${PROFILES_FILE}`);
+  const picks = (mapping) => Object.fromEntries(Object.entries(mapping ?? {}).map(([workflow, nodes]) =>
+    [workflow, Object.fromEntries(Object.entries(nodes ?? {}).map(([node, pick]) => [node, { provider: pick?.provider ?? null, model: pick?.model ?? null }]))]));
+  for (const profile of authority.profiles ?? []) {
+    for (const [workflow, hash] of Object.entries(profile.variants ?? {})) {
+      const file = path.join(dir, 'provider-profiles', profile.id, `${workflow}.yaml`);
+      let text;
+      try { text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'); } catch { refuse(`profile ${profile.id} variant ${workflow} is missing`); }
+      if (hashFile(file) !== hash) refuse(`profile ${profile.id} variant ${workflow} differs from its recorded bytes`);
+      if (typeof parser.checkGateRules === 'function') {
+        try {
+          if (!same(parser.checkGateRules(`${profile.id}/${workflow}`, text), profile.gates?.[workflow])) refuse(`profile ${profile.id} gates for ${workflow} disagree with its variant`);
+        } catch (e) { refuse(`profile ${profile.id} gates for ${workflow} cannot be read (${e.message})`); }
+        if (typeof parser.checkSessionRules === 'function') {
+          try {
+            if (!same(bound(parser.checkSessionRules(`${profile.id}/${workflow}`, text)), bound(profile.sessions?.[workflow]))) refuse(`profile ${profile.id} sessions for ${workflow} disagree with its variant`);
+          } catch (e) { refuse(`profile ${profile.id} sessions for ${workflow} cannot be read (${e.message})`); }
+        }
+      }
+      if (typeof parser.parseNodes === 'function') {
+        let models;
+        try { models = parsedModels(parser.parseNodes, text); } catch (e) { refuse(`profile ${profile.id} archon.models for ${workflow} cannot be read (${e.message})`); }
+        if (!same(models, picks({ [workflow]: profile.models?.[workflow] })[workflow])) refuse(`profile ${profile.id} archon.models for ${workflow} disagrees with its variant`);
+      }
+    }
+  }
+  return authority;
 }
 
 // Adds node-level provider, model, (except on loop nodes) effort and non-loop fixed lines, then the provider's fixed lines, after each AI node's id line, and renders

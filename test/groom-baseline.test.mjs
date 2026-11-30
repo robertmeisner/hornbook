@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { importCommits } from './backlog-helpers.mjs';
 import * as archon from '../src/archon.mjs';
 import { hostCheckRecord } from '../src/integrate.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
@@ -77,20 +78,11 @@ const journalFile = (run) => path.join(integrationDir, `${run}.json`);
 const gitTry = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true });
 function clearIntegration() {
   fs.rmSync(integrationDir, { recursive: true, force: true });
-  gitTry('update-ref', '-d', 'refs/heads/hb/backlog');
-  gitTry('update-ref', '-d', 'refs/remotes/origin/hb/backlog');
+  execFileSync('git', ['update-ref', '--stdin'], { cwd: repo, input: 'delete refs/heads/hb/backlog\ndelete refs/remotes/origin/hb/backlog\n', windowsHide: true });
 }
+// The ledger receipt files, written with one git fast-import as the backlog helpers build a synthetic history.
 function ledgerCommit(entries) {
-  const index = path.join(tmp, `ledger-index-${++seq}`);
-  const env = { ...process.env, GIT_INDEX_FILE: index };
-  execFileSync('git', ['read-tree', '--empty'], { cwd: repo, env, windowsHide: true });
-  for (const [file, value] of Object.entries(entries)) {
-    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, env, input: JSON.stringify(value), encoding: 'utf8', windowsHide: true }).trim();
-    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`], { cwd: repo, env, windowsHide: true });
-  }
-  const tree = execFileSync('git', ['write-tree'], { cwd: repo, env, encoding: 'utf8', windowsHide: true }).trim();
-  fs.rmSync(index, { force: true });
-  return execFileSync('git', ['commit-tree', tree, '-m', 'ledger'], { cwd: repo, encoding: 'utf8', windowsHide: true }).trim();
+  return importCommits(repo, 'refs/heads/hb/backlog', [{ files: Object.fromEntries(Object.entries(entries).map(([file, value]) => [file, JSON.stringify(value)])), message: 'ledger' }]).at(-1);
 }
 function integrationJournal({ checks, run = `int${++seq}`, release = 'release', candidate = baseline, execution: ex = execution(), phase = 'done', task = 'T-1', durationMs = 100 } = {}) {
   fs.mkdirSync(path.join(integrationDir, 'host-checks', run), { recursive: true });
@@ -105,7 +97,7 @@ function integrationJournal({ checks, run = `int${++seq}`, release = 'release', 
 }
 const saveJournal = (j) => write(journalFile(j.run), j);
 const receiptOf = (j, overrides = {}) => ({ task: j.task, type: 'verify', node: 'host', run: j.run, integrated: j.candidate, checks: j.hostChecks, ...overrides });
-const saveLedger = (receipt) => git('update-ref', 'refs/heads/hb/backlog', ledgerCommit({ [`receipts/${receipt.task}/${receipt.run}-verify-0000000000000000.json`]: receipt }));
+const saveLedger = (receipt) => ledgerCommit({ [`receipts/${receipt.task}/${receipt.run}-verify-0000000000000000.json`]: receipt });
 
 // --- lane fixture: a closed lane's record, its retained logs (as integrationJournal keeps them) and its receipts ---
 function laneRecord({ checks, id = `lane${++seq}`, steps = [{ task: 'T-1' }], release = 'release', head = baseline, ...extra } = {}) {
@@ -115,7 +107,7 @@ function laneRecord({ checks, id = `lane${++seq}`, steps = [{ task: 'T-1' }], re
   write(path.join(integrationDir, 'lane', id, 'lane.json'), lane);
   return { lane, j };
 }
-const saveLedgers = (receipts) => git('update-ref', 'refs/heads/hb/backlog', ledgerCommit(Object.fromEntries(receipts.map((r, i) => [`receipts/${r.task}/${r.run}-verify-000000000000000${i}.json`, r]))));
+const saveLedgers = (receipts) => ledgerCommit(Object.fromEntries(receipts.map((r, i) => [`receipts/${r.task}/${r.run}-verify-000000000000000${i}.json`, r])));
 const laneReceipt = ({ j }, task = 'T-1', overrides = {}) => receiptOf(j, { task, ...overrides });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

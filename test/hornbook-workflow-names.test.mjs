@@ -279,7 +279,7 @@ test('old task and groom verdicts use their own gates after activation and deliv
     console.log(JSON.stringify(args[0] === 'project' ? { projects: [] } : args[1] === 'runs' ? { runs: [], total: 0 } : data[args[2]]));
     process.exit(0);
   }\n`);
-  const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
+  const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', HB_HEAVY_CHECKS: '0', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   const check = ({ run }, verdict) => {
     const result = cli(project, ['run', '--check', run, '--reverify', '--as', worker, '--json'], env);
     assert.equal(result.status, verdict === 'passed' ? 0 : 1, result.stdout + result.stderr);

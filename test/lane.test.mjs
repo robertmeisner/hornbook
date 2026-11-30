@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { before } from 'node:test';
 import { git, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { fixture as integrateFixture, hb, useArchon } from './integrate-helpers.mjs';
 import { clearAbortedMerge, laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -11,6 +11,12 @@ import { targetLock, withLock } from '../src/integrate.mjs';
 
 import { COORD, BOTH, fixture, originMain, checksRun, receipts, message, untouched, prepared, pushedWithoutRecord } from './lane-fixture.mjs';
 import { privateMain, privateRoute, publicHb } from './private-route-fixture.mjs';
+
+// Build each named lane fixture once before the tests, so the first test that uses one does not pay the build: each test
+// still gets its own copy from fixture() (DH-1213).
+before(() => {
+  for (const opts of [{}, { file: 'guide.md' }, { file: 'app.mjs' }, { file: 'guide.md', third: true }, { third: true }, { file: 'app.mjs', third: true }, { second: 'claude:second' }]) fixture(opts);
+});
 
 test('two tasks at VERIFY are prepared, checked once and landed: origin holds the batch head and each task holds a verify receipt naming it', () => {
   const p = fixture();

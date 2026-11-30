@@ -12,6 +12,9 @@ const TESTING = 'components/delivery/skills/hb-testing/SKILL.md';
 const PLAYBOOK = 'components/delivery/skills/hb-delivery/coordinator-playbook.md';
 const DELIVERY = 'components/delivery/skills/hb-delivery/SKILL.md';
 const POLICY = 'components/policy/policy.md';
+const BATCH = 'components/delivery/skills/hb-batch/SKILL.md';
+// DH-1243: the lane rule reads the same in the four texts that state it.
+const LANE_RULE = ['Open a lane when two or more tasks wait at VERIFY, unless one is urgent.', 'Land an urgent task alone instead of holding it for another, because every lane runs the whole suite.'];
 
 const present = (text, strings, what) => assert.deepEqual(strings.filter((s) => !text.includes(s)), [], `${what} must contain these`);
 const absent = (text, strings, what) => assert.deepEqual(strings.filter((s) => text.includes(s)), [], `${what} must not contain these`);
@@ -24,6 +27,16 @@ function section(text, heading) {
   return end === -1 ? rest : rest.slice(0, end);
 }
 
+// The text from a heading to the next heading of the same or a higher level.
+function subsection(text, heading) {
+  const level = heading.match(/^#+/)[0].length;
+  const start = text.indexOf(`\n${heading}\n`);
+  assert.ok(start >= 0, `missing section ${heading}`);
+  const rest = text.slice(start + heading.length + 2);
+  const end = rest.search(new RegExp(`\\n#{1,${level}} `));
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
 test('the hb-testing rule on naming test files fits any project and no other bullet changes', () => {
   const text = read(TESTING);
   absent(text, ['dev-harness', 'test/', '*.test.mjs', 'npm test'], TESTING);
@@ -31,13 +44,38 @@ test('the hb-testing rule on naming test files fits any project and no other bul
   const rule = bullets.filter((line) => line.includes('test command'));
   assert.equal(rule.length, 1, 'one bullet names the project test command');
   present(rule[0], ["Name each test file the way the project's own test command expects", 'a name that command does not run'], 'the naming rule');
-  assert.equal(bullets.length, 11, 'the skill keeps its eleven bullets');
+  assert.equal(bullets.length, 13, 'the skill has thirteen bullets');
   // The bullets the audit kept stay as they are: the project's own test temporary folder and the Archon home rule.
   present(text, [
-    "keep every temporary file under the project's one test temporary folder and remove it at the end",
+    "Minimize added check time. Measure a test's disk writes as well as its time.",
+    "Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.",
+    'Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.',
+    'Wait on an event instead of polling with new processes.',
     'sets `ARCHON_HOME` to a new folder under the project\'s test temporary folder',
     "Keep each new or changed test file within the time budget the project documents",
   ], TESTING);
+});
+
+test('the hb-batch Land together step says when a lane opens and what an urgent task is', () => {
+  const step = read(BATCH).split('\n').find((l) => l.startsWith('3. **Land together.**'));
+  assert.ok(step, 'hb-batch has its Land together step');
+  present(step, [...LANE_RULE, 'an urgent task blocks delivery or is one the owner asked for now'], 'the hb-batch Land together step');
+});
+
+test('the playbook states the lane rule under Parallel work and conflicts', () => {
+  present(section(read(PLAYBOOK), '## Parallel work and conflicts'), LANE_RULE, 'the playbook section Parallel work and conflicts');
+});
+
+test('the guide and the README reference state the lane rule where they describe a lane', () => {
+  present(subsection(read('docs/guide/parallel.md'), '### Integrating several tasks in one batch'), LANE_RULE, 'the guide section on integrating a batch');
+  const paragraph = read('docs/readme-reference.md').split('\n').find((l) => l.startsWith('Several tasks at VERIFY are integrated as one batch with `hb lane`'));
+  assert.ok(paragraph, 'the README reference has its lane paragraph');
+  present(paragraph, LANE_RULE, 'the README reference lane paragraph');
+});
+
+test('AGENTS.md has the rule that harness and test-practice fixes are made in the shipped components', () => {
+  const rule = section(read('AGENTS.md'), '## Generalise harness and test-practice fixes');
+  present(rule, ['shipped components', 'every project using hb gets it', '`human:robert`', '2026-11-30', 'Tracked by DH-1243'], 'the AGENTS.md generalisation rule');
 });
 
 test('the optimisation log asks for hb runs report and the project\'s own cost records', () => {

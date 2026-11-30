@@ -1,30 +1,54 @@
 // A passing hornbook-task run fast-forwards hb/task/<ID> on origin; every other case leaves it alone.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, task } from './backlog-helpers.mjs';
 import { deliverProject, GATES, writeDeliveryArchonShim } from './deliver-fixture.mjs';
-import { buildBatch } from '../src/archon.mjs';
+import { buildBatch, checkRun } from '../src/archon.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
+// The fixture build is paid once at load, outside every test's duration (hb-testing: build a costly fixture once per file).
+const warm = deliverProject();
+let warmUsed = false;
+const freshProject = () => (warmUsed ? deliverProject() : ((warmUsed = true), warm));
+
 // A project with DH-1 and DH-2 claimed by codex:w1, and a fake Archon that prints one detail fixture.
 function project() {
-  const { project: p, root, home, lockFingerprint, builder } = deliverProject();
+  const { project: p, root, home, lockFingerprint, builder } = freshProject();
   const fixture = path.join(root, 'detail.json');
   const shim = path.join(root, 'archon-shim.cjs');
   writeDeliveryArchonShim(shim, fixture);
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
+  // The delivery cases below are not about the command line: call the check in process (Scope) with this copy's
+  // Archon home. The CLI shape and exit codes are covered by test/deliver.test.mjs and test/run-wait.test.mjs. The
+  // environment is switched at each call, so checks of different copies are never mixed even when their setup runs together.
+  const check = (run, as = 'claude:coord') => {
+    Object.assign(process.env, { HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: env.NODE_OPTIONS });
+    return checkRun(p, run, as);
+  };
   let proof;
+  const noted = (args) => args[0] === 'hornbook-task' && proof && !args.includes('--no-worktree') && !args.includes('--branch');
+  const parse = (stdout) => { try { return JSON.parse(stdout.slice(0, stdout.lastIndexOf('}') + 1)); } catch { return null; } };
   const hb = (...args) => {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
-    if (args[0] === 'hornbook-task' && proof && !args.includes('--no-worktree') && !args.includes('--branch')) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
-    let out = null;
-    try { out = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
-    return { ...r, out };
+    if (noted(args)) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
+    return { ...r, out: parse(r.stdout) };
   };
+  // The same call through an asynchronous start, so independent cases can run side by side.
+  const hbAsync = (...args) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { env, windowsHide: true });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('error', reject);
+    child.on('close', (status) => {
+      if (noted(args)) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
+      resolve({ status, stdout, stderr, out: parse(stdout) });
+    });
+  });
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
   const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, output = '{\"verdict\":\"approve\"}', eventMetadata = {}, invalidReview = false } = {}) => {
@@ -62,11 +86,11 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => JSON.parse(git(p, 'show', `${ledger}:${h.receipt}`))).filter((r) => r.run === run);
   };
-  return { p, hb, runCase, origin, receipts, fixture };
+  return { p, hb, hbAsync, check, runCase, origin, receipts, fixture };
 }
 
-test('a token-limit stop keeps its fix after its worktree is removed', () => {
-  const { p, hb, runCase, origin, receipts } = project();
+test('a token-limit stop keeps its fix after its worktree is removed', async () => {
+  const { p, check, runCase, origin, receipts } = project();
   const base = origin();
   const stopped = runCase({ status: 'cancelled', nodes: { 'fix-r1': 'completed' } });
   const review = stopped.head;
@@ -81,26 +105,26 @@ test('a token-limit stop keeps its fix after its worktree is removed', () => {
   const reason = 'run limit 66321308 of 60000000 tokens reached after step fix-r1';
   const stop = JSON.stringify({ run: stopped.run, stopped: reason }) + '\n';
   fs.writeFileSync(journal, stop);
-  const refused = hb('--check', stopped.run, '--as', 'claude:coord');
-  assert.equal(refused.out.recorded.delivery.outcome, 'refused');
+  const refused = await check(stopped.run);
+  assert.equal(refused.recorded.delivery.outcome, 'refused');
   const before = receipts(stopped.run);
   assert.equal(before.length, 1);
   assert.equal(before[0].head, null);
   assert.equal(before[0].tree, null);
   assert.equal(origin(), base);
   fs.writeFileSync(journal, proof + stop);
-  const result = hb('--check', stopped.run, '--as', 'claude:coord');
-  assert.equal(result.out.verdict, 'blocked');
-  assert.equal(result.out.stopped, reason);
-  assert.ok(result.out.problems.includes(`spend limit: ${reason}`));
-  assert.deepEqual(result.out.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: tip, outcome: 'pushed' });
+  const result = await check(stopped.run);
+  assert.equal(result.verdict, 'blocked');
+  assert.equal(result.stopped, reason);
+  assert.ok(result.problems.includes(`spend limit: ${reason}`));
+  assert.deepEqual(result.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: tip, outcome: 'pushed' });
   assert.equal(origin(), tip);
   const written = receipts(stopped.run);
   assert.equal(written.filter((r) => r.type === 'run').at(-1).head, tip);
   assert.equal(written.filter((r) => r.type === 'run').at(-1).stopped, reason);
   assert.equal(written.find((r) => r.type === 'review').head, review);
-  const again = hb('--check', stopped.run, '--as', 'claude:coord');
-  assert.equal(again.out.recorded.delivery.outcome, 'unchanged');
+  const again = await check(stopped.run);
+  assert.equal(again.recorded.delivery.outcome, 'unchanged');
   assert.equal(receipts(stopped.run).length, written.length);
 });
 
@@ -174,47 +198,53 @@ test('remote deletion or movement after fetch cannot create or overwrite the tas
 });
 
 
-test('explicit branch and no-worktree launches cannot deliver a later caller commit', () => {
-  const { p, hb, runCase, origin, receipts } = project();
-  const base = origin();
-  for (const mode of ['--branch', '--no-worktree']) {
+test('explicit branch and no-worktree launches cannot deliver a later caller commit', async () => {
+  // Each launch mode is independent, so its copy of the project and its launch run side by side with the other's; the
+  // in-process checks then follow one at a time, because each reads its copy's Archon home from the process environment.
+  const prepare = async (mode) => {
+    const { p, hbAsync, check, runCase, origin, receipts } = project();
+    const base = origin();
     const run = runCase();
     const branch = `hb/hornbook-task-${Number(run.run.slice(-12))}`;
     fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), '');
     const args = mode === '--branch' ? ['--branch', branch] : ['--no-worktree'];
-    const launched = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1', ...args);
+    const launched = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1', ...args);
     assert.equal(launched.status, 0, launched.stderr);
     fs.writeFileSync(path.join(run.wt, 'src/dh-1/later.txt'), 'later\n');
     git(run.wt, 'add', 'src/dh-1/later.txt');
     git(run.wt, 'commit', '-qm', 'later caller commit');
     const later = git(run.wt, 'rev-parse', 'HEAD');
     git(p, 'branch', '-f', branch, later);
-    const checked = hb('--check', run.run, '--as', 'claude:coord');
-    assert.equal(checked.out.recorded.delivery.outcome, 'refused', mode);
-    assert.match(checked.out.recorded.delivery.reason, /missing or mismatched host launch proof/, mode);
+    return { mode, run, base, check, origin, receipts };
+  };
+  const prepared = await Promise.all(['--branch', '--no-worktree'].map(prepare));
+  for (const { mode, run, base, check, origin, receipts } of prepared) {
+    const checked = await check(run.run);
+    assert.equal(checked.recorded.delivery.outcome, 'refused', mode);
+    assert.match(checked.recorded.delivery.reason, /missing or mismatched host launch proof/, mode);
     assert.equal(origin(), base, mode);
     assert.equal(receipts(run.run).find((r) => r.type === 'run').head, null, mode);
   }
 });
 
-test('contained heads need no claim, and missing run or task branches are refused', () => {
-  const { p, hb, runCase, origin, receipts } = project();
+test('contained heads need no claim, and missing run or task branches are refused', async () => {
+  const { p, check, runCase, origin, receipts } = project();
   const base = origin();
   task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
   const contained = runCase({ commit: false, status: 'failed' });
-  const unchanged = hb('--check', contained.run, '--as', 'claude:coord');
-  assert.equal(unchanged.out.recorded.delivery.outcome, 'unchanged');
+  const unchanged = await check(contained.run);
+  assert.equal(unchanged.recorded.delivery.outcome, 'unchanged');
   assert.equal(origin(), base);
   const missing = runCase({ status: 'failed' });
   git(p, 'update-ref', '-d', 'refs/heads/hb/hornbook-task-2');
-  const noRun = hb('--check', missing.run, '--as', 'claude:coord');
-  assert.match(noRun.out.recorded.delivery.reason, /run branch hb\/hornbook-task-2: run branch is missing/);
+  const noRun = await check(missing.run);
+  assert.match(noRun.recorded.delivery.reason, /run branch hb\/hornbook-task-2: run branch is missing/);
   assert.equal(receipts(missing.run)[0].head, null);
   const noTask = runCase({ status: 'failed' });
   const remote = git(p, 'remote', 'get-url', 'origin');
   git(p, '--git-dir', remote, 'update-ref', '-d', 'refs/heads/hb/task/DH-1');
-  const refused = hb('--check', noTask.run, '--as', 'claude:coord');
-  assert.match(refused.out.recorded.delivery.reason, /origin has no hb\/task\/DH-1/);
+  const refused = await check(noTask.run);
+  assert.match(refused.recorded.delivery.reason, /origin has no hb\/task\/DH-1/);
   assert.equal(origin(), '');
 });
 

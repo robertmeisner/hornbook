@@ -15,9 +15,10 @@ import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLoc
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATES = ['provenance', 'verify', 'final-gate'];
 
-// A project with DH-1 and DH-2 claimed by codex:w1, and a fake Archon that prints one detail fixture.
+// A project with DH-1 to DH-3 claimed by codex:w1, and a fake Archon that prints one detail fixture. DH-3 is the launch
+// target: DH-1 is built through its checks, and a task past building refuses a new build (DH-1189).
 function project() {
-  const { project: p, root } = setup(2);
+  const { project: p, root } = setup(3);
   const home = path.join(root, 'home');
   const plat = `${process.platform}-${process.arch}`;
   const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
@@ -50,7 +51,7 @@ function project() {
   git(p, 'add', '.harness/ledger.json', '.harness/active.json');
   git(p, 'commit', '-qm', 'harness test');
   git(p, 'push', '-q', 'origin', 'main');
-  for (const id of ['DH-1', 'DH-2']) {
+  for (const id of ['DH-1', 'DH-2', 'DH-3']) {
     makeReady(p, id);
     task(p, ['claim', id], { as: 'codex:w1' });
   }
@@ -173,10 +174,10 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
     assert.equal(r9.status, 0, r9.stderr);
     assert.deepEqual(r9.out.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' });
     assert.equal(origin(), one.head);
-    // #6: provenance names DH-2 while hb's message names DH-1, on the first check and on recheck.
+    // #6: provenance names DH-1 while hb's message names DH-2, on the first check and on recheck.
     const dh2 = origin('DH-2');
-    const mixed = runCase({ provenance: 'DH-2' });
-    const mixedLaunch = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const mixed = runCase({ provenance: 'DH-1', message: 'DH-2' });
+    const mixedLaunch = hb('hornbook-task', '--task', 'DH-2', '--as', 'codex:w1');
     assert.equal(mixedLaunch.status, 0, mixedLaunch.stderr);
     assert.equal(mixedLaunch.out.run, mixed.run);
     assert.equal(origin(), one.head);
@@ -184,18 +185,20 @@ describe('hb run delivers a passing hornbook-task run to its task branch', () =>
       const r = hb(...args);
       assert.equal(r.status, 1, args.join(' '));
       assert.equal(r.out.verdict, 'passed');
-      assert.match(r.stderr, /task branch not delivered: run branch hb\/hornbook-task-\d+: Archon's run message names DH-1 but the run's provenance names DH-2; not pushed/);
+      assert.match(r.stderr, /task branch not delivered: run branch hb\/hornbook-task-\d+: Archon's run message names DH-2 but the run's provenance names DH-1; not pushed/);
       assert.equal(origin(), one.head);
       assert.equal(origin('DH-2'), dh2);
     }
     // Initial verification and rechecks use the same recorded evidence, including when the preview looks approving.
+    // The passing case runs last: it carries DH-3 past building, and each run is cut from the branch the previous check
+    // delivered, so its delivery still fast-forwards.
     for (const [output, verdict, diagnosis] of [
-      [JSON.stringify({ findings: 'x'.repeat(300), verdict: 'approve' }), 'passed', null],
       ['{"verdict":"changes"}', 'blocked', /review mismatch/],
       ['{', 'blocked', /review unconfirmed/],
+      [JSON.stringify({ findings: 'x'.repeat(300), verdict: 'approve' }), 'passed', null],
     ]) {
-      const run = runCase({ output });
-      const launched = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
+      const run = runCase({ from: 'origin/hb/task/DH-3', message: 'DH-3', provenance: 'DH-3', output });
+      const launched = hb('hornbook-task', '--task', 'DH-3', '--as', 'codex:w1');
       assert.equal(launched.status, 0, launched.stderr);
       assert.equal(launched.out.run, run.run);
       for (const args of [['--check', run.run, '--as', 'codex:w1'], ['--check', run.run, '--as', 'claude:coord']]) {

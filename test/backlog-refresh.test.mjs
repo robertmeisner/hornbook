@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { advance, fixtures, git, ledgerTip, makeReady, refine, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, fixtures, git, ledgerTip, makeReady, refine, setup, snapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const ID = 'DH-1';
 const BRANCH = `hb/task/${ID}`;
@@ -234,6 +234,8 @@ describe('hb task refresh', () => {
     assert.equal(out.to, newHead);
     assert.equal(releaseOn(p, `origin/${BRANCH}`), 'rel-2');
     assert.equal(git(project, 'show', `origin/${BRANCH}:work.txt`), 'task work');
+    // DH-1189: a branch with its own commit plus the refreshed integration target still reaches REVIEW.
+    assert.equal(stageOf(project, ID), 'REVIEW');
 
     // The caller's checkout, working tree, worktrees and ledger are exactly as they were.
     assert.deepEqual(branches(p), before);
@@ -252,6 +254,10 @@ describe('hb task refresh', () => {
     assert.equal(originHead(p), out.to);
     assert.equal(releaseOn(p, `origin/${BRANCH}`), 'rel-2');
     assert.doesNotThrow(() => git(p.project, 'merge-base', '--is-ancestor', oldHead, out.to));
+    // DH-1189: the refreshed branch holds only the integration commit, so it has no work of its own to review.
+    const status = task(p.project, ['status', ID, '--json']);
+    assert.equal(status.stage, 'IMPLEMENTING');
+    assert.deepEqual(status.gates.find((g) => g.into === 'REVIEW').reasons, ['no commits after the batch baseline']);
   });
 
   test('uses the task integration branch rather than main', () => {

@@ -11,6 +11,7 @@ import { operatorStopResult, operatorStops, storedRunVerdict } from '../src/arch
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
+import { clearHold } from '../src/route-hold.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
@@ -154,6 +155,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --retire <run-id> --as host:name --reason "<why>"
     retire a settled run whose artifacts are gone, so the brief stops asking for its check
+  run --clear-route-hold <route> --as host:name
+    clear a stored credits hold on a provider route, so launches that use it start again
   run --resume <run-id> --as host:name  continue a failed hornbook-task run in place through
     Archon's resume, keeping its worktree, uncommitted files, release and claim
   run --adopt <run-id> --as host:name   adopt an ownerless terminal hornbook-task run into a new
@@ -405,7 +408,7 @@ const HELP = {
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
   promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
-  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>"',
+  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
@@ -451,7 +454,7 @@ const EXAMPLE = {
   lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
   promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
-  run: 'hb run hornbook-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1',
+  run: 'hb run hornbook-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1; a route held after a credits error is cleared with hb run --clear-route-hold claude/claude-sonnet-5-5 --as claude:coordinator',
   guide: 'hb guide',
   ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090',
   brief: 'hb brief --as claude:coordinator',
@@ -484,7 +487,7 @@ try {
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
-    preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
+    preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' },
     limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
@@ -673,11 +676,11 @@ function waitRefusal(actor) {
   return null;
 }
 
-// Every read of the supported recording path uses the one verified engine, and each read rechecks the binding first.
+// Every read of the supported recording path uses the run's verified engine and home, and each read rechecks the binding first.
 function boundReader(binding) {
   return { ...binding, read: (args, timeout = 120000) => {
     binding.verify();
-    return JSON.parse(run(binding.bin, [...args, '--json'], { cwd: project, env: archonEnv(), timeout, killSignal: 'SIGKILL' }).stdout);
+    return JSON.parse(run(binding.bin, [...args, '--json'], { cwd: project, env: { ...archonEnv(), ARCHON_HOME: binding.home }, timeout, killSignal: 'SIGKILL' }).stdout);
   } };
 }
 
@@ -1120,6 +1123,17 @@ const commands = {
   async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
+    // Clearing a credits hold writes only the project state folder, so it needs neither an active release nor Archon.
+    if (given('clear-route-hold')) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'reason', 'cancel', 'require-step-boundary'].some(given)) {
+        throw new Error('--clear-route-hold takes only a provider route and --as host:name');
+      }
+      if (!actor) throw new Error('--clear-route-hold <route> needs --as host:name: the actor clearing the hold');
+      const route = String(opts['clear-route-hold']);
+      if (!/^[^/\s]+\/\S+$/.test(route)) throw new Error(`--clear-route-hold needs a provider route such as claude/claude-sonnet-5-5, not ${JSON.stringify(route)}`);
+      console.log(clearHold(project, route) ? `cleared ${route}` : `nothing was held on ${route}`);
+      return;
+    }
     const requireStepBoundary = opts['require-step-boundary'];
     if (requireStepBoundary && ['cancel', 'retire', 'resume', 'adopt', 'check', 'wait', 'recover-launch', 'message-file'].some(given)) {
       throw new Error('--require-step-boundary applies only to fresh protected code rechecks and their preflight');
@@ -1474,7 +1488,7 @@ if (asked) {
       const snapshot = await selectedHost(opts.check ?? opts.wait);
       if (fs.realpathSync(builderRoot) === fs.realpathSync(snapshot)) await handler();
       else await runRetainedCheck(snapshot);
-    } else if (cmd === 'deliver' || cmd === 'lane' || (dispatchRun && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined)) {
+    } else if (cmd === 'deliver' || cmd === 'lane' || (dispatchRun && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined && opts['clear-route-hold'] === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
       await recoverRelease(project);
@@ -1540,7 +1554,30 @@ if (asked) {
           const proof = launches.filter((row) => row.run === opts.check && row.workflow === detail.workflow_name && row.deliveryLaunch).at(-1)?.deliveryLaunch;
           if (!opts.as && !process.env.HB_ACTOR) throw new Error('historical recovery needs --as host:name');
           const fullMessage = workflowText.includes('gate.mjs run-message') ? recordedFullMessage(runArtifacts(detail, opts.check), message) : message;
-          if (!task || selected.provenance.task !== message || !proof || proof.task !== task || proof.branch !== selected.provenance.branch || proof.release !== selected.provenance.release || proof.baseline !== selected.provenance.baseline || proof.claimBaseline !== selected.provenance.claimBaseline || !/^[a-f0-9]{64}$/.test(proof.version ?? '') || selected.provenance.criteriaSnapshot?.id !== task || selected.provenance.criteriaSnapshot?.version !== proof.version.slice(0, 12) || !proof.actor || !fullMessage || proof.messageHash !== createHash('sha256').update(fullMessage).digest('hex')) throw new Error('historical recovery requires matching original task and project launch evidence');
+          // Name each launch-evidence field that differs, with its recorded and proof values. An adoption proof carries
+          // the source run's baseline, so only an ordinary proof's baseline must equal the run's own provenance baseline.
+          const shown = (value) => (value === undefined ? 'nothing' : JSON.stringify(value));
+          const differs = [];
+          const note = (field, recorded, proofValue, same = recorded === proofValue) => {
+            if (!same) differs.push(`${field}: the run records ${shown(recorded)}; the launch proof records ${shown(proofValue)}`);
+          };
+          const adoption = proof?.continuation?.mode === 'adopt';
+          if (!task) differs.push('task: the run message names no task');
+          note('task', selected.provenance.task, message, !task || selected.provenance.task === message);
+          note('task', task, proof?.task);
+          note('branch', selected.provenance.branch, proof?.branch);
+          note('release', selected.provenance.release, proof?.release);
+          if (adoption) {
+            if (!/^[a-f0-9]{7,64}$/.test(selected.provenance.baseline ?? '')) differs.push(`baseline: the adopted run records ${shown(selected.provenance.baseline)}, not its own start commit; the launch proof records ${shown(proof?.baseline)}`);
+          } else note('baseline', selected.provenance.baseline, proof?.baseline);
+          note('claim baseline', selected.provenance.claimBaseline, proof?.claimBaseline);
+          note('task version', selected.provenance.criteriaSnapshot?.version, String(proof?.version ?? '').slice(0, 12));
+          if (!/^[a-f0-9]{64}$/.test(proof?.version ?? '')) differs.push(`task version: the launch proof records ${shown(proof?.version)}, not a full task version`);
+          note('criteria task', selected.provenance.criteriaSnapshot?.id, task);
+          if (!proof?.actor) differs.push('actor: the launch proof records no launch actor');
+          if (!fullMessage) differs.push('message: the run has no full message to hash');
+          else note('message hash', createHash('sha256').update(fullMessage).digest('hex'), proof?.messageHash);
+          if (differs.length) throw Object.assign(new Error(`historical recovery requires matching original task and project launch evidence: ${differs.join('; ')}`), { problems: differs.map((text) => `historical recovery: ${text}`) });
           recovery = { ...reader, workflow: detail.workflow_name, status: 'failed' };
         }
       } else snapshot = await selectedHost(opts.wait ?? opts.check);
@@ -1577,7 +1614,7 @@ if (asked) {
   } catch (err) {
     if (err.operatorStopResult) showOperatorStop(err.operatorStopResult);
     else {
-      if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
+      if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
       console.error(`hb: ${err.message}`);
       process.exitCode = err.exitCode ?? 1;
     }

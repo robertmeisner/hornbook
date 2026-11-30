@@ -17,7 +17,7 @@ const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio
 
 // The checks node of a hornbook-task run has the caller variables set, so every case starts without them.
 function gate(cwd, args, caller = {}, input = '') {
-  const env = { ...process.env };
+  const env = { ...process.env, HB_HEAVY_CHECKS: '0' };
   delete env.WORKFLOW_ID;
   delete env.ARCHON_NODE_EXECUTION;
   Object.assign(env, caller);

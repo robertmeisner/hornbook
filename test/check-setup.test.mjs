@@ -42,7 +42,7 @@ test('setup runs before checks, baseline setup and reuse; failures stop checks',
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
-  const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', windowsHide: true });
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\nmarker\n');
   fs.writeFileSync(path.join(repo, 'setup.cjs'), `const fs=require('fs');fs.writeFileSync('marker','ok');fs.appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'s')`);
@@ -213,7 +213,7 @@ test('DH-870 controlled checks, reuse and baseline records keep their literal by
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const preload = path.join(dir, 'inputs.cjs'), uuid = '00000000-0000-4000-8000-000000000001';
   fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:crypto").randomUUID=()=>"' + uuid + '";require("node:module").syncBuiltinESMExports();}');
-  const env = { ...process.env, HB_HEAVY_CHECKS: '0', NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
+  const env = { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, env, encoding: 'utf8', windowsHide: true });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\n');
@@ -266,7 +266,7 @@ function retryFixture(t) {
   const repo = path.join(dir, 'repo'), out = path.join(repo, 'art'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const ready = path.join(dir, 'ready'), resume = path.join(dir, 'resume'), order = path.join(dir, 'order');
-  const run = (args, node, input = '') => spawnSync(process.execPath, [retryGate, ...args], { cwd: repo, env: { ...process.env, ...retryCaller(node) }, input, encoding: 'utf8', windowsHide: true });
+  const run = (args, node, input = '') => spawnSync(process.execPath, [retryGate, ...args], { cwd: repo, env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ...retryCaller(node) }, input, encoding: 'utf8', windowsHide: true });
   const git = (...a) => { const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git('init', '-q', '-b', 'main'); git('config', 'user.name', 't'); git('config', 'user.email', 't@t');
   fs.writeFileSync(path.join(repo, '.git/info/exclude'), 'art/\n.archon/\n');

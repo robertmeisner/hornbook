@@ -8,6 +8,7 @@ import { buildRelease } from '../src/build.mjs';
 import { storeDir } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { spawnSync } from 'node:child_process';
+import { preparedProviderReceipt, requirePrepared } from './archon-fixtures.mjs';
 
 const root = new URL('../fixtures/shop-api/', import.meta.url);
 const read = name => readFileSync(new URL(name, root), 'utf8');
@@ -198,9 +199,7 @@ process.exit(check.status === 0 ? 0 : 1);
     fs.cpSync(path.join(built.dir, 'archon/hornbook'), path.join(project, '.archon/workflows/hornbook'), { recursive: true });
     const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
     fs.mkdirSync(path.dirname(receipt), { recursive: true });
-    const provider = JSON.parse(fs.readFileSync('test/fixtures/archon/provider-claude/receipt.json', 'utf8'));
-    provider.descriptor.version = lock.version;
-    fs.writeFileSync(receipt, JSON.stringify(provider));
+    fs.copyFileSync(requirePrepared(preparedProviderReceipt(lock.version), `the Archon ${lock.version} Claude provider receipt`), receipt);
     const validation = spawnSync(archon, ['validate', 'workflows', 'echo', '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, encoding: 'utf8', windowsHide: true });
     assert.equal(validation.status, 0, validation.stdout + validation.stderr);
     assert.doesNotMatch(validation.stdout + validation.stderr, /\bWARN(ING)?\b/);

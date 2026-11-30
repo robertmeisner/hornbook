@@ -1,6 +1,6 @@
 // DH-54: what a change took away from the tests, read from the diff of the review range by a script, so that a weakened
 // test is in front of the reviewer and does not depend on being noticed. It lists deleted test files, removed tests, new
-// skips and fewer assertions, each with an id; the review prompt makes every entry a blocker until it is justified.
+// skips, fewer assertions and an assertion replaced in its hunk by a weaker one, each with an id; the review prompt makes every entry a blocker until it is justified.
 // It is evidence only: it never stops a run, and a range it cannot read is said in one line.
 // shortcut: reads the text of the diff, not the syntax of a language; give a project its own test paths and an adapter
 // that runs the changed tests at the baseline (the rest of DH-54) when this proves too coarse.
@@ -16,6 +16,11 @@ const TITLE = /\b(?:test|it|describe|suite|context|specify)(?:\.[a-z]+)*\s*\(\s*
 const NAMED = /^\s*(?:async\s+)?(?:def\s+(test_\w+)|func\s+(Test\w+)|(?:public\s+)?(?:void|fun)\s+(test\w+))/;
 const SKIP = /\b(?:test|it|describe|suite)\.(?:skip|todo|only)\b|\bx(?:it|describe|test)\s*\(|\bskip\s*:\s*(?!false\b)\S|\b(?:t|ctx|context)\.(?:skip|todo)\s*\(|@(?:pytest\.mark\.(?:skip|xfail)|unittest\.skip|Disabled|Ignore)\b|\bt\.Skip\w*\(/;
 const ASSERT = /\bassert\w*\b|\bexpect\s*\(|\.should\b|\.to(?:Be|Equal|Match|Throw|Have|Contain)\w*\(|\brequire\.\w+\(t\b/;
+// DH-1247: an exact, deep or throwing check swapped in its hunk for a pattern, containment, range or truthiness check.
+// The first matcher on a line says what it asserts.
+const STRONG = /\b(deepStrictEqual|deepEqual|strictEqual|equal|toStrictEqual|toEqual|toBe|throws|rejects|toThrow)\s*\(/;
+const WEAK = /\b(match|toMatch|toContain|greaterThan|toBeGreaterThan|toBeTruthy|ok)\s*\(/;
+const kindOf = (line) => { const s = STRONG.exec(line); const w = WEAK.exec(line); return s && (!w || s.index < w.index) ? 'strong' : w ? 'weak' : null; };
 const titleOf = (line) => TITLE.exec(line)?.[2] ?? NAMED.exec(line)?.slice(1).find(Boolean) ?? null;
 
 // The findings of one unified diff (git diff -M -U0): [{ id, kind, path, line, text }]. line is the old line of a removal
@@ -27,6 +32,7 @@ export function testChanges(diff) {
   let newLine = 0;
   // A file's header lines come before its first hunk; after it a line that starts with --- or +++ is content.
   let inHunk = false;
+  let hunks = 0;
   for (const row of diff.split('\n')) {
     if (row.startsWith('diff --git ')) { file = { path: null, old: null, deleted: false, removed: [], added: [] }; files.push(file); inHunk = false; continue; }
     if (!file) continue;
@@ -35,13 +41,13 @@ export function testChanges(diff) {
     if (!inHunk && row.startsWith('rename from ')) { file.old = row.slice(12); continue; }
     if (!inHunk && row.startsWith('rename to ')) { file.path = row.slice(10); continue; }
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);
-    if (hunk) { oldLine = Number(hunk[1]); newLine = Number(hunk[2]); inHunk = true; continue; }
+    if (hunk) { hunks++; oldLine = Number(hunk[1]); newLine = Number(hunk[2]); inHunk = true; continue; }
     if (!inHunk) continue;
-    if (row.startsWith('-')) file.removed.push({ line: oldLine++, text: row.slice(1) });
-    else if (row.startsWith('+')) file.added.push({ line: newLine++, text: row.slice(1) });
+    if (row.startsWith('-')) file.removed.push({ line: oldLine++, text: row.slice(1), hunk: hunks });
+    else if (row.startsWith('+')) file.added.push({ line: newLine++, text: row.slice(1), hunk: hunks });
   }
   const out = [];
-  const add = (kind, p, line, text) => out.push({ id: `T${out.length + 1}`, kind, path: p, line, text: text.trim().slice(0, 200) });
+  const add = (kind, p, line, text, extra) => out.push({ id: `T${out.length + 1}`, kind, path: p, line, text: text.trim().slice(0, 200), ...extra });
   // A test, a skip or an assertion may move to another file of the change, as when a file is split: lines are matched
   // across every file of the diff.
   const addedText = new Set(files.flatMap((f) => f.added.map((x) => x.text.trim())));
@@ -61,6 +67,16 @@ export function testChanges(diff) {
     const gone = f.removed.filter((x) => ASSERT.test(x.text) && !addedText.has(x.text.trim()));
     const came = f.added.filter((x) => ASSERT.test(x.text)).length;
     if (gone.length > came) add('fewer-assertions', f.path, gone[0].line, `${gone.length} assertion lines removed and ${came} added; the first removed: ${gone[0].text.trim()}`);
+    // Each strong assertion removed in a hunk is paired, in order, with a weak one added in the same hunk.
+    const weak = f.added.filter((x) => kindOf(x.text) === 'weak');
+    const used = new Set();
+    for (const x of f.removed) {
+      if (kindOf(x.text) !== 'strong' || addedText.has(x.text.trim())) continue;
+      const y = weak.find((w) => w.hunk === x.hunk && !used.has(w));
+      if (!y) continue;
+      used.add(y);
+      add('narrowed-assertion', f.path, x.line, `${x.text.trim()} -> ${y.text.trim()}`, { removed: x.text.trim(), added: y.text.trim() });
+    }
   }
   return out;
 }

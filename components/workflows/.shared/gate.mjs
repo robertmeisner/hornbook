@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
+import { isTestPath } from './test-changes.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const SHARED = '.archon/workflows/hornbook/.shared';
@@ -2104,6 +2105,22 @@ function approved(outDir) {
   console.log(`review ${r.n} approved ${now}`);
 }
 
+// DH-1247: every entry of test-changes.json is named in the advice of the latest review with `criterion #<n>` or a test
+// path (the path of a test file as `isTestPath` knows it, with or without :line); an unnamed entry is refused.
+// shortcut: an advice item names an entry when it holds the id as a word, not when it says the right thing; the reviewer judges that.
+function testChanges(outDir) {
+  const file = path.join(outDir, 'test-changes.json');
+  const findings = fs.existsSync(file) ? readJson(file).findings ?? [] : [];
+  if (!findings.length) return console.log('test changes: nothing to account for');
+  const dir = path.join(outDir, 'reviews');
+  const last = fs.existsSync(dir) ? fs.readdirSync(dir).sort().pop() : null;
+  const advice = last ? readJson(path.join(dir, last)).advice ?? [] : [];
+  const covered = (text) => /criterion #\d+/i.test(text) || (text.match(/[\w@./-]+\.[\w]+|[\w@./-]+\//g) ?? []).some(isTestPath);
+  const missing = findings.filter((x) => !advice.some((a) => typeof a.text === 'string' && new RegExp(`(?<![\\w-])${x.id}(?![\\w-])`).test(a.text) && covered(a.text)));
+  if (missing.length) die(`test changes: ${missing.length} not named in the last review's advice with criterion #<n> or a test path: ${missing.map((x) => `${x.id} ${x.kind} ${x.path}:${x.line}`).join('; ')}`);
+  console.log(`test changes: ${findings.length} named in the review advice`);
+}
+
 // On a private route a forced task-script read fetches every branch of the workflow remote into the route's refs.
 function routedFetch(fail, id) {
   const r = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', id, '--json'], { encoding: 'utf8', env: { ...process.env, HB_FETCH_WINDOW: '0' }, timeout: 120000 });
@@ -3113,6 +3130,7 @@ else if (cmd === 'post-fix') await postFixChecks(...args);
 else if (cmd === 'fix-route') await fixRoute(...args);
 else if (cmd === 'rounds-ok') roundsOk(...args);
 else if (cmd === 'approved') approved(...args);
+else if (cmd === 'test-changes') testChanges(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
 else if (cmd === 'split-state') splitStateCommand(...args);
 else if (cmd === 'groom-facts') groomFacts(...args);

@@ -302,7 +302,9 @@ export function checkGateRules(name, yaml) {
 // The first nodes of round 1 take the loop's own depends_on; those of later rounds take the previous check and then the
 // loop's depends_on, so a failed or skipped dependency of the loop skips every round, not just round 1.
 // With guard_bash and continue_after (both or neither), later rounds also wait on the previous round's
-// continue_after node, and each check and the final node fail at once when the guard fails.
+// continue_after node, and each check and the final node fail at once when the guard fails. Such a loop also stops at
+// its first failed round: after round 1 each check runs only when the previous check printed `open`, so a failed or
+// settled check skips every later check instead of running and failing again.
 // A resuming node may also carry `hb_fresh_twin: <route node> <resume value> <fresh value>` (DH-744). Archon's context.resume is
 // static, so from round 2 on the node is emitted twice: the resuming one runs when the route node's output is the resume value,
 // and a fresh twin <id>-fresh-rN when it is the fresh value. A node that depends on it waits on both (a skipped node's output is
@@ -409,7 +411,7 @@ export function expandRounds(text, name) {
         if (split) emit(`${n.id}-fresh-r${r}`, n.lines.with(n.resume, '    context: fresh'), n.twin.freshValue);
       }
       out.push(`  - id: ${cycle}-check-r${r}`, `    depends_on: [${[...leaves.map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
-        '    trigger_rule: all_done', '    bash: |', ...(guard ? [`      if ! ${guard}; then echo failed; exit 1; fi`] : []),
+        '    trigger_rule: all_done', ...(guard && cont && r > 1 ? [`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`] : []), '    bash: |', ...(guard ? [`      if ! ${guard}; then echo failed; exit 1; fi`] : []),
         `      if ${until}; then echo settled; else echo open; fi`, '');
     }
     out.push(`  - id: ${cycle}`, `    depends_on: [${cycle}-check-r${max}]`, '    trigger_rule: all_done', '    bash: |',

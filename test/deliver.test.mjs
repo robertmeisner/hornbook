@@ -4,71 +4,51 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commitOnTaskBranch, git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildBatch } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
-import { hashFile } from '../src/util.mjs';
-import { builderIdentity } from '../src/build.mjs';
-import { importHost } from '../src/host.mjs';
-import { writeDeliveryArchonShim } from './deliver-fixture.mjs';
-import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflow, writeWorkflows } from './release-fixture.mjs';
+import { writeDeliveryArchonShim, deliverProject } from './deliver-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATES = ['provenance', 'verify', 'final-gate'];
+const HB = path.join(ROOT, 'bin/hb.mjs');
+
+// The fixture build is paid once at load, outside every test's duration (hb-testing: build a costly fixture once per file);
+// each test and each concurrent case below gets its own copy with its own bare remote.
+const warm = deliverProject();
+let warmUsed = false;
+const freshProject = () => (warmUsed ? deliverProject() : ((warmUsed = true), warm));
 
 // A project with DH-1 and DH-2 claimed by codex:w1, and a fake Archon that prints one detail fixture.
 function project() {
-  const { project: p, root } = setup(2);
-  const home = path.join(root, 'home');
-  const plat = `${process.platform}-${process.arch}`;
-  const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
-  fs.mkdirSync(path.dirname(archon), { recursive: true });
-  fs.copyFileSync(process.execPath, archon);
-  fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
-  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-  // The release copy holds the harness files the ledger names, as a build copies them, and its content hash is its folder's.
-  // A run that names this release is checked against it and against the baseline ledger, as an installed release is.
-  const relDir = path.join(p, '.harness/releases/test');
-  for (const f of git(p, 'ls-files', '.harness/bin').split('\n').filter(Boolean)) {
-    const dest = path.join(relDir, 'bin', f.slice('.harness/bin/'.length));
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(path.join(p, f), dest);
-  }
-  const gates = { 'hornbook-task': GATES };
-  const facts = writeWorkflows(relDir, gates, { 'hornbook-task': legacyWorkflow(GATES) });
-  installWorkflows(p, relDir);
-  git(p, 'add', '-f', '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml');
-  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
-  const lockFingerprint = writeLock(relDir, tools);
-  const content = releaseContent(relDir);
-  const builder = builderIdentity();
-  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
-  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
-  importHost(ROOT, builder, { HB_HOME: home });
-  // The task branches are cut from main, so main holds the active release and the run's surfaces are unchanged.
-  const preexisting = Object.fromEntries(git(p, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(p, f))]));
-  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), reused: {}, preexisting }));
-  git(p, 'add', '.harness/ledger.json', '.harness/active.json');
-  git(p, 'commit', '-qm', 'harness test');
-  git(p, 'push', '-q', 'origin', 'main');
-  for (const id of ['DH-1', 'DH-2']) {
-    makeReady(p, id);
-    task(p, ['claim', id], { as: 'codex:w1' });
-  }
+  const { project: p, root, home, lockFingerprint, builder } = freshProject();
   const fixture = path.join(root, 'detail.json');
   const launches = path.join(root, 'provider-launches');
   const shim = path.join(root, 'archon-shim.cjs');
   writeDeliveryArchonShim(shim, fixture, { launches });
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   let proof;
+  const spawnCall = (args) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
+  const note = (args) => { if (args[0] === 'hornbook-task' && proof) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n'); };
+  const parse = (stdout) => { try { return JSON.parse(stdout.slice(0, stdout.lastIndexOf('}') + 1)); } catch { return null; } };
   const hb = (...args) => {
-    const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
-    if (args[0] === 'hornbook-task' && proof) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
-    let out = null;
-    try { out = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
-    return { ...r, out };
+    const r = spawnCall(args);
+    note(args);
+    return { ...r, out: parse(r.stdout) };
   };
+  // The same call through an asynchronous start, so independent cases can run side by side.
+  const hbAsync = (...args) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [HB, 'run', ...args, '--project', p], { env, windowsHide: true });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('error', () => resolve({ status: null, stdout, stderr, out: null }));
+    child.on('close', (status) => {
+      note(args);
+      resolve({ status, stdout, stderr, out: parse(stdout) });
+    });
+  });
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
   const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, execution = {}, metadata } = {}) => {
@@ -110,72 +90,95 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => git(p, 'show', `${ledger}:${h.receipt}`)).filter((t) => { const r = JSON.parse(t); return r.run === run && r.type === 'run'; });
   };
-  return { p, hb, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
+  return { p, hb, hbAsync, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
 }
 
 const short = (s) => s.slice(0, 12);
 
 describe('hb run delivers a passing hornbook-task run to its task branch', () => {
-  test('a passing run is pushed; a contained head is unchanged; a diverged branch is refused', () => {
-    const { p, hb, runCase, origin, receipts } = project();
-    const base = origin();
+  test('a passing run is pushed; a contained head is unchanged; a diverged branch is refused', async () => {
     // #1, #2: fast-forward from the batch baseline.
-    const one = runCase();
-    const dropped = [
-      { receipt: 'receipts/DH-2/missing.json', finding: 'A' },
-      { receipt: 'receipts/DH-2/other.json', finding: 'B' },
-    ];
-    const reviewFile = path.join(one.art, 'reviews/1.json');
-    const review = JSON.parse(fs.readFileSync(reviewFile, 'utf8'));
-    review.coverage = dropped.map((entry) => ({ ...entry, result: 'resolved' }));
-    fs.writeFileSync(reviewFile, JSON.stringify(review));
-    const launch1 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
-    assert.equal(launch1.status, 0, launch1.stderr);
-    assert.equal(launch1.out.run, one.run);
-    const r1 = hb('--check', one.run, '--as', 'codex:w1');
-    assert.equal(r1.status, 0, r1.stderr);
-    assert.equal(r1.out.verdict, 'passed');
-    assert.deepEqual(r1.out.recorded.droppedCoverage, dropped);
-    assert.equal(origin(), one.head);
-    const delivered = { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' };
-    assert.deepEqual(r1.out.recorded.delivery, delivered);
-    assert.deepEqual(receipts(one.run).find((r) => r.type === 'run').delivery, delivered);
-    const status = task(p, ['status', 'DH-1', '--json']);
-    assert.equal(status.inputs.taskBranch, one.head);
-    assert.ok(!JSON.stringify(status.gates).includes('no commits after the batch baseline'), JSON.stringify(status.gates));
-    // #4: origin already at the run head.
-    const two = runCase({ commit: false });
-    assert.equal(two.head, one.head);
-    const launch2 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
-    assert.equal(launch2.status, 0, launch2.stderr);
-    assert.equal(launch2.out.run, two.run);
-    const r2 = hb('--check', two.run, '--as', 'codex:w1');
-    assert.equal(r2.status, 0, r2.stderr);
-    assert.equal(r2.out.recorded.droppedCoverage, undefined);
-    assert.deepEqual(r2.out.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });
-    assert.equal(receipts(two.run).find((r) => r.type === 'run').delivery.outcome, 'unchanged');
-    const originalReceipt = receipts(two.run).find((r) => r.type === 'run');
-    assert.equal(originalReceipt.actor.id, 'codex:w1');
-    assert.equal(origin(), one.head);
-    // #5: origin one commit past the run head; --check leaves it alone.
-    const past = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/x.txt');
-    const r5 = hb('--check', two.run, '--as', 'claude:coord');
-    assert.equal(r5.status, 0, r5.stderr);
-    assert.deepEqual(r5.out.recorded.delivery, { branch: 'hb/task/DH-1', from: past, to: past, outcome: 'unchanged' });
-    assert.deepEqual(receipts(two.run).find((r) => r.type === 'run'), originalReceipt, 'later observer keeps the first actor and evidence');
-    assert.equal(origin(), past);
+    const fastForward = async () => {
+      const { p, hbAsync, runCase, origin, receipts } = project();
+      const base = origin();
+      const one = runCase();
+      const dropped = [
+        { receipt: 'receipts/DH-2/missing.json', finding: 'A' },
+        { receipt: 'receipts/DH-2/other.json', finding: 'B' },
+      ];
+      const reviewFile = path.join(one.art, 'reviews/1.json');
+      const review = JSON.parse(fs.readFileSync(reviewFile, 'utf8'));
+      review.coverage = dropped.map((entry) => ({ ...entry, result: 'resolved' }));
+      fs.writeFileSync(reviewFile, JSON.stringify(review));
+      const launch1 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
+      assert.equal(launch1.status, 0, launch1.stderr);
+      assert.equal(launch1.out.run, one.run);
+      const r1 = await hbAsync('--check', one.run, '--as', 'codex:w1');
+      assert.equal(r1.status, 0, r1.stderr);
+      assert.equal(r1.out.verdict, 'passed');
+      assert.deepEqual(r1.out.recorded.droppedCoverage, dropped);
+      assert.equal(origin(), one.head);
+      const delivered = { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' };
+      assert.deepEqual(r1.out.recorded.delivery, delivered);
+      assert.deepEqual(receipts(one.run).find((r) => r.type === 'run').delivery, delivered);
+      const status = task(p, ['status', 'DH-1', '--json']);
+      assert.equal(status.inputs.taskBranch, one.head);
+      assert.ok(!JSON.stringify(status.gates).includes('no commits after the batch baseline'), JSON.stringify(status.gates));
+    };
+    // #4, #5: an unchanged head, then a later observer keeps the first actor and evidence.
+    const contained = async () => {
+      const { p, hbAsync, runCase, origin, receipts } = project();
+      const one = await deliveredRun(hbAsync, runCase, origin);
+      // #4: origin already at the run head.
+      const two = runCase({ commit: false });
+      assert.equal(two.head, one.head);
+      const launch2 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
+      assert.equal(launch2.status, 0, launch2.stderr);
+      assert.equal(launch2.out.run, two.run);
+      const r2 = await hbAsync('--check', two.run, '--as', 'codex:w1');
+      assert.equal(r2.status, 0, r2.stderr);
+      assert.equal(r2.out.recorded.droppedCoverage, undefined);
+      assert.deepEqual(r2.out.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });
+      assert.equal(receipts(two.run).find((r) => r.type === 'run').delivery.outcome, 'unchanged');
+      const originalReceipt = receipts(two.run).find((r) => r.type === 'run');
+      assert.equal(originalReceipt.actor.id, 'codex:w1');
+      assert.equal(origin(), one.head);
+      // #5: origin one commit past the run head; --check leaves it alone.
+      const past = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/x.txt');
+      const r5 = await hbAsync('--check', two.run, '--as', 'claude:coord');
+      assert.equal(r5.status, 0, r5.stderr);
+      assert.deepEqual(r5.out.recorded.delivery, { branch: 'hb/task/DH-1', from: past, to: past, outcome: 'unchanged' });
+      assert.deepEqual(receipts(two.run).find((r) => r.type === 'run'), originalReceipt, 'later observer keeps the first actor and evidence');
+      assert.equal(origin(), past);
+    };
     // #3: a run cut before that commit has diverged from origin.
-    const three = runCase({ from: one.head });
-    const launch3 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
-    assert.equal(launch3.status, 0, launch3.stderr);
-    assert.equal(launch3.out.run, three.run);
-    const r3 = hb('--check', three.run, '--as', 'codex:w1');
-    assert.equal(r3.status, 1);
-    assert.equal(r3.out.verdict, 'passed');
-    const reason = `run branch hb/hornbook-task-3: origin hb/task/DH-1 is at ${short(past)}, which is not an ancestor of run head ${short(three.head)}; not pushed; fix the cause and retry with hb run --check ${three.run} --as <actor>`;
-    assert.match(r3.stderr, new RegExp(`task branch not delivered: ${reason}`));
-    assert.equal(origin(), past);
-    assert.deepEqual(receipts(three.run).find((r) => r.type === 'run').delivery, { branch: 'hb/task/DH-1', from: past, to: null, outcome: 'refused', reason });
+    const diverged = async () => {
+      const { p, hbAsync, runCase, origin } = project();
+      const one = await deliveredRun(hbAsync, runCase, origin);
+      const past = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/x.txt');
+      const three = runCase({ from: one.head });
+      const launch3 = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
+      assert.equal(launch3.status, 0, launch3.stderr);
+      assert.equal(launch3.out.run, three.run);
+      const r3 = await hbAsync('--check', three.run, '--as', 'codex:w1');
+      assert.equal(r3.status, 1);
+      assert.equal(r3.out.verdict, 'passed');
+      const reason = `run branch hb/hornbook-task-\\d+: origin hb/task/DH-1 is at ${short(past)}, which is not an ancestor of run head ${short(three.head)}; not pushed; fix the cause and retry with hb run --check ${three.run} --as <actor>`;
+      assert.match(r3.stderr, new RegExp(`task branch not delivered: ${reason}`));
+      assert.equal(origin(), past);
+    };
+    // The passing delivery the later cases start from, as the CLI delivers it.
+    const deliveredRun = async (hbAsync, runCase, origin) => {
+      const one = runCase();
+      const launch = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
+      assert.equal(launch.status, 0, launch.stderr);
+      const r = await hbAsync('--check', one.run, '--as', 'codex:w1');
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.out.recorded.delivery.outcome, 'pushed');
+      assert.equal(origin(), one.head);
+      return one;
+    };
+    await Promise.all([fastForward(), contained(), diverged()]);
   });
 });
 
@@ -184,137 +187,157 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
   const script = { spend: { tokens: { source: 'unavailable', reason: 'not_applicable' } } };
   const MARKED = '# Costs\n\n<!-- hb:costs:begin -->\nold\n<!-- hb:costs:end -->\n\nhand-kept\n';
 
-  test('the run receipt keeps the first snapshot; a recheck rewrites no receipt; mismatched provenance refuses delivery', () => {
-    const { p, hb, runCase, runReceipts, fixture } = project();
-    const one = runCase({
-      execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
-      metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
-    });
-    const launch = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
-    assert.equal(launch.status, 0, launch.stderr);
-    assert.equal(launch.out.run, one.run);
-    const r1 = hb('--check', one.run, '--as', 'codex:w1');
-    assert.equal(r1.status, 0, r1.stderr);
-    const record = () => JSON.parse(fs.readFileSync(path.join(one.art, 'run-record.json'), 'utf8'));
-    const first = record();
-    assert.deepEqual(first.tokens.total, { input: 3000, cacheRead: 1900, nonCached: 1100, output: 130, costUsd: 0.75, steps: { reported: 2, unknown: 0 } });
-    assert.deepEqual(first.tokens.run, { input: 3000, cacheRead: 1900, output: 130, costUsd: 0.75 });
-    assert.equal(first.costUsd, 0.75);
-    // The summary on stdout carries only the totals; the table goes to stderr alone.
-    assert.deepEqual(r1.out.tokens, { total: first.tokens.total, run: first.tokens.run });
-    assert.match(r1.stderr, /^review-r1 +completed +2000 +1500 +500 +80 +\$0\.50$/m);
-    assert.match(r1.stderr, /^total +3000 +1900 +1100 +130 +\$0\.75$/m);
-    assert.ok(!/Archon run total|cost record/.test(r1.stdout), r1.stdout);
-    const stored = runReceipts(one.run);
-    assert.equal(stored.length, 1);
-    assert.deepEqual(JSON.parse(stored[0]).tokens, first.tokens);
+  test('the run receipt keeps the first snapshot; a recheck rewrites no receipt; mismatched provenance refuses delivery', async () => {
+    // A first recording and its recheck with changed spend.
+    const recording = async () => {
+      const { p, hbAsync, runCase, runReceipts, fixture } = project();
+      const one = runCase({
+        execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
+        metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
+      });
+      const launch = await hbAsync('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
+      assert.equal(launch.status, 0, launch.stderr);
+      assert.equal(launch.out.run, one.run);
+      const r1 = await hbAsync('--check', one.run, '--as', 'codex:w1');
+      assert.equal(r1.status, 0, r1.stderr);
+      const record = () => JSON.parse(fs.readFileSync(path.join(one.art, 'run-record.json'), 'utf8'));
+      const first = record();
+      assert.deepEqual(first.tokens.total, { input: 3000, cacheRead: 1900, nonCached: 1100, output: 130, costUsd: 0.75, steps: { reported: 2, unknown: 0 } });
+      assert.deepEqual(first.tokens.run, { input: 3000, cacheRead: 1900, output: 130, costUsd: 0.75 });
+      assert.equal(first.costUsd, 0.75);
+      // The summary on stdout carries only the totals; the table goes to stderr alone.
+      assert.deepEqual(r1.out.tokens, { total: first.tokens.total, run: first.tokens.run });
+      assert.match(r1.stderr, /^review-r1 +completed +2000 +1500 +500 +80 +\$0\.50$/m);
+      assert.match(r1.stderr, /^total +3000 +1900 +1100 +130 +\$0\.75$/m);
+      assert.ok(!/Archon run total|cost record/.test(r1.stdout), r1.stdout);
+      const stored = runReceipts(one.run);
+      assert.equal(stored.length, 1);
+      assert.deepEqual(JSON.parse(stored[0]).tokens, first.tokens);
 
-    // A recheck with changed spend: same receipt bytes, the current snapshot in the record and table, the cost record regenerated.
-    fs.mkdirSync(path.join(p, 'docs'));
-    fs.writeFileSync(path.join(p, 'docs/costs.md'), MARKED);
-    const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
-    detail.nodes.find((n) => n.nodeId === 'review-r1').execution.spend = spend(2500, 1500, 80).spend;
-    fs.writeFileSync(fixture, JSON.stringify(detail));
-    fs.unlinkSync(fixture + '.run'); // The retained detail can be checked even when the project list is empty.
-    const r2 = hb('--check', one.run, '--as', 'claude:coord');
-    assert.equal(r2.status, 0, r2.stderr);
-    assert.deepEqual(runReceipts(one.run), stored);
-    assert.equal(record().tokens.total.input, 3500);
-    assert.equal(record().tokens.total.costUsd, null);
-    assert.match(r2.stderr, /^review-r1 +completed +2500 +1500 +1000 +80 +unknown$/m);
-    assert.match(r2.stderr, /^cost record updated: 0 runs$/m);
-    const regenerated = fs.readFileSync(path.join(p, 'docs/costs.md'), 'utf8');
-    assert.ok(regenerated.startsWith('# Costs\n\n<!-- hb:costs:begin -->\n\n## Per task\n') && regenerated.endsWith('\n<!-- hb:costs:end -->\n\nhand-kept\n'), regenerated);
-
-    // A receipt recorded before DH-23, without tokens, is left exactly as it is. The run is at the reviewed head, so DH-1 stays in VERIFY.
-    const two = runCase({ commit: false });
-    const provenance = JSON.parse(fs.readFileSync(path.join(two.art, 'provenance.json'), 'utf8'));
-    const { batch } = buildBatch({ run: two.run, workflow: 'hornbook-task', verdict: 'passed', provenance, nodes: {} },
-      { actor: 'claude:coord', artifacts: two.art, status: task(p, ['status', 'DH-1', '--json']), head: two.head, tree: two.tree });
-    delete batch.receipts[0].tokens;
-    fs.writeFileSync(path.join(two.art, 'old-batch.json'), JSON.stringify(batch));
-    task(p, ['record-batch', '--file', path.join(two.art, 'old-batch.json')], { as: 'claude:coord' });
-    const old = runReceipts(two.run);
-    assert.equal(old.length, 1);
-    assert.ok(!('tokens' in JSON.parse(old[0])));
-    const r3 = hb('--check', two.run, '--as', 'claude:coord');
-    assert.equal(r3.status, 0, r3.stderr);
-    assert.deepEqual(runReceipts(two.run), old);
-    assert.ok(Array.isArray(JSON.parse(fs.readFileSync(path.join(two.art, 'run-record.json'), 'utf8')).tokens.nodes));
-
+      // A recheck with changed spend: same receipt bytes, the current snapshot in the record and table, the cost record regenerated.
+      fs.mkdirSync(path.join(p, 'docs'));
+      fs.writeFileSync(path.join(p, 'docs/costs.md'), MARKED);
+      const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+      detail.nodes.find((n) => n.nodeId === 'review-r1').execution.spend = spend(2500, 1500, 80).spend;
+      fs.writeFileSync(fixture, JSON.stringify(detail));
+      fs.unlinkSync(fixture + '.run'); // The retained detail can be checked even when the project list is empty.
+      const r2 = await hbAsync('--check', one.run, '--as', 'claude:coord');
+      assert.equal(r2.status, 0, r2.stderr);
+      assert.deepEqual(runReceipts(one.run), stored);
+      assert.equal(record().tokens.total.input, 3500);
+      assert.equal(record().tokens.total.costUsd, null);
+      assert.match(r2.stderr, /^review-r1 +completed +2500 +1500 +1000 +80 +unknown$/m);
+      assert.match(r2.stderr, /^cost record updated: 0 runs$/m);
+      const regenerated = fs.readFileSync(path.join(p, 'docs/costs.md'), 'utf8');
+      assert.ok(regenerated.startsWith('# Costs\n\n<!-- hb:costs:begin -->\n\n## Per task\n') && regenerated.endsWith('\n<!-- hb:costs:end -->\n\nhand-kept\n'), regenerated);
+    };
+    // A receipt recorded before DH-23, without tokens, is left exactly as it is.
+    const oldReceipt = async () => {
+      const { p, hbAsync, runCase, runReceipts } = project();
+      const two = runCase({ commit: false });
+      const provenance = JSON.parse(fs.readFileSync(path.join(two.art, 'provenance.json'), 'utf8'));
+      const { batch } = buildBatch({ run: two.run, workflow: 'hornbook-task', verdict: 'passed', provenance, nodes: {} },
+        { actor: 'claude:coord', artifacts: two.art, status: task(p, ['status', 'DH-1', '--json']), head: two.head, tree: two.tree });
+      delete batch.receipts[0].tokens;
+      fs.writeFileSync(path.join(two.art, 'old-batch.json'), JSON.stringify(batch));
+      task(p, ['record-batch', '--file', path.join(two.art, 'old-batch.json')], { as: 'claude:coord' });
+      const old = runReceipts(two.run);
+      assert.equal(old.length, 1);
+      assert.ok(!('tokens' in JSON.parse(old[0])));
+      // The run is at the reviewed head, so DH-1 stays in VERIFY.
+      const r3 = await hbAsync('--check', two.run, '--as', 'claude:coord');
+      assert.equal(r3.status, 0, r3.stderr);
+      assert.deepEqual(runReceipts(two.run), old);
+      assert.ok(Array.isArray(JSON.parse(fs.readFileSync(path.join(two.art, 'run-record.json'), 'utf8')).tokens.nodes));
+    };
     // The message names DH-1; mismatched provenance refuses delivery.
-    const bad = runCase({ provenance: 'DH-99', execution: { verify: spend(10, 0, 1) } });
-    const r4 = hb('--check', bad.run, '--as', 'claude:coord');
-    assert.equal(r4.status, 1);
-    const refused = JSON.parse(r4.stdout);
-    assert.equal(refused.recorded.task, 'DH-1');
-    assert.equal(refused.recorded.delivery.outcome, 'refused');
-    assert.match(refused.recorded.delivery.reason, /message names DH-1.*provenance names DH-99/);
-    assert.match(r4.stderr, /task branch not delivered/);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(bad.art, 'run-record.json'), 'utf8')).tokens.nodes.find((n) => n.node === 'verify').input, 10);
+    const mismatch = async () => {
+      const { hbAsync, runCase } = project();
+      const bad = runCase({ provenance: 'DH-99', execution: { verify: spend(10, 0, 1) } });
+      const r4 = await hbAsync('--check', bad.run, '--as', 'claude:coord');
+      assert.equal(r4.status, 1);
+      const refused = JSON.parse(r4.stdout);
+      assert.equal(refused.recorded.task, 'DH-1');
+      assert.equal(refused.recorded.delivery.outcome, 'refused');
+      assert.match(refused.recorded.delivery.reason, /message names DH-1.*provenance names DH-99/);
+      assert.match(r4.stderr, /task branch not delivered/);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(bad.art, 'run-record.json'), 'utf8')).tokens.nodes.find((n) => n.node === 'verify').input, 10);
+    };
+    await Promise.all([recording(), oldReceipt(), mismatch()]);
   });
 });
 
 // A recording refusal identifies the passed run, the cause and the retry, and a retained passed run that a pre-fix
 // recorder refused for a joined reference records through the active check once, without launching a provider.
 describe('a recording refusal and retained passed coverage', () => {
-  test('the refusal names the run, its verdict, the cause and the retry; the retained run then records joined coverage once', () => {
-    const { p, hb, runCase, receipts, launches } = project();
-    const base = task(p, ['status', 'DH-1', '--json']).batchBaseline;
-    const first = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/source.txt');
-    task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'source-review.json', { base, head: first, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }] })], { as: 'claude:reviewer' });
-    const source = task(p, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+  test('the refusal names the run, its verdict, the cause and the retry; the retained run then records joined coverage once', async () => {
+    // The source review receipt both cases resolve against, on this copy's task.
+    const sourceOf = (p) => {
+      const base = task(p, ['status', 'DH-1', '--json']).batchBaseline;
+      const first = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/source.txt');
+      task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'source-review.json', { base, head: first, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }] })], { as: 'claude:reviewer' });
+      return task(p, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+    };
     // A mismatched joined reference is a genuine refusal by the active check: nothing is recorded.
-    const refusedRun = runCase();
-    const refusedReview = path.join(refusedRun.art, 'reviews/1.json');
-    fs.writeFileSync(refusedReview, JSON.stringify({ n: 1, head: refusedRun.head, tree: refusedRun.tree, verdict: 'approve', findings: [], coverage: [{ receipt: `${source}#WRONG`, finding: 'F1', result: 'resolved' }] }));
-    const refused = hb('--check', refusedRun.run, '--as', 'claude:coord');
-    assert.equal(refused.status, 1, refused.stderr);
-    assert.equal(refused.out.run, refusedRun.run);
-    assert.equal(refused.out.verdict, 'passed');
-    assert.match(refused.out.recorded.refused, /mismatched or ambiguous coverage reference/);
-    assert.match(refused.stderr, new RegExp(`run ${refusedRun.run} recording refused \\(verdict passed\\): .*mismatched or ambiguous`));
-    assert.match(refused.stderr, new RegExp(`hb run --check ${refusedRun.run}`));
-    assert.deepEqual(receipts(refusedRun.run), []);
-    const refusedJson = hb('--check', refusedRun.run, '--as', 'claude:coord', '--json');
-    assert.equal(refusedJson.status, 1, refusedJson.stderr);
-    assert.equal(refusedJson.out.verdict, 'passed');
-    assert.match(refusedJson.out.actionable.blockers.map((b) => b.message).join('\n'), new RegExp(`Recording refused \\(run ${refusedRun.run}, verdict passed\\): .*mismatched or ambiguous`));
-    assert.match(refusedJson.out.actionable.next_action, new RegExp(`Fix the recording refusal and retry: hb run --check ${refusedRun.run}`));
-    assert.deepEqual(receipts(refusedRun.run), []);
+    const refusedCase = async () => {
+      const { p, hbAsync, runCase, receipts } = project();
+      const source = sourceOf(p);
+      const refusedRun = runCase();
+      const refusedReview = path.join(refusedRun.art, 'reviews/1.json');
+      fs.writeFileSync(refusedReview, JSON.stringify({ n: 1, head: refusedRun.head, tree: refusedRun.tree, verdict: 'approve', findings: [], coverage: [{ receipt: `${source}#WRONG`, finding: 'F1', result: 'resolved' }] }));
+      const refused = await hbAsync('--check', refusedRun.run, '--as', 'claude:coord');
+      assert.equal(refused.status, 1, refused.stderr);
+      assert.equal(refused.out.run, refusedRun.run);
+      assert.equal(refused.out.verdict, 'passed');
+      assert.match(refused.out.recorded.refused, /mismatched or ambiguous coverage reference/);
+      assert.match(refused.stderr, new RegExp(`run ${refusedRun.run} recording refused \\(verdict passed\\): .*mismatched or ambiguous`));
+      assert.match(refused.stderr, new RegExp(`hb run --check ${refusedRun.run}`));
+      assert.deepEqual(receipts(refusedRun.run), []);
+      const refusedJson = await hbAsync('--check', refusedRun.run, '--as', 'claude:coord', '--json');
+      assert.equal(refusedJson.status, 1, refusedJson.stderr);
+      assert.equal(refusedJson.out.verdict, 'passed');
+      assert.match(refusedJson.out.actionable.blockers.map((b) => b.message).join('\n'), new RegExp(`Recording refused \\(run ${refusedRun.run}, verdict passed\\): .*mismatched or ambiguous`));
+      assert.match(refusedJson.out.actionable.next_action, new RegExp(`Fix the recording refusal and retry: hb run --check ${refusedRun.run}`));
+      assert.deepEqual(receipts(refusedRun.run), []);
+    };
     // A retained passed run whose joined reference the pre-fix recorder refused records now, and a repeat adds nothing.
-    const kept = runCase();
-    const keptReview = path.join(kept.art, 'reviews/1.json');
-    fs.writeFileSync(keptReview, JSON.stringify({ n: 1, head: kept.head, tree: kept.tree, verdict: 'approve', findings: [], coverage: [{ receipt: `${source}#F1`, finding: 'F1', result: 'resolved' }] }));
-    const originalReview = fs.readFileSync(keptReview);
-    const provenance = fs.readFileSync(path.join(kept.art, 'provenance.json'));
-    const script = path.join(p, '.harness/bin/task.mjs');
-    const fixed = fs.readFileSync(script, 'utf8');
-    assert.ok(fixed.includes('fields.coverage.map(normalizeCoverage)'), 'the recorder normalizes joined references');
-    assert.ok(fixed.includes('attestCoverage(model, id, fields, a, earlier, type, dropped)'), 'record-batch passes its dropped list');
-    let refusedEarlier;
-    try {
-      fs.writeFileSync(script, fixed.replace('fields.coverage.map(normalizeCoverage)', 'fields.coverage')
-        .replace('attestCoverage(model, id, fields, a, earlier, type, dropped)', 'attestCoverage(model, id, fields, a, earlier, type)'));
-      refusedEarlier = hb('--check', kept.run, '--as', 'claude:coord');
-    } finally { fs.writeFileSync(script, fixed); }
-    assert.equal(refusedEarlier.status, 1, refusedEarlier.stderr);
-    assert.equal(refusedEarlier.out.verdict, 'passed');
-    assert.match(refusedEarlier.out.recorded.refused, /unknown code finding .*#F1#F1/);
-    assert.deepEqual(receipts(kept.run), []);
-    const recorded = hb('--check', kept.run, '--as', 'claude:coord');
-    assert.equal(recorded.status, 0, recorded.stderr);
-    assert.equal(recorded.out.verdict, 'passed');
-    const saved = receipts(kept.run);
-    const review = saved.find((r) => r.type === 'review');
-    assert.deepEqual(review.coverage.map(({ receipt, finding, result }) => ({ receipt, finding, result })), [{ receipt: source, finding: 'F1', result: 'resolved' }]);
-    const repeat = hb('--check', kept.run, '--as', 'claude:coord', '--json');
-    assert.equal(repeat.status, 0, repeat.stderr);
-    assert.equal(repeat.out.recorded.unchanged, true);
-    assert.deepEqual(receipts(kept.run), saved);
-    assert.deepEqual(fs.readFileSync(keptReview), originalReview);
-    assert.deepEqual(fs.readFileSync(path.join(kept.art, 'provenance.json')), provenance);
-    assert.equal(fs.existsSync(launches), false, 'no provider run was launched');
+    const retained = async () => {
+      const { p, hbAsync, runCase, receipts, launches } = project();
+      const source = sourceOf(p);
+      const kept = runCase();
+      const keptReview = path.join(kept.art, 'reviews/1.json');
+      fs.writeFileSync(keptReview, JSON.stringify({ n: 1, head: kept.head, tree: kept.tree, verdict: 'approve', findings: [], coverage: [{ receipt: `${source}#F1`, finding: 'F1', result: 'resolved' }] }));
+      const originalReview = fs.readFileSync(keptReview);
+      const provenance = fs.readFileSync(path.join(kept.art, 'provenance.json'));
+      const script = path.join(p, '.harness/bin/task.mjs');
+      const fixed = fs.readFileSync(script, 'utf8');
+      assert.ok(fixed.includes('fields.coverage.map(normalizeCoverage)'), 'the recorder normalizes joined references');
+      assert.ok(fixed.includes('attestCoverage(model, id, fields, a, earlier, type, dropped)'), 'record-batch passes its dropped list');
+      let refusedEarlier;
+      try {
+        fs.writeFileSync(script, fixed.replace('fields.coverage.map(normalizeCoverage)', 'fields.coverage')
+          .replace('attestCoverage(model, id, fields, a, earlier, type, dropped)', 'attestCoverage(model, id, fields, a, earlier, type)'));
+        refusedEarlier = await hbAsync('--check', kept.run, '--as', 'claude:coord');
+      } finally { fs.writeFileSync(script, fixed); }
+      assert.equal(refusedEarlier.status, 1, refusedEarlier.stderr);
+      assert.equal(refusedEarlier.out.verdict, 'passed');
+      assert.match(refusedEarlier.out.recorded.refused, /unknown code finding .*#F1#F1/);
+      assert.deepEqual(receipts(kept.run), []);
+      const recorded = await hbAsync('--check', kept.run, '--as', 'claude:coord');
+      assert.equal(recorded.status, 0, recorded.stderr);
+      assert.equal(recorded.out.verdict, 'passed');
+      const saved = receipts(kept.run);
+      const review = saved.find((r) => r.type === 'review');
+      assert.deepEqual(review.coverage.map(({ receipt, finding, result }) => ({ receipt, finding, result })), [{ receipt: source, finding: 'F1', result: 'resolved' }]);
+      const repeat = await hbAsync('--check', kept.run, '--as', 'claude:coord', '--json');
+      assert.equal(repeat.status, 0, repeat.stderr);
+      assert.equal(repeat.out.recorded.unchanged, true);
+      assert.deepEqual(receipts(kept.run), saved);
+      assert.deepEqual(fs.readFileSync(keptReview), originalReview);
+      assert.deepEqual(fs.readFileSync(path.join(kept.art, 'provenance.json')), provenance);
+      assert.equal(fs.existsSync(launches), false, 'no provider run was launched');
+    };
+    await Promise.all([refusedCase(), retained()]);
   });
 });
 

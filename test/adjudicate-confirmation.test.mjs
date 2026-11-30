@@ -142,18 +142,24 @@ describe('hornbook-adjudicate confirmation', () => {
   });
 });
 
+// The stand-in binary's lock asset, read and hashed once per test file.
+let standin;
+const standinAsset = () => (standin ??= { name: path.basename(process.execPath), sha256: sha(fs.readFileSync(process.execPath)) });
+
 // A copied node binary stands in for Archon: it prints the run detail and logs its arguments.
 function fakeArchon(p, root, run, prop, subject) {
   const home = path.join(root, 'home');
   const plat = `${process.platform}-${process.arch}`;
   const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(archon), { recursive: true });
-  fs.copyFileSync(process.execPath, archon);
+  // A hard link is the same executable without copying the whole binary; another filesystem falls back to a copy.
+  try { fs.linkSync(process.execPath, archon); } catch { fs.copyFileSync(process.execPath, archon); }
   const relDir = path.join(p, '.harness/releases/test');
   fs.mkdirSync(relDir, { recursive: true });
   const gates = { 'hornbook-adjudicate': ['provenance', 'final-gate'] };
   writeWorkflows(relDir, gates);
-  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+  // The stand-in's lock asset is the hardlinked node binary, hashed once per test file instead of once per fixture.
+  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) }, assets: { [plat]: standinAsset() } } };
   const lockFingerprint = writeLock(relDir, tools);
   const content = releaseContent(relDir);
   const builder = builderIdentity();

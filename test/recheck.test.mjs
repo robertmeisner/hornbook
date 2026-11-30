@@ -26,24 +26,34 @@ const gateRun = (p, args, input) => spawnSync(process.execPath, [GATE, ...args],
 const rechecks = (p) => history(p).filter((r) => r.type === 'recheck');
 const receiptOf = (p, file) => JSON.parse(blob(p, `origin/hb/backlog:${file}`).toString('utf8'));
 
-// Rewrites a ledger receipt in a new commit on the origin backlog branch, as a rewritten ledger would.
+// Rewrites a ledger receipt in a new commit on the origin backlog branch, as a rewritten ledger would. The bare remote
+// is read and extended in place (one fast-import), then one fetch brings the commit to the clone, where later reads look.
+const remotes = new Map();
+const remoteOf = (p) => {
+  if (!remotes.has(p)) remotes.set(p, git(p, 'remote', 'get-url', 'origin'));
+  return remotes.get(p);
+};
+const remoteGit = (remote, ...args) => {
+  const r = spawnSync('git', ['--git-dir', remote, ...args], { encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
 function rewriteReceipt(p, file, mutate) {
-  git(p, 'fetch', '-q', 'origin');
-  const parent = git(p, 'rev-parse', 'origin/hb/backlog');
-  const receipt = JSON.parse(blob(p, `${parent}:${file}`).toString('utf8'));
+  const remote = remoteOf(p);
+  const parent = remoteGit(remote, 'rev-parse', 'refs/heads/hb/backlog');
+  const receipt = JSON.parse(remoteGit(remote, 'cat-file', 'blob', `${parent}:${file}`));
   mutate(receipt);
-  const env = { ...process.env, GIT_INDEX_FILE: path.join(fs.mkdtempSync(path.join(TEST_TMP, 'hb-index-')), 'index') };
-  const plumbing = (args, input) => {
-    const r = spawnSync('git', args, { cwd: p, env, input, encoding: 'utf8', windowsHide: true });
-    assert.equal(r.status, 0, r.stderr);
-    return r.stdout.trim();
-  };
-  plumbing(['read-tree', parent]);
-  const object = plumbing(['hash-object', '-w', '--stdin'], JSON.stringify(receipt));
-  plumbing(['update-index', '--add', '--cacheinfo', `100644,${object},${file}`]);
-  const tree = plumbing(['write-tree']);
-  const commit = plumbing(['commit-tree', tree, '-p', parent, '-m', 'rewrite receipt']);
-  plumbing(['push', '-q', 'origin', `${commit}:refs/heads/hb/backlog`]);
+  const data = (bytes) => Buffer.concat([Buffer.from(`data ${bytes.length}\n`), bytes, Buffer.from('\n')]);
+  const stream = Buffer.concat([
+    Buffer.from('commit refs/heads/hb/backlog\nmark :1\ncommitter t <t@example.com> 1760000000 +0000\n'),
+    data(Buffer.from('rewrite receipt\n')), Buffer.from(`from ${parent}\n`),
+    Buffer.from(`M 100644 inline ${file}\n`), data(Buffer.from(JSON.stringify(receipt))),
+    Buffer.from('get-mark :1\ndone\n'),
+  ]);
+  const res = spawnSync('git', ['--git-dir', remote, 'fast-import', '--quiet', '--done'], { input: stream, encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr);
+  git(p, 'fetch', '-q', 'origin');
+  return res.stdout.trim().split('\n').find((line) => /^[0-9a-f]{40}$/.test(line));
 }
 
 function grill(p, findings, as = 'claude:reviewer') {
@@ -85,12 +95,21 @@ function propose(p, subject, run, decide = () => ({ unresolved: false, note: 'fi
 const confirm = (p, prop, as, { subject = 'task', target: tgt = prop.target, digest = prop.digest, fail = false } = {}) => task(p,
   ['confirm-recheck', 'DH-1', '--run', prop.run, '--subject', subject, '--target', tgt, '--proposal', prop.file, '--digest', digest, '--artifacts', prop.art, '--json'], { as, fail });
 
+// The proof cases are not about the proposal-save gate, so their proposals are built with the same library the gate
+// uses, in this process, instead of starting the gate for every load.
+const saveBuilt = (prop, output) => {
+  const bytes = buildProposal(prop.selection, output, prop.run);
+  const file = path.join(prop.art, 'proposal.json');
+  fs.writeFileSync(file, bytes);
+  return { ...prop, res: { status: 0, stdout: '', stderr: '' }, file, bytes, digest: sha(bytes) };
+};
+
 // A confirmed code recheck of the task branch head with no selected finding, as DH-985's proof is recorded: its reviewer
 // answers `whole` for wholeChangeRead (omitted when null). The head must still need a recheck.
 function proven(p, run, whole = true, tgt = target(p, 'code').target) {
   const prop = load(p, 'code', tgt, run);
   assert.equal(prop.res.status, 0, prop.res.stderr);
-  const saved = save(p, prop, { selected: [], newFindings: [], ...(whole === null ? {} : { wholeChangeRead: whole }) });
+  const saved = saveBuilt(prop, { selected: [], newFindings: [], ...(whole === null ? {} : { wholeChangeRead: whole }) });
   assert.equal(saved.res.status, 0, saved.res.stderr);
   return { ...saved, receipt: confirm(p, saved, 'claude:coord', { subject: 'code' }).receipt };
 }
@@ -103,18 +122,24 @@ function codeAt(p, findings = [], file = 'src/x.txt') {
   return head;
 }
 
+// The stand-in binary's lock asset, read and hashed once per test file.
+let standin;
+const standinAsset = () => (standin ??= { name: path.basename(process.execPath), sha256: sha(fs.readFileSync(process.execPath)) });
+
 // A copied node binary stands in for Archon: it prints the run detail and logs its arguments.
 function fakeArchon(p, root, run, prop, subject) {
   const home = path.join(root, 'home');
   const plat = `${process.platform}-${process.arch}`;
   const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(archon), { recursive: true });
-  fs.copyFileSync(process.execPath, archon);
+  // A hard link is the same executable without copying the whole binary; another filesystem falls back to a copy.
+  try { fs.linkSync(process.execPath, archon); } catch { fs.copyFileSync(process.execPath, archon); }
   const relDir = path.join(p, '.harness/releases/test');
   fs.mkdirSync(relDir, { recursive: true });
   const gates = { 'hornbook-recheck': ['provenance', 'final-gate'] };
   writeWorkflows(relDir, gates);
-  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+  // The stand-in's lock asset is the hardlinked node binary, hashed once per test file instead of once per fixture.
+  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) }, assets: { [plat]: standinAsset() } } };
   const lockFingerprint = writeLock(relDir, tools);
   const content = releaseContent(relDir);
   const builder = builderIdentity();
@@ -633,7 +658,7 @@ describe('hornbook-recheck proof of a full read', () => {
   const open = (p, head, run) => {
     const prop = load(p, 'code', head, run);
     assert.equal(prop.res.status, 0, prop.res.stderr);
-    return save(p, prop, { selected: [], newFindings: [], wholeChangeRead: true });
+    return saveBuilt(prop, { selected: [], newFindings: [], wholeChangeRead: true });
   };
   const runOf = (p, implementers) => task(p, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'impl-run', head: target(p, 'code').head, verdict: 'pass', implementers })], { as: 'claude:coord' });
 

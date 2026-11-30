@@ -1,36 +1,33 @@
-// One read-only local page: Archon's console first and one Backlog.md board per named project (DH-1012). Each board
-// serves a disposable snapshot of that project's freshly fetched ledger, so nothing is written in a project or its
-// backlog/; the page records its own start in each named project's state folder (ui-page.json) and removes it when it
-// stops. The page and every URL on it stay on 127.0.0.1. It follows the system's light or dark setting and exposes its
-// tabs as an accessible tab list with a loading and failed state per embedded pane (DH-1037).
-import { spawn } from 'node:child_process';
+// One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
+// It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
+// serves the shell, the Backlog, task detail, Help and the selected project's ui.menu links. The page records its own
+// start in each named project's state folder (ui-page.json) and removes it when it stops; Archon's console is a link,
+// not a frame. Every URL stays on 127.0.0.1 (DH-1012, DH-1037).
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { LINE_MS, activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, runRoute, uiLine } from './archon.mjs';
+import { activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, runRoute, uiLine } from './archon.mjs';
 import { LEGACY_ENGINE, archonBase, engineHome } from './archon-home.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
-import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
-import { readActive } from './project.mjs';
+import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePath } from './names.mjs';
+import { readActive, verify } from './project.mjs';
 import { pageRecordPath } from './ui-state.mjs';
-import { readJson, run, userHome, writeJson } from './util.mjs';
+import { readJson, userHome, writeJson } from './util.mjs';
 
-const WAIT_MS = 600000;
-const BOARD_PORT = 6420;
-const PORT_SPAN = 200;
-
-// Every label and attribute is HTML-escaped; the only URLs the page names are the embedded 127.0.0.1 ones.
+// Every value the page takes from a ledger, a manifest or a project is HTML-escaped.
 const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const attr = (text) => escape(text);
+const urlOf = (value) => escape(value);
 
-// DH-1017: the menu's glyphs are drawn inline in code, so the page fetches no asset and names no URL of its own.
+// DH-1017: the page's glyphs are drawn inline in code, so it fetches no asset and names no URL of its own.
 const ICONS = {
   console: '<svg class="icon console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
-  board: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
+  backlog: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
-  link: '<svg class="icon link" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 9.5a2.8 2.8 0 0 0 3.95 0l1.6-1.6a2.8 2.8 0 0 0-3.95-3.95l-.9.9"/><path d="M9.5 6.5a2.8 2.8 0 0 0-3.95 0l-1.6 1.6a2.8 2.8 0 0 0 3.95 3.95l.9-.9"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
 
@@ -44,19 +41,105 @@ const HELP_COMMANDS = [
   ['hb doctor', 'checks this harness and project setup, and names what to fix'],
 ];
 
-// DH-1037: Help answers the person already using the page. Five short sections say what each tab shows, how to read a
-// board, who decides what, what to do when something looks wrong, and which commands a project checkout offers. The exact
-// rerun command stays because rerunning is how the boards refresh; the old "what this page is" and "command that opened
-// this page" sections are gone.
+const STAGES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
+
+// The MIT notice for the visual design this page reuses. It stays in the page source, as the Scope requires.
+const NOTICE = `<!--
+Design adapted from Backlog.md (https://github.com/MrLesk/Backlog.md), MIT License.
+Copyright (c) 2025 Backlog.md.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+-->`;
+
+const STYLE = `
+:root{color-scheme:light dark;--bg:#f7f8fa;--panel:#fff;--panel-2:#eef0f4;--line:#e2e5ea;--text:#1b1f24;--muted:#5c6673;--accent:#2563eb;--accent-soft:#e8efff;--warn:#b45309;--warn-bg:#fff7e6;--radius:10px;--shadow:0 1px 2px rgba(16,24,40,.08)}
+@media (prefers-color-scheme: dark){:root{--bg:#12161b;--panel:#1a1f26;--panel-2:#232a33;--line:#2c333d;--text:#eef1f5;--muted:#9aa4b2;--accent:#7aa7ff;--accent-soft:#1e2a44;--warn:#f2b45b;--warn-bg:#2a2418;--shadow:0 1px 2px rgba(0,0,0,.5)}}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:18px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:650;letter-spacing:-.01em}
+.brand-mark{flex:none;color:var(--accent)}
+.project-switcher{display:flex;flex-direction:column;gap:4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.project-switcher select{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);color:var(--text);font:inherit;text-transform:none;letter-spacing:0}
+.project-note{font-size:13px;color:var(--muted);margin:0}
+.sections{display:flex;flex-direction:column;gap:2px}
+.section-link{display:block;padding:8px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:550}
+.section-link:hover{background:var(--panel-2);color:var(--text)}
+.section-link.on{background:var(--accent-soft);color:var(--text)}
+.side-heading{margin:0 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.menu{display:flex;flex-direction:column;gap:2px}
+.menu-link{padding:6px 10px;border-radius:8px;color:var(--accent);text-decoration:none;word-break:break-word}
+.menu-link:hover{background:var(--panel-2)}
+.console{margin-top:auto;padding-top:14px;border-top:1px solid var(--line);font-size:13px}
+.console-unavailable{color:var(--muted)}
+.main{padding:clamp(20px,3vw,40px);max-width:1100px;width:100%}
+h1{font-size:clamp(22px,2.4vw,30px);line-height:1.2;letter-spacing:-.02em;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+.badge{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;background:var(--panel-2);color:var(--muted);font-size:12px;font-weight:600;vertical-align:middle}
+.lead{color:var(--muted);margin:0 0 24px}
+.crumb{font-size:13px;color:var(--muted);margin:0 0 10px}
+.needs-you{margin:0 0 28px;padding:16px 18px;background:var(--warn-bg);border:1px solid var(--line);border-radius:var(--radius)}
+.needs-you h2{color:var(--warn)}
+.needs-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.needs-list li{display:flex;flex-direction:column;gap:2px}
+.needs-outcome{font-weight:650}
+.needs-why{color:var(--muted)}
+.chat-note{margin:12px 0 0;font-size:13px;color:var(--muted)}
+.empty{color:var(--muted)}
+.stage{margin:0 0 22px}
+.card-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.card{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:11px 13px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.card .task-link{font-weight:600;text-decoration:none}
+.card .stage-tag,.card .claimant{font-size:12px;color:var(--muted)}
+.card .claimant{margin-left:auto}
+.detail section{margin:0 0 24px}
+.detail h2{margin-bottom:8px}
+.criteria,.findings,.advice,.history{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.criteria li,.history li{padding:8px 11px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.criteria .done{color:var(--muted);text-decoration:line-through}
+.finding,.advice-item{padding:9px 11px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.finding .severity,.advice-item .severity{font-size:12px;font-weight:650;color:var(--warn);margin-right:6px}
+.history .type{font-weight:600;margin-right:8px}
+.history .who,.history .outcome{color:var(--muted);font-size:13px}
+.stable{margin:0 0 24px;font-size:13px;color:var(--muted)}
+.help-inner{max-width:78ch}
+.help h3{margin:20px 0 6px;font-size:14px}
+.help p{margin:0 0 10px;color:var(--muted)}
+.help ul,.help ol{padding-left:20px;color:var(--muted)}
+.help dt{margin:10px 0 1px}
+.help dd{margin:0;color:var(--muted)}
+.help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+@media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.console{margin:0;border:0;padding:0}.main{padding:18px}}
+`;
+
+// DH-1018: Help answers the person already using the page and describes the native page: its views, project selection,
+// stable links, reading the backlog, who decides, what to do when something looks stale, and the checkout commands.
 function helpPane(named) {
   const command = ['hb ui', ...named.map((dir) => `--project ${dir}`)].join(' ');
   const commands = HELP_COMMANDS.map(([name, line]) => `<dt><code>${name}</code></dt><dd>${line}</dd>`).join('');
   return `<div class="help-inner">
 <h1>Help</h1>
-<h2>What each tab shows</h2>
-<p><strong>Archon</strong> is the harness console: the runs it is working on now. Each <strong>project tab</strong> shows that project's task board, a read-only snapshot of its ledger taken when this page started; its label carries the project name and the active release. A <strong>link-icon tab</strong> opens an extra view the project declares in its manifest, and <strong>Help</strong> is this tab.</p>
-<h2>How to read a board</h2>
-<p>Each column is a stage and each card is a task. A task moves from left to right as it is prepared, built and checked:</p>
+<h2>What each view shows</h2>
+<p><strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top. A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history. <strong>Help</strong> is this view. The <strong>Archon console</strong> link in the sidebar opens the harness console for run inspection; it is never embedded.</p>
+<h2>Project selection and links</h2>
+<p>With one named project the page opens on that project's Backlog and shows no switcher. With several, one switcher moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
+<h2>How to read the backlog</h2>
+<p>Each stage group is a step; a task moves from left to right as it is prepared, built and checked:</p>
 <ul>
 <li><strong>IDEA</strong> — a wish, not yet shaped or agreed.</li>
 <li><strong>REFINING</strong> — being turned into a clear, testable task.</li>
@@ -68,112 +151,131 @@ function helpPane(named) {
 <li><strong>DONE</strong> — accepted and finished.</li>
 </ul>
 <h2>Who decides what</h2>
-<p>The <strong>owner</strong> sets scope, spend and publication. The <strong>product owner</strong> approves a task as READY and accepts the result where the owner delegates it. The <strong>coordinator</strong> runs the workflow: it refines tasks, weighs findings, integrates branches and records decisions. The <strong>implementer</strong> builds the change, and the <strong>reviewer</strong> checks it.</p>
+<p>The <strong>owner</strong> sets scope, spend and publication. The <strong>product owner</strong> approves a task as READY and accepts the result where the owner delegates it. The <strong>coordinator</strong> runs the workflow. The <strong>implementer</strong> builds the change, and the <strong>reviewer</strong> checks it. Decisions happen in chat, not on this page.</p>
 <h2>When something looks wrong or stale</h2>
-<p>Boards are snapshots, so they do not follow later ledger changes. Stop the command with Ctrl+C and run it again to refresh them:</p>
+<p>The page is read-only: it reads each project's ledger when it starts and pins that revision, so nothing on it changes a task, claim or the ledger. To refresh, stop the command with Ctrl+C and run it again:</p>
 <p><code>${escape(command)}</code></p>
-<p>If a view stays blank, read the terminal that started the page: it names the server that failed. <code>hb doctor</code> checks the harness and project setup, <code>hb report</code> sums up the current state, and <code>hb task show &lt;id&gt;</code> shows one task in full.</p>
+<p>If a project cannot be read, its views name the reason while healthy projects stay served. If the console does not answer, its link reads unavailable. <code>hb doctor</code> checks the harness and project setup, <code>hb report</code> sums up the current state, and <code>hb task show &lt;id&gt;</code> shows one task in full.</p>
 <h2>Commands for a project checkout</h2>
 <dl>${commands}</dl>
 </div>`;
 }
 
-// DH-1037: the strip is one accessible tab list. Exactly one tab is selected: it carries aria-selected="true", names its
-// pane with aria-controls, and is the strip's only focus stop (tabindex 0, the others -1, no tabindex on the strip), so
-// Tab enters on it and Left and Right move the selection, scrolling the chosen tab into view. Each embedded pane carries
-// a status layer that shows while its frame loads, clears on load, and turns into a failed state naming the frame's
-// address and a refresh hint when the frame fires an error or has not loaded within ten seconds. Help has no frame and
-// no status layer. Both palettes follow the system setting and the help column is capped near 78 characters.
-function renderPage(tabs) {
-  const buttons = tabs.map((t, i) => `<button type="button" role="tab" id="tab-${i}" class="tab${i ? '' : ' on'}" aria-selected="${i === 0}" aria-controls="pane-${i}" tabindex="${i === 0 ? 0 : -1}">${ICONS[t.kind]}${escape(t.label)}</button>`).join('');
-  const panes = tabs.map((t, i) => {
-    const open = i ? '' : ' on';
-    const label = escape(t.label);
-    if (t.html) return `<div class="pane${open} help" id="pane-${i}" role="tabpanel" aria-labelledby="tab-${i}">${t.html}</div>`;
-    return `<div class="pane${open}" id="pane-${i}" role="tabpanel" aria-labelledby="tab-${i}"><iframe title="${label}" src="${escape(t.url)}"></iframe><div class="status" role="status">Loading ${label}…</div></div>`;
-  }).join('');
+function errorView(project, message) {
+  return `<h1>${escape(project.name)}</h1>
+<p class="lead">This project cannot be read right now.</p>
+<div class="needs-you"><h2>Unreadable project</h2><p>${escape(project.name)} cannot be read: ${escape(message)}</p><p class="chat-note">Healthy projects stay served; switch to one in the sidebar.</p></div>`;
+}
+
+function needsYouView(project) {
+  const items = project.needsYou ?? [];
+  if (!items.length) return `<section class="needs-you"><h2>Needs you</h2><p class="empty">Nothing needs a decision.</p></section>`;
+  const lines = items.map((item) => `<li><a class="needs-task" href="/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(item.id)}">${escape(item.id)}</a><span class="needs-outcome">${escape(item.outcome)}</span><span class="needs-why">${escape(item.result)}</span></li>`).join('');
+  return `<section class="needs-you"><h2>Needs you</h2><ul class="needs-list">${lines}</ul>
+<p class="chat-note">Each item waits for a person. Decisions are made in chat, not on this page.</p></section>`;
+}
+
+function taskCard(project, task) {
+  const key = encodeURIComponent(project.key);
+  const id = encodeURIComponent(task.id);
+  return `<li class="card"><a class="task-link" href="/p/${key}/task/${id}">${escape(task.id)}</a><span class="task-title">${escape(task.title)}</span>${task.condition ? `<span class="stage-tag">${escape(task.condition)}</span>` : ''}${task.claimant ? `<span class="claimant">claimed by ${escape(task.claimant)}</span>` : ''}</li>`;
+}
+
+function stageGroups(project, tasks) {
+  const groups = new Map(STAGES.map((s) => [s, []]));
+  for (const task of tasks) {
+    if (!groups.has(task.stage)) groups.set(task.stage, []);
+    groups.get(task.stage).push(task);
+  }
+  return [...groups.entries()].filter(([, list]) => list.length).map(([stage, list]) =>
+    `<section class="stage" data-stage="${escape(stage)}"><h2>${escape(stage)} <span class="badge">${list.length}</span></h2><ul class="card-list">${list.map((t) => taskCard(project, t)).join('')}</ul></section>`).join('');
+}
+
+function backlogView(project) {
+  if (project.error) return errorView(project, project.error);
+  const list = taskJson(project, ['list', '--ref', project.ledger, '--no-fetch']);
+  return `<h1>${escape(project.name)} <span class="badge">${escape(project.release)}</span></h1>
+<p class="lead">Backlog at ledger ${escape(String(project.ledger).slice(0, 12))}, read when this page started.</p>
+${needsYouView(project)}
+${stageGroups(project, list.tasks ?? []) || '<p class="empty">No tasks on the ledger.</p>'}`;
+}
+
+function criterionLine(item) {
+  return `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${escape(item.text)}</li>`;
+}
+
+// A task detail reads one pinned ledger revision with three reads: show (description, criteria, open findings, task
+// advice), the code-subject findings (code-review advice) and the receipt history.
+function taskView(project, id) {
+  if (project.error) return errorView(project, project.error);
+  const show = taskJson(project, ['show', id, '--ref', project.ledger, '--no-fetch']);
+  const code = taskJson(project, ['findings', id, '--subject', 'code', '--ref', project.ledger, '--no-fetch']);
+  const history = taskJson(project, ['history', id, '--ref', project.ledger, '--no-fetch']);
+  const open = [...(show.derived?.open?.task ?? []), ...(show.derived?.open?.code ?? []), ...(show.derived?.open?.owed ?? [])];
+  const advice = show.derived?.advice ?? [];
+  const findings = open.length ? open.map((f) => `<li class="finding"><span class="severity">${escape(f.severity ?? 'finding')}</span>${escape(f.receipt ?? '')}#${escape(f.finding ?? '')} ${escape(f.text ?? '')}</li>`).join('')
+    : '<li class="empty">No open findings.</li>';
+  const adviceList = advice.length ? advice.map((f) => `<li class="advice-item"><span class="severity">advice</span>${escape(f.receipt ?? '')}#${escape(f.id ?? '')} ${escape(f.text ?? '')}</li>`).join('') : '<li class="empty">No review advice.</li>';
+  const codeAdvice = (code.advice ?? []).length ? code.advice.map((f) => `<li class="advice-item"><span class="severity">code</span>${escape(f.receipt ?? '')}#${escape(f.id ?? '')} ${escape(f.text ?? '')}</li>`).join('') : '<li class="empty">No code-review advice.</li>';
+  const rows = (history.history ?? []).length ? history.history.map((r) => `<li class="history-row"><span class="type">${escape(r.type)}</span><span class="who">${escape(r.actor?.id ?? '')}</span> <span class="outcome">${escape(r.outcome ?? '')}</span> <span class="who">${escape(r.at ?? '')}</span></li>`).join('') : '<li class="empty">No receipts.</li>';
+  const criteria = (show.sections?.acceptance ?? []).map(criterionLine).join('');
+  const key = encodeURIComponent(project.key);
+  const taskId = encodeURIComponent(show.id);
+  return `<p class="crumb"><a href="/p/${key}/backlog">Backlog</a> / ${escape(show.id)}</p>
+<h1>${escape(show.id)} ${escape(show.meta?.title ?? '')}</h1>
+<p class="lead">${escape(show.derived?.stage ?? '')}${show.derived?.condition ? ` (${escape(show.derived.condition)})` : ''}</p>
+<p class="stable">Stable link: <a class="stable-link" href="/p/${key}/task/${taskId}">/p/${key}/task/${taskId}</a></p>
+<div class="detail">
+<section><h2>Description</h2><p>${escape(show.sections?.description ?? '')}</p></section>
+<section><h2>Acceptance criteria</h2><ul class="criteria">${criteria || '<li class="empty">No criteria.</li>'}</ul></section>
+<section><h2>Open findings</h2><ul class="findings">${findings}</ul></section>
+<section><h2>Review advice</h2><ul class="advice">${adviceList}</ul></section>
+<section><h2>Code-review advice</h2><ul class="advice">${codeAdvice}</ul></section>
+<section><h2>History</h2><ul class="history">${rows}</ul></section>
+</div>`;
+}
+
+function switcher(projects, current, view) {
+  if (projects.length < 2) return '';
+  const target = (p) => `/p/${encodeURIComponent(p.key)}/${view === 'help' ? 'help' : 'backlog'}`;
+  const options = projects.map((p) => `<option value="${attr(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)} (${escape(p.release)})</option>`).join('');
+  return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${options}</select></label>`;
+}
+
+function shell(projects, current, view, content, { consoleUrl }) {
+  const key = encodeURIComponent(current.key);
+  const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${urlOf(entry.url)}">${escape(entry.title)}</a>`).join('');
+  const consoleLink = consoleUrl
+    ? `<a class="console-link" href="${urlOf(consoleUrl)}">${ICONS.console} Archon console</a>`
+    : `<span class="console-unavailable">${ICONS.console} Archon console unavailable</span>`;
+  const projectLine = projects.length < 2 ? `<p class="project-note">${escape(current.name)} (${escape(current.release)})</p>` : '';
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hb ui</title>
-<script>document.addEventListener('load',e=>{const f=e.target;if(f.tagName==='IFRAME')f.parentElement.querySelector('.status')?.remove()},true)</script>
-<style>
-:root{color-scheme:light dark;--bg:#f4f6f9;--surface:#fff;--surface-2:#eef1f6;--line:#e1e5ec;--text:#171d27;--muted:#5a6474;--accent:#2f66d0;--tab-hover:#eef1f6;--tab-on:#e6edf9;--tab-on-text:#121821;--shadow:0 1px 2px rgba(16,24,40,.08)}
-@media (prefers-color-scheme: dark){:root{--bg:#14181e;--surface:#1d222a;--surface-2:#252c36;--line:#2e3641;--text:#f2f5f9;--muted:#a4aebd;--accent:#8ab4ff;--tab-hover:#272e39;--tab-on:#303947;--tab-on-text:#fff;--shadow:0 1px 2px rgba(0,0,0,.4)}}
-html,body{margin:0;height:100%}
-body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
-/* 46px matches .pane's height offset below, so the page fits the viewport without a scrollbar. */
-nav{display:flex;align-items:center;gap:6px;height:46px;box-sizing:border-box;padding:0 clamp(10px,2vw,20px);background:var(--surface);border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;flex:none;gap:8px;margin-right:8px;padding-right:14px;border-right:1px solid var(--line);color:var(--text);font-weight:600;letter-spacing:-.01em}
-.brand-mark{flex:none;color:var(--accent)}
-/* DH-1022: the tab row scrolls inside the fixed 46px bar, so many tabs or a narrow window never widen the page. */
-.tabs{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-.tabs::-webkit-scrollbar{height:6px}
-.tabs::-webkit-scrollbar-track{background:transparent}
-.tabs::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
-.tab{display:flex;align-items:center;flex:none;white-space:nowrap;gap:7px;height:30px;padding:0 13px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:inherit;cursor:pointer;position:relative}
-.tab:hover{background:var(--tab-hover);color:var(--text)}
-.tab.on{background:var(--tab-on);color:var(--tab-on-text);box-shadow:var(--shadow)}
-.tab.on::after{content:"";position:absolute;left:13px;right:13px;bottom:3px;height:2px;border-radius:1px;background:var(--accent)}
-.icon{flex:none}
-.pane{display:none;position:relative;width:100%;height:calc(100vh - 46px);border:0}
-.pane.on{display:block}
-.pane iframe{display:block;width:100%;height:100%;border:0;background:var(--surface)}
-.status{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;background:var(--bg);color:var(--muted);text-align:center}
-.status-title{margin:0;font-weight:600;color:var(--text)}
-.status code{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-/* DH-1018: the Help pane is a div, so it scrolls inside itself and the page keeps no body scrollbar. */
-.pane.help{overflow:auto}
-.help-inner{max-width:78ch;margin:0 auto;padding:clamp(20px,4vw,40px) clamp(16px,4vw,32px) 56px;line-height:1.6;color:var(--muted)}
-.help h1{margin:0 0 4px;font-size:clamp(22px,3vw,28px);line-height:1.2;letter-spacing:-.02em;color:var(--text)}
-.help h2{margin:32px 0 8px;font-size:15px;line-height:1.3;color:var(--text)}
-.help p{margin:0 0 10px}
-.help ul{margin:0 0 12px;padding-left:20px}
-.help li{margin:3px 0}
-.help strong{color:var(--text);font-weight:600}
-.help code{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:2px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-.help dl{margin:0}
-.help dt{margin:12px 0 1px}
-.help dd{margin:0}
-/* Narrow windows: tighter chrome and page padding, so the header and the help text still read well. */
-@media (max-width:640px){.brand{padding-right:10px;margin-right:2px}.tab{padding:0 10px}.help-inner{padding:20px 16px 40px}}
-</style></head>
+<meta name="referrer" content="no-referrer">
+<title>hb ui — ${escape(current.name)}</title>
+${NOTICE}
+<style>${STYLE}</style></head>
 <body>
-<nav>${BRAND}<div class="tabs" role="tablist" aria-label="Views">${buttons}</div></nav>
-${panes}
-<script>
-const tabs=[...document.querySelectorAll('[role="tab"]')],panes=[...document.querySelectorAll('[role="tabpanel"]')];
-const reveal=(tab)=>tab.scrollIntoView({block:'nearest',inline:'nearest'});
-const select=(i,focus)=>{tabs.forEach((tab,j)=>{const on=i===j;tab.classList.toggle('on',on);tab.setAttribute('aria-selected',on);tab.tabIndex=on?0:-1;panes[j].classList.toggle('on',on)});reveal(tabs[i]);if(focus)tabs[i].focus()};
-tabs.forEach((tab,i)=>{tab.addEventListener('click',()=>select(i,false));tab.addEventListener('keydown',(e)=>{const step=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(!step)return;e.preventDefault();select((i+step+tabs.length)%tabs.length,true)})});
-reveal(tabs[0]);
-document.querySelectorAll('iframe').forEach((frame)=>{
-  const status=frame.parentElement.querySelector('.status');
-  if(!status)return;
-  const fail=()=>{
-    if(!status.isConnected)return;
-    const title=document.createElement('p'),at=document.createElement('code'),hint=document.createElement('p');
-    title.className='status-title';title.textContent='This view did not load';
-    at.textContent=frame.getAttribute('src');
-    hint.textContent='Refresh the page to try again, or rerun the hb ui command.';
-    status.className='status failed';status.replaceChildren(title,at,hint);
-  };
-  frame.addEventListener('error',fail);
-  setTimeout(fail,10000);
-});
-</script>
+<div class="app">
+<aside class="sidebar">
+${BRAND}
+${switcher(projects, current, view)}
+${projectLine}
+<nav class="sections" aria-label="Views">
+<a class="section-link${view === 'backlog' || view === 'task' ? ' on' : ''}" href="/p/${key}/backlog">${ICONS.backlog} Backlog</a>
+<a class="section-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${ICONS.help} Help</a>
+</nav>
+${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
+<div class="console">${consoleLink}</div>
+</aside>
+<main class="main">${content}</main>
+</div>
 </body></html>`;
 }
 
-const startingPage = () => '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>hb ui</title></head><body><p>starting…</p></body></html>\n';
-
-const answersAt = async (url) => {
-  try { return (await fetch(url, { signal: AbortSignal.timeout(800) })).ok; } catch { return false; }
-};
-
-// DH-1024: a project's manifest may add entries to the page menu, each becoming a tab that embeds the declared view.
-// Every entry is validated here, before any server starts, and keeps the page's loopback root shape, so every URL the
-// page names still matches it.
+// DH-1024: a project's manifest may add entries to the page menu, each validated here before any server starts, so
+// every URL the page names keeps the loopback root shape.
 function menuEntries(dir, manifest, ui) {
   const at = `${dir}: its ${manifest}`;
   if (ui === undefined) return [];
@@ -221,45 +323,57 @@ function resolveProjects(named, cwd) {
   });
 }
 
-const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
-
-// A disposable snapshot under the system temporary folder: fetch the ledger, extract its tasks and config.yml and the
-// documents and decisions it holds into the new folder's backlog/ subfolder, and leave nothing else in it.
-// On a private workflow route the board is the private ledger, fetched through the bound route (DH-1076).
-export function prepareBoard(project, tempRoot) {
-  const dir = fs.mkdtempSync(path.join(tempRoot, 'hb-ui-board-'));
-  try {
-    const folder = path.join(dir, 'backlog');
-    fs.mkdirSync(folder);
-    const route = runRoute(project);
-    const ledger = route.ref('hb/backlog');
-    if (route.key) fetchLedger(project, route);
-    else {
-      const fetched = run('git', ['fetch', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], { cwd: project, allowFail: true });
-      if (!fetched.ok) throw new Error(`git fetch exited ${fetched.status}: ${lastLine(fetched.stderr)}`);
-    }
-    // A missing pathspec makes git archive exit 0 with an empty tar, so each optional ledger folder is checked first.
-    const optional = ['decisions', 'docs'].filter((name) => run('git', ['ls-tree', '--name-only', ledger, '--', name], { cwd: project, allowFail: true }).stdout.trim() === name);
-    const tar = path.join(dir, 'ledger.tar');
-    const archived = run('git', ['archive', '--format=tar', '-o', tar, ledger, 'tasks', 'config.yml', ...optional], { cwd: project, allowFail: true });
-    if (!archived.ok) throw new Error(`git archive exited ${archived.status}: ${lastLine(archived.stderr)}`);
-    const extracted = run('tar', ['-xf', tar, '-C', folder], { allowFail: true });
-    if (!extracted.ok) throw new Error(`tar exited ${extracted.status}: ${lastLine(extracted.stderr)}`);
-    fs.rmSync(tar, { force: true });
-  } catch (e) {
-    fs.rmSync(dir, { recursive: true, force: true });
-    throw new Error(`${project}: its board cannot be prepared (${e.message})`);
+// A project key is the manifest name made URL-safe and made unique when two projects share a name.
+function assignKeys(projects) {
+  const used = new Set();
+  for (const project of projects) {
+    const base = project.name.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
+    let key = base;
+    let n = 2;
+    while (used.has(key.toLowerCase())) key = `${base}-${n++}`;
+    used.add(key.toLowerCase());
+    project.key = key;
   }
-  return dir;
 }
 
-function freeAt(port, host) {
-  return new Promise((resolve) => {
-    const server = net.createServer();
-    server.unref();
-    server.once('error', () => resolve(false));
-    server.listen(port, host, () => server.close(() => resolve(true)));
+const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
+
+// The page runs each project's installed task script after verifying it against the active release, as bin/hb.mjs does.
+const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
+
+function verifyScript(project) {
+  const drift = verify(project.dir).filter(inStateScripts);
+  if (drift.length) throw new Error(`its task script differs from the active release: ${drift.join('; ')}`);
+}
+
+// One read-only task command, pinned to the project: it runs the project's verified script with HB_PROJECT set to the
+// selected checkout (never inherited) and returns its JSON answer.
+function taskJson(project, args) {
+  const script = statePath(project.dir, 'bin/task.mjs');
+  const res = spawnSync(process.execPath, [script, ...args, '--json'], {
+    cwd: project.dir, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28,
+    env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' },
   });
+  if (res.status !== 0) throw new Error(lastLine(res.stderr || res.stdout) || `${args[0]} exited ${res.status}`);
+  return JSON.parse(res.stdout);
+}
+
+// Refreshes the project's ledger and takes one pinned revision from `hb task report --json`; the views read that
+// revision through the same verified script. The first project's engine and home still choose the console.
+function loadProject(project) {
+  verifyScript(project);
+  fetchLedger(project.dir, runRoute(project.dir));
+  const report = taskJson(project, ['report']);
+  if (!report?.ledger) throw new Error('its report named no ledger revision');
+  project.ledger = report.ledger;
+  project.needsYou = report.needsYou ?? [];
+}
+
+// The native selected-project read: the same verified script, refresh and pinned revision the page uses.
+export function readProject(project) {
+  const one = { dir: project };
+  loadProject(one);
+  return { ledger: one.ledger, needsYou: one.needsYou };
 }
 
 // Archon binds all interfaces, so its free port is found by listening on all interfaces.
@@ -272,11 +386,6 @@ function freeAnyPort() {
   });
 }
 
-async function freeBoardPort(from = BOARD_PORT) {
-  for (let port = from; port < from + PORT_SPAN; port++) if (await freeAt(port, '127.0.0.1')) return port;
-  throw new Error(`no free 127.0.0.1 port from ${from} for a board`);
-}
-
 function bindPage(server, port) {
   return new Promise((resolve, reject) => {
     const fail = (e) => reject(e.code === 'EADDRINUSE' ? new Error(`page port ${port} is busy; stop what uses it or pass another --port`) : e);
@@ -286,12 +395,9 @@ function bindPage(server, port) {
 }
 
 // The first named project's recorded console for the requested engine home, else the one Archon's own server.json
-// names: a live pid that answers /api/health on 127.0.0.1. A console this project started in the other engine's home
-// is left to that home and reused only when it is the one requested (--legacy-console asks for the base). A reused
-// console is never started and never stopped.
+// names: a live pid that answers /api/health on 127.0.0.1. A reused console is never started and never stopped.
 async function liveConsole(project, { health, archonHome, legacyHome }) {
   const seen = await observeUi(project, { health });
-  // A record with no home predates the engine folders; it was started in the legacy base.
   if (seen.owned && seen.observed && path.resolve(seen.home ?? legacyHome) === path.resolve(archonHome)) return { port: seen.configured.port, observation: seen };
   let server = null;
   try { server = readJson(path.join(archonHome, 'server.json'), null); } catch { server = null; }
@@ -307,68 +413,99 @@ async function liveConsole(project, { health, archonHome, legacyHome }) {
   return { port, observation: { state, configured: { pid, port }, observed: { version: answer.version }, pin, advisory: state !== 'restart-required', restartRequired: state === 'restart-required', detail } };
 }
 
-// The documented Windows-safe route: npm's shims are .cmd files, so npx runs through the shell, in its own process
-// group so the whole board tree ends with endTree, and with its window hidden.
-function startBoard(port, folder) {
-  return spawn('npx', ['-y', '-p', 'backlog.md@1.55.3', 'backlog', 'browser', '--port', String(port), '--no-open'], {
-    cwd: folder, shell: true, stdio: 'ignore', detached: DETACHED, windowsHide: true,
-  });
-}
-
-const span = (ms) => (ms % 60000 === 0 ? `${ms / 60000} minute${ms === 60000 ? '' : 's'}` : ms < 1000 ? `${ms} ms` : `${Math.round(ms / 1000)} s`);
-
-// A console's own close handler removes its start record; after endTree the command waits for that, bounded. A child
-// that never started names no pid and has no close to wait for.
+// A console's own close handler removes its start record; after endTree the command waits for that, bounded.
 const closed = (child) => new Promise((resolve) => {
   if (!child || !Number.isInteger(child.pid) || child.exitCode != null || child.signalCode != null) return resolve();
   const timer = setTimeout(resolve, 3000);
   child.once('close', () => { clearTimeout(timer); resolve(); });
 });
 
-// Waits for one started server to answer, printing a progress line like hb run --wait's; an exit or failed start before
-// the answer, or the wait running out, is reported with the server's label, URL and cause.
-async function waitServer(server, { timeoutMs, pollMs, lineMs, note, stopping }) {
-  const { label, url, child, probe } = server;
+// A bounded startup probe: the page serves whether or not the console answers, so a failure here only marks the
+// console link unavailable.
+async function answersSoon(probe, { timeoutMs, pollMs, stopping }) {
   const start = Date.now();
-  let exited = null;
-  let lastLine = null;
-  if (child) {
-    child.once('exit', (code, signal) => { exited = signal ? `signal ${signal}` : `exit ${code}`; });
-  }
   for (;;) {
-    if (stopping()) return;
-    if (server.error) throw new Error(`${label} at ${url} stopped before it answered (${server.error.message})`);
-    if (exited) throw new Error(`${label} at ${url} stopped before it answered (${exited})`);
-    if (child && (child.exitCode != null || child.signalCode != null)) throw new Error(`${label} at ${url} stopped before it answered`);
-    if (await probe()) return;
-    const now = Date.now();
-    if (now - start >= timeoutMs) throw new Error(`${label} at ${url} did not answer within ${span(timeoutMs)}`);
-    if (lastLine === null || now - lastLine >= lineMs) {
-      note(`hb: waiting for ${label} (${Math.floor((now - start) / 1000)} s so far)`);
-      lastLine = now;
-    }
+    if (stopping()) return false;
+    if (await probe()) return true;
+    if (Date.now() - start >= timeoutMs) return false;
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
 
-// Opens the page and serves it until SIGINT or SIGTERM (resolving 0) or a failure (throwing, every started server ended
-// and every snapshot removed first). `named` holds the --project values in command order; none means the current folder.
+// The headers every response carries: a framing restriction, no caching and no content sniffing.
+const HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'content-security-policy': "frame-ancestors 'none'",
+  'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'no-store',
+};
+
+const send = (res, status, body, method) => {
+  res.writeHead(status, { ...HEADERS, 'content-length': Buffer.byteLength(body) });
+  res.end(method === 'HEAD' ? undefined : body);
+};
+
+// The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/backlog`,
+// `/p/<key>/task/<id>` and `/p/<key>/help` serve the views. No path is read from disk.
+function handler(state) {
+  const { projects, byKey } = state;
+  const render = (res, method, status, body) => send(res, status, body, method);
+  return (req, res) => {
+    try {
+      const method = req.method ?? 'GET';
+      if (method !== 'GET' && method !== 'HEAD') return render(res, method, 405, '<!doctype html><p>Method not allowed.</p>');
+      const port = state.pagePort;
+      const host = String(req.headers.host ?? '').toLowerCase();
+      if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return render(res, method, 403, '<!doctype html><p>Unrecognized Host.</p>');
+      const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
+      const parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
+      const redirect = (to) => { res.writeHead(302, { ...HEADERS, location: to, 'content-length': 0 }); res.end(); };
+      if (!parts.length) return redirect(`/p/${encodeURIComponent(projects[0].key)}/backlog`);
+      if (parts[0] !== 'p' || parts.length < 2) return render(res, method, 404, '<!doctype html><p>Not found.</p>');
+      const project = byKey.get(parts[1]);
+      if (!project) return render(res, method, 404, '<!doctype html><p>No such project.</p>');
+      if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/backlog`);
+      const view = parts[2];
+      if (view === 'backlog' && parts.length === 3) return render(res, method, 200, shell(projects, project, 'backlog', backlogView(project), { consoleUrl: state.consoleUrl }));
+      if (view === 'help' && parts.length === 3) return render(res, method, 200, shell(projects, project, 'help', helpPane(state.named), { consoleUrl: state.consoleUrl }));
+      // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
+      if (view === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3])) return render(res, method, 200, shell(projects, project, 'task', taskView(project, parts[3]), { consoleUrl: state.consoleUrl }));
+      return render(res, method, 404, '<!doctype html><p>Not found.</p>');
+    } catch (e) {
+      const status = /task: no task|no task /.test(String(e.message)) ? 404 : 500;
+      try { render(res, 'GET', status, `<!doctype html><p>${escape(e.message)}</p>`); } catch { /* the connection is already gone */ }
+    }
+  };
+}
+
+// Opens the page and serves it until SIGINT or SIGTERM (resolving 0) or a failure (throwing). `named` holds the
+// --project values in command order; none means the current folder.
 export async function openUi(named = [], options = {}) {
   const {
-    port = 3090, cwd = process.cwd(), health = readUiHealth, ready = answersAt,
-    spawnImpl = startBoard, consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree,
+    port = 3090, cwd = process.cwd(), health = readUiHealth,
+    consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
-    timeoutMs = WAIT_MS, pollMs = 250, lineMs = LINE_MS, tempRoot = os.tmpdir(),
-    consolePort = () => freeAnyPort(), boardPort = freeBoardPort,
+    consoleWaitMs = 5000, pollMs = 50,
+    consolePort = () => freeAnyPort(),
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
   const projects = resolveProjects(named, cwd);
-  const snapshots = [];
+  assignKeys(projects);
+  // Read each project before any server starts. One unreadable project is reported in its views; the launch fails
+  // only when no project can be read.
+  let healthy = 0;
+  for (const project of projects) {
+    try { loadProject(project); healthy += 1; } catch (e) { project.error = e.message; }
+  }
+  if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
+  const byKey = new Map(projects.map((project) => [project.key, project]));
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null };
   const started = [];
   const pageRecords = [];
   let page = null;
-  let html = startingPage();
   let stopping = false;
   let stopped;
   const stoppedPromise = new Promise((resolve) => { stopped = resolve; });
@@ -393,25 +530,20 @@ export async function openUi(named = [], options = {}) {
     const closes = channels.map((server) => closed(server.child));
     for (const server of channels) await endImpl(server.child);
     await Promise.all(closes);
-    for (const dir of snapshots.splice(0)) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* already reported */ } }
   };
   try {
-    for (const project of projects) snapshots.push(prepareBoard(project.dir, tempRoot));
-    page = http.createServer((req, res) => {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(html);
-    });
+    page = http.createServer(handler(state));
     await bindPage(page, port);
-    const pagePort = page.address().port;
+    state.pagePort = page.address().port;
     // One record per named project, written before the URL is announced so a session that reads the line right after
     // this start sees the page; a project whose state folder cannot be written stops the start.
     for (const project of projects) {
       const file = pageRecordPath(project.dir);
-      writeJson(file, { pid: process.pid, port: pagePort, project: project.dir, host: os.hostname(), startedAt: new Date().toISOString() });
+      writeJson(file, { pid: process.pid, port: state.pagePort, project: project.dir, host: os.hostname(), startedAt: new Date().toISOString() });
       pageRecords.push(file);
     }
-    // The page's console follows the first named project's selected engine and home (DH-1152). The legacy 0.14.0
-    // console is opened explicitly with --legacy-console, so choosing the new engine never starts or reuses the old one.
+    // The console follows the first named project's selected engine and home (DH-1152). It is a link, and the page serves
+    // whether or not it answers at startup.
     const base = archonBase({ ...process.env, ARCHON_HOME: archonHome });
     const pin = activeFacts(projects[0].dir).pin;
     const consoleHome = legacyConsole ? base : engineHome(pin, { ...process.env, ARCHON_HOME: archonHome });
@@ -420,42 +552,18 @@ export async function openUi(named = [], options = {}) {
     const consolePortUsed = reused ? reused.port : await consolePort();
     const consoleUrl = `http://127.0.0.1:${consolePortUsed}/`;
     if (reused?.observation.restartRequired) note(uiLine(reused.observation));
-    const boards = [];
-    let nextBoardPort = BOARD_PORT;
-    for (const project of projects) {
-      const chosen = await boardPort(nextBoardPort);
-      nextBoardPort = chosen + 1;
-      boards.push({ project, port: chosen });
-    }
-    html = renderPage([
-      { kind: 'console', label: 'Archon', url: consoleUrl },
-      ...boards.flatMap((board) => [
-        { kind: 'board', label: `${board.project.name} (${board.project.release})`, url: `http://127.0.0.1:${board.port}/` },
-        ...board.project.menu.map((entry) => ({ kind: 'link', label: entry.title, url: entry.url })),
-      ]),
-      { kind: 'help', label: 'Help', html: helpPane(named) },
-    ]);
-    // A start that fails (a missing npx, a refused spawn) is heard at once, so it is reported rather than thrown.
-    const track = (server) => {
-      if (server.child) server.child.once('error', (error) => { server.error = error; });
-      started.push(server);
-    };
-    boards.forEach((board, i) => {
-      const url = `http://127.0.0.1:${board.port}/`;
-      track({ label: `${board.project.name} board`, url, child: spawnImpl(board.port, snapshots[i]), probe: () => ready(url) });
-    });
     if (!reused) {
       const child = consoleChild(projects[0].dir, consolePortUsed, {
         spawnImpl: consoleSpawn, env: { ...consoleEnv, ARCHON_HOME: consoleHome }, detached: DETACHED,
         engine: legacyConsole ? LEGACY_ENGINE : pin,
       });
-      track({ label: 'Archon console', url: consoleUrl, child, probe: () => health(consolePortUsed) });
+      child.once('error', () => { /* the unavailable link reports it */ });
+      started.push({ label: 'Archon console', url: consoleUrl, child });
     }
-    for (const server of started) await waitServer(server, { timeoutMs, pollMs, lineMs, note, stopping: () => stopping });
-    // A reused console was probed when it was chosen; it is waited for again with the servers, and never ended.
-    if (reused) await waitServer({ label: 'Archon console', url: consoleUrl, child: null, probe: () => health(consolePortUsed) }, { timeoutMs, pollMs, lineMs, note, stopping: () => stopping });
+    const available = reused ? true : await answersSoon(() => health(consolePortUsed), { timeoutMs: consoleWaitMs, pollMs, stopping: () => stopping });
+    if (available) state.consoleUrl = consoleUrl;
     if (stopping) { await finish(); return 0; }
-    say(`hb: ui: http://127.0.0.1:${pagePort}/`);
+    say(`hb: ui: http://127.0.0.1:${state.pagePort}/`);
     await stoppedPromise;
     await finish();
     return 0;

@@ -18,7 +18,7 @@ import { doctor } from '../src/doctor.mjs';
 import { GUIDE_DIR } from '../src/guide.mjs';
 import { isLicenceFile } from '../src/licences.mjs';
 import { RELEASE_LOCK, statePath, stateRel } from '../src/names.mjs';
-import { prepareBoard } from '../src/ui.mjs';
+import { readProject } from '../src/ui.mjs';
 import { sha256, treeHash, walk } from '../src/util.mjs';
 
 // Doctor's machine probes, answered without starting Claude, Codex or RTK.
@@ -186,7 +186,7 @@ test('documented private setup, delivery, activation and landing keep every Horn
   ok(hb(s, ['task', 'claim', ID, '--as', COORD]));
   assert.match(git(s.privateRepo, 'ls-tree', '-r', '--name-only', 'refs/heads/hb/backlog', 'tasks'), /shop-1 - /);
 
-  // Private diagnostics: doctor, brief and the UI board read the private ledger.
+  // Private diagnostics: doctor, brief and the page's native selected-project read use the private ledger.
   const report = doctor(s.project, { probe: probe(), external: { spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTokens: 0 }), projects: () => [] } });
   assert.equal(report.backlog.state, 'ok', report.backlog.reason);
   assert.deepEqual(report.backlog.claims.map((c) => [c.task, c.actor]), [[ID, COORD]]);
@@ -197,8 +197,8 @@ test('documented private setup, delivery, activation and landing keep every Horn
   const briefed = JSON.parse(ok(hb(s, ['brief', '--json', '--as', COORD])).stdout);
   assert.ok(JSON.stringify(briefed.backlog).includes(ID), JSON.stringify(briefed.backlog));
   assert.equal(briefed.release.pushed, 'pushed');
-  const board = prepareBoard(s.project, TEST_TMP);
-  assert.ok(fs.readdirSync(path.join(board, 'backlog/tasks')).some((f) => f.startsWith('shop-1 - ')));
+  const native = readProject(s.project);
+  assert.match(native.ledger, /^[0-9a-f]{40}$/, 'the page pins one private ledger revision');
   assert.ok(JSON.parse(ok(hb(s, ['task', 'list', '--json'])).stdout).tasks.some((t) => t.id === ID));
   untouched();
 

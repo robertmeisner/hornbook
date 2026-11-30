@@ -1,92 +1,61 @@
-// DH-1012: one read-only page with Archon's console first and one backlog board per named project. Fake child
-// processes, injected health and readiness answers and local bare remotes: no network, no real Archon, no real board
-// server and no npm registry.
+// DH-1226: one read-only page with a shared shell, project selection, stable project-local links and the native Backlog.
+// Fixtures are real harness projects whose installed backlog script reads their own ledger; the console is a fake child
+// process and its health answer is injected. No network, no browser and no real Archon or npm registry.
 import assert from 'node:assert/strict';
-import cp, { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
-import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { advance, git, makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { consoleChild } from '../src/archon.mjs';
-import { openUi } from '../src/ui.mjs';
+import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
-import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
-import { statePath } from '../src/names.mjs';
+import { openUi, readProject } from '../src/ui.mjs';
+import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const PLATFORM = `${process.platform}-${process.arch}`;
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const archonTool = (version) => ({ version, bin: { [PLATFORM]: 'archon' } });
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 
-// One ledger remote and one project template, built once and copied per test: each test gets its own project and its
-// own copy of the remote, so a test that pushes a new ledger commit cannot change another test's answer.
-function fixture() {
-  const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-page-fixture-'));
-  const seed = path.join(root, 'seed');
-  fs.mkdirSync(seed);
-  git(seed, 'init', '-q', '-b', 'hb/backlog');
-  writeFile(path.join(seed, 'config.yml'), 'task_prefix: SHOP\nstatuses: [IDEA, DONE]\n');
-  writeFile(path.join(seed, 'tasks/shop-1.md'), '---\nid: SHOP-1\ntitle: A task\nstatus: IDEA\n---\n\n# A task\n');
-  writeFile(path.join(seed, 'unrelated.txt'), 'not part of the snapshot\n');
-  git(seed, 'add', '-A');
-  git(seed, 'commit', '-qm', 'ledger');
-  const remote = path.join(root, 'ledger.git');
-  git(root, 'clone', '-q', '--bare', seed, remote);
-  const template = path.join(root, 'template');
-  fs.mkdirSync(template);
-  git(template, 'init', '-q', '-b', 'main');
-  git(template, 'remote', 'add', 'origin', remote);
-  git(template, 'fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog');
-  writeFile(path.join(template, '.gitignore'), '.hornbook/\n.harness/\n');
-  git(template, 'add', '.gitignore');
-  git(template, 'commit', '-qm', 'user');
-  return { root, remote, template };
-}
-const FIX = fixture();
+// A ledger project template, built once per process and copied per test: a real backlog checkout and remote with the
+// backlog component installed at <state>/bin, so the page reads it through its verified task script.
+const shopFixture = () => snapshot('ui-shop', () => {
+  const p = setup(1);
+  refine(p.project, 'DH-1', 'claude:coord', { description: 'Shop-Description-Marker' });
+  return p;
+});
+const labFixture = () => snapshot('ui-lab', () => {
+  const p = setup(1);
+  refine(p.project, 'DH-1', 'claude:coord', { description: 'Lab-Description-Marker' });
+  return p;
+});
 
-function sandbox(name) {
+function boxFor(name) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, `ui-page-${name}-`));
-  const remote = path.join(root, 'ledger.git');
-  fs.cpSync(FIX.remote, remote, { recursive: true });
-  const snapshots = path.join(root, 'snapshots');
-  fs.mkdirSync(snapshots);
-  return { root, remote, snapshots };
+  return { root };
 }
 
-// A project under this test's root: a copy of the template with this test's manifest name, active release, pinned
-// Archon tool and optional ui section, so a console this command starts can resolve the release before its start is faked.
-function project(root, name, { release = `${name}-1.0.0`, pin = '0.14.0', ui } = {}) {
-  const dir = path.join(root, name.replace(/[^\w.-]+/g, '-'));
-  fs.cpSync(FIX.template, dir, { recursive: true });
+// A verified installed script and an active release, so the page can run and check it. The ledger file hashes every
+// installed file, as hb apply does.
+function install(project, { name = 'shop', ui, release = 'rel-1', pin = '0.14.0' } = {}) {
+  const dir = project.project ?? project;
+  const state = stateName(dir);
+  if (ui === undefined) fs.rmSync(path.join(dir, 'harness.json'), { force: true });
   writeJson(path.join(dir, 'harness.json'), { name, version: '1.0.0', ...(ui === undefined ? {} : { ui }) });
   writeJson(statePath(dir, 'active.json'), { release, content: `${release}-content`, history: [] });
   writeJson(statePath(dir, 'releases', release, 'release.json'), { id: release, tools: { archon: archonTool(pin) } });
   writeFile(toolPath('archon', archonTool(pin)), 'fake archon');
+  const files = {};
+  for (const rel of walk(statePath(dir, 'bin'))) files[`${state}/bin/${rel}`] = hashFile(path.join(statePath(dir, 'bin'), rel));
+  writeJson(statePath(dir, 'ledger.json'), { files, preexisting: {}, reused: {} });
   return dir;
 }
 
-// The project for a test: a copy of the template whose origin is this test's copy of the ledger remote.
-function projectOn(box, name, options = {}) {
-  const dir = project(box.root, name, options);
-  git(dir, 'remote', 'set-url', 'origin', box.remote);
-  return dir;
-}
-
-function fakeBoards() {
-  const calls = [];
-  const spawn = (port, folder) => {
-    const child = new EventEmitter();
-    child.pid = 60000 + calls.length;
-    calls.push({ port, folder, child });
-    return child;
-  };
-  return { calls, spawn };
-}
+function output() { const said = [], noted = []; return { said, noted, say: (l) => said.push(l), note: (l) => noted.push(l) }; }
 
 function fakeConsole() {
   const calls = [];
@@ -109,25 +78,20 @@ function fakeEnd(ended) {
   };
 }
 
-const boardReady = () => async (url) => /^http:\/\/127\.0\.0\.1:6[4-9]\d\d\/$/.test(url);
-const output = () => { const said = [], noted = []; return { said, noted, say: (l) => said.push(l), note: (l) => noted.push(l) }; };
-const noConsole = () => fakeConsole();
+function optionsFor(box, out, { signals, ended = [], cons = fakeConsole(), extra = {}, consolePort = async () => 6600 } = {}) {
+  const health = extra.health ?? (async (port) => (port === (await consolePort()) ? { version: '0.14.0' } : null));
+  return {
+    port: 0, cwd: box.root, health, consoleSpawn: cons.spawn, endImpl: fakeEnd(ended), signals,
+    consoleEnv: {}, archonHome: path.join(box.root, 'archon-home'), consolePort,
+    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, ...extra,
+  };
+}
 
-// Starts the command for a test and keeps a failing test from leaving its page server behind.
 function startUi(t, named, options) {
   const promise = openUi(named, options);
   promise.catch(() => {});
   t.after(() => options.signals.emit('SIGTERM'));
   return promise;
-}
-
-// A loopback port nothing listens on, for a test that needs a known page port.
-async function freePort() {
-  const server = http.createServer(() => {});
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
 }
 
 async function until(condition, what, ms = 5000) {
@@ -143,7 +107,7 @@ async function pageUrl(out) {
   return out.said.find((l) => l.startsWith('hb: ui: ')).slice('hb: ui: '.length);
 }
 
-// The page is read over loopback from the server this command just started, the way a browser would.
+// Reads the page over loopback the way a browser would; redirects are followed.
 async function readPage(url) {
   const res = await fetch(url);
   assert.equal(res.status, 200);
@@ -151,759 +115,430 @@ async function readPage(url) {
   return res.text();
 }
 
-const urlsOn = (body) => [...body.matchAll(/https?:\/\/[^"'<>\s]+/g)].map((m) => m[0]);
-// DH-1037: the page is two scripts, one clearing a frame's loading layer early in the head and one wiring the strip and
-// the pane failure states at the end of the body; a check that looks for script text reads both.
-const scripts = (body) => [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
-const helpPaneOf = (body) => body.slice(body.indexOf('<div class="pane help"'), body.indexOf('</div></div>', body.indexOf('<div class="pane help"')));
-const listing = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map((p) => String(p).split(path.sep).join('/')).sort() : []);
+async function readAt(url) {
+  return readPage(new URL(url).toString());
+}
 
-// One shared set of options for the fake runs: no real server, no real Archon home and no real npm start. A console
-// this command starts answers /api/health on its chosen port; a test that reuses a console passes its own health.
-const runOptions = (box, out, boards, cons, ended, signals, extra = {}) => {
-  const consolePort = extra.consolePort ?? (async () => 6600);
-  return {
-    port: 0, cwd: box.root, health: async (port) => (port === (await consolePort()) ? { version: '0.14.0' } : null),
-    ready: boardReady(), spawnImpl: boards.spawn, consoleSpawn: cons.spawn, endImpl: fakeEnd(ended), signals,
-    consoleEnv: {}, archonHome: path.join(box.root, 'no-archon-home'), tempRoot: box.snapshots, say: out.say, note: out.note, ...extra,
-  };
-};
+// A raw request, so a foreign Host and a POST can be sent exactly as given.
+function rawRequest(url, { method = 'GET', headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = http.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method, headers }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
 
-test('two named projects: one page URL on 127.0.0.1 with Archon first and the projects in command order', async (t) => {
-  const box = sandbox('two');
-  const first = projectOn(box, 'shop & <b>');
-  const second = projectOn(box, 'lab');
+const linkTargets = (body) => [...body.matchAll(/(?:href|src)="([^"]*)"/g)].map((m) => m[1]);
+
+// Sets a block of Open Questions (one material question) and saves the task.
+function ask(project, id, text, as = 'claude:coord') {
+  const file = taskPath(project, id);
+  const marker = '<!-- SECTION:HB_QUESTIONS:BEGIN -->';
+  const raw = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  const body = `${marker}\n- [ ] ${text}\n<!-- SECTION:HB_QUESTIONS:END -->`;
+  fs.writeFileSync(file, raw.includes(marker) ? raw.replace(/<!-- SECTION:HB_QUESTIONS:BEGIN -->[\s\S]*?<!-- SECTION:HB_QUESTIONS:END -->/, body)
+    : `${raw.trimEnd()}\n\n## Open Questions\n\n${body}\n`);
+  return task(project, ['save', id, '--json'], { as });
+}
+
+const receiptFile = (dir, name, data) => { const file = path.join(dir, name); fs.writeFileSync(file, JSON.stringify(data)); return file; };
+
+// The backlog fixture of acceptance criterion 3: one material question, one task waiting for PO approval, one
+// ACCEPTANCE task and one detail task with a description, criteria, an open material finding, code-review advice and
+// receipt history.
+const backlogFixture = () => snapshot('ui-backlog', () => {
+  const p = setup(4);
+  const project = p.project;
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'ui-receipts-'));
+  refine(project, 'DH-1', 'claude:coord', { description: 'Detail-Description-Marker <b>bold</b>' });
+  task(project, ['record', 'DH-1', 'grill', '--file', receiptFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'Open-Finding-Marker' }] })], { as: 'claude:reviewer' });
+  const head = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'review', '--file', receiptFile(dir, 'r.json', { base: head, head, findings: [], policy: 'defects-only-v1', advice: [{ id: 'C1', text: 'Code-Advice-Marker' }] })], { as: 'claude:reviewer' });
+  task(project, ['record', 'DH-3', 'grill', '--file', receiptFile(dir, 'g3.json', { findings: [] })], { as: 'claude:reviewer' });
+  ask(project, 'DH-4', 'material: owner: Material-Question-Marker');
+  makeReady(project, 'DH-2');
+  task(project, ['claim', 'DH-2'], { as: 'codex:w2' });
+  advance(project, 'DH-2', 'ACCEPTANCE');
+  return p;
+});
+
+test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads it without changing anything', async (t) => {
+  const box = boxFor('one');
+  const p = shopFixture();
+  const dir = install(p, { name: 'shop' });
   const out = output();
   const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const cons = noConsole();
   const ended = [];
-  const statusBefore = git(first, 'status', '--porcelain');
-  const remoteBefore = git(box.remote, 'rev-parse', 'hb/backlog');
-  const run = startUi(t, [first, second], runOptions(box, out, boards, cons, ended, signals, { consolePort: async () => 6600 }));
+  const cons = fakeConsole();
+  const remoteBefore = git(p.remote, 'rev-parse', 'hb/backlog');
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, ended, cons }));
   const url = await pageUrl(out);
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
-  // DH-1035: each named project holds the page start record the ui line reads, with the bound port (--port 0 here).
   const pagePort = Number(new URL(url).port);
-  for (const dir of [first, second]) {
-    const record = JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8'));
-    assert.equal(record.port, pagePort, `${dir}: the record names the bound page port`);
-    assert.equal(record.pid, process.pid, `${dir}: the record names the command's pid`);
-    assert.equal(record.project, dir, `${dir}: the record names the project path`);
-    assert.equal(record.host, os.hostname(), `${dir}: the record names the host`);
-    assert.match(record.startedAt, /^\d{4}-\d\d-\d\dT/, `${dir}: the record names the start time`);
-  }
+  const record = JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8'));
+  assert.equal(record.port, pagePort);
+  assert.equal(record.pid, process.pid);
+  assert.equal(record.project, dir);
+  assert.equal(record.host, os.hostname());
+  assert.match(record.startedAt, /^\d{4}-\d\d-\d\dT/);
   assert.match(HARNESS_GITIGNORE, /^ui-page\.json$/m, 'a project state folder ignores the page start record');
   const body = await readPage(url);
-  assert.equal(boards.calls.length, 2);
-  const boardUrls = boards.calls.map((c) => `http://127.0.0.1:${c.port}/`);
-  assert.ok(boards.calls[0].port >= 6420, 'the board ports start at 6420');
-  assert.ok(boards.calls[1].port > boards.calls[0].port, 'each board gets its own free port');
-  assert.ok(body.includes('src="http://127.0.0.1:6600/"'), 'the Archon tab embeds the console URL');
-  for (const boardUrl of boardUrls) assert.ok(body.includes(`src="${boardUrl}"`), `the page embeds ${boardUrl}`);
-  assert.ok(body.includes('shop &amp; &lt;b&gt; (shop &amp; &lt;b&gt;-1.0.0)'), 'the manifest name and release id are HTML-escaped');
-  assert.ok(body.includes('lab (lab-1.0.0)'));
-  assert.ok(!body.includes('<b>'), 'no label is served as markup');
-  const order = ['Archon', 'shop &amp; &lt;b&gt; (', 'lab ('].map((text) => body.indexOf(text));
-  assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], `tabs are Archon, then the projects in command order: ${order}`);
-  for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
-  // A ledger without decisions or docs: the snapshot holds only backlog/config.yml and backlog/tasks, outside the
-  // project, until the command stops.
-  const folder = boards.calls[0].folder;
-  assert.deepEqual(listing(folder), ['backlog', 'backlog/config.yml', 'backlog/tasks', 'backlog/tasks/shop-1.md']);
-  assert.equal(path.dirname(folder), box.snapshots, 'the snapshot lives under the temp folder, outside the projects');
-  assert.ok(path.basename(folder).startsWith('hb-ui-board-'));
-  assert.equal(git(first, 'status', '--porcelain'), statusBefore, 'the page and its board do not change the worktree');
-  assert.equal(git(box.remote, 'rev-parse', 'hb/backlog'), remoteBefore, 'the board does not move the remote hb/backlog');
-  assert.ok(!fs.existsSync(path.join(first, 'backlog')), 'nothing is written in the project backlog/');
+  assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the page opens on the project Backlog');
+  assert.ok(!body.includes('id="project-switcher"'), 'one project has no switcher');
+  assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
+  assert.ok(body.includes('http://127.0.0.1:6600/'), 'the Archon console is linked');
+  assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
+  assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
+  assert.match(body, /MIT License/i);
+  for (const found of linkTargets(body)) assert.match(found, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$|#)/, `every link is local or loopback: ${found}`);
+  assert.equal(git(dir, 'status', '--porcelain', '--', 'backlog'), '', 'the page does not change the backlog checkout');
+  assert.equal(git(p.remote, 'rev-parse', 'hb/backlog'), remoteBefore, 'the page does not move the remote ledger');
+  assert.ok(!fs.existsSync(path.join(dir, 'backlog', 'unrelated-write')), 'nothing is written into the backlog checkout');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
-  assert.deepEqual(ended, [boards.calls[0].child, boards.calls[1].child, cons.calls[0].child], 'every server this command started was ended');
-  for (const call of boards.calls) assert.equal(fs.existsSync(call.folder), false, 'each snapshot folder is removed');
-  for (const dir of [first, second]) assert.equal(fs.existsSync(statePath(dir, 'ui-page.json')), false, 'the page start record goes when the command stops');
+  assert.ok(ended.includes(cons.calls[0].child), 'the console this command started was ended');
+  assert.equal(fs.existsSync(statePath(dir, 'ui-page.json')), false, 'the page start record goes when the command stops');
 });
 
-// DH-1013: a ledger that holds documents and decisions gets them in the same disposable snapshot, so the board lists
-// them like a scratch board does; the ledger above without them still prepares tasks and config.yml alone.
-test('the snapshot carries the ledger decisions and documents when the ledger holds them', async (t) => {
-  const box = sandbox('ledger-content');
-  const only = projectOn(box, 'ledger');
-  const seed = path.join(box.root, 'push-seed');
-  git(box.root, 'clone', '-q', box.remote, seed);
-  writeFile(path.join(seed, 'decisions/decision-1.md'), '# A decision\n');
-  writeFile(path.join(seed, 'docs/doc-1.md'), '# A document\n');
-  git(seed, 'add', '-A');
-  git(seed, 'commit', '-qm', 'documents and decisions');
-  git(seed, 'push', '-q', 'origin', 'hb/backlog');
+test('two projects show one switcher that moves every view to the chosen project', async (t) => {
+  const box = boxFor('two');
+  const a = install(shopFixture(), { name: 'shop & <b>' });
+  const b = install(labFixture(), { name: 'lab' });
   const out = output();
   const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const run = startUi(t, [only], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6613 }));
-  await readPage(await pageUrl(out));
-  assert.deepEqual(listing(boards.calls[0].folder), [
-    'backlog', 'backlog/config.yml', 'backlog/decisions', 'backlog/decisions/decision-1.md',
-    'backlog/docs', 'backlog/docs/doc-1.md', 'backlog/tasks', 'backlog/tasks/shop-1.md',
-  ]);
+  const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const first = await readPage(url);
+  assert.equal((first.match(/id="project-switcher"/g) ?? []).length, 1, 'two projects show exactly one switcher');
+  assert.match(first, /<option value="\/p\/shop-b\/backlog" selected>shop &amp; &lt;b&gt; \(rel-1\)<\/option>/);
+  assert.ok(first.includes('<option value="/p/lab/backlog">lab (rel-1)</option>'));
+  assert.ok(!first.includes('<b>'), 'a manifest name is escaped');
+  const help = await readAt(new URL('/p/lab/help', url).toString());
+  assert.equal((help.match(/id="project-switcher"/g) ?? []).length, 1, 'the Help view keeps the switcher');
+  assert.match(help, /<option value="\/p\/lab\/help" selected>lab \(rel-1\)<\/option>/, 'the switcher moves Help to its project');
+  assert.match(help, /<option value="\/p\/shop-b\/help">shop &amp; &lt;b&gt; \(rel-1\)<\/option>/);
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });
 
-// DH-1017 / DH-1037: the upper menu is branded and icon-led, and the strip is one accessible tab list: every tab is a
-// native role="tab" button, exactly one carries aria-selected="true" and tabindex="0", the rest -1, and each names its
-// role="tabpanel" pane with aria-controls while the strip itself is no Tab stop.
-test('the menu carries the brand mark and one inline icon per tab in an accessible tab list', async (t) => {
-  const box = sandbox('menu');
-  const only = projectOn(box, 'shop');
+test('stable project links read only their own ledger, never the inherited HB_PROJECT', async (t) => {
+  const box = boxFor('binding');
+  const a = install(shopFixture(), { name: 'shop' });
+  const b = install(labFixture(), { name: 'lab' });
   const out = output();
   const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const run = startUi(t, [only], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6610 }));
-  const body = await readPage(await pageUrl(out));
-  const buttons = [...body.matchAll(/<button\b[^>]*>.*?<\/button>/gs)].map((match) => match[0]);
-  assert.equal(buttons.length, 3, 'one button per tab, with Help last');
-  assert.match(buttons[0], /^<button type="button" role="tab" id="tab-0" class="tab on" aria-selected="true" aria-controls="pane-0" tabindex="0"><svg class="icon console"/, 'the selected Archon tab keeps its class, carries the console glyph and is the focus stop');
-  assert.match(buttons[1], /^<button type="button" role="tab" id="tab-1" class="tab" aria-selected="false" aria-controls="pane-1" tabindex="-1"><svg class="icon board"/, 'a project tab carries the board glyph and is no focus stop');
-  assert.match(buttons[2], /^<button type="button" role="tab" id="tab-2" class="tab" aria-selected="false" aria-controls="pane-2" tabindex="-1"><svg class="icon help"/, 'the Help tab keeps the tab role and carries the question-mark glyph');
-  assert.ok(buttons[0].endsWith('Archon</button>'), 'the Archon label text is unchanged');
-  assert.ok(buttons[1].endsWith('shop (shop-1.0.0)</button>'), 'the project tab carries the manifest name and active release');
-  assert.ok(buttons[2].endsWith('Help</button>'), 'the Help label is last');
-  assert.equal((body.match(/aria-selected="true"/g) ?? []).length, 1, 'exactly one tab is selected');
-  assert.equal((body.match(/aria-selected="false"/g) ?? []).length, 2, 'every other tab is unselected');
-  assert.equal((body.match(/tabindex="0"/g) ?? []).length, 1, "the selected tab is the strip's only focus stop");
-  assert.equal((body.match(/tabindex="-1"/g) ?? []).length, 2, 'every other tab is skipped by Tab');
-  assert.match(body, /<nav><span class="brand"><svg class="brand-mark".*?<\/svg>hb ui<\/span><div class="tabs" role="tablist" aria-label="Views"><button/s, 'the brand mark leads the menu outside the tab strip, which is a tab list');
-  assert.ok(!/<div class="tabs"[^>]*tabindex/.test(body), 'the strip itself is no Tab stop');
-  assert.equal((body.match(/id="pane-\d+" role="tabpanel"/g) ?? []).length, 3, 'each tab names a tabpanel');
-  for (let i = 0; i < 3; i++) assert.match(body, new RegExp(`id="pane-${i}" role="tabpanel" aria-labelledby="tab-${i}"`), `pane ${i} is a tabpanel labelled by its tab`);
-  assert.ok(!/<img\b|<link\b|@import|url\(/.test(body), 'the page loads no external asset');
-  const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
-  assert.match(css, /\.tab\{[^}]*border-radius:999px/, 'the tabs are pills');
-  assert.match(css, /\.tab:hover\{[^}]*color:/, 'the tabs have a hover state');
-  assert.match(css, /\.tab\.on\{[^}]*background:var\(--tab-on\)[^}]*color:var\(--tab-on-text\)/, 'the active tab is visibly distinct');
-  assert.match(css, /\.tab\.on::after\{[^}]*background:var\(--accent\)/, 'the active tab carries an accent indicator bar');
-  for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
+  const saved = process.env.HB_PROJECT;
+  process.env.HB_PROJECT = b;
+  try {
+    const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
+    const url = await pageUrl(out);
+    const shop = await readAt(new URL('/p/shop/task/DH-1', url).toString());
+    const lab = await readAt(new URL('/p/lab/task/DH-1', url).toString());
+    assert.ok(shop.includes('Shop-Description-Marker'), 'the shop route reads the shop ledger');
+    assert.ok(!shop.includes('Lab-Description-Marker'));
+    assert.ok(lab.includes('Lab-Description-Marker'), 'the lab route reads the lab ledger, not the inherited HB_PROJECT');
+    assert.ok(!lab.includes('Shop-Description-Marker'));
+    signals.emit('SIGINT');
+    assert.equal(await run, 0);
+  } finally {
+    if (saved === undefined) delete process.env.HB_PROJECT; else process.env.HB_PROJECT = saved;
+  }
 });
 
-// DH-1024: a manifest's ui.menu entries become link-icon tabs after that project's board tab and before Help, in the
-// order the manifests declare them; each pane embeds its declared loopback view exactly like a board pane.
-test('ui.menu entries render as link tabs after their project board and before Help, in manifest order', async (t) => {
-  const box = sandbox('menu-entries');
-  const first = projectOn(box, 'shop', { ui: { menu: [
-    { title: 'Docs & <b>', url: 'http://127.0.0.1:6591/' },
-    { title: 'Metrics', url: 'http://127.0.0.1:6592/' },
-  ] } });
-  const second = projectOn(box, 'lab', { ui: { menu: [{ title: 'Lab view', url: 'http://127.0.0.1:6593/' }] } });
+test('projects that share a manifest name get distinct URL-safe keys and read their own ledgers', async (t) => {
+  const box = boxFor('same-name');
+  const a = install(snapshot('ui-same-a', () => setup(1)), { name: 'same & em' });
+  const b = install(snapshot('ui-same-b', () => setup(1)), { name: 'same & em' });
+  refine(a, 'DH-1', 'claude:coord', { description: 'Same-A-Marker' });
+  refine(b, 'DH-1', 'claude:coord', { description: 'Same-B-Marker' });
   const out = output();
   const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const run = startUi(t, [first, second], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6614 }));
-  const body = await readPage(await pageUrl(out));
-  const buttons = [...body.matchAll(/<button\b[^>]*>.*?<\/button>/gs)].map((match) => match[0]);
-  assert.equal(buttons.length, 7, 'Archon, two project boards, three entries and Help');
-  assert.ok(buttons[1].endsWith('shop (shop-1.0.0)</button>'), 'the first project board tab comes first');
-  assert.match(buttons[2], /^<button type="button" role="tab" id="tab-2" class="tab" aria-selected="false" aria-controls="pane-2" tabindex="-1"><svg class="icon link"/, 'a declared entry carries the link glyph');
-  assert.ok(buttons[2].endsWith('Docs &amp; &lt;b&gt;</button>'), 'the entry title is HTML-escaped');
-  assert.ok(buttons[3].endsWith('Metrics</button>'), 'a project entries keep manifest order');
-  assert.ok(buttons[4].endsWith('lab (lab-1.0.0)</button>'), 'the second project board follows the first project entries');
-  assert.ok(buttons[5].endsWith('Lab view</button>'), 'entries of several projects render in command order');
-  assert.ok(buttons[6].endsWith('Help</button>'), 'Help stays last');
-  assert.ok(!body.includes('<b>'), 'no entry title is served as markup');
-  assert.ok(body.includes('<div class="pane" id="pane-2" role="tabpanel" aria-labelledby="tab-2"><iframe title="Docs &amp; &lt;b&gt;" src="http://127.0.0.1:6591/"></iframe><div class="status" role="status">Loading Docs &amp; &lt;b&gt;…</div></div>'), 'an entry pane embeds its declared URL like a board pane, under a loading layer');
-  for (const url of ['http://127.0.0.1:6592/', 'http://127.0.0.1:6593/']) assert.ok(body.includes(`src="${url}"`), `the page embeds ${url}`);
-  for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
-  assert.equal((body.match(/<iframe /g) ?? []).length, 6, 'one frame for Archon, one per board and one per entry');
+  const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const body = await readPage(url);
+  assert.match(body, /<option value="\/p\/same-em\/backlog" selected>/);
+  assert.match(body, /<option value="\/p\/same-em-2\/backlog">/);
+  const one = await readAt(new URL('/p/same-em/task/DH-1', url).toString());
+  const two = await readAt(new URL('/p/same-em-2/task/DH-1', url).toString());
+  assert.ok(one.includes('Same-A-Marker') && !one.includes('Same-B-Marker'), 'the first key opens its own ledger');
+  assert.ok(two.includes('Same-B-Marker') && !two.includes('Same-A-Marker'), 'the second key opens its own ledger');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });
 
-// DH-1024: an absent or empty ui.menu leaves the menu exactly as it was, with no extra tab.
-test('an empty ui.menu adds no tab, and the page keeps its three-tab menu', async (t) => {
-  const box = sandbox('menu-empty');
-  const only = projectOn(box, 'shop', { ui: { menu: [] } });
+test('Needs you names the three waiting cases with their reasons, and task detail matches the fixture', async (t) => {
+  const box = boxFor('backlog');
+  const dir = install(backlogFixture(), { name: 'shop' });
   const out = output();
   const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const run = startUi(t, [only], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6615 }));
-  const body = await readPage(await pageUrl(out));
-  assert.equal((body.match(/<button\b/g) ?? []).length, 3, 'no entry adds no button');
-  assert.equal((body.match(/<iframe /g) ?? []).length, 2, 'one frame for Archon and one for the board');
+  const run = startUi(t, [dir], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const body = await readPage(url);
+  const needs = body.slice(body.indexOf('<section class="needs-you">'), body.indexOf('</section>', body.indexOf('<section class="needs-you">')));
+  assert.ok(needs.includes('DH-2') && needs.includes('Acceptance'), 'the ACCEPTANCE task waits for acceptance');
+  assert.ok(needs.includes('DH-3') && needs.includes('PO approval'), 'the refined task waits for PO approval');
+  assert.ok(needs.includes('DH-4') && needs.includes('Decision') && needs.includes('Material-Question-Marker'), 'the material question names why it waits');
+  assert.match(needs, /Decisions are made in chat/, 'the page says decisions happen in chat');
+  const detail = await readAt(new URL('/p/shop/task/DH-1', url).toString());
+  assert.ok(detail.includes('Detail-Description-Marker &lt;b&gt;bold&lt;/b&gt;'), 'the description is escaped');
+  assert.ok(detail.includes('It works'), 'the acceptance criteria render');
+  assert.ok(detail.includes('Open-Finding-Marker'), 'the open material finding renders');
+  assert.ok(detail.includes('Code-Advice-Marker'), 'the code-review advice renders');
+  assert.ok(detail.includes('grill') && detail.includes('review'), 'the receipt history renders');
+  assert.match(detail, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">\/p\/shop\/task\/DH-1<\/a>/, 'the detail links its stable address');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });
 
-// DH-1024: every invalid ui.menu entry or section refuses the command by project and entry before any server starts.
+test('the HTTP boundary refuses a foreign Host and a POST, frames the page away and escapes ledger markup', async (t) => {
+  const box = boxFor('boundary');
+  const dir = install(shopFixture(), { name: 'shop' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const foreign = await rawRequest(url, { headers: { host: 'evil.example' } });
+  assert.equal(foreign.status, 403, 'an unrecognized Host is refused');
+  const posted = await rawRequest(url, { method: 'POST' });
+  assert.equal(posted.status, 405, 'a method other than GET or HEAD is refused');
+  const head = await rawRequest(new URL('/p/shop/backlog', url).toString(), { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.body, '', 'HEAD carries no body');
+  assert.match(String(head.headers['content-security-policy']), /frame-ancestors 'none'/);
+  assert.equal(head.headers['x-frame-options'], 'DENY');
+  const detail = await readAt(new URL('/p/shop/task/DH-1', url).toString());
+  assert.ok(detail.includes('Shop-Description-Marker'), 'the task detail renders ledger text');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+  // A fresh fixture whose ledger text holds markup: the served page escapes it.
+  const markup = install(shopFixture(), { name: 'shop' });
+  const file = taskPath(markup, 'DH-1');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('Shop-Description-Marker', 'Escaped <b>bold</b>'), 'utf8');
+  task(markup, ['save', 'DH-1'], { as: 'claude:coord' });
+  const out2 = output();
+  const signals2 = new EventEmitter();
+  const run2 = startUi(t, [markup], optionsFor(box, out2, { signals: signals2, consolePort: async () => 6601 }));
+  const url2 = await pageUrl(out2);
+  const escaped = await readAt(new URL('/p/shop/task/DH-1', url2).toString());
+  assert.ok(escaped.includes('Escaped &lt;b&gt;bold&lt;/b&gt;'), 'ledger markup is escaped');
+  assert.ok(!escaped.includes('<b>bold</b>'), 'no ledger text is served as markup');
+  signals2.emit('SIGINT');
+  assert.equal(await run2, 0);
+});
+
+test('the page serves when the console never answers, reports an unreadable ledger and keeps the healthy project', async (t) => {
+  const box = boxFor('resilience');
+  const healthy = install(shopFixture(), { name: 'shop' });
+  const broken = install(labFixture(), { name: 'lab' });
+  git(broken, 'remote', 'set-url', 'origin', path.join(box.root, 'no-such-remote.git'));
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [healthy, broken], optionsFor(box, out, { signals, extra: { health: async () => null } }));
+  const url = await pageUrl(out);
+  const body = await readPage(url);
+  assert.ok(body.includes('Archon console unavailable'), 'a console that never answers is named unavailable');
+  assert.ok(body.includes('/p/shop/task/DH-1'), 'the healthy project is served');
+  const unreadable = await readAt(new URL('/p/lab/backlog', url).toString());
+  assert.ok(unreadable.includes('lab cannot be read'), 'the unreadable project is named with its reason');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test('a selected project ui.menu entry renders as an escaped sidebar link, only for that project, and empty adds none', async (t) => {
+  const box = boxFor('menu');
+  const a = install(shopFixture(), { name: 'shop', ui: { menu: [{ title: 'Docs & <b>', url: 'http://127.0.0.1:6591/' }] } });
+  const b = install(labFixture(), { name: 'lab', ui: { menu: [{ title: 'Lab view', url: 'http://127.0.0.1:6592/' }] } });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const shop = await readAt(new URL('/p/shop/backlog', url).toString());
+  assert.ok(shop.includes('<a class="menu-link" href="http://127.0.0.1:6591/">Docs &amp; &lt;b&gt;</a>'), 'the entry is an escaped sidebar link');
+  assert.ok(!shop.includes('Lab view'), 'another project menu is not shown');
+  assert.ok(!shop.includes('<b>'), 'a menu title is escaped');
+  const lab = await readAt(new URL('/p/lab/help', url).toString());
+  assert.ok(lab.includes('Lab view') && !lab.includes('Docs &amp; &lt;b&gt;'), 'the chosen project menu follows every view');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+
+  const emptyBox = boxFor('menu-empty');
+  const empty = install(shopFixture(), { name: 'shop', ui: { menu: [] } });
+  const out2 = output();
+  const signals2 = new EventEmitter();
+  const run2 = startUi(t, [empty], optionsFor(emptyBox, out2, { signals: signals2, consolePort: async () => 6602 }));
+  const body = await readPage(await pageUrl(out2));
+  assert.ok(!body.includes('class="menu-link"'), 'an empty ui.menu adds no link');
+  signals2.emit('SIGINT');
+  assert.equal(await run2, 0);
+});
+
 test('an invalid ui.menu entry or section is refused by name before any server starts', async () => {
-  const box = sandbox('menu-refusals');
+  const box = boxFor('menu-refusals');
   const entry = (url, title = 'Bad') => ({ menu: [{ title, url }] });
   const cases = [
     ['no-title', entry('http://127.0.0.1:6590/', ''), /ui\.menu entry 1 needs a nonempty title/],
     ['https', entry('https://127.0.0.1:6590/'), /ui\.menu entry 1 url must be http:\/\/127\.0\.0\.1:<port>\/ \(the scheme is https\)/],
     ['localhost', entry('http://localhost:6590/'), /ui\.menu entry 1 url must be http:\/\/127\.0\.0\.1:<port>\/ \(the host is localhost\)/],
-    ['ipv6', entry('http://[::1]:6590/'), /ui\.menu entry 1 url must be http:\/\/127\.0\.0\.1:<port>\/ \(the host is \[::1\]\)/],
     ['portless', entry('http://127.0.0.1/'), /ui\.menu entry 1 url must be http:\/\/127\.0\.0\.1:<port>\/ \(the port is missing\)/],
     ['path', entry('http://127.0.0.1:6590/board'), /ui\.menu entry 1 url must be http:\/\/127\.0\.0\.1:<port>\/ \(only the root path is allowed\)/],
     ['not-object', { menu: ['nope'] }, /ui\.menu entry 1 must be an object with title and url/],
     ['section', 'nope', /ui must be an object holding a menu array/],
-    ['menu-type', { menu: 'nope' }, /ui must be an object holding a menu array/],
   ];
   for (const [name, ui, reason] of cases) {
-    const dir = projectOn(box, `bad-${name}`, { ui });
+    const dir = install(shopFixture(), { name: `bad-${name}`, ui });
     const out = output();
-    const boards = fakeBoards();
-    const before = listing(box.snapshots);
-    await assert.rejects(openUi([dir], runOptions(box, out, boards, noConsole(), [], new EventEmitter(), { timeoutMs: 200, pollMs: 5, lineMs: 10 })), (e) => {
+    await assert.rejects(openUi([dir], optionsFor(box, out, { signals: new EventEmitter() })), (e) => {
       assert.ok(e.message.startsWith(`${dir}: its harness.json `), `the refusal names the project: ${e.message}`);
       assert.match(e.message, reason);
       return true;
     });
-    assert.equal(boards.calls.length, 0, `${name}: nothing starts after a refusal`);
-    assert.deepEqual(listing(box.snapshots), before, `${name}: a refusal leaves no snapshot behind`);
     assert.deepEqual(out.said, []);
   }
 });
 
-// DH-1022 / DH-1037: many tabs scroll horizontally inside the same 46px bar instead of widening the page. The brand
-// stays outside the tab list, the thin scrollbar keeps the bar's height, and Left and Right move the selection and scroll
-// the chosen tab into view.
-test('the tab row scrolls horizontally inside the 46px bar with the brand outside the strip', async (t) => {
-  const box = sandbox('scroll');
-  const projects = ['one', 'two', 'three', 'four', 'five'].map((name) => projectOn(box, name));
-  const out = output();
-  const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const run = startUi(t, projects, runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6612 }));
-  const body = await readPage(await pageUrl(out));
-  const nav = body.slice(body.indexOf('<nav>'), body.indexOf('</nav>'));
-  assert.match(nav, /^<nav><span class="brand"><svg class="brand-mark".*?<\/svg>hb ui<\/span><div class="tabs" role="tablist"[^>]*>/, 'the brand stays outside the tab list');
-  const strip = nav.slice(nav.indexOf('<div class="tabs"'), nav.indexOf('</div>'));
-  assert.equal((strip.match(/<button\b/g) ?? []).length, projects.length + 2, 'every tab button, Archon and Help included, sits inside the strip');
-  const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
-  assert.match(css, /nav\{[^}]*height:46px/, 'the menu stays one 46px bar');
-  assert.match(css, /\.tabs\{[^}]*overflow-x:auto/, 'the strip scrolls horizontally');
-  assert.match(css, /\.tabs\{[^}]*overflow-y:hidden/, 'the strip never adds a nested vertical scrollbar');
-  assert.match(css, /\.tabs\{[^}]*flex-wrap:nowrap/, 'the tab row never wraps');
-  assert.match(css, /\.tab\{[^}]*flex:none/, 'a tab never shrinks below its label');
-  assert.match(css, /\.tab\{[^}]*white-space:nowrap/, 'a tab label never wraps');
-  assert.match(css, /\.tabs\{[^}]*scrollbar-width:thin/, 'Firefox gets a thin scrollbar');
-  assert.match(css, /\.tabs::-webkit-scrollbar\{[^}]*height:6px/, 'Chromium and WebKit get a thin scrollbar');
-  assert.match(css, /\.pane\{[^}]*height:calc\(100vh - 46px\)/, 'the panes still offset exactly the bar');
-  const script = scripts(body);
-  assert.match(script, /reveal=\(tab\)=>tab\.scrollIntoView\(\{block:'nearest',inline:'nearest'\}\)/, 'the chosen tab is scrolled into view');
-  assert.match(script, /const select=\(i,focus\)=>\{[\s\S]*?reveal\(tabs\[i\]\)/, 'selecting a tab scrolls it into view');
-  assert.match(script, /reveal\(tabs\[0\]\)/, 'the selected tab is scrolled into view when the page opens');
-  assert.match(script, /keydown[\s\S]*ArrowRight[\s\S]*ArrowLeft/, 'Left and Right move the selection');
-  assert.match(script, /select\(\(i\+step\+tabs\.length\)%tabs\.length,true\)/, 'the arrow keys select the neighbouring tab and move focus with it');
-  for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
-});
-
-// DH-1018 / DH-1037: the Help tab is a built-in pane, not a frame. It gives the essence in five short named sections, in
-// under 450 words: what each tab shows, how to read a board and its stages, who decides what, what to do when something
-// looks wrong or stale, and the commands a project checkout offers. It keeps the exact rerun command, because rerunning
-// refreshes the boards, and no longer explains what the page is or which command opened it.
-test('the Help tab renders the named essence sections with the rerun command and the human commands', async (t) => {
-  const box = sandbox('help');
-  const first = projectOn(box, 'shop');
-  const second = projectOn(box, 'lab');
-  const out = output();
-  const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const run = startUi(t, [first, second], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6611 }));
-  const body = await readPage(await pageUrl(out));
-  const pane = helpPaneOf(body);
-  assert.ok(pane.length > 0, 'the Help pane is a div and not a frame');
-  const headings = [...pane.matchAll(/<h2>(.*?)<\/h2>/g)].map((match) => match[1]);
-  assert.deepEqual(headings, [
-    'What each tab shows',
-    'How to read a board',
-    'Who decides what',
-    'When something looks wrong or stale',
-    'Commands for a project checkout',
-  ], 'four or five short named sections answer what a person looking at the page needs');
-  for (const stage of ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE']) {
-    assert.match(pane, new RegExp(`<strong>${stage}</strong>`), `the board section explains the ${stage} stage`);
-  }
-  for (const role of ['owner', 'product owner', 'coordinator', 'implementer', 'reviewer']) {
-    assert.ok(pane.includes(`<strong>${role}</strong>`), `the decisions section names the ${role}`);
-  }
-  assert.match(pane, /read the terminal that started the page/, 'the stale section says to read the terminal that names a failed server');
-  assert.ok(pane.includes(`<code>hb ui --project ${first} --project ${second}</code>`), 'the pane prints the exact rerun command, with the --project values, that refreshes the boards');
-  for (const command of ['hb report', 'hb task list', 'hb task show', 'hb task decision list', 'hb task decision show', 'hb doctor']) {
-    assert.ok(pane.includes(`<dt><code>${command}`), `the pane lists ${command} with its line`);
-  }
-  const words = pane.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
-  assert.ok(words < 450, `the Help pane stays under 450 words (${words})`);
-  assert.ok(!/What this page is/.test(pane), 'no section explains what the page is');
-  assert.ok(!/The command that opened this page/.test(pane), 'no separate section explains which command opened the page');
-  assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
-  assert.match(body, /\.pane\.help\{[^}]*overflow:auto/, 'the help pane scrolls inside itself, so the page keeps no body scrollbar');
-  assert.equal((body.match(/<iframe /g) ?? []).length, 3, 'one frame for Archon and one per project; the Help pane is no frame');
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
-});
-
-// DH-1037: one light palette plus a dark palette switched by the system setting, the help text in one column capped near
-// 78 characters, fluid page padding and a narrower-window rule.
-test('the page follows the system setting with a light and a dark palette and a fluid, capped help column', async (t) => {
-  const box = sandbox('theme');
-  const only = projectOn(box, 'theme');
-  const out = output();
-  const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const run = startUi(t, [only], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6616 }));
-  const body = await readPage(await pageUrl(out));
-  const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
-  assert.match(css, /:root\{color-scheme:light dark;/, 'the page follows the system light and dark setting');
-  assert.match(css, /:root\{[^}]*--bg:#f4f6f9[^}]*--text:#171d27/, 'the base palette is the light one');
-  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\{[^}]*--bg:#14181e[^}]*--text:#f2f5f9/, 'a dark block overrides the same tokens when the system is dark');
-  assert.match(css, /\.help-inner\{[^}]*max-width:78ch/, 'the help text is one column capped near 78 characters');
-  assert.match(css, /\.help-inner\{[^}]*padding:clamp\(/, 'the page padding is fluid');
-  assert.match(css, /\.help h1\{[^}]*font-size:clamp\(/, 'the type scale is readable and fluid');
-  assert.match(css, /\.help h2\{[^}]*margin:32px/, 'the help sections have room between them');
-  assert.match(css, /@media \(max-width:640px\)\{[\s\S]*\.help-inner\{padding:/, 'a narrow-window rule tightens the page');
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
-});
-
-// DH-1037: every embedded pane shows a visible loading state until its frame loads, cleared on the frame's load event,
-// and a visible failed state naming that pane's address with a refresh hint on an error or after ten seconds. Help has
-// no frame and so no such layer.
-test('each frame pane loads under a visible status and fails with its address and a refresh hint', async (t) => {
-  const box = sandbox('pane-states');
-  const only = projectOn(box, 'shop', { ui: { menu: [{ title: 'Metrics', url: 'http://127.0.0.1:6594/' }] } });
-  const out = output();
-  const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const run = startUi(t, [only], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6617 }));
-  const body = await readPage(await pageUrl(out));
-  const frames = (body.match(/<iframe /g) ?? []).length;
-  assert.equal(frames, 3, 'Archon, the board and the declared entry each have a frame');
-  assert.equal((body.match(/<div class="status" role="status">/g) ?? []).length, frames, 'one visible loading layer per frame');
-  assert.equal((body.match(/<div class="pane(?: on)?"[^>]*><iframe [^>]*><\/iframe><div class="status" role="status">/g) ?? []).length, frames, 'each frame sits under its loading layer');
-  assert.ok(body.includes('<iframe title="Archon" src="http://127.0.0.1:6617/"></iframe><div class="status" role="status">Loading Archon…</div>'), 'the Archon pane reads as loading until its frame loads');
-  const script = scripts(body);
-  assert.match(script, /document\.addEventListener\('load',e=>\{const f=e\.target;if\(f\.tagName==='IFRAME'\)f\.parentElement\.querySelector\('\.status'\)\?\.remove\(\)\},true\)/, 'the load event clears the loading state, attached before a frame can finish');
-  assert.match(script, /frame\.addEventListener\('error',fail\)/, 'a frame error turns the layer into the failed state');
-  assert.match(script, /setTimeout\(fail,10000\)/, 'a frame that has not loaded after ten seconds fails');
-  assert.match(script, /at\.textContent=frame\.getAttribute\('src'\)/, 'the failed state names that pane address');
-  assert.match(script, /hint\.textContent='Refresh the page to try again, or rerun the hb ui command\.'/, 'the failed state carries a refresh hint');
-  assert.match(script, /status\.className='status failed'/, 'the failed state replaces the loading text');
-  const help = helpPaneOf(body);
-  assert.ok(!help.includes('<iframe') && !help.includes('class="status"'), 'the Help pane has neither a frame nor a status layer');
-  assert.equal((body.match(/id="pane-\d+" role="tabpanel"/g) ?? []).length, 4, 'Archon, the board, the entry and Help are tabpanels');
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
-});
-
-test('Ctrl+C closes the page, ends every started server and removes the snapshots', async (t) => {
-  const box = sandbox('stop');
-  const only = projectOn(box, 'solo');
-  const out = output();
-  const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const cons = noConsole();
-  const ended = [];
-  const run = startUi(t, [only], runOptions(box, out, boards, cons, ended, signals, { consolePort: async () => 6600 }));
-  const url = await pageUrl(out);
-  await readPage(url);
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
-  await assert.rejects(fetch(url));
-  assert.deepEqual(ended, [boards.calls[0].child, cons.calls[0].child]);
-  assert.equal(fs.existsSync(boards.calls[0].folder), false);
-});
-
-test('SIGTERM stops the same way, and a live recorded console is embedded, left running and reported stale', async (t) => {
-  const box = sandbox('reuse-record');
-  const first = projectOn(box, 'shop', { release: 'shop-1.0.0', pin: '0.14.0' });
-  writeJson(statePath(first, 'ui.json'), { pid: process.pid, port: 6601, project: fs.realpathSync(first), host: os.hostname(), release: 'shop-1.0.0', pin: '0.14.0', startedAt: '2026-11-19T00:00:00.000Z' });
-  const out = output();
-  const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const cons = noConsole();
-  const ended = [];
-  const run = startUi(t, [first], runOptions(box, out, boards, cons, ended, signals, {
-    health: async (port) => (port === 6601 ? { version: '0.13.2' } : null),
-  }));
-  const url = await pageUrl(out);
-  const body = await readPage(url);
-  assert.ok(body.includes('src="http://127.0.0.1:6601/"'), 'the recorded live console is embedded');
-  assert.equal(cons.calls.length, 0, 'a live recorded console is not started again');
-  assert.ok(out.noted.some((l) => /ui: restart-required .*running Archon 0\.13\.2, pinned 0\.14\.0; restart required/.test(l)), out.noted.join('\n'));
-  assert.equal(fs.existsSync(statePath(first, 'ui-page.json')), true, 'the page start record is there while the page serves');
-  signals.emit('SIGTERM');
-  assert.equal(await run, 0);
-  assert.deepEqual(ended, [boards.calls[0].child], 'only the board this command started is ended');
-  assert.equal(fs.existsSync(statePath(first, 'ui-page.json')), false, 'SIGTERM removes the page start record too');
-});
-
-test("Archon's own server.json names a live console when the project records none", async (t) => {
-  const box = sandbox('reuse-server');
-  const only = projectOn(box, 'server');
-  const archonHome = path.join(box.root, 'archon-home');
-  writeJson(path.join(archonHome, 'server.json'), { pid: process.pid, port: 6602, host: '0.0.0.0', version: '0.14.0' });
-  const out = output();
-  const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const cons = noConsole();
-  const ended = [];
-  const run = startUi(t, [only], runOptions(box, out, boards, cons, ended, signals, {
-    health: async (port) => (port === 6602 ? { version: '0.14.0' } : null), archonHome,
-  }));
-  const url = await pageUrl(out);
-  const body = await readPage(url);
-  assert.ok(body.includes('src="http://127.0.0.1:6602/"'), 'the server.json console is embedded');
-  assert.equal(cons.calls.length, 0, 'a live server.json console is not started again');
-  assert.ok(!out.noted.some((l) => /restart required/.test(l)), 'a current console prints no restart advice');
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
-  assert.deepEqual(ended, [boards.calls[0].child], 'the reused console is left running');
-});
-
-// DH-1152: a project on the new engine gets its own console and home; a live legacy console is neither reused nor
-// stopped. The legacy console stays reachable through the explicit --legacy-console flag.
-test('the console follows the selected engine home and leaves a live legacy console alone', async (t) => {
-  const box = sandbox('engine-home');
-  const only = projectOn(box, 'candidate', { pin: '0.17.1' });
-  const base = path.join(box.root, 'archon-home');
-  const candidateHome = path.join(base, 'hornbook-engines', '0.17.1');
-  writeJson(path.join(base, 'server.json'), { pid: process.pid, port: 6602, host: '0.0.0.0', version: '0.17.1' });
-  const out = output();
-  const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const cons = fakeConsole();
-  const ended = [];
-  const run = startUi(t, [only], runOptions(box, out, boards, cons, ended, signals, {
-    health: async (port) => (port === 6602 || port === 6604 ? { version: '0.17.1' } : null),
-    consolePort: async () => 6604, archonHome: base,
-  }));
-  const body = await readPage(await pageUrl(out));
-  assert.ok(!body.includes('src="http://127.0.0.1:6602/"'), 'the live legacy console is not the selected one');
-  assert.equal(cons.calls.length, 1, 'a console is started for the selected engine');
-  assert.equal(cons.calls[0].opts.env.ARCHON_HOME, candidateHome, 'the new console points at the candidate engine and home');
-  assert.ok(out.noted.some((l) => /hb ui --legacy-console/.test(l)), 'operators are told how to open the legacy console');
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
-  assert.ok(ended.includes(cons.calls[0].child), 'the console this command started is stopped');
-  assert.equal(ended.length, 2, 'only the board and the selected console this command started are ended; the legacy console is left running');
-  // The explicit legacy route reuses the console in the base home and starts nothing.
-  const legacyOut = output();
-  const legacySignals = new EventEmitter();
-  const legacyCons = fakeConsole();
-  const legacyRun = startUi(t, [only], runOptions(box, legacyOut, fakeBoards(), legacyCons, [], legacySignals, {
-    health: async (port) => (port === 6602 ? { version: '0.17.1' } : null), archonHome: base, legacyConsole: true,
-  }));
-  const legacyBody = await readPage(await pageUrl(legacyOut));
-  assert.ok(legacyBody.includes('src="http://127.0.0.1:6602/"'), 'the legacy console is embedded');
-  assert.equal(legacyCons.calls.length, 0, 'the legacy console is reused, not started');
-  legacySignals.emit('SIGINT');
-  assert.equal(await legacyRun, 0);
-});
-
-// DH-1152 recheck B2: opening the legacy console must start the legacy engine against the base home, not the selected
-// 0.17.1 engine over the 0.14.0 providers and runs.
-test('the legacy console starts the legacy engine against the base home', async (t) => {
-  const box = sandbox('legacy-start');
-  const only = projectOn(box, 'switched-start', { pin: '0.17.1' });
-  const base = path.join(box.root, 'archon-home');
-  writeFile(toolPath('archon', archonTool('0.14.0')), 'fake archon 0.14.0');
-  const out = output();
-  const signals = new EventEmitter();
-  const cons = fakeConsole();
-  const ended = [];
-  const run = startUi(t, [only], runOptions(box, out, fakeBoards(), cons, ended, signals, {
-    health: async (port) => (port === 6608 ? { version: '0.14.0' } : null), consolePort: async () => 6608, archonHome: base, legacyConsole: true,
-  }));
-  await readPage(await pageUrl(out));
-  assert.equal(cons.calls.length, 1);
-  assert.equal(cons.calls[0].cmd, toolPath('archon', archonTool('0.14.0')), 'the legacy engine starts, not the selected one');
-  assert.deepEqual(cons.calls[0].args, ['serve', '--port', '6608']);
-  assert.equal(cons.calls[0].opts.env.ARCHON_HOME, base, 'the legacy console points at the base home');
-  const record = JSON.parse(fs.readFileSync(statePath(only, 'ui.json'), 'utf8'));
-  assert.deepEqual([record.pin, record.home], ['0.14.0', base]);
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
-  assert.ok(ended.includes(cons.calls[0].child), 'the console this command started is stopped');
-});
-
-// A console this project started in the other engine's home is recorded in ui.json with its `home`; after the switch
-// that record is not the selected console, and only --legacy-console may reuse it.
-test('a console recorded in the other engine home is not reused for the selected home', async (t) => {
-  const box = sandbox('own-home');
-  const selected = projectOn(box, 'switched', { pin: '0.17.1' });
-  const legacy = projectOn(box, 'legacy-owned', { pin: '0.17.1' });
-  const base = path.join(box.root, 'archon-home');
-  const candidateHome = path.join(base, 'hornbook-engines', '0.17.1');
-  const record = (project, port) => writeJson(statePath(project, 'ui.json'), {
-    pid: process.pid, port, project: fs.realpathSync(project), host: os.hostname(),
-    release: 'earlier-1.0.0', pin: '0.14.0', home: base, startedAt: '2026-11-19T00:00:00.000Z',
-  });
-  record(selected, 6605);
-  record(legacy, 6607);
-  const out = output();
-  const signals = new EventEmitter();
-  const cons = fakeConsole();
-  const ended = [];
-  const run = startUi(t, [selected], runOptions(box, out, fakeBoards(), cons, ended, signals, {
-    health: async (port) => ([6605, 6606].includes(port) ? { version: '0.14.0' } : null),
-    consolePort: async () => 6606, archonHome: base,
-  }));
-  const body = await readPage(await pageUrl(out));
-  assert.ok(!body.includes('src="http://127.0.0.1:6605/"'), 'the console the project started in the legacy home is not the selected one');
-  assert.equal(cons.calls.length, 1, 'a console is started for the selected engine and home');
-  assert.equal(cons.calls[0].opts.env.ARCHON_HOME, candidateHome);
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
-  // The explicit legacy route still reuses this project's own console in the base home.
-  const legacyOut = output();
-  const legacySignals = new EventEmitter();
-  const legacyCons = fakeConsole();
-  const legacyRun = startUi(t, [legacy], runOptions(box, legacyOut, fakeBoards(), legacyCons, [], legacySignals, {
-    health: async (port) => (port === 6607 ? { version: '0.14.0' } : null), archonHome: base, legacyConsole: true,
-  }));
-  const legacyBody = await readPage(await pageUrl(legacyOut));
-  assert.ok(legacyBody.includes('src="http://127.0.0.1:6607/"'), 'the legacy console this project started is reused on request');
-  assert.equal(legacyCons.calls.length, 0, 'no new console is started for the legacy route');
-  legacySignals.emit('SIGINT');
-  assert.equal(await legacyRun, 0);
-});
-
-test('no live console: one starts from the first project active release, records identity and stops on exit', async (t) => {
-  const box = sandbox('start');
-  const first = projectOn(box, 'shop', { release: 'shop-1.0.0', pin: '0.14.0' });
-  const second = projectOn(box, 'lab');
-  const out = output();
-  const signals = new EventEmitter();
-  const boards = fakeBoards();
-  const cons = fakeConsole();
-  const ended = [];
-  const run = startUi(t, [first, second], runOptions(box, out, boards, cons, ended, signals, {
-    health: async (port) => (port === 6603 ? { version: '0.14.0' } : null), consolePort: async () => 6603,
-  }));
-  await readPage(await pageUrl(out));
-  assert.equal(cons.calls.length, 1);
-  assert.equal(cons.calls[0].cmd, toolPath('archon', archonTool('0.14.0')));
-  assert.deepEqual(cons.calls[0].args, ['serve', '--port', '6603']);
-  assert.equal(cons.calls[0].opts.cwd, first);
-  assert.equal(cons.calls[0].opts.windowsHide, true);
-  assert.equal(cons.calls[0].opts.detached, process.platform === 'win32' ? undefined : true);
-  const record = JSON.parse(fs.readFileSync(statePath(first, 'ui.json'), 'utf8'));
-  assert.equal(record.pid, 70000);
-  assert.equal(record.port, 6603);
-  assert.equal(record.project, fs.realpathSync(first));
-  assert.equal(record.host, os.hostname());
-  assert.equal(record.release, 'shop-1.0.0');
-  assert.equal(record.pin, '0.14.0');
-  assert.match(record.startedAt, /^\d{4}-\d\d-\d\dT/);
-  assert.equal(fs.existsSync(statePath(second, 'ui.json')), false, 'the record belongs to the first named project');
-  signals.emit('SIGINT');
-  assert.equal(await run, 0);
-  assert.ok(ended.includes(cons.calls[0].child), 'the started console is stopped');
-  assert.equal(fs.existsSync(statePath(first, 'ui.json')), false, 'its start record goes with it');
-});
-
-test('the real console start forwards the detached process group and hides the window', () => {
-  const box = sandbox('console-options');
-  const only = projectOn(box, 'options', { release: 'options-1.0.0', pin: '0.14.0' });
-  const seen = [];
-  const original = cp.spawn;
-  cp.spawn = (cmd, args, options) => {
-    const child = new EventEmitter();
-    child.pid = 71000;
-    seen.push({ cmd, args, options });
-    return child;
-  };
-  syncBuiltinESMExports();
-  try {
-    consoleChild(only, 6609, { env: {}, detached: true });
-  } finally {
-    cp.spawn = original;
-    syncBuiltinESMExports();
-  }
-  assert.equal(seen.length, 1);
-  assert.deepEqual(seen[0].args, ['serve', '--port', '6609']);
-  assert.equal(seen[0].options.cwd, only);
-  assert.equal(seen[0].options.windowsHide, true);
-  assert.equal(seen[0].options.detached, true);
-});
-
-test('no --project carries the current folder, and one --project only that project', async (t) => {
-  const box = sandbox('default');
-  const only = projectOn(box, 'cwd-project');
-  const cases = [{ named: [], command: 'hb ui' }, { named: [only], command: `hb ui --project ${only}` }];
-  for (const { named, command } of cases) {
-    const out = output();
-    const signals = new EventEmitter();
-    const boards = fakeBoards();
-    const run = startUi(t, named, runOptions(box, out, boards, noConsole(), [], signals, { cwd: only, consolePort: async () => 6604 }));
-    const body = await readPage(await pageUrl(out));
-    assert.ok(body.includes('cwd-project (cwd-project-1.0.0)'));
-    assert.equal((body.match(/<iframe /g) ?? []).length, 2, 'one frame for Archon and one for the only project; the Help pane is no frame');
-    assert.ok(body.includes(`<code>${command}</code>`), 'the help prints the exact rerun command: the plain form when no project is named');
-    assert.equal(boards.calls.length, 1);
-    assert.equal(JSON.parse(fs.readFileSync(statePath(only, 'ui-page.json'), 'utf8')).project, only, 'the current folder holds the page start record');
-    signals.emit('SIGINT');
-    assert.equal(await run, 0);
-    assert.equal(fs.existsSync(statePath(only, 'ui-page.json')), false, 'the record goes when the command stops');
-  }
-});
-
-test('a freshly fetched ledger is what a board serves: a new remote commit appears on the next run', async (t) => {
-  const box = sandbox('fresh');
-  const only = projectOn(box, 'fresh');
-  const firstRun = async () => {
-    const out = output();
-    const signals = new EventEmitter();
-    const boards = fakeBoards();
-    const run = startUi(t, [only], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6605 }));
-    await readPage(await pageUrl(out));
-    const seen = listing(boards.calls[0].folder);
-    signals.emit('SIGINT');
-    assert.equal(await run, 0);
-    return seen;
-  };
-  assert.ok(!(await firstRun()).includes('backlog/tasks/fresh-2.md'));
-  const seed = path.join(box.root, 'push-seed');
-  git(box.root, 'clone', '-q', box.remote, seed);
-  writeFile(path.join(seed, 'tasks/fresh-2.md'), '---\nid: SHOP-2\ntitle: New\nstatus: IDEA\n---\n\n# New\n');
-  git(seed, 'add', '-A');
-  git(seed, 'commit', '-qm', 'new task');
-  git(seed, 'push', '-q', 'origin', 'hb/backlog');
-  assert.ok((await firstRun()).includes('backlog/tasks/fresh-2.md'), 'the second run fetches the new ledger commit');
-});
-
-test('a named path that is not a project, unreadable, without a release, named twice or without a board is refused by name', async () => {
-  const box = sandbox('refusals');
-  const good = projectOn(box, 'good');
+test('a named path that is not a project, unreadable, or without a release is refused by name', async () => {
+  const box = boxFor('refusals');
+  const good = install(shopFixture(), { name: 'good' });
   const plain = path.join(box.root, 'plain');
   fs.mkdirSync(plain);
-  const unreadable = projectOn(box, 'unreadable');
+  const unreadable = install(shopFixture(), { name: 'unreadable' });
   writeFile(path.join(unreadable, 'harness.json'), '{ not json');
-  const noRelease = projectOn(box, 'no-release');
+  const noRelease = install(shopFixture(), { name: 'no-release' });
   fs.rmSync(statePath(noRelease, 'active.json'), { force: true });
-  const noBoard = projectOn(box, 'no-board');
-  const emptyRemote = path.join(box.root, 'empty.git');
-  git(box.root, 'init', '-q', '--bare', emptyRemote);
-  git(noBoard, 'remote', 'set-url', 'origin', emptyRemote);
+  const escaped = (p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const cases = [
     [[plain], /plain is not a harness project/],
-    [[unreadable], /unreadable: its harness\.json cannot be read/],
-    [[noRelease], /no-release has no active release/],
-    [[good, path.join(box.root, 'good')], /good is named twice/],
-    [[noBoard], /no-board: its board cannot be prepared/],
+    [[unreadable], new RegExp(`${escaped(unreadable)}: its harness\\.json cannot be read`)],
+    [[noRelease], new RegExp(`${escaped(noRelease)} has no active release`)],
+    [[good, good], /is named twice/],
   ];
   for (const [named, reason] of cases) {
-    const out = output();
-    const boards = fakeBoards();
-    const before = listing(box.snapshots);
-    await assert.rejects(openUi(named, runOptions(box, out, boards, noConsole(), [], new EventEmitter())), reason);
-    assert.equal(boards.calls.length, 0, 'nothing starts after a refusal');
-    assert.deepEqual(listing(box.snapshots), before, 'a refusal leaves no snapshot behind');
-    assert.deepEqual(out.said, []);
+    await assert.rejects(openUi(named, optionsFor(box, output(), { signals: new EventEmitter() })), reason);
   }
-});
-
-test('hb ui checks an earlier project for occupied names before fetching any board', () => {
-  const box = sandbox('occupied');
-  const first = projectOn(box, 'first');
-  const last = projectOn(box, 'last');
-  const trackingRef = 'refs/remotes/origin/hb/backlog';
-  git(first, 'update-ref', '-d', trackingRef);
-  writeJson(path.join(first, 'hornbook.json'), { name: 'duplicate' });
-  const empty = path.join(box.root, 'empty.git');
-  git(box.root, 'init', '-q', '--bare', empty);
-  git(last, 'remote', 'set-url', 'origin', empty);
-  const result = spawnSync(process.execPath, [CLI, 'ui', '--project', first, '--project', last], {
-    cwd: box.root, encoding: 'utf8', windowsHide: true, env: { ...process.env, TMPDIR: box.snapshots, TMP: box.snapshots, TEMP: box.snapshots },
-  });
-  assert.equal(result.status, 1, result.stderr);
-  assert.equal(result.stdout, '');
-  assert.equal(git(first, 'for-each-ref', '--format=%(refname)', trackingRef), '');
-  assert.match(result.stderr, /both hornbook\.json and harness\.json exist/);
-  assert.match(result.stderr, /git mv -- harness\.json harness\.json\.backup/);
 });
 
 test('a busy page port is refused before anything starts', async () => {
-  const box = sandbox('busy');
-  const only = projectOn(box, 'busy');
+  const box = boxFor('busy');
+  const dir = install(shopFixture(), { name: 'busy' });
   const holder = http.createServer(() => {});
   await new Promise((resolve) => holder.listen(0, '127.0.0.1', resolve));
   const busy = holder.address().port;
-  const out = output();
-  const boards = fakeBoards();
   try {
-    await assert.rejects(openUi([only], runOptions(box, out, boards, noConsole(), [], new EventEmitter(), { port: busy })), new RegExp(`page port ${busy} is busy`));
-    assert.equal(boards.calls.length, 0, 'no server starts before the busy port is refused');
-    assert.deepEqual(listing(box.snapshots), []);
-    assert.deepEqual(out.said, []);
-    assert.equal(fs.existsSync(statePath(only, 'ui-page.json')), false, 'a start refused before the page binds writes no record');
+    await assert.rejects(openUi([dir], optionsFor(box, output(), { signals: new EventEmitter(), extra: { port: busy } })), new RegExp(`page port ${busy} is busy`));
+    assert.equal(fs.existsSync(statePath(dir, 'ui-page.json')), false, 'a start refused before the page binds writes no record');
   } finally {
     await new Promise((resolve) => holder.close(resolve));
   }
 });
 
-test('a board that does not answer within the limit is reported with its URL, every server stopped, exit 1', async (t) => {
-  const box = sandbox('timeout');
-  const only = projectOn(box, 'silent');
+test('Ctrl+C closes the page, removes the start record and ends a console it started', async (t) => {
+  const box = boxFor('stop');
+  const dir = install(shopFixture(), { name: 'solo' });
   const out = output();
   const signals = new EventEmitter();
-  const boards = fakeBoards();
+  const ended = [];
   const cons = fakeConsole();
-  const ended = [];
-  const port = await freePort();
-  const run = startUi(t, [only], runOptions(box, out, boards, cons, ended, signals, {
-    port, health: async () => ({ version: '0.14.0' }), ready: async () => false, consolePort: async () => 6606,
-    timeoutMs: 40, pollMs: 5, lineMs: 10,
-  }));
-  const message = await run.then(() => null, (e) => e.message);
-  assert.match(message, /silent board at http:\/\/127\.0\.0\.1:\d+\/ did not answer within 40 ms/);
-  assert.equal(ended.length, 2, 'the board and the console this command started were ended');
-  assert.deepEqual(listing(box.snapshots), [], 'the snapshot folders are removed');
-  assert.ok(!out.said.some((l) => l.startsWith('hb: ui: ')), 'no page URL is printed for a failed page');
-  assert.ok(out.noted.some((l) => /^hb: waiting for silent board \(\d+ s so far\)$/.test(l)), 'a progress line names the wait');
-  assert.equal(fs.existsSync(statePath(only, 'ui-page.json')), false, 'a start that fails after the page binds leaves no record');
-  // The page this failed run bound is closed, so nothing of it is left serving.
-  await assert.rejects(fetch(`http://127.0.0.1:${port}/`), 'the bound page port is closed again');
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, ended, cons }));
+  const url = await pageUrl(out);
+  await readPage(url);
+  assert.equal(cons.calls.length, 1, 'a console this command started is used');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+  await assert.rejects(fetch(url));
+  assert.deepEqual(ended, [cons.calls[0].child]);
+  assert.equal(fs.existsSync(statePath(dir, 'ui-page.json')), false);
 });
 
-test('a server that exits before it answers is reported with its URL and cause', async () => {
-  const box = sandbox('exit');
-  const only = projectOn(box, 'crashed');
+test('a live recorded console is linked, left running and reported stale', async (t) => {
+  const box = boxFor('reuse');
+  const dir = install(shopFixture(), { name: 'shop', pin: '0.14.0' });
+  const archonHome = path.join(box.root, 'archon-home');
+  writeJson(statePath(dir, 'ui.json'), { pid: process.pid, port: 6601, project: fs.realpathSync(dir), host: os.hostname(), release: 'rel-1', pin: '0.14.0', startedAt: '2026-11-19T00:00:00.000Z' });
   const out = output();
+  const signals = new EventEmitter();
   const ended = [];
-  const spawnImpl = () => {
-    const child = new EventEmitter();
-    child.pid = 61000 + ended.length;
-    child.exitCode = 1;
-    return child;
-  };
-  const message = await openUi([only], runOptions(box, out, { calls: [], spawn: spawnImpl }, noConsole(), ended, new EventEmitter(), { consolePort: async () => 6607 }))
-    .then(() => null, (e) => e.message);
-  assert.match(message, /crashed board at http:\/\/127\.0\.0\.1:\d+\/ stopped before it answered/);
-  assert.equal(ended.length, 2, 'every server this command started is stopped');
-  assert.deepEqual(listing(box.snapshots), []);
+  const cons = fakeConsole();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, ended, cons, extra: {
+    archonHome, health: async (port) => (port === 6601 ? { version: '0.13.2' } : null),
+  } }));
+  const url = await pageUrl(out);
+  const body = await readPage(url);
+  assert.ok(body.includes('href="http://127.0.0.1:6601/"'), 'the recorded live console is linked');
+  assert.equal(cons.calls.length, 0, 'a live recorded console is not started again');
+  assert.ok(out.noted.some((l) => /restart-required .*running Archon 0\.13\.2, pinned 0\.14\.0; restart required/.test(l)), out.noted.join('\n'));
+  signals.emit('SIGTERM');
+  assert.equal(await run, 0);
+  assert.deepEqual(ended, [], 'a reused console is left running');
 });
 
-test('a server whose start fails is reported with its URL and cause', async () => {
-  const box = sandbox('spawn-error');
-  const only = projectOn(box, 'noshell');
+test('the console follows the selected engine home and the legacy flag opens the base home', async (t) => {
+  const box = boxFor('engine');
+  const dir = install(shopFixture(), { name: 'candidate', pin: '0.17.1' });
+  const base = path.join(box.root, 'archon-home');
   const out = output();
-  const ended = [];
-  const spawnImpl = () => {
-    const child = new EventEmitter();
-    child.pid = 62000;
-    setImmediate(() => child.emit('error', new Error('spawn npx ENOENT')));
-    return child;
+  const signals = new EventEmitter();
+  const cons = fakeConsole();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, cons, consolePort: async () => 6604, extra: {
+    archonHome: base, health: async (port) => (port === 6604 ? { version: '0.17.1' } : null),
+  } }));
+  await readPage(await pageUrl(out));
+  assert.equal(cons.calls.length, 1);
+  assert.equal(cons.calls[0].opts.env.ARCHON_HOME, path.join(base, 'hornbook-engines', '0.17.1'), 'the console points at the selected engine home');
+  assert.ok(out.noted.some((l) => /hb ui --legacy-console/.test(l)), 'operators are told how to open the legacy console');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+
+  const legacyBox = boxFor('legacy');
+  const legacy = install(shopFixture(), { name: 'candidate', pin: '0.14.0' });
+  const legacyOut = output();
+  const legacySignals = new EventEmitter();
+  const legacyCons = fakeConsole();
+  const legacyRun = startUi(t, [legacy], optionsFor(legacyBox, legacyOut, { signals: legacySignals, cons: legacyCons, consolePort: async () => 6605, extra: {
+    archonHome: base, legacyConsole: true, health: async (port) => (port === 6605 ? { version: '0.14.0' } : null),
+  } }));
+  await readPage(await pageUrl(legacyOut));
+  assert.equal(legacyCons.calls[0].opts.env.ARCHON_HOME, base, '--legacy-console opens the base home');
+  legacySignals.emit('SIGINT');
+  assert.equal(await legacyRun, 0);
+});
+
+test('a newly fetched ledger commit appears on the next page', async (t) => {
+  const box = boxFor('fresh');
+  const p = shopFixture();
+  const dir = install(p, { name: 'fresh' });
+  const firstRun = async (consolePort) => {
+    const out = output();
+    const signals = new EventEmitter();
+    const run = startUi(t, [dir], optionsFor(box, out, { signals, consolePort }));
+    const body = await readPage(await pageUrl(out));
+    signals.emit('SIGINT');
+    assert.equal(await run, 0);
+    return body;
   };
-  const message = await openUi([only], runOptions(box, out, { calls: [], spawn: spawnImpl }, noConsole(), ended, new EventEmitter(), {
-    ready: async () => false, consolePort: async () => 6608, timeoutMs: 5000, pollMs: 5, lineMs: 10,
-  })).then(() => null, (e) => e.message);
-  assert.match(message, /noshell board at http:\/\/127\.0\.0\.1:\d+\/ stopped before it answered \(spawn npx ENOENT\)/);
-  assert.equal(ended.length, 2, 'every server this command started is stopped');
-  assert.deepEqual(listing(box.snapshots), []);
+  assert.ok(!(await firstRun(async () => 6606)).includes('DH-2'), 'the ledger starts with one task');
+  const seed = path.join(box.root, 'push-seed');
+  git(box.root, 'clone', '-q', p.remote, seed);
+  git(seed, 'checkout', '-q', '-b', 'hb/backlog', 'origin/hb/backlog');
+  writeFile(path.join(seed, 'tasks/shop-2.md'), '---\nid: DH-2\ntitle: New\nstatus: IDEA\n---\n\n# New\n');
+  git(seed, 'add', '-A');
+  git(seed, 'commit', '-qm', 'new task');
+  git(seed, 'push', '-q', 'origin', 'hb/backlog');
+  const second = await firstRun(async () => 6607);
+  assert.ok(second.includes('DH-2'), 'the second page fetches the new ledger commit');
+});
+
+test('readProject is the native selected-project read of the private ledger', () => {
+  const box = boxFor('read');
+  const dir = install(shopFixture(), { name: 'shop' });
+  const read = readProject(dir);
+  assert.match(read.ledger, /^[0-9a-f]{40}$/);
+  assert.ok(Array.isArray(read.needsYou));
 });
 
 test('hb help ui prints the repeated --project usage', () => {

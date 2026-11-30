@@ -117,6 +117,29 @@ function mergesOf(repo, base, head) {
   return res.ok ? res.out.split('\n').filter(Boolean) : null;
 }
 
+// The integration-branch merges a code recheck may read instead of the whole change (DH-1205): the commits after the
+// newest independent review or code recheck head, newest first, when every commit on the head's first-parent line back
+// to that head is a two-parent merge whose second parent the fetched integration tip holds; null otherwise or when git
+// cannot answer. An implementer's own recheck never anchors it, as codeCoverage counts independence.
+function mergeScopeOf(valid, legacy, { head, repo, batchBaseline, integrationTip }) {
+  if (!repo || !head || !batchBaseline || !integrationTip) return null;
+  const implementers = implementersOf(valid, legacy);
+  const anchor = last([
+    ...valid.filter((r) => r.type === 'review' && r.base === batchBaseline),
+    ...valid.filter((r) => r.type === 'recheck' && r.subject === 'code'),
+  ].filter((r) => !implementers.has(r.actor.id) && r.head && r.head !== head && isAncestor(repo, r.head, head)).sort(byOrder))?.head;
+  if (!anchor) return null;
+  const res = git(repo, ['rev-list', '--first-parent', '--parents', `${anchor}..${head}`], { allowFail: true });
+  const line = res.ok ? res.out.split('\n').filter(Boolean).map((l) => l.split(' ')) : null;
+  if (!line?.length) return null;
+  let next = head;
+  for (const [commit, first, second, ...more] of line) {
+    if (commit !== next || !second || more.length || !isAncestor(repo, second, integrationTip)) return null;
+    next = first;
+  }
+  return next === anchor ? { from: anchor, merges: line.map(([commit]) => commit) } : null;
+}
+
 // Why a code recheck is not proof that a reviewer read the whole batch-baseline-to-head change (DH-985), or null when it
 // is. Proof is a hornbook-recheck confirmation (a hand-recorded recheck is not), by someone other than an implementer,
 // whose recorded range is the current batch baseline to its own head with the merges git lists now, at or below the target.
@@ -188,8 +211,11 @@ export function target(model, task, subject, { head, expectVersion, repo, covere
   const merges = mergesOf(repo, baseline, commit);
   if (!merges) throw new Error(`cannot list the merges of ${baseline}..${commit} for ${task.id}: git rev-list --merges failed; nothing is assumed covered`);
   const proof = coveredProof(valid, legacy, { baseline, head: commit, repo, captured: covered });
+  const integrationTip = model.refs?.get(workflowRef(model, task.meta.integration || model.hb?.integration || 'main')) ?? null;
+  const scope = coverage.uncovered && !findings.length ? mergeScopeOf(valid, legacy, { head: commit, repo, batchBaseline: baseline, integrationTip }) : null;
   return { id: task.id, subject, stage: derived.stage, condition, ledger: model.commit, head: commit, target: commit, batchBaseline: baseline, merges,
-    covered: proof.covered, coveredReason: proof.reason, findings, uncovered: coverage.uncovered, reason: coverage.reason, work: findings.length > 0 || coverage.uncovered };
+    covered: proof.covered, coveredReason: proof.reason, findings, mergeScope: scope, uncovered: coverage.uncovered, reason: coverage.reason,
+    work: findings.length > 0 || coverage.uncovered };
 }
 
 // Merges the reviewer's answers with the selection; it names only receipt, finding, unresolved and an optional note.
@@ -204,7 +230,9 @@ export function buildProposal(selection, output, run) {
   const newFindings = (Array.isArray(output?.newFindings) ? output.newFindings : []).map((f) => ({ id: f?.id, severity: f?.severity, text: f?.text }));
   // The reviewer's statement that it read the whole code change; copied for code only, and only when given (DH-985).
   const read = selection.subject === 'code' && output?.wholeChangeRead !== undefined ? { wholeChangeRead: output.wholeChangeRead } : {};
-  const proposal = { run, task: selection.id, subject: selection.subject, ...(selection.subject === 'task' ? { taskVersion: selection.taskVersion } : { head: selection.head }), selected, newFindings, ...read };
+  // The captured merge scope is copied, never restated by the reviewer (DH-1205).
+  const scope = selection.subject === 'code' && selection.mergeScope ? { mergeScope: selection.mergeScope } : {};
+  const proposal = { run, task: selection.id, subject: selection.subject, ...(selection.subject === 'task' ? { taskVersion: selection.taskVersion } : { head: selection.head }), selected, newFindings, ...read, ...scope };
   return Buffer.from(`${JSON.stringify(proposal, null, 2)}\n`);
 }
 
@@ -220,7 +248,16 @@ export function checkProposal(bytes, { run, task, subject, taskVersion, head, se
     if (proposal[k] !== want) problems.push(`the proposal names ${k} ${proposal[k]}, expected ${want}`);
   }
   if (subject === 'code' && proposal.wholeChangeRead !== undefined && typeof proposal.wholeChangeRead !== 'boolean') problems.push('wholeChangeRead must be true or false');
-  const selected = selection ?? [];
+  // A merge-scoped proposal carries the captured scope and cannot claim a full read (DH-1205).
+  if (subject === 'code') {
+    const wantScope = selection?.mergeScope ?? null;
+    const gotScope = proposal.mergeScope ?? null;
+    const sameScope = (a, b) => (a == null && b == null) || (!!a && !!b && a.from === b.from && Array.isArray(a.merges) && Array.isArray(b.merges)
+      && a.merges.length === b.merges.length && a.merges.every((m, i) => m === b.merges[i]));
+    if (!sameScope(gotScope, wantScope)) problems.push(`the proposal mergeScope ${JSON.stringify(gotScope)} differs from the selection's ${JSON.stringify(wantScope)}`);
+    if (wantScope && proposal.wholeChangeRead === true) problems.push(`wholeChangeRead is true, but this recheck is scoped to the merge scope from ${wantScope.from.slice(0, 12)}; answer false`);
+  }
+  const selected = selection?.findings ?? [];
   const want = new Map(selected.map((f) => [key(f), f]));
   const seen = new Set();
   for (const s of proposal.selected) {

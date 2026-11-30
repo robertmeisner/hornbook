@@ -812,6 +812,191 @@ describe('hornbook-recheck proof of a full read', () => {
   });
 });
 
+// DH-1205: when only merges of the task's integration branch follow the last independent review or code recheck, the
+// recheck reads those merges' own resolutions with `git show --remerge-diff` instead of the whole change again.
+describe('hornbook-recheck merge scope (DH-1205)', () => {
+  // Commits on local main by appending to `file`, pushes it, then merges origin/main into the task branch and pushes.
+  // A conflicting merge is resolved with `resolve`, which is what changes the task's patch.
+  function mergeMain(p, { file = 'app.txt', text = 'main edit', resolve } = {}) {
+    git(p, 'fetch', '-q', 'origin');
+    git(p, 'checkout', '-q', 'main');
+    fs.appendFileSync(path.join(p, file), `${text}\n`);
+    git(p, 'add', file);
+    git(p, 'commit', '-qm', `main ${text}`);
+    git(p, 'push', '-q', 'origin', 'main');
+    git(p, 'fetch', '-q', 'origin');
+    git(p, 'checkout', '-q', '-B', `resolve-${file.replace(/\W/g, '-')}`, 'origin/hb/task/DH-1');
+    const merged = spawnSync('git', ['merge', '-q', '--no-commit', '--no-ff', 'origin/main'], { cwd: p, encoding: 'utf8', windowsHide: true });
+    if (resolve === undefined) assert.equal(merged.status, 0, merged.stderr);
+    else {
+      assert.notEqual(merged.status, 0, 'the fixture merge conflicts');
+      fs.writeFileSync(path.join(p, file), resolve);
+    }
+    git(p, 'add', '-A');
+    git(p, 'commit', '-qm', `merge main into DH-1 (${text})`);
+    git(p, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+    const merge = git(p, 'rev-parse', 'HEAD');
+    git(p, 'checkout', '-q', 'main');
+    git(p, 'fetch', '-q', 'origin');
+    return merge;
+  }
+
+  // A merge of a side branch the integration branch does not hold, pushed to the task branch.
+  function mergeSide(p) {
+    git(p, 'fetch', '-q', 'origin');
+    git(p, 'checkout', '-q', '-B', 'side', 'origin/main');
+    fs.writeFileSync(path.join(p, 'side.txt'), 'side\n');
+    git(p, 'add', 'side.txt');
+    git(p, 'commit', '-qm', 'side work');
+    const side = git(p, 'rev-parse', 'HEAD');
+    git(p, 'checkout', '-q', '-B', 'side-merge', 'origin/hb/task/DH-1');
+    git(p, 'merge', '-q', '--no-ff', '-m', 'merge side', side);
+    git(p, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+    const merge = git(p, 'rev-parse', 'HEAD');
+    git(p, 'checkout', '-q', 'main');
+    git(p, 'fetch', '-q', 'origin');
+    return merge;
+  }
+
+  const reviewAt = (p, head, findings = []) => task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base: status(p).batchBaseline, head, findings })], { as: 'claude:reviewer' });
+
+  // An independent review of the branch head, then a conflicted merge of main that changes the task's patch.
+  function reviewedMerge() {
+    const { project: p } = fixtures.ready();
+    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const reviewed = commitOnTaskBranch(p, 'DH-1', 'app.txt');
+    reviewAt(p, reviewed);
+    const merge = mergeMain(p, { resolve: 'v1\ntask resolution\n' });
+    return { p, reviewed, merge };
+  }
+
+  test('a refresh merge whose resolution changes the patch is scoped to that merge', () => {
+    const { p, reviewed, merge } = reviewedMerge();
+    const sel = target(p, 'code');
+    assert.equal(sel.head, merge);
+    assert.equal(sel.uncovered, true);
+    assert.deepEqual(sel.findings, []);
+    assert.deepEqual(sel.mergeScope, { from: reviewed, merges: [merge] });
+    const text = task(p, ['recheck-target', 'DH-1', '--subject', 'code']);
+    assert.match(text, new RegExp(`merge scope: from ${reviewed}`));
+    assert.match(text, new RegExp(merge));
+    assert.match(text, /git show --remerge-diff <merge>/);
+  });
+
+  test('a plain commit after a merge, a merge of another branch and a selected finding carry no merge scope', () => {
+    // A plain commit after the merge.
+    const a = reviewedMerge();
+    const plain = commitOnTaskBranch(a.p, 'DH-1', 'src/plain.txt');
+    let sel = target(a.p, 'code');
+    assert.equal(sel.head, plain);
+    assert.equal(sel.uncovered, true);
+    assert.equal(sel.mergeScope ?? null, null);
+    assert.match(sel.reason, /not covered by an independent review or recheck/);
+
+    // A merge whose second parent the integration branch does not hold.
+    const b = reviewedMerge();
+    const sideMerge = mergeSide(b.p);
+    sel = target(b.p, 'code');
+    assert.equal(sel.head, sideMerge);
+    assert.equal(sel.uncovered, true);
+    assert.equal(sel.mergeScope ?? null, null);
+
+    // A target with a selected finding.
+    const { project: p } = fixtures.ready();
+    codeAt(p, [{ id: 'F1', severity: 'blocker', text: 'breaks' }], 'app.txt');
+    const review = history(p).filter((r) => r.type === 'review').at(-1).receipt;
+    adjudicate(p, 'code', review, 'F1');
+    const merge = mergeMain(p, { resolve: 'v1\ntask resolution\n' });
+    sel = target(p, 'code');
+    assert.equal(sel.head, merge);
+    assert.deepEqual(sel.findings.map((f) => f.finding), ['F1']);
+    assert.equal(sel.uncovered, true);
+    assert.equal(sel.mergeScope ?? null, null);
+  });
+
+  test('a clean refresh merge that keeps the review needs no recheck and carries no merge scope', () => {
+    const { project: p } = fixtures.ready();
+    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const reviewed = commitOnTaskBranch(p, 'DH-1', 'app.txt');
+    reviewAt(p, reviewed);
+    const merge = mergeMain(p, { file: 'other.txt', text: 'unrelated' });
+    const sel = target(p, 'code');
+    assert.equal(sel.head, merge);
+    assert.equal(sel.uncovered, false);
+    assert.match(sel.reason, /covered by .*review/);
+    assert.equal(sel.mergeScope ?? null, null);
+  });
+
+  test('an implementer-only recheck of a merge does not anchor the scope', () => {
+    const { project: p } = fixtures.ready();
+    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const reviewed = commitOnTaskBranch(p, 'DH-1', 'app.txt');
+    reviewAt(p, reviewed);
+    const first = mergeMain(p, { resolve: 'v1\ntask resolution\n' });
+    task(p, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'c.json', { subject: 'code', head: first, findings: [] })], { as: 'codex:w1' });
+    const second = mergeMain(p, { file: 'other.txt', text: 'main again' });
+    const sel = target(p, 'code');
+    assert.equal(sel.head, second);
+    assert.deepEqual(sel.mergeScope, { from: reviewed, merges: [second, first] });
+  });
+
+  test('save refuses a scoped run that answers wholeChangeRead true, copies the scope, and a whole-change run carries none', () => {
+    const { p, reviewed, merge } = reviewedMerge();
+    const prop = load(p, 'code', merge, 'run-scope');
+    assert.equal(prop.res.status, 0, prop.res.stderr);
+    assert.deepEqual(prop.selection.mergeScope, { from: reviewed, merges: [merge] });
+    const refused = save(p, prop, { selected: [], newFindings: [], wholeChangeRead: true });
+    assert.notEqual(refused.res.status, 0);
+    assert.match(refused.res.stderr, /GATE FAILED: proposal refused: wholeChangeRead is true, but this recheck is scoped to the merge scope from/);
+    assert.equal(refused.bytes, null);
+    const saved = save(p, prop, { selected: [], newFindings: [], wholeChangeRead: false });
+    assert.equal(saved.res.status, 0, saved.res.stderr);
+    assert.deepEqual(JSON.parse(saved.bytes).mergeScope, prop.selection.mergeScope);
+    // A hand-edited scope differs from the captured one and is refused.
+    const edited = JSON.parse(saved.bytes);
+    edited.mergeScope = { ...edited.mergeScope, from: 'a'.repeat(40) };
+    fs.writeFileSync(saved.file, JSON.stringify(edited));
+    const tampered = gateRun(p, ['check-recheck', prop.art]);
+    assert.notEqual(tampered.status, 0);
+    assert.match(tampered.stderr, /mergeScope .* differs from the selection/);
+    // A whole-change run carries no merge scope.
+    const { project: q } = fixtures.ready();
+    task(q, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const head = commitOnTaskBranch(q, 'DH-1', 'src/x.txt');
+    const whole = load(q, 'code', head, 'run-whole');
+    assert.equal(whole.res.status, 0, whole.res.stderr);
+    assert.equal(whole.selection.mergeScope, null);
+    const kept = save(q, whole, { selected: [], newFindings: [], wholeChangeRead: false });
+    assert.equal(kept.res.status, 0, kept.res.stderr);
+    assert.equal('mergeScope' in JSON.parse(kept.bytes), false);
+  });
+
+  test('a confirmed merge-scoped recheck records no reviewedRange and still covers the head', () => {
+    const { p, merge } = reviewedMerge();
+    const prop = load(p, 'code', merge, 'run-confirm-scope');
+    const saved = save(p, prop, { selected: [], newFindings: [], wholeChangeRead: false });
+    assert.equal(saved.res.status, 0, saved.res.stderr);
+    const out = confirm(p, saved, 'claude:coord', { subject: 'code' });
+    const receipt = receiptOf(p, out.receipt);
+    assert.equal(receipt.head, merge);
+    assert.equal('reviewedRange' in receipt, false);
+    const after = target(p, 'code');
+    assert.equal(after.head, merge);
+    assert.equal(after.uncovered, false);
+    assert.match(after.reason, /covered by .*recheck/);
+    assert.equal(after.mergeScope, null);
+  });
+
+  test('the recheck prompt reads a scoped target with remerge diffs and requires wholeChangeRead false', () => {
+    const workflow = fs.readFileSync(path.join(ROOT, 'components/workflows/hornbook-recheck/hornbook-recheck.yaml'), 'utf8');
+    assert.match(workflow, /"mergeScope"/);
+    assert.match(workflow, /git show --remerge-diff <merge>/);
+    assert.match(workflow, /git diff <batchBaseline> <head>/);
+    assert.match(workflow, /When "mergeScope" is set, answer "wholeChangeRead": false/);
+    assert.match(workflow, /a new finding must be a defect in one of those conflict resolutions/);
+  });
+});
+
 describe('hb run hornbook-recheck', () => {
   test('the launch starts one run and records nothing; inspection prints the proposal and its digest; the digest confirmation records the reviewer binding', async () => {
     const { project: p, root } = fixtures.tasks(1);

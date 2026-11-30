@@ -22,6 +22,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 **What you get.**
 
 - A backlog in your own repository, on the `hb/backlog` Git branch, with every approval, review and acceptance recorded.
+- `hb ui` opens one read-only page for your named projects: open the selected project's backlog, a Needs you section and any task at a stable link such as `/p/<project>/task/<id>`, and follow one link to Archon's console for runs. It refreshes when you restart it and never changes a task, claim or ledger.
 - Ready-made workflows that refine a task, build it, review it and land it, with checks between the steps.
 - A choice of model for each step, and spend limits per run, per step and per day.
 - Several prepared provider accounts in one release: an optional `providerProfiles` policy validates and compiles each approved account and model profile into its own verified variant, ready for run selection (DH-1170). See [provider profiles](docs/guide/models.md#provider-profiles).

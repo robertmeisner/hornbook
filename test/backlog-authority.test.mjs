@@ -2,9 +2,27 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixtures, gate, git, makeReady, refine, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
+import { parseTask, renderTask, taskFileName } from '../components/backlog/lib/format.mjs';
+import { fixtures, git, importCommits, makeReady, refine, sharedSnapshot, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
 
-const status = (p, id) => task(p, ['status', id, '--json']);
+// A read reuses the clone's latest fetch: writes always fetch, so the origin refs are current without one per read.
+const WINDOW = { HB_FETCH_WINDOW: '30' };
+const status = (p, id) => task(p, ['status', id, '--json'], { env: WINDOW });
+const read = (p, args) => task(p, args, { env: WINDOW });
+const list = (p) => task(p, ['list', '--json'], { env: WINDOW });
+
+// Two REFINING tasks, DH-1 with the coordinator human:lead, written straight into the ledger once and copied.
+const SECTIONS = { description: 'Do it.', scope: 'The change.', excluded: 'Everything else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: '' };
+const taskMeta = (id, over = {}) => ({ id, title: `Task ${id.slice(3)}`, status: 'REFINING', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: Number(id.slice(3)),
+  po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: [`src/${id.toLowerCase()}`], ...over });
+function state(tasks) {
+  const p = fixtures.tasks(0);
+  const files = {};
+  for (const t of tasks) files[`tasks/${taskFileName(t.id, `Task ${t.id.slice(3)}`)}`] = renderTask(taskMeta(t.id, t.meta), SECTIONS);
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files, message: 'authority fixture' }]);
+  git(p.project, 'fetch', '-q', 'origin');
+  return p;
+}
 
 describe('backlog authority and pauses', () => {
   test('a release recorded while the task is paused ends the claim, and the pause stays', () => {
@@ -22,7 +40,7 @@ describe('backlog authority and pauses', () => {
     const { project } = fixtures.ready();
     // DH-1006: an actor without the role is refused at once, writes nothing, and leaves no receipt to be ignored.
     const tip = git(project, 'rev-parse', 'origin/hb/backlog');
-    const receipts = () => task(project, ['history', '--task', 'DH-1', '--json']).history.length;
+    const receipts = () => read(project, ['history', '--task', 'DH-1', '--json']).history.length;
     const before = receipts();
     const refused = (args) => task(project, args, { as: 'codex:w1', fail: true });
     assert.match(refused(['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x']), /codex:w1 may not reject DH-1; only the owner \(human:robert\) or a delegate it recorded may/);
@@ -83,7 +101,7 @@ describe('backlog authority and pauses', () => {
     const review = () => {
       const dir = tmp();
       task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
-      const g = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').at(-1).receipt;
+      const g = read(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').at(-1).receipt;
       task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: 'claude:coord' });
     };
     task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
@@ -103,14 +121,14 @@ describe('backlog authority and pauses', () => {
 
   test('a regrill scope change drops the Grill too, and its time is on the list row until a later scope change without --regrill', () => {
     const { project } = fixtures.ready();
-    const regrill = () => task(project, ['list', '--json']).tasks.find((t) => t.id === 'DH-1').regrill;
+    const regrill = () => list(project).tasks.find((t) => t.id === 'DH-1').regrill;
     const scopeChange = () => git(project, 'ls-tree', '--name-only', 'origin/hb/backlog', 'receipts/DH-1/').split('\n').filter((f) => f.includes('-scope-change-')).at(-1);
     assert.equal(regrill(), null);
     // A scope change from an actor who is not the PO is refused and writes nothing, so it asks for no regrill.
     assert.match(task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'codex:w1', fail: true }), /codex:w1 may not change the scope of DH-1; only the PO \(human:robert\)/);
     assert.equal(regrill(), null);
     task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'human:robert' });
-    assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no grill receipt/);
+    assert.match(status(project, 'DH-1').gates.find((g) => g.into === 'READY').reasons.join(), /no grill receipt/);
     assert.equal(regrill(), JSON.parse(git(project, 'show', `origin/hb/backlog:${scopeChange()}`)).at);
     task(project, ['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'x'], { as: 'human:robert' });
     assert.equal(regrill(), null);
@@ -141,12 +159,8 @@ describe('backlog authority and pauses', () => {
 
   describe('delegation feedback and coordinators', () => {
     const delegate = (project, scope, who, as) => task(project, ['delegate', scope, '--role', 'coordinator', '--delegate', who, '--channel', 'chat: delegate', '--json'], { as });
-    const coordinators = (project, id) => task(project, ['show', id, '--json']).coordinators;
-    const twoTasks = () => {
-      const { project } = fixtures.tasks(2);
-      refine(project, 'DH-1', 'claude:coord', { coordinator: 'human:lead' });
-      return project;
-    };
+    const coordinators = (project, id) => read(project, ['show', id, '--json']).coordinators;
+    const twoTasks = () => sharedSnapshot('authority two tasks', () => state([{ id: 'DH-1', meta: { coordinator: 'human:lead' } }, { id: 'DH-2' }])).project;
 
     test('an agent delegation is recorded, reported as granting no authority, and lists no coordinator', () => {
       const project = twoTasks();

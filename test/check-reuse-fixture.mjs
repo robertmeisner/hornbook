@@ -41,6 +41,11 @@ export function mkRepo() {
   // stop path or slot admission, so they do not wait out the check grace or scan the busy machine for a heavy slot.
   const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' };
   delete env.ARCHON_NODE_EXECUTION;
+  // The launching workflow's inputs would be read against this temp repo; a case names its own when it needs one.
+  delete env.HB_INTEGRATION_BRANCH;
+  delete env.HB_FULL_PASS_HEAD;
+  delete env.HB_CHANGED_BASE;
+  delete env.HB_QUICK_PASS_TREE;
   const gate = (...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8', env, windowsHide: true });
   const marks = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
   const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
@@ -53,20 +58,25 @@ export function postFixAt(r, n, extraEnv = {}) {
   const tree = r.git('rev-parse', 'HEAD^{tree}');
   fs.mkdirSync(path.join(r.out, 'fixes'), { recursive: true });
   fs.writeFileSync(path.join(r.out, 'fixes', `${String(n).padStart(2, '0')}.json`), JSON.stringify({ n, reviewed: head, head, tree }));
-  const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: `fix-check-r${n}` }), ...extraEnv };
+  const env = { ...process.env, WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: `fix-check-r${n}` }) };
+  delete env.HB_INTEGRATION_BRANCH;
+  delete env.HB_FULL_PASS_HEAD;
+  delete env.HB_CHANGED_BASE;
+  delete env.HB_QUICK_PASS_TREE;
+  Object.assign(env, extraEnv);
   const result = spawnSync(process.execPath, [GATE, 'post-fix', r.out, String(n), String(n)], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   return path.join(r.out, 'post-fix', String(n), 'checks.json');
 }
 
-// DH-931, DH-969: a repo whose release ships a check-tiers.json with an afterFix tier. Each command appends its tier's letter to one marker
-// (Q quick, F full, A afterFix); the afterFix one also records the HB_FULL_PASS_HEAD and HB_CHANGED_BASE it was given. `exit` makes the
-// afterFix check fail; `report: false` makes it write no HB_TEST_RESULTS report, so its result cannot be reused.
+// DH-931, DH-969, DH-1239: a repo whose release ships a check-tiers.json with an afterFix tier. Each command appends its tier's letter to one
+// marker (Q quick, F full, A afterFix); the afterFix one also records the HB_FULL_PASS_HEAD, HB_CHANGED_BASE and HB_QUICK_PASS_TREE it was
+// given. `exit` makes the afterFix check fail; `report: false` makes it write no HB_TEST_RESULTS report, so its result cannot be reused.
 export function tieredRepo({ exit = 0, extra = {}, report = true, second = false } = {}) {
   const r = mkRepo();
   const side = path.dirname(r.out);
   const [marker, seen, script] = ['marker', 'seen', 'tier.cjs'].map((f) => path.join(side, f).replace(/\\/g, '/'));
-  fs.writeFileSync(script, "const fs = require('fs'), [marker, seen, letter, code, report] = process.argv.slice(2);\nfs.appendFileSync(marker, letter);\nif (letter === 'A') { fs.writeFileSync(seen, process.env.HB_FULL_PASS_HEAD || 'unset'); fs.writeFileSync(seen + '.base', process.env.HB_CHANGED_BASE || 'unset'); }\nif (process.env.HB_TEST_RESULTS && report !== '0') fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 't', status: 'passed' }]));\nprocess.exit(Number(code));\n");
+  fs.writeFileSync(script, "const fs = require('fs'), [marker, seen, letter, code, report] = process.argv.slice(2);\nfs.appendFileSync(marker, letter);\nif (letter === 'A') { fs.writeFileSync(seen, process.env.HB_FULL_PASS_HEAD || 'unset'); fs.writeFileSync(seen + '.base', process.env.HB_CHANGED_BASE || 'unset'); fs.writeFileSync(seen + '.tree', process.env.HB_QUICK_PASS_TREE || 'unset'); }\nif (process.env.HB_TEST_RESULTS && report !== '0') fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 't', status: 'passed' }]));\nprocess.exit(Number(code));\n");
   // `second` adds an afterFix command of its own that writes a valid report and leaves no mark.
   const other = path.join(side, 'other.cjs').replace(/\\/g, '/');
   fs.writeFileSync(other, "require('fs').writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'u', status: 'passed' }]));\n");
@@ -82,5 +92,5 @@ export function tieredRepo({ exit = 0, extra = {}, report = true, second = false
     fs.writeFileSync(path.join(r.repo, '.harness/runs.jsonl'), `${JSON.stringify({ run: row, workflow: 'hornbook-task', deliveryLaunch: { claimBaseline: recorded } })}\n`);
     return base;
   };
-  return { ...r, tiers, commit, key, pin, letters: () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : ''), seen: () => fs.readFileSync(seen, 'utf8'), base: () => fs.readFileSync(`${seen}.base`, 'utf8') };
+  return { ...r, tiers, commit, key, pin, letters: () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : ''), seen: () => fs.readFileSync(seen, 'utf8'), base: () => fs.readFileSync(`${seen}.base`, 'utf8'), tree: () => fs.readFileSync(`${seen}.tree`, 'utf8') };
 }

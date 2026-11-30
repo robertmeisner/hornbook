@@ -1,7 +1,8 @@
 // DH-824: the quick check tier (QUICK, npm run test:quick), the HB_TEST_RESULTS list and the checkTiers of hornbook.json.
 // DH-931 and DH-1070: --changed runs the quick tier, changed test files, tests of changed source modules and affected text readers since HB_FULL_PASS_HEAD.
 // DH-969: and, when no whole-suite pass is proven, since HB_CHANGED_BASE, the claim baseline the gate checked.
-// DH-1204: and the tests that import a changed src/, bin/ or components/ module, directly or through another module.
+// DH-1204: and the tests that import a changed src/, bin/ or components/ module.
+// DH-1239: only the tests that import it directly, and the two-thirds cap counts the whole union including the quick tier.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -62,9 +63,10 @@ function run(dir, extra, ...args) {
   delete env.NODE_TEST_CONTEXT;
   delete env.HB_TEST_RESULTS;
   delete env.NODE_OPTIONS;
-  // The gate sets these two for the run that runs this file; a case names its own base through `extra`, or none.
+  // The gate sets these for the run that runs this file; a case names its own base or quick pass through `extra`, or none.
   delete env.HB_FULL_PASS_HEAD;
   delete env.HB_CHANGED_BASE;
+  delete env.HB_QUICK_PASS_TREE;
   Object.assign(env, extra);
   const r = spawnSync(process.execPath, [WRAPPER, ...args], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
   let ran = [];
@@ -82,7 +84,8 @@ test('--quick runs only the QUICK files', () => {
 // A git folder like fixture(): the base commit holds the first files, the next commit changes some and adds others.
 const git = (dir, ...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 function changedFixture() {
-  const dir = fixture({ [QUICK_ONLY]: true, 'test/a.test.mjs': true, 'test/b.test.mjs': false });
+  // The two unrelated passing files keep the union (quick tier plus the changed files) under two thirds of the suite.
+  const dir = fixture({ [QUICK_ONLY]: true, 'test/a.test.mjs': true, 'test/b.test.mjs': false, 'test/unrelated.test.mjs': true, 'test/unrelated2.test.mjs': true });
   git(dir, 'init', '-q');
   git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'base');
   const base = git(dir, 'rev-parse', 'HEAD');
@@ -104,7 +107,7 @@ test('--changed runs the quick tier and the test files changed since HB_FULL_PAS
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(r.ran, ['a.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
   assert.deepEqual(JSON.parse(fs.readFileSync(results, 'utf8')).map((x) => [x.id, x.status]).sort(), [['test/a.test.mjs', 'passed'], ['test/sub/c.test.mjs', 'passed'], [QUICK_ONLY, 'passed']].sort());
-  assert.match(r.out, /--changed: the quick tier plus 2 selected test file\(s\) \(changed test files, tests of changed source modules and affected text readers\) since /);
+  assert.match(r.out, /--changed: the quick tier plus 2 selected test file\(s\) \(changed test files, direct importers of changed source modules and affected text readers\) since /);
   // No change since that head: the quick tier alone.
   fs.rmSync(path.join(dir, 'ran.txt'));
   const none = run(dir, { HB_FULL_PASS_HEAD: git(dir, 'rev-parse', 'HEAD') }, '--changed');
@@ -121,7 +124,7 @@ test('--changed runs the whole suite when HB_FULL_PASS_HEAD is unset or not a co
     const r = run(dir, extra, '--changed');
     // The whole suite runs b.test.mjs, which fails, and no file outside its pattern (a hidden folder, or outside test/).
     assert.equal(r.status, 1, r.out);
-    assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
+    assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', 'unrelated.test.mjs', 'unrelated2.test.mjs', path.basename(QUICK_ONLY)].sort());
     assert.match(r.out, /--changed: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs/);
   }
   // The claim baseline is a base too, and an unusable one runs the whole suite as well, never just the quick tier (DH-969).
@@ -129,7 +132,7 @@ test('--changed runs the whole suite when HB_FULL_PASS_HEAD is unset or not a co
     fs.rmSync(path.join(dir, 'ran.txt'), { force: true });
     const r = run(dir, extra, '--changed');
     assert.equal(r.status, 1, r.out);
-    assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
+    assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', 'unrelated.test.mjs', 'unrelated2.test.mjs', path.basename(QUICK_ONLY)].sort());
   }
 });
 
@@ -143,7 +146,7 @@ test('--changed starts from HB_CHANGED_BASE, the claim baseline, across every co
   const ranOf = (extra) => { fs.rmSync(path.join(dir, 'ran.txt'), { force: true }); const r = run(dir, extra, '--changed'); assert.equal(r.status, 0, r.out); return r; };
   const since = ranOf({ HB_CHANGED_BASE: base });
   assert.deepEqual(since.ran, ['a.test.mjs', 'c.test.mjs', 'fix1.test.mjs', 'fix2.test.mjs', path.basename(QUICK_ONLY)].sort());
-  assert.match(since.out, new RegExp(`--changed: the quick tier plus 4 selected test file\\(s\\) \\(changed test files, tests of changed source modules and affected text readers\\) since ${base}`));
+  assert.match(since.out, new RegExp(`--changed: the quick tier plus 4 selected test file\\(s\\) \\(changed test files, direct importers of changed source modules and affected text readers\\) since ${base}`));
   // The later whole-suite pass is the base, and the claim baseline beside it is not read.
   const later = ranOf({ HB_CHANGED_BASE: base, HB_FULL_PASS_HEAD: pass });
   assert.deepEqual(later.ran, ['fix1.test.mjs', 'fix2.test.mjs', path.basename(QUICK_ONLY)].sort());
@@ -167,9 +170,9 @@ function rawFixture(files) {
 // A test file that imports the given module, so it records its run as body() does.
 const importerBody = (spec) => `import ${JSON.stringify(spec)};\n` + body(true);
 
-// DH-1204: a changed source module also selects the test files that import it, directly or through another module,
-// including a module bin/ or components/ holds and a module the change deletes.
-test('--changed selects the tests that import a changed source module, directly and through another module', () => {
+// DH-1204, DH-1239: a changed source module selects only the test files that import it directly, including a module bin/
+// or components/ holds and a module the change deletes. A test that reaches it only through another module is not selected.
+test('--changed selects only the tests that import a changed source module directly', () => {
   const { dir, write, commit } = rawFixture({
     'src/direct.mjs': 'export const direct = 1;\n',
     'src/mid.mjs': "import './direct.mjs';\nexport const mid = 2;\n",
@@ -180,12 +183,17 @@ test('--changed selects the tests that import a changed source module, directly 
   const base = git(dir, 'rev-parse', 'HEAD');
   write('src/direct.mjs', 'export const direct = 3;\n');
   commit('change src/direct.mjs');
-  assert.deepEqual(changedTests(base, dir), ['test/imports.test.mjs', 'test/transitive.test.mjs']);
-  // A deleted module still selects the tests that import it, including through another module.
+  assert.deepEqual(changedTests(base, dir), ['test/imports.test.mjs']);
+  // src/mid.mjs itself selects its direct importer, and not the test that reaches it only through src/direct.mjs.
+  const beforeMid = git(dir, 'rev-parse', 'HEAD');
+  write('src/mid.mjs', "import './direct.mjs';\nexport const mid = 4;\n");
+  commit('change src/mid.mjs');
+  assert.deepEqual(changedTests(beforeMid, dir), ['test/transitive.test.mjs']);
+  // A deleted module still selects the tests that import it directly.
   const beforeDelete = git(dir, 'rev-parse', 'HEAD');
   git(dir, 'rm', '-q', 'src/direct.mjs');
   commit('delete src/direct.mjs');
-  assert.deepEqual(changedTests(beforeDelete, dir), ['test/imports.test.mjs', 'test/transitive.test.mjs']);
+  assert.deepEqual(changedTests(beforeDelete, dir), ['test/imports.test.mjs']);
   // bin/ and components/ modules are roots too.
   write('components/part.mjs', 'export const part = 1;\n');
   write('bin/entry.mjs', 'export const entry = 1;\n');
@@ -198,7 +206,8 @@ test('--changed selects the tests that import a changed source module, directly 
   assert.deepEqual(changedTests(prefixes, dir), ['test/bin.test.mjs', 'test/comp.test.mjs']);
 });
 
-// DH-1204: the import graph never turns the tier into the whole suite by accident: past two thirds, the whole suite runs.
+// DH-1204, DH-1239: the import graph never turns the tier into the whole suite by accident: past two thirds, the whole
+// suite runs. The cap counts the union the tier would run, so its message names that whole selection.
 test('--changed runs the whole suite when the tests the changed modules reach are more than two thirds of it', () => {
   const { dir, write, commit } = rawFixture({
     'src/core.mjs': 'export const core = 1;\n',
@@ -214,7 +223,73 @@ test('--changed runs the whole suite when the tests the changed modules reach ar
   const r = run(dir, { HB_FULL_PASS_HEAD: base }, '--changed');
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', 'other.test.mjs']);
-  assert.match(r.out, /--changed: the tests of changed source modules are 3 of 4 test files, more than two thirds of the suite, so the whole suite runs since /);
+  assert.match(r.out, /--changed: the whole selection is 3 of 4 test files, more than two thirds of the suite, so the whole suite runs since /);
+});
+
+// DH-1239: the two-thirds cap counts every file --changed would run once: the quick tier, the mapped readers and the
+// changed and importer tests. Exactly two thirds keeps the union; past it the whole suite runs and the message says so.
+test('--changed caps the whole union of quick files, readers and selected tests', () => {
+  const capped = rawFixture({
+    'src/core.mjs': 'export const core = 1;\n',
+    [QUICK_ONLY]: body(true),
+    'test/a.test.mjs': importerBody('../src/core.mjs'),
+    'test/b.test.mjs': body(true),
+    'test/guide-links.test.mjs': body(true),
+    'test/o1.test.mjs': body(true),
+    'docs/designs/DH-2-backlog.md': 'An input\n',
+  });
+  const cappedBase = git(capped.dir, 'rev-parse', 'HEAD');
+  capped.write('src/core.mjs', 'export const core = 2;\n');
+  capped.write('test/b.test.mjs', body(true) + '// changed\n');
+  capped.write('docs/designs/DH-2-backlog.md', 'A changed input\n');
+  capped.commit('change an input, a test and a reader input');
+  // The quick file, the reader and the two selected tests are 4 of the 5 test files: more than two thirds.
+  const whole = run(capped.dir, { HB_FULL_PASS_HEAD: cappedBase }, '--changed');
+  assert.equal(whole.status, 0, whole.out);
+  assert.deepEqual(whole.ran, ['a.test.mjs', 'b.test.mjs', 'guide-links.test.mjs', 'o1.test.mjs', path.basename(QUICK_ONLY)].sort());
+  assert.match(whole.out, /--changed: the whole selection is 4 of 5 test files, more than two thirds of the suite, so the whole suite runs since /);
+
+  const exact = rawFixture({
+    'src/core.mjs': 'export const core = 1;\n',
+    [QUICK_ONLY]: body(true),
+    'test/a.test.mjs': importerBody('../src/core.mjs'),
+    'test/b.test.mjs': body(true),
+    'test/guide-links.test.mjs': body(true),
+    'test/o1.test.mjs': body(true),
+    'test/o2.test.mjs': body(true),
+    'docs/designs/DH-2-backlog.md': 'An input\n',
+  });
+  const exactBase = git(exact.dir, 'rev-parse', 'HEAD');
+  exact.write('src/core.mjs', 'export const core = 2;\n');
+  exact.write('test/b.test.mjs', body(true) + '// changed\n');
+  exact.write('docs/designs/DH-2-backlog.md', 'A changed input\n');
+  exact.commit('change an input, a test and a reader input');
+  // The same 4 files are exactly two thirds of the 6 test files, so only the union runs.
+  const union = run(exact.dir, { HB_FULL_PASS_HEAD: exactBase }, '--changed');
+  assert.equal(union.status, 0, union.out);
+  assert.deepEqual(union.ran, ['a.test.mjs', 'b.test.mjs', 'guide-links.test.mjs', path.basename(QUICK_ONLY)].sort());
+  assert.match(union.out, /--changed: the quick tier plus 3 selected test file\(s\)/);
+});
+
+// DH-1239: the stop check's quick tier already ran on this tree, so the changed tier does not run those files again.
+test('--changed omits quick files that already passed on this tree', () => {
+  const { dir, base } = changedFixture();
+  const tree = git(dir, 'rev-parse', 'HEAD^{tree}');
+  const ranWith = (extra) => {
+    fs.rmSync(path.join(dir, 'ran.txt'), { force: true });
+    const r = run(dir, { HB_CHANGED_BASE: base, ...extra }, '--changed');
+    assert.equal(r.status, 0, r.out);
+    return r;
+  };
+  const skipped = ranWith({ HB_QUICK_PASS_TREE: tree });
+  assert.deepEqual(skipped.ran, ['a.test.mjs', 'c.test.mjs']);
+  assert.match(skipped.out, /--changed: the quick tier already passed on this tree, so it is not run again; 2 selected test file\(s\)/);
+  assert.doesNotMatch(skipped.out, /the quick tier plus/);
+  for (const extra of [{}, { HB_QUICK_PASS_TREE: '0'.repeat(40) }]) {
+    const r = ranWith(extra);
+    assert.deepEqual(r.ran, ['a.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
+    assert.match(r.out, /--changed: the quick tier plus 2 selected test file\(s\)/);
+  }
 });
 
 const missedReaders = [
@@ -269,6 +344,8 @@ test('--changed selects the exact union for adds, deletes and both sides of a re
   const readers = ['guide-text', 'guide-links', 'backlog-skeleton', 'backlog-run', 'next-step', 'platform-support',
     'dh-1029-security-md', 'hornbook-workflow-names'];
   const dir = fixture({ [QUICK_ONLY]: true, ...Object.fromEntries(readers.map((name) => [`test/${name}.test.mjs`, true])),
+    // Four unrelated passing files keep the selected union (the quick tier plus the readers) under two thirds of the suite.
+    ...Object.fromEntries([1, 2, 3, 4].map((n) => [`test/filler${n}.test.mjs`, true])),
     'test/unrelated.test.mjs': false, 'test/sub/.hidden.test.mjs': false });
   const write = (name, data) => {
     const file = path.join(dir, name);
@@ -343,16 +420,17 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
   assert.deepEqual(missing, []);
 });
 
-// What a model step is told the gate runs after it: the check actually performed, and where the whole suite is still owed.
-test('the refusal for a model step names the afterFix tier, the claim baseline and the whole suite landing runs (DH-969)', () => {
-  assert.match(REFUSAL, /afterFix tier \(npm run test:changed\) the quick tier plus changed test files, tests of changed source modules and affected text readers, using the last proven whole-suite head or the claim baseline, else the whole suite, which landing runs again on the integrated result/);
+// What a model step is told the gate runs after it: the check actually performed, its bases and quick-skip, and where the
+// whole suite is still owed.
+test('the refusal for a model step names the afterFix tier, its bases and where the whole suite is owed (DH-969, DH-1239)', () => {
+  assert.match(REFUSAL, /afterFix tier \(npm run test:changed\) the quick tier \(unless its pass is proven on this tree\) plus changed test files, direct importers of changed source modules and affected text readers, using the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else the claim baseline, and the whole suite when the whole selection is more than two thirds of it, which landing runs again on the integrated result/);
   assert.doesNotMatch(REFUSAL, /runs the whole suite once after your step/);
 });
 
 test('--changed takes no other argument, like --quick (DH-931)', () => {
   assert.equal(argumentProblem(['--changed']), null);
   for (const args of [['--changed', 'test/a.test.mjs'], ['test/a.test.mjs', '--changed'], ['--changed', '--watch'], ['--changed', '--quick'], ['--quick', '--changed']]) {
-    assert.match(argumentProblem(args), /^npm test did not run: --(changed runs the quick tier plus changed test files, tests of changed source modules and affected text readers|quick runs the quick tier) alone and takes no other argument\./, args.join(' '));
+    assert.match(argumentProblem(args), /^npm test did not run: --(changed runs the quick tier plus changed test files, direct importers of changed source modules and affected text readers|quick runs the quick tier) alone and takes no other argument\./, args.join(' '));
   }
 });
 

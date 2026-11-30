@@ -711,3 +711,27 @@ test('a signal before the run id is printed saves the generated task branch proo
   assert.equal(proof.deliveryLaunch.task, 'DH-1');
   assert.match(proof.deliveryLaunch.branch, /^hb\/hornbook-task-\d+$/);
 });
+
+// DH-1237: a run hello that arrived before the case began (an earlier failed case leaves one) is never taken as the case's own.
+// The group's `before` runs ahead of the file's beforeEach, as the earlier case's leftover does.
+describe('a run hello left by an earlier case', () => {
+  let leftover, client;
+  before(async () => {
+    client = net.connect(PIPE);
+    client.on('error', () => {});
+    client.write(JSON.stringify({ role: 'run', pid: DEAD_PID, startTime: 'left over' }) + '\n');
+    leftover = await first(peers, arrived, (y) => y.pid === DEAD_PID, 'the left-over hello');
+    assert.ok(!leftover.taken, 'the hello is untaken when the group starts');
+  });
+  after(() => client.destroy());
+
+  test("a run hello left by an earlier case is not taken as this case's run", async (t) => {
+    const s = start(t);
+    const run = await s.peer('run');
+    assert.notEqual(run, leftover);
+    assert.notEqual(run.pid, DEAD_PID);
+    assert.ok(alive(run.pid), "the case's own run is the one taken");
+    s.signals.emit('SIGINT');
+    assert.equal((await s.done()).status, 'cancelled');
+  });
+});

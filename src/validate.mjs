@@ -3,6 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { ARCHON_DISABLED, archonEnv } from './archon.mjs';
 import { PROVIDER_RECEIPTS, engineHome, engineTag, providerReceipts } from './archon-home.mjs';
+import { checkGateRules, checkSessionRules } from './build.mjs';
+import { CLAUDE_STRIPPED } from './claude-config.mjs';
+import { providerProfileFacts } from './host.mjs';
+import { parseNodes } from './models.mjs';
+import { workflowLayout } from './names.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { install, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
@@ -41,26 +46,29 @@ function reuseProvider(receipt, intoHome) {
   return true;
 }
 
-// Every provider the release can run on: its default and configured providers plus each provider its step mapping
-// names, so a provider a workflow's steps use is seeded even when archon.providers does not list it.
-function releaseProviders(release) {
+// Every provider the release can run on: its default and configured providers plus each provider its step mapping and
+// its checked provider profiles name, so a provider a workflow's steps use is seeded even when archon.providers does not
+// list it. `profiles` is the verified bundle (providerProfileFacts), never an unchecked copy.
+export function releaseProviders(release, profiles = release.providerProfiles) {
   const archon = release.archon ?? {};
   const mapped = Object.values(archon.models ?? {}).flatMap((nodes) => Object.values(nodes ?? {}).map((pick) => pick?.provider));
-  return [...new Set([...(archon.providers ?? []), archon.provider, ...mapped].filter((id) => typeof id === 'string' && id))];
+  const profiled = (profiles?.profiles ?? []).flatMap((profile) => profile.providers ?? []);
+  return [...new Set([...(archon.providers ?? []), archon.provider, ...mapped, ...profiled].filter((id) => typeof id === 'string' && id))];
 }
 
 // The candidate's providers for its own tag, verified and copied from the selected engine's home into the disposable
 // home validation uses, so the live home is never opened or written.
-function seedProviders(release, home) {
+export function seedProviders(release, home, profiles = release.providerProfiles) {
   const version = release.tools?.archon?.version;
-  const wanted = releaseProviders(release);
-  if (!version || !wanted.length) return;
+  const wanted = releaseProviders(release, profiles);
+  if (!version || !wanted.length) return wanted;
   const source = engineHome(version);
   const receipts = providerReceipts(source);
   for (const provider of wanted) {
     const receipt = receipts.find((r) => r.id === provider && r.tag === engineTag(version));
     if (receipt) reuseProvider(receipt, home);
   }
+  return wanted;
 }
 
 // A program that could not be started has no output to show, so the step says what is missing and what to do.
@@ -77,6 +85,9 @@ function loadInClaude(dir, release, runCommand) {
     const trusted = fs.realpathSync.native(dir).replaceAll('\\', '/');
     fs.writeFileSync(path.join(config, '.claude.json'), JSON.stringify({ projects: { [trusted]: { hasTrustDialogAccepted: true } } }));
     const env = { ...process.env, CLAUDE_CONFIG_DIR: config };
+    // A profiled candidate is checked by references alone (DH-1169): the probe keeps no ambient credential, routing or
+    // model override, so a real account can never reach it.
+    if (release.providerProfiles) for (const key of CLAUDE_STRIPPED) delete env[key];
     const res = runCommand('claude', ['-p', 'x', '--output-format', 'stream-json', '--verbose', '--include-hook-events', '--max-turns', '1'], { cwd: dir, env, allowFail: true });
     if (res.error) {
       const cause = startFailure('claude', res.error);
@@ -120,13 +131,34 @@ export function validateRelease(releaseDir, runCommand = run) {
       const load = loadInClaude(dir, release, runCommand);
       step('claude session loads plugins and hooks', load.problems.length === 0, load.problems.join('; '), load.cause);
     }
+    // The provider set comes from the checked bundle: the hashed authority is verified against release.json and each
+    // variant's bytes and facts before any provider is seeded.
+    let profiles = null;
+    if (release.providerProfiles) {
+      try { profiles = providerProfileFacts(release, releaseDir, { checkGateRules, checkSessionRules, parseNodes }); }
+      catch (err) { step('provider profiles', false, err.message); }
+    }
     if (!release.tools?.archon) step('archon validate', false, 'the release pins no Archon tool; add an archon tool component to the manifest');
     else if (toolInstalled('archon', release.tools.archon)) {
-      seedProviders(release, archonDir);
-      for (const workflow of Object.keys(release.gates)) {
-        const res = run(toolPath('archon', release.tools.archon), ['validate', 'workflows', workflow, '--cwd', dir], { allowFail: true, env: archonEnvironment });
+      seedProviders(release, archonDir, profiles);
+      const bin = toolPath('archon', release.tools.archon);
+      const validateWorkflow = (name, label) => {
+        const res = run(bin, ['validate', 'workflows', name, '--cwd', dir], { allowFail: true, env: archonEnvironment });
         const clean = res.ok && !/\bWARN(ING)?\b/.test(res.stdout + res.stderr);
-        step(`archon validate ${workflow}`, clean, clean ? '' : res.stdout + res.stderr);
+        step(`archon validate ${label}`, clean, clean ? '' : res.stdout + res.stderr);
+      };
+      for (const workflow of Object.keys(release.gates)) validateWorkflow(workflow, workflow);
+      // Each variant is validated in the disposable project with the pinned engine, under its own profile name, so a
+      // render that fails the engine's check names the profile rather than the conventional workflow.
+      for (const profile of profiles?.profiles ?? []) {
+        for (const workflow of Object.keys(profile.variants ?? {})) {
+          const target = path.join(dir, workflowLayout(dir).installed, workflow, `${workflow}.yaml`);
+          const variant = path.join(releaseDir, 'provider-profiles', profile.id, `${workflow}.yaml`);
+          let saved;
+          try { saved = fs.readFileSync(target); fs.copyFileSync(variant, target); }
+          catch (err) { step(`archon validate ${profile.id}/${workflow}`, false, err.message); continue; }
+          try { validateWorkflow(workflow, `${profile.id}/${workflow}`); } finally { fs.writeFileSync(target, saved); }
+        }
       }
     } else step('archon validate', false, release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run hb tools');
   } catch (err) {

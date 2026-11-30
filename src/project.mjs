@@ -557,7 +557,10 @@ export function activate(project, id, { force = false, action = 'activate', igno
   // activatedBy: the hb that made this release active. A rollback activates an older release on purpose; the release
   // gate takes the hb that did it as current, so the project's own recovery step does not lock the project.
   // stepCaps is the release's derived step-cap record, which a recovery rebuild reproduces instead of deriving again (DH-1051).
-  writeJsonAtomic(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(release.stepCaps && { stepCaps: release.stepCaps }), ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
+  // providerProfileCaps records the per-profile caps the variants were rendered with, so a recovery rebuild reproduces
+  // them instead of deriving again after the run history changes (DH-1169).
+  const providerProfileCaps = release.providerProfiles?.profiles ? Object.fromEntries(release.providerProfiles.profiles.map((p) => [p.id, p.stepCaps])) : null;
+  writeJsonAtomic(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(release.stepCaps && { stepCaps: release.stepCaps }), ...(providerProfileCaps && { providerProfileCaps }), ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
   onSwitch(id);
   fs.rmSync(pendingFile(project));
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),

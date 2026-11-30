@@ -7,7 +7,7 @@ import { checkLimitSeconds, loadManifest, PROTOTYPE_KEYS, readProjectManifest, w
 import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, currentWorkflow, workflowMigration } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
-import { MODELS_FILE, applyModels, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
+import { MODELS_FILE, PROFILES_FILE, applyModels, compileProfiles, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
@@ -685,7 +685,7 @@ export function workflowDescription(yaml, file) {
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
 // so every round instance inherits its logical node's provider. It renders from the source files each time, so a
 // learning render (`write: false`, DH-1051) reads the same sources the final one does and writes nothing.
-function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd, nodeCore, { caps, write = true } = {}) {
+function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd, nodeCore, { caps, write = true, sourceText, dest } = {}) {
   const { provider, workflowSkills = [] } = manifest.archon;
   const gates = {};
   const sessions = {};
@@ -693,9 +693,12 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
   const descriptions = {};
   const steps = {};
   const dir = path.join(releaseDir, WORKFLOW_LAYOUT.release);
-  const files = walk(dir).filter((x) => x.endsWith('.yaml'));
+  const outDir = dest ?? dir;
+  const files = sourceText ? Object.keys(sourceText).map((workflow) => `${workflow}.yaml`) : walk(dir).filter((x) => x.endsWith('.yaml'));
   const name = (f) => path.basename(f, '.yaml');
-  const sources = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n')]));
+  const sources = sourceText
+    ? Object.fromEntries(files.map((f) => [f, sourceText[name(f)]]))
+    : Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n')]));
   const models = mapping && resolveModels(mapping, Object.fromEntries(files.map((f) => [name(f), sources[f]])), manifest.archon, agents);
   const jev = manifest.jev === true;
   for (const f of files) {
@@ -732,9 +735,41 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
     gates[name(f)] = checkGateRules(f, text);
     sessions[name(f)] = checkSessionRules(f, text);
     descriptions[name(f)] = workflowDescription(text, f);
-    if (write) writeFile(path.join(dir, f), text);
+    if (write) writeFile(path.join(outDir, f), text);
   }
   return { gates, models, sessions, sessionFallbacks, descriptions, steps };
+}
+
+// The pristine workflow sources of a release folder, before any render writes over them: { name: source text }.
+function workflowSources(dir) {
+  const root = path.join(dir, WORKFLOW_LAYOUT.release);
+  return Object.fromEntries(walk(root).filter((f) => f.endsWith('.yaml'))
+    .map((f) => [path.basename(f, '.yaml'), fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n')]));
+}
+
+// The provider-profile bundle (DH-1169): each allowed profile rendered from the same pristine workflow sources as the
+// conventional render, its step caps derived from this project's runs by the variant's own binding, and its variant
+// bytes hashed beside the resolved routing, efforts, gates and sessions. `recordedCaps` reproduces a build's caps on
+// recovery instead of deriving them from later runs.
+function renderProfiles(manifest, projectDir, releaseDir, pristine, tokens, agents, stepUsd, nodeCore, recordedCaps) {
+  const compiled = compileProfiles(manifest, pristine, agents);
+  if (!compiled) return null;
+  const runs = journalRuns(projectDir);
+  const profiles = compiled.profiles.map((profile) => {
+    const dest = path.join(releaseDir, 'provider-profiles', profile.id);
+    let stepCaps = recordedCaps?.[profile.id];
+    if (stepCaps === undefined) {
+      const steps = renderWorkflows(manifest, releaseDir, tokens, profile.mapping, agents, stepUsd, nodeCore, { write: false, sourceText: pristine, dest }).steps;
+      stepCaps = Object.fromEntries(Object.entries(steps).map(([workflow, stepsOf]) => [workflow, capsForSteps(stepsOf, measuredSamples(runs, workflow), stepUsd)]));
+    }
+    const facts = renderWorkflows(manifest, releaseDir, tokens, profile.mapping, agents, stepUsd, nodeCore, { caps: renderedCaps(stepCaps), sourceText: pristine, dest });
+    const variants = Object.fromEntries(Object.keys(pristine).map((workflow) => [workflow, hashFile(path.join(dest, `${workflow}.yaml`))]));
+    return {
+      id: profile.id, modelClass: profile.modelClass, accounts: profile.accounts, providers: profile.providers, efforts: profile.efforts,
+      models: facts.models, gates: facts.gates, sessions: facts.sessions, sessionFallbacks: facts.sessionFallbacks, variants, stepCaps,
+    };
+  });
+  return { failover: compiled.failover, profiles };
 }
 
 // archon.workflowPlugins names plugin components; the ones Claude workflow steps load are those enabled and built for Claude.
@@ -770,7 +805,7 @@ export async function buildRelease(dir, options = {}) {
 // Recovery-only layouts (recoverRelease's tries, never a new release): `noPlan` is the layout without claude/hb-core/policy-core-parts.json,
 // as releases built from DH-777 (0.12.193) until DH-1011 hold it; `noCore` is the layout without claude/hb-core/policy-core.md, as releases
 // built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps } = {}, own = false) {
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps } = {}, own = false) {
   const resolved = own ? loadManifest(dir) : undefined;
   if (own) {
     const id = releaseId(resolved);
@@ -908,6 +943,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   let modelSource = null;
   let modelSetIgnored;
   let descriptions = {};
+  let profileBundle = null;
   if (workflows) {
     // A project's own workflow-models.yaml wins over the manifest's modelSet.
     const file = readModels(dir, providerTable(manifest));
@@ -945,6 +981,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       workflowPlugins: `[${workflowPlugins.map((p) => JSON.stringify(`${p.name}@skills-dir`)).join(', ')}]`,
       implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     });
+    // Before the conventional render writes over them, so every profile renders from the same sources it did.
+    const pristine = workflowSources(tmp);
     // DH-1051: the caps follow what each step has cost in this project's newest passed runs, and they are release content,
     // so a first render with the configured caps alone learns each workflow's capped Claude steps; the record then goes
     // into the limits file, whose hash the second render's core digest carries. A recovery rebuild reproduces the record
@@ -956,6 +994,11 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     }
     writeJson(path.join(tmp, LIMITS_FILE), stepCaps ? { ...limits, stepCaps } : limits);
     ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, { caps: renderedCaps(stepCaps) }));
+    // The profile variants live outside the installed workflow tree, so ordinary discovery keeps seeing the conventional render only.
+    if (manifest.providerProfiles) {
+      profileBundle = renderProfiles(manifest, dir, tmp, pristine, renderTokens(), agents, limits.stepUsd, node.text, profileCaps);
+      writeJson(path.join(tmp, PROFILES_FILE), profileBundle);
+    }
   } else {
     writeJson(path.join(tmp, LIMITS_FILE), limits);
   }
@@ -996,6 +1039,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     ...(checksNone && { checks: 'none' }),
     improvement: manifest.improvement ?? null, jev, estimate,
     ...(stepCaps && { stepCaps }),
+    // The mirror of the hashed bundle in provider-profiles.json; host verification refuses a disagreement (DH-1169).
+    ...(profileBundle && { providerProfiles: profileBundle }),
     // The release commands as the manifest sets them, so hb release can name a change to them (DH-1041); release.include
     // is a staging path, not a command.
     release: { checks: manifest.release?.checks ?? {}, after: manifest.release?.after ?? [] },
@@ -1058,7 +1103,7 @@ export async function recoverRelease(project) {
   const rebuild = async (layout) => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
     temps.push(temp);
-    const result = await buildRelease(project, { outDir: temp, recovery: true, stepCaps: active.stepCaps ?? null, ...layout });
+    const result = await buildRelease(project, { outDir: temp, recovery: true, stepCaps: active.stepCaps ?? null, profileCaps: active.providerProfileCaps ?? null, ...layout });
     const release = readJson(path.join(result.dir, 'release.json'));
     const rebuiltLock = readJson(path.join(result.dir, RELEASE_LOCK));
     return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;

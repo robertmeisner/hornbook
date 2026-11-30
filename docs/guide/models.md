@@ -65,6 +65,47 @@ To switch to `terra-sol-api`, first use a Hornbook builder that ships it: `hb do
 
 `hb doctor` prints one `models:` line with the active source (`workflow-models.yaml`, `set:<name>` or the default profile), the available set names and the override file `workflow-models.yaml`, which wins over `modelSet`. It suppresses the stale `modelSet` warning only while the active release was built from that file and the override file is still present; checks drift still warns.
 
+<a name="provider-profiles"></a>
+
+**Provider profiles.** A project can prepare several approved accounts and models before work starts, and have `hb build` compile each into one verified release. Launch selection between the profiles is DH-1170 and is not part of this release; until it lands, an unlabelled profile (`modelClass` omitted) can be selected by hand. The optional `providerProfiles` policy is inherited whole from an `extends` base, or replaced whole when the project supplies its own; it is never merged key by key.
+
+```json
+"providerProfiles": {
+  "profiles": {
+    "personal": {
+      "modelSet": "claude-only",
+      "modelClass": "frontier",
+      "accounts": { "claude": { "claudeConfigDir": "/srv/accounts/claude-personal" } }
+    },
+    "work": {
+      "modelSet": "work-claude",
+      "modelClass": "frontier",
+      "accounts": { "claude": { "apiKeyEnv": { "anthropic": "WORK_ANTHROPIC_API_KEY" } } }
+    },
+    "gpt": {
+      "mapping": { "default": "codex/gpt-6.2-sol high" },
+      "accounts": { "codex": { "codexHome": "/srv/accounts/codex-work" } }
+    },
+    "pi": {
+      "mapping": { "default": "pi/openai/gpt-6.1-terra" },
+      "accounts": { "pi": { "apiKeyEnv": { "openai": "WORK_OPENAI_API_KEY" } } }
+    }
+  },
+  "allowed": ["personal", "work", "gpt", "pi"],
+  "failover": true
+}
+```
+
+- `profiles` maps each profile id (lower-case letters, digits and `-`) to a definition. A definition sets exactly one of a shipped `modelSet` or a flat inline `mapping` of `key: value` pairs, with the same default, step, workflow and effort rules and the same `archon.effort` fallback as `workflow-models.yaml`; `mapping` is a JSON object, not a file. An optional nonblank `modelClass` label and the resolved effort map travel with the compiled profile for DH-1173.
+- `allowed` is a nonempty ordered list of distinct defined ids. `hb build` compiles only these, in list order; `failover` is `true` or `false` and defaults to `false`. A profile that `allowed` does not name is still validated but not built.
+- `accounts` holds references only, never a secret value. An absolute `claudeConfigDir` is required for a profile whose mapping has Claude subscription steps; an absolute `codexHome` for Codex steps; and for each keyed Pi vendor a step uses, `apiKeyEnv.<vendor>` names the environment variable the child variable takes its value from (the child is the one the provider table declares, `OPENAI_API_KEY` for the shipped openai vendor). A keyless vendor is omitted.
+- The `work-claude` set is the API route: it requires `accounts.claude.apiKeyEnv.anthropic` as the source of the child's `ANTHROPIC_API_KEY` and excludes `claudeConfigDir`. DeepSeek profiles keep the single-route rule and `DEEPSEEK_API_KEY`, and take no `accounts.claude`.
+- A profile that needs a reference it lacks, or gives one that conflicts (for example both fields, a relative folder, or an unknown vendor), fails the build with an error that names the profile and field and never repeats a supplied value. Build and candidate validation use only the references: no credential is read.
+
+**What the build writes.** Each allowed profile is rendered from the same pristine workflow sources as the conventional release, so its provider-specific prompts and plugins, session rules, gate contracts and step caps follow its own models. The variants live under `provider-profiles/<profile>/<workflow>.yaml` in the release, outside the installed workflow tree: ordinary discovery, protected rechecks and the conventional render and metadata stay exactly as they are, and `workflow-models.yaml` still takes precedence over `modelSet` there. An unprofiled build keeps its existing layout. The ordered roster, normalized account references, variant bytes, effective provider/model bindings, efforts, gates, sessions and step caps are written to `provider-profiles.json` inside the release content hash; `release.json` carries a mirror that host verification refuses unless it equals that hashed authority, and each variant is checked against its recorded bytes and facts. A missing active release rebuilds from the pinned inputs and the caps recorded at activation, so later run history cannot change the bundle it reproduces. Candidate validation (`hb validate`, and `hb upgrade`) seeds the deduplicated union of every profile's required providers and the conventional render's providers into its disposable engine home, validates each variant under `<profile>/<workflow>`, and runs its Claude probe without ambient credentials or routing overrides.
+
+**Setup.** Prepare each account outside the repository: an absolute Claude config folder signed in for the subscription, an absolute `CODEX_HOME` with its own sign-in for Codex, and the source variables for each Pi vendor (for example `WORK_OPENAI_API_KEY`). Nothing is saved by hb; the release holds only names and paths. Adding `pi` to `agents` and each vendor to `providers` works as it does for a single mapping.
+
 The sets live in the builder's `model-sets/` folder, use the same syntax and get the same checks as the file. An error names the set instead of the file, for example `model set openai-only:2: default maps it to codex`. A set without an effort uses `archon.effort`, so loop steps keep their effort in any project; a task card's `effort` replaces it for that task's `hornbook-task` run, except on a step the mapping gives another effort. `mix` names the default workflows, so a project with other workflows gets a `no workflow` or `matches no AI node` error and writes its own file. `terra-haiku` names the `hornbook-groom` draft step, so it needs that workflow in the same way. A project's workflow-models.yaml wins over `modelSet`; `hb build` then prints `modelSet <name> ignored: workflow-models.yaml takes precedence` to stderr. `hb build` reports where the mapping came from as `modelSource`, `set:<name>` or `workflow-models.yaml`, and `release.json` (`archon.modelSource`) and the run record keep it, so runs can be compared per set. Changing the source gives the release a new content hash. `modelSet` is inherited from an `extends` profile, and `null` clears it.
 
 **DeepSeek.** `deepseek-only` runs the steps in Claude Code against DeepSeek's Anthropic-compatible API, which costs far less than Claude or OpenAI. Set your DeepSeek key as `DEEPSEEK_API_KEY` in your environment, not in a file; the harness never writes it down, and `hb run` stops before Archon starts when it is not set. Archon cannot give one step its own endpoint or key, so `hb run` points the whole Archon process at `https://api.deepseek.com/anthropic`: it passes the key as `ANTHROPIC_AUTH_TOKEN`, sets Claude Code's background and subagent models to `deepseek-flash`, and removes any Anthropic credential, for that process only. A release therefore cannot mix DeepSeek with other steps: when some AI steps are on a `claude/deepseek-*` model and others are not, `hb build` fails and names both groups. Runs started from `hb serve` are not covered, because Archon's web server keeps its own environment. Claude plugins, hooks and skills still load, because the steps still run in Claude Code. DeepSeek has no per-key spending limit; it refuses requests once the prepaid balance is spent. Every DeepSeek step is priced from the tokens it recorded and DeepSeek's published table, read from `api-docs.deepseek.com/quick_start/pricing` on 2026-11-30: cache hit 0.006 peak / 0.003 off-peak, cache miss 0.30 / 0.15, and output 1.20 / 0.60 USD per 1M tokens. Peak is 01:00-04:00 and 06:00-10:00 UTC, Monday to Friday; every other hour is off-peak at half the peak price. The Claude CLI reports DeepSeek steps at Anthropic list prices, so `run-record.json` keeps that figure as `cliEstimateUsd`, labelled as an estimate and counted by no cap, while the run's `costUsd`, `hb metrics`, the cost page and the spend caps use the table price. A step whose token split is missing or invalid keeps the CLI figure, and records and cost-page rows made before this change, or by a run started outside `hb run`, keep the CLI figure too.

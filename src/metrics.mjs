@@ -92,9 +92,9 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       journal.invalid++;
       continue;
     }
-    // Delivery intents can be recorded before a run ID exists.
+    // Delivery intents and a pre-spawn profile selection can be recorded before a run ID exists.
     if (!row.run) {
-      if (!row.deliveryLaunch || row.verdict !== undefined) journal.invalid++;
+      if (!(row.deliveryLaunch || row.launchPending) || row.verdict !== undefined) journal.invalid++;
       continue;
     }
     const observation = { run: row.run, workflow: workflowOf(row.workflow), at: timestamp(row.at), attempt: row.attempt ?? null };

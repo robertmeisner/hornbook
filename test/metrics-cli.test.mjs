@@ -268,6 +268,14 @@ test('final verdicts survive paused status and malformed journal updates', async
   assert.deepEqual(runs.map(({ run, verdict }) => [run, verdict]), [['stopped', 'blocked']]);
 });
 
+test('a pre-spawn profile intent is a valid journal row, so coverage stays complete', async () => {
+  const { readMetricSources } = await import('../src/metrics.mjs');
+  const f = fixture('prelaunch-profile');
+  f.append({ launchPending: 'launch-1', workflow: 'profile-demo', profile: { id: 'work', variant: 'a'.repeat(64), source: 'b'.repeat(64) }, at: start });
+  const { coverage } = readMetricSources(f.project);
+  assert.equal(coverage.journal.invalid, 0);
+});
+
 test('conflicting launch workflows and shared ID-less artifacts leave coverage gaps', async () => {
   const { readMetricSources } = await import('../src/metrics.mjs');
   const f = fixture('conflicting-bindings');

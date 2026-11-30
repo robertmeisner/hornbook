@@ -174,9 +174,10 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     // The private route's Git view goes to the Archon child only; the supervisor's own queries never see it.
     ...(prep.view && { view: prep.view }),
   };
-  // Host evidence written before the supervisor or Archon starts, bound to this launch id and repeated on the launch
-  // line once Archon names the run, so the selection can be correlated with the exact run (DH-1170).
-  if (prep.profile) writeDeliveryLine(project, { launch, workflow, profile: prep.profile, at: new Date().toISOString() });
+  // Host evidence written before the supervisor or Archon starts, bound to this launch id by a key of its own: a `launch`
+  // key would match the launch-line lookup before Archon names the run and leave its `run` undefined. The supervisor's
+  // launch line repeats the profile with `launch` and the run id, so the two correlate (DH-1170).
+  if (prep.profile) writeDeliveryLine(project, { launchPending: launch, workflow, profile: prep.profile, at: new Date().toISOString() });
   let child;
   let attempt;
   try {

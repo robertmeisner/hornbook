@@ -235,6 +235,59 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.equal(supervisionOf(p, UUID).state, 'supervised');
   });
 
+  // DH-1170 B1: the pre-spawn profile evidence must not be mistaken for the launch line. The release records a
+  // run-time profile selection, so an omitted or explicit --profile composes its variant source before the supervisor
+  // starts; the run is confirmed only from the supervisor's own line.
+  test('a profiled fresh launch is confirmed from Archon and records its profile in both evidence rows', async (t) => {
+    const rel = path.join(p, '.harness/releases/test');
+    const releaseFile = path.join(rel, 'release.json');
+    const savedRelease = fs.readFileSync(releaseFile, 'utf8');
+    const text = 'name: profile-demo\nnodes:\n  - id: plan\n    provider: claude\n    model: opus\n    prompt: plan\n';
+    const variant = path.join(rel, 'provider-profiles/work/profile-demo.yaml');
+    const rosterFile = path.join(rel, 'provider-profiles.json');
+    const installed = path.join(p, '.archon/workflows/hornbook/profile-demo/profile-demo.yaml');
+    for (const file of [variant, installed]) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); }
+    const roster = {
+      runtime: 'profile-selection', failover: false,
+      profiles: [{
+        id: 'work', modelClass: 'frontier',
+        accounts: { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'WORK_CLAUDE_KEY' } } } },
+        providers: ['claude'], efforts: { 'profile-demo': { plan: 'high' } },
+        models: { 'profile-demo': { plan: { provider: 'claude', model: 'opus', effort: 'high' } } },
+        gates: { 'profile-demo': [] }, sessions: { 'profile-demo': {} }, variants: { 'profile-demo': hashFile(variant) }, stepCaps: {},
+      }],
+    };
+    const release = JSON.parse(savedRelease);
+    release.archon = { ...release.archon, effort: release.archon?.effort ?? 'high', models: { ...(release.archon?.models ?? {}), 'profile-demo': { plan: { provider: 'claude', model: 'opus', effort: 'high' } } } };
+    release.providerProfiles = roster;
+    fs.writeFileSync(rosterFile, JSON.stringify(roster));
+    fs.writeFileSync(releaseFile, JSON.stringify(release));
+    const savedKey = process.env.WORK_CLAUDE_KEY;
+    process.env.WORK_CLAUDE_KEY = 'synthetic-work-key';
+    t.after(() => {
+      fs.writeFileSync(releaseFile, savedRelease);
+      for (const file of [variant, rosterFile, installed]) fs.rmSync(file, { force: true });
+      if (savedKey === undefined) delete process.env.WORK_CLAUDE_KEY; else process.env.WORK_CLAUDE_KEY = savedKey;
+    });
+    const r = await launch('profile-demo', { profile: 'work' });
+    assert.ok(r.started, JSON.stringify(r));
+    assert.deepEqual([r.started.run, r.started.workflow], [UUID, 'profile-demo']);
+    const rows = runsLines();
+    const pending = rows.find((row) => row.launchPending);
+    assert.ok(pending, 'the pre-spawn profile evidence');
+    assert.equal(pending.run, undefined, 'the pre-spawn row is not a launch line');
+    assert.equal(pending.profile.id, 'work');
+    const line = rows.find((row) => row.launch === r.started.launch && row.run === UUID);
+    assert.ok(line, 'the supervisor wrote the launch line');
+    assert.deepEqual(line.profile, pending.profile);
+    assert.equal(line.profile.variant, hashFile(variant));
+    // The run's own source is the compiled variant, not the installed conventional workflow.
+    const argv = calls('run')[0];
+    const at = argv.indexOf('--workflow-source');
+    assert.ok(at > 0, JSON.stringify(argv));
+    assert.equal(fs.readFileSync(path.join(argv[at + 1], '.archon/workflows/hornbook/profile-demo/profile-demo.yaml'), 'utf8'), text);
+  });
+
   // DH-1152 B1: the supervisor is started with the launch environment, whose ARCHON_HOME is the selected engine's home.
   // Its own reads must keep that home; deriving the legacy base pairs the selected engine with the 0.14.0 store.
   test("the supervisor reads through the run's own engine home", async () => {

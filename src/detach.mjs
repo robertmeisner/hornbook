@@ -163,7 +163,8 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, actor: opts.actor,
     ...(prep.boundary ? { boundary: prep.boundary } : { args: [...prep.where, prep.message] }),
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, billing: prep.billing, log, timing,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, billing: prep.billing,
+    ...(prep.deepseek && { deepseek: true }), log, timing,
     // The supervisor owns the run message folder and the per-run workflow source once it starts; it removes them when
     // Archon exits.
     ...(prep.messageFile && { messageDir: prep.messageFile.dir }),
@@ -343,7 +344,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     // reads its id from Archon's output.
     argv: adopt ? ['workflow', 'run', workflow, argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
     expectedRun: adopt ? null : prep.runId,
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, billing: prep.billing,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, billing: prep.billing, ...(prep.deepseek && { deepseek: true }),
     deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing,
     // An adopted run is a new run and records its folder; a resumed one keeps the line of its original launch.
     ...(adopt && prep.claudeConfig && { claudeConfig: prep.claudeConfig }),
@@ -409,7 +410,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
           if (detail.working_path !== prep.workingPath) return fail(`the adopted run works at ${detail.working_path ?? 'no path'}, not the original worktree ${prep.workingPath}`, line.run);
           const at = new Date().toISOString();
           appendRunsLine(project, { ...row, state: 'started', continuedBy: line.run, at });
-          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', billing: prep.billing, actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
+          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', billing: prep.billing, ...(prep.deepseek && { deepseek: true }), actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
           return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
         }
       }
@@ -427,7 +428,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       || (detail.started_at ?? null) !== prep.before.startedAt
       || (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(',') !== prep.before.nodes)) {
       // The recovered supervisor replaces the original one as the run's watcher; its line is what --cancel connects to.
-      appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, billing: prep.billing, actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
+      appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, billing: prep.billing, ...(prep.deepseek && { deepseek: true }), actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
       return { started: { run: prep.runId, workflow, status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
     }
@@ -489,7 +490,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // diagnostics.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, billing, messageDir, workflowSourceDir, timing, boundary, view, attempt, actor } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, billing, deepseek, messageDir, workflowSourceDir, timing, boundary, view, attempt, actor } = spec;
   // The detached launcher created the run message folder and the per-run workflow source and hands them to this supervisor,
   // which removes them after Archon has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -567,7 +568,7 @@ export async function supervise() {
     }
     runId = id;
     if (view) restoreBaseView(project, view, args?.[1]);
-    appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore, ...(billing && { billing }),
+    appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore, ...(billing && { billing }), ...(deepseek && { deepseek: true }),
       ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }),
       ...(boundary && { stepBoundary: boundary.dir }),
       ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),

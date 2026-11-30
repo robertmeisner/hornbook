@@ -1,4 +1,5 @@
 import { sharedWorkflowFile, currentWorkflow } from './names.mjs';
+import { deepseekPrice, isDeepseekStep } from './deepseek.mjs';
 // Spend limits: what a run and a day may cost, and the spend Archon reports. Pure functions of Archon's JSON,
 // except releaseLimits, which reads one file.
 import path from 'node:path';
@@ -65,30 +66,39 @@ export function chargeMode(providers = [], env = {}) {
 }
 
 // One run's charged USD and list-price estimate. A subscription run's provider-reported USD is the estimate, an API
-// route's is the charge; `usd` stays their total, the figure the reports and run records always carried.
+// route's is the charge; `usd` stays their total, the figure the reports and run records always carried. A DeepSeek AI
+// node is charged its table price, and its Claude CLI figure is kept apart as `cliEstimateUsd`, which no cap counts.
 export function runSpend(detail, billing = 'charged') {
   const spend = { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, nodes: {}, unmetered: [], last: null };
   const add = (value) => { if (billing === 'estimate') spend.estimateUsd += value; else spend.chargedUsd += value; };
   let lastEnd = -Infinity;
+  let cliEstimateUsd = null;
   for (const n of detail?.nodes ?? []) {
     if (!AI.has(n.execution?.node?.kind)) continue;
     const { costUsd, tokens } = n.execution.spend ?? {};
     const usd = costUsd?.source === 'provider' ? Number(costUsd.value) || 0 : null;
     const tok = tokens?.source === 'provider' ? (Number(tokens.value?.input) || 0) + (Number(tokens.value?.output) || 0) : null;
+    const binding = n.execution?.binding;
+    const deepseek = isDeepseekStep({ provider: binding?.provider, model: binding?.model?.requested });
+    const priced = deepseek
+      ? deepseekPrice(tokens?.source === 'provider' ? { input: tokens.value?.input, cacheRead: tokens.value?.cacheRead, output: tokens.value?.output } : null, n.startedAt)
+      : null;
     const finished = FINISHED.has(n.state);
     if (finished) {
       const end = (Date.parse(n.startedAt) || 0) + (Number(n.durationMs) || 0);
       if (end >= lastEnd) { lastEnd = end; spend.last = n.nodeId; }
     }
+    if (deepseek && usd !== null) cliEstimateUsd = (cliEstimateUsd ?? 0) + usd;
     if (usd === null && tok === null) {
       if (finished) spend.unmetered.push(n.nodeId);
       continue;
     }
-    spend.nodes[n.nodeId] = { usd: usd ?? 0, tokens: tok ?? 0 };
-    add(usd ?? 0);
+    spend.nodes[n.nodeId] = { usd: priced ?? usd ?? 0, tokens: tok ?? 0, ...(deepseek && { cliEstimateUsd: usd }) };
+    add(priced ?? usd ?? 0);
     spend.tokens += tok ?? 0;
   }
   spend.usd = spend.chargedUsd + spend.estimateUsd;
+  if (cliEstimateUsd !== null) spend.cliEstimateUsd = cliEstimateUsd;
   return spend;
 }
 
@@ -105,9 +115,10 @@ export function weighedRunTokens(detail) {
 
 // This project's runs that started on the local calendar day of now. A run with recorded totals uses them; any other
 // run (running, cancelled, failed early) is summed from its nodes. A scope fallback lists other projects' runs: none count.
-// `billingOf` gives each run's charge mode from its launch line; a run with no such record counts as charged. The day
-// counts raw tokens: its limit is not weighed.
-export function daySpend(listings, getDetail, now = new Date(), billingOf = () => 'charged') {
+// `billingOf` gives each run's charge mode from its launch line; a run with no such record counts as charged. `deepseekOf`
+// gives a DeepSeek run's priced USD and tokens from its run log, or a running DeepSeek run as `{ running: true }`, which
+// is read from Archon instead of its CLI-valued Archon total. The day counts raw tokens: its limit is not weighed.
+export function daySpend(listings, getDetail, now = new Date(), billingOf = () => 'charged', deepseekOf = () => null) {
   const day = { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, runs: 0 };
   const add = (value, billing) => { if (billing === 'estimate') day.estimateUsd += value; else day.chargedUsd += value; };
   const today = new Date(now).toDateString();
@@ -125,8 +136,17 @@ export function daySpend(listings, getDetail, now = new Date(), billingOf = () =
       }
       day.runs += 1;
       const billing = billingOf(r.id);
+      const recorded = deepseekOf(r.id);
       const m = r.metadata ?? {};
-      if (typeof m.total_tokens_in === 'number') {
+      if (recorded && Number.isFinite(recorded.usd)) {
+        add(recorded.usd, billing);
+        day.tokens += Number.isFinite(recorded.tokens) ? recorded.tokens : 0;
+      } else if (recorded) {
+        // A running DeepSeek run: its Archon detail carries the token split its price is computed from.
+        const s = runSpend(getDetail(r.id, r._home), billing);
+        add(s.usd, billing);
+        day.tokens += s.tokens;
+      } else if (typeof m.total_tokens_in === 'number') {
         add(Number(m.total_cost_usd) || 0, billing);
         day.tokens += m.total_tokens_in + (Number(m.total_tokens_out) || 0);
       } else {
@@ -229,7 +249,7 @@ export const spendLine = (day, limits) => `spend today ${usd(chargedUsd(day))} c
 export function spendGapLine(steps, limits) {
   const names = new Set(steps.filter((s) => !s.capped).map((s) => `${s.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')} (${s.loop ? 'loop on ' : ''}${s.provider})`));
   if (!names.size) return null;
-  return `spend: no dollar cap inside step ${[...names].join(', ')}; hb reads a step's spend only when it ends, so one such step can take a run past its limits of ${usd(limits.runUsd)} and ${tokens(limits.runTokens)} tokens by its whole cost (USD limits count provider-reported charges; a subscription login's list-price estimate counts only with limits.countEstimates; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling`;
+  return `spend: no dollar cap inside step ${[...names].join(', ')}; hb reads a step's spend only when it ends, so one such step can take a run past its limits of ${usd(limits.runUsd)} and ${tokens(limits.runTokens)} tokens by its whole cost (USD limits count provider-reported charges, and a DeepSeek step at its table price; a subscription login's list-price estimate counts only with limits.countEstimates; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling`;
 }
 
 // The one line an activation prints when a limit changed (DH-1180). `runs` are the runs in progress as { id, live }:

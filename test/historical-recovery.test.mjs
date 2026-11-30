@@ -21,7 +21,8 @@ test('current CLI records a historical failed task with committed and uncommitte
   const platform = `${process.platform}-${process.arch}`;
   const binary = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(binary), { recursive: true });
-  fs.copyFileSync(process.execPath, binary);
+  // Linked, not copied: this stand-in is only executed, so another 126 MB copy buys nothing.
+  try { fs.linkSync(process.execPath, binary); } catch { fs.copyFileSync(process.execPath, binary); }
   const historical = path.join(root, 'historical-source');
   fs.mkdirSync(historical);
   const revision = git(process.cwd(), 'rev-parse', 'cd9b31de06c87ee1fa6d298940bd2ea3bf4fe6d1');

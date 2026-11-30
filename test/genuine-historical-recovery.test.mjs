@@ -34,8 +34,8 @@ test('real Archon failed task is recorded after a newer activation', async () =>
   const home = path.join(root, 'home');
   const target = path.join(home, '.dev-harness/tools/archon/0.14.0', asset[0]);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(installed, target);
-  fs.chmodSync(target, 0o755);
+  // Linked, not copied: the pinned Archon is only executed. A copy needs its own mode; a link shares the installed one.
+  try { fs.linkSync(installed, target); } catch { fs.copyFileSync(installed, target); fs.chmodSync(target, 0o755); }
   const oldEnv = { HB_HOME: process.env.HB_HOME, ARCHON_HOME: process.env.ARCHON_HOME };
   process.env.HB_HOME = home;
   process.env.ARCHON_HOME = path.join(root, 'archon-home');

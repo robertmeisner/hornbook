@@ -107,7 +107,8 @@ describe('AC 2: the environment of a new and a resumed run', () => {
   const show = task(p, ['show', 'DH-1', '--json']);
   const claimed = task(p, ['status', 'DH-1', '--json']);
   fs.mkdirSync(path.dirname(bin), { recursive: true });
-  fs.copyFileSync(process.execPath, bin);
+  // Linked, not copied: the stand-in Archon is only executed.
+  try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
   const builder = builderIdentity();
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const releases = {};

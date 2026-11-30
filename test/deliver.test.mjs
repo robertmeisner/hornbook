@@ -8,6 +8,7 @@ import path from 'node:path';
 import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildBatch, checkRun } from '../src/archon.mjs';
+import { stepTable } from '../src/costs.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { writeDeliveryArchonShim, deliverProject } from './deliver-fixture.mjs';
 
@@ -198,24 +199,23 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
   test('the run receipt keeps the first snapshot; a recheck rewrites no receipt; mismatched provenance refuses delivery', async () => {
     // A first recording and its recheck with changed spend.
     const recording = async () => {
-      const { p, hbAsync, register, runCase, runReceipts, fixture } = project();
+      const { p, hbAsync, check, register, runCase, runReceipts, fixture } = project();
       const one = runCase({
         execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
         metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
       });
       register(one);
-      const r1 = await hbAsync('--check', one.run, '--as', 'codex:w1');
-      assert.equal(r1.status, 0, r1.stderr);
+      // The first recording only needs its result; the recheck below keeps the CLI whose table and cost record it asserts.
+      const r1 = await check(one.run, 'codex:w1');
       const record = () => JSON.parse(fs.readFileSync(path.join(one.art, 'run-record.json'), 'utf8'));
       const first = record();
       assert.deepEqual(first.tokens.total, { input: 3000, cacheRead: 1900, nonCached: 1100, output: 130, costUsd: 0.75, steps: { reported: 2, unknown: 0 } });
       assert.deepEqual(first.tokens.run, { input: 3000, cacheRead: 1900, output: 130, costUsd: 0.75 });
       assert.equal(first.costUsd, 0.75);
-      // The summary on stdout carries only the totals; the table goes to stderr alone.
-      assert.deepEqual(r1.out.tokens, { total: first.tokens.total, run: first.tokens.run });
-      assert.match(r1.stderr, /^review-r1 +completed +2000 +1500 +500 +80 +\$0\.50$/m);
-      assert.match(r1.stderr, /^total +3000 +1900 +1100 +130 +\$0\.75$/m);
-      assert.ok(!/Archon run total|cost record/.test(r1.stdout), r1.stdout);
+      // The summary carries only the totals; the table has one line per node and one total.
+      assert.deepEqual({ total: r1.tokens.total, run: r1.tokens.run }, { total: first.tokens.total, run: first.tokens.run });
+      assert.match(stepTable(r1.tokens), /^review-r1 +completed +2000 +1500 +500 +80 +\$0\.50$/m);
+      assert.match(stepTable(r1.tokens), /^total +3000 +1900 +1100 +130 +\$0\.75$/m);
       const stored = runReceipts(one.run);
       assert.equal(stored.length, 1);
       assert.deepEqual(JSON.parse(stored[0]).tokens, first.tokens);
@@ -234,6 +234,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
       assert.equal(record().tokens.total.costUsd, null);
       assert.match(r2.stderr, /^review-r1 +completed +2500 +1500 +1000 +80 +unknown$/m);
       assert.match(r2.stderr, /^cost record updated: 0 runs$/m);
+      assert.ok(!/Archon run total|cost record/.test(r2.stdout), r2.stdout);
       const regenerated = fs.readFileSync(path.join(p, 'docs/costs.md'), 'utf8');
       assert.ok(regenerated.startsWith('# Costs\n\n<!-- hb:costs:begin -->\n\n## Per task\n') && regenerated.endsWith('\n<!-- hb:costs:end -->\n\nhand-kept\n'), regenerated);
     };

@@ -23,6 +23,28 @@ const CASE = [HISTORICAL_ENGINE.version, pinnedEngine().version]
     return { version, files: [name, sha256] };
   });
 
+// The historical host, its workflow and the record schema are the same for both engine cases, and unpacking them from Git
+// and importing the host cost seconds; build them once per file and copy the host into each case (docs/testing.md, "The
+// helpers", where a costly fixture is built once per file).
+const REVISION = git(process.cwd(), 'rev-parse', 'cd9b31de06c87ee1fa6d298940bd2ea3bf4fe6d1');
+const SHARED = fs.mkdtempSync(path.join(TEST_TMP, 'genuine-shared-'));
+test.after(() => fs.rmSync(SHARED, { recursive: true, force: true }));
+const HISTORICAL = path.join(SHARED, 'historical');
+fs.mkdirSync(HISTORICAL);
+const archive = spawnSync('git', ['archive', REVISION, 'bin', 'src', 'components/backlog/lib', 'package.json', '.harness/releases/hornbook-0.12.127/archon/harness/.shared'], { cwd: process.cwd(), maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+assert.equal(archive.status, 0, String(archive.stderr));
+const unpack = spawnSync('tar', ['-xf', '-', '-C', HISTORICAL], { input: archive.stdout, windowsHide: true });
+assert.equal(unpack.status, 0, String(unpack.stderr));
+const BUILDER = { revision: REVISION, fingerprint: treeHash(HISTORICAL, walk(HISTORICAL).filter((f) => /^(bin|src)\/|^package\.json$/.test(f))) };
+const HOST_HOME = path.join(SHARED, 'host-home');
+// The store name is chosen from the folders present, so make the legacy one the cases use before importing there.
+fs.mkdirSync(path.join(HOST_HOME, '.dev-harness'), { recursive: true });
+importHost(process.cwd(), BUILDER, { HB_HOME: HOST_HOME });
+const ORIGINAL_WORKFLOW = git(process.cwd(), 'show', `${REVISION}:.harness/releases/hornbook-0.12.127/archon/harness/harness-task/harness-task.yaml`);
+const REVIEW_SCHEMA = ORIGINAL_WORKFLOW.match(/^  - id: review-r1\n[\s\S]*?^(    output_format:\n[\s\S]*?)(?=^    prompt:)/m)?.[1];
+assert.ok(REVIEW_SCHEMA);
+const WORKFLOW = `name: harness-task\ndescription: model-free failed task fixture\nnodes:\n  - id: provenance # hb:gate\n    bash: |\n      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"\n      node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"\n  - id: implement\n    depends_on: [provenance]\n    bash: |\n      mkdir -p "$ARTIFACTS_DIR/suggestions"\n      echo '[{"kind":"harness","change":"Improve fixture guidance","evidence":"fixture"}]' > "$ARTIFACTS_DIR/suggestions/implement.json"\n      exit 1\n  - id: review-r1\n    depends_on: [implement]\n${REVIEW_SCHEMA}    bash: echo unused\n`;
+
 test('installed Archon follows a custom HB_HOME', () => {
   const custom = path.join(TEST_TMP, 'custom-home');
   const env = isolatedEnv({ HB_HOME: custom }, path.join(TEST_TMP, 'outer'));
@@ -41,40 +63,28 @@ for (const { version, files } of CASE) {
     const root = fs.mkdtempSync(path.join(TEST_TMP, 'genuine-recovery-'));
     const { project } = setup(1);
     const home = path.join(root, 'home');
+    fs.cpSync(HOST_HOME, home, { recursive: true });
     const target = path.join(home, '.dev-harness/tools/archon', version, files[0]);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(installed, target);
-    fs.chmodSync(target, 0o755);
+    // Linked, not copied: the pinned Archon is only executed. A copy needs its own mode; a link shares the installed one.
+    try { fs.linkSync(installed, target); } catch { fs.copyFileSync(installed, target); fs.chmodSync(target, 0o755); }
     const base = path.join(root, 'archon-home');
     const oldEnv = { HB_HOME: process.env.HB_HOME, ARCHON_HOME: process.env.ARCHON_HOME };
     process.env.HB_HOME = home;
     process.env.ARCHON_HOME = base;
     try {
-      const revision = git(process.cwd(), 'rev-parse', 'cd9b31de06c87ee1fa6d298940bd2ea3bf4fe6d1');
-      const historical = path.join(root, 'historical');
-      fs.mkdirSync(historical);
-      const archive = spawnSync('git', ['archive', revision, 'bin', 'src', 'components/backlog/lib', 'package.json', '.harness/releases/hornbook-0.12.127/archon/harness/.shared'], { cwd: process.cwd(), maxBuffer: 64 * 1024 * 1024, windowsHide: true });
-      assert.equal(archive.status, 0, String(archive.stderr));
-      const unpack = spawnSync('tar', ['-xf', '-', '-C', historical], { input: archive.stdout, windowsHide: true });
-      assert.equal(unpack.status, 0, String(unpack.stderr));
-      const builder = { revision, fingerprint: treeHash(historical, walk(historical).filter((f) => /^(bin|src)\/|^package\.json$/.test(f))) };
-      importHost(process.cwd(), builder, { HB_HOME: home });
       const tools = { archon: { version, bin: { [platform]: files[0] }, assets: { [platform]: { name: files[0], sha256: files[1] } } } };
-      const originalWorkflow = git(process.cwd(), 'show', `${revision}:.harness/releases/hornbook-0.12.127/archon/harness/harness-task/harness-task.yaml`);
-      const reviewSchema = originalWorkflow.match(/^  - id: review-r1\n[\s\S]*?^(    output_format:\n[\s\S]*?)(?=^    prompt:)/m)?.[1];
-      assert.ok(reviewSchema);
-      const workflow = `name: harness-task\ndescription: model-free failed task fixture\nnodes:\n  - id: provenance # hb:gate\n    bash: |\n      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"\n      node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"\n  - id: implement\n    depends_on: [provenance]\n    bash: |\n      mkdir -p "$ARTIFACTS_DIR/suggestions"\n      echo '[{"kind":"harness","change":"Improve fixture guidance","evidence":"fixture"}]' > "$ARTIFACTS_DIR/suggestions/implement.json"\n      exit 1\n  - id: review-r1\n    depends_on: [implement]\n${reviewSchema}    bash: echo unused\n`;
       const install = (id) => {
         const dir = path.join(project, '.harness/releases', id);
         fs.mkdirSync(path.join(dir, 'archon/harness'), { recursive: true });
-        fs.cpSync(path.join(historical, '.harness/releases/hornbook-0.12.127/archon/harness/.shared'), path.join(dir, 'archon/harness/.shared'), { recursive: true });
+        fs.cpSync(path.join(HISTORICAL, '.harness/releases/hornbook-0.12.127/archon/harness/.shared'), path.join(dir, 'archon/harness/.shared'), { recursive: true });
         const lockFingerprint = writeLock(dir, tools);
         fs.writeFileSync(path.join(dir, 'archon/harness/.shared/identity.json'), JSON.stringify({ release: id, lockFingerprint, provider: 'fixture', model: 'none', effort: 'none' }));
-        const facts = writeWorkflows(dir, { 'harness-task': ['provenance'] }, { 'harness-task': workflow });
+        const facts = writeWorkflows(dir, { 'harness-task': ['provenance'] }, { 'harness-task': WORKFLOW });
         const content = releaseContent(dir);
-        fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id, content, lockFingerprint, builder, skills: {}, ...facts, archon: {}, tools }));
+        fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id, content, lockFingerprint, builder: BUILDER, skills: {}, ...facts, archon: {}, tools }));
         installWorkflows(project, dir);
-        const active = { release: id, content, lockFingerprint, builder };
+        const active = { release: id, content, lockFingerprint, builder: BUILDER };
         fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify(active));
         fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: id, files: ledgerFiles(dir), preexisting: {}, reused: {} }));
         return active;

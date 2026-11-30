@@ -872,6 +872,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // Archon's shared project list is not read here: a project registered while the run went may belong to another job, so
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
   const tokens = accounting(detail);
+  // A DeepSeek run: marked at launch, or shown by the bindings of its accounted steps (a run started outside hb has no marker).
+  const deepseek = runModes(project).get(runId) === 'deepseek' || tokens.run.cliEstimateUsd !== undefined;
   const modelSource = release?.archon?.modelSource;
   // The folder is the launch's own, not this check's environment.
   const claudeConfig = claudeConfigOf(project, runId);
@@ -920,8 +922,10 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     ...(baselineEvidence && { baselineEvidence: baselineEvidence.digest, baselineSource: { source: baselineEvidence.source, run: baselineEvidence.run }, baselineFailures: baselineEvidence.failures }),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     ...(notApplicable && { checksNotApplicable: notApplicable }),
-    tokens, costUsd: tokens.run.costUsd, startedAt: detail.started_at, completedAt: detail.completed_at,
-    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, billing, limits, stopped: stopped || null,
+    tokens, costUsd: tokens.run.costUsd, ...(tokens.run.cliEstimateUsd !== undefined && { cliEstimateUsd: tokens.run.cliEstimateUsd }),
+    ...(deepseek && { deepseek: true }),
+    startedAt: detail.started_at, completedAt: detail.completed_at,
+    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing, limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
     weighedTokens: weighedRunTokens(detail),
     // The retrospective follows the setting of the release the run started on. Without a starting release that provenance
@@ -948,7 +952,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [] });
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
-  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
+  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), ...(deepseek && { deepseek: true }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
   return record;
 }
 
@@ -1029,6 +1033,35 @@ export function runBillings(project) {
   return billings;
 }
 export const billingFor = (project, runId) => runBillings(project).get(runId) ?? 'charged';
+
+// The route each run's launch and verdict lines recorded: `deepseek` for a run hb launched as a DeepSeek run, else null.
+// A run may name the marker on any of its lines, so a plain later line does not erase it.
+export function runModes(project) {
+  const modes = new Map();
+  for (const row of journalLines(project)) {
+    if (typeof row?.run !== 'string' || !row.run) continue;
+    if (row.deepseek === true || !modes.has(row.run)) modes.set(row.run, row.deepseek === true ? 'deepseek' : null);
+  }
+  return modes;
+}
+
+// The priced USD and tokens each finished DeepSeek run's verdict line recorded; a running DeepSeek run has no entry.
+export function deepseekSpend(project) {
+  const spent = new Map();
+  for (const r of journalLines(project)) {
+    if (typeof r.run === 'string' && r.run && r.deepseek === true && typeof r.verdict === 'string'
+      && Number.isFinite(r.usd) && r.usd >= 0) spent.set(r.run, { usd: r.usd, tokens: Number.isFinite(r.tokens) ? r.tokens : 0 });
+  }
+  return spent;
+}
+
+// The day and the cost page's route reader: a DeepSeek run's recorded price from the run log, `{ running: true }` for a
+// DeepSeek run that has not finished, and null for every other run.
+export function deepseekReader(project) {
+  const modes = runModes(project);
+  const spent = deepseekSpend(project);
+  return (id) => (modes.get(id) === 'deepseek' ? spent.get(id) ?? { running: true } : null);
+}
 
 const OPERATOR_STOP_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-selftest'];
 export const isOperatorStop = (detail) => detail?.status === 'failed' && detail.metadata?.stop_reason?.reason === 'outcome_unknown'
@@ -2081,9 +2114,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
-  // A DeepSeek step is left out as the estimate leaves out DeepSeek dollar figures: its reported cost is not its price (docs/findings.md F-DS-3).
+  // A DeepSeek step has no in-step cap either, and its table price is what the run limits count.
   const limits = releaseLimits(releasePath(project, release.id));
-  const gap = spendGapLine(steps.filter((s) => !onDeepseek(s)), limits);
+  const gap = spendGapLine(steps, limits);
   if (gap) lines.push(gap);
   // The caps the release was built with (DH-1051); a release built before derived caps has no record and prints no line.
   const caps = capsLine(workflow, limits.stepCaps);
@@ -2393,6 +2426,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
   try { aiSteps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+  const deepseek = aiSteps.some(onDeepseek);
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
   if (kind === 'hornbook-task') {
@@ -2416,10 +2450,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, release.id));
   const billings = runBillings(project);
-  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged'));
+  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project)));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
-  const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
+  const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek, limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point. A private route pins the base's private tip.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
@@ -2454,7 +2488,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
-    route, view, limits, dayBefore, billing, where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
+    route, view, limits, dayBefore, billing, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
@@ -2858,7 +2892,8 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const limits = releaseLimits(releasePath(project, current.id));
   const billings = runBillings(project);
   const billing = billings.get(runId) ?? runChargeMode(current, env, detail.workflow_name);
-  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged'));
+  const deepseek = runModes(project).get(runId) === 'deepseek';
+  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project)));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw recoveryRefused(refusal);
   const recorded = String(detail.user_message ?? '');
@@ -2887,7 +2922,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const integration = show.meta?.integration || 'main';
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
-    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, claudeConfig: claude.config, claudeLine: claude.line,
+    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, ...(deepseek && { deepseek: true }), claudeConfig: claude.config, claudeLine: claude.line,
     envForRun: continuedEnv(project, release, env, route, integration, bin), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
@@ -3277,11 +3312,11 @@ function finishRecord(project, { result, record, retro, stepsError, suggestions,
 // Today's spend of this project against the active release's daily limits, for hb doctor.
 // Today's spend across both known homes, or `unavailable` when a required home cannot be read: a check that could not
 // be made is not zero spend.
-export function homeDay(project, listings, billingOf = () => 'charged') {
+export function homeDay(project, listings, billingOf = () => 'charged', deepseekOf = () => null) {
   const tagged = listings.map((e) => (Array.isArray(e.listing?.runs)
     ? { ...e.listing, runs: e.listing.runs.map((r) => ({ ...r, _home: e.home })) }
     : e.listing));
-  const day = daySpend(tagged, (id, home) => runDetailAt(project, id, home), undefined, billingOf);
+  const day = daySpend(tagged, (id, home) => runDetailAt(project, id, home), undefined, billingOf, deepseekOf);
   const failed = listings.filter((e) => !Array.isArray(e.listing?.runs)).map((e) => e.home);
   return failed.length ? { ...day, unavailable: `an Archon home could not be read (${failed.join(', ')})` } : day;
 }
@@ -3292,9 +3327,10 @@ export function todaySpend(project, { listing, get } = {}) {
   const limits = releaseLimits(releasePath(project, release.id));
   const billings = runBillings(project);
   const billingOf = (id) => billings.get(id) ?? 'charged';
+  const deepseekOf = deepseekReader(project);
   const day = listing
-    ? daySpend(listing, get ?? ((id) => archonJson(project, ['workflow', 'get', id, '--verbose'])), undefined, billingOf)
-    : homeDay(project, engineListings(project, { limit: 1000, release }), billingOf);
+    ? daySpend(listing, get ?? ((id) => archonJson(project, ['workflow', 'get', id, '--verbose'])), undefined, billingOf, deepseekOf)
+    : homeDay(project, engineListings(project, { limit: 1000, release }), billingOf, deepseekOf);
   return { ...withProtectedSpend(project, day), dayUsd: limits.dayUsd, dayTokens: limits.dayTokens };
 }
 
@@ -4767,12 +4803,12 @@ function taskSizes(project) {
   try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
 }
 
-// Regenerates the marked part of docs/costs.md from one run-list call, the task sizes and the known spend of the runs a spend
-// limit stopped. Never throws: the outcome is only reported. The run list is checked before the sizes and the run log are read,
-// so a refused list reports its own reason.
+// Regenerates the marked part of docs/costs.md from one run-list call, the task sizes, the known spend of the runs a spend
+// limit stopped and the priced USD of the finished DeepSeek runs. Never throws: the outcome is only reported. The run list
+// is checked before the sizes and the run log are read, so a refused list reports its own reason.
 // Each process writes its own temporary file and renames it, so the record is never half-written.
 // The run list is the project's whole inventory, both known homes (DH-1152), so a run from before a switch keeps its cost.
-export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend) {
+export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend, readDeepseek = deepseekSpend) {
   const file = path.join(project, 'docs/costs.md');
   let bytes;
   try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
@@ -4790,7 +4826,11 @@ export function updateCostRecord(project, listRuns = () => allRunsJson(project, 
   try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; }
   let spent;
   try { spent = readSpent(project); } catch (e) { return { error: `run log: ${e.message}` }; }
-  const out = renderCosts(list, sizes, spent);
+  let deepseek;
+  try { deepseek = readDeepseek(project); } catch (e) { return { error: `run log: ${e.message}` }; }
+  // renderCosts takes a Map from run id to its priced USD, as stoppedSpend gives one from run id to known spend.
+  const priced = new Map([...deepseek].map(([id, spend]) => [id, spend.usd]));
+  const out = renderCosts(list, sizes, spent, priced);
   if (out.refused) return { error: out.refused };
   verify();
   const tmp = path.join(path.dirname(file), `.costs.md.${process.pid}.tmp`);

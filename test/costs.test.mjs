@@ -16,6 +16,12 @@ const unavailable = (reason) => ({ spend: { tokens: { source: 'unavailable', rea
 const usd = (value) => ({ source: 'provider', value });
 const node = (nodeId, state, execution) => ({ nodeId, state, ...(execution && { execution }) });
 const NULLS = { input: null, cacheRead: null, nonCached: null, output: null, costUsd: null };
+// A step bound to claude/deepseek-flash with its own token split, start and Claude CLI figure.
+const DEEPSEEK_SPLIT = { input: 2_000_000, cacheRead: 1_000_000, output: 1_000_000 };
+const deepseekNode = (nodeId, tokens, cost, start = '2026-11-30T02:00:00.000Z') => node(nodeId, 'completed', {
+  binding: { provider: 'claude', model: { requested: 'deepseek-flash' } },
+  spend: { tokens: { source: 'provider', value: { ...tokens, cacheWrite: 0 } }, costUsd: usd(cost) },
+});
 
 describe('accounting', () => {
   test('each node keeps its reported counts; anything invalid or missing is unknown, never zero', () => {
@@ -81,6 +87,23 @@ describe('accounting', () => {
     assert.equal(t.total.costUsd, 0.75);
   });
 
+  // DH-1223: a DeepSeek node is priced from its recorded split; the CLI figure is kept as cliEstimateUsd.
+  test('a DeepSeek node carries the table price with the CLI figure in cliEstimateUsd, and the run carries both', () => {
+    const t = accounting({
+      metadata: { total_tokens_in: 2_000_000, total_cache_read_tokens: 1_000_000, total_tokens_out: 1_000_000, total_cost_usd: 54.39 },
+      nodes: [deepseekNode('plan', DEEPSEEK_SPLIT, 54.39)],
+    });
+    assert.equal(t.nodes[0].costUsd, 1.506);
+    assert.equal(t.nodes[0].cliEstimateUsd, 54.39);
+    assert.equal(t.total.costUsd, 1.506);
+    assert.deepEqual(t.run, { input: 2_000_000, cacheRead: 1_000_000, output: 1_000_000, costUsd: 1.506, cliEstimateUsd: 54.39 });
+  });
+
+  test('a DeepSeek node with a missing or invalid split keeps its provider figure', () => {
+    const t = accounting({ nodes: [deepseekNode('plan', { input: 10, cacheRead: 20, output: 0 }, 54.39)] });
+    assert.deepEqual([t.nodes[0].use, t.nodes[0].costUsd, t.nodes[0].cliEstimateUsd], ['unknown', 54.39, 54.39]);
+  });
+
   test('run totals follow the validity rules of a node', () => {
     const run = (metadata) => accounting({ metadata, nodes: [] }).run;
     assert.deepEqual(run({ total_tokens_in: 1.5, total_cache_read_tokens: -1, total_tokens_out: '3', total_cost_usd: -2 }), { input: null, cacheRead: null, output: null, costUsd: null });
@@ -126,6 +149,16 @@ describe('stepTable', () => {
     assert.match(stepTable(accounting({ nodes: [node('a', 'completed', provider(3, 1, 1))], metadata: { total_tokens_in: 3, total_cache_read_tokens: 1 } })),
       /Archon run total\s+3\s+1\s+2\s+unknown\s+unknown$/);
   });
+
+  // DH-1223: the total row is the priced total, and Archon's CLI-valued row is named an estimate.
+  test('a DeepSeek run shows the priced total and names the Archon row a Claude CLI estimate', () => {
+    const text = stepTable(accounting({
+      metadata: { total_tokens_in: 2_000_000, total_cache_read_tokens: 1_000_000, total_tokens_out: 1_000_000, total_cost_usd: 54.39 },
+      nodes: [deepseekNode('plan', DEEPSEEK_SPLIT, 54.39)],
+    }));
+    assert.match(text, /^total\s+2000000\s+1000000\s+1000000\s+1000000\s+\$1\.51$/m);
+    assert.match(text, /^Archon run total \(Claude CLI estimate\)\s+2000000\s+1000000\s+1000000\s+1000000\s+\$54\.39$/m);
+  });
 });
 
 const at = (start, ms) => ({ started_at: start, completed_at: new Date(Date.parse(start) + ms).toISOString() });
@@ -145,7 +178,7 @@ const LIST = { runs: RUNS, total: RUNS.length, counts: {}, scopeFallback: false 
 const GENERATED = `
 ## Per task
 
-USD in every table below is the list-price estimate the AI client reports, not a bill; – means none was reported.
+USD in every table below is the AI client's list-price estimate, not a bill, except a DeepSeek run, whose USD is hb's table price for its recorded tokens; its Claude CLI figure is kept as an estimate in the run record; – means none was reported.
 
 | Task | Runs | Workflows | Time | Input, all | Cached | Non-cached | Output | USD |
 |---|---|---|---|---|---|---|---|---|
@@ -175,6 +208,18 @@ describe('renderCosts', () => {
   test('USD rounds half up on the decimal the provider wrote, below, at and above a half cent', () => {
     const one = (v) => renderCosts({ runs: [{ id: 'a', status: 'completed', metadata: { total_cost_usd: v } }], total: 1 }).text.split('\n').at(-3).split(' | ').at(-1);
     assert.deepEqual([1.004999999999, 1.005, 1.005000000001, 2.7195930000000006, 0, 1e-7].map(one), ['$1.00 |', '$1.01 |', '$1.01 |', '$2.72 |', '$0.00 |', '$0.00 |']);
+  });
+
+  // DH-1223: a DeepSeek run's page USD is the priced figure its run log recorded, not Archon's CLI figure.
+  test("a DeepSeek run's Per run and Per task USD come from the priced map", () => {
+    const RUNS_D = [{ id: 'd1111111-x', workflow_name: 'hornbook-task', user_message: 'DH-9 x', status: 'completed', ...at('2026-11-30T02:00:00.000Z', 60000),
+      metadata: { total_tokens_in: 2_000_000, total_cache_read_tokens: 1_000_000, total_tokens_out: 1_000_000, total_cost_usd: 54.39 } }];
+    const text = renderCosts({ runs: RUNS_D, total: 1 }, null, null, new Map([['d1111111-x', 1.506]])).text;
+    assert.match(text, /^\| d1111111 \| 2026-11-30 02:00 \| hornbook-task \| DH-9 \| completed \| 1m \| 2\.00M \| 1\.00M \| 1\.00M \| 1000k \| \$1\.51 \|$/m);
+    assert.match(text, /^\| DH-9 \| 1 \| task \| 1m \| 2\.00M \| 1\.00M \| 1\.00M \| 1000k \| \$1\.51 \|$/m);
+    // Without the map, or with one that does not name the run, Archon's own total stays.
+    assert.match(renderCosts({ runs: RUNS_D, total: 1 }).text, /\| \$54\.39 \|$/m);
+    assert.match(renderCosts({ runs: RUNS_D, total: 1 }, null, null, new Map([['other', 1]])).text, /\| \$54\.39 \|$/m);
   });
 
   test('a list that may be incomplete is refused', () => {
@@ -320,10 +365,10 @@ describe('a cancelled run and the USD legend', () => {
     ]);
   });
 
-  test('one line under ## Per task calls USD a list-price estimate and not a bill, and all four USD headers stay USD', () => {
+  test('one line under ## Per task calls USD a list-price estimate and not a bill, names a DeepSeek run table price, and all four USD headers stay USD', () => {
     const lines = text.split('\n');
     const legend = lines[lines.indexOf('## Per task') + 2];
-    assert.match(legend, /^USD in every table below is the list-price estimate .*, not a bill; – means none was reported\.$/);
+    assert.match(legend, /^USD in every table below is the AI client's list-price estimate, not a bill, except a DeepSeek run, whose USD is hb's table price for its recorded tokens; its Claude CLI figure is kept as an estimate in the run record; – means none was reported\.$/);
     assert.equal(lines[lines.indexOf('## Per task') + 1], '', 'the legend is directly under the heading, after the blank line');
     assert.equal(lines[lines.indexOf('## Per task') + 3], '', 'and it is one line');
     const headers = lines.filter((l) => /^\| (Task|Class|Run) \|/.test(l));
@@ -510,6 +555,15 @@ describe('a run the spend limit stopped', () => {
       const bare = project();
       assert.deepEqual(updateCostRecord(bare, () => LIST4), { updated: 2 });
       assert.equal(record(bare), `# Costs\n${BEGIN}${renderCosts(LIST4).text}${tail}`);
+    });
+
+    test("the record takes a finished DeepSeek run's priced USD from the run log", () => {
+      const dir = project(lines({ run: 'd1111111-x', verdict: 'passed', deepseek: true, usd: 1.506, tokens: 4000000 }));
+      const DS = { runs: [stopped('d1111111-x', 'DH-40', 'completed', 54.39)], total: 1 };
+      assert.deepEqual(updateCostRecord(dir, () => DS), { updated: 1 });
+      assert.match(cells(record(dir), 'd1111111'), /\| \$1\.51 \|$/);
+      // The Per task row takes the same priced figure, not Archon's 54.39 CLI total.
+      assert.match(row(record(dir), 'DH-40'), /\| \$1\.51 \|$/);
     });
 
     test('a run log that cannot be read leaves the record unchanged and names the reason', () => {

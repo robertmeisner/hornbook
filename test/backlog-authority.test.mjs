@@ -56,8 +56,6 @@ describe('backlog authority and pauses', () => {
     const { project } = p;
     // DH-1006: an actor without the role is refused at once, writes nothing, and leaves no receipt to be ignored.
     const tip = git(project, 'rev-parse', 'origin/hb/backlog');
-    const receipts = () => read(project, ['history', '--task', 'DH-1', '--json']).history.length;
-    const before = receipts();
     const refused = (args) => task(project, args, { as: 'codex:w1', fail: true });
     assert.match(refused(['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x']), /codex:w1 may not reject DH-1; only the owner \(human:robert\) or a delegate it recorded may/);
     assert.match(refused(['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'x']), /codex:w1 may not change the scope of DH-1; only the PO \(human:robert\) or a delegate it recorded may/);
@@ -70,16 +68,15 @@ describe('backlog authority and pauses', () => {
     let s = status(project, 'DH-1');
     assert.equal(s.stage, 'READY');
     assert.equal(s.ignored.length, 0);
-    assert.equal(receipts(), before);
     assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), tip, 'a refusal writes nothing');
     task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w1', fail: true }), /paused/);
     // DH-433: a resume that does not count is refused with its reason and exit 1, and writes nothing.
-    const afterPause = receipts();
+    const pausedTip = git(project, 'rev-parse', 'origin/hb/backlog');
     for (const who of ['codex:w1', 'claude:coord', 'human:mallory']) {
       assert.match(task(project, ['resume', 'DH-1', '--channel', 'x'], { as: who, fail: true }), new RegExp(`${who} may not resume DH-1: .*nothing recorded`));
     }
-    assert.equal(receipts(), afterPause);
+    assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), pausedTip, 'a refused resume writes nothing');
     assert.equal(status(project, 'DH-1').condition, 'PAUSED', 'an agent, the coordinator agent and an unrelated person cannot resume');
     task(project, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
     s = status(project, 'DH-1');

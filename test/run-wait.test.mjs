@@ -94,7 +94,7 @@ beforeEach(() => {
 });
 
 describe('hb run --wait reports progress and ends when the run pauses or ends', () => {
-  test('finished groom checks and waits use the recorded release after activation', () => {
+  test('finished groom checks and waits use the recorded release after activation', async () => {
     const oldHost = path.join(root, 'old-host');
     for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(oldHost, dir), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(oldHost, 'package.json'));
@@ -112,11 +112,19 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ ...active, release: 'newer' }));
     const prov = path.join(artifacts, 'provenance.json');
     fs.writeFileSync(prov, JSON.stringify({ run: UUID, workflow: 'hornbook-groom', release: 'test', lockFingerprint, builder: oldBuilder, baseline: oldBaseline }));
+    // Both commands read the same completed run, so they run side by side; each still names its own command line.
+    const cli = (command) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { windowsHide: true });
+      let stdout = '', stderr = '';
+      child.stdout.on('data', (b) => { stdout += b; });
+      child.stderr.on('data', (b) => { stderr += b; });
+      child.on('error', reject);
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
     try {
-      for (const command of ['--check', '--wait']) {
-        runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'completed' }] })]);
-        const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
-        assert.equal(cli.status, 0, cli.stderr + cli.stdout);
+      runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'completed' }] })]);
+      for (const result of await Promise.all(['--check', '--wait'].map(cli))) {
+        assert.equal(result.status, 0, result.stderr + result.stdout);
         const record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json')));
         assert.equal(record.verdict, 'passed');
         assert.equal(record.provenance.release, 'test');
@@ -127,18 +135,17 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
       fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
       try {
         fs.writeFileSync(releaseFile, '{');
-        for (const command of ['--check', '--wait']) {
-          const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
-          assert.equal(cli.status, 1, cli.stderr + cli.stdout);
-          assert.match(cli.stderr, /release test is altered or unreadable/);
-          assert.match(cli.stderr, /restore the recorded release and its baseline before retrying/);
+        for (const result of await Promise.all(['--check', '--wait'].map(cli))) {
+          assert.equal(result.status, 1, result.stderr + result.stdout);
+          assert.match(result.stderr, /release test is altered or unreadable/);
+          assert.match(result.stderr, /restore the recorded release and its baseline before retrying/);
           assert.equal(fs.existsSync(path.join(artifacts, 'run-record.json')), false);
         }
       } finally {
         fs.writeFileSync(releaseFile, originalRelease);
       }
       runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'failed' }] })]);
-      const failed = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+      const failed = await cli('--check');
       assert.equal(failed.status, 1);
       assert.match(failed.stdout, /gate x is failed/);
     } finally {
@@ -201,11 +208,12 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.equal(RECORD_REFS(), '', 'the record lock is released');
   });
 
-  test('after a slow status read the wait sleeps only what is left of 25 seconds, and not at all after a read that took longer', async () => {
+  test('after a slow status read the wait sleeps only what is left of its line interval, and not at all after a read that took longer', async () => {
     assert.deepEqual([lineWait(20000), lineWait(30000), lineWait(0), lineWait(300, 200)], [5000, 0, 25000, 0]);
-    // The stand-in's read hangs until readMs ends it: each read takes at least 300 ms.
+    // The stand-in's read hangs until readMs ends it: each read takes at least 300 ms. The line interval is shortened for
+    // this case (the pure checks above pin the product default) so the wait costs what it tests, not 25 real seconds.
     flag('get.hang');
-    for (const [lineMs, most] of [[25000, 24700], [200, 0]]) {
+    for (const [lineMs, most] of [[3000, 2700], [200, 0]]) {
       const sig = new EventEmitter();
       const paused = new EventEmitter();
       const pauses = [];

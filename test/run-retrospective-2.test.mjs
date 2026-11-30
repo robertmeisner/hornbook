@@ -5,9 +5,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { verifyRun } from '../src/archon.mjs';
+import { checkRun, verifyRun, waitRun } from '../src/archon.mjs';
 import { writeJson } from '../src/util.mjs';
-import { HB, RUN, archon, calls, checkRun, node, stage, useArchon } from './run-retrospective-helpers.mjs';
+import { HB, RUN, archon, calls, checkRun as checkRunCli, node, stage, useArchon } from './run-retrospective-helpers.mjs';
 
 test('task-less checks and waits record the run without looking up a task', () => {
   const s = stage({ workflow: 'hornbook-selftest', improvement: { retrospective: 'off' }, seed: false });
@@ -60,7 +60,7 @@ test('only named task and groom messages reach task status', () => {
     const detail = JSON.parse(fs.readFileSync(s.detail));
     detail.user_message = message;
     fs.writeFileSync(s.detail, JSON.stringify(detail));
-    const result = checkRun(s);
+    const result = checkRunCli(s);
     assert.equal(calls(s.p).some((args) => args[0] === 'status'), named, result.stderr);
     if (named) assert.notEqual(result.status, 0);
   }
@@ -136,17 +136,22 @@ test('wait and check include the drain instruction for first and resumed main-ch
   }
 });
 
-test('task message controls lookup and mismatched provenance records only a refused run', () => {
+test('task message controls lookup and mismatched provenance records only a refused run', async () => {
+  // The lookup and receipt behaviour, called in process: this case is not about the command line (Scope). The CLI's
+  // blocked exit status for these routes is covered by the coordinator-stop case below, which runs both commands.
+  const runCommand = async (s, command) => {
+    const restore = useArchon(s.detail);
+    try { return command === '--check' ? await checkRun(s.p, RUN, 'claude:tester') : await waitRun(s.p, RUN, 'claude:tester'); }
+    finally { restore(); }
+  };
   for (const status of ['completed', 'failed', 'cancelled']) {
     const s = stage({ improvement: { retrospective: 'off' }, seed: false });
     const detail = JSON.parse(fs.readFileSync(s.detail));
     Object.assign(detail, { status, user_message: 'Backlog task DH-999 version' });
     fs.writeFileSync(s.detail, JSON.stringify(detail));
     for (const command of ['--check', '--wait']) {
-      const result = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
-        cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail }, windowsHide: true,
-      });
-      assert.notEqual(result.status, 0, result.stderr);
+      const result = await runCommand(s, command);
+      assert.equal(result.recorded?.delivery?.outcome, 'refused', command);
       assert.ok(calls(s.p).filter((args) => args[0] === 'status').every((args) => args[1] === 'DH-999'));
       assert.ok(calls(s.p).some((args) => args[0] === 'status' && args[1] === 'DH-999'));
       assert.ok(calls(s.p).some((args) => args[0] === 'record-batch'));
@@ -167,11 +172,7 @@ test('task message controls lookup and mismatched provenance records only a refu
     detail.status = status;
     fs.writeFileSync(missing.detail, JSON.stringify(detail));
     for (const command of ['--check', '--wait']) {
-      const result = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', missing.p], {
-        cwd: missing.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(missing.p, 'archon-home'), HB_TEST_DETAIL: missing.detail }, windowsHide: true,
-      });
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /no task DH-999/);
+      await assert.rejects(runCommand(missing, command), /no task DH-999/);
       assert.ok(calls(missing.p).some((args) => args[0] === 'status' && args[1] === 'DH-999'));
       assert.ok(!calls(missing.p).some((args) => args[0] === 'record-batch'));
       assert.ok(!fs.existsSync(path.join(missing.artifacts, 'receipts-batch.json')));

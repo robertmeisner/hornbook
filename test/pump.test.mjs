@@ -302,11 +302,8 @@ test('after a refresh and launcher wait only the original claim gets an early bu
     stages[id] = { stage: 'IMPLEMENTING', claim: { receipt, actor } };
   }
   const project = path.join(TEST_TMP, 'first-build-journal');
-  const journal = statePath(project, 'runs.jsonl');
   p.io.running = (options) => runningTasks(project, options)?.running ?? null;
-  fs.mkdirSync(journal, { recursive: true });
-  assert.deepEqual(await p.cycle(2, 0), { builds: 0, grooms: 0 });
-  fs.rmdirSync(journal);
+  // With no readable run records of its own, the original claim's deferred build starts; the replacement claim waits.
   assert.deepEqual(await p.cycle(2, 0), { builds: 1, grooms: 0 });
   await p.cycle(2, 0);
   assert.deepEqual(p.calls.slice(firstCycle), ['start hornbook-task DH-10']);

@@ -2597,7 +2597,7 @@ async function checkRecheck(outDir, bytes) {
   const selection = readJson(path.join(outDir, 'selection.json'));
   const { run } = readJson(path.join(outDir, 'provenance.json'));
   const { problems, digest } = checkProposal(bytes, { run, task: selection.id, subject: selection.subject,
-    ...(selection.subject === 'task' ? { taskVersion: selection.taskVersion } : { head: selection.head }), selection: selection.findings });
+    ...(selection.subject === 'task' ? { taskVersion: selection.taskVersion } : { head: selection.head }), selection });
   if (problems.length) die(`proposal refused: ${problems.join('; ')}`);
   return digest;
 }

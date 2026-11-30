@@ -11,6 +11,7 @@ import { install } from '../src/project.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { readJson, storeDir, walk, writeFile, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { pinnedEngine, preparedProviderHome, requirePrepared } from './archon-fixtures.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -290,16 +291,16 @@ test('doctor warns about a plugin folder only for a release with a Claude step',
 
 // The CLI pinned in hornbook.lock.json, from the shared tool store; a missing one fails the test below, it never skips.
 function archonBin() {
-  const { version, assets } = readJson(path.join(repoRoot, 'hornbook.lock.json')).components.archon;
+  const { version, assets } = pinnedEngine();
   return path.join(storeDir({ HB_HOME: HOME }), 'tools/archon', version, assets[`${process.platform}-${process.arch}`].name);
 }
 
-// A validation of the claude and mixed releases runs in the probe's own Archon home, with the installed provider plugins linked in, so nothing is registered in the person's home.
+// A validation of the claude and mixed releases runs in the probe's own Archon home, with the matching-tag provider
+// plugins staged beside the pinned engine linked in, so nothing is registered in the person's home.
 test('the pinned Archon validates every generated workflow of the claude and mixed releases without errors or warnings', async () => {
   const bin = archonBin();
   assert.ok(fs.existsSync(bin), `the Archon CLI pinned in hornbook.lock.json is not installed: ${bin} (run: hb tools)`);
-  const plugins = path.join(HOME, '.archon/plugins');
-  assert.ok(fs.existsSync(plugins), `no Archon provider plugins are installed in ${plugins} (run: hb tools)`);
+  const plugins = path.join(requirePrepared(preparedProviderHome(pinnedEngine().version), 'the pinned Archon provider plugins'), 'plugins');
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'archon-home-'));
   fs.symlinkSync(plugins, path.join(home, 'plugins'), 'junction');
   const env = { ...process.env, HOME, USERPROFILE: HOME, ARCHON_HOME: home, DO_NOT_TRACK: '1' };

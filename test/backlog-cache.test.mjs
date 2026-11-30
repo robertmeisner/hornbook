@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
 import { addedOrder, casWrite, fetchLedger, readLedger, readTree, refs, staleRefs } from '../components/backlog/lib/ledger.mjs';
-import { clone, fixtures, git, makeProject, makeReady, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, fixtures, git, makeProject, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COUNTER = ['--import', pathToFileURL(path.join(HERE, 'count-git.mjs')).href];
@@ -16,15 +16,27 @@ const NOW = ['--now', '2026-11-04T12:00:00.000Z'];
 const READS = ['ls-tree', 'cat-file', 'log'];
 const GATES = ['merge-base', 'rev-list', 'diff', 'patch-id'];
 
-// Runs the task script with the git counter; `script` defaults to the clone's .harness/bin copy.
-// A process: the counter counts the git processes of one program run, and `script` runs another script version.
+// Runs the task script with the git counter. A plain run calls it in this process, counting the git processes with the
+// same spawnSync patch; `script` runs another script version as a process.
 function counted(project, args, { as, env = {}, script } = {}) {
-  const log = path.join(tmp(), 'git.log');
-  const res = script
-    ? spawnSync(process.execPath, [...COUNTER, path.join(script, 'task.mjs'), ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_FETCH_WINDOW: '0', HB_PROJECT: project, HB_TEST_GIT_LOG: log, ...env }, windowsHide: true })
-    : run(project, args, { as, nodeArgs: COUNTER, env: { HB_TEST_GIT_LOG: log, ...env } });
+  const gits = [];
+  if (script) {
+    const log = path.join(tmp(), 'git.log');
+    const res = spawnSync(process.execPath, [...COUNTER, path.join(script, 'task.mjs'), ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_FETCH_WINDOW: '0', HB_PROJECT: project, HB_TEST_GIT_LOG: log, ...env }, windowsHide: true });
+    assert.equal(res.status, 0, res.stderr);
+    gits.push(...(fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []));
+    return { out: res.stdout, gits, cmds: gits.map((g) => g.args[0]) };
+  }
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, a, options) {
+    const result = original.call(this, command, a, options);
+    if (command === 'git') gits.push({ args: a, status: result.status });
+    return result;
+  };
+  syncBuiltinESMExports();
+  let res;
+  try { res = run(project, args, { as, env }); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
   assert.equal(res.status, 0, res.stderr);
-  const gits = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return { out: res.stdout, gits, cmds: gits.map((g) => g.args[0]) };
 }
 const none = (cmds, banned) => assert.deepEqual(cmds.filter((c) => banned.includes(c)), []);
@@ -47,9 +59,8 @@ function gitCalls(cwd, fn) {
 
 describe('ledger cache', () => {
   test('a cold and a warm read print the same, and a warm read starts no ls-tree, cat-file or log', () => {
-    const { project } = fixtures.tasks(2);
-    makeReady(project, 'DH-1');
-    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const { project } = fixtures.claimed();
+    task(project, ['new', 'DH-2'], { as: 'claude:coord' });
     fs.rmSync(cacheRoot(project), { recursive: true, force: true });
     const cold = ['list', 'status DH-1'].map((c) => counted(project, [...c.split(' '), '--json', ...NOW]));
     const warm = ['list', 'status DH-1'].map((c) => counted(project, [...c.split(' '), '--json', ...NOW]));

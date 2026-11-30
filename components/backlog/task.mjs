@@ -2192,12 +2192,25 @@ const commands = {
       const retry = (old, r) => r.type === 'run' && ['pushed', 'unchanged'].includes(r.delivery?.outcome)
         && (old?.delivery?.outcome === 'refused' || (old && !old.delivery && old.verdict !== 'passed'));
       const runRef = (source) => `run:${source.run}${attemptOf(source) ? `@${attemptOf(source)}` : ''}:${source.node}`;
-      const value = (key, v, id) => key === 'coverage' && Array.isArray(v)
-        ? v.map(({ receipt, finding, result }) => {
+      const earlier = [];
+      // A coverage entry naming no counted code finding is dropped by attestCoverage (DH-25), so it is not evidence
+      // and a repeat batch carrying it must compare equal to the receipt already written without it.
+      const value = (key, v, id) => {
+        if (key !== 'coverage' || !Array.isArray(v)) return v;
+        const sources = countedReceipts(model, id).valid;
+        const kept = (c) => {
+          const receipt = coverageReceipt(c?.receipt, c?.finding);
+          const matches = sources.filter((r) => r.file === receipt || runRef(r) === receipt);
+          if (matches.length > 1) return true; // attestCoverage refuses an ambiguous reference; keep it for the comparison
+          const source = matches[0];
+          return !!source && (source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) && (source.findings ?? []).some((f) => f.id === c?.finding);
+        };
+        return v.filter(kept).map(({ receipt, finding, result }) => {
           receipt = coverageReceipt(receipt, finding);
           const source = (model.receipts.get(id) ?? []).find((entry) => entry.file === receipt);
           return { receipt: source?.run && source?.node ? runRef(source) : receipt, finding, result };
-        }) : v;
+        });
+      };
       const conflicts = [];
       const incoming = [];
       for (const r of batch.receipts ?? []) {
@@ -2218,7 +2231,6 @@ const commands = {
         if (changed.length) conflicts.push(`${r.type} ${r.node} for run ${r.run} differs in ${changed.join(', ')}`);
       }
       if (conflicts.length) throw new Error(`${conflicts.join('; ')}; nothing recorded`);
-      const earlier = [];
       const batchTime = Date.now();
       groomedWhileClaimed = null;
       dropped = [];
@@ -2560,6 +2572,7 @@ const commands = {
       `${x.id} ${x.subject}${x.condition ? ` (${x.condition})` : ''}`,
       `target ${x.target}`,
       ...(x.subject === 'code' ? [`covered: ${x.coveredReason}`] : []),
+      ...(x.mergeScope ? [`merge scope: from ${x.mergeScope.from} (read ${x.mergeScope.merges.join(', ')} with git show --remerge-diff <merge>)`] : []),
       x.findings.length ? `${x.findings.length} selected finding(s):` : 'no selected findings',
       ...x.findings.map((f) => `${f.severity.padEnd(8)} ${f.receipt}#${f.finding} ${f.text}`),
       `${x.uncovered ? 'needs a recheck' : 'covered'}: ${x.reason}`,
@@ -2586,7 +2599,7 @@ const commands = {
       throw new Error(`the run captured ${loaded.id ?? 'nothing'} ${loaded.subject ?? ''} ${String(captured ?? 'nothing').slice(0, 12)}, not ${id} ${subject} ${target.slice(0, 12)}; nothing recorded`);
     }
     if (!Array.isArray(loaded.findings)) throw new Error("the run's selection.json has no findings list; nothing recorded");
-    const boundTo = { run, task: id, subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), selection: loaded.findings };
+    const boundTo = { run, task: id, subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), selection: loaded };
     const first = checkRecheckProposal(bytes, boundTo);
     if (first.digest !== digest) throw new Error(`the proposal's sha256 is ${first.digest}, not the inspected ${digest}; inspect it again`);
     if (!first.proposal) throw new Error(first.problems.join('; '));
@@ -2619,7 +2632,7 @@ const commands = {
       const current = recheckTarget(model, t, subject, { head: subject === 'code' ? target : undefined, expectVersion: subject === 'task' ? target : undefined, repo: call.project, covered: subject === 'code' ? loaded.covered?.receipt : undefined });
       const stale = freshnessProblems(loaded, current);
       if (stale.length) throw new Error(`stale recheck, nothing recorded: ${stale.join('; ')}; run hornbook-recheck again and confirm the new proposal`);
-      const { problems } = checkRecheckProposal(bytes, { ...boundTo, selection: current.findings });
+      const { problems } = checkRecheckProposal(bytes, { ...boundTo, selection: current });
       if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
       const receipt = newReceipt('recheck', id, attestCoverage(model, id, fields, reviewer, [], 'recheck'), reviewer, 'reviewer');
       return { message: `Recheck ${id} (${subject}) from run ${run.slice(0, 8)}`, changes: [receipt], result: receipt[0] };

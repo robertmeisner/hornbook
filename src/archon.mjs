@@ -2832,10 +2832,13 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
       messageText = rebuilt;
     }
   }
+  // The adopted run starts on this worktree, so its own start baseline is the worktree's HEAD, not the source run's
+  // baseline; an older adoption proof carries the source baseline, which the historical check still accepts.
+  const adoptBaseline = mode === 'adopt' ? git(workingPath, 'rev-parse', 'HEAD').stdout.trim() : null;
   const adoptProof = mode === 'adopt' ? {
     task, branch: proof.branch, ...(proof.route && { route: proof.route }), taskBranch: proof.taskBranch ?? `hb/task/${task}`, actor, originalActor: proof.actor,
     version: proof.version, claimBaseline: proof.claimBaseline, claimReceipt: proof.claimReceipt,
-    baseline: proof.baseline, release: proof.release, messageHash: createHash('sha256').update(messageText).digest('hex'),
+    baseline: /^[0-9a-f]{7,64}$/.test(adoptBaseline ?? '') ? adoptBaseline : proof.baseline, release: proof.release, messageHash: createHash('sha256').update(messageText).digest('hex'),
     continuation: { mode: 'adopt', sourceRun: runId },
   } : null;
   const integration = show.meta?.integration || 'main';
@@ -3402,7 +3405,7 @@ function checkProtectedRun(project, run, launch, actor, digest) {
       throw new Error('protected artifact provenance or selection differs from trusted launch evidence');
     }
     const bytes = file('proposal.json');
-    const proposal = checkRecheckProposal(bytes, { run, task: selection.id, subject: 'code', head: selection.head, selection: selection.findings });
+    const proposal = checkRecheckProposal(bytes, { run, task: selection.id, subject: 'code', head: selection.head, selection });
     if (proposal.problems.length) throw new Error(`protected proposal refused: ${proposal.problems.join('; ')}`);
     const script = path.join(releasePath(project, release), 'bin/task.mjs');
     const snapshot = { digest: proposal.digest, identities, gates, run, checkout: boundary.baseline };

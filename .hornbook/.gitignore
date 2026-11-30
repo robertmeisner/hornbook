@@ -2,6 +2,7 @@ build/
 releases/
 ui.json
 ui-page.json
+quota.json
 providers.json
 pending.json
 local.json

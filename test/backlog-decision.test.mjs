@@ -127,17 +127,18 @@ test('malformed owner proof cannot record or confer an appointment', () => {
   // straight to origin's ledger so the state costs one fast-import.
   const { project, remote, root } = fixtures.ready();
   const proofFiles = ['receipts/_global/bad-proof.json', 'receipts/DH-1/bad-proof.json'];
-  const push = (files) => { importCommits(remote, 'refs/heads/hb/backlog', [{ files, message: 'appointment fixture' }]); git(project, 'fetch', '-q', 'origin'); };
+  // The appoint command fetches the ledger it reads and the show below fetches; the remote's own tip is enough here.
+  const push = (files) => importCommits(remote, 'refs/heads/hb/backlog', [{ files, message: 'appointment fixture' }]);
   try {
     for (const scope of ['*', 'DH-1']) for (const channel of [undefined, null, '', '  ', 42]) {
       const proofFile = `receipts/${scope === '*' ? '_global' : scope}/bad-proof.json`;
       const proof = { task: scope, type: 'delegation', at: '2026-01-01T00:00:00.000Z', actor: { id: 'human:robert', kind: 'human', host: 'human', session: 's', model: 'm' }, role: 'owner', harness: { release: 'test', scriptHash: 'test' }, scope, delegate: 'codex:deputy' };
       if (channel !== undefined) proof.channel = channel;
       push({ ...Object.fromEntries([...proofFiles, 'receipts/_global/bad-appointment.json'].filter((f) => f !== proofFile).map((f) => [f, null])), [proofFile]: JSON.stringify(proof) });
-      const head = git(project, 'rev-parse', 'origin/hb/backlog');
+      const head = git(remote, 'rev-parse', 'refs/heads/hb/backlog');
       const result = run(project, ['appoint-coordinator', scope, '--delegate', 'codex:deputy', '--channel', 'chat: appointment', '--as', 'codex:deputy']);
       assert.notEqual(result.status, 0);
-      assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), head);
+      assert.equal(git(remote, 'rev-parse', 'refs/heads/hb/backlog'), head);
       const appointment = { task: '*', type: 'appointment', at: '2026-01-02T00:00:00.000Z', actor: { id: 'codex:deputy', kind: 'agent', host: 'codex', session: 's', model: 'm' }, role: 'owner', harness: proof.harness, scope, delegate: 'codex:deputy', owner: 'human:robert', channel: 'chat: appointed', proof: proofFile };
       push({ 'receipts/_global/bad-appointment.json': JSON.stringify(appointment) });
       assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, []);

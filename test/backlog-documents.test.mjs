@@ -137,7 +137,7 @@ function guideProject(guide) {
   for (const [source] of sources) put(source, 'nine\n');
   for (const [file, text] of Object.entries(guide)) put(`docs/guide/${file}`, text);
   git(project, 'add', '.'); git(project, 'commit', '-qm', 'sources');
-  return { root, project, put, commit: (message) => { git(project, 'add', '-A'); git(project, 'commit', '-qm', message); } };
+  return { root, project, put, commit: (message) => git(project, 'commit', '-qam', message) };
 }
 
 test('refresh copies each guide topic file as its own document and removes the copy of a deleted topic', () => {

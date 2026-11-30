@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, todaySpend } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -11,8 +11,10 @@ import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel,
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { uiStateText } from './ui-state.mjs';
+import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
+import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -337,6 +339,18 @@ function spendOf(project) {
   return { runs: cells[2] ?? null, time: cells[4] ?? null, usd: cells[9] ?? null };
 }
 
+// The cost record from docs/costs.md, plus today's charged spend and list-price estimate beside the day limits from
+// the same helper hb doctor reads (DH-1180). The record's own USD stays the costs figure; the today part may be
+// unavailable without hiding it.
+function spendParts(project, { listing, listErr, get }) {
+  const record = spendOf(project);
+  const today = part(() => {
+    if (listErr) throw new Error(listErr);
+    return todaySpend(project, { listing: { runs: listing ?? [] }, get });
+  });
+  return { ...record, today };
+}
+
 // The lines a project pastes into its committed AGENTS.md (or CLAUDE.md), so an agent on a host without session hooks
 // or skills, which reads only that file, still finds the harness. hb prints them and never writes the file. Every agent
 // reads that file, bounded steps too, so the first line releases them, and the block only points: the knowledge stays
@@ -477,7 +491,7 @@ function defaultArchon(project, limit = 100) {
 // `as` (a host:name, or null for an unnamed caller) adds the `you` part: the caller's role and next step. The CLI always
 // passes it; a caller that leaves it out gets the parts as before. `ui` is the already-resolved src/ui-state.mjs answer
 // (the one health read is async and happens before this read-only, synchronous read of the rest).
-export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui } = {}) {
+export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, env = process.env } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
   // One fetch of the remote that holds the project's Hornbook refs (origin, or the private workflow route), so release
@@ -490,7 +504,8 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     const fetched = git(project, 'fetch', '-q', 'origin');
     if (!fetched.ok) fetchErr = `origin fetch: ${firstLine(fetched.stderr) || `git exited ${fetched.status}`}`;
   }
-  const client = archon ?? defaultArchon(project);
+  // The same inventory hb doctor's today's-spend read uses, so the brief and the doctor never count different runs.
+  const client = archon ?? defaultArchon(project, 1000);
   const backlog = part(() => backlogOf(project, { fetch, now }));
   const heldActions = new Map();
   for (const hold of operatorStops(project).values()) {
@@ -533,7 +548,11 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   return {
     release, runs, staleBranches, backlog, changed,
     implementGuidance: part(() => implementGuidance(project)),
-    spend: part(() => spendOf(project)),
+    spend: part(() => spendParts(project, { listing, listErr, get: (id) => client.get(id, { verbose: true }) })),
+    quota: part(() => {
+      const { rows } = readQuota({ env, now: Date.parse(now) || Date.now() });
+      return { rows, warnings: quotaWarnings(rows) };
+    }),
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks)),
     ...(you && { you }),
@@ -650,7 +669,16 @@ function changedRows(changed) {
 function spendRows(spend) {
   const unavailable = unavailableRows(spend);
   if (unavailable) return unavailable;
-  return [`  runs ${spend.runs ?? '-'}; time ${spend.time ?? '-'}; usd ${spend.usd ?? '-'}`];
+  const today = spend.today && !spend.today.unavailable
+    ? [`  ${spendLine(spend.today, spend.today)}`]
+    : [`  today unavailable: ${spend.today?.unavailable ?? 'not read'}`];
+  return [`  cost record: runs ${spend.runs ?? '-'}; time ${spend.time ?? '-'}; usd ${spend.usd ?? '-'}`, ...today];
+}
+
+function quotaRows(quota) {
+  const unavailable = unavailableRows(quota);
+  if (unavailable) return unavailable;
+  return [...(quota.rows ?? []).map((row) => `  ${quotaLine(row)}`), ...(quota.warnings ?? []).map((w) => `  warn ${w}`)];
 }
 
 function rulesRows(rules) {
@@ -682,6 +710,7 @@ export function briefText(result) {
   else lines.push(result.backlog?.text ?? 'unavailable: the backlog part is missing');
   section(lines, 'changed', changedRows(result.changed));
   section(lines, 'spend', spendRows(result.spend));
+  if (result.quota) section(lines, 'quota', quotaRows(result.quota));
   section(lines, 'rules', rulesRows(result.rules));
   section(lines, 'goals', goalsRows(result.goals));
   return lines.join('\n');

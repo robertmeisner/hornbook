@@ -2,10 +2,12 @@ build/
 releases/
 ui.json
 ui-page.json
+quota.json
 providers.json
 pending.json
 local.json
 runs.jsonl
+route-holds.json
 last-run*.log
 friction.jsonl
 steps.jsonl

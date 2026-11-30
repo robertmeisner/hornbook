@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { before } from 'node:test';
 import { git, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { fixture as integrateFixture, hb, useArchon } from './integrate-helpers.mjs';
 import { clearAbortedMerge, laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -11,6 +11,12 @@ import { targetLock, withLock } from '../src/integrate.mjs';
 
 import { COORD, BOTH, fixture, originMain, checksRun, receipts, message, untouched, prepared, pushedWithoutRecord } from './lane-fixture.mjs';
 import { privateMain, privateRoute, publicHb } from './private-route-fixture.mjs';
+
+// Build each named lane fixture once before the tests, so the first test that uses one does not pay the build: each test
+// still gets its own copy from fixture() (DH-1213).
+before(() => {
+  for (const opts of [{}, { file: 'guide.md' }, { file: 'app.mjs' }, { file: 'guide.md', third: true }, { third: true }, { file: 'app.mjs', third: true }, { second: 'claude:second' }]) fixture(opts);
+});
 
 test('two tasks at VERIFY are prepared, checked once and landed: origin holds the batch head and each task holds a verify receipt naming it', () => {
   const p = fixture();
@@ -55,6 +61,11 @@ test('two tasks at VERIFY are prepared, checked once and landed: origin holds th
   assert.equal(fs.existsSync(path.join(p.project, '.harness/integration/lane', landed.lane, 'lane.json')), true);
   assert.equal(fs.existsSync(worktree), false);
   assert.equal(git(p.project, 'worktree', 'list').includes(worktree), false);
+  // DH-1189: the reviewed heads are already on origin/main, yet the REVIEW gate keeps its count, so the stages stay
+  // ACCEPTANCE; a rejection back to REVIEW after that real merge stays at REVIEW rather than dropping to IMPLEMENTING.
+  for (const s of prep.steps) assert.doesNotThrow(() => git(p.project, 'merge-base', '--is-ancestor', s.reviewedHead, 'origin/main'));
+  task(p.project, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', 'more work', '--channel', 'chat: rejected'], { as: 'human:robert' });
+  assert.equal(stageOf(p.project, 'DH-1'), 'REVIEW');
 });
 
 // DH-969: a build whose first verify ran the afterFix tier owes the whole suite to the lane. The lane reads no build evidence: with no

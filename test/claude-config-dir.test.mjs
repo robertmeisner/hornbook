@@ -18,7 +18,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { treeHash } from '../src/util.mjs';
 import { launchDetached, recoverRun } from '../src/detach.mjs';
 import { importHost } from '../src/host.mjs';
-import { endRecordedPid } from './started-pid.mjs';
+import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
@@ -186,6 +186,22 @@ after(async () => {
 
 const journalFile = path.join(p, '.harness/runs.jsonl');
 const FAST = { confirmMs: 60000, pollMs: 20, heartbeatMs: 1000, spendMs: 3000, readMs: 30000 };
+// The supervisor now records the ended run itself; wait until its own process has gone, so a later reset never races it.
+async function waitSupervisor(log) {
+  const pid = Number((fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').match(/supervisor-pid (\d+)/)?.[1]) || null;
+  if (!pid) return;
+  const file = path.join(STATE, `supervisor-${pid}.pid`);
+  const end = performance.now() + 120000;
+  for (;;) {
+    let record = null;
+    try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* not written yet */ }
+    let alive = true;
+    try { process.kill(pid, 0); } catch (e) { alive = e.code !== 'ESRCH'; }
+    if (record ? startTimeOf(record.pid) !== record.startTime : !alive) return;
+    if (performance.now() > end) throw new Error(`the supervisor ${pid} did not finish`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
 const state = () => JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
 const calls = (sub) => {
@@ -345,6 +361,7 @@ describe('the launch', () => {
       assert.ok(r.started, JSON.stringify(r));
       assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, expected);
       await waitForCompletion();
+      await waitSupervisor(r.started.log);
     });
   }
 });
@@ -359,6 +376,7 @@ describe('a run found from the run list', () => {
     assert.equal(r.started.run, UUID);
     assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, { dir: WORK, source: HB });
     await waitForCompletion();
+    await waitSupervisor(r.started.log);
   });
 
   test('a signal before Archon names the run still records the folder on the run it cancels', async () => {
@@ -431,6 +449,22 @@ describe('hb run --resume and hb run --check', () => {
     assert.ok(check.recorded);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(r.art, 'run-record.json'), 'utf8')).claudeConfig, { dir: WORK, source: HB });
     assert.deepEqual(journalLines(p).find((l) => l.run === r.run && l.verdict).claudeConfig, { dir: WORK, source: HB });
+  });
+
+  // AC #5: the folder is compared by directory, so the recorded HB folder and the same directory reached through
+  // CLAUDE_CONFIG_DIR are one folder for a resume and its record, while a different directory is still refused.
+  test('a recorded folder reached through either variable is one folder, and a different one is refused', async () => {
+    fresh();
+    flag('resume.completes');
+    const same = sourceRun({ dir: WORK, source: HB });
+    const started = await withEnv({ CLAUDE_CONFIG_DIR: WORK }, () => resume(same.run));
+    assert.deepEqual([started.started.mode, started.started.status], ['resume', 'completed']);
+    const check = await withEnv({ CLAUDE_CONFIG_DIR: WORK }, () => checkRun(p, same.run, 'claude:coord'));
+    assert.ok(check.recorded);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(same.art, 'run-record.json'), 'utf8')).claudeConfig, { dir: WORK, source: HB });
+    const other = sourceRun({ dir: WORK, source: HB });
+    await assert.rejects(withEnv({ CLAUDE_CONFIG_DIR: OTHER }, () => resume(other.run)), (e) => e.message.includes(WORK) && e.message.includes(OTHER) && /nothing launched/.test(e.message));
+    assert.equal(calls('resume').filter((c) => c[1] === other.run).length, 0);
   });
 
   test('a run recorded as launched on the default folder is refused under another one and resumes under the default', async () => {

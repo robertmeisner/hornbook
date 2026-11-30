@@ -77,10 +77,15 @@ test('current CLI records a historical failed task with committed and uncommitte
   fs.writeFileSync(path.join(project, 'docs/costs.md'), '<!-- hb:costs:begin -->\nold\n<!-- hb:costs:end -->\n');
   fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: 'harness-task', task: pointer, branch, baseline, release: old.release, lockFingerprint: old.lockFingerprint, builder, claimBaseline: claim.baseline, criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } }));
   const detail = { id, workflow_name: 'harness-task', status: 'failed', user_message: pointer, working_path: wt, checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'real-archon/logs', `${id}.jsonl`), nodes: [{ nodeId: 'implement', state: 'failed' }], started_at: '2026-11-01T00:00:00Z', completed_at: '2026-11-01T00:01:00Z' };
+  // The stand-in Archon answers for whichever run id a check asks about, from a file the test can extend.
+  const detailsFile = path.join(root, 'real-archon-details.json');
+  const details = { [id]: detail };
+  const writeDetails = () => fs.writeFileSync(detailsFile, JSON.stringify(details));
+  writeDetails();
   const shim = path.join(root, 'real-archon-shim.cjs');
-  fs.writeFileSync(shim, `if (process.execPath === ${JSON.stringify(binary)}) { const d=${JSON.stringify(detail)}; process.stdout.write(JSON.stringify(process.argv.includes('runs') ? {runs:[d],total:1} : d)); process.exit(0); }`);
+  fs.writeFileSync(shim, `if (process.execPath === ${JSON.stringify(binary)}) { const fs = require('fs'); const details = JSON.parse(fs.readFileSync(${JSON.stringify(detailsFile)}, 'utf8')); const d = details[process.argv[process.argv.indexOf('get') + 1]] ?? Object.values(details)[0]; process.stdout.write(JSON.stringify(process.argv.includes('runs') ? { runs: Object.values(details), total: Object.values(details).length } : d)); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, ARCHON_HOME: path.join(root, 'isolated-archon-home'), NODE_OPTIONS: `--require=${JSON.stringify(shim)}` };
-  const hb = (extra = [], extraEnv = {}) => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'run', '--check', id, '--as', 'codex:w1', '--project', project, '--json', ...extra], { encoding: 'utf8', env: { ...env, ...extraEnv }, windowsHide: true });
+  const hb = (extra = [], extraEnv = {}, run = id) => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'run', '--check', run, '--as', 'codex:w1', '--project', project, '--json', ...extra], { encoding: 'utf8', env: { ...env, ...extraEnv }, windowsHide: true });
   const current = install('current-real');
   git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.archon/workflows/harness');
   git(project, 'commit', '-qm', 'new release');
@@ -142,4 +147,41 @@ test('current CLI records a historical failed task with committed and uncommitte
   assert.equal(receipt.checkout_baseline, baseline);
   const lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.ok(lines.some((row) => row.run === id && row.verdict === 'blocked' && row.release === old.release));
+
+  // An ended run of a newer release, with its own provenance and a launch proof, for the adoption and mismatch cases.
+  const journal = path.join(project, '.harness/runs.jsonl');
+  const startedRun = (runId, launchProof) => {
+    const art = path.join(root, 'real-archon/artifacts/runs', runId);
+    fs.mkdirSync(art, { recursive: true });
+    fs.writeFileSync(path.join(art, 'message.md'), message);
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: runId, workflow: 'harness-task', task: pointer, branch, baseline,
+      release: old.release, lockFingerprint: old.lockFingerprint, builder, claimBaseline: claim.baseline, criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } }));
+    fs.appendFileSync(journal, JSON.stringify({ run: runId, workflow: 'harness-task', deliveryLaunch: launchProof }) + '\n');
+    details[runId] = { ...detail, id: runId, transcript_path: path.join(root, 'real-archon/logs', `${runId}.jsonl`) };
+    writeDetails();
+    return art;
+  };
+
+  // AC #3: an adopted run's launch proof carries the source run's baseline; the adopted run records with its own
+  // baseline and the original attribution.
+  const adoptedId = 'fedcba98-7654-4321-fedc-ba9876543210';
+  const sourceBaseline = '8679367c164d93ce43c3b6967ef600159a0a7f0d';
+  const adoptedArt = startedRun(adoptedId, { ...proof, actor: 'codex:w2', originalActor: 'codex:w1', baseline: sourceBaseline, continuation: { mode: 'adopt', sourceRun: id } });
+  fs.appendFileSync(journal, JSON.stringify({ run: adoptedId, workflow: 'harness-task', recovery: 'adopt', attempt: 1, state: 'started', actor: 'codex:w2', originalActor: 'codex:w1', sourceRun: id }) + '\n');
+  const adopted = JSON.parse(hb([], {}, adoptedId).stdout);
+  assert.equal(adopted.verdict, 'blocked', adopted.problems?.join('\n'));
+  assert.equal(adopted.recorded.task, 'DH-1');
+  const adoptedRecord = JSON.parse(fs.readFileSync(path.join(adoptedArt, 'run-record.json')));
+  assert.equal(adoptedRecord.baseline, baseline, "the adopted run records its own start baseline");
+  assert.equal(adoptedRecord.continuation?.originalActor, 'codex:w1', 'the original attribution is kept');
+
+  // AC #4: a changed proof field is named with its recorded and proof values, and nothing is recorded.
+  const changedId = '11111111-2222-4333-8444-555566667777';
+  const changedArt = startedRun(changedId, { ...proof, branch: 'hb/other-branch' });
+  const changed = JSON.parse(hb([], {}, changedId).stdout);
+  assert.equal(changed.recorded, null);
+  const branchProblem = (changed.problems ?? []).find((problem) => problem.includes('branch'));
+  assert.ok(branchProblem && branchProblem.includes('hb/other-branch') && branchProblem.includes(branch), (changed.problems ?? []).join('\n'));
+  assert.equal((changed.problems ?? []).length, 1, 'only the changed field is named');
+  assert.equal(fs.existsSync(path.join(changedArt, 'run-record.json')), false, 'nothing was recorded');
 });

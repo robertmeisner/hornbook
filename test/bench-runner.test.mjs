@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { before } from 'node:test';
 import { DEAD_PID } from './dead-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { BENCH_CHECK, releaseSteps } from '../src/bench.mjs';
@@ -389,6 +389,8 @@ async function readSampleReport() {
   assert.equal(result.status, 0, result.stderr);
   return sampleReport = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
 }
+// Run the shared sample batch once before the tests, not inside the first report test that reads it (DH-1213).
+before(() => readSampleReport());
 
 test('the report holds every field, the sorted sample, 4 of 5 resolved with its 38-96 interval, and a failed arm before the next instance', async () => {
   const report = await readSampleReport();

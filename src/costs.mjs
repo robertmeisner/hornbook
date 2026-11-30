@@ -63,6 +63,15 @@ const exactSum = (values) => {
   const scale = Math.max(2, ...ds.map(([, s]) => s));
   return [ds.reduce((a, [d, s]) => a + d * 10n ** BigInt(scale - s), 0n), scale];
 };
+// The exact decimal sum of USD values, rounded half up to six decimal places: a stable number whatever binary noise the
+// provider figures carry (8.566896100000001 is $8.566896), so text rows and JSON compare exactly.
+const USD_PLACES = 6;
+export const usdSum = (values) => {
+  const [d, s] = exactSum(values);
+  const places = Math.min(s, USD_PLACES);
+  const unit = 10n ** BigInt(s - places);
+  return Number(`${(d + unit / 2n) / unit}e-${places}`);
+};
 // An exact sum rounded half up to whole cents.
 const roundCents = ([d, scale]) => {
   const unit = 10n ** BigInt(scale - 2);

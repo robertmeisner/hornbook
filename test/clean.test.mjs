@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { clone, git, makeProject, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { git, importCommits, makeProject, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { hashFile, walk } from '../src/util.mjs';
@@ -65,25 +65,30 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
 }
 `);
 
-// The project and its bare remote are made once and copied for every fixture.
-let made;
+// The projects and their bare remotes are made once and copied for every fixture.
+let made, madeBacklog;
+// The backlog project: DH-1 DONE, DH-2 and DH-3 IDEA, all with integration main and an empty baseline.
+function backlogProject() {
+  const f = makeProject();
+  task(f.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  const md = path.join(f.root, 'backlog.md');
+  fs.writeFileSync(md, [1, 2, 3].map((i) => `## DH-${i}: Task ${i}\n\n- **Outcome:** ${i}.\n`).join('\n'));
+  task(f.project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IDEA', '--stage', 'DH-3=IDEA', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+  return f;
+}
 // A project whose origin is a bare repository under <HOME>/.dev-harness/remotes/, with an active release pinning the
-// fake Archon and run records. With `backlog`, a ledger made by one migrate: DH-1 DONE, DH-2 and DH-3 IDEA, all with
-// integration main and an empty baseline. Without it the project has no origin/hb/backlog.
+// fake Archon and run records. With `backlog`, the template carries the ledger; without it the project has no
+// origin/hb/backlog.
 function project({ backlog = false } = {}) {
   made ??= makeProject();
+  if (backlog) madeBacklog ??= backlogProject();
+  const source = backlog ? madeBacklog : made;
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'clean-'));
   const p = path.join(root, 'p');
-  fs.cpSync(made.project, p, { recursive: true });
+  fs.cpSync(source.project, p, { recursive: true });
   const remote = path.join(HOME, '.dev-harness/remotes', `${path.basename(root)}.git`);
-  fs.cpSync(made.remote, remote, { recursive: true });
+  fs.cpSync(source.remote, remote, { recursive: true });
   git(p, 'remote', 'set-url', 'origin', remote);
-  if (backlog) {
-    task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    const md = path.join(root, 'backlog.md');
-    fs.writeFileSync(md, [1, 2, 3].map((i) => `## DH-${i}: Task ${i}\n\n- **Outcome:** ${i}.\n`).join('\n'));
-    task(p, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IDEA', '--stage', 'DH-3=IDEA', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
-  }
   fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
@@ -202,19 +207,17 @@ function integrationFixture({ receipt = true } = {}) {
   return { ...f, p, target, launch, branch, run, journal, journalFile, receiptFile, receiptBody };
 }
 
-// Commits files (path -> text) on origin's hb/backlog from a fresh clone and pushes them; drives a concurrent ledger
-// writer. A file that is not valid JSON makes a malformed receipt.
+// Commits files (path -> text) on origin's hb/backlog with one fast-import; a file that is not valid JSON makes a
+// malformed receipt.
 function pushLedger(f, files) {
-  const dir = clone(tmp(), f.remote, 'ledger');
-  const has = spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/remotes/origin/hb/backlog'], { cwd: dir, windowsHide: true });
-  git(dir, 'checkout', '-q', '-B', 'hb/backlog', has.status === 0 ? 'origin/hb/backlog' : 'origin/main');
-  for (const [name, text] of Object.entries(files)) {
-    fs.mkdirSync(path.join(dir, path.dirname(name)), { recursive: true });
-    fs.writeFileSync(path.join(dir, name), text);
+  try {
+    const has = spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/heads/hb/backlog'], { cwd: f.remote, windowsHide: true });
+    if (has.status !== 0) execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'refs/heads/main'], { cwd: f.remote, windowsHide: true });
+    importCommits(f.remote, 'refs/heads/hb/backlog', [{ files, message: 'ledger update' }]);
+    return { status: 0, stderr: '' };
+  } catch (e) {
+    return { status: 1, stderr: String(e.message) };
   }
-  git(dir, 'add', '--', ...Object.keys(files));
-  git(dir, 'commit', '-qm', 'ledger update');
-  return spawnSync('git', ['push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog'], { cwd: dir, encoding: 'utf8', windowsHide: true });
 }
 
 // origin's hb/backlog commit, or null.
@@ -504,14 +507,12 @@ describe('hb clean retires failed runs and finished integrations', () => {
     writeRuns(f, RUNS.map((r) => (r[1] === 4 ? ['W4', 4, 'failed', 'blocked'] : r)));
     git(f.wt('W4'), 'commit', '-q', '--allow-empty', '-m', 'work on W4');
     const rec = records(f);
-    const listed = hb(f, ['--json']);
-    assert.equal(listed.status, 0, listed.stderr);
-    assert.equal(byPath(listed.out.remove, f, 'W4').branch, 'hb/hornbook-task-2004');
-    const b4 = listed.out.keep.find((i) => i.kind === 'branch' && i.name === 'hb/hornbook-task-2004');
+    const listed = plan(f);
+    assert.equal(byPath(listed.remove, f, 'W4').branch, 'hb/hornbook-task-2004');
+    const b4 = listed.keep.find((i) => i.kind === 'branch' && i.name === 'hb/hornbook-task-2004');
     assert.match(b4.reason, /^has commits not on any kept branch/);
-    assert.ok(byPath(listed.out.remove, f, 'W8'));
-    const r = hb(f, ['--yes', '--json']);
-    assert.equal(r.status, 0, r.stderr);
+    assert.ok(byPath(listed.remove, f, 'W8'));
+    const r = inProcess(f, () => cleanRemove(f.project));
     assert.ok(!fs.existsSync(f.wt('W4')) && !fs.existsSync(f.wt('W8')));
     assert.ok(branchNames(p).has('hb/hornbook-task-2004'));
     assert.ok(!branchNames(p).has('hb/hornbook-task-2008'));
@@ -526,8 +527,7 @@ describe('hb clean retires failed runs and finished integrations', () => {
     assert.match(byPath(plan(f).keep, f, 'W8').reason, new RegExp(`^run ${runId(18)} is failed and hb has not recorded a blocked verdict; run hb run --check ${runId(18)}$`));
     writeRuns(f, [...base, ['W8', 18, 'failed', 'repaired']]);
     assert.equal(byPath(plan(f).remove, f, 'W8').branch, 'hb/hornbook-task-2008');
-    const r = hb(f, ['--yes', '--json']);
-    assert.equal(r.status, 0, r.stderr);
+    const r = inProcess(f, () => cleanRemove(f.project));
     assert.ok(!fs.existsSync(f.wt('W8')) && !branchNames(f.project).has('hb/hornbook-task-2008'));
     assert.deepEqual(calls(f), [['complete', 'hb/hornbook-task-2001'], ['workflow', 'abandon', runId(18), '--json']]);
   });
@@ -587,15 +587,13 @@ describe('hb clean retires failed runs and finished integrations', () => {
 
   test('(y) a finished integration goes with its journal, its receipt and a merged candidate, and keeps its records', () => {
     const f = integrationFixture();
-    const listed = hb(f, ['--json']);
-    assert.equal(listed.status, 0, listed.stderr);
-    assert.deepEqual(pairs(listed.out.remove), [`branch ${f.branch}`, `worktree ${f.wt('I1')}`].sort());
-    const kept = (kind, name) => listed.out.keep.find((i) => i.kind === kind && i.name === name);
+    const listed = plan(f);
+    assert.deepEqual(pairs(listed.remove), [`branch ${f.branch}`, `worktree ${f.wt('I1')}`].sort());
+    const kept = (kind, name) => listed.keep.find((i) => i.kind === kind && i.name === name);
     assert.equal(kept('branch', 'hb/task/DH-2').reason, 'task DH-2 is REFINING');
     assert.equal(kept('origin-branch', 'hb/task/DH-2').reason, 'task DH-2 is REFINING');
-    assert.deepEqual([listed.out.removed, listed.out.failed], [[], []]);
-    const r = hb(f, ['--yes', '--json']);
-    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual([listed.removed, listed.failed], [[], []]);
+    const r = inProcess(f, () => cleanRemove(f.project));
     assert.ok(!fs.existsSync(f.wt('I1')));
     assert.ok(!branchNames(f.p).has(f.branch));
     assert.ok(branchNames(f.p).has('hb/task/DH-2') && branchNames(f.remote).has('hb/task/DH-2'));
@@ -668,8 +666,7 @@ describe('hb clean retires failed runs and finished integrations', () => {
     assert.equal(kept('hb/backlog')?.reason, 'hb/backlog is always kept');
     assert.equal(kept('feature/x')?.reason, 'not a run or task branch');
     for (const name of ['hb/keep/x', 'hb/backlog', 'feature/x']) assert.ok(!out.remove.some((i) => i.kind === 'branch' && i.name === name), name);
-    const r = hb(f, ['--yes', '--json']);
-    assert.equal(r.status, 0, r.stderr);
+    const r = inProcess(f, () => cleanRemove(f.project));
     for (const [w] of extra) assert.ok(!fs.existsSync(f.wt(w)), w);
     for (const name of ['hb/keep/x', 'hb/backlog', 'feature/x']) assert.ok(branchNames(p).has(name), name);
   });

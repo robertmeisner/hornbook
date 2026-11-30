@@ -86,7 +86,7 @@ function simulate(graph, run, after = () => {}) {
 // --- real gate helpers ---
 
 function gate(cwd, args, caller = {}, input = '') {
-  const env = { ...process.env };
+  const env = { ...process.env, HB_HEAVY_CHECKS: '0' };
   delete env.WORKFLOW_ID;
   delete env.ARCHON_NODE_EXECUTION;
   Object.assign(env, caller);

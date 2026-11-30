@@ -66,8 +66,12 @@ const QUICK_NAMES = [
   // DH-1048's .gitignore regression spawns one git check-ignore per audited path and ran in 0.2 s solo on 2026-11-21.
   'dh-1048-gitignore-keys',
   'hb-archon', 'hb-coordinator', 'host-release', 'implement-config', 'integrate-fixture-publication', 'integrate', 'isolation',
-  'jev-build', 'jev-evidence', 'metrics-reliability', 'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
-  'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
+  'jev-build', 'jev-evidence',
+  // DH-1164's usage fixtures call the metrics reader in-process and start two hb processes; the file ran in 0.4 s solo on 2026-11-29.
+  'metrics-costs', 'metrics-reliability', 'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
+  'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump',
+  // DH-1179 requires both quota files in quick; quota ran in 0.9 s and pump-quota in 0.7 s through the runner on 2026-11-29.
+  'pump-quota', 'quota', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
   'run-builder', 'run-release', 'run-reused-skills', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
   'sessions', 'shipped-text',
@@ -384,7 +388,7 @@ export function isolatedEnv(env, dir) {
   const gitConfig = path.join(dir, 'iso-gitconfig');
   for (const d of [home, xdg, hbHome]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(gitConfig, '');
-  return {
+  const out = {
     ...Object.fromEntries(Object.entries(env).filter(([k]) => !launcherVariable(k))),
     HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
     // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
@@ -403,6 +407,10 @@ export function isolatedEnv(env, dir) {
     // From the input env, before the filter: the store the launching HB_HOME names, and the one a nested call keeps (DH-1183).
     HB_TEST_SOURCE_STORE: env.HB_TEST_SOURCE_STORE ?? storeDir(env),
   };
+  // The provider folders belong to the person; a test that needs one names it itself, so no test reads this machine's
+  // real subscription quota or Claude configuration.
+  for (const key of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'HB_CLAUDE_CONFIG_DIR']) delete out[key];
+  return out;
 }
 
 function realHome() {

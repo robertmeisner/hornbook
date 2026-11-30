@@ -693,11 +693,11 @@ function waitRefusal(actor) {
   return null;
 }
 
-// Every read of the supported recording path uses the one verified engine, and each read rechecks the binding first.
+// Every read of the supported recording path uses the run's verified engine and home, and each read rechecks the binding first.
 function boundReader(binding) {
   return { ...binding, read: (args, timeout = 120000) => {
     binding.verify();
-    return JSON.parse(run(binding.bin, [...args, '--json'], { cwd: project, env: archonEnv(), timeout, killSignal: 'SIGKILL' }).stdout);
+    return JSON.parse(run(binding.bin, [...args, '--json'], { cwd: project, env: { ...archonEnv(), ARCHON_HOME: binding.home }, timeout, killSignal: 'SIGKILL' }).stdout);
   } };
 }
 
@@ -1560,7 +1560,30 @@ if (asked) {
           const proof = launches.filter((row) => row.run === opts.check && row.workflow === detail.workflow_name && row.deliveryLaunch).at(-1)?.deliveryLaunch;
           if (!opts.as && !process.env.HB_ACTOR) throw new Error('historical recovery needs --as host:name');
           const fullMessage = workflowText.includes('gate.mjs run-message') ? recordedFullMessage(runArtifacts(detail, opts.check), message) : message;
-          if (!task || selected.provenance.task !== message || !proof || proof.task !== task || proof.branch !== selected.provenance.branch || proof.release !== selected.provenance.release || proof.baseline !== selected.provenance.baseline || proof.claimBaseline !== selected.provenance.claimBaseline || !/^[a-f0-9]{64}$/.test(proof.version ?? '') || selected.provenance.criteriaSnapshot?.id !== task || selected.provenance.criteriaSnapshot?.version !== proof.version.slice(0, 12) || !proof.actor || !fullMessage || proof.messageHash !== createHash('sha256').update(fullMessage).digest('hex')) throw new Error('historical recovery requires matching original task and project launch evidence');
+          // Name each launch-evidence field that differs, with its recorded and proof values. An adoption proof carries
+          // the source run's baseline, so only an ordinary proof's baseline must equal the run's own provenance baseline.
+          const shown = (value) => (value === undefined ? 'nothing' : JSON.stringify(value));
+          const differs = [];
+          const note = (field, recorded, proofValue, same = recorded === proofValue) => {
+            if (!same) differs.push(`${field}: the run records ${shown(recorded)}; the launch proof records ${shown(proofValue)}`);
+          };
+          const adoption = proof?.continuation?.mode === 'adopt';
+          if (!task) differs.push('task: the run message names no task');
+          note('task', selected.provenance.task, message, !task || selected.provenance.task === message);
+          note('task', task, proof?.task);
+          note('branch', selected.provenance.branch, proof?.branch);
+          note('release', selected.provenance.release, proof?.release);
+          if (adoption) {
+            if (!/^[a-f0-9]{7,64}$/.test(selected.provenance.baseline ?? '')) differs.push(`baseline: the adopted run records ${shown(selected.provenance.baseline)}, not its own start commit; the launch proof records ${shown(proof?.baseline)}`);
+          } else note('baseline', selected.provenance.baseline, proof?.baseline);
+          note('claim baseline', selected.provenance.claimBaseline, proof?.claimBaseline);
+          note('task version', selected.provenance.criteriaSnapshot?.version, String(proof?.version ?? '').slice(0, 12));
+          if (!/^[a-f0-9]{64}$/.test(proof?.version ?? '')) differs.push(`task version: the launch proof records ${shown(proof?.version)}, not a full task version`);
+          note('criteria task', selected.provenance.criteriaSnapshot?.id, task);
+          if (!proof?.actor) differs.push('actor: the launch proof records no launch actor');
+          if (!fullMessage) differs.push('message: the run has no full message to hash');
+          else note('message hash', createHash('sha256').update(fullMessage).digest('hex'), proof?.messageHash);
+          if (differs.length) throw Object.assign(new Error(`historical recovery requires matching original task and project launch evidence: ${differs.join('; ')}`), { problems: differs.map((text) => `historical recovery: ${text}`) });
           recovery = { ...reader, workflow: detail.workflow_name, status: 'failed' };
         }
       } else snapshot = await selectedHost(opts.wait ?? opts.check);
@@ -1597,7 +1620,7 @@ if (asked) {
   } catch (err) {
     if (err.operatorStopResult) showOperatorStop(err.operatorStopResult);
     else {
-      if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
+      if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
       console.error(`hb: ${err.message}`);
       process.exitCode = err.exitCode ?? 1;
     }

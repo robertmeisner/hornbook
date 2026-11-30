@@ -2,8 +2,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTask, renderTask, taskFileName } from '../components/backlog/lib/format.mjs';
-import { fixtures, git, importCommits, makeReady, refine, sharedSnapshot, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
+import { normativeValues, parseTask, renderTask, taskFileName, taskVersion } from '../components/backlog/lib/format.mjs';
+import { fixtures, git, importCommits, refine, sharedSnapshot, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
 
 // A read reuses the clone's latest fetch: writes always fetch, so the origin refs are current without one per read.
 const WINDOW = { HB_FETCH_WINDOW: '30' };
@@ -23,6 +23,21 @@ function state(tasks) {
   git(p.project, 'fetch', '-q', 'origin');
   return p;
 }
+// Adds a REFINING task with a draft and, when asked, an independent Grill, in one fast-import.
+function addTask({ project, remote }, id, { grill = false, meta = {} } = {}) {
+  const text = renderTask(taskMeta(id, meta), SECTIONS);
+  const V = taskVersion(parseTask(text));
+  const at = new Date().toISOString();
+  const receipt = (type, who, role, fields, n) => JSON.stringify({ task: id, type, at: new Date(Date.parse(at) + n * 1000).toISOString(), actor: { kind: who.startsWith('human:') ? 'human' : 'agent', id: who, host: who.split(':')[0], model: 'unknown', session: who === 'codex:rev' ? 'r' : 'unknown' }, role, harness: { release: 'unknown', scriptHash: 'test' }, ...fields });
+  const files = {
+    [`tasks/${taskFileName(id, `Task ${id.slice(3)}`)}`]: text,
+    [`versions/${V}.json`]: JSON.stringify({ version: V, values: normativeValues(parseTask(text)) }),
+    [`receipts/${id}/00-draft.json`]: receipt('draft', 'claude:coord', 'drafter', { taskVersion: V }, 0),
+    ...(grill ? { [`receipts/${id}/01-grill.json`]: receipt('grill', 'codex:rev', 'reviewer', { taskVersion: V, findings: [] }, 1) } : {}),
+  };
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files, message: `add ${id}` }]);
+  git(project, 'fetch', '-q', 'origin');
+}
 
 describe('backlog authority and pauses', () => {
   test('a release recorded while the task is paused ends the claim, and the pause stays', () => {
@@ -37,7 +52,8 @@ describe('backlog authority and pauses', () => {
   });
 
   test('only the role holder may reject, change scope, resume or delegate; a decision from anyone else is refused', () => {
-    const { project } = fixtures.ready();
+    const p = fixtures.ready();
+    const { project } = p;
     // DH-1006: an actor without the role is refused at once, writes nothing, and leaves no receipt to be ignored.
     const tip = git(project, 'rev-parse', 'origin/hb/backlog');
     const receipts = () => read(project, ['history', '--task', 'DH-1', '--json']).history.length;
@@ -71,10 +87,7 @@ describe('backlog authority and pauses', () => {
     // A delegation counts only from the role holder, here the PO human:robert.
     task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'claude:x', '--channel', 'x'], { as: 'human:mallory' });
     task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: you may approve'], { as: 'human:robert' });
-    task(project, ['new', 'Second'], { as: 'claude:coord' });
-    refine(project, 'DH-2', 'claude:coord');
-    const t = tmp();
-    task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(t, 'g.json', { findings: [] })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
+    addTask(p, 'DH-2', { grill: true });
     task(project, ['ready', 'DH-2', '--channel', 'deputy approval'], { as: 'claude:deputy' });
     assert.equal(status(project, 'DH-2').stage, 'READY', 'a ledger-wide delegation from the PO counts');
     // DH-1006: a PO delegate changes scope as the PO does.
@@ -86,23 +99,31 @@ describe('backlog authority and pauses', () => {
 
   test('a reject on a task with no owner says what accept says, whoever asks, and writes nothing', () => {
     // The set-up test/next-step.test.mjs builds: an agent coordinates and is PO, and no owner is named yet.
-    const { project } = fixtures.tasks(0);
-    task(project, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], { as: 'claude:coord' });
-    task(project, ['new', 'Solo'], { as: 'claude:coord' });
-    refine(project, 'DH-1', 'claude:coord', { po: 'claude:coord', owner: '', coordinator: 'claude:coord', implementer: 'pool:agents' });
+    const p = fixtures.tasks(0);
+    const { project } = p;
+    addTask(p, 'DH-1', { meta: { po: 'claude:coord', owner: '', coordinator: 'claude:coord', implementer: 'pool:agents' } });
     const tip = git(project, 'rev-parse', 'origin/hb/backlog');
     assert.match(task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x'], { as: 'claude:coord', fail: true }), /DH-1 has no owner yet: no owner is named yet/);
     assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), tip);
   });
 
   test('a paused task does not advance on receipts recorded while paused', () => {
-    const { project } = fixtures.tasks(1);
-    // The Grill and its adjudication, as makeReady records them, without the PO's approval.
+    const p = fixtures.tasks(1);
+    const { project } = p;
+    // The Grill and its adjudication, as makeReady records them, without the PO's approval: written in one fast-import.
+    let round = 0;
     const review = () => {
-      const dir = tmp();
-      task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
-      const g = read(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').at(-1).receipt;
-      task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: 'claude:coord' });
+      const V = status(project, 'DH-1').version;
+      const at = new Date().toISOString();
+      const base = String(round++ * 2).padStart(2, '0');
+      const actor = (who, session) => ({ kind: who.startsWith('human:') ? 'human' : 'agent', id: who, host: who.split(':')[0], model: 'unknown', session });
+      const common = { task: 'DH-1', harness: { release: 'unknown', scriptHash: 'test' } };
+      const grill = `receipts/DH-1/${base}-grill.json`;
+      importCommits(p.remote, 'refs/heads/hb/backlog', [{ message: 'paused review', files: {
+        [grill]: JSON.stringify({ ...common, type: 'grill', at, actor: actor('claude:reviewer', 's-rev'), role: 'reviewer', taskVersion: V, findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] }),
+        [`receipts/DH-1/${base}-adjudication.json`]: JSON.stringify({ ...common, type: 'adjudication', at: new Date(Date.parse(at) + 1000).toISOString(), actor: actor('claude:coord', 'unknown'), role: 'coordinator', subject: 'task', dispositions: [{ receipt: grill, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] }),
+      } }]);
+      git(project, 'fetch', '-q', 'origin');
     };
     task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     review();

@@ -19,7 +19,7 @@ import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, recordedFolderEnv, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
-import { PROTECTED_PROFILE_REFUSAL, continuationProfile, profileEnv, profileLine, profileRecord, resolveRunProfile, supportsSelection, variantText } from './provider-profiles.mjs';
+import { PROTECTED_PROFILE_REFUSAL, continuationProfile, profileEnv, profileLine, profileRecord, resolveRunProfile, supportsSelection, variantText, writeProfileWorkflowSource } from './provider-profiles.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';

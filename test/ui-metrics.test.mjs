@@ -1,6 +1,7 @@
 // DH-1233: the read-only Metrics view of hb ui. The `hb metrics --json` reader is injected with fixture reports, so no run
 // journal, ledger walk or provider is read; the page itself is a real one over a real harness project, and the console is
-// a fake child process. No network, no browser and no real Archon.
+// a fake child process. No network, no browser and no real Archon. DH-1258: the default report is read at page start, a
+// pending read answers a self-refreshing notice, and each measure table shows five rows with a link to the whole table.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
@@ -64,10 +65,28 @@ async function withPage(t, reader, body) {
   const signals = new EventEmitter();
   const done = startUi(t, [dir], optionsFor(box, out, { signals, extra: { metrics: reader.read } }));
   const url = await pageUrl(out);
-  try { await body({ at: (rest) => new URL(rest, url).toString() }); } finally { signals.emit('SIGINT'); await done; }
+  try { await body({ at: (rest) => new URL(rest, url).toString(), signals, done }); } finally { signals.emit('SIGINT'); await done; }
 }
 
 const fetchPage = async (url) => { const res = await fetch(url); return { status: res.status, body: await res.text() }; };
+const NOTICE = 'The report is being computed';
+// Requests the address again until its read has settled and the page no longer answers the notice.
+async function ready(url) {
+  for (let i = 0; i < 200; i++) {
+    const page = await fetchPage(url);
+    if (!page.body.includes(NOTICE)) return page;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`${url} still answers the notice`);
+}
+// A reader whose answer waits until the test releases it.
+function heldReader(answer) {
+  const calls = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const read = async (project, args, signal) => { calls.push({ args, signal }); await gate; return answer(args); };
+  return { calls, read, release: () => release() };
+}
 const section = (body, key) => {
   const at = body.indexOf(`<section class="cohort" data-cohort="${key}"`);
   assert.ok(at >= 0, `the view has a section for cohort ${key}`);
@@ -120,7 +139,9 @@ test('period case: the current and previous windows sit side by side, named by t
     previous: [row('quality.first_pass_builds', OPUS, 0.75)],
   }));
   await withPage(t, reader, async ({ at }) => {
-    const { body } = await fetchPage(at('/p/shop/metrics?since=2026-11-24&until=2026-12-01'));
+    const cold = await fetchPage(at('/p/shop/metrics?since=2026-11-24&until=2026-12-01'));
+    assert.match(cold.body, new RegExp(NOTICE), 'a period not read yet answers the notice first');
+    const { body } = await ready(at('/p/shop/metrics?since=2026-11-24&until=2026-12-01'));
     assert.match(body, /Current period<\/span><span class="period-range">2026-11-24T00:00:00\.000Z to 2026-12-01T00:00:00\.000Z</);
     assert.match(body, /Previous period<\/span><span class="period-range">2026-11-17T00:00:00\.000Z to 2026-11-24T00:00:00\.000Z</);
     const first = rowOf(section(body, OPUS), 'First-pass build rate');
@@ -131,7 +152,7 @@ test('period case: the current and previous windows sit side by side, named by t
     assert.deepEqual(reader.calls.at(-1), ['--since', '2026-11-24', '--until', '2026-12-01']);
     const bad = await fetchPage(at('/p/shop/metrics?since=yesterday'));
     assert.match(bad.body, /<strong>Not shown:<\/strong> since must be a UTC date/);
-    assert.equal(reader.calls.length, 1, 'a malformed period is named and never reaches the command');
+    assert.equal(reader.calls.length, 2, 'the start read and the period read; a malformed period never reaches the command');
   });
 });
 
@@ -206,7 +227,7 @@ test('missing case: a measure absent or null in one window is named missing with
   });
 });
 
-test('the Metrics address renders for the selected project, escapes the report, names a failed read and keeps one read per address', async (t) => {
+test('the Metrics address renders for the selected project, escapes the report, names a failed read once and keeps one read per address', async (t) => {
   let fail = true;
   const evil = '<b>evil</b>';
   const reader = fakeReader(() => {
@@ -220,13 +241,106 @@ test('the Metrics address renders for the selected project, escapes the report, 
     assert.equal(first.status, 200);
     assert.match(first.body, /<strong>Not shown:<\/strong> hb metrics could not be read: hb metrics exploded/);
     assert.match(first.body, /href="\/p\/shop\/metrics" class="on"/, 'the shell navigation marks Metrics');
-    const second = await fetchPage(at('/p/shop/metrics'));
+    const retry = await fetchPage(at('/p/shop/metrics'));
+    assert.ok(retry.body.includes(NOTICE) && !retry.body.includes('could not be read'), 'a failure is named once; the next request reads again');
+    const second = await ready(at('/p/shop/metrics'));
     assert.ok(!second.body.includes('<b>evil</b>') && !second.body.includes('<i>p</i>'), 'report text is escaped');
     assert.match(second.body, /&lt;b&gt;evil&lt;\/b&gt;/);
     await fetchPage(at('/p/shop/metrics'));
-    assert.equal(reader.calls.length, 2, 'a failed read is retried and a good one is kept');
+    assert.equal(reader.calls.length, 2, 'the failed start read is retried once and the good one is kept');
     assert.equal((await fetchPage(at('/p/shop/metrics/nonsense'))).status, 404);
     assert.equal((await fetch(at('/p/shop/metrics'), { method: 'POST' })).status, 405, 'the page offers no action');
+  });
+});
+
+// 1,999 Cost rows split by node and one whole-cohort row, given last, in one cohort; one row in another cohort.
+const bigReport = () => reportOf({
+  current: [
+    ...Array.from({ length: 1999 }, (_, n) => row('step.usd', OPUS, n, { dimensions: { workflow: 'hornbook-task', node: `node-${String(n).padStart(4, '0')}` } })),
+    row('step.usd', OPUS, 77.5),
+    row('quality.first_pass_builds', SONNET, 0.25),
+  ],
+  previous: [],
+});
+
+test('a long table shows five rows, whole-cohort first, says how many it holds and links the whole table', async (t) => {
+  const reader = fakeReader(bigReport);
+  await withPage(t, reader, async ({ at }) => {
+    const { status, body } = await ready(at('/p/shop/metrics'));
+    assert.equal(status, 200);
+    assert.ok(Buffer.byteLength(body) <= 300_000, `the page is at most 300 KB, not ${Buffer.byteLength(body)} bytes`);
+    const opus = section(body, OPUS);
+    const rows = [...opus.matchAll(/<tr><th scope="row">[\s\S]*?<\/tr>/g)].map((m) => m[0]);
+    assert.equal(rows.length, 5, 'the table shows five of its rows');
+    assert.match(rows[0], /<td>whole cohort<\/td><td><strong>77\.5<\/strong>/, 'the whole-cohort row comes first');
+    assert.match(rows[1], /node node-0000/, 'the rest follow in report order');
+    assert.match(opus, /showing 5 of 2000/);
+    assert.match(opus, /<a href="\/p\/shop\/metrics\?cohort=[^"]+&amp;group=Cost">/);
+  });
+});
+
+test('the whole-table link keeps the period and shows every row of that one table and no other cohort table', async (t) => {
+  const reader = fakeReader(bigReport);
+  await withPage(t, reader, async ({ at }) => {
+    const { body } = await ready(at('/p/shop/metrics?since=2026-11-24&until=2026-12-01'));
+    const href = section(body, OPUS).match(/showing 5 of 2000 · <a href="([^"]+)"/)?.[1].replaceAll('&amp;', '&');
+    assert.ok(href, 'the table links its whole table');
+    const link = new URL(href, at('/'));
+    assert.equal(link.searchParams.get('since'), '2026-11-24');
+    assert.equal(link.searchParams.get('until'), '2026-12-01');
+    assert.equal(link.searchParams.get('cohort'), OPUS);
+    assert.equal(link.searchParams.get('group'), 'Cost');
+    const full = await ready(link.toString());
+    assert.equal(full.status, 200);
+    assert.equal([...full.body.matchAll(/<tr><th scope="row">/g)].length, 2000, 'the whole table shows all 2,000 rows');
+    assert.ok(!full.body.includes(`data-cohort="${SONNET}"`), 'no other cohort table is shown');
+    assert.ok(!full.body.includes('showing 5 of'), 'the whole table is not cut');
+    assert.deepEqual(reader.calls, [[], ['--since', '2026-11-24', '--until', '2026-12-01']], 'the whole table reuses the period read');
+  });
+});
+
+test('starting the page reads the default report once, and the first request shares that read', async (t) => {
+  const reader = fakeReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
+  await withPage(t, reader, async ({ at }) => {
+    assert.deepEqual(reader.calls, [[]], 'the page read the default address when it started');
+    const { body } = await ready(at('/p/shop/metrics'));
+    assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong>0\.5<\/strong>/);
+    assert.deepEqual(reader.calls, [[]], 'the first request made no second read');
+  });
+});
+
+test('a request while the read is pending answers at once with a self-refreshing notice, then the report', async (t) => {
+  const reader = heldReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
+  await withPage(t, reader, async ({ at }) => {
+    const waiting = await fetchPage(at('/p/shop/metrics'));
+    assert.equal(waiting.status, 200);
+    assert.match(waiting.body, new RegExp(NOTICE));
+    assert.match(waiting.body, /<meta http-equiv="refresh" content="5">/);
+    assert.ok(!waiting.body.includes('data-cohort='), 'no report is shown yet');
+    reader.release();
+    const { body } = await ready(at('/p/shop/metrics'));
+    assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong>0\.5<\/strong>/);
+    assert.equal(reader.calls.length, 1);
+  });
+});
+
+test('a reader that fails at start leaves the page serving, and the page aborts its reads when it stops', async (t) => {
+  let n = 0;
+  const handed = [];
+  const read = (project, args, signal) => {
+    handed.push(signal);
+    if (n++ === 0) throw new Error('hb metrics refused at start');
+    return reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] });
+  };
+  await withPage(t, { read }, async ({ at, signals, done }) => {
+    assert.equal((await fetchPage(at('/p/shop/backlog'))).status, 200, 'the page started and serves');
+    assert.match((await fetchPage(at('/p/shop/metrics'))).body, /could not be read: hb metrics refused at start/);
+    await ready(at('/p/shop/metrics'));
+    assert.equal(handed.length, 2);
+    assert.ok(handed.every((s) => s instanceof AbortSignal && !s.aborted), 'each read gets the page signal, live while it serves');
+    signals.emit('SIGTERM');
+    await done;
+    assert.ok(handed.every((s) => s.aborted), 'the page aborts the signal it handed its reads when it stops');
   });
 });
 
@@ -237,4 +351,5 @@ test('the default reader runs hb metrics --json for the project checkout and nam
   assert.equal(report.projects[0].current.since, '2026-11-24T00:00:00.000Z');
   assert.ok(report.projects[0].previous.rows.every((r) => r.cohort !== undefined), 'rows come tagged by cohort');
   await assert.rejects(readMetrics({ dir }, ['--since', '2026-02-31']), /--since must be a UTC date/);
+  await assert.rejects(readMetrics({ dir }, [], AbortSignal.abort()), { name: 'AbortError' }, 'an aborted signal ends the child');
 });

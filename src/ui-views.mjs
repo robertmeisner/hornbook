@@ -4,18 +4,20 @@
 //   icon      inline SVG for the nav link (trusted markup)
 //   help      the sentence for Help's "What each view shows" (trusted markup)
 //   style     optional CSS added to the page style (trusted)
-//   load      optional `(project)` run once per project at page start, outside the ledger read's failure handling; it
-//             records what it read on the project
+//   load      optional `(project, { metrics, signal })` run once per project at page start, outside the ledger read's
+//             failure handling; it records what it read on the project or starts a background read with `metrics`, the
+//             page's reader, ended through `signal`, which the page aborts when it stops
 //   keepOnSwitch  optional: the project switcher stays on this view
 //   on        optional: the path ids that mark this view's nav link (default `[id]`)
-//   route     `({ project, parts, query, ctx, metrics, setup, named, views })` -> the view's HTML body (or a promise of
+//   route     `({ project, parts, query, ctx, metrics, signal, setup, named, views })` -> the view's HTML body (or a promise of
 //             it), or null when it does not own the path; `parts` is the decoded path (`['p', key, id, ...]`), `query`
 //             the URLSearchParams, `ctx` the page's console, clock and limits, `metrics` the page's `hb metrics --json`
-//             reader and `setup` its Setup readers (a test injects its own), `named` the --project values and `views`
-//             every view in order
+//             reader, `signal` the page's stop signal for the reads it starts, `setup` its Setup readers (a test injects
+//             its own), `named` the --project values and `views` every view in order
 // To add a view: export its descriptor from its own module and add it to REGISTERED below.
 import { BACKLOG_VIEW } from './ui-backlog.mjs';
 import { BOARD_VIEW } from './ui-board.mjs';
+import { CONNECTIONS_VIEW } from './ui-connections.mjs';
 import { DECISIONS_VIEW } from './ui-decisions.mjs';
 import { DOCUMENTS_VIEW } from './ui-documents.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
@@ -26,7 +28,7 @@ import { TASKS_VIEW } from './ui-tasks.mjs';
 import { WORKFLOWS_VIEW } from './ui-workflows.mjs';
 
 // The order Help lists their sentences and the page joins their styles; the nav has its own order (src/ui-shell.mjs).
-export const REGISTERED = [BACKLOG_VIEW, BOARD_VIEW, TASKS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, HELP_VIEW];
+export const REGISTERED = [BACKLOG_VIEW, BOARD_VIEW, TASKS_VIEW, CONNECTIONS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, HELP_VIEW];
 
 // Returns the registered views with `extra` (a caller's own, as a test passes) before Help, which stays last, refusing
 // a bad or repeated descriptor by id before any server starts. `reserved` holds the other path ids the page answers.

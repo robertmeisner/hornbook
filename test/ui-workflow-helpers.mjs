@@ -9,6 +9,7 @@ import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { noMetrics } from './ui-page-helpers.mjs';
 
 export const PLATFORM = `${process.platform}-${process.arch}`;
 export { EventEmitter, HARNESS_GITIGNORE };
@@ -50,7 +51,7 @@ const fakeEnd = (child) => { child.emit('exit', null); child.emit('close', 0); r
 export function optionsFor(b, out, { signals, port, version = '0.17.1', extra = {} } = {}) {
   return {
     port: 0, cwd: b.root, health: async (p) => (p === port && version ? { version } : null), consoleSpawn: fakeConsole().spawn, endImpl: fakeEnd, signals,
-    consoleEnv: {}, archonHome: path.join(b.root, 'archon-home'), consolePort: async () => port, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, ...extra,
+    consoleEnv: {}, archonHome: path.join(b.root, 'archon-home'), consolePort: async () => port, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, ...extra,
   };
 }
 
@@ -74,15 +75,18 @@ export const page = async (url, rel) => { const r = await get(new URL(rel, url))
 // ---- the stub Archon console ----
 
 // Serves what `state` holds. `state.requests` records every request; `state.failing` maps a path prefix to a status; `state.redirects`
-// maps a path prefix to a Location; `state.big` makes the run list longer than any cap.
+// maps a path prefix to a Location; `state.big` makes the run list longer than any cap; `state.delayMs` answers each request
+// that much later; `state.silent` drops each connection without an answer.
 export async function stubArchon(state = {}) {
   state.requests = [];
   state.codebases ??= [];
   state.runs ??= new Map();
   state.definitions ??= [];
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     state.requests.push({ method: req.method, path: url.pathname, query: url.search });
+    if (state.silent) return req.socket.destroy();
+    if (state.delayMs) await new Promise((resolve) => setTimeout(resolve, state.delayMs));
     const reply = (status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     const hit = (table) => Object.entries(table ?? {}).find(([prefix]) => url.pathname.startsWith(prefix));
     if (hit(state.redirects) && !url.searchParams.has('via')) return reply(302, '', { location: hit(state.redirects)[1] });

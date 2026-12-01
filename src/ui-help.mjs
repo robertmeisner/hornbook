@@ -21,7 +21,7 @@ function helpPane({ named, views }) {
 <h2>What each view shows</h2>
 <p>${views.map((view) => view.help).join(' ')} The <strong>Archon console</strong> link opens the harness console; it is never embedded.</p>
 <h2>Project selection and links</h2>
-<p>With one named project the page opens on that project's Backlog and shows no switcher. With several, one switcher moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
+<p>The page opens on the first named project's Backlog. The Project dropdown moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
 <h2>How to read the backlog</h2>
 <p>Each stage group is a step; a task moves from left to right as it is prepared, built and checked:</p>
 <ul>

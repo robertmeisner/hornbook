@@ -97,8 +97,8 @@ const send = (res, status, body, method) => {
 const PAGE_IDS = ['task', 'decision'];
 
 // DH-1259: the top bar's running counter: the active runs of every named project from one console read, bounded by
-// `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter absent, when the console
-// cannot be read; a project with no registered codebase counts none.
+// `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter reads `running unknown`, when
+// the console cannot be read, and that null is never reused (DH-1271); a project with no registered codebase counts none.
 const COUNT_REUSE_MS = 15000;
 function runningCount(state) {
   const now = state.now().getTime();
@@ -110,7 +110,9 @@ function runningCount(state) {
     .catch(() => null);
   const late = new Promise((resolve) => { setTimeout(resolve, state.countMs, null).unref(); });
   const value = Promise.race([count, late]);
-  state.running = { at: now, value };
+  const entry = { at: now, value };
+  state.running = entry;
+  value.then((n) => { if (n === null && state.running === entry) state.running = null; });
   return value;
 }
 
@@ -136,7 +138,7 @@ function handler(state) {
       const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
       const running = runningCount(state);
       for (const view of state.views) {
-        const body = await view.route({ project, parts, query: url.searchParams, ctx, metrics: state.metrics, setup: state.setup, named: state.named, views: state.views });
+        const body = await view.route({ project, parts, query: url.searchParams, ctx, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views });
         if (typeof body === 'string') return send(res, 200, shell(projects, project, view.id, body, { consoleUrl: state.consoleUrl, views: state.views, pagePort: port, running: await running }), method);
       }
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
@@ -155,7 +157,7 @@ export async function openUi(named = [], options = {}) {
     consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
-    consoleWaitMs = 5000, pollMs = 50, countMs = 500,
+    consoleWaitMs = 5000, pollMs = 50, countMs = 3000,
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {},
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
@@ -166,13 +168,15 @@ export async function openUi(named = [], options = {}) {
   // Read each project before any server starts. One unreadable project is reported in its views; the launch fails
   // only when no project can be read.
   let healthy = 0;
+  // Reads a view starts (at load or for a request) end when the page stops.
+  const reads = new AbortController();
   for (const project of projects) {
     try { loadProject(project); healthy += 1; } catch (e) { project.error = e.message; }
-    for (const view of views) view.load?.(project);
+    for (const view of views) view.load?.(project, { metrics, signal: reads.signal });
   }
-  if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
+  if (!healthy) { reads.abort(); throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n')); }
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null, setup, views };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views };
   const started = [];
   const pageRecords = [];
   let page = null;
@@ -187,6 +191,7 @@ export async function openUi(named = [], options = {}) {
     if (ended) return;
     ended = true;
     off();
+    reads.abort();
     // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
     for (const file of pageRecords.splice(0)) {
       try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }

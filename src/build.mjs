@@ -7,7 +7,7 @@ import { checkLimitSeconds, loadManifest, PROTOTYPE_KEYS, readProjectManifest, w
 import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, currentWorkflow, workflowMigration } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
-import { MODELS_FILE, PROFILES_FILE, applyModels, compileProfiles, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
+import { MODELS_FILE, PROFILES_FILE, PROVIDER_SELECTION, applyModels, compileProfiles, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
@@ -771,7 +771,8 @@ function renderProfiles(manifest, projectDir, releaseDir, pristine, tokens, agen
       models: facts.models, gates: facts.gates, sessions: facts.sessions, sessionFallbacks: facts.sessionFallbacks, variants, stepCaps,
     };
   });
-  return { failover: compiled.failover, profiles };
+  // runtime marks the release as supporting run-time selection (DH-1170); a bundle built without it is roster-only.
+  return { runtime: PROVIDER_SELECTION, failover: compiled.failover, profiles };
 }
 
 // archon.workflowPlugins names plugin components; the ones Claude workflow steps load are those enabled and built for Claude.

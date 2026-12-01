@@ -41,6 +41,25 @@ test('afterFix: the stop check\'s verify phase and the first verify run that tie
   assert.equal(integrationReuse(record(entries[0]), options), null);
 });
 
+test('each actual check execution keeps one timing observation, and a reused result adds none (DH-1167)', () => {
+  const r = tieredRepo();
+  const stop = (...a) => spawnSync(process.execPath, [GATE, 'checks', r.out, ...a], { cwd: r.repo, encoding: 'utf8', env: { ...r.env, HB_CHECK_CALLER: 'stop' }, windowsHide: true });
+  const timing = () => fs.readFileSync(path.join(r.out, 'timing.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(stop('implement').status, 0);
+  fs.rmSync(path.join(r.out, 'checks.json'));
+  assert.equal(stop('verify').status, 0);
+  const first = timing();
+  assert.deepEqual(first.map((x) => [x.kind, x.phase, x.tier, x.owesSuite === true]), [['check', 'stop-quick', 'quick', false], ['check', 'stop-verify', 'afterFix', true]]);
+  assert.ok(first.every((x) => Number.isFinite(x.durationMs) && x.durationMs >= 0 && x.exitCode === 0 && x.run === 'run'));
+  assert.equal(new Set(first.map((x) => x.id)).size, 2);
+  // The saved entry names the execution it came from, and the later verify copies that result without running anything.
+  assert.equal(r.entries()[0].executionId, first[1].id);
+  assert.equal(r.gate('verify', '--reuse').status, 0);
+  assert.equal(r.letters(), 'QA');
+  assert.deepEqual(timing(), first);
+  assert.equal(r.entries()[0].executionId, first[1].id, 'the copy keeps the id of its source execution');
+});
+
 test('afterFix: the final gate accepts the first verify\'s passing result for the exact clean commit and runs the full tier for any other (DH-969)', () => {
   const r = tieredRepo({ second: true });
   assert.equal(r.gate('implement').status, 0);

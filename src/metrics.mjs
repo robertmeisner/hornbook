@@ -4,19 +4,20 @@ import { aggregateToolWindow, collectRunToolEvidence, extractRunTask, summarizeP
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { computeFlowWindow, flowCatalogue } from './metrics-flow.mjs';
 import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
+import { computeTiming, formatTiming, readBuildTiming, readHostTiming, readStepTiming, timingCatalogue, timingRows } from './metrics-timing.mjs';
 import { qualityCatalogue, qualityRows, readLaneEvidence } from './metrics-quality.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metrics-costs.mjs';
 import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
 
-const NS_PER_MS = 1000000n;
-const DAY = 86400000n * NS_PER_MS;
-const DATE_LIMIT = 8640000000000000n * NS_PER_MS;
+export const NS_PER_MS = 1000000n;
+export const DAY = 86400000n * NS_PER_MS;
+export const DATE_LIMIT = 8640000000000000n * NS_PER_MS;
 const DATE = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.(\d{1,9}))?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/;
 const floorDiv = (time, unit) => (time < 0n ? time - unit + 1n : time) / unit;
-const representable = time => -DATE_LIMIT <= time && time <= DATE_LIMIT;
-function iso(time) {
+export const representable = time => -DATE_LIMIT <= time && time <= DATE_LIMIT;
+export function iso(time) {
   const ms = floorDiv(time, NS_PER_MS);
   const fraction = time - ms * NS_PER_MS;
   const date = new Date(Number(ms)).toISOString();
@@ -25,7 +26,7 @@ function iso(time) {
 const label = value => typeof value === 'string' && value.trim() ? value : null;
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 
-function timestamp(value) {
+export function timestamp(value) {
   const parts = typeof value === 'string' && value === value.trim() && DATE.exec(value);
   if (!parts) return null;
   const [year, month, day] = parts.slice(1, 4).map(Number);
@@ -93,9 +94,9 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       journal.invalid++;
       continue;
     }
-    // Delivery intents can be recorded before a run ID exists.
+    // Delivery intents and a pre-spawn profile selection can be recorded before a run ID exists.
     if (!row.run) {
-      if (!row.deliveryLaunch || row.verdict !== undefined) journal.invalid++;
+      if (!(row.deliveryLaunch || row.launchPending) || row.verdict !== undefined) journal.invalid++;
       continue;
     }
     const observation = { run: row.run, workflow: workflowOf(row.workflow), at: timestamp(row.at), attempt: row.attempt ?? null };
@@ -182,17 +183,20 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     });
     const provenanceTask = typeof record.provenance?.task === 'string' ? record.provenance.task.match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] : null;
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
-    runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage,
+    const wallMs = completedAt !== null && completedAt > startedAt ? Number((completedAt - startedAt) / NS_PER_MS) : null;
+    runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage, wallMs,
+      timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes),
       // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.
       rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });
   }
   const evidence = summarizeProjectEvidence(runs);
   const ledger = readLedgerHistory(project);
   const reliability = readReliability(content, { timestamp, readRecord });
+  const hostTiming = readHostTiming(project, { timestamp });
   const lane = readLaneEvidence(project);
   return {
-    runs, launches, statuses, activations: activation.activations, ledger, reliability, lane,
-    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, evidence, receipts: receipts.coverage, reliability: { undated: reliability.undated }, lane: lane.coverage },
+    runs, launches, statuses, activations: activation.activations, ledger, reliability, hostTiming, lane,
+    coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, evidence, receipts: receipts.coverage, reliability: { undated: reliability.undated }, timing: { hostLegacy: hostTiming.gaps.legacy, hostInvalid: hostTiming.gaps.invalid }, lane: lane.coverage },
   };
 }
 
@@ -250,18 +254,22 @@ export const metricCatalogue = {
   ...flowCatalogue,
   ...reliabilityCatalogue,
   ...qualityCatalogue,
+  ...timingCatalogue,
 };
 
-function countWindow(sources, [since, until], by) {
+// The start of the UTC day, or the Monday-starting UTC week, that holds `time`.
+export function bucketKey(time, by) {
+  const utcDay = floorDiv(time, DAY);
+  return (by === 'day' ? utcDay : utcDay - ((utcDay + 3n) % 7n + 7n) % 7n) * DAY;
+}
+
+export function countWindow(sources, [since, until], by) {
   const { runs, coverage } = sources;
   const entries = runs.filter(run => since <= run.startedAt && run.startedAt < until);
   const gaps = coverage.journal.status !== 'readable' || coverage.journal.invalid > 0
     || Object.values(coverage.runRecords).some(count => count > 0);
   const groupKeyOf = (run) => {
-    if (by === 'release') return run.release;
-    const utcDay = floorDiv(run.startedAt, DAY);
-    const daysSinceMonday = ((utcDay + 3n) % 7n + 7n) % 7n;
-    return (by === 'day' ? utcDay : utcDay - daysSinceMonday) * DAY;
+    return by === 'release' ? run.release : bucketKey(run.startedAt, by);
   };
   const groupDimensionsOf = (key) => {
     if (by === 'release') return { release: key };
@@ -297,6 +305,8 @@ function countWindow(sources, [since, until], by) {
   rows.push(...computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, iso }));
   rows.push(...reliabilityRows(sources, [since, until]));
   rows.push(...qualityRows(sources, [since, until], by, { DAY, floorDiv, iso, timestamp }));
+  const timing = computeTiming(sources, [since, until], by, { groupKeyOf, groupDimensionsOf });
+  rows.push(...timingRows(timing));
   const toolWindow = aggregateToolWindow(sources, [since, until], by, { groupKeyOf, groupDimensionsOf });
   rows.push(...toolWindow.catalogueRows);
   return {
@@ -307,6 +317,7 @@ function countWindow(sources, [since, until], by) {
     rollups: toolWindow.rollups,
     components: toolWindow.components,
     evidenceCoverage: toolWindow.evidenceCoverage,
+    timing,
   };
 }
 
@@ -333,7 +344,7 @@ const reasonsText = (reasons) => {
   return pairs.length ? pairs.map(([k, v]) => `${textLabel(k)}=${v}`).join(', ') : 'none';
 };
 
-function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sourceCoverage }) {
+export function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sourceCoverage }) {
   const tail = [value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage];
   if (d.stage) {
     const [group, scope] = Object.hasOwn(d, 'release') ? ['Stage / Release', `${d.stage} / ${d.release ?? 'unattributed'}`]
@@ -350,6 +361,9 @@ function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sou
   if (Object.hasOwn(d, 'node')) parts.push(['Step', `${d.workflow} ${d.node}`]);
   else if (d.workflow) parts.push(['Workflow', d.workflow]);
   if (Object.hasOwn(d, 'provider')) parts.push(['Model', d.provider === null ? 'unattributed' : `${d.provider} ${d.model} effort ${d.effort}`]);
+  if (d.tier) parts.push(['Tier', d.tier]);
+  if (d.check) parts.push(['Check', d.check]);
+  if (d.source) parts.push(['Source', d.source]);
   if (d.outcome) parts.push(['Outcome', d.outcome]);
   if (d.cause) parts.push(['Cause', d.cause]);
   if (Object.hasOwn(d, 'release')) parts.push(['Release', d.release ?? 'unattributed']);
@@ -378,7 +392,7 @@ export function formatMetrics(report) {
       lines.push(`Evidence | archon logs ${a.complete} complete, ${a.partial} partial, ${a.missing} missing, ${a.unreadable} unreadable, ${a.mismatched} mismatched | claude sessions ${c.complete} complete, ${c.partial} partial, ${c.missing} missing, ${c.unreadable} unreadable, ${c.mismatched} mismatched, ${c.incompleteResumeSource} incomplete resume source | component loads skills ${l.skills}, plugins ${l.plugins}`);
     }
     for (const period of ['current', 'previous']) {
-      const { since, until, rows, tools = [], rollups = {}, components = [], evidenceCoverage = [] } = p[period];
+      const { since, until, rows, tools = [], rollups = {}, components = [], evidenceCoverage = [], timing } = p[period];
       const usage = rows.filter(r => Object.hasOwn(costMeasures, r.measureId));
       lines.push(`${period} [${since}, ${until})`, 'Measure | Group | Scope | Value | Sample size | Eligible count | Coverage');
       for (const row of rows.filter(r => !Object.hasOwn(costMeasures, r.measureId))) lines.push(cells(row).join(' | '));
@@ -435,6 +449,7 @@ export function formatMetrics(report) {
           ].join(' | '));
         }
       }
+      if (timing) lines.push(...formatTiming(timing, textLabel));
       if (evidenceCoverage.length) {
         lines.push('Evidence coverage', 'Run | Workflow | Task | Step | Provider | Source | Status | Coverage | Calls | Skipped lines | Missing sessions | Outcome coverage | Timing coverage | Skill loads | Plugin loads | Pre-tool hooks | Session hooks');
         for (const r of evidenceCoverage) {

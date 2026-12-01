@@ -2,6 +2,10 @@
 
 This review ranks experiments for a coordinator decision; it does not authorize a harness change. The 2026-11-04 comparison was chat research that was never checked in and is unavailable.
 
+## Where to read this record
+
+The evidence in this review comes from the optimisation log, the improvement and intake tasks and the suggestions and retrospective each run left. `hb ui` shows those three sources in one read-only Improvements view at `/p/<project>/improvements`: the active log entries with their weight and every evidence line, the open improvement and intake tasks, and the latest 50 journal rows' runs that left suggestions or a retrospective. It changes no record and shows every recorded text as escaped data; a source it cannot read is named there. Archived entries and queued, unrecorded suggestions are not shown.
+
 ## Initial observations
 
 `node bin/hb.mjs runs report` in this task checkout reported that `.harness/runs.jsonl` is missing and returned no rows for 2026-11-02 through 2026-11-08 UTC. That is not evidence that there were no runs: the shared workspace has 644 `run-record.json` files (`find /home/user/.archon/workspaces/robertmeisner/hornbook/artifacts/runs -name run-record.json | wc -l`, 2026-11-08). This count is a point-in-time file count, not a count of completed or eligible runs; the workspace was active during the count.

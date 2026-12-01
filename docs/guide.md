@@ -27,6 +27,8 @@ Use `git remote get-url --push --all origin` to confirm every expected push dest
 
 When setting up a project, `hb init` warns if an existing `origin` could expose the `hb/backlog` ledger or `hb/task/*` branches. Check who can access its push destinations before `hb apply` or ledger setup, including when you run `hb apply` directly. See [Install and initialise](guide/getting-started.md#install-and-initialise). To keep the ledger and task branches off a public `origin`, set up [a private workflow remote](guide/getting-started.md#a-private-workflow-remote) before `hb apply`; then `hb init` names each remote's role instead.
 
+`hb run <workflow> --profile <id>` selects an approved provider profile; omitted takes the first allowed. See [provider profiles](guide/models.md#provider-profiles).
+
 For task, integrate, adjudicate and recheck workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
 
 When an unclaimed task would otherwise be groomed, `hb deliver` can offer the fast lane for confirmation or select it automatically if the project sets `fastLane.auto` to true. A PO-requested regrill takes precedence. See [Fast lane for small changes](guide/overview.md#fast-lane-for-small-changes) for the signs it checks.

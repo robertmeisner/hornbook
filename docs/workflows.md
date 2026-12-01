@@ -4,6 +4,8 @@
 
 The harness ships six workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
 
+On a release compiled from a `providerProfiles` policy, a fresh run of a model-bearing workflow selects one approved account and model with `hb run <workflow> --profile <id>`; an omitted option takes the first allowed profile. The run executes that profile's compiled variant, and its settlement and continuation stay bound to it. A roster-only release, a model-free workflow and a protected recheck refuse an explicit profile. See [provider profiles](guide/models.md#provider-profiles).
+
 Words used on this page:
 
 - **Archon**: the workflow engine that runs the steps. `hb` builds the workflows for it, starts runs, and reads Archon's own record of each run. Each pinned Archon engine keeps its own home and provider receipts: `0.14.0` uses the effective `ARCHON_HOME`, and `0.17.1` uses `<base>/hornbook-engines/0.17.1`; a run is read and settled through the home that started it. A terminal failed `hornbook-task` run or a completed `hornbook-groom` run stays recordable with ordinary `hb run --check` after a cutover or a rollback, because the reader verifies each release it holds and reads the run through its own release's engine and home (both contracts are supported). See [Archon engines and their homes](guide/models.md#engines-and-their-homes).

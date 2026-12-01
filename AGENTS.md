@@ -40,6 +40,8 @@ The coordinator may push and publish on GitHub itself: this repository, and upst
 
 The coordinator makes design decisions and records the reasoning in the task. READY approval and acceptance follow the delegations recorded on the ledger (shown by `hb task history`), which stay the authority. Paid heavy benchmark runs, spend beyond recorded limits, and new authority or permissions are `human:robert`'s decision, asked with context as the shipped policy describes. Tracked by DH-38.
 
+`claude:dh-coordinator` holds the PO, owner and coordinator roles and decides product and delivery questions itself, groom questions marked for the owner included, without waiting for the owner. It chooses the highest quality it can reach within the time and cost limits. Four decisions stay reserved to `human:robert`: paid heavy benchmark runs, spend beyond recorded limits, new authority or permissions, and publication (see "Current owner reservation on publication"). A decision the coordinator takes under this rule is recorded in the task under its own name, and "Owner rule: decisions in the chat" still applies wherever a person must decide, as for the reserved items. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-01. Tracked by DH-1292.
+
 ## Editing a READY task
 
 For a task at READY or later, added context goes into Implementation Notes. Apart from the path-only change below, editing Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan or another normative field changes its version and drops its grill and approval. Tracked by DH-2.

@@ -51,6 +51,8 @@ Every AI step of a run started by `hb run` gets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
 
 ### Model classes
 
+A run's page in `hb ui` shows each step's provider, model and effort as bound and as reported, naming a value not recorded and labelling a difference ([run detail](runs.md#the-run-detail-in-hb-ui)).
+
 `hb metrics` groups results by model cohort and compares only models of the same class (see [model cohorts](runs.md#model-cohorts-and-cross-cohort-views)). A model's class is `frontier`, `mid` or `light`; any model the table does not name is `unknown`. The shipped table:
 
 - `frontier`: `claude-opus-5-5`, `opus`, `gpt-6.2-sol`, `openai/gpt-6.2-sol`, `gpt-6.1-sol` and `google/gemini-4-neon`.

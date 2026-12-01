@@ -152,6 +152,10 @@ test('failed checks name the failing test and the task whose file it names; hb l
   try { failed = laneCheck(p.project); } finally { delete process.env.FAKE_CHECK_FAIL; }
   assert.deepEqual([failed.ok, failed.suspects], [false, ['DH-2']]);
   assert.match(failed.lines.join('\n'), /not ok 1 - src\/dh-2\/DH-2\.txt[\s\S]*next: hb lane split DH-2 /);
+  // DH-1291: one line names the suspect's claimant and the build that repairs it, printed and never started.
+  const repair = failed.lines.filter((l) => l.includes('hb run hornbook-task --task DH-2'));
+  assert.equal(repair.length, 1, failed.lines.join('\n'));
+  assert.match(repair[0], /codex:w2/);
   assert.match(laneStatus(p.project).next, /^hb lane split/);
   for (const advice of [failed.lines.join('\n'), laneStatus(p.project).next]) {
     assert.match(advice, /named tasks.*excluded.*later lane/);
@@ -186,6 +190,11 @@ test('failed single-task lane advice offers valid recovery without suggesting ei
   let failed;
   try { failed = laneCheck(p.project); } finally { delete process.env.FAKE_CHECK_FAIL; }
   assert.equal(failed.ok, false);
+  // DH-1291: a lane of one names its claimant and the repair build too, with no split.
+  const repair = failed.lines.filter((l) => l.includes('hb run hornbook-task --task DH-1'));
+  assert.equal(repair.length, 1, failed.lines.join('\n'));
+  assert.match(repair[0], /codex:w1/);
+  assert.doesNotMatch(repair[0], /hb lane split/);
   const status = laneStatus(p.project);
   assert.deepEqual(status.steps, prep.steps, 'failed advice does not run a split or change selection');
   for (const advice of [failed.lines.join('\n'), status.next]) {

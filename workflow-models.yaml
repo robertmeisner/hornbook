@@ -7,12 +7,14 @@
 # 2026-12-01, owner permission in the coordinator session: implementation may run on Opus. The remaining work is the
 # mockup-conformance UI batch under DH-1156, so implement and the steps that resume its session (implement-continue,
 # fix) run on Opus; grooms stay on Sonnet. Go back to Sonnet here when the UI batch is done.
+# 2026-12-01, owner: halve delivery time. Groom grills move from max to high thinking (optimisation entry O62); revert to max
+# if rounds per groom or the build pass rate after grooms get worse.
 default: claude/sonnet high
 hornbook-task.implement: claude/opus high
 hornbook-task.implement-continue: claude/opus high
 hornbook-task.fix: claude/opus high
-hornbook-groom.grill-structure: claude/sonnet max
-hornbook-groom.grill-risk: claude/sonnet max
+hornbook-groom.grill-structure: claude/sonnet high
+hornbook-groom.grill-risk: claude/sonnet high
 hornbook-groom.synthesize: claude/haiku medium
 hornbook-task.review: claude/opus high
 hornbook-recheck.review: claude/opus high

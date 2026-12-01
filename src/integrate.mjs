@@ -454,6 +454,7 @@ export const hostCheckRecord = (fields) => ({
   name: fields.name, command: fields.command, candidate: fields.candidate, exitCode: fields.exitCode,
   durationMs: fields.durationMs, loadAverage: fields.loadAverage, outputSha256: fields.outputSha256,
   output: fields.output, execution: fields.execution, ...(fields.setup && { setup: fields.setup }),
+  ...(fields.timing && { timing: fields.timing }),
 });
 
 // A reviewed run's completed final-gate full-tier result for the candidate tree, for any task (DH-1026); null runs the
@@ -493,8 +494,15 @@ const HEAVY_RUN = path.join(builderRoot, 'components/backlog/lib/heavy-check-run
 // One host check, admitted to the shared heavy-check limit and run under a supervisor that outlives this host when it
 // is killed (DH-636). Admission waits before the check starts, so the wait is outside the recorded duration; the load
 // is sampled by the supervisor immediately before the check starts.
+// DH-1167: the holder's own wait for this admission, kept apart from the check's time. null when the limit is off; a wait that
+// ran out keeps its elapsed time without a slot; unmeasured when storage failed at once.
+// shortcut: the rule is also written in components/workflows/.shared/gate.mjs; upgrade: one shared module when heavy-checks.mjs may change.
+const admissionOf = (holder) => holder.slot !== null ? { state: 'measured', ms: holder.waitedMs }
+  : !holder.fallback ? null : holder.waitedMs > 0 ? { state: 'timed-out', ms: holder.waitedMs } : { state: 'unmeasured', ms: null };
+
 export function runHostCheck(command, { cwd, project, run, env = process.env }) {
   const holder = acquireHeavyCheckSync({ project, run, env });
+  const wait = admissionOf(holder);
   const file = path.join(os.tmpdir(), `hb-heavy-${process.pid}-${randomBytes(6).toString('hex')}`);
   const handoff = `${file}.json`;
   const t = performance.now();
@@ -532,7 +540,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   // A failed version-2 registration ran unmarked; leave any retained slot for a contender to verify.
   if (!note || !holder.custody) holder.releaseSync();
   if (note) console.error(`heavy checks: ${note}`);
-  return { exitCode: status, durationMs, loadAverage, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes };
+  return { exitCode: status, durationMs, loadAverage, wait, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes };
 }
 
 // The existing bounded setup supervisor, also used by lane checks. Raw output travels with the check records.
@@ -585,10 +593,13 @@ export function singleTestOf(project, release) {
 
 // One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>. `settle`, when
 // given, sees the record of a check that did not exit 0 and returns the final one (DH-1000); the record file is written once.
-export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle }) {
-  const { exitCode, durationMs, loadAverage, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run, env });
+// DH-1167: `timing` keeps the check's own identity, finish time, source, pinned release, tier and slot wait (and the results file
+// of a lane suite) with the record. It is diagnostic: no gate, reuse or proof reads it.
+export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null }) {
+  const { exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run, env });
   const { folder, id, output } = keepOutput(project, run, outputBytes);
-  let record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup });
+  const timing = { id: randomBytes(16).toString('hex'), at: now(), source, release, tier, ...(wait && { wait }), ...(results && { results: path.basename(results) }) };
+  let record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup, timing });
   if (exitCode !== 0 && settle) record = settle(record);
   fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
   return record;
@@ -632,7 +643,7 @@ function hostChecks(project, at, candidate) {
       save(at.file, j);
       if (!cleanupConfirmed || j.hostSetup.exitCode !== 0 || j.hostSetup.timedOut) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
     }
-    return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup, env }));
+    return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup, env, release: j.release }));
   } finally {
     if (cleanupConfirmed) {
       git(project, 'worktree', 'remove', '--force', wt);

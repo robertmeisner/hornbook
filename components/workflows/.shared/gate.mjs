@@ -459,6 +459,31 @@ function testResults(file) {
   } catch { return null; }
 }
 
+// DH-1167: one compact timing observation per actual check or named rerun, appended to the run's timing.jsonl before any
+// copy or reuse can happen, so a replaced checks.json or results file cannot lose it. It is diagnostic: a write that fails
+// changes no verdict, proof or reuse.
+const TIMING_FILE = 'timing.jsonl';
+const MAX_TIMED_IDS = 5000;
+function retainTiming(root, entry) {
+  try { fs.appendFileSync(path.join(root, TIMING_FILE), `${JSON.stringify({ v: 1, ...entry })}\n`); } catch { /* diagnostic only */ }
+}
+// The slot holder's own wait for one admission, kept apart from the check's time. null when the limit is off, which
+// admits nothing; a wait that ran out kept its elapsed time without a slot; unmeasured when storage failed at once.
+// shortcut: the rule is also written in src/integrate.mjs; upgrade: one shared module when heavy-checks.mjs may change.
+const admissionOf = (holder) => !holder ? null : holder.slot !== null ? { state: 'measured', ms: holder.waitedMs }
+  : !holder.fallback ? null : holder.waitedMs > 0 ? { state: 'timed-out', ms: holder.waitedMs } : { state: 'unmeasured', ms: null };
+// The timed top-level subtotal per file of a durations sidecar (it lists only the slow tests, so it is a partial measure).
+function sidecarSubtotals(file) {
+  try {
+    const rows = readJson(file);
+    if (!Array.isArray(rows)) return {};
+    const sub = {};
+    for (const x of rows) if (x?.nesting === 0 && typeof x.file === 'string' && Number.isFinite(x.durationMs) && x.durationMs >= 0) sub[x.file] = (sub[x.file] ?? 0) + x.durationMs;
+    return sub;
+  } catch { return {}; }
+}
+const durationsOf = (results) => `${results.replace(/\.json$/, '')}-durations.json`;
+
 // A log is evidence only as a readable regular file (DH-55): a missing path, a directory or an unreadable file is not
 // proof the check ran, so a result that names one is run again.
 function logEvidence(file) {
@@ -953,7 +978,9 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup, 
       const { res, durationMs } = await runRecorded(`baseline-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: results }, seconds, log, { cwd: worktree, slot });
       const finished = !res.timedOut && res.status !== null;
       const status = finished ? testResults(results)?.find((x) => x.id === id)?.status ?? null : null;
-      record.identities.push({ check: check.name, id, status, exitCode: res.status, timedOut: res.timedOut, results, log, durationMs, loadAverage: load });
+      const executionId = randomUUID();
+      record.identities.push({ check: check.name, id, status, exitCode: res.status, timedOut: res.timedOut, results, log, durationMs, executionId, loadAverage: load });
+      retainTiming(root, { id: executionId, kind: 'rerun', source: 'baseline', check: check.name, durationMs, outcome: res.timedOut ? 'timed-out' : res.status === 0 ? 'passed' : 'failed' });
     }
     record.complete = record.identities.every((x) => !x.timedOut && x.exitCode !== null);
     record.reason = null;
@@ -1072,7 +1099,9 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
       fs.rmSync(file, { force: true }); fs.rmSync(log, { force: true });
       const slot = await admitHeavyCheck(root);
       const { res, durationMs } = await runRecorded(`isolated-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, log, { slot });
-      item.isolated = { exitCode: res.status, timedOut: res.timedOut, log, results: file, durationMs };
+      const executionId = randomUUID();
+      item.isolated = { exitCode: res.status, timedOut: res.timedOut, log, results: file, durationMs, executionId };
+      retainTiming(root, { id: executionId, kind: 'rerun', source: 'head', check: check.name, durationMs, outcome: res.timedOut ? 'timed-out' : res.status === 0 ? 'passed' : 'failed' });
       if (outsideCheckout(id)) item.reason = 'the identity is a path outside the baseline checkout, so it is not run at the baseline';
       if (res.status !== null && !res.timedOut) {
         if (item.baseline === 'failed') item.classification = 'baseline';
@@ -1371,6 +1400,8 @@ async function checks(outDir, step = null, flag) {
     if (quick && tree === quick) env.HB_QUICK_PASS_TREE = quick;
   }
   const results = [];
+  // The stop check starts its quick and verify phases itself; the workflow's own verify node uses the same step name.
+  const phase = step === 'implement' ? 'stop-quick' : step === 'verify' && process.env.HB_CHECK_CALLER === 'stop' ? 'stop-verify' : step ?? 'required-check';
   const stopHandlers = stoppable();
   if (checkSetup) {
     const t = performance.now();
@@ -1391,7 +1422,7 @@ async function checks(outDir, step = null, flag) {
     const load = loadAverage();
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
-    if (testFile) fs.rmSync(testFile, { force: true });
+    if (testFile) { fs.rmSync(testFile, { force: true }); fs.rmSync(durationsOf(testFile), { force: true }); }
     // A marker or runner context inherited from an outer test file would hide the check's own test files from the preload.
     const writesFile = measuring ? path.resolve(outDir, `test-writes-${sha256(name).slice(0, 16)}.jsonl`) : null;
     if (writesFile) fs.rmSync(writesFile, { force: true });
@@ -1417,7 +1448,8 @@ async function checks(outDir, step = null, flag) {
       stop = cannotStart(res, text, env, passed.has(command));
       if (res.status === 0 && !passed.has(command)) { passed.add(command); writeJson(path.join(root, PASSED_FILE), [...passed]); }
     } catch { /* reporting must not affect the check */ }
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, loadAverage: load, ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, ...writeFields, testConcurrency: testConcurrencyOf(text) };
+    const executionId = randomUUID();
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, executionId, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, loadAverage: load, ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, ...writeFields, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     const slowWrites = writeFields.slowWriteFiles?.length > 0;
     if (slowCheck || slowFiles.length || slowWrites) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null, ...(slowWrites && { fileWriteMB: writeBudget }) };
@@ -1428,6 +1460,10 @@ async function checks(outDir, step = null, flag) {
       if (!r.testEvidenceAvailable) console.log(`test evidence unavailable for ${name}: missing, invalid or timed out results`);
     }
     results.push(r);
+    const ids = testFile ? testResults(testFile)?.map((x) => x.id) : null, sub = testFile ? sidecarSubtotals(durationsOf(testFile)) : {};
+    const wait = admissionOf(slot);
+    retainTiming(root, { id: executionId, kind: 'check', run: process.env.WORKFLOW_ID ?? null, phase, tier: tiers ? tierOf(tiers, step) : 'full', check: name, durationMs, exitCode: res.status, timedOut: !!res.timedOut,
+      ...(owesSuite && res.status === 0 && { owesSuite: true }), ...(wait && { wait }), ...(Object.keys(fileMs).length && { files: fileMs }), ...(Object.keys(sub).length && { sub }), ...(ids && { ids: ids.slice(0, MAX_TIMED_IDS) }) });
     console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
     slow(r);
     if (res.status !== 0) console.log(text.replace(/^# hb-test-file .*\r?\n?/gm, '').slice(-2000));
@@ -3181,14 +3217,15 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
       fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
       const before = blockedChecks(outDir);
       fs.rmSync(path.join(outDir, BLOCKED_FILE), { force: true });
-      const quick = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], { encoding: 'utf8' });
+      const caller = { encoding: 'utf8', env: { ...process.env, HB_CHECK_CALLER: 'stop' } };
+      const quick = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], caller);
       if (quick.status !== 0) {
         checksState = 'failed';
         items.push(`run: checks gate: ${`${quick.stdout ?? ''}${quick.stderr ?? ''}`.trim() || 'process failed'}`);
       } else if (tierConfig()) {
         fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
         // The verify phase runs the project's afterFix tier when it names one, and the full tier otherwise (DH-969).
-        const verified = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
+        const verified = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], caller);
         if (verified.status !== 0) {
           checksState = 'failed';
           items.push(`run: ${tierOf(tierConfig(), 'verify')} checks failed; read classification/results.json and checks.json: ${`${verified.stdout ?? ''}${verified.stderr ?? ''}`.trim()}`);

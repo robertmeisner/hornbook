@@ -188,6 +188,26 @@ describe('the default folder and the bench trust entry', () => {
     assert.deepEqual(readFile(file), { ...before, tipsHistory: { a: 1 } });
   }));
 
+  // The file holds the account, so Claude keeps it private; neither write may widen its mode, and a new one is private.
+  test('the trust and the restore keep the file mode, and a file the trust creates is private', { skip: process.platform === 'win32' }, () => underHome((tmpHome) => {
+    const file = path.join(tmpHome, '.claude.json');
+    const modeOf = () => fs.statSync(file).mode & 0o777;
+    const saved = process.umask(0o022);
+    try {
+      for (const mode of [0o600, 0o640]) {
+        fs.writeFileSync(file, JSON.stringify({ oauthAccount: {}, keep: true }));
+        fs.chmodSync(file, mode);
+        const restore = trustFolder(folderInForce({}), {}, folder(`trust-mode-${mode.toString(8)}`));
+        assert.equal(modeOf(), mode, 'after the trust');
+        restore();
+        assert.equal(modeOf(), mode, 'after the restore');
+      }
+      fs.rmSync(file);
+      trustFolder(folderInForce({}), {}, folder('trust-mode-new'));
+      assert.equal(modeOf(), 0o600, 'a created file');
+    } finally { process.umask(saved); }
+  }));
+
   test('a file the trust created is deleted by the restore', () => underHome((tmpHome) => {
     const project = folder('trust-created');
     const file = path.join(tmpHome, '.claude.json');

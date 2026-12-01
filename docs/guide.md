@@ -128,7 +128,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Roles and the skill of each role](guide/roles.md#roles-and-the-skill-of-each-role)
   - [Skills by situation](guide/roles.md#skills-by-situation)
   - [Goals and goal fit](guide/roles.md#goals-and-goal-fit)
-  - [The optimisation log](guide/roles.md#the-optimisation-log): the `hb ui` Improvements view shows it read-only beside open improvement tasks and run suggestions
+  - [The optimisation log](guide/roles.md#the-optimisation-log): the `hb ui` Improvements view shows it read-only as a table, beside run suggestions and lessons on open improvement tasks
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.

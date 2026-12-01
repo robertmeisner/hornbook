@@ -3,7 +3,7 @@
 // prep, check and land. The facts and the lane commands are fakes, so only the pump's decisions are under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pumpCycle } from '../src/pump.mjs';
+import { pumpCycle, reexecPump } from '../src/pump.mjs';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const PO = 'claude:po';
@@ -126,4 +126,12 @@ test('approval: READY is recorded only for a clean groom whose one missing gate 
   const delegate = project({ verify: [], approval: { id: 'DH-5' }, roles: { 'DH-5': { po: 'human:robert' } }, delegations: [{ role: 'po', delegate: PO, scope: '*', actor: 'human:robert' }] });
   await delegate.cycle(true);
   assert.deepEqual(delegate.calls.filter((c) => c.startsWith('ready')), [`ready DH-5 ${V.slice(0, 4)}`]);
+});
+
+test('a pump that re-executes on a new hb keeps --land, and a plain pump does not gain it', () => {
+  const argv = [];
+  const spawn = (cmd, args) => { argv.push(args); return { status: 0 }; };
+  reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true }, spawn);
+  reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2 }, spawn);
+  assert.deepEqual(argv.map((a) => a.includes('--land')), [true, false]);
 });

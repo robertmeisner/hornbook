@@ -1,6 +1,6 @@
 // One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
 // It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
-// serves the shell, the Backlog, task detail, Documents (committed Markdown at the start commit, DH-1227), Metrics (DH-1233), Decisions (DH-1228), Help and the
+// serves the shell, the Backlog, task detail, Documents (committed Markdown at the start commit, DH-1227), Metrics (DH-1233), Decisions (DH-1228), Workflows (DH-1229), Help and the
 // selected project's ui.menu links. Each view is a descriptor; src/ui-views.mjs lists the registered ones (DH-1256). The page records its own
 // start in each named project's state folder (ui-page.json) and removes it when it stops; Archon's console is a link,
 // not a frame. Every URL stays on 127.0.0.1 (DH-1012, DH-1037).
@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, runRoute, uiLine } from './archon.mjs';
-import { LEGACY_ENGINE, archonBase, engineHome } from './archon-home.mjs';
+import { LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePath } from './names.mjs';
 import { readActive, verify } from './project.mjs';
@@ -21,10 +21,11 @@ import { readMetrics } from './ui-metrics.mjs';
 import { improvementsView, RUN_ID, runView } from './ui-improvements.mjs';
 import { decisionView, decisionsView, readDecisionData } from './ui-decisions.mjs';
 import { pageRecordPath } from './ui-state.mjs';
+import { WORKFLOW_STYLE, escapeHtml, runView as workflowRunView, taskRuns, workflowsView } from './ui-workflows.mjs';
 import { readJson, userHome, writeJson } from './util.mjs';
 
 // Every value the page takes from a ledger, a manifest or a project is HTML-escaped.
-const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const escape = escapeHtml;
 
 // DH-1017: the page's glyphs are drawn inline in code, so it fetches no asset and names no URL of its own.
 const ICONS = {
@@ -32,6 +33,7 @@ const ICONS = {
   backlog: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
   improvements: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
   decisions: '<svg class="icon decisions" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="1.75" width="10.5" height="12.5" rx="2.2"/><path d="m5.5 7.6 1.7 1.7 3.3-3.4M5.5 11.5h5"/></svg>',
+  workflows: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
@@ -258,7 +260,7 @@ function criterionLine(item) {
 
 // A task detail reads one pinned ledger revision with three reads: show (description, criteria, open findings, task
 // advice), the code-subject findings (code-review advice) and the receipt history.
-function taskView(project, id) {
+function taskView(project, id, ctx) {
   if (project.error) return errorView(project, project.error);
   verifyScript(project);
   const show = taskJson(project, ['show', id, '--ref', project.ledger, '--no-fetch']);
@@ -286,6 +288,7 @@ function taskView(project, id) {
 <section><h2>Review advice</h2><ul class="advice">${adviceList}</ul></section>
 <section><h2>Code-review advice</h2><ul class="advice">${codeAdvice}</ul></section>
 <section><h2>History</h2><ul class="history">${rows}</ul></section>
+${taskRuns(project, show.id, ctx)}
 </div>`;
 }
 
@@ -525,7 +528,7 @@ const TASK_VIEW = {
   id: 'task',
   help: "A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history.",
   // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
-  route: ({ project, parts }) => (parts[2] === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]) ? taskView(project, parts[3]) : null),
+  route: ({ project, parts, ctx }) => (parts[2] === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]) ? taskView(project, parts[3], ctx) : null),
 };
 const helpView = (state) => ({
   id: 'help', label: 'Help', icon: ICONS.help, keepOnSwitch: true,
@@ -554,7 +557,20 @@ const DECISIONS_VIEW = {
     return null;
   },
 };
-const PAGE_IDS = ['backlog', 'task', 'improvements', 'decisions', 'decision', 'help'];
+// DH-1229's Workflows view as a descriptor (DH-1256): it reads the console and the journal through this page. A run the
+// listing does not hold throws `No such run.`, which the request handler answers with 404.
+const WORKFLOWS_VIEW = {
+  id: 'workflows', label: 'Workflows', icon: ICONS.workflows, keepOnSwitch: true, style: WORKFLOW_STYLE,
+  help: '<strong>Workflows</strong> shows runs and step graphs.',
+  route: async ({ project, parts, ctx }) => {
+    if (parts[2] !== 'workflows' || !(parts.length === 3 || (parts.length === 5 && parts[3] === 'run'))) return null;
+    if (project.error) return errorView(project, project.error);
+    const body = parts.length === 3 ? await workflowsView(project, ctx) : await workflowRunView(project, ctx, parts[4]);
+    if (body === null) throw new Error('No such run.');
+    return body;
+  },
+};
+const PAGE_IDS = ['backlog', 'task', 'workflows', 'improvements', 'decisions', 'decision', 'help'];
 
 // The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/<view>...` is answered by
 // the first view whose route returns a body. No path is read from disk.
@@ -575,13 +591,14 @@ function handler(state) {
       const project = byKey.get(parts[1]);
       if (!project) return send(res, 404, '<!doctype html><p>No such project.</p>', method);
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/backlog`);
+      const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
       for (const view of state.views) {
-        const body = await view.route({ project, parts, query: url.searchParams, metrics: state.metrics });
+        const body = await view.route({ project, parts, query: url.searchParams, ctx, metrics: state.metrics });
         if (typeof body === 'string') return send(res, 200, shell(projects, project, view.id, body, { consoleUrl: state.consoleUrl, views: state.views }), method);
       }
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
-      const status = /task: no task|no task |no decision /.test(String(e.message)) ? 404 : 500;
+      const status = /task: no task|no task |no decision |^No such run\.$/.test(String(e.message)) ? 404 : 500;
       try { send(res, status, `<!doctype html><p>${escape(e.message)}</p>`, 'GET'); } catch { /* the connection is already gone */ }
     }
   };
@@ -612,8 +629,8 @@ export async function openUi(named = [], options = {}) {
   }
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, metrics };
-  state.views = [BACKLOG_VIEW, TASK_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, helpView(state)];
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics };
+  state.views = [BACKLOG_VIEW, TASK_VIEW, WORKFLOWS_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, helpView(state)];
   const started = [];
   const pageRecords = [];
   let page = null;
@@ -662,6 +679,8 @@ export async function openUi(named = [], options = {}) {
     if (consoleHome !== base) note(`hb: the legacy console for ${base} is opened with: hb ui --legacy-console`);
     const consolePortUsed = reused ? reused.port : await consolePort();
     const consoleUrl = `http://127.0.0.1:${consolePortUsed}/`;
+    // A 0.14.0 console, however it was selected, is never read for live data; its health version is checked again per read.
+    state.consoleLegacy = legacyConsole || isLegacyEngine(pin);
     if (reused?.observation.restartRequired) note(uiLine(reused.observation));
     let startedConsole = false;
     if (!reused) {

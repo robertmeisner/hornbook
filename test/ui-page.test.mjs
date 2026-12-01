@@ -123,6 +123,26 @@ test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads
   assert.equal(fs.existsSync(statePath(dir, 'ui-page.json')), false, 'the page start record goes when the command stops');
 });
 
+test('the Workflows route is linked in the shell, keeps the switcher and answers without a live console', async (t) => {
+  const box = boxFor('workflows');
+  const a = install(shopFixture(), { name: 'shop' });
+  const b = install(labFixture(), { name: 'lab' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const body = await readAt(new URL('/p/lab/workflows', url).toString());
+  assert.match(body, /<a class="section-link on" href="\/p\/lab\/workflows">[\s\S]*Workflows<\/a>/, 'the sidebar links the view and marks it current');
+  assert.match(body, /<h1>Workflows /);
+  assert.match(body, /<option value="\/p\/lab\/workflows" selected>lab \(rel-1\)<\/option>/, 'the switcher keeps the view');
+  assert.match(body, /Live runs and step graphs are unavailable: the console is a 0\.14\.0 console/, 'a 0.14.0 pin is named, not read');
+  assert.match(body, /No recorded runs/);
+  assert.equal((await rawRequest(new URL('/p/lab/workflows/run/not-a-run-id', url).toString())).status, 404);
+  assert.equal((await rawRequest(new URL('/p/lab/workflows/extra/x', url).toString())).status, 404);
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
 test('two projects show one switcher that moves every view to the chosen project', async (t) => {
   const box = boxFor('two');
   const a = install(shopFixture(), { name: 'shop & <b>' });

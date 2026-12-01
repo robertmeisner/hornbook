@@ -1,7 +1,7 @@
 // One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
 // It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
 // serves the shell, the Backlog, task detail, Documents (committed Markdown at the start commit, DH-1227), Help and the
-// selected project's ui.menu links. The page records its own
+// selected project's ui.menu links. Each view is a descriptor; src/ui-views.mjs lists the registered ones (DH-1256). The page records its own
 // start in each named project's state folder (ui-page.json) and removes it when it stops; Archon's console is a link,
 // not a frame. Every URL stays on 127.0.0.1 (DH-1012, DH-1037).
 import { spawnSync } from 'node:child_process';
@@ -16,7 +16,7 @@ import { LEGACY_ENGINE, archonBase, engineHome } from './archon-home.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePath } from './names.mjs';
 import { readActive, verify } from './project.mjs';
-import { DOCS_STYLE, documentView, documentsView, loadDocuments } from './ui-documents.mjs';
+import { buildViews } from './ui-views.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { readJson, userHome, writeJson } from './util.mjs';
 
@@ -27,7 +27,6 @@ const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;'
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   backlog: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
-  docs: '<svg class="icon docs" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.75 1.75h5.5l3 3v9.5h-8.5z"/><path d="M9.25 1.75v3h3M6 8h4M6 10.6h4"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
@@ -63,7 +62,8 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 -->`;
 
-const STYLE = `
+// The page style: the base rules, then each view's own `style`.
+const BASE_STYLE = `
 :root{color-scheme:light dark;--bg:#f3f6fb;--panel:#fff;--panel-2:#eef2f8;--line:#dbe2ec;--text:#111827;--muted:#4b5563;--accent:#1d4ed8;--accent-soft:#e3ecfd;--warn:#92400e;--warn-bg:#fef3c7;--radius:14px;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.04);--lift:0 4px 14px rgba(16,24,40,.08);--dot:#64748b}
 @media (prefers-color-scheme: dark){:root{--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--warn:#fbbf6a;--warn-bg:#33270f;--shadow:0 1px 2px rgba(0,0,0,.5);--lift:0 6px 18px rgba(0,0,0,.45);--dot:#8b97a7}}
 *{box-sizing:border-box}
@@ -142,17 +142,17 @@ h2{font-size:17px;letter-spacing:-.01em;margin:0 0 12px}
 .help dd{margin:0;color:var(--muted)}
 .help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
 @media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.console{margin:0;border:0;padding:0}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
-${DOCS_STYLE}`;
+`;
 
 // DH-1018: Help answers the person already using the page and describes the native page: its views, project selection,
 // stable links, reading the backlog, who decides, what to do when something looks stale, and the checkout commands.
-function helpPane(named) {
+function helpPane({ named, views }) {
   const command = ['hb ui', ...named.map((dir) => `--project ${dir}`)].join(' ');
   const commands = HELP_COMMANDS.map(([name, line]) => `<dt><code>${name}</code></dt><dd>${line}</dd>`).join('');
   return `<div class="help help-inner">
 <h1>Help</h1>
 <h2>What each view shows</h2>
-<p><strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top. A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history. <strong>Documents</strong> lists and searches the project's committed Markdown, read-only. <strong>Help</strong> is this view. The <strong>Archon console</strong> link in the sidebar opens the harness console for run inspection; it is never embedded.</p>
+<p>${views.map((view) => view.help).join(' ')} The <strong>Archon console</strong> link in the sidebar opens the harness console for run inspection; it is never embedded.</p>
 <h2>Project selection and links</h2>
 <p>With one named project the page opens on that project's Backlog and shows no switcher. With several, one switcher moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
 <h2>How to read the backlog</h2>
@@ -255,14 +255,14 @@ function taskView(project, id) {
 </div>`;
 }
 
-function switcher(projects, current, view) {
+function switcher(projects, current, view, views) {
   if (projects.length < 2) return '';
-  const target = (p) => `/p/${encodeURIComponent(p.key)}/${view === 'help' || view === 'docs' ? view : 'backlog'}`;
+  const target = (p) => `/p/${encodeURIComponent(p.key)}/${views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'backlog'}`;
   const options = projects.map((p) => `<option value="${escape(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)} (${escape(p.release)})</option>`).join('');
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${options}</select></label>`;
 }
 
-function shell(projects, current, view, content, { consoleUrl }) {
+function shell(projects, current, view, content, { consoleUrl, views }) {
   const key = encodeURIComponent(current.key);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   const consoleLink = consoleUrl
@@ -275,17 +275,15 @@ function shell(projects, current, view, content, { consoleUrl }) {
 <meta name="referrer" content="no-referrer">
 <title>hb ui — ${escape(current.name)}</title>
 ${NOTICE}
-<style>${STYLE}</style></head>
+<style>${BASE_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}</style></head>
 <body>
 <div class="app">
 <aside class="sidebar">
 ${BRAND}
-${switcher(projects, current, view)}
+${switcher(projects, current, view, views)}
 ${projectLine}
 <nav class="sections" aria-label="Views">
-<a class="section-link${view === 'backlog' || view === 'task' ? ' on' : ''}" href="/p/${key}/backlog">${ICONS.backlog} Backlog</a>
-<a class="section-link${view === 'docs' ? ' on' : ''}" href="/p/${key}/docs">${ICONS.docs} Documents</a>
-<a class="section-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${ICONS.help} Help</a>
+${views.filter((v) => v.label).map((v) => `<a class="section-link${(v.on ?? [v.id]).includes(view) ? ' on' : ''}" href="/p/${key}/${encodeURIComponent(v.id)}">${v.icon} ${escape(v.label)}</a>`).join('\n')}
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
 <div class="console">${consoleLink}</div>
@@ -468,8 +466,28 @@ const send = (res, status, body, method) => {
   res.end(method === 'HEAD' ? undefined : body);
 };
 
-// The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/backlog`,
-// `/p/<key>/task/<id>`, `/p/<key>/docs[/<path>]` and `/p/<key>/help` serve the views. No path is read from disk.
+// DH-1256: Backlog, task detail and Help stay here, described by the same descriptor shape as the registered views
+// (see src/ui-views.mjs). Backlog is first in the nav and Help last; a task page keeps the Backlog link on.
+const BACKLOG_VIEW = {
+  id: 'backlog', label: 'Backlog', icon: ICONS.backlog, on: ['backlog', 'task'],
+  help: "<strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top.",
+  route: ({ project, parts }) => (parts[2] === 'backlog' && parts.length === 3 ? backlogView(project) : null),
+};
+const TASK_VIEW = {
+  id: 'task',
+  help: "A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history.",
+  // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
+  route: ({ project, parts }) => (parts[2] === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]) ? taskView(project, parts[3]) : null),
+};
+const helpView = (state) => ({
+  id: 'help', label: 'Help', icon: ICONS.help, keepOnSwitch: true,
+  help: '<strong>Help</strong> is this view.',
+  route: ({ parts }) => (parts[2] === 'help' && parts.length === 3 ? helpPane(state) : null),
+});
+const PAGE_IDS = ['backlog', 'task', 'help'];
+
+// The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/<view>...` is answered by
+// the first view whose route returns a body. No path is read from disk.
 function handler(state) {
   const { projects, byKey } = state;
   return (req, res) => {
@@ -487,17 +505,10 @@ function handler(state) {
       const project = byKey.get(parts[1]);
       if (!project) return send(res, 404, '<!doctype html><p>No such project.</p>', method);
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/backlog`);
-      const view = parts[2];
-      if (view === 'backlog' && parts.length === 3) return send(res, 200, shell(projects, project, 'backlog', backlogView(project), { consoleUrl: state.consoleUrl }), method);
-      // A document address is an indexed project-relative path; it is looked up in the pinned index only, never on disk.
-      if (view === 'docs' && parts.length === 3) return send(res, 200, shell(projects, project, 'docs', documentsView(project, url.searchParams.get('q') ?? ''), { consoleUrl: state.consoleUrl }), method);
-      if (view === 'docs' && !parts.slice(3).some((p) => p.includes('/') || p.includes('\0'))) {
-        const page = documentView(project, parts.slice(3).join('/'));
-        if (page !== null) return send(res, 200, shell(projects, project, 'docs', page, { consoleUrl: state.consoleUrl }), method);
+      for (const view of state.views) {
+        const body = view.route({ project, parts, query: url.searchParams });
+        if (typeof body === 'string') return send(res, 200, shell(projects, project, view.id, body, { consoleUrl: state.consoleUrl, views: state.views }), method);
       }
-      if (view === 'help' && parts.length === 3) return send(res, 200, shell(projects, project, 'help', helpPane(state.named), { consoleUrl: state.consoleUrl }), method);
-      // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
-      if (view === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3])) return send(res, 200, shell(projects, project, 'task', taskView(project, parts[3]), { consoleUrl: state.consoleUrl }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
       const status = /task: no task|no task /.test(String(e.message)) ? 404 : 500;
@@ -515,9 +526,11 @@ export async function openUi(named = [], options = {}) {
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     consoleWaitMs = 5000, pollMs = 50,
-    consolePort = () => freeAnyPort(),
+    consolePort = () => freeAnyPort(), views: extraViews = [],
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
+  // A bad or repeated view is refused before anything else starts.
+  const registered = buildViews(extraViews, PAGE_IDS);
   const projects = resolveProjects(named, cwd);
   assignKeys(projects);
   // Read each project before any server starts. One unreadable project is reported in its views; the launch fails
@@ -525,11 +538,12 @@ export async function openUi(named = [], options = {}) {
   let healthy = 0;
   for (const project of projects) {
     try { loadProject(project); healthy += 1; } catch (e) { project.error = e.message; }
-    project.docs = loadDocuments(project.dir);
+    for (const view of registered) view.load?.(project);
   }
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));
   const state = { projects, byKey, named, pagePort: 0, consoleUrl: null };
+  state.views = [BACKLOG_VIEW, TASK_VIEW, ...registered, helpView(state)];
   const started = [];
   const pageRecords = [];
   let page = null;

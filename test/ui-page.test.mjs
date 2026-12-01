@@ -109,8 +109,8 @@ test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads
   assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the page opens on the project Backlog');
   assert.ok(!body.includes('id="project-switcher"'), 'one project has no switcher');
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
-  // DH-1259: the nav reads Board (the Backlog address), Documents and Metrics; Help moved to the sidebar footer.
-  assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/metrics">[^<]*<svg[\s\S]*Metrics<\/a>[\s\S]*<\/nav>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Board, Documents and Metrics, and Help follows it');
+  // DH-1259: the nav reads Backlog, Documents and Metrics; Help moved to the sidebar footer. DH-1261 adds Board.
+  assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/metrics">[^<]*<svg[\s\S]*Metrics<\/a>[\s\S]*<\/nav>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Backlog, Documents and Metrics, and Help follows it');
   assert.ok(body.includes('http://127.0.0.1:6600/'), 'the Archon console is linked');
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
@@ -705,7 +705,7 @@ test('the navigation names the Improvements view after Board, with Help in the f
 const textOf = (html) => html.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const section = (body, re, what) => { const found = re.exec(body); assert.ok(found, `the page has ${what}`); return found[1]; };
 
-test('the sidebar nav follows the mockup order with Board current, Overview and Tasks inactive, and Help in the footer', async (t) => {
+test('the sidebar nav follows the mockup order with the Backlog current after Board, Overview and Tasks inactive, and Help in the footer', async (t) => {
   const box = boxFor('nav-order');
   const dir = install(shopFixture(), { name: 'shop' });
   const out = output();
@@ -715,10 +715,12 @@ test('the sidebar nav follows the mockup order with Board current, Overview and 
   const body = await readAt(new URL('/p/shop/backlog', url).toString());
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
-  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Board', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Improvements'], 'the nav reads in the mockup order');
-  assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Board'], 'Board is the current entry');
+  // DH-1261: Board is its own view at /board; the Backlog follows it under its own name until DH-1262 makes it Tasks.
+  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Board', 'Backlog', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Improvements'], 'the nav reads in the mockup order');
+  assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Backlog'], 'the Backlog is the current entry');
   assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), ['Overview', 'Tasks'], 'Overview and Tasks are not links yet');
-  assert.match(nav, /<a class="section-link on" href="\/p\/shop\/backlog">/, 'Board keeps the Backlog address');
+  assert.match(nav, /<a class="section-link on" href="\/p\/shop\/backlog">/, 'the Backlog keeps its address');
+  assert.match(nav, /<a class="section-link" href="\/p\/shop\/board">/, 'Board links its own view');
   assert.ok(!nav.includes('Help'), 'Help is not in the nav');
   const foot = section(body, /<footer class="side-foot">([\s\S]*?)<\/footer>/, 'a sidebar footer');
   assert.ok(foot.includes(`127.0.0.1:${new URL(url).port}`), 'the footer names the page address');
@@ -774,7 +776,7 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   const url = await pageUrl(out);
   const board = await readAt(new URL('/p/shop/backlog', url).toString());
   const bar = section(board, /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');
-  assert.equal(textOf(section(bar, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop / Board');
+  assert.equal(textOf(section(bar, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop / Backlog');
   assert.ok(bar.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you counts every named project, in amber');
   assert.ok(bar.includes('<span class="counter running">2 running</span>'), 'running counts the active runs of every named project');
   const seen = stub.requests.length;

@@ -41,13 +41,22 @@ Each upgrade of an outside component is a backlog task that records the old and 
 hb upgrade
 ```
 
-`hb upgrade [--as <host:name>]` re-resolves every component to its pin, builds a new release, and checks it:
+`hb upgrade [--accept-replay <fingerprint> --reason <text>] [--as <host:name>]` re-resolves every component to its pin, builds a new release, and checks it:
 
 1. It re-resolves each component to its pin and refuses a moved release, as above.
 2. It builds a new release.
 3. It checks the release in a throwaway project, with real Claude Code and Archon validation. A release that pins no Archon tool fails this check with "the release pins no Archon tool".
 4. It reads one frozen backlog commit with both the active and candidate readers, checking every task and its derived stage against the same repository refs and Git history. A missing reader, unreadable or missing task, or changed stage refuses the upgrade and restores the manifest and lock. An existing ledger requires a usable active reader; a project without a ledger can install its first release.
-5. Only if the checks pass, it prints the release plan and makes the new release active.
+5. When it is to activate the release (not under `--no-activate`), it replays the project's 20 most recent recorded runs under the candidate's gates, as `hb replay` does. A replay with a difference refuses the activation, as described below.
+6. Only if the checks pass, it prints the release plan and makes the new release active.
+
+**When the replay differs.** The replay runs after the backlog check and before the install, and only on the activation path: an up-to-date project, `--no-activate` and a candidate that failed validation replay nothing. When the candidate would judge a recent run differently (a gate the run did not pass, or another verdict), `hb upgrade` prints each change and a fingerprint, activates nothing, keeps the previous release active, restores the manifest, lock and package metadata byte for byte, leaves the candidate built and exits 1. If the difference is intended, accept that exact fingerprint with a reason:
+
+```bash
+hb upgrade --accept-replay <fingerprint> --reason "<why the change is intended>"
+```
+
+`--accept-replay` and `--reason` go together, the reason must not be blank, and neither combines with `--no-activate`; any other use is a usage error before anything is built. A clean replay activates and ignores the pair; a replay whose fingerprint is the accepted one activates; any other difference is refused and names the current fingerprint. Each upgrade activated with an accepted fingerprint appends one line `{ fingerprint, reason, release, actor, at }` to `replay-accepted.jsonl` in the project state folder (`actor` is `--as` or `HB_ACTOR`, else null). The file is machine-local and ignored like `runs.jsonl`, never committed; lines are only appended, never trimmed, and `hb rollback` leaves the file alone. The recovery route is the accepted `hb upgrade`, then commit and push the activation the way the project does after any upgrade. `hb release` cannot finish an accepted difference: it stops at the refusal (its `upgrade` step fails and no check, commit or push runs), and after an accepted `hb upgrade` it finds the release up to date.
 
 **The release plan.** `hb upgrade` (also with `--no-activate`) prints, after its lock lines and before `active release:`, a plan of what the new release changes against the active one; `hb apply` prints the same plan before `Activated <id>.`, and both carry it as `plan` under `--json`. It opens with a `Release plan: <from> -> <to>` line, then `Security-relevant changes:` with one `  <kind>: <item>` line per change that gives agents more power or removes a safeguard (or `Security-relevant changes: none`), then the other changes, and ends with the `hb diff` command that compares the two installed release folders in full. The seven kinds, read from what each release records:
 

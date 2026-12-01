@@ -1,6 +1,6 @@
 // One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
 // It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
-// serves the shell, the Backlog, task detail, Documents (committed Markdown at the start commit, DH-1227), Metrics (DH-1233), Decisions (DH-1228), Workflows (DH-1229), Help and the
+// serves the shell, the Backlog, the Board (DH-1261), task detail, Documents (committed Markdown at the start commit, DH-1227), Metrics (DH-1233), Decisions (DH-1228), Workflows (DH-1229), Help and the
 // selected project's ui.menu links. Each view is a descriptor; src/ui-views.mjs lists the registered ones (DH-1256). The shell
 // follows the owner's mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page
 // address, Help and the console link, and a top bar with the breadcrumb and live counters. The page records its own
@@ -19,6 +19,7 @@ import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePath } from './names.mjs';
 import { readActive, verify } from './project.mjs';
 import { buildViews } from './ui-views.mjs';
+import { BOARD_STYLE, boardView, readCreated } from './ui-board.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { improvementsView, RUN_ID, runView } from './ui-improvements.mjs';
 import { decisionView, decisionsView, readDecisionData } from './ui-decisions.mjs';
@@ -32,6 +33,7 @@ const escape = escapeHtml;
 // DH-1017: the page's glyphs are drawn inline in code, so it fetches no asset and names no URL of its own.
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
+  board: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.25" width="3.5" height="11.5" rx="1"/><rect x="6.25" y="2.25" width="3.5" height="7.5" rx="1"/><rect x="10.75" y="2.25" width="3.5" height="9.5" rx="1"/></svg>',
   backlog: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
   improvements: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
   decisions: '<svg class="icon decisions" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="1.75" width="10.5" height="12.5" rx="2.2"/><path d="m5.5 7.6 1.7 1.7 3.3-3.4M5.5 11.5h5"/></svg>',
@@ -264,6 +266,12 @@ ${needsYouView(project)}
 ${groups ? `<div class="board">${groups}</div>` : '<p class="empty">No tasks on the ledger.</p>'}`;
 }
 
+function boardPane(project, ctx) {
+  if (project.error) return errorView(project, project.error);
+  verifyScript(project);
+  return boardView(project, { read: (args) => taskJson(project, args), esc: escape, now: ctx.now, dates: () => readCreated(project) });
+}
+
 function improvementsPane(project) {
   if (project.error) return errorView(project, project.error);
   verifyScript(project);
@@ -332,7 +340,8 @@ function switcher(projects, current, view, views) {
 
 // DH-1259: the nav reads in the mockup order. An entry whose view is not registered yet is shown inactive, not as a link,
 // until its task registers it (Overview DH-1260, Tasks DH-1262); any other labelled view follows. Help sits in the footer.
-const NAV_ORDER = ['overview', 'backlog', 'tasks', 'docs', 'decisions', 'workflows', 'metrics', 'improvements'];
+// DH-1261: Board is its own view; the Backlog follows it under its own name until DH-1262 turns it into Tasks.
+const NAV_ORDER = ['overview', 'board', 'backlog', 'tasks', 'docs', 'decisions', 'workflows', 'metrics', 'improvements'];
 const PENDING_NAV = { overview: { label: 'Overview', icon: ICONS.overview }, tasks: { label: 'Tasks', icon: ICONS.tasks } };
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
@@ -560,11 +569,17 @@ const send = (res, status, body, method) => {
 };
 
 // DH-1256: Backlog, task detail and Help stay here, described by the same descriptor shape as the registered views
-// (see src/ui-views.mjs). The Backlog is the nav's Board (DH-1259); a task page keeps it on.
+// (see src/ui-views.mjs). A task page keeps the Backlog on; Board is its own view since DH-1261.
 const BACKLOG_VIEW = {
-  id: 'backlog', label: 'Board', icon: ICONS.backlog, on: ['backlog', 'task'],
+  id: 'backlog', label: 'Backlog', icon: ICONS.backlog, on: ['backlog', 'task'],
   help: "<strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top.",
   route: ({ project, parts }) => (parts[2] === 'backlog' && parts.length === 3 ? backlogView(project) : null),
+};
+// DH-1261: the stage-column Board; it reads the ledger through this page, so it is defined here.
+const BOARD_VIEW = {
+  id: 'board', label: 'Board', icon: ICONS.board, keepOnSwitch: true, style: BOARD_STYLE,
+  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after a <strong>Needs you</strong> column; Done shows the 10 newest-created tasks and how many more.',
+  route: ({ project, parts, ctx }) => (parts[2] === 'board' && parts.length === 3 ? boardPane(project, ctx) : null),
 };
 const TASK_VIEW = {
   id: 'task',
@@ -612,7 +627,7 @@ const WORKFLOWS_VIEW = {
     return body;
   },
 };
-const PAGE_IDS = ['backlog', 'task', 'workflows', 'improvements', 'decisions', 'decision', 'help'];
+const PAGE_IDS = ['backlog', 'board', 'task', 'workflows', 'improvements', 'decisions', 'decision', 'help'];
 
 // DH-1259: the top bar's running counter: the active runs of every named project from one console read, bounded by
 // `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter absent, when the console
@@ -691,7 +706,7 @@ export async function openUi(named = [], options = {}) {
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));
   const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null };
-  state.views = [BACKLOG_VIEW, TASK_VIEW, WORKFLOWS_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, helpView(state)];
+  state.views = [BACKLOG_VIEW, BOARD_VIEW, TASK_VIEW, WORKFLOWS_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, helpView(state)];
   const started = [];
   const pageRecords = [];
   let page = null;

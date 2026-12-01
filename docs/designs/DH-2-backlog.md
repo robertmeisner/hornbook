@@ -44,7 +44,7 @@ Owner decisions:
 - A read first fetches `origin/hb/backlog`, unless this repository fetched it less than `HB_FETCH_WINDOW` seconds ago (30 when unset; `0` fetches every time). It then evaluates that commit, never the working files. Writes always fetch.
 - Output names the ledger commit.
 - `--no-fetch` uses the last fetched commit.
-- Two caches under `<git common dir>/hb/cache/<task script hash>/` save git processes: ledger snapshots (every file and the receipt order of one ledger commit) and answers about fixed commits (ancestry, commit counts and patch ids). Either may be deleted at any time.
+- Two caches under `<git common dir>/hb/cache/<task script hash>/` save git processes: ledger snapshots (every file and the receipt order of one ledger commit) and answers about fixed commits (ancestry, commit counts and patch ids). A third, the result cache (DH-1272), saves building the task model: `result-<key>.json` holds the printed output of a successful `list`, `show` or `status` read, text or `--json`, keyed by the script hash, ledger commit, checkout, route, command and options, a hash of every listed ref, and the active release's `release.json` and `checks-declaration.json`. A `status` result stores its lease's expiry and misses after it; a hit of `status --json` shows the current `now`. `--now`, `--ref`, `--out`, a status a write prints and read-only `loadLocal` readers bypass it; a refused read stores nothing, and the newest 20 entries stay. Each may be deleted at any time, and a damaged entry is a miss.
 - Unsaved edits in the `backlog/` checkout are reported as "unsaved".
 
 **Writes.**

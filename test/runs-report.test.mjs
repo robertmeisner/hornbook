@@ -91,6 +91,7 @@ const journal = () => {
 };
 const calculateReportOf = async (content, records, days) => (await import('../src/runs.mjs')).calculateReport(content, records, { days, end: '2026-11-07' });
 const FIRST = { nodes: { 'review-r1': 'completed' } };
+const PROFILES = 'Day | Workflow | Profile | Runs | Passed | Median wall ms | USD | Input (all) | Cached | Non-cached | Output';
 const BUILDS = 'Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Not applicable | Harness | Provider | Task | Unclassified';
 
 test('release rows count builds, first-time passes, pauses and blocks by the release of the last verdict line', async () => {
@@ -167,7 +168,7 @@ test('selftest runs are counted apart as passed, probe blocks or other and never
   assert.equal(releases[0].builds, 0); assert.equal(releases[0].blocked, 0);
 });
 
-test('the printed report ends with the Builds and Selftest tables, after the earlier tables unchanged', async () => {
+test('the printed report holds the Builds and Selftest tables, then the profile table, after the earlier tables unchanged', async () => {
   const { formatReport } = await import('../src/runs.mjs');
   const j = journal();
   j.add('a', 'hornbook-task', 'passed', FIRST, { release: 'rel-9' });
@@ -191,11 +192,15 @@ test('the printed report ends with the Builds and Selftest tables, after the ear
     'Release | Passed | Probe blocks | Other',
     'rel-9 | 1 | 0 | 0',
     'rel-10 | 0 | 1 | 0',
+    '',
+    PROFILES,
+    '2026-11-07 | hornbook-selftest | unknown | 2 | 1 | – | – | – | – | – | –',
+    '2026-11-07 | hornbook-task | unknown | 5 | 2 | – | – | – | – | – | –',
   ]);
   assert.equal(text[0], 'Runs 2026-11-07 to 2026-11-07 UTC; 0 not reported; 0 unreadable lines');
   assert.equal(text[at - 1], '');
-  // With no runs both tables still print their headers.
-  assert.deepEqual(formatReport(await journal().report()).split('\n').slice(-4), ['', BUILDS, '', 'Release | Passed | Probe blocks | Other']);
+  // With no runs every table still prints its header.
+  assert.deepEqual(formatReport(await journal().report()).split('\n').slice(-6), ['', BUILDS, '', 'Release | Passed | Probe blocks | Other', '', PROFILES]);
 });
 
 test('hb runs report --json carries the release rows read from local records', () => {
@@ -213,7 +218,6 @@ test('hb runs report --json carries the release rows read from local records', (
 });
 
 // DH-1174: the recorded-profile table, record identity and the two ends of a quota handoff.
-const PROFILES = 'Day | Workflow | Profile | Runs | Passed | Median wall ms | USD | Input (all) | Cached | Non-cached | Output';
 const measured = (input, usd) => ({ completedAt: '2026-11-07T08:01:00Z', costUsd: usd, tokens: { run: { input, cacheRead: input / 4, output: input / 10 } } });
 // One run: its journal verdict line, and a record that names the profile (or none, as a legacy run does).
 function profiled() {

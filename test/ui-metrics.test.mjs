@@ -253,6 +253,20 @@ test('the Metrics address renders for the selected project, escapes the report, 
   });
 });
 
+// DH-1319: the Metrics lead is a one-line purpose; the stable link and the notes on the period sit in a details toggle.
+test('the Metrics lead keeps the stable link and the period notes inside a details toggle', async (t) => {
+  const reader = fakeReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
+  await withPage(t, reader, async ({ at }) => {
+    const main = (await ready(at('/p/shop/metrics'))).body.match(/<main class="main">([\s\S]*)<\/main>/)[1];
+    const shown = main.replace(/<details[\s\S]*?<\/details>/g, '');
+    assert.ok(!shown.includes('Stable link:') && !shown.includes('read when this page started'), `the lead shows neither: ${shown.slice(0, 600)}`);
+    assert.match(shown, /<p class="lead">[^<]*<\/p>/, 'a one-line purpose leads');
+    const toggle = main.match(/<details[\s\S]*?<\/details>/)?.[0] ?? '';
+    assert.ok(toggle.includes('Stable link: <a class="stable-link" href="/p/shop/metrics">'), `the stable link is in the toggle: ${toggle}`);
+    assert.ok(toggle.includes('?since='), 'the period notes are in the toggle');
+  });
+});
+
 // 1,999 Cost rows split by node and one whole-cohort row, given last, in one cohort; one row in another cohort.
 const bigReport = () => reportOf({
   current: [

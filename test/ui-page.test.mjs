@@ -782,6 +782,8 @@ test('the sidebar brand reads Hornbook with an inline book mark, and the labelle
   assert.equal(await run2, 0);
 });
 
+// DH-1319: an unread running count is a dash whose title says why, not the words "running unknown".
+const UNREAD = '<span class="counter running unread"><span class="dash" title="The Archon console could not be read, so active runs are not counted; the next page load reads it again">—</span> running</span>';
 test('the top bar shows the breadcrumb and the need-you and running counters summed over the named projects', async (t) => {
   const box = boxFor('topbar');
   const a = install(backlogFixture(), { name: 'shop', pin: '0.17.1' });
@@ -818,7 +820,7 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   const runDown = startUi(t, [a, b], optionsFor(box, outDown, { signals: signalsDown, consolePort: async () => stub.port, extra: { health: async () => null } }));
   const down = await readPage(await pageUrl(outDown));
   assert.match(down, /<header class="topbar">/, 'the page still serves');
-  assert.ok(down.includes('<span class="counter running unknown">running unknown</span>'), 'a console that does not answer gives a muted running unknown');
+  assert.ok(down.includes(UNREAD), 'a console that does not answer gives a muted dash whose title says why');
   assert.ok(down.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you stays');
   signalsDown.emit('SIGINT');
   assert.equal(await runDown, 0);
@@ -850,10 +852,11 @@ test('a slow console still gives the running counter: each read answers after 40
   await stop();
 });
 
-test('a console that does not answer shows running unknown, and the next page load counts once it answers', async (t) => {
+test('a console that does not answer shows a running dash that says why on hover, and the next page load counts once it answers', async (t) => {
   const { stub, bar, stop } = await counterPage(t, 'silent-count', { silent: true });
   const first = await bar();
-  assert.ok(first.includes('<span class="counter running unknown">running unknown</span>'), `an unread console is said plainly: ${first}`);
+  assert.ok(!first.replace(/<[^>]*>/g, '').includes('running unknown'), `the top bar's text has no "running unknown": ${first}`);
+  assert.ok(first.includes(UNREAD), `an unread console is a dash counter with its reason in the title: ${first}`);
   stub.silent = false;
   const second = await bar();
   assert.ok(second.includes('<span class="counter running">1 running</span>'), `an unread count is not reused: ${second}`);

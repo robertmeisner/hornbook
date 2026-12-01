@@ -369,5 +369,5 @@ test('the guide, the README and Help describe moving, zooming and highlighting t
     for (const word of ['drag', 'swipe', 'pan', 'wheel', 'pinch', 'zoom', 'Fit', 'highlight']) assert.ok(line.includes(word), `${file} names ${word}`);
   }
   assert.match(CONNECTIONS_VIEW.help, /^<strong>Connections<\/strong> draws each task in its stage column/);
-  for (const word of ['drag', 'pinch', 'Fit', 'highlight']) assert.ok(CONNECTIONS_VIEW.help.includes(word), `Help names ${word}`);
+  for (const word of ['Drag', 'pinch', 'Fit', 'highlight']) assert.ok(CONNECTIONS_VIEW.help.includes(word), `Help names ${word}`);
 });

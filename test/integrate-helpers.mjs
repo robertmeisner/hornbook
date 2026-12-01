@@ -1,10 +1,11 @@
 // Fixtures for hornbook-integrate: a real backlog with DH-1 at VERIFY, a local bare origin, an installed test release,
 // and the stand-in Archon of fixtures/integrate/fake-archon.cjs. Fixture runs prove the host flow locally only.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { advance, commitOnTaskBranch, git, makeReady, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, fixedFile, git, makeReady, setup, sharedSnapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { checkRun, runWorkflow } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { hashFile } from '../src/util.mjs';
@@ -68,11 +69,13 @@ function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, b
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const lockFingerprint = writeLock(rel, tools);
   // The check fails without the task's change, so it proves it ran at the candidate; FAKE_CHECK_FAIL fails it on demand.
-  fs.writeFileSync(path.join(rel, 'check.cjs'), `const fs = require('fs');
+  // It lies at one fixed place in the shared fixtures root, so checks.json (inside the release content hash) names the
+  // same path in every copy and no copy is edited after the build.
+  const checkFile = fixedFile('check.cjs', `const fs = require('fs');
 if (process.env.FAKE_CHECK_COUNTER) fs.appendFileSync(process.env.FAKE_CHECK_COUNTER, 'x');
 process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines ? 'lines.txt' : 'src/dh-1/DH-1.txt')}) ? 3 : process.env.FAKE_CHECK_FAIL ? 4 : 0);
 `);
-  fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: `node "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
+  fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: `node "${checkFile.replaceAll('\\', '/')}"` }));
   if (tiers) {
     const checks = JSON.parse(fs.readFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), 'utf8'));
     fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-tiers.json'), JSON.stringify({ quick: checks, full: checks, singleTest: ['node', '{test}'] }));
@@ -108,7 +111,9 @@ process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines
   return p;
 }
 
-export const fixture = (opts = {}) => snapshot(`integrate ${JSON.stringify(opts)}`, () => build(opts));
+// A shared template named by the hash of the options, keyed by the files and values the build reads.
+const KEY_SOURCES = () => [import.meta.filename, path.join(ROOT, 'test/release-fixture.mjs'), path.join(ROOT, 'test/fixtures/legacy-review-workflow.yaml'), { text: JSON.stringify(builderIdentity()) }];
+export const fixture = (opts = {}) => sharedSnapshot(`integrate ${createHash('sha256').update(JSON.stringify(opts)).digest('hex').slice(0, 12)}`, () => build(opts), KEY_SOURCES());
 
 // Each test gets its own Archon state; the environment points hb at the stand-in Archon.
 export function useArchon(p, mode = 'merge') {

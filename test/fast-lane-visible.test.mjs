@@ -6,6 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { importCommits, setup, task } from './backlog-helpers.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ON = 'fast lane: enabled; source maxFiles 3, maxLines 300; support (tests and docs) maxSupportFiles 6, maxSupportLines 600';

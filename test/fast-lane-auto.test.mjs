@@ -4,6 +4,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { advance, git, importCommits, ledgerTip, makeProject, snapshot, task, taskFile, tmp, writeJsonFile } from './backlog-helpers.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 const coordinator = 'claude:coord';
 const po = 'human:robert';

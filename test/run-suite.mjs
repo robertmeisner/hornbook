@@ -17,8 +17,12 @@ const TEST_TIMEOUT_MS = 1800000;
 // The line the gate reads from this run's output; test/running-suites.test.mjs and the gate read it too.
 const RECORD = '# hb-test-concurrency ';
 
-// null: no cap, Node's default. Otherwise the cores shared out among the test runs going, and never below 2.
-export function testConcurrency({ cores, active }) {
+// null: no cap, Node's default. With a heavy-check limit (DH-1241) every run gets the fixed share floor(cores / limit), never
+// below 2, because admission keeps at most that many suites on the machine; limit 0 disables admission and the cap.
+// Without a limit (a copy of this runner that has no admission module beside it) the cores are shared out among the
+// test runs going, and never below 2.
+export function testConcurrency({ cores, active, limit }) {
+  if (limit !== undefined) return limit > 0 ? Math.max(2, Math.floor(cores / limit)) : null;
   return active <= 1 ? null : Math.max(2, Math.floor(cores / active));
 }
 
@@ -30,8 +34,8 @@ const PATTERN = 'test/**/*.test.mjs';
 export const SCANS = ['hornbook-task-no-push', 'implement-fix-prompts', 'windows-hidden', 'workflows-doc'].map((name) => `test/${name}.test.mjs`);
 
 // Every run gets the limit right after --test; several runs add the cap, then any reporters, before the files: the named ones, or the pattern.
-export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [] }) {
-  const cap = testConcurrency({ cores, active });
+export function suiteArgs({ cores, active, limit, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [] }) {
+  const cap = testConcurrency({ cores, active, limit });
   return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...reporters, ...files];
 }
 
@@ -85,7 +89,8 @@ const QUICK_NAMES = [
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
   'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
   // DH-1012's ui-page test uses fake children, injected health and readiness answers and local remotes; it ran in 1.1 s solo on 2026-11-19.
-  'ui-page', 'validate',
+  // DH-1227's ui-documents test starts the page on real Git fixtures (about 1 s each); it ran in 10.6 s solo on 2026-12-01.
+  'ui-documents', 'ui-page', 'validate',
   'wordmerge', 'workflow-routing',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
@@ -375,6 +380,13 @@ export function removeSuite(file) {
   try { fs.rmSync(file, { force: true }); } catch {}
 }
 
+// The shipped admission module, or null in a copy of this runner without it (a probe project), which runs unadmitted.
+async function loadAdmission() {
+  const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'components', 'backlog', 'lib', 'heavy-checks.mjs');
+  if (!fs.existsSync(file)) return null;
+  return import(pathToFileURL(file).href);
+}
+
 const IDENTITY = { GIT_AUTHOR_NAME: 'hb tests', GIT_AUTHOR_EMAIL: 'tests@example.invalid', GIT_COMMITTER_NAME: 'hb tests', GIT_COMMITTER_EMAIL: 'tests@example.invalid' };
 
 // The launching shell's hb, Claude and provider settings do not reach a test process (DH-1183): only every HB_* name and the
@@ -396,9 +408,13 @@ export function isolatedEnv(env, dir) {
   const gitConfig = path.join(dir, 'iso-gitconfig');
   for (const d of [home, xdg, hbHome]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(gitConfig, '');
+  // A template with only these empty folders keeps the sample hooks out of every test repository; a fully empty template
+  // makes Git create neither folder, and tests append to .git/info/exclude and write hooks.
+  const gitTemplate = path.join(dir, 'git-template');
+  for (const d of ['hooks', 'info']) fs.mkdirSync(path.join(gitTemplate, d), { recursive: true });
   const out = {
     ...Object.fromEntries(Object.entries(env).filter(([k]) => !launcherVariable(k))),
-    HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
+    HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_TEMPLATE_DIR: gitTemplate,
     // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
     ...IDENTITY,
     // No test may start the background release check; a test of it clears this in its own process (DH-177).
@@ -453,6 +469,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(2);
   }
   const cores = os.availableParallelism();
+  // One slot of the machine-wide heavy-check limit for the whole run, unless an admitted check already runs this one (DH-1241).
+  const admission = await loadAdmission();
+  let limit;
+  let slot = null;
+  let admitted = false;
+  if (admission) {
+    try { limit = admission.heavyCheckSettings(process.env).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
+    admitted = Boolean(process.env[admission.ADMITTED_ENV] || process.env[admission.CUSTODY_ENV]);
+    if (!admitted && limit > 0) {
+      try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: process.env }); }
+      catch (e) { console.error(`heavy checks: cannot use the slot store: ${e.message}; running without a slot`); }
+    }
+  }
   const dir = path.join(testRoot(process.env, os.homedir()), 'running-suites');
   // This run's entry: its own reservation until the test process is started, then that process's entry.
   let held = null;
@@ -463,7 +492,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } catch (e) {
     console.error(`cannot count the test runs in ${dir}: ${e.message}`);
   }
-  console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, active }), runningSuites: active, cores })}`);
+  console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, active, limit }), runningSuites: active, cores })}`);
   // The test process runs in an isolated environment of its own, in a folder removed when it ends.
   const root = testRoot(process.env, os.homedir());
   fs.mkdirSync(root, { recursive: true });
@@ -478,12 +507,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (stallDir) env.HB_TEST_STALL_DIR = stallDir;
   delete env.HB_TEST_RESULTS;
   env.HB_TEST_PROCESS_REGISTRY = registry;
+  // After the isolation filter, which drops HB_* names: the test process runs under the slot, so a test command it starts takes none.
+  if (admission && (admitted || slot?.slot != null)) {
+    env[admission.ADMITTED_ENV] = '1';
+    const custody = slot?.custody ?? process.env[admission.CUSTODY_ENV];
+    if (custody) env[admission.CUSTODY_ENV] = custody;
+  }
   delete env.HB_TEST_PROCESS_OWNER;
   const preload = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'process-leaks.mjs')).href;
   env.NODE_OPTIONS = [env.NODE_OPTIONS, '--import=' + preload].filter(Boolean).join(' ');
   // The whole suite runs its quick scans first, and prints them only when one fails: the run then stops there (DH-409).
   const scans = files.length ? [] : SCANS.filter((f) => fs.existsSync(f));
-  let result = scans.length ? spawnSync(process.execPath, suiteArgs({ cores, active, files: scans }), { encoding: 'utf8', env, windowsHide: true }) : null;
+  let result = scans.length ? spawnSync(process.execPath, suiteArgs({ cores, active, limit, files: scans }), { encoding: 'utf8', env, windowsHide: true }) : null;
   if (result && exitCodeOf(result) !== 0) {
     process.stdout.write(result.stdout || '');
     process.stderr.write(result.stderr || '');
@@ -491,7 +526,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else {
     // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
     if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
-    const child = spawn(process.execPath, suiteArgs({ cores, active, files: files.length ? files : [PATTERN], reporters }), { stdio: 'inherit', env, windowsHide: true });
+    const child = spawn(process.execPath, suiteArgs({ cores, active, limit, files: files.length ? files : [PATTERN], reporters }), { stdio: 'inherit', env, windowsHide: true });
     if (held && child.pid !== undefined) {
       try {
         const entry = registerSuite(dir, child.pid);
@@ -512,5 +547,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const leak of leaks) console.error('leaked Node process from ' + leak.owner + ' (pid ' + leak.pid + (leak.stopped ? ', stopped)' : ', could not stop safely)'));
   // A folder that stays locked is named, and does not fail a run that passed (removeSuite does the same for an entry).
   try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
+  // Released once the test process and what it left are ended; a tree that cannot be confirmed stopped keeps the slot.
+  try { await slot?.release(); } catch (e) { console.error(`heavy checks: slot ${slot.slot ?? '?'} could not be released: ${e.message}`); }
   process.exitCode = leaks.length ? 1 : exitCodeOf(result);
 }

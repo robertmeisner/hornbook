@@ -438,9 +438,9 @@ const approvalGate = [{ into: 'READY', ok: false, reasons: ['no PO approval for 
 // `extra` overrides or, with an undefined value, restores the real implementation that key would default to.
 function deliveryDeps({ stage, claim = { actor: { id: AT } }, gates = [], po = 'human:po', fastLaneProposal, listing = () => [], resume, launch, extra = {} }) {
   const at = { stage, claim, gates };
-  const calls = [], resumed = [];
+  const calls = [], resumed = [], requests = [];
   const deps = {
-    calls, resumed,
+    calls, resumed, requests,
     admission: 'the coordinator confirmed the instruction and the capacity', recordAdmission: () => {}, sayAdmission: () => {},
     now: () => '2026-01-01T00:00:00.000Z',
     task: (_project, args) => {
@@ -451,7 +451,7 @@ function deliveryDeps({ stage, claim = { actor: { id: AT } }, gates = [], po = '
     runs: () => { const rows = listing(); return { runs: rows, total: rows.length }; },
     readJournals: () => [], journal: () => [], readReceipt: () => { throw new Error('no receipt'); },
     continuation: () => null,
-    launch: async (_project, workflow) => { calls.push(workflow); return launch(workflow, at); },
+    launch: async (_project, workflow, _message, options) => { calls.push(workflow); requests.push({ workflow, options }); return launch(workflow, at); },
     resume: async (_project, runId) => { resumed.push(runId); return resume(runId, at); },
     ...extra,
   };
@@ -611,5 +611,41 @@ describe('hb deliver adopts the pump\'s groom and waits for a launch binding (DH
     assert.equal(result.reason, 'a source launch has no run id; resolve that launch before continuing');
     assert.deepEqual(pauses, [], 'a zero window polls nothing');
     assert.deepEqual([deps.resumed, deps.calls], [[], []]);
+  });
+});
+
+// DH-1171: the chosen profile reaches a fresh groom's launch request; an adopted groom is waited for by its run id and takes none.
+describe('delivery profile forwarding and routing isolation (DH-1171)', () => {
+  const refining = { stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no groom of the current version'] }] };
+  const groomed = (at) => { at.gates = approvalGate; return { run: 'groom-new', status: 'completed', verdict: 'passed', recorded: { proposalApplied: true } }; };
+  const scratch = () => { const dir = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-profile-')); fs.mkdirSync(path.join(dir, '.git')); return dir; };
+
+  test('delivery profile forwarding: a fresh groom carries the chosen profile, and omitting it names none', async () => {
+    for (const profile of ['work', undefined]) {
+      const checked = [];
+      const deps = deliveryDeps({ ...refining, launch: (_workflow, at) => groomed(at), extra: { ...(profile && { profile }), checkProfile: (id) => checked.push(id) } });
+      const result = await deliver(scratch(), 'DH-1', AT, deps);
+      assert.equal(result.outcome, 'approval-required', JSON.stringify(result));
+      assert.equal(deps.requests.length, 1);
+      assert.equal(deps.requests[0].workflow, 'hornbook-groom');
+      assert.equal(Object.hasOwn(deps.requests[0].options, 'profile'), profile !== undefined);
+      assert.equal(deps.requests[0].options.profile, profile);
+      assert.deepEqual(checked, profile ? ['work'] : []);
+    }
+  });
+
+  test('delivery profile routing isolation: an adopted groom is waited for by its run id with and without a different profile', async () => {
+    const trace = async (profile) => {
+      let listings = 0;
+      const pumpGroom = { id: 'groom-pump', workflow_name: 'hornbook-groom', status: 'running', started_at: '2026-01-01T00:00:00.000Z', user_message: 'DH-1\nRun input: none' };
+      const deps = deliveryDeps({ ...refining, listing: () => (++listings === 1 ? [] : [pumpGroom]), resume: (_runId, at) => groomed(at),
+        extra: { ...(profile && { profile, checkProfile: () => {} }) } });
+      const result = await deliver(scratch(), 'DH-1', AT, deps);
+      assert.equal(result.outcome, 'approval-required', JSON.stringify(result));
+      return { resumed: deps.resumed, requests: deps.requests };
+    };
+    const without = await trace(undefined);
+    assert.deepEqual(without, { resumed: ['groom-pump'], requests: [] });
+    assert.deepEqual(await trace('work'), without);
   });
 });

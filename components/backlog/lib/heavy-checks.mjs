@@ -9,7 +9,9 @@ import { assertStoreSeparate, storePath } from './names.mjs';
 export const SLOT_DIR = ['locks', 'heavy-checks-v1'];
 export const DEFAULT_HEAVY_CHECKS = 2;
 export const CUSTODY_ENV = 'HB_HEAVY_CUSTODY';
-// A waiter that cannot get a slot reports once and runs without one, so one project can never block another forever.
+// Names a check or suite that already runs under a held slot, so its own test command never takes a second slot.
+export const ADMITTED_ENV = 'HB_HEAVY_ADMITTED';
+// A waiter that cannot get a slot reports again at each interval and keeps waiting while live holders occupy the slots.
 export const WAIT_LIMIT_MS = 30 * 60 * 1000;
 export const POLL_MS = 200;
 // How long a release waits for the supervised check tree to be confirmed stopped before it keeps the slot.
@@ -282,14 +284,16 @@ function scan(dir, limit, me, log, env) {
   return null;
 }
 
-function holdersText(dir, limit, env) {
+// The occupied slots as report text, and whether one of them cannot be proven free or held (unverifiable).
+function holdersOf(dir, limit, env) {
   const held = [];
+  let unverifiable = false;
   for (let n = 1; n <= limit; n++) {
     const state = stateOf(path.join(dir, slotName(n)), n, env);
     if (state.state === 'held' && state.meta) held.push(`${state.meta.project} (run ${state.meta.run}${state.live?.length ? `; custody held by pid ${state.live.join(', ')}` : ''})`);
-    else if (state.state === 'unverifiable') held.push(`slot ${n} (unverifiable: ${state.why})`);
+    else if (state.state === 'unverifiable') { unverifiable = true; held.push(`slot ${n} (unverifiable: ${state.why})`); }
   }
-  return held.length ? `held by ${held.join(', ')}` : 'another contender holds the open slot';
+  return { text: held.length ? `held by ${held.join(', ')}` : 'another contender holds the open slot', unverifiable };
 }
 
 const span = (ms) => (ms >= 60000 ? `${Math.round(ms / 60000)} minutes` : `${ms} ms`);
@@ -297,7 +301,7 @@ const seconds = (ms) => (Math.round(ms / 100) / 10).toFixed(1);
 
 const defaultLog = (text) => console.error(`heavy checks: ${text}`);
 
-// HB_TEST_HEAVY_CHECK_WAIT_MS shortens the bounded wait in tests; production uses WAIT_LIMIT_MS.
+// HB_TEST_HEAVY_CHECK_WAIT_MS shortens the report interval in tests; production uses WAIT_LIMIT_MS.
 function waitLimitOf(options, env) {
   if (Number.isFinite(options.waitLimitMs) && options.waitLimitMs >= 0) return options.waitLimitMs;
   const test = Number(env.HB_TEST_HEAVY_CHECK_WAIT_MS);
@@ -320,7 +324,7 @@ function settingsOf(options) {
 
 const identityOf = (meta) => ({ pid: meta.pid, start: meta.start });
 
-// The holder of one slot, or an idle holder when the limit is off, storage is unusable, or the wait bound ran out.
+// The holder of one slot, or an idle holder when the limit is off, storage is unusable, or a slot cannot be verified.
 function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, env }) {
   let own = { ...meta };
   let abandoned = false;
@@ -455,7 +459,7 @@ export async function acquireHeavyCheck(options = {}) {
   if (error) return idleHolder(0, true, log);
   const me = myIdentity(options);
   const started = performance.now();
-  let announced = false;
+  let announced = false, nextReport = waitLimitMs;
   for (;;) {
     let got;
     try {
@@ -470,14 +474,20 @@ export async function acquireHeavyCheck(options = {}) {
       return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env });
     }
     if (!announced) {
-      log(`waiting for a slot; ${holdersText(dir, settings.limit, context.env)}; without one after ${span(waitLimitMs)}`);
+      log(`waiting for a slot; ${holdersOf(dir, settings.limit, context.env).text}; waiting until a slot is free`);
       announced = true;
     }
-    if (waited >= waitLimitMs) {
-      log(`still waiting after ${span(waitLimitMs)}; running without a slot`);
-      return idleHolder(waited, true, log);
+    if (waited >= nextReport) {
+      const holders = holdersOf(dir, settings.limit, context.env);
+      // A live holder ends with its check; a slot that cannot be proven free or held would block every build forever.
+      if (holders.unverifiable) {
+        log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
+        return idleHolder(waited, true, log);
+      }
+      log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free`);
+      nextReport += Math.max(waitLimitMs, pollMs);
     }
-    await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, waitLimitMs - waited)));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, nextReport - waited)));
   }
 }
 
@@ -489,7 +499,7 @@ export function acquireHeavyCheckSync(options = {}) {
   if (error) return idleHolder(0, true, log);
   const me = myIdentity(options);
   const started = performance.now();
-  let announced = false;
+  let announced = false, nextReport = waitLimitMs;
   for (;;) {
     let got;
     try {
@@ -504,13 +514,19 @@ export function acquireHeavyCheckSync(options = {}) {
       return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env });
     }
     if (!announced) {
-      log(`waiting for a slot; ${holdersText(dir, settings.limit, context.env)}; without one after ${span(waitLimitMs)}`);
+      log(`waiting for a slot; ${holdersOf(dir, settings.limit, context.env).text}; waiting until a slot is free`);
       announced = true;
     }
-    if (waited >= waitLimitMs) {
-      log(`still waiting after ${span(waitLimitMs)}; running without a slot`);
-      return idleHolder(waited, true, log);
+    if (waited >= nextReport) {
+      const holders = holdersOf(dir, settings.limit, context.env);
+      // A live holder ends with its check; a slot that cannot be proven free or held would block every build forever.
+      if (holders.unverifiable) {
+        log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
+        return idleHolder(waited, true, log);
+      }
+      log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free`);
+      nextReport += Math.max(waitLimitMs, pollMs);
     }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(pollMs, waitLimitMs - waited));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(pollMs, nextReport - waited));
   }
 }

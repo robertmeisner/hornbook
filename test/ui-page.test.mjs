@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { advance, git, makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { boxFor, fakeConsole, fakeEnd, install, optionsFor, output, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi, readProject } from '../src/ui.mjs';
@@ -33,91 +34,6 @@ const labFixture = () => snapshot('ui-lab', () => {
   refine(p.project, 'DH-1', 'claude:coord', { description: 'Lab-Description-Marker' });
   return p;
 });
-
-function boxFor(name) {
-  const root = fs.mkdtempSync(path.join(TEST_TMP, `ui-page-${name}-`));
-  return { root };
-}
-
-// A verified installed script and an active release, so the page can run and check it. The ledger file hashes every
-// installed file, as hb apply does.
-function install(project, { name = 'shop', ui, release = 'rel-1', pin = '0.14.0' } = {}) {
-  const dir = project.project ?? project;
-  const state = stateName(dir);
-  if (ui === undefined) fs.rmSync(path.join(dir, 'harness.json'), { force: true });
-  writeJson(path.join(dir, 'harness.json'), { name, version: '1.0.0', ...(ui === undefined ? {} : { ui }) });
-  writeJson(statePath(dir, 'active.json'), { release, content: `${release}-content`, history: [] });
-  writeJson(statePath(dir, 'releases', release, 'release.json'), { id: release, tools: { archon: archonTool(pin) } });
-  writeFile(toolPath('archon', archonTool(pin)), 'fake archon');
-  const files = {};
-  for (const rel of walk(statePath(dir, 'bin'))) files[`${state}/bin/${rel}`] = hashFile(path.join(statePath(dir, 'bin'), rel));
-  writeJson(statePath(dir, 'ledger.json'), { files, preexisting: {}, reused: {} });
-  return dir;
-}
-
-function output() { const said = [], noted = []; return { said, noted, say: (l) => said.push(l), note: (l) => noted.push(l) }; }
-
-function fakeConsole() {
-  const calls = [];
-  const spawn = (cmd, args, opts) => {
-    const child = new EventEmitter();
-    child.pid = 70000 + calls.length;
-    calls.push({ cmd, args, opts, child });
-    setImmediate(() => child.emit('spawn'));
-    return child;
-  };
-  return { calls, spawn };
-}
-
-function fakeEnd(ended) {
-  return (child) => {
-    ended.push(child);
-    child.emit('exit', null);
-    child.emit('close', 0);
-    return Promise.resolve();
-  };
-}
-
-function optionsFor(box, out, { signals, ended = [], cons = fakeConsole(), extra = {}, consolePort = async () => 6600 } = {}) {
-  const health = extra.health ?? (async (port) => (port === (await consolePort()) ? { version: '0.14.0' } : null));
-  return {
-    port: 0, cwd: box.root, health, consoleSpawn: cons.spawn, endImpl: fakeEnd(ended), signals,
-    consoleEnv: {}, archonHome: path.join(box.root, 'archon-home'), consolePort,
-    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, ...extra,
-  };
-}
-
-function startUi(t, named, options) {
-  const promise = openUi(named, options);
-  promise.catch(() => {});
-  t.after(() => options.signals.emit('SIGTERM'));
-  return promise;
-}
-
-async function until(condition, what, ms = 5000) {
-  const end = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
-async function pageUrl(out) {
-  await until(() => out.said.some((l) => l.startsWith('hb: ui: ')), 'the page URL');
-  return out.said.find((l) => l.startsWith('hb: ui: ')).slice('hb: ui: '.length);
-}
-
-// Reads the page over loopback the way a browser would; redirects are followed.
-async function readPage(url) {
-  const res = await fetch(url);
-  assert.equal(res.status, 200);
-  assert.match(res.headers.get('content-type'), /^text\/html/);
-  return res.text();
-}
-
-async function readAt(url) {
-  return readPage(new URL(url).toString());
-}
 
 // A raw request, so a foreign Host and a POST can be sent exactly as given.
 function rawRequest(url, { method = 'GET', headers = {} } = {}) {
@@ -192,6 +108,7 @@ test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads
   assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the page opens on the project Backlog');
   assert.ok(!body.includes('id="project-switcher"'), 'one project has no switcher');
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
+  assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Backlog, Documents and Help');
   assert.ok(body.includes('http://127.0.0.1:6600/'), 'the Archon console is linked');
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
@@ -257,7 +174,8 @@ test('the Help view keeps its named sections, rerun command and checkout command
   }
   assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
   const words = pane.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
-  assert.ok(words < 450, `the Help pane stays under 450 words (${words})`);
+  // 550 since DH-1228: each registered view adds one Help sentence (DH-1256), so the budget grows with the views.
+  assert.ok(words < 550, `the Help pane stays under 550 words (${words})`);
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -740,4 +658,20 @@ test('hb help ui prints the repeated --project usage', () => {
   assert.match(result.stdout, /^usage: hb ui \[--project <dir>\]\.\.\. \[--port <n>\] \[--legacy-console\]$/m);
   assert.match(result.stdout, /^ {2}ui \[--project <dir>\]\.\.\. \[--port <n>\] \[--legacy-console\] {2,}open one page/m);
   assert.match(result.stdout, /example: hb ui --project \S+ --project \S+/);
+});
+
+test('the navigation names the Improvements view beside Backlog and Help, for every project', async (t) => {
+  const box = boxFor('nav-improvements');
+  const a = install(shopFixture(), { name: 'shop' });
+  const b = install(labFixture(), { name: 'lab' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const page = await readAt(new URL('/p/lab/improvements', url).toString());
+  assert.match(page, /<a class="section-link on" href="\/p\/lab\/improvements">[\s\S]*?Improvements<\/a>\s*<a class="section-link" href="\/p\/lab\/help">/, 'Improvements sits before Help and is current');
+  assert.match(page, /<option value="\/p\/lab\/improvements" selected>/, 'the switcher keeps the Improvements view');
+  assert.equal((await fetch(new URL('/p/lab/improvements/run/..%2Fx', url))).status, 404, 'a run id is one plain segment');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
 });

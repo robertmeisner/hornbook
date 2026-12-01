@@ -26,7 +26,7 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 // `running` is what hb's own run records list as running; null when they cannot be read. `launches` is what they show
 // being launched: { tasks, unnamed }, nothing by default; a test may change it between reads. `stages` is a task's
 // stage as read again just before its groom; REFINING with no condition by default.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {} } = {}) {
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {}, classifications } = {}) {
   const calls = [], lines = [];
   const boundStarts = [];
   let n = 0;
@@ -39,6 +39,13 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
       if (d instanceof Error) throw d;
       return d ?? { decision: false };
     },
+    // The gate's classification of a failed build's checks (DH-1245); an optional fact like holds, null when it cannot be read.
+    ...(classifications && { classification(id) {
+      calls.push(`classification ${id}`);
+      const out = classifications[id] ?? null;
+      if (out instanceof Error) throw out;
+      return out;
+    } }),
     answer(id) {
       calls.push(`answer ${id}`);
       return { run: id, answers: 1 };
@@ -1296,4 +1303,68 @@ test('the real decision path reads the task, the items and this run\'s answers',
     { run: id, question: 'coordinator: another', done: 'Done.' },
   ];
   assert.deepEqual(decisionOf(detail, id, interpretations), { decision: true, task: 'DH-1', items, answered: [items[0]] });
+});
+
+// A build of DH-90 that ended failed 5 minutes ago on checks, under a claim of the pump that is an hour old.
+const FP = 'a'.repeat(64);
+const evidence = (classification, over = {}) => ({ check: 'full', id: 'test/a.test.mjs', classification, fingerprint: FP, ...over });
+const failedBuild = ({ evidence: list, classifications, ...rest } = {}) => {
+  const runs = [run('buildone', 'task', 'DH-90', 'failed', 5)];
+  const p = fake({
+    runs, checks: { buildone: { verdict: 'blocked', failedChecks: ['verify'] } }, classifications: classifications ?? { buildone: { evidence: list } },
+    brief: idleBrief({ id: 'DH-90' }), stages: { 'DH-90': { stage: 'IMPLEMENTING', claim: { receipt: 'rc-1', actor: { id: ACTOR }, at: at(60) } } }, ...rest,
+  });
+  return { ...p, runs };
+};
+const lastBuildLine = `NEEDS COORDINATOR: DH-90 is IMPLEMENTING and its last build buildone ended blocked: run: hb run hornbook-task --task DH-90 --as ${ACTOR}`;
+
+test('a failed build whose only failures are one new classified fingerprint starts again once, with one item naming it', async () => {
+  for (const classification of ['flaky', 'baseline']) {
+    const p = failedBuild({ evidence: [evidence(classification, { record: 'new' })] });
+    await p.cycle(1, 0);
+    assert.deepEqual(p.calls, ['check buildone', 'classification buildone', 'start hornbook-task DH-90']);
+    assert.deepEqual(p.boundStarts, [{ task: 'DH-90', receipt: 'rc-1' }]);
+    assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: full test test/a.test.mjs failed with the new fingerprint ${FP} (${classification}) and the build of DH-90 was started again; file one fix task for it`]);
+    // The retried build fails again: the same pump starts nothing more and keeps the last-build line, which is the alert.
+    p.runs.splice(p.runs.findIndex((r) => r.id === 'new-run-1'), 1, run('new-run-1', 'task', 'DH-90', 'failed', 1));
+    p.io.check = (id) => { p.calls.push(`check ${id}`); return { verdict: 'blocked', failedChecks: ['verify'] }; };
+    await p.cycle(1, 0);
+    assert.equal(p.calls.filter((c) => c.startsWith('start ')).length, 1);
+    assert.equal(p.needs().length, 2);
+    assert.match(p.needs()[1], /^NEEDS COORDINATOR: DH-90 is IMPLEMENTING and its last build new-run- ended blocked/);
+  }
+});
+
+test('a failed build whose failures are all known fingerprints starts again with an ordinary line and no item', async () => {
+  const p = failedBuild({ evidence: [evidence('known', { stored: 'load-sensitive', record: 'known' }), evidence('suite-only', { id: 'test/b.test.mjs', record: 'new', fingerprint: 'b'.repeat(64) })] });
+  await p.cycle(1, 0);
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), ['start hornbook-task DH-90']);
+  assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: full test test/b.test.mjs failed with the new fingerprint ${'b'.repeat(64)} (suite-only) and the build of DH-90 was started again; file one fix task for it`]);
+  const known = failedBuild({ evidence: [evidence('known', { stored: 'baseline', record: 'known' })] });
+  await known.cycle(1, 0);
+  assert.deepEqual(known.calls.filter((c) => c.startsWith('start')), ['start hornbook-task DH-90']);
+  assert.deepEqual(known.needs(), []);
+  assert.ok(known.lines.some((l) => /already classified by a recorded fingerprint; started it again/.test(l)));
+});
+
+test('a failed build with a regression, an unreadable or missing classification, no receipt or no place keeps the last-build line and starts nothing', async () => {
+  const cases = {
+    'a regression entry': failedBuild({ evidence: [evidence('known', { record: 'known' }), evidence('regression', { id: 'test/c.test.mjs' })] }),
+    'an unknown entry': failedBuild({ evidence: [{ check: 'full', classification: 'unknown', reason: 'no identifiable failed tests' }] }),
+    'a new entry that was not written': failedBuild({ evidence: [evidence('flaky')] }),
+    'a classification that cannot be read': failedBuild({ classifications: { buildone: null } }),
+    'a classification that throws': failedBuild({ classifications: { buildone: new Error('unreadable') } }),
+    'no classification fact': failedBuild({ classifications: undefined, evidence: undefined }),
+    'no claim receipt': failedBuild({ evidence: [evidence('flaky', { record: 'new' })], stages: { 'DH-90': { stage: 'IMPLEMENTING', claim: { actor: { id: ACTOR }, at: at(60) } } } }),
+    'a claim that changed': failedBuild({ evidence: [evidence('flaky', { record: 'new' })], stages: { 'DH-90': { stage: 'IMPLEMENTING', claim: { receipt: 'rc-2', actor: { id: ACTOR }, at: at(1) } } } }),
+  };
+  for (const [what, p] of Object.entries(cases)) {
+    await p.cycle(1, 0);
+    assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), [], what);
+    assert.deepEqual(p.needs(), [lastBuildLine], what);
+  }
+  // No build place: the build waits for a place, and no coordinator item is raised.
+  const full = failedBuild({ evidence: [evidence('flaky', { record: 'new' })], runs: [run('buildone', 'task', 'DH-90', 'failed', 5), run('other', 'task', 'DH-91', 'running', 5)] });
+  await full.cycle(1, 0);
+  assert.deepEqual(full.calls.filter((c) => c.startsWith('start')), []);
 });

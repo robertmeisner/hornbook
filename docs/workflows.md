@@ -256,7 +256,7 @@ A detached run (`--detach`) also leaves its supervisor's log, `.hornbook/last-ru
 
 Every verdict is written to the run's `run-record.json` through a temporary file, so a reader never sees half of it. The batch of receipts for a recorded run is written the same way, to `receipts-batch.json` in the run's artifacts, each time it is recorded; the record lock (`refs/hb/record/<run-id>`) makes the write and the `record-batch` call one step per run. The guide's [Starting a run in the background](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it) section says when a call reclaims a lock.
 
-To watch a run, start `hb ui` and open <http://localhost:3090>. Pick the run from the list of workflow runs; its id starts with the `run` value `hb run` printed. The run's graph shows every node, including each unrolled round, with its state, and each node's log and output.
+To watch a run, start `hb ui` and open <http://localhost:3090>, then the Workflows view. An active run is listed with its status, round, step and elapsed time, and a finished one under recent runs; its id starts with the `run` value `hb run` printed. Open the run for its step graph, which shows every node from the workflow definition and the run's events, including each unrolled round as a collapsible group, a loop's pass count, skipped steps with their reason, gates and the failed or waiting step with its reason; each step links to its transcript in Archon. Archon's own console holds each node's log, tools and output. See [The Workflows view in hb ui](guide/runs.md#the-workflows-view-in-hb-ui).
 
 ### The retrospective
 

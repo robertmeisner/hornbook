@@ -109,6 +109,7 @@ test('built hornbook-groom and hornbook-task pass each gate call its round numbe
   assert.deepEqual(JSON.parse(fs.readFileSync(shared('test-budget.json'), 'utf8')), { fileSeconds: 60 });
   assert.deepEqual(JSON.parse(fs.readFileSync(shared('checks.json'), 'utf8')), m.checks);
   assert.ok(fs.existsSync(shared('file-times.mjs')), 'the verify step ships its per-file reporter');
+  assert.ok(fs.existsSync(shared('test-writes.cjs')), 'the checks gate ships its per-file write preload');
   const read = (w) => fs.readFileSync(path.join(built.dir, `archon/hornbook/${w}/${w}.yaml`), 'utf8');
   const groom = read('hornbook-groom');
   const task = read('hornbook-task');

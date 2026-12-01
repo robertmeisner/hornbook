@@ -11,7 +11,7 @@
   },
   "improvement": { "retrospective": "blocked-only", "file_to": "split", "suggestions": "keep" },
   "checks": {},
-  "testBudget": { "suiteSeconds": 240, "fileSeconds": null },
+  "testBudget": { "suiteSeconds": 240, "fileSeconds": null, "fileWriteMB": 512 },
   "components": {
     "archon": {
       "kind": "tool",

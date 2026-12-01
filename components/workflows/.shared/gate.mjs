@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
+import writes from './test-writes.cjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const SHARED = '.archon/workflows/hornbook/.shared';
@@ -117,6 +118,8 @@ function slow(r) {
   const s = (ms) => (ms / 1000).toFixed(1);
   if (r.slowCheck) console.log(`slow check ${r.name}: ${s(r.durationMs)} s, budget ${String(r.testBudget?.suiteSeconds)} s`);
   for (const f of r.slowFiles ?? []) console.log(`slow test file ${f.file}: ${s(f.ms)} s, budget ${String(r.testBudget?.fileSeconds)} s`);
+  for (const f of r.slowWriteFiles ?? []) console.log(`heavy test file ${f.file}: ${(f.bytes / 1e6).toFixed(1)} MB, budget ${String(r.testBudget?.fileWriteMB)} MB`);
+  if (r.writesUnmeasured) console.log(`test writes unmeasured (${r.writesUnmeasured})`);
 }
 
 // The test cap a check's own record line names (DH-155: test/run-suite.mjs prints it before the tests start). The last such
@@ -201,20 +204,24 @@ async function superviseCheck(command) {
   let child = null;
   let started = false;
   let finishing = false;
+  let before = null;
   const finish = (code, spawnError) => {
     if (finishing) return;
     finishing = true;
+    // The whole check's disk writes, once: the kernel counts the writes of the children this process waited for in its own figure (DH-1244).
+    const after = before === null ? null : writes.writeBytes();
     const stop = () => {
       try { process.kill(-process.pid, 'SIGTERM'); } catch {}
       setTimeout(() => { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } }, checkGraceMs());
     };
     if (process.connected) {
-      try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }) }, stop); } catch { stop(); }
+      try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }), ...(after !== null && { writeBytes: after - before }) }, stop); } catch { stop(); }
     } else stop();
   };
   const begin = (custody) => {
     if (started || finishing) return;
     started = true;
+    if (process.env.HB_TEST_WRITES) before = writes.writeBytes();
     child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
       shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
       env: custody ? { ...process.env, [CUSTODY_ENV]: custody } : process.env,
@@ -283,7 +290,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       if (capped) stderr += `\nhb: ${capped} passed ${OUTPUT_CAP} bytes; the check was ended\n`;
       if (timedOut) stderr += `\nhb: timed out after ${seconds} s; the check's process tree was ended\n`;
       if (error) stderr += `\n${error.message}\n`;
-      resolve({ status: timedOut || capped || error ? null : status, timedOut, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr, ...(error && { spawnError: typeof error.code === 'string' ? error.code : 'error' }) });
+      resolve({ status: timedOut || capped || error ? null : status, timedOut, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr, ...(supervisorWrites !== null && { writeBytes: supervisorWrites }), ...(error && { spawnError: typeof error.code === 'string' ? error.code : 'error' }) });
     };
     // A check that has exited on its own is not ended; the exit event that follows the tree's end settles the result.
     const limit = async () => {
@@ -298,11 +305,13 @@ function runCheck(name, command, env, seconds, options = {}) {
     cancelReady = whenReady(readyFile, () => { if (ended) return; deadline = performance.now() + seconds * 1000; arm(); });
     child.on('error', (e) => settle(null, e));
     let supervisorStatus = null;
+    let supervisorWrites = null;
     let supervisorError;
     let supervisorRecorded = false;
     if (process.platform === 'linux') child.on('message', (message) => {
       if (Number.isInteger(message?.status)) {
         supervisorStatus = message.status;
+        if (Number.isInteger(message.writeBytes)) supervisorWrites = message.writeBytes;
         if (typeof message.spawnError === 'string') supervisorError = Object.assign(new Error(`the check could not be started: ${message.spawnError}`), { code: message.spawnError });
         return;
       }
@@ -1216,7 +1225,12 @@ async function checks(outDir, step = null, flag) {
   const timed = on(budget.fileSeconds);
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
-  const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
+  // Disk writes (DH-1244): independent of the file budget; only Linux has the per-process counter the preload reads.
+  const writeBudget = budget.fileWriteMB;
+  const measuring = on(writeBudget) && writes.counterSupported(process.platform);
+  const preload = path.join(import.meta.dirname, 'test-writes.cjs');
+  const options = [process.env.NODE_OPTIONS, timed && flags, measuring && `--require=${/\s/.test(preload) ? `"${preload}"` : preload}`].filter(Boolean).join(' ');
+  const env = { ...process.env, ...((timed || measuring) && { NODE_OPTIONS: options }) };
   // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931); else the run's
   // last passing changed-tier head, else the newest merged integration commit or the claim baseline (DH-969, DH-1239). They also
   // learn the tree whose quick tier already passed (DH-1239); each is unset when it cannot be proven, and no inherited value is
@@ -1257,7 +1271,12 @@ async function checks(outDir, step = null, flag) {
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
     if (testFile) fs.rmSync(testFile, { force: true });
-    const recorded = await runRecorded(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds, path.join(outDir, 'check-' + name + '.log'), { slot, started: t, exclusive: true, stopAware: true });
+    // A marker or runner context inherited from an outer test file would hide the check's own test files from the preload.
+    const writesFile = measuring ? path.resolve(outDir, `test-writes-${sha256(name).slice(0, 16)}.jsonl`) : null;
+    if (writesFile) fs.rmSync(writesFile, { force: true });
+    const checkEnv = { ...env, ...(testFile && { HB_TEST_RESULTS: testFile }), ...(writesFile && { HB_TEST_WRITES: writesFile }) };
+    if (writesFile) { delete checkEnv.HB_TEST_FILE; delete checkEnv.NODE_TEST_CONTEXT; }
+    const recorded = await runRecorded(name, command, checkEnv, seconds, path.join(outDir, 'check-' + name + '.log'), { slot, started: t, exclusive: true, stopAware: true });
     if (!recorded) return;
     const { res, durationMs, log, text } = recorded;
     // Read only the lines of the reporter the gate added; the last line for a path is the gate's own.
@@ -1265,6 +1284,11 @@ async function checks(outDir, step = null, flag) {
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
+    let writeFields = {};
+    try {
+      const lines = writesFile && fs.existsSync(writesFile) ? fs.readFileSync(writesFile, 'utf8').split('\n').filter(Boolean) : [];
+      writeFields = writes.writeReport(process.platform, writeBudget, res.writeBytes, lines, process.cwd());
+    } catch { /* reporting must not affect the check */ }
     let detail = null;
     try { if (res.status !== 0) detail = failureDetail(text, env); } catch { /* reporting must not affect the check */ }
     let stop = null;
@@ -1272,9 +1296,10 @@ async function checks(outDir, step = null, flag) {
       stop = cannotStart(res, text, env, passed.has(command));
       if (res.status === 0 && !passed.has(command)) { passed.add(command); writeJson(path.join(root, PASSED_FILE), [...passed]); }
     } catch { /* reporting must not affect the check */ }
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, ...writeFields, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
-    if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
+    const slowWrites = writeFields.slowWriteFiles?.length > 0;
+    if (slowCheck || slowFiles.length || slowWrites) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null, ...(slowWrites && { fileWriteMB: writeBudget }) };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
     if (testFile) {
       r.testResults = testFile;

@@ -312,7 +312,7 @@ const inDetails = (html) => [...html.matchAll(/<details[\s\S]*?<\/details>/g)].m
 test('the Documents index and a document keep the commit, the start-time note and the stable link inside a details toggle', async (t) => {
   const dir = install(shopFixture(), 'shop');
   commit(dir, { 'README.md': '# Readme\n' });
-  const hash = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim().slice(0, 12);
+  const hash = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8', windowsHide: true }).trim().slice(0, 12);
   const page = await start(t, [dir], box());
   for (const route of ['/p/shop/docs', '/p/shop/docs/README.md']) {
     const main = (await page.get(route)).body.match(/<main class="main">([\s\S]*)<\/main>/)[1];

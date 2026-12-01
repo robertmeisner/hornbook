@@ -116,7 +116,8 @@ test('AC2: SKILL.md has front matter naming the skill, a load-when description, 
   assert.ok(close > 1, 'front matter closes with ---');
   assert.ok(lines.slice(1, close).includes('name: hb-guide'));
   assert.match(lines.slice(1, close).join('\n'), /^description: .*\b(load|Load)\b/m);
-  assert.ok(Buffer.byteLength(skill) <= 20000, `SKILL.md is ${Buffer.byteLength(skill)} bytes`);
+  // 21000 since DH-1229 (2026-12-01): the map lists every guide topic heading, so the budget grows with the features.
+  assert.ok(Buffer.byteLength(skill) <= 21000, `SKILL.md is ${Buffer.byteLength(skill)} bytes`);
   assert.match(skill, /guide\.md/);
   assert.match(skill, /full user guide/);
   assert.match(skill, /source document/);
@@ -128,7 +129,7 @@ test('AC2: the map with every shipped workflow stays under the size limit', asyn
   // hornbook-task inlines the skills its workflowSkills name, so the fixture ships stand-ins for them.
   const release = await buildRelease(guideProject({ include: ['.shared', 'hornbook-adjudicate', 'hornbook-groom', 'hornbook-selftest', 'hornbook-task'], extra: (dir) => ({ ds: skillsComponent(path.join(dir, 'skills')) }) }));
   const bytes = Buffer.byteLength(skillOf(release));
-  assert.ok(bytes <= 20000, `SKILL.md is ${bytes} bytes with every shipped workflow`);
+  assert.ok(bytes <= 21000, `SKILL.md is ${bytes} bytes with every shipped workflow`);
   assert.equal(Object.keys(releaseOf(release).gates).length, 4);
 });
 

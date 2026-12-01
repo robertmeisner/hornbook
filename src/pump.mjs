@@ -242,6 +242,12 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     refused.delete(r.id);
     const settled = ['passed', 'blocked'].includes(out?.verdict);
     if (settled) recorded.set(r.id, out.verdict);
+    // A build that failed its checks has the gate's classification of each failure (DH-1245); unreadable is recorded as null.
+    if (r.workflow === 'hornbook-task' && r.status === 'failed' && out?.failedChecks?.length && io.classification) {
+      let found = null;
+      try { found = io.classification(r.id) ?? null; } catch { /* the last-build line stays */ }
+      (memo.classified ??= new Map()).set(r.id, found);
+    }
     say(`${settled ? 'recorded' : 'checked'} ${r.task ?? 'run'} ${r.workflow} ${r.id.slice(0, 8)}: ${out?.verdict ?? 'no verdict'}${out?.problems?.length ? ` (${String(out.problems[0]).slice(0, 200)})` : ''}`);
   }
 
@@ -399,6 +405,26 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     deferred.set(id, { receipt: o.receipt, reason: o.deferred, at: o.at });
   }
   for (const id of deferred.keys()) if (holders.get(id) !== actor) deferred.delete(id);
+  // A claimed task whose last build failed only on failures the gate classified (DH-1245) gets that build again, once per task per
+  // pump, under the idle build path's guards and the claim's receipt; each new fingerprint is one coordinator item, for one fix task.
+  // True when the retry started. Any other case keeps the last-build line, which is the alert.
+  const retriedClassified = (memo.retriedClassified ??= new Set());
+  const retryClassified = async (n, build) => {
+    const evidence = build.status === 'failed' ? memo.classified?.get(build.id)?.evidence : null;
+    const claim = claims.get(n.id);
+    if (!Array.isArray(evidence) || !evidence.length || claim?.actor?.id !== actor || retriedClassified.has(n.id)) return false;
+    const fresh = (e) => e?.record === 'new' && ['suite-only', 'flaky', 'baseline'].includes(e.classification);
+    if (!evidence.every((e) => e?.classification === 'known' || fresh(e))) return false;
+    const status = readStatus(n.id)?.claim;
+    const receipt = status?.actor?.id === actor && status.at === claim.since ? status.receipt : undefined;
+    if (!receipt || !mine(n.id, 'its build') || live('hornbook-task').length >= builds || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) return false;
+    retriedClassified.add(n.id);
+    if (await started('build', 'hornbook-task', n.id, undefined, receipt) !== true) return false;
+    const added = evidence.filter(fresh);
+    for (const e of added) need(`fingerprint:${e.fingerprint}`, `${e.check} test ${e.id} failed with the new fingerprint ${e.fingerprint} (${e.classification}) and the build of ${n.id} was started again; file one fix task for it`);
+    if (!added.length) say(`${n.id}: its last build failed only on failures already classified by a recorded fingerprint; started it again`);
+    return true;
+  };
   for (const n of brief.next ?? []) {
     if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
     // Another actor's claimed work is that actor's to run.
@@ -461,6 +487,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       if (result !== false) continue;
     }
     const build = n.stage === 'IMPLEMENTING' ? last('hornbook-task', n.id) : null;
+    if (build && await retryClassified(n, build)) continue;
     need(`${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }
 
@@ -698,6 +725,14 @@ function projectIo(project, actor) {
       let interpretations = [];
       if (task) { try { interpretations = taskScript(project, ['show', task, '--no-fetch', '--json']).interpretations ?? []; } catch { /* no answer is known */ } }
       return decisionOf(detail, id, interpretations);
+    },
+    // A failed build's classification/results.json in its artifacts folder, read through its Archon detail as decision() does;
+    // null when it cannot be read.
+    classification(id) {
+      try {
+        const artifacts = runArtifactsOf(archonJson(project, ['workflow', 'get', id, '--verbose'], 60000), id);
+        return artifacts ? readJson(path.join(artifacts, 'classification/results.json')) : null;
+      } catch { return null; }
     },
     answer(id) {
       const r = hb(['run', '--answer', id, '--as', actor, '--json'], 10 * 60000);

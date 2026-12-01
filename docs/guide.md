@@ -102,7 +102,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
-  - [Protected code rechecks](guide/runs.md#protected-code-rechecks) covers the pinned Archon 0.17.1 and protocol-4 Codex provider, Linux confinement and session keyring requirements, cancellation, uninstall and daily admission when provider token usage is unknown.
+  - [Protected code rechecks](guide/runs.md#protected-code-rechecks) covers the pinned Archon 0.17.2 and protocol-4 Codex provider, Linux confinement and session keyring requirements, cancellation, uninstall and daily admission when provider token usage is unknown.
   - [Long run messages and the message file](guide/runs.md#long-run-messages-and-the-message-file)
   - [Starting a run in the background, and waiting for it](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it)
   - [Operator stops](guide/runs.md#operator-stops) and the [cleanup exception](guide/runs.md#seeing-what-is-going-on)
@@ -145,7 +145,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness), with `hb extract`
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
-  - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.1, gets its own provider and run store
+  - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.2, gets its own provider and run store
   - [Spend limits](guide/models.md#spend-limits)
   - [Context compaction in steps](guide/models.md#context-compaction-in-steps): the 20 percent default, choosing your own percentage, and which runs it covers
   - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step), including the `codex-sol` set and its requirements

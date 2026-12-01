@@ -6,7 +6,7 @@ import { nodePlugins, parseNodes } from './models.mjs';
 import { pinnedRtk } from './tools.mjs';
 
 // What each Archon version's Codex provider does with a node's `systemPrompt`, from a static reading of the provider, not a run
-// (docs/evidence.md): 0.13.2 DH-8 and DH-93, 0.14.0 DH-910, 0.17.1 DH-1144. Data per version read: a version not here stays
+// (docs/evidence.md): 0.13.2 DH-8 and DH-93, 0.14.0 DH-910, 0.17.1 DH-1144, 0.17.2 DH-1252. Data per version read: a version not here stays
 // unmeasured, and a new row is added only after that provider is read.
 // shortcut: only `prepends` is used, so a row read as `ignores` or `undetermined` shows unmeasured; build the `ignores` cell when
 // a version reads so (the implement and fix steps carry the policy as prompt text, so a plain `absent` would be false).

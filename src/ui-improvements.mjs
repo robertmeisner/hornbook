@@ -20,6 +20,11 @@ const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const NODE_FILE = /^[\w-]+\.json$/;
 
+// shortcut: local stand-ins for DH-1312 child 1's shared dash and fold helpers; switch to those once they land.
+const dash = (reason) => `<span class="none" title="${esc(reason)}">—</span>`;
+const fold = (items, wrap) => (items.length <= MAX_ITEMS ? wrap(items.join(''))
+  : `${wrap(items.slice(0, MAX_ITEMS).join(''))}<details class="fold"><summary>Show ${items.length - MAX_ITEMS} more</summary>${wrap(items.slice(MAX_ITEMS).join(''))}</details>`);
+
 const oneLine = (e) => String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable';
 
 // One source read: { value } or { problem }, never a throw and never an empty stand-in for a failure.
@@ -101,9 +106,10 @@ function readRun(project, run) {
 function context(project, { read }) {
   const key = encodeURIComponent(project.key);
   const text = (v) => (v === undefined || v === null ? '' : esc(typeof v === 'string' ? v : JSON.stringify(v)));
+  const cell = (v, reason) => (v === undefined || v === null || v === '' ? dash(reason) : text(v));
   const taskHref = (id) => `/p/${key}/task/${encodeURIComponent(id)}`;
   const link = (id) => (TASK_ID.test(String(id)) ? taskLink(project.key, id) : text(id));
-  return { read, key, text, taskHref, link, ref: ['--ref', project.ledger, '--no-fetch'] };
+  return { read, key, text, cell, taskHref, link, ref: ['--ref', project.ledger, '--no-fetch'] };
 }
 
 function linkIds(ctx, text, known) {
@@ -116,13 +122,13 @@ function evidenceLine(ctx, e, known) {
 
 // Before → After as recorded text: for each pair, the newest evidence line that states it; nothing is computed.
 const PAIRS = [
-  ['Pass rate', /pass rate (\d+(?:\.\d+)?)\s*%\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*%/i, '%'],
-  ['Median wall time', /median wall time (\d+(?:\.\d+)?)\s*min\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*min/i, ' min'],
+  ['Pass rate', /pass rate (\d+(?:\.\d+)?)\s*%\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*%/i, '%', 'pass rate a% -> b%'],
+  ['Median wall time', /median wall time (\d+(?:\.\d+)?)\s*min\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*min/i, ' min', 'median wall time a min -> b min'],
 ];
 function beforeAfter(evidence) {
-  return PAIRS.map(([name, re, unit]) => {
+  return PAIRS.map(([name, re, unit, form]) => {
     const m = evidence.map((x) => String(x?.text ?? '').match(re)).filter(Boolean).at(-1);
-    const value = m ? `${esc(m[1] + unit)} → <b class="after">${esc(m[2] + unit)}</b>` : '<span class="none">not recorded</span>';
+    const value = m ? `${esc(m[1] + unit)} → <b class="after">${esc(m[2] + unit)}</b>` : dash(`No evidence line states ${form}`);
     return `<span>${name}</span><span>${value}</span>`;
   }).join('');
 }
@@ -135,11 +141,12 @@ function logSection(ctx, log, known) {
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
     const status = STATUSES.has(e.status) ? ` ${e.status}` : '';
     return `<tr class="opt-entry" id="${esc(`entry-${e.id}`)}"><td><strong>${ctx.text(e.id)} · ${ctx.text(e.option)}</strong></td><td>${chip(e.status, `opt-status${status}`)}</td>
-<td class="num">${typeof e.weight === 'number' ? e.weight.toFixed(2) : ctx.text(e.weight)}${e.flagged ? ` ${chip('re-test or archive', 'stage-tag flag')}` : ''}</td><td class="ev">${linkIds(ctx, evidence.at(-1)?.text, known)}</td><td><div class="ba">${beforeAfter(evidence)}</div></td></tr>
-<tr class="opt-more"><td colspan="5"><details><summary>Details</summary><dl class="facts"><dt>Effect</dt><dd>${ctx.text(e.effect)}</dd><dt>First seen</dt><dd>${ctx.text(e.firstSeen)}</dd><dt>Last confirmed</dt><dd>${ctx.text(e.lastConfirmed)}</dd><dt>Re-test flag</dt><dd>${e.flagged ? 'yes: re-test or archive' : 'no'}</dd></dl>
+<td class="num">${typeof e.weight === 'number' ? e.weight.toFixed(2) : ctx.cell(e.weight, 'No weight recorded')}${e.flagged ? ` ${chip('re-test or archive', 'stage-tag flag')}` : ''}</td><td class="ev">${evidence.length ? linkIds(ctx, evidence.at(-1)?.text, known) : dash('No evidence recorded')}</td><td><div class="ba">${beforeAfter(evidence)}</div></td></tr>
+<tr class="opt-more"><td colspan="5"><details><summary>Details</summary><dl class="facts"><dt>Effect</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>First seen</dt><dd>${ctx.cell(e.firstSeen, 'No first-seen date recorded')}</dd><dt>Last confirmed</dt><dd>${ctx.cell(e.lastConfirmed, 'No confirmation recorded')}</dd><dt>Re-test flag</dt><dd>${e.flagged ? 'yes: re-test or archive' : 'no'}</dd></dl>
 <ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details></td></tr>`;
-  }).join('');
-  return `<section class="entries"><h2>Optimisation log</h2>${rows ? `<div class="optlog-wrap">${table('optlog', ['ID · Experiment', 'Status', 'Weight', 'Evidence', 'Before → After'], rows)}</div>` : '<p class="empty">No active entries.</p>'}</section>`;
+  });
+  const wrap = (html) => `<div class="optlog-wrap">${table('optlog', ['ID · Experiment', 'Status', 'Weight', 'Evidence', 'Before → After'], html)}</div>`;
+  return `<section class="entries"><h2>Optimisation log</h2>${rows.length ? fold(rows, wrap) : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
 // One item of a card: a bold one-line title, a short explanation and its links on the right.
@@ -208,7 +215,8 @@ table.optlog tr.opt-more td{padding:0 12px 8px}table.optlog summary{cursor:point
 .opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
 .opt-status.works{background:#dcfce7;color:#15803d}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:#fee2e2;color:#b91c1c}
 .ba{display:grid;grid-template-columns:auto auto;gap:2px 18px;padding:6px 10px;background:var(--panel-2);border-radius:8px;font-size:13px;white-space:nowrap}
-.ba .after{color:var(--accent)}.ba .none{color:var(--muted)}
+.ba .after{color:var(--accent)}.none{color:var(--muted);cursor:help}
+.fold>summary{cursor:pointer;margin:8px 0;color:var(--muted);font-size:13px}
 .imp-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .imp-card{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .imp-items{list-style:none;margin:0;padding:0}
@@ -240,7 +248,7 @@ export function improvementsView(project, deps) {
   const ctx = context(project, deps);
   const { log, list, j, runs, known } = load(project, ctx);
   return `<h1>Improvements</h1>
-<p class="lead">What the harness tried, measured and suggested. Everything here is recorded text shown as data; this view changes nothing and runs nothing.</p>
+<p class="lead">What the harness tried, measured and suggested, shown read-only.</p>
 ${stableLink(`/p/${ctx.key}/improvements`)}
 <div class="detail wide">${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div></div>`;
 }

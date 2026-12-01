@@ -402,6 +402,36 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.ok(!JSON.stringify(runsLines()).includes(secret) && !log.includes(secret), 'no raw evidence text is copied');
   });
 
+  test('a live quota pause is recorded by the supervisor while the Archon child is still alive (DH-1172)', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const run = await peer('run');
+    const transcript = path.join(STATE, 'archon with spaces', 'logs', `${UUID}.jsonl`);
+    const artifacts = artifactOf(transcript);
+    fs.mkdirSync(artifacts, { recursive: true });
+    fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+    const at = '2026-12-01T09:00:00.000Z';
+    const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(state.runs.find((x) => x.id === UUID), {
+      status: 'paused', transcript_path: transcript, working_path: p,
+      metadata: { ...state.runs.find((x) => x.id === UUID).metadata, wait: { pauseId: 'pause-live', kind: 'quota', waitingSince: at, resumeAt: '2026-12-01T14:00:00Z', nodeId: 'build' } },
+      nodes: [{ nodeId: 'build', state: 'failed', execution: { path: 'build', runId: UUID, binding: { provider: 'codex' } } }],
+      events: [{ id: 'ev-9', workflow_run_id: UUID, event_type: 'node_failed', step_name: 'build', data: { provider_failure: { class: 'quota_exhausted' } }, created_at: at }],
+    });
+    publishStandInState(fs, STATE, state);
+    const stops = await until(() => { const found = runsLines().filter((l) => l.quotaStop); return found.length ? found : null; }, 'the paused quota stop to be recorded');
+    assert.equal(stops[0].quotaStop.occurrence, 'pause:pause-live');
+    assert.equal(stops[0].quotaStop.complete, true);
+    assert.equal(startTimeOf(run.pid) !== null, true, 'the Archon child is still alive when the stop is recorded');
+    // Further reads of the same pause add nothing.
+    const spent = () => (fs.readFileSync(r.started.log, 'utf8').match(/^spend /gm) ?? []).length;
+    const seen = spent();
+    await until(() => spent() >= seen + 3, 'three more status reads of the same pause');
+    assert.equal(runsLines().filter((l) => l.quotaStop).length, 1);
+    assert.deepEqual(verdictLines(), []);
+    run.sock.end();
+  });
+
   for (const located of [false, true]) test(`a terminal failure says evidence is unavailable when ${located ? 'the retained files are missing' : 'its artifact location is missing'}`, async () => {
     const r = await launch();
     assert.ok(r.started, JSON.stringify(r));

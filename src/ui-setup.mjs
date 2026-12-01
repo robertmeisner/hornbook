@@ -294,6 +294,7 @@ table.setup-table th,table.setup-table td{padding:8px 12px;text-align:left;verti
 table.setup-table thead th{position:sticky;top:0;background:var(--panel-2);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
 table.setup-table tbody tr:last-child>*{border-bottom:0}
 .setup code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup .state{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--panel-2);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
 .setup .state.ok{background:#e7f6ec;color:#17673a}
 .setup .state.bad{background:var(--warn-bg);color:var(--warn)}

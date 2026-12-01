@@ -57,7 +57,8 @@ const counted = (project, args, env = {}, as) => {
   };
   syncBuiltinESMExports();
   let res;
-  try { res = run(project, args, { as, env }); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+  // The cases here read after another clone changed the ledger or hold a lock, so no read may reuse a fetch (DH-1251).
+  try { res = run(project, args, { as, env: { HB_FETCH_WINDOW: '0', ...env } }); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
   fs.writeFileSync(log, rows.length ? `${rows.join('\n')}\n` : '');
   return { ...res, log };
 };

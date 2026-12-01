@@ -1991,7 +1991,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (stageRoute && !(status.stage === 'VERIFY' && (status.open?.owed ?? []).length)) throw new Error(stageRoute);
     if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');
     if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
-    integration = show.meta.integration || 'main';
+    // A task naming the retired branch is built on the project's integration branch (DH-1301).
+    integration = show.liveIntegration || show.meta.integration || 'main';
+    if (show.liveIntegration || show.liveBaseline) warnings.push(retiredNote(show));
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null, claimReceipt: status.claim.receipt ?? null };
     // The card's optional effort; a hand-edited value outside the levels is refused before any Archon process.
     effortCard = cardEffort(show);
@@ -2049,7 +2051,8 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (claimant && !(shown.roles ? [...shown.roles.coordinator.actors, ...shown.roles.po.actors] : [shown.meta?.coordinator, shown.meta?.po, ...(shown.coordinators ?? [])]).filter(Boolean).includes(actor)) throw refused(`--claimed is for ${task}'s coordinator (${shown.meta?.coordinator || 'none'}) or PO (${shown.meta?.po || 'none'}); ${actor} is neither, and ${task} is claimed by ${claimant}`, 'claimed-authority');
     // The admission travels in the run message, which hb alone writes for a --task run; recording checks it again.
     // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
-    const groomBranch = shown.meta?.integration || 'main';
+    const groomBranch = shown.liveIntegration || shown.meta?.integration || 'main';
+    if (shown.liveIntegration || shown.liveBaseline) warnings.push(retiredNote(shown));
     refuseOrigin(project, groomBranch, task, route);
     // The groom is cut from that branch, whatever this checkout is on, so its release files are read there (DH-1127).
     base = groomBranch;
@@ -2105,6 +2108,13 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     ...(prepareSteps && preparedPath && { preparedPath, stepRelease: release.id }),
     ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }),
     ...(selected && { profileSelection: selected }) };
+}
+
+// The one note a launch prints for a task whose stored fields name the retired branch, as hb task claim words it (DH-1301).
+function retiredNote(show) {
+  const fields = [['baseline', show.liveBaseline], ['integration', show.liveIntegration]].filter(([, live]) => live);
+  const old = show.meta?.[fields[0][0]];
+  return `note: ${show.id} names the retired branch ${old} as ${fields.map(([f]) => f).join(' and ')}; using ${fields[0][1]}`;
 }
 
 // The line every preflight refusal ends with: where a session reads the state that explains the refusal.
@@ -3227,7 +3237,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     baseline: /^[0-9a-f]{7,64}$/.test(adoptBaseline ?? '') ? adoptBaseline : proof.baseline, release: proof.release, messageHash: createHash('sha256').update(messageText).digest('hex'),
     continuation: { mode: 'adopt', sourceRun: runId },
   } : null;
-  const integration = show.meta?.integration || 'main';
+  const integration = show.liveIntegration || show.meta?.integration || 'main';
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, ...(deepseek && { deepseek: true }), claudeConfig: claude.config, claudeLine: claude.line,
@@ -4274,7 +4284,7 @@ async function answerRunInHome(project, runId, actor, {
   }
   // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
   // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
-  const env = { ...continuedEnv(project, current, account.env, runRoute(project), status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
+  const env = { ...continuedEnv(project, current, account.env, runRoute(project), status.liveIntegration || status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
   const lineOf = (item) => {
     const a = answerOf(item);
     return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;

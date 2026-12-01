@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, ch
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -677,9 +677,25 @@ function creationBranches(model, source) {
   if (source === undefined) return { baseline: defaultBranch(model), integration: defaultBranch(model) };
   const t = task(model, source);
   for (const field of TARGET_FIELDS) if (blankTaskTarget(t.meta[field])) throw new Error(`source task ${source} is missing ${field}`);
-  for (const field of TARGET_FIELDS) assertTaskTarget(`source task ${t.id}`, field, t.meta[field], 'Create the new task without --source-task to use the ledger defaults.');
-  return { baseline: t.meta.baseline, integration: t.meta.integration };
+  // A source naming the retired branch gives the new task the project's integration branch instead (DH-1301).
+  const live = Object.fromEntries(TARGET_FIELDS.map((field) => [field, liveBranch(model.hb, t.meta[field])]));
+  for (const field of TARGET_FIELDS) assertTaskTarget(`source task ${t.id}`, field, live[field], 'Create the new task without --source-task to use the ledger defaults.');
+  return live;
 }
+// The fields of a task that name the retired branch, read as the project's integration branch (DH-1301): its stored
+// fields stay, and claim, groom and build use `liveBaseline` and `liveIntegration`, each set only when it differs.
+function liveTargets(model, t) {
+  const live = {};
+  for (const [field, key] of [['baseline', 'liveBaseline'], ['integration', 'liveIntegration']]) {
+    const now = liveBranch(model.hb, t.meta[field]);
+    if (now !== t.meta[field]) live[key] = now;
+  }
+  return live;
+}
+const retiredNote = (model, t) => {
+  const fields = TARGET_FIELDS.filter((field) => liveBranch(model.hb, t.meta[field]) !== t.meta[field]);
+  return fields.length ? `note: ${t.id} names the retired branch ${model.hb.legacyIntegration} as ${fields.join(' and ')}; using ${model.hb.integration}` : null;
+};
 function branchMismatches(model, t) {
   const configured = defaultBranch(model);
   return ['baseline', 'integration'].filter((field) => typeof t.meta[field] === 'string' && t.meta[field].trim() && t.meta[field] !== configured)
@@ -2737,14 +2753,15 @@ const commands = {
   claim(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
-    let shared = [], restart, mismatches = [];
+    let shared = [], restart, mismatches = [], note;
     const res = write(opts, actor, (model) => {
       // Read first, so an invalid setting fails on any ledger.
       const plan = claimPlan(model, id, actor, parallelSettings(model.hb));
-      ({ shared, restart } = plan);
+      ({ shared, restart, note } = plan);
       mismatches = branchMismatches(model, task(model, id));
       return plan;
     });
+    if (note) out('stderr', `${note}\n`);
     for (const m of mismatches) out('stderr', `warning: ${mismatchText(m)}\n`);
     restartNote(`hb/task/${id}`, restart);
     sharedNotes(id, shared);
@@ -2755,7 +2772,7 @@ const commands = {
   next(opts) {
     if (opts.parallel !== undefined) return proposeParallel(opts);
     const actor = makeActor(opts, call.env);
-    let shared = [], restart, mismatches = [];
+    let shared = [], restart, mismatches = [], note;
     const res = write(opts, actor, (model) => {
       const settings = parallelSettings(model.hb);
       const refused = new Map();
@@ -2764,7 +2781,7 @@ const commands = {
         if (d.claim || STAGE[d.stage] > STAGE.READY) continue;
         try {
           const plan = claimPlan(model, t.id, actor, settings);
-          ({ shared, restart } = plan);
+          ({ shared, restart, note } = plan);
           mismatches = branchMismatches(model, t);
           return { ...plan, result: t.id };
         } catch (e) { if (!e.refusal) throw e; refused.set(t.id, e.message); }
@@ -2772,6 +2789,7 @@ const commands = {
       const lines = passedOver(model, actor, settings.exclusive, { refused }).map((l) => l.reason);
       throw Object.assign(plain(`no task is available for this actor\n${lines.join('\n') || 'no unfinished task'}`), { refusal: true });
     });
+    if (note) out('stderr', `${note}\n`);
     for (const m of mismatches) out('stderr', `warning: ${mismatchText(m)}\n`);
     restartNote(`hb/task/${res.result}`, restart);
     sharedNotes(res.result, shared);
@@ -3604,7 +3622,7 @@ const commands = {
     const related = opts.related ? relatedTasks(model, t) : null;
     const relatedLines = (related ?? []).map((r) => `related ${r.id} ${r.stage}${r.claim ? ` (claimed by ${r.claim})` : ''}: ${r.title} [${r.why.join(', ')}${r.overlap ? `: ${r.overlap} ${r.paths.join(', ')}` : ''}]`);
     // Keep the original contract beside the current, receipt-derived authority.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.
@@ -4135,7 +4153,8 @@ function claimPlan(model, id, actor, settings) {
   const list = model.receipts.get(id) ?? [];
   const priorClaims = list.filter((r) => r.type === 'claim');
   let baseline, extraRefs = [], leases = [], restart;
-  const base = t.meta.integration || 'main';
+  // A task naming the retired branch is claimed on the project's integration branch (DH-1301).
+  const base = liveBranch(model.hb, t.meta.integration) || 'main';
   if (!current) assertTaskTarget(id, 'integration', base,
     `Have the PO or recorded delegate run hb task scope-change ${id} --reason "<reason>" --regrill --as <po-or-delegate>, then edit integration and any malformed baseline and run hb task save ${id} --as <po-or-delegate>. Re-groom the task and obtain READY approval again before claiming.`);
   if (current) baseline = current.baseline;
@@ -4172,7 +4191,7 @@ function claimPlan(model, id, actor, settings) {
     extraRefs = [`${baseline}:refs/heads/${branch}`];
     leases = [`refs/heads/${branch}:`];
   }
-  return { message: `${actor.id} claims ${id}`, changes: [newReceipt('claim', id, { taskVersion: t.version, branch, baseline, paths }, actor, 'implementer')], extraRefs, leases, shared, restart };
+  return { message: `${actor.id} claims ${id}`, changes: [newReceipt('claim', id, { taskVersion: t.version, branch, baseline, paths }, actor, 'implementer')], extraRefs, leases, shared, restart, note: retiredNote(model, t) };
 }
 
 // Script hashes from the activation histories on origin/<base> and in this checkout.

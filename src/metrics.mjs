@@ -483,8 +483,8 @@ export function formatMetrics(report) {
       const keys = [...new Set(w.rows.map(r => r.cohort).filter(k => k !== undefined))].sort((a, b) => (a === 'none') - (b === 'none') || (a < b ? -1 : a > b ? 1 : 0));
       for (const key of keys) {
         const entry = p.cohorts.find(c => c.key === key);
-        const classes = entry?.steps?.length ? ` | classes ${entry.steps.map(s => `${s.step} ${s.class}`).join(', ')}` : '';
-        lines.push(`Cohort | ${textLabel(key)}${classes}`, ...windowLines(sliceWindow(w, key)));
+        const classes = entry?.steps?.length ? `; classes ${entry.steps.map(s => `${s.step} ${s.class}`).join(', ')}` : '';
+        lines.push(`Cohort ${textLabel(key)}${classes}`, ...windowLines(sliceWindow(w, key)));
       }
     }
   }

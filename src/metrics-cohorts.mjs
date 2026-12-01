@@ -151,7 +151,7 @@ export function cohortWindow(sources, window, by) {
       runs: sources.runs.filter((r) => mine(r.cohort)),
       reliability: { ...sources.reliability, incidents: sources.reliability.incidents.filter((i) => mine(cohortOfIncident(c, i))) } },
     (row) => ['run', 'step'].includes(observedKind(row.measureId)), { cohort: key });
-    if (cohorts.length) merge(out, rest, { cohort: key });
+    merge(out, rest, { cohort: key });
   }
   // Tasks: every task the ledger or a build names, in the cohort of its builds and the size class of its text.
   const ledger = sources.ledger;

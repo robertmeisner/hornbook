@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { selectSuccessor } from '../src/quota-failover.mjs';
 
 // A roster of four profiles in allowed order. `b` shares a's Claude pool under another reference, `c` is another class,
@@ -64,4 +66,50 @@ test('quota successor: holds, never guesses, when failover, class, record or poo
   const noAccount = (id) => (id === 'd' ? [] : resolve(id));
   assert.match(pick({ resolve: noAccount }).held, /d has no single provable claude account/);
   assert.match(pick({ source: 'd' }).held, /none is listed after the source|no later allowed profile/);
+});
+
+// --- source custody (the pinned-engine case) ------------------------------------------------------------------------------
+// The engine here is the Archon 0.17.1 stand-in (test/archon-stand-in.mjs, the same executable stand-in the other suites
+// place), not the real binary: it answers a failed run's typed events and its checkout is a real git worktree of a real
+// project with a bare origin, so the settlement it is held back from is hb's real one.
+import { quotaProject } from './quota-failover-fixture.mjs';
+
+test('quota custody hold: through real settlement the checkout, index, run-branch tip and remote task-branch tip stay unchanged, even after a racing wake edit', () => {
+  // Before the change (a team that did not opt in): the ordinary settlement of the same failed run delivers it to the
+  // remote task branch. That is the write the hold has to keep from happening.
+  const open = quotaProject({ failover: false });
+  const plain = open.failedBuild();
+  const before = open.snapshot(plain);
+  const settled = open.hb('run', '--check', plain.run, '--as', 'claude:coord', '--json');
+  const after = open.snapshot(plain);
+  assert.equal(settled.out.recorded.delivery.outcome, 'pushed');
+  assert.notEqual(after.origin, before.origin, 'without the opt-in the ordinary settlement moves the remote task branch');
+  assert.equal(after.origin, plain.head);
+
+  // After the change, with the opt-in: the observation claims custody and every settlement is held.
+  const t = quotaProject({ failover: true });
+  const run = t.failedBuild();
+  const start = t.snapshot(run);
+  const first = t.hb('run', '--check', run.run, '--as', 'claude:coord', '--json');
+  assert.match(first.out.recorded.held, /held in hb custody after its quota stop \(failed:ev-q2\)/);
+  assert.equal(first.out.recorded.delivery.outcome, 'pending');
+  assert.deepEqual(t.snapshot(run), start, 'a held settlement leaves all four untouched');
+  assert.equal(t.journal().filter((r) => r.run === run.run && r.verdict).length, 0, 'the verdict row waits too');
+  assert.deepEqual(t.journal().find((r) => r.quotaCustody).quotaCustody, { occurrence: 'failed:ev-q2', state: 'held' });
+
+  // A native wake that races the hold writes into the checkout: hb never commits, resets or stages over it.
+  fs.writeFileSync(path.join(run.wt, 'src/dh-1/unsaved.txt'), 'edited again by a woken session\n');
+  fs.writeFileSync(path.join(run.wt, 'src/dh-1/woken.txt'), 'new file from the wake\n');
+  const raced = t.snapshot(run);
+  assert.notDeepEqual(raced.files, start.files);
+  for (let i = 0; i < 2; i += 1) t.hb('run', '--check', run.run, '--as', 'claude:coord', '--json');
+  assert.deepEqual(t.snapshot(run), raced, 'repeated checks keep the racing edits exactly as they are');
+
+  // Every other hb entry point refuses the source too, and none of them touches the snapshot.
+  for (const args of [['--resume', run.run], ['--adopt', run.run], ['--answer', run.run]]) {
+    const refused = t.hb('run', ...args, '--as', 'claude:coord');
+    assert.notEqual(refused.status, 0, args.join(' '));
+    assert.match(refused.stderr, /custody/, args.join(' '));
+  }
+  assert.deepEqual(t.snapshot(run), raced);
 });

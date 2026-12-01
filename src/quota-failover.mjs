@@ -93,7 +93,7 @@ export function custodyHold(rows, run, { failover }) {
   if (!claim || failover !== true || claim.state === 'released') return null;
   const continued = handoffsOf(rows, run).find((h) => h.state === 'started');
   if (continued) return `run ${run} was continued by run ${continued.successor} after its quota stop (${claim.occurrence}); it is not continued, adopted or answered again`;
-  return `run ${run} is held in hb custody after its quota stop (${claim.occurrence}) so another account can continue its saved work; it is not continued, adopted, answered or settled by hb until hb run --handoff ${run} proves it safe, or the owner gives custody back with hb run --handoff ${run} --release`;
+  return `run ${run} is held in hb custody after its quota stop (${claim.occurrence}) so another account can continue its saved work; it is not continued, adopted, answered or settled by hb until hb run --handoff ${run} proves it safe, or the owner gives custody back with hb run --handoff ${run} --as <actor> --release-custody`;
 }
 // Settlement waits only while custody is unproved; once proved, ordinary recording preserves the work.
 export const settlementHold = (rows, run, { failover }) => (custodyOf(rows, run)?.state === 'held' ? custodyHold(rows, run, { failover }) : null);

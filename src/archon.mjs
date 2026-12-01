@@ -14,7 +14,8 @@ import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBas
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { capsLine, capStop, chargeMode, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
-import { accounting, checkRunList, renderCosts } from './costs.mjs';
+import { accounting, checkRunList, renderCosts, renderProfileCosts } from './costs.mjs';
+import { runAttribution } from './runs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, recordedFolderEnv, removedNote } from './claude-config.mjs';
@@ -5137,6 +5138,48 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
 
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;
 const COSTS_END = /^<!-- hb:costs:end -->\r?$/m;
+const PROFILES_BEGIN = /^<!-- hb:costs:profiles:begin -->\r?\n/m;
+const PROFILES_END = /^<!-- hb:costs:profiles:end -->\r?$/m;
+const COSTS_FILES = { costs: ['docs/costs.md', COSTS_BEGIN, COSTS_END], profiles: ['docs/costs-profiles.md', PROFILES_BEGIN, PROFILES_END] };
+
+// A cost file's bytes and the span between its markers, or null when it is missing or lacks the pair.
+// latin1 keeps one character per byte, so offsets are byte offsets and the bytes outside the markers stay exact.
+function markedCostFile(project, [rel, beginMark, endMark]) {
+  const file = path.join(project, rel);
+  let bytes;
+  try { bytes = fs.readFileSync(file); } catch { return null; }
+  const text = bytes.toString('latin1');
+  const begin = beginMark.exec(text);
+  const from = begin ? begin.index + begin[0].length : -1;
+  const end = begin ? endMark.exec(text.slice(from)) : null;
+  return end ? { file, bytes, from, to: from + end.index } : null;
+}
+
+// Runs `fn` while holding costs.lock in the state folder, so overlapping updaters write one after another. Without a state
+// folder there is no other hb to wait for. A lock held by a process this host reports gone is taken over.
+const pauseMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function withCostsLock(project, fn, waitMs = 60000) {
+  const lock = statePath(project, 'costs.lock');
+  if (!fs.existsSync(path.dirname(lock))) return fn();
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      const fd = fs.openSync(lock, 'wx');
+      try { fs.writeSync(fd, JSON.stringify({ pid: process.pid, host: os.hostname() })); } finally { fs.closeSync(fd); }
+      break;
+    } catch (e) {
+      if (e.code !== 'EEXIST') return { error: `cost lock: ${e.message}` };
+      let holder = null;
+      try { holder = JSON.parse(fs.readFileSync(lock, 'utf8')); } catch { /* being written, or unreadable */ }
+      let stale = holder ? holder.host === os.hostname() && gone(holder.pid) : false;
+      if (!holder) { try { stale = Date.now() - fs.statSync(lock).mtimeMs > 10000; } catch { stale = true; } }
+      if (stale) { fs.rmSync(lock, { force: true }); continue; }
+      if (Date.now() > deadline) return { error: 'cost lock is held by another process' };
+      pauseMs(50);
+    }
+  }
+  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
+}
 
 // The task sizes from the project's task script: null when the script is missing or is a release without `sizes`, which
 // answers an unknown command with its usage text and exit 1. Any other failure throws with its reason.
@@ -5149,45 +5192,54 @@ function taskSizes(project) {
   try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
 }
 
-// Regenerates the marked part of docs/costs.md from one run-list call, the task sizes, the known spend of the runs a spend
-// limit stopped and the priced USD of the finished DeepSeek runs. Never throws: the outcome is only reported. The run list
-// is checked before the sizes and the run log are read, so a refused list reports its own reason.
-// Each process writes its own temporary file and renames it, so the record is never half-written.
-// The run list is the project's whole inventory, both known homes (DH-1152), so a run from before a switch keeps its cost.
-export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend, readDeepseek = deepseekSpend) {
-  const file = path.join(project, 'docs/costs.md');
-  let bytes;
-  try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
-  // latin1 keeps one character per byte, so offsets are byte offsets and the bytes outside the markers stay exact.
-  const text = bytes.toString('latin1');
-  const begin = COSTS_BEGIN.exec(text);
-  const from = begin ? begin.index + begin[0].length : -1;
-  const end = begin ? COSTS_END.exec(text.slice(from)) : null;
-  if (!end) return { skipped: true };
-  let list;
-  try { list = listRuns(); } catch (e) { if (e.recoveryBinding) throw e; return { error: `archon workflow runs failed: ${e.message}` }; }
-  const refused = checkRunList(list);
-  if (refused) return { error: refused };
-  let sizes;
-  try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; }
-  let spent;
-  try { spent = readSpent(project); } catch (e) { return { error: `run log: ${e.message}` }; }
-  let deepseek;
-  try { deepseek = readDeepseek(project); } catch (e) { return { error: `run log: ${e.message}` }; }
-  // renderCosts takes a Map from run id to its priced USD, as stoppedSpend gives one from run id to known spend.
-  const priced = new Map([...deepseek].map(([id, spend]) => [id, spend.usd]));
-  const out = renderCosts(list, sizes, spent, priced);
-  if (out.refused) return { error: out.refused };
-  verify();
-  const tmp = path.join(path.dirname(file), `.costs.md.${process.pid}.tmp`);
-  try {
-    fs.writeFileSync(tmp, Buffer.concat([bytes.subarray(0, from), Buffer.from(out.text, 'utf8'), bytes.subarray(from + end.index)]));
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    try { fs.rmSync(tmp, { force: true }); } catch { /* the error below is what is reported */ }
-    return { error: e.message };
-  }
-  return { updated: out.runs };
+// Regenerates the marked part of docs/costs.md, and of its companion docs/costs-profiles.md (the settled runs by starting
+// release and provider profile), from one run-list call, the task sizes, the known spend of the runs a spend limit stopped and
+// the priced USD of the finished DeepSeek runs. Never throws: the outcome is only reported. The run list is checked before the
+// sizes and the run log are read, so a refused list reports its own reason. With neither file marked Archon is not asked;
+// `only: 'profiles'` refreshes the companion alone, as hb does after a retained host rewrote docs/costs.md.
+// The work runs under costs.lock, and each process writes its own temporary file per record and renames it, so a record is
+// never half-written. The run list is the project's whole inventory, both known homes (DH-1152), so a run from before a
+// switch keeps its cost.
+export function updateCostRecord(project, listRuns = () => allRunsJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend, readDeepseek = deepseekSpend, { only, attribution = runAttribution, lockMs } = {}) {
+  const wanted = only ? [only] : ['costs', 'profiles'];
+  if (!wanted.some((k) => markedCostFile(project, COSTS_FILES[k]))) return { skipped: true };
+  return withCostsLock(project, () => {
+    const marked = Object.fromEntries(wanted.map((k) => [k, markedCostFile(project, COSTS_FILES[k])]));
+    if (!wanted.some((k) => marked[k])) return { skipped: true };
+    let list;
+    try { list = listRuns(); } catch (e) { if (e.recoveryBinding) throw e; return { error: `archon workflow runs failed: ${e.message}` }; }
+    const refused = checkRunList(list);
+    if (refused) return { error: refused };
+    let sizes = null;
+    if (marked.costs) { try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; } }
+    let spent;
+    try { spent = readSpent(project); } catch (e) { return { error: `run log: ${e.message}` }; }
+    let deepseek;
+    try { deepseek = readDeepseek(project); } catch (e) { return { error: `run log: ${e.message}` }; }
+    // The renderers take a Map from run id to its priced USD, as stoppedSpend gives one from run id to known spend.
+    const priced = new Map([...deepseek].map(([id, spend]) => [id, spend.usd]));
+    const outs = {};
+    if (marked.costs) outs.costs = renderCosts(list, sizes, spent, priced);
+    if (marked.profiles) {
+      let joined;
+      try { joined = attribution(project); } catch (e) { return { error: `run log: ${e.message}` }; }
+      outs.profiles = renderProfileCosts(list, joined, spent, priced);
+    }
+    for (const out of Object.values(outs)) if (out.refused) return { error: out.refused };
+    verify();
+    for (const [kind, out] of Object.entries(outs)) {
+      const { file, bytes, from, to } = marked[kind];
+      const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.tmp`);
+      try {
+        fs.writeFileSync(tmp, Buffer.concat([bytes.subarray(0, from), Buffer.from(out.text, 'utf8'), bytes.subarray(to)]));
+        fs.renameSync(tmp, file);
+      } catch (e) {
+        try { fs.rmSync(tmp, { force: true }); } catch { /* the error below is what is reported */ }
+        return { error: e.message };
+      }
+    }
+    return { updated: Object.values(outs)[0].runs };
+  }, lockMs);
 }
 
 // The one place a foreground console starts. Tests may pass another start function, but this default always hides the

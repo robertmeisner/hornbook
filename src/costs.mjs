@@ -252,3 +252,24 @@ export function renderCosts(list, sizes = null, stoppedUsd = null, deepseekUsd =
   const text = `\n## Per task\n\n${LEGEND}\n\n${table(['Task', 'Runs', 'Workflows', ...values], perTask)}\n\n${sized}## Per run\n\n${table(['Run', 'Started (UTC)', 'Workflow', 'Task', 'Status', ...values], perRun)}\n\n`;
   return { text, runs: runs.length };
 }
+
+// The generated part of docs/costs-profiles.md: the settled runs by the release they started on and the provider profile they
+// were admitted on, each joined from `attribution` (a Map from full run id to `{ release, profile }`) by the full id only.
+// A run the map does not name, or names without a value, is `unknown`. It reuses the Per task row rules (cancelled time, a
+// missing figure as a dash, a spend-stopped partial USD added plain), so its Total row equals the Per task Total row.
+export function renderProfileCosts(list, attribution = null, stoppedUsd = null, deepseekUsd = null) {
+  const refused = checkRunList(list);
+  if (refused) return { refused };
+  const named = (run, key) => { const v = attribution instanceof Map ? attribution.get(run.id)?.[key] : null; return typeof v === 'string' && v ? v : 'unknown'; };
+  const runs = list.runs.filter((r) => SETTLED.includes(r?.status)).map((r) => runRow(r, stoppedUsd, deepseekUsd))
+    .map((r) => ({ ...r, release: named(r, 'release'), profile: named(r, 'profile') }));
+  const groups = Map.groupBy(runs, (r) => JSON.stringify([r.release, r.profile]));
+  const rows = [...groups.keys()].map((k) => JSON.parse(k)).sort(([ar, ap], [br, bp]) => (ar === br ? (ap < bp ? -1 : ap > bp ? 1 : 0) : ar < br ? -1 : 1))
+    .map(([release, profile]) => {
+      const group = groups.get(JSON.stringify([release, profile]));
+      return [release, profile, group.length, ...sums(group)];
+    });
+  rows.push(['**Total**', '', runs.length, ...sums(runs)]);
+  const values = ['Time', 'Input, all', 'Cached', 'Non-cached', 'Output', 'USD'];
+  return { text: `\n## Per release and profile\n\n${LEGEND}\n\n${table(['Release', 'Profile', 'Runs', ...values], rows)}\n\n`, runs: runs.length };
+}

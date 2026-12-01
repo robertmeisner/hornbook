@@ -204,6 +204,32 @@ function latestVerdicts(content) {
   return { latest, unreadableLines };
 }
 
+// The release a run started on and the provider profile it was admitted on, by full run id, for the cost page: the one id the
+// run's journal lines and its identity-verified run record agree on (a record that names another run is not read). No
+// evidence, or two ids, is `unknown`: neither is ever guessed.
+export function runAttribution(project) {
+  const readRecord = runRecordReader(project);
+  const named = new Map();
+  const add = (run, key, id) => {
+    if (typeof id !== 'string' || !id) return;
+    if (!named.has(run)) named.set(run, { release: new Set(), profile: new Set() });
+    named.get(run)[key].add(id);
+  };
+  for (const { row } of runJournalRows(readRunJournal(project))) {
+    if (typeof row?.run !== 'string' || !row.run) continue;
+    add(row.run, 'release', row.release);
+    add(row.run, 'profile', row.profile?.id);
+    const { record } = readRecord(row.artifacts);
+    if (record && (!Object.hasOwn(record, 'run') || record.run === row.run)) {
+      add(row.run, 'release', record.provenance?.release);
+      add(row.run, 'profile', record.profile?.id);
+      add(row.run, 'profile', record.provenance?.profile?.id);
+    }
+  }
+  const one = (ids) => (ids.size === 1 ? [...ids][0] : UNKNOWN_PROFILE);
+  return new Map([...named].map(([run, { release, profile }]) => [run, { release: one(release), profile: one(profile) }]));
+}
+
 export function report(project, options = {}) {
   const content = readRunJournal(project);
   const verdicts = latestVerdicts(content);

@@ -5,12 +5,15 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkRun, journalLines } from '../src/archon.mjs';
+import { appendRunsLine, checkRun, journalLines } from '../src/archon.mjs';
 import { calculateReport, formatReport, report } from '../src/runs.mjs';
 import { deliverProject } from './deliver-fixture.mjs';
 
 const R = '00000000-0000-4000-8000-000000000191';
 const OTHER = '00000000-0000-4000-8000-000000000192';
+const SPENT = '00000000-0000-4000-8000-000000000193';
+const SOURCE = '00000000-0000-4000-8000-000000000194';
+const ADOPTER = '00000000-0000-4000-8000-000000000195';
 const ACTOR = 'claude:coord';
 const originalEnv = Object.fromEntries(['HB_HOME', 'ARCHON_HOME', 'NODE_OPTIONS', 'HB_READONLY'].map((k) => [k, process.env[k]]));
 afterEach(() => {
@@ -21,10 +24,10 @@ afterEach(() => {
 });
 
 // A project whose fake Archon answers with the run detail hb is asked about.
-function project(run, metadata) {
+function project(run, metadata, workflow = 'hornbook-groom') {
   const { root, project: p, home } = deliverProject();
   const detail = {
-    id: run, workflow_name: 'hornbook-groom', status: 'failed', user_message: 'DH-1',
+    id: run, workflow_name: workflow, status: 'failed', user_message: 'DH-1',
     completed_at: '2026-11-29T10:00:00Z', transcript_path: path.join(root, 'archon/logs', `${run}.jsonl`), metadata,
   };
   const source = path.join(root, 'detail.json');
@@ -69,6 +72,27 @@ test('a detail with another stop reason is not recorded by the interrupted path'
   const { project: p, lines } = project(OTHER, { stop_reason: { reason: 'outcome_unknown' }, error: 'the outcome is unknown' });
   await checkRun(p, OTHER, ACTOR).catch(() => {});
   assert.equal(lines().filter((row) => row.verdict === 'interrupted').length, 0, JSON.stringify(lines()));
+});
+
+// DH-1201 A1: hb's spend guard wrote its own stop row, so the check takes the spend-stop path, not the interrupted one.
+test('a process_terminated run hb stopped for spend is not recorded interrupted and keeps its stop row', async () => {
+  const { project: p, lines } = project(SPENT, terminated);
+  appendRunsLine(p, { run: SPENT, workflow: 'hornbook-groom', stopped: 'run spend $5.00 reached the run limit $5.00', at: '2026-11-29T09:59:00Z' });
+  const result = await checkRun(p, SPENT, ACTOR).catch((e) => e);
+  assert.notEqual(result.verdict, 'interrupted', JSON.stringify(result));
+  assert.equal(lines().filter((row) => row.verdict === 'interrupted').length, 0, JSON.stringify(lines()));
+  assert.ok(journalLines(p).some((row) => row.run === SPENT && row.stopped === 'run spend $5.00 reached the run limit $5.00'));
+});
+
+// DH-1201 A5: an ownerless source run a later run adopted is history; its continuation is checked instead.
+test('a process_terminated hornbook-task run a later run adopted reads continued and appends no line', async () => {
+  const { project: p } = project(SOURCE, terminated, 'hornbook-task');
+  appendRunsLine(p, { run: SOURCE, workflow: 'hornbook-task', recovery: 'adopt', attempt: 2, state: 'started', continuedBy: ADOPTER, at: '2026-11-29T10:05:00Z' });
+  const before = journalLines(p).length;
+  const result = await checkRun(p, SOURCE, ACTOR);
+  assert.equal(result.verdict, 'continued', JSON.stringify(result));
+  assert.equal(result.continuedBy, ADOPTER);
+  assert.equal(journalLines(p).length, before, JSON.stringify(journalLines(p)));
 });
 
 test('the release report counts interrupted runs apart and leaves them out of builds and blocked', () => {

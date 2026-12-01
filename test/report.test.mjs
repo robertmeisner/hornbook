@@ -322,7 +322,7 @@ test('numbers: the windowed runs and provider-native spend', async () => {
   const { project } = readOnlyFixture();
   const { numbers } = await panel(project);
   assert.deepEqual(numbers, [
-    { id: 'Runs', outcome: '7', result: '5 passed, 1 blocked, 1 paused' },
+    { id: 'Runs', outcome: '7', result: '5 passed, 1 blocked, 1 paused, 0 interrupted' },
     // DeepSeek runs happened but the key is not set: said as unavailable, with no request made.
     { id: 'unavailable', outcome: 'DeepSeek', result: 'DEEPSEEK_API_KEY is not set' },
     { id: 'Anthropic', outcome: '$0.75 partial', result: '3' },
@@ -396,18 +396,26 @@ test('numbers: --since includes and excludes a Done item and window runs', async
   const { project } = readOnlyFixture();
   const included = await panel(project, { since: AT(4) });
   assert.equal(included.done.length, 1);
-  assert.deepEqual(included.numbers[0], { id: 'Runs', outcome: '4', result: '3 passed, 0 blocked, 1 paused' });
+  assert.deepEqual(included.numbers[0], { id: 'Runs', outcome: '4', result: '3 passed, 0 blocked, 1 paused, 0 interrupted' });
   // A window that starts at --now holds neither the acceptance (before it) nor a run (all before it).
   const excluded = await panel(project, { since: NOW() });
   assert.deepEqual(excluded.done, []);
-  assert.deepEqual(excluded.numbers[0], { id: 'Runs', outcome: '0', result: '0 passed, 0 blocked, 0 paused' });
+  assert.deepEqual(excluded.numbers[0], { id: 'Runs', outcome: '0', result: '0 passed, 0 blocked, 0 paused, 0 interrupted' });
 });
 
 test('numbers: a paused run-log line with no at is outside every window', async () => {
   const { project } = readOnlyFixture();
   // The fixture's r-noat line is paused without an at; even a window past every dated line leaves it out.
   const { numbers } = await panel(project, { since: AT(-100) });
-  assert.deepEqual(numbers[0], { id: 'Runs', outcome: '8', result: '5 passed, 2 blocked, 1 paused' });
+  assert.deepEqual(numbers[0], { id: 'Runs', outcome: '8', result: '5 passed, 2 blocked, 1 paused, 0 interrupted' });
+});
+
+// DH-1201 A6: a run stopped from outside is counted apart in the Runs line.
+test('numbers: an interrupted run in the window is counted in the Runs line', async () => {
+  const { project } = fixture();
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: 'r-int', workflow: 'hornbook-task', verdict: 'interrupted', release: 'rel-an', at: AT(5) })}\n`);
+  const { numbers } = await panel(project);
+  assert.deepEqual(numbers[0], { id: 'Runs', outcome: '8', result: '5 passed, 1 blocked, 1 paused, 1 interrupted' });
 });
 
 test('numbers: a run list that may be short marks the joined spend partial', async () => {

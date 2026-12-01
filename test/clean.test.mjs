@@ -533,6 +533,23 @@ describe('hb clean retires failed runs and finished integrations', () => {
     assert.deepEqual(calls(f), [['complete', 'hb/hornbook-task-2001'], ['workflow', 'abandon', runId(18), '--json']]);
   });
 
+  // DH-1201 A2: a run stopped from outside and recorded interrupted retires like a blocked one; the safety checks stay.
+  test('(w3) a failed run whose last verdict is interrupted retires like a blocked one; a completed one still needs a check', () => {
+    const f = worktreesFixture();
+    const base = RUNS.filter((r) => r[1] !== 18);
+    writeRuns(f, [...base, ['W8', 18, 'failed', 'interrupted']]);
+    const listed = plan(f);
+    assert.equal(byPath(listed.keep, f, 'W8')?.reason, undefined);
+    assert.equal(byPath(listed.remove, f, 'W8').branch, 'hb/hornbook-task-2008');
+    inProcess(f, () => cleanRemove(f.project));
+    assert.ok(!fs.existsSync(f.wt('W8')) && !branchNames(f.project).has('hb/hornbook-task-2008'));
+    assert.deepEqual(calls(f), [['complete', 'hb/hornbook-task-2001'], ['workflow', 'abandon', runId(18), '--json']]);
+    // An interrupted line does not check a run that was resumed and completed: it still waits for hb run --check.
+    const g = worktreesFixture();
+    writeRuns(g, RUNS.map((r) => (r[1] === 8 ? ['W8', 8, 'completed', 'interrupted'] : r)));
+    assert.match(byPath(plan(g).keep, g, 'W8').reason, new RegExp(`^hb has not checked run ${runId(8)}; run hb run --check ${runId(8)}$`));
+  });
+
   test('(x) a refused or unconfirmed abandon is reported failed and keeps the worktree and its branch', () => {
     const f = worktreesFixture();
     fs.writeFileSync(path.join(f.root, 'abandon-refuses'), '');

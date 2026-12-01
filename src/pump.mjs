@@ -4,6 +4,7 @@
 // READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR. The one
 // exception is on unless the ledger opts out: under the setting pumpConfirm, the task's PO confirms an adjudication that
 // rejects every finding and records READY.
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -12,6 +13,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { launchesInProgress } from './activation.mjs';
+import { thisHb } from './changes.mjs';
 import { ACTIVE, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, taskScript, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { readJson, run } from './util.mjs';
@@ -842,10 +844,35 @@ function projectIo(project, actor) {
   };
 }
 
-// Runs the cycles. It ends after its cycle limit and says so; the runs it started keep going without it.
+// The active release and the hb code this process would run now; a value that cannot be read is null.
+export function hbState(project) {
+  let release = null;
+  try { release = readActive(project).release ?? null; } catch { /* unreadable: no drift */ }
+  return { release, fingerprint: thisHb().fingerprint ?? null };
+}
+
+// Why a pump that started at `seen` must re-execute, or null. An unreadable value counts as no change, so an unreadable
+// state never ends the pump.
+export function hbDrift(seen, now) {
+  if (seen?.release && now?.release && seen.release !== now.release) return `the active release moved from ${seen.release} to ${now.release}`;
+  if (seen?.fingerprint && now?.fingerprint && seen.fingerprint !== now.fingerprint) return 'the hb code changed';
+  return null;
+}
+
+// Starts `hb pump` again on the hb now on disk, with stdio inherited; returns its exit code, or its signal when killed.
+export function reexecPump(project, { actor, builds, grooms, profile, cycles }, spawn = (cmd, argv, options) => spawnSync(cmd, argv, { ...options, windowsHide: true })) {
+  const r = spawn(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--cycles', String(cycles),
+    ...(profile === undefined ? [] : ['--profile', profile]), '--project', project], { stdio: 'inherit' });
+  if (r.error) throw r.error;
+  return r.status ?? r.signal;
+}
+
+// Runs the cycles. It ends after its cycle limit and says so; the runs it started keep going without it. Before each
+// cycle after the first it re-executes itself, with the cycles left, when the active release or the hb code changed.
 export async function pump(project, actor, {
   builds, grooms = GROOMS, cycles = CYCLES, once = false, profile, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  drift = () => hbState(project), reexec = (args) => reexecPump(project, args),
 } = {}) {
   // A workflow node performs its own assignment; it starts no runs and claims nothing.
   if (env.HB_READONLY) throw new Error('hb pump cannot run inside a workflow run (HB_READONLY is set)');
@@ -857,18 +884,31 @@ export async function pump(project, actor, {
   // An explicit profile the active release does not allow refuses the pump before it takes the lock or claims anything.
   if (profile !== undefined) io.checkProfile?.(profile);
   const release = await lock(project);
+  let held = true;
   try {
     // The ledger's parallel.max is the number of builds unless the command names one.
     builds ??= io.max();
     const limit = once ? 1 : cycles;
     const memo = { said: new Set(), tried: new Set(), refused: new Map() };
     say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms})`);
+    const seen = drift();
     let places = { builds: null, grooms: null };
     for (let c = 1; c <= limit; c++) {
+      // An activation leaves this process on the old hb, whose every launch is refused: hand over to the current hb.
+      const why = c > 1 && hbDrift(seen, drift());
+      if (why) {
+        const left = limit - c + 1;
+        say(`${why}; the pump re-executes on the current hb for the ${left} cycle${left === 1 ? '' : 's'} left`);
+        held = false;
+        await release();
+        const code = await reexec({ actor, builds, grooms, profile, cycles: left });
+        if (code !== 0) throw new Error(`the re-executed hb pump ended with exit code ${code}`);
+        return code;
+      }
       try { places = await pumpCycle({ actor, builds, grooms, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       if (c < limit) await sleep(intervalMs);
     }
     say(`pump ended after its limit of ${limit} cycle${limit === 1 ? '' : 's'}, with ${places.builds ?? 'unknown'} builds and ${places.grooms ?? 'unknown'} grooms running; start it again or the places will empty`);
     return places;
-  } finally { await release(); }
+  } finally { if (held) await release(); }
 }

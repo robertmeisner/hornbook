@@ -119,12 +119,12 @@ test('log: the log is a table, one row per active entry with id and option, stat
   });
 });
 
-test('before-after: each pair comes from the newest evidence line that states it, the after value highlighted, else not recorded', async (t) => {
+test('before-after: each pair comes from the newest evidence line that states it, the after value highlighted, else a dash', async (t) => {
   await withPage(t, fixture(), async ({ at }) => {
     const rows = logRows(await readPage(at('/p/shop/improvements')));
     const pairs = (row) => row.match(/<div class="ba">([\s\S]*?)<\/div>/)[1];
     assert.equal(pairs(rows.O2), '<span>Pass rate</span><span>57% → <b class="after">64%</b></span><span>Median wall time</span><span>49 min → <b class="after">41 min</b></span>');
-    assert.equal(pairs(rows.O1), '<span>Pass rate</span><span><span class="none">not recorded</span></span><span>Median wall time</span><span><span class="none">not recorded</span></span>');
+    assert.equal(pairs(rows.O1), '<span>Pass rate</span><span><span class="none" title="No evidence line states pass rate a% -&gt; b%">—</span></span><span>Median wall time</span><span><span class="none" title="No evidence line states median wall time a min -&gt; b min">—</span></span>', 'a missing pair is a dash whose title gives the reason');
     // O3: the newest line states neither pair; the wall time comes from the line before it (written with →), the pass rate
     // from the oldest line.
     assert.equal(pairs(rows.O3), '<span>Pass rate</span><span>62% → <b class="after">55%</b></span><span>Median wall time</span><span>42 min → <b class="after">60 min</b></span>');
@@ -158,6 +158,48 @@ test('lesson: the two cards sit in one container, and each open improvement or i
     assert.match(detail, /<h1>DH-1 ([^<]+)<\/h1>/);
     assert.ok(items[0].includes(`<strong class="imp-title">${detail.match(/<h1>DH-1 ([^<]+)<\/h1>/)[1]}</strong>`), 'the title is the task title');
   });
+});
+
+// The HTML outside every details element, nested ones included: what shows before anything is opened.
+function outsideDetails(html) {
+  let depth = 0;
+  return html.split(/(<details\b[^>]*>|<\/details>)/).filter((part) => {
+    if (part.startsWith('<details')) { depth += 1; return false; }
+    if (part === '</details>') { depth -= 1; return false; }
+    return depth === 0;
+  }).join('');
+}
+
+// In-process: an empty journal folder and a fake pinned read answering `entries` and no tasks.
+function viewOf(entries, t) {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-improvements-view-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const read = (args) => (args[0] === 'optimise' ? { entries } : { tasks: [] });
+  return improvementsView({ key: 'shop', dir: path.join(root, 'project'), ledger: 'abc123' }, { read });
+}
+
+test('empty: no value reads not recorded; an empty value is a dash whose title gives the reason', (t) => {
+  const body = viewOf([{ id: 'O1', option: 'Bare entry', status: 'unclear', weight: 0.5, evidence: [] }], t);
+  assert.ok(!body.includes('not recorded'), 'no cell reads not recorded');
+  const row = logRows(body).O1;
+  const dash = (reason) => `<span class="none" title="${reason}">—</span>`;
+  assert.ok(row.includes(`<td class="ev">${dash('No evidence recorded')}</td>`), 'the empty Evidence cell is a dash');
+  for (const [label, reason] of [['Effect', 'No effect recorded'], ['First seen', 'No first-seen date recorded'], ['Last confirmed', 'No confirmation recorded']]) {
+    assert.ok(row.includes(`<dt>${label}</dt><dd>${dash(reason)}</dd>`), `the empty ${label} is a dash`);
+  }
+  assert.ok(row.includes(dash('No evidence line states pass rate a% -&gt; b%')) && row.includes(dash('No evidence line states median wall time a min -&gt; b min')), 'Before → After is a dash per pair');
+});
+
+test('fold: of 30 log entries 8 rows show and the other 22 sit in one closed Show 22 more toggle', (t) => {
+  const entries = Array.from({ length: 30 }, (_, i) => ({ id: `O${i + 1}`, option: `Option ${i + 1}`, status: 'works', weight: 1, evidence: [{ date: '2026-12-01', actor: 'a', text: 'e' }] }));
+  const log = section(viewOf(entries, t), 'Optimisation log');
+  const shown = outsideDetails(log);
+  assert.equal(shown.split('<tr class="opt-entry" ').length - 1, 8, 'at most 8 rows outside a details element');
+  assert.match(shown, /id="entry-O1"[\s\S]*id="entry-O8"/, 'the first 8 entries in log order');
+  const fold = log.match(/<details class="fold"><summary>Show 22 more<\/summary>([\s\S]*)<\/details>/);
+  assert.ok(fold, 'one Show 22 more toggle');
+  assert.equal(fold[1].split('<tr class="opt-entry" ').length - 1, 22, 'the toggle holds the other 22');
+  assert.ok(!/<details class="fold" open/.test(log), 'the toggle is closed');
 });
 
 // In-process: the view with a fake pinned read and a throwaway journal, to reach caps, order, a failed read and the cache.

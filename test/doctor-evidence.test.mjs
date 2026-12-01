@@ -11,6 +11,7 @@ import { countStep, pipedKind, transcriptFolder } from '../src/evidence.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 // Every fixture is a plain folder of synthetic records written by this file: no transcript, prompt or output is copied
 // from a real run. Commands are placeholders, and the marker below proves that no record text reaches the report.
@@ -391,10 +392,10 @@ test('AC 8: a verified run records its artifacts folder, and each Claude node it
   git('add', '.harness/ledger.json');
   git('commit', '-qm', 'baseline');
   const baseline = git('rev-parse', 'HEAD').stdout.trim();
-  // The stand-in Archon: a copy of node under tools/archon, which answers workflow get from state.json.
+  // The stand-in Archon: a link to node under tools/archon, which answers workflow get from state.json.
   const tool = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.copyFileSync(process.execPath, tool);
+  placeStandIn(tool);
   const state = path.join(root, 'state');
   const shim = path.join(root, 'shim.cjs');
   const pipe = path.join(root, 'ipc');

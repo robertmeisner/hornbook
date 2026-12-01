@@ -1,6 +1,7 @@
 // One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
 // It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
-// serves the shell, the Backlog, task detail, Help and the selected project's ui.menu links. The page records its own
+// serves the shell, the Backlog, task detail, Documents (committed Markdown at the start commit, DH-1227), Help and the
+// selected project's ui.menu links. The page records its own
 // start in each named project's state folder (ui-page.json) and removes it when it stops; Archon's console is a link,
 // not a frame. Every URL stays on 127.0.0.1 (DH-1012, DH-1037).
 import { spawnSync } from 'node:child_process';
@@ -15,6 +16,7 @@ import { LEGACY_ENGINE, archonBase, engineHome } from './archon-home.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePath } from './names.mjs';
 import { readActive, verify } from './project.mjs';
+import { DOCS_STYLE, documentView, documentsView, loadDocuments } from './ui-documents.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { readJson, userHome, writeJson } from './util.mjs';
 
@@ -25,6 +27,7 @@ const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;'
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   backlog: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
+  docs: '<svg class="icon docs" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.75 1.75h5.5l3 3v9.5h-8.5z"/><path d="M9.25 1.75v3h3M6 8h4M6 10.6h4"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
@@ -61,69 +64,85 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 -->`;
 
 const STYLE = `
-:root{color-scheme:light dark;--bg:#f7f8fa;--panel:#fff;--panel-2:#eef0f4;--line:#e2e5ea;--text:#1b1f24;--muted:#5c6673;--accent:#2563eb;--accent-soft:#e8efff;--warn:#b45309;--warn-bg:#fff7e6;--radius:10px;--shadow:0 1px 2px rgba(16,24,40,.08)}
-@media (prefers-color-scheme: dark){:root{--bg:#12161b;--panel:#1a1f26;--panel-2:#232a33;--line:#2c333d;--text:#eef1f5;--muted:#9aa4b2;--accent:#7aa7ff;--accent-soft:#1e2a44;--warn:#f2b45b;--warn-bg:#2a2418;--shadow:0 1px 2px rgba(0,0,0,.5)}}
+:root{color-scheme:light dark;--bg:#f3f6fb;--panel:#fff;--panel-2:#eef2f8;--line:#dbe2ec;--text:#111827;--muted:#4b5563;--accent:#1d4ed8;--accent-soft:#e3ecfd;--warn:#92400e;--warn-bg:#fef3c7;--radius:14px;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.04);--lift:0 4px 14px rgba(16,24,40,.08);--dot:#64748b}
+@media (prefers-color-scheme: dark){:root{--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--warn:#fbbf6a;--warn-bg:#33270f;--shadow:0 1px 2px rgba(0,0,0,.5);--lift:0 6px 18px rgba(0,0,0,.45);--dot:#8b97a7}}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:var(--accent)}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
-.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
-.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:18px}
-.brand{display:flex;align-items:center;gap:8px;font-weight:650;letter-spacing:-.01em}
-.brand-mark{flex:none;color:var(--accent)}
-.project-switcher{display:flex;flex-direction:column;gap:4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
-.project-switcher select{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);color:var(--text);font:inherit;text-transform:none;letter-spacing:0}
-.project-note{font-size:13px;color:var(--muted);margin:0}
-.sections{display:flex;flex-direction:column;gap:2px}
-.section-link{display:block;padding:8px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:550}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.app{display:grid;grid-template-columns:256px minmax(0,1fr);min-height:100vh}
+.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:22px 16px 18px;display:flex;flex-direction:column;gap:20px}
+.brand{display:flex;align-items:center;gap:10px;padding:0 6px;font-size:21px;font-weight:700;letter-spacing:-.02em}
+.brand-mark{flex:none;width:26px;height:26px;color:var(--accent)}
+.project-switcher{display:flex;flex-direction:column;gap:6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.project-switcher select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);box-shadow:var(--shadow);font:inherit;font-size:14px;text-transform:none;letter-spacing:0}
+.project-note{font-size:13px;color:var(--muted);margin:0;padding:8px 10px;background:var(--panel-2);border-radius:10px}
+.sections{display:flex;flex-direction:column;gap:4px}
+.section-link{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;color:var(--muted);text-decoration:none;font-weight:550}
+.section-link .icon{flex:none;width:18px;height:18px}
 .section-link:hover{background:var(--panel-2);color:var(--text)}
-.section-link.on{background:var(--accent-soft);color:var(--text)}
-.side-heading{margin:0 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.section-link.on{background:var(--accent-soft);color:var(--accent);font-weight:650}
+.side-heading{margin:0 0 6px;padding:0 10px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .menu{display:flex;flex-direction:column;gap:2px}
-.menu-link{padding:6px 10px;border-radius:8px;color:var(--accent);text-decoration:none;word-break:break-word}
+.menu-link{padding:7px 12px;border-radius:10px;color:var(--accent);text-decoration:none;word-break:break-word}
 .menu-link:hover{background:var(--panel-2)}
 .console{margin-top:auto;padding-top:14px;border-top:1px solid var(--line);font-size:13px}
+.console a,.console-unavailable{display:flex;align-items:center;gap:8px;padding:6px 10px}
+.console-link{text-decoration:none;font-weight:550}
 .console-unavailable{color:var(--muted)}
-.main{padding:clamp(20px,3vw,40px);max-width:1100px;width:100%}
-h1{font-size:clamp(22px,2.4vw,30px);line-height:1.2;letter-spacing:-.02em;margin:0 0 6px}
-h2{font-size:16px;margin:0 0 10px}
-.badge{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;background:var(--panel-2);color:var(--muted);font-size:12px;font-weight:600;vertical-align:middle}
-.lead{color:var(--muted);margin:0 0 24px}
-.crumb{font-size:13px;color:var(--muted);margin:0 0 10px}
-.needs-you{margin:0 0 28px;padding:16px 18px;background:var(--warn-bg);border:1px solid var(--line);border-radius:var(--radius)}
-.needs-you h2{color:var(--warn)}
-.needs-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
-.needs-list li{display:flex;flex-direction:column;gap:2px}
+.main{padding:clamp(20px,3vw,40px);width:100%;min-width:0;overflow-wrap:anywhere}
+h1{font-size:clamp(26px,2.6vw,34px);line-height:1.15;letter-spacing:-.025em;font-weight:750;margin:0 0 6px}
+h2{font-size:17px;letter-spacing:-.01em;margin:0 0 12px}
+.badge{display:inline-block;margin-left:8px;padding:2px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:650;letter-spacing:0;vertical-align:middle}
+.lead{color:var(--muted);margin:0 0 26px}
+.crumb{font-size:13px;color:var(--muted);margin:0 0 14px}
+.crumb a{text-decoration:none;font-weight:550}
+.needs-you{margin:0 0 28px;padding:18px 20px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.needs-you h2{font-size:22px;color:var(--text);margin-bottom:14px}
+.needs-list{list-style:none;margin:0;padding:0;column-width:340px;column-gap:14px}
+.needs-list li{display:flex;flex-direction:column;gap:3px;margin:0 0 14px;break-inside:avoid;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:12px;box-shadow:var(--shadow)}
+.needs-task{font-weight:700;text-decoration:none}
 .needs-outcome{font-weight:650}
-.needs-why{color:var(--muted)}
-.chat-note{margin:12px 0 0;font-size:13px;color:var(--muted)}
+.needs-why{color:var(--muted);font-size:14px}
+.chat-note{margin:14px 0 0;font-size:13px;color:var(--muted)}
 .empty{color:var(--muted)}
-.stage{margin:0 0 22px}
-.card-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.card{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:11px 13px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
-.card .task-link{font-weight:600;text-decoration:none}
-.card .stage-tag,.card .claimant{font-size:12px;color:var(--muted)}
-.card .claimant{margin-left:auto}
-.detail section{margin:0 0 24px}
-.detail h2{margin-bottom:8px}
-.criteria,.findings,.advice,.history{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
-.criteria li,.history li{padding:8px 11px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.board{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px;align-items:start}
+.stage{margin:0;padding:12px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius)}
+.stage h2{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.07em}
+.stage h2::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--dot)}
+.stage h2 .badge{margin-left:auto;background:var(--panel);color:var(--muted);border:1px solid var(--line)}
+.stage[data-stage=REFINING]{--dot:#d97706}.stage[data-stage=READY]{--dot:#0d9488}.stage[data-stage=IMPLEMENTING]{--dot:#2563eb}.stage[data-stage=REVIEW]{--dot:#7c3aed}.stage[data-stage=VERIFY]{--dot:#0891b2}.stage[data-stage=ACCEPTANCE]{--dot:#c2410c}.stage[data-stage=DONE]{--dot:#16a34a}
+.card-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.card{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);transition:box-shadow .15s,border-color .15s}
+.card:hover{box-shadow:var(--lift);border-color:var(--accent)}
+.card .task-link{order:1;font-size:13px;font-weight:650;text-decoration:none}
+.card .claimant{order:2;margin-left:auto;min-width:0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.card .task-title{order:3;flex:1 1 100%;font-weight:500;line-height:1.4}
+.card .stage-tag{order:4;padding:1px 8px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted)}
+.detail{max-width:960px;display:flex;flex-direction:column;gap:16px}
+.detail section{margin:0;padding:16px 20px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.detail h2{margin-bottom:10px}
+.detail p{margin:0;white-space:pre-line}
+.criteria,.findings,.advice,.history{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.criteria li,.history li{padding:9px 12px;background:var(--panel-2);border-radius:10px}
 .criteria .done{color:var(--muted);text-decoration:line-through}
-.finding,.advice-item{padding:9px 11px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
-.finding .severity,.advice-item .severity{font-size:12px;font-weight:650;color:var(--warn);margin-right:6px}
-.history .type{font-weight:600;margin-right:8px}
+.finding,.advice-item{padding:10px 12px;background:var(--panel-2);border-radius:10px}
+.finding .severity,.advice-item .severity{display:inline-block;padding:0 8px;margin-right:8px;border-radius:999px;background:var(--warn-bg);font-size:12px;font-weight:650;color:var(--warn)}
+.history .type{font-weight:650;margin-right:8px}
 .history .who,.history .outcome{color:var(--muted);font-size:13px}
-.stable{margin:0 0 24px;font-size:13px;color:var(--muted)}
+.stable{margin:0 0 20px;font-size:13px;color:var(--muted)}
 .help-inner{max-width:78ch}
-.help h2{margin:20px 0 6px;font-size:15px}
+.help-inner{padding:22px 26px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+
+.help h2{margin:22px 0 6px;font-size:16px}
 .help p{margin:0 0 10px;color:var(--muted)}
 .help ul,.help ol{padding-left:20px;color:var(--muted)}
-.help dt{margin:10px 0 1px}
+.help dt{margin:12px 0 2px}
 .help dd{margin:0;color:var(--muted)}
 .help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.console{margin:0;border:0;padding:0}.main{padding:18px}}
-`;
+@media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.console{margin:0;border:0;padding:0}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
+${DOCS_STYLE}`;
 
 // DH-1018: Help answers the person already using the page and describes the native page: its views, project selection,
 // stable links, reading the backlog, who decides, what to do when something looks stale, and the checkout commands.
@@ -133,7 +152,7 @@ function helpPane(named) {
   return `<div class="help help-inner">
 <h1>Help</h1>
 <h2>What each view shows</h2>
-<p><strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top. A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history. <strong>Help</strong> is this view. The <strong>Archon console</strong> link in the sidebar opens the harness console for run inspection; it is never embedded.</p>
+<p><strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top. A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history. <strong>Documents</strong> lists and searches the project's committed Markdown, read-only. <strong>Help</strong> is this view. The <strong>Archon console</strong> link in the sidebar opens the harness console for run inspection; it is never embedded.</p>
 <h2>Project selection and links</h2>
 <p>With one named project the page opens on that project's Backlog and shows no switcher. With several, one switcher moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
 <h2>How to read the backlog</h2>
@@ -193,10 +212,11 @@ function backlogView(project) {
   if (project.error) return errorView(project, project.error);
   verifyScript(project);
   const list = taskJson(project, ['list', '--ref', project.ledger, '--no-fetch']);
+  const groups = stageGroups(project, list.tasks ?? []);
   return `<h1>${escape(project.name)} <span class="badge">${escape(project.release)}</span></h1>
 <p class="lead">Backlog at ledger ${escape(String(project.ledger).slice(0, 12))}, read when this page started.</p>
 ${needsYouView(project)}
-${stageGroups(project, list.tasks ?? []) || '<p class="empty">No tasks on the ledger.</p>'}`;
+${groups ? `<div class="board">${groups}</div>` : '<p class="empty">No tasks on the ledger.</p>'}`;
 }
 
 function criterionLine(item) {
@@ -237,7 +257,7 @@ function taskView(project, id) {
 
 function switcher(projects, current, view) {
   if (projects.length < 2) return '';
-  const target = (p) => `/p/${encodeURIComponent(p.key)}/${view === 'help' ? 'help' : 'backlog'}`;
+  const target = (p) => `/p/${encodeURIComponent(p.key)}/${view === 'help' || view === 'docs' ? view : 'backlog'}`;
   const options = projects.map((p) => `<option value="${escape(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)} (${escape(p.release)})</option>`).join('');
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${options}</select></label>`;
 }
@@ -264,6 +284,7 @@ ${switcher(projects, current, view)}
 ${projectLine}
 <nav class="sections" aria-label="Views">
 <a class="section-link${view === 'backlog' || view === 'task' ? ' on' : ''}" href="/p/${key}/backlog">${ICONS.backlog} Backlog</a>
+<a class="section-link${view === 'docs' ? ' on' : ''}" href="/p/${key}/docs">${ICONS.docs} Documents</a>
 <a class="section-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${ICONS.help} Help</a>
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
@@ -448,7 +469,7 @@ const send = (res, status, body, method) => {
 };
 
 // The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/backlog`,
-// `/p/<key>/task/<id>` and `/p/<key>/help` serve the views. No path is read from disk.
+// `/p/<key>/task/<id>`, `/p/<key>/docs[/<path>]` and `/p/<key>/help` serve the views. No path is read from disk.
 function handler(state) {
   const { projects, byKey } = state;
   return (req, res) => {
@@ -468,6 +489,12 @@ function handler(state) {
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/backlog`);
       const view = parts[2];
       if (view === 'backlog' && parts.length === 3) return send(res, 200, shell(projects, project, 'backlog', backlogView(project), { consoleUrl: state.consoleUrl }), method);
+      // A document address is an indexed project-relative path; it is looked up in the pinned index only, never on disk.
+      if (view === 'docs' && parts.length === 3) return send(res, 200, shell(projects, project, 'docs', documentsView(project, url.searchParams.get('q') ?? ''), { consoleUrl: state.consoleUrl }), method);
+      if (view === 'docs' && !parts.slice(3).some((p) => p.includes('/') || p.includes('\0'))) {
+        const page = documentView(project, parts.slice(3).join('/'));
+        if (page !== null) return send(res, 200, shell(projects, project, 'docs', page, { consoleUrl: state.consoleUrl }), method);
+      }
       if (view === 'help' && parts.length === 3) return send(res, 200, shell(projects, project, 'help', helpPane(state.named), { consoleUrl: state.consoleUrl }), method);
       // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
       if (view === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3])) return send(res, 200, shell(projects, project, 'task', taskView(project, parts[3]), { consoleUrl: state.consoleUrl }), method);
@@ -498,6 +525,7 @@ export async function openUi(named = [], options = {}) {
   let healthy = 0;
   for (const project of projects) {
     try { loadProject(project); healthy += 1; } catch (e) { project.error = e.message; }
+    project.docs = loadDocuments(project.dir);
   }
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));

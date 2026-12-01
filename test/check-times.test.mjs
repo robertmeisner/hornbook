@@ -37,13 +37,16 @@ function project(testBudget) {
 }
 
 test('loadManifest: testBudget merges key by key over the default profile', () => {
-  assert.deepEqual(loadManifest(project()).testBudget, { suiteSeconds: 240, fileSeconds: null });
-  assert.deepEqual(loadManifest(project({ fileSeconds: 60 })).testBudget, { suiteSeconds: 240, fileSeconds: 60 });
+  assert.deepEqual(loadManifest(project()).testBudget, { suiteSeconds: 240, fileSeconds: null, fileWriteMB: 512 });
+  assert.equal(loadManifest(project({ fileWriteMB: 1024 })).testBudget.fileWriteMB, 1024);
+  assert.equal(loadManifest(project({ fileWriteMB: null })).testBudget.fileWriteMB, null);
+  assert.deepEqual(loadManifest(project({ fileSeconds: 60 })).testBudget, { suiteSeconds: 240, fileSeconds: 60, fileWriteMB: 512 });
 });
 
 test('loadManifest: refuses a testBudget that is not an object, an unknown key and a value that is not a positive number or null', () => {
   const refuses = (testBudget, message) => assert.throws(() => loadManifest(project(testBudget)), { message }, JSON.stringify(testBudget));
   for (const v of [0, -1, '60']) refuses({ fileSeconds: v }, 'harness.json: testBudget.fileSeconds must be a positive number or null');
+  for (const v of [0, -1, '60']) refuses({ fileWriteMB: v }, 'harness.json: testBudget.fileWriteMB must be a positive number or null');
   refuses({ other: 1 }, 'harness.json: testBudget.other is not a setting');
   for (const v of [5, null, []]) refuses(v, 'harness.json: testBudget must be an object');
 });

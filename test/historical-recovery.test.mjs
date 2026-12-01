@@ -11,6 +11,7 @@ import { treeHash, walk } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'historical-recovery-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -32,7 +33,7 @@ test('current CLI records a historical failed task with committed and uncommitte
     fs.writeFileSync(binary, `#!/usr/bin/env node\nconst fs = require('fs');\nconst details = JSON.parse(fs.readFileSync(${JSON.stringify(detailsFile)}, 'utf8'));\nconst d = details[process.argv[process.argv.indexOf('get') + 1]] ?? Object.values(details)[0];\nprocess.stdout.write(JSON.stringify(process.argv.includes('runs') ? { runs: Object.values(details), total: Object.values(details).length } : d));\n`, { mode: 0o755 });
   } else {
     // Linked, not copied: this stand-in is only executed, so another 126 MB copy buys nothing.
-    try { fs.linkSync(process.execPath, binary); } catch { fs.copyFileSync(process.execPath, binary); }
+    placeStandIn(binary);
   }
   const historical = path.join(root, 'historical-source');
   fs.mkdirSync(historical);

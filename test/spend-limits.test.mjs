@@ -1,5 +1,5 @@
 // DH-41: spend limits. The limits and their release copy, Claude step caps, and hb run's daily refusal, spend watch
-// and stop reasons. A copied node binary under tools/archon/ is the stand-in Archon; a --require shim answers from STATE.
+// and stop reasons. A linked node binary under tools/archon/ is the stand-in Archon; a --require shim answers from STATE.
 import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -20,6 +20,7 @@ import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflow
 import { statePath } from '../src/names.mjs';
 import { guideText } from './guide-text.mjs';
 import { preparedProviderReceipt, requirePrepared } from './archon-fixtures.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -36,7 +37,7 @@ const repoArchon = readJson(path.join(ROOT, 'hornbook.lock.json')).components.ar
 for (const v of ['test', repoArchon.version]) {
   const bin = path.join(home, '.hornbook/tools/archon', v, NODE);
   fs.mkdirSync(path.dirname(bin), { recursive: true });
-  try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
+  placeStandIn(bin);
 }
 
 // runs: listing.json. get <other>: details.json. get --verbose <run> while its process lives: polls.json, one per call.

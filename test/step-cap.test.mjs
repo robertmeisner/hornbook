@@ -15,6 +15,7 @@ import { statePath } from '../src/names.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -292,9 +293,9 @@ const STATE = path.join(root, 'state');
 fs.mkdirSync(STATE, { recursive: true });
 const bin = path.join(home, '.hornbook/tools/archon/test', NODE);
 fs.mkdirSync(path.dirname(bin), { recursive: true });
-try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
+placeStandIn(bin);
 
-// The stand-in Archon: the copied node binary runs as `node <subcommand> ...`, so args after the two program names are
+// The stand-in Archon: the linked node binary runs as `node <subcommand> ...`, so args after the two program names are
 // the subcommand; `runs` answers the listing and `get` the detail the test wrote.
 const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const fs = require('fs'), path = require('path');

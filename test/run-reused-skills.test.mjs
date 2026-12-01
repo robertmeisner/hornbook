@@ -11,6 +11,7 @@ import { verifyRun } from '../src/archon.mjs';
 import { install, verify, verifyReused } from '../src/project.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const R = 'reuse-1.0.0';
 const SKILL = { 'my-skill': 'my-skill\n', shared: 'shared skill\n' };
@@ -56,7 +57,7 @@ before(() => {
   process.env.HB_HOME = path.join(TEST_TMP, 'home');
   const bin = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(bin), { recursive: true });
-  try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
+  placeStandIn(bin);
   const src = makeRelease();
   userCopies();
   base = path.join(TEST_TMP, 'base');

@@ -13,6 +13,7 @@ import { toolPath } from '../src/tools.mjs';
 import { releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { makeReady, setup } from './backlog-helpers.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'step-rtk-'));
@@ -26,7 +27,7 @@ const WORKFLOW = 'hornbook-selftest';
 const { project: p } = setup(1);
 makeReady(p, 'DH-1');
 fs.mkdirSync(path.dirname(bin), { recursive: true });
-fs.copyFileSync(process.execPath, bin);
+placeStandIn(bin);
 const relDir = path.join(p, '.harness/releases/test');
 fs.mkdirSync(relDir, { recursive: true });
 const facts = writeWorkflows(relDir, { [WORKFLOW]: ['x'] });

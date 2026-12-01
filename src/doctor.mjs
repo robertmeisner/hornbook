@@ -798,6 +798,12 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     ? (declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string' ? { file: declaration.file, line: declaration.line } : { file: `${active.release}/release.json`, line: 'checks: none' })
     : null;
   if (!declaredNone && !Object.keys(checks).length) report.warnings.push(`set checks in ${manifestName(project)}`);
+  // DH-1244: only a release whose test budget sets a write budget says whether this machine measures it.
+  const fileWriteMB = readJson(shared('test-budget.json'), {}).fileWriteMB;
+  if (typeof fileWriteMB === 'number' && fileWriteMB > 0) {
+    const kind = report.platform.platform.split('-')[0]; // the tools' platform key is `<os>-<arch>`
+    report.checkWrites = { budget: fileWriteMB, measured: kind === 'linux', platform: kind }; // the same Linux-only rule as test-writes.cjs counterSupported, which a host copy of src cannot import
+  }
   // Where the workflow models come from, what else could be chosen, and the file that overrides it.
   const source = release.archon?.modelSource ?? 'default profile';
   report.models = { source, sets: modelSets(), file: MODELS_FILE };
@@ -923,6 +929,7 @@ export function printDoctor(r) {
   if (r.lfs) console.log(`lfs: ${r.lfs.files} file${r.lfs.files === 1 ? '' : 's'} tracked in Git LFS; ${r.lfs.runs === 'pointers'
     ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" }); checkSetup fills the files a check needs`
     : `runs of ${r.active} get the LFS content; when worktree creation is slow or times out, try "lfs": { "runs": "pointers" } in ${manifestName(r.project)}, from the next release built`}`);
+  if (r.checkWrites) console.log(`check writes: budget ${r.checkWrites.budget} MB per test file; ${r.checkWrites.measured ? 'measured' : 'unmeasured'} on ${r.checkWrites.platform}`);
   if (r.checks) console.log(`checks none declared in ${r.checks.file} (${r.checks.line}); no internal check runs, the project's checks are judged outside the harness`);
   console.log(r.claimReleases.guidance);
   if (r.claimReleases.state !== 'ok') console.log(`claim release comparison unavailable: ${r.claimReleases.reason}`);

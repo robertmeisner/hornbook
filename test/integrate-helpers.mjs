@@ -9,6 +9,7 @@ import { checkRun, runWorkflow } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { hashFile } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 export const COORD = 'claude:coord';
 export const ROOT = path.resolve(import.meta.dirname, '..');
@@ -17,11 +18,11 @@ export const CHECK_LIMIT_SECONDS = 300;
 const GATES = ['provenance', 'candidate', 'final-gate'];
 const plat = `${process.platform}-${process.arch}`;
 
-// One copied node binary per test-file process serves as Archon.
+// One linked node binary per test-file process serves as Archon.
 const home = fs.mkdtempSync(path.join(TEST_TMP, 'hb-integrate-home-'));
 const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 fs.mkdirSync(path.dirname(archon), { recursive: true });
-fs.copyFileSync(process.execPath, archon);
+placeStandIn(archon);
 const shim = path.join(home, 'shim.cjs');
 fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) require(${JSON.stringify(path.join(ROOT, 'test/fixtures/integrate/fake-archon.cjs'))});\n`);
 

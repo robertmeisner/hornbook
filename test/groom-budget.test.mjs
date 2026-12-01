@@ -11,6 +11,7 @@ import { checkSessionRules } from '../src/build.mjs';
 import { verifyRun } from '../src/archon.mjs';
 import { countStep } from '../src/evidence.mjs';
 import { hashFile, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const GROOM = path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml');
@@ -82,11 +83,11 @@ test('AC 2: a groom run records each model step\'s tool calls beside the budget 
     git('commit', '-qm', 'baseline');
     const baseline = git('rev-parse', 'HEAD');
 
-    // A fake Archon: the copied node binary loads the shim, which prints the run detail named by HB_TEST_DETAIL.
+    // A fake Archon: the linked node binary loads the shim, which prints the run detail named by HB_TEST_DETAIL.
     process.env.HB_HOME = path.join(root, 'home');
     const tool = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
     fs.mkdirSync(path.dirname(tool), { recursive: true });
-    fs.copyFileSync(process.execPath, tool);
+    placeStandIn(tool);
     const detailFile = path.join(root, 'detail.json');
     const shim = path.join(root, 'archon-fixture.cjs');
     writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detailFile)}, 'utf8')); process.exit(0);`);

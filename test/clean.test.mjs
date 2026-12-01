@@ -11,6 +11,7 @@ import { git, importCommits, makeProject, makeReady, refine, task, tmp, writeJso
 import { TEST_TMP } from './temp-root.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { hashFile, walk } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const EXE = path.basename(process.execPath);
@@ -20,11 +21,11 @@ const runId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const setBranches = (dir, list) => execFileSync('git', ['update-ref', '--stdin'], { cwd: dir, input: list.map(([b, c]) => `update refs/heads/${b} ${c}
 `).join(''), windowsHide: true });
 
-// One HB_HOME for every fixture: the fake Archon (a copy of node under tools/archon that loads SHIM) is copied once,
+// One HB_HOME for every fixture: the fake Archon (a link to node under tools/archon that loads SHIM) is placed once,
 // and each fixture's bare origin lives under its remotes/ folder.
 const HOME = path.join(TEST_TMP, 'home');
 fs.mkdirSync(path.join(HOME, '.dev-harness/tools/archon/test'), { recursive: true });
-fs.copyFileSync(process.execPath, path.join(HOME, '.dev-harness/tools/archon/test', EXE));
+placeStandIn(path.join(HOME, '.dev-harness/tools/archon/test', EXE));
 
 // `workflow runs` prints <fixture>/runs.json; `workflow abandon <id> --json` records its arguments and releases the
 // run's worktree like Archon does, leaving the branch, or refuses when <fixture>/abandon-refuses exists, or exits 0

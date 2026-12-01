@@ -17,6 +17,7 @@ import { runMessage as taskRunMessage } from '../components/backlog/lib/format.m
 import { buildRelease, builderIdentity } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
 import { skillsComponent, FIXTURE_SKILLS } from './skill-fixtures.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 // DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
 armStallDump(import.meta.url, { folders: [TEST_TMP] });
@@ -42,7 +43,7 @@ const BIN = path.join(HOME, '.dev-harness/tools/archon/test', NODE_BASE);
 fs.mkdirSync(OS_TMP, { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 fs.mkdirSync(path.dirname(BIN), { recursive: true });
-fs.copyFileSync(process.execPath, BIN);
+placeStandIn(BIN);
 
 const saved = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS', 'TMPDIR', 'TMP', 'TEMP', 'HB59_STATE', 'HB59_WORKFLOW', 'HB59_STATUS', 'HB59_NODES',
   'HB59_USER_MESSAGE_BASE64', 'HB59_GATE_FILE', 'HB59_RUN_EXIT', 'HB59_WORKING_PATH', 'HB59_CHECKOUT_BASELINE'].map((k) => [k, process.env[k]]));

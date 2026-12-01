@@ -8,7 +8,7 @@ import { taskLaunchInventory } from '../src/task-launch.mjs';
 
 // DH-1326: a project not registered in a new Archon home gets a fallback run list; the stop names the registering run.
 const project = fs.mkdtempSync(path.join(TEST_TMP, 'project-'));
-assert.equal(spawnSync('git', ['init', '-q', project]).status, 0);
+assert.equal(spawnSync('git', ['init', '-q', project], { windowsHide: true }).status, 0);
 const row = { id: 'run-1', workflow_name: 'hornbook-task', status: 'completed', working_path: project };
 // What allRunsListing returns on a fallback: the rows with a total below the row count.
 const fallback = { runs: [row], total: 0, scopeFallback: true };

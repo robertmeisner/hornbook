@@ -12,6 +12,7 @@ import { run, writeJsonAtomic } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
 import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
+import { laneWaiting } from './lane.mjs';
 
 // hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
 // its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
@@ -149,6 +150,12 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const ledger = ledgerError ? null : (data?.ledger ?? null);
   const fromLedger = (items) => (ledgerError ? [unavailable('Ledger', ledgerError)] : (items ?? []).map(({ id, outcome, result }) => ({ id, outcome, result })));
   const needsYou = fromLedger(data?.needsYou);
+  // The open lane and the refused landings are local state: read without the ledger, so --no-fetch changes nothing here.
+  try {
+    const { lane, refused } = laneWaiting(project);
+    if (lane) needsYou.push({ id: lane.id, outcome: 'Lane', result: `${lane.stage}, waiting ${elapsed(lane.since, nowMs)}; next: ${lane.next}` });
+    for (const r of refused) needsYou.push({ id: r.task ?? '-', outcome: 'Landing refused', result: `${r.code ?? 'unknown'} (${r.kind ?? 'unknown'}), waiting ${elapsed(r.since, nowMs)}` });
+  } catch (e) { needsYou.push(unavailable('Lane', e.message)); }
   const done = fromLedger(data?.done);
   const next = fromLedger(data?.next);
 

@@ -267,7 +267,7 @@ export function cohortView(sources, [since, until], spec) {
     const [only] = keys;
     if (keys.size === 1 && columns.has(only)) columns.get(only).tasks.add(task);
     else if (keys.has('unknown')) excluded.unknownTasks++;
-    else if (keys.size > 1 || only === 'outside') excluded.mixedTasks++;
+    else if (keys.size > 1) excluded.mixedTasks++;
   }
   const helpers = { DAY, floorDiv, iso, timestamp };
   const ledger = sources.ledger?.coverage.status === 'readable' ? sources.ledger : null;

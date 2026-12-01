@@ -1,0 +1,302 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { validate } from '../src/manifest.mjs';
+import { compareReport, parseChange } from '../src/metrics-compare.mjs';
+import { readCohorts } from '../src/metrics-cohorts.mjs';
+import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
+import { modelClassOf } from '../src/model-classes.mjs';
+import { binding, buildMapping, retainRelease, stubLedger } from './metrics-cohort-fixture.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const CLI = path.resolve('bin/hb.mjs');
+const NOW = Date.parse('2026-11-30T00:00:00Z');
+const ns = (value) => BigInt(Date.parse(value)) * 1000000n;
+const write = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
+const OPUS = 'claude/claude-opus-5-5', HAIKU = 'claude/claude-haiku-5-5';
+// The cohort key of a release that maps hornbook-task's build steps to one model: the one name text and JSON share.
+const key = (model, work, review) => `hornbook-task.fix=${model} ${work}; hornbook-task.implement=${model} ${work}; hornbook-task.review=${model} ${review}`;
+const FRONTIER = key(OPUS, 'high', 'max'), LIGHT = key(HAIKU, 'medium', 'medium');
+
+function fixture(name, { releases = true, manifest = null } = {}) {
+  const project = path.join(TEST_TMP, name);
+  const state = path.join(project, '.hornbook');
+  fs.mkdirSync(state, { recursive: true });
+  write(path.join(state, 'active.json'), { release: 'rel-frontier', history: [] });
+  const journal = path.join(state, 'runs.jsonl');
+  fs.writeFileSync(journal, '');
+  if (manifest) write(path.join(project, 'hornbook.json'), manifest);
+  if (releases) {
+    retainRelease(state, 'rel-frontier', { 'hornbook-task': buildMapping('claude', 'claude-opus-5-5') });
+    retainRelease(state, 'rel-light', { 'hornbook-task': buildMapping('claude', 'claude-haiku-5-5', { work: 'medium', review: 'medium' }) });
+  }
+  let n = 0;
+  // One finished run; `nodes` are its completed workflow nodes and `task` its backlog task.
+  function run(id, startedAt, { release = 'rel-frontier', workflow = 'hornbook-task', nodes = { 'review-r1': 'completed' }, task, record = {}, verdict = 'passed' } = {}) {
+    const artifacts = path.join(project, 'artifacts', String(n++));
+    write(path.join(artifacts, 'run-record.json'), {
+      run: id, workflow, startedAt, completedAt: new Date(Date.parse(startedAt) + 60000).toISOString(), nodes,
+      provenance: { ...(release && { release }), ...(task && { task: `Backlog task ${task} title` }) }, ...record,
+    });
+    fs.appendFileSync(journal, `${JSON.stringify({ run: id, workflow, artifacts, verdict })}\n`);
+    return artifacts;
+  }
+  return { project, state, run };
+}
+const sourcesOf = (project) => readMetricSources(project, readMetricActivations(project));
+const withLedger = (project, sources, ledger) => ({ ...sources, ledger, cohorts: readCohorts(project, { runs: sources.runs, launches: sources.launches, ledger }) });
+const range = { since: '2026-11-15', until: '2026-11-22' };
+const report = (project, ledger, by) => {
+  let sources = sourcesOf(project);
+  if (ledger) sources = withLedger(project, sources, ledger);
+  return metricsReport([{ project, sources }], metricWindows(range), by).projects[0];
+};
+const invoke = (project, args) => spawnSync(process.execPath, [CLI, 'metrics', ...args], { cwd: project, encoding: 'utf8', windowsHide: true });
+const succeeds = (result) => { assert.equal(result.status, 0, result.stderr); return result; };
+const rowsOf = (window, id, cohort) => window.rows.filter((r) => r.measureId === id && r.cohort === cohort);
+const total = (window, id, cohort) => rowsOf(window, id, cohort).find((r) => !Object.keys(r.dimensions).length);
+
+test('model classes: every shipped model-set ID has its class and a project modelClasses wins', () => {
+  const expected = {
+    opus: 'frontier', sonnet: 'mid', haiku: 'light', 'deepseek-flash': 'light', 'claude-opus-5-5': 'frontier', 'claude-sonnet-5-5': 'mid', 'claude-haiku-5-5': 'light',
+    'gpt-6.2-sol': 'frontier', 'gpt-6.1-sol': 'frontier', 'gpt-6.1-terra': 'light', 'openai/gpt-6.1-terra': 'light', 'openai/gpt-6.2-sol': 'frontier',
+  };
+  const ids = new Set();
+  for (const file of fs.readdirSync('model-sets').filter((f) => f.endsWith('.yaml'))) {
+    for (const line of fs.readFileSync(path.join('model-sets', file), 'utf8').split('\n')) {
+      const m = /^[a-z0-9.-]+: ([a-z]+)\/(\S+)/.exec(line);
+      if (m) ids.add(m[2]);
+    }
+  }
+  assert.ok(ids.size >= 8, 'the model sets name their models');
+  for (const id of ids) assert.equal(modelClassOf(id), expected[id], `${id} has its shipped class`);
+  assert.equal(modelClassOf('google/gemini-4-neon'), 'frontier');
+  assert.equal(modelClassOf('toString'), 'unknown');
+  assert.equal(modelClassOf('some-new-model'), 'unknown');
+
+  // A project's own table takes precedence and shows in the report's cohort list.
+  const f = fixture('classes', { releases: false, manifest: { modelClasses: { 'gpt-6.1-terra': 'mid', 'some-new-model': 'light' } } });
+  retainRelease(f.state, 'rel-terra', { 'hornbook-task': buildMapping('codex', 'gpt-6.1-terra') });
+  f.run('t1', '2026-11-16T08:00:00Z', { release: 'rel-terra' });
+  const result = succeeds(invoke(f.project, [...['--since', '2026-11-15', '--until', '2026-11-22'], '--json']));
+  const cohorts = JSON.parse(result.stdout).projects[0].cohorts;
+  assert.deepEqual(cohorts.map((c) => [...new Set(c.steps.map((s) => s.class))]), [['mid']]);
+  assert.deepEqual(cohorts[0].steps.map((s) => [s.step, s.provider, s.model, s.effort]),
+    [['fix', 'codex', 'gpt-6.1-terra', 'high'], ['implement', 'codex', 'gpt-6.1-terra', 'high'], ['review', 'codex', 'gpt-6.1-terra', 'max']]);
+});
+
+test('run cohorts: a run takes the cohort its starting release maps for its workflow, whatever step it stopped at', () => {
+  const f = fixture('run-cohorts');
+  f.run('stopped', '2026-11-16T08:00:00Z', { nodes: { implement: 'completed' }, verdict: 'blocked' });
+  f.run('reviewed', '2026-11-16T09:00:00Z');
+  f.run('light', '2026-11-16T10:00:00Z', { release: 'rel-light' });
+  const sources = sourcesOf(f.project);
+  const cohort = (id) => sources.runs.find((r) => r.run === id).cohort;
+  assert.equal(cohort('stopped'), FRONTIER);
+  assert.equal(cohort('reviewed'), cohort('stopped'));
+  assert.equal(cohort('light'), LIGHT);
+  const steps = (id) => sources.cohorts.entries.get(cohort(id)).steps;
+  assert.deepEqual(steps('reviewed'), [
+    { step: 'fix', provider: 'claude', model: 'claude-opus-5-5', class: 'frontier', effort: 'high' },
+    { step: 'implement', provider: 'claude', model: 'claude-opus-5-5', class: 'frontier', effort: 'high' },
+    { step: 'review', provider: 'claude', model: 'claude-opus-5-5', class: 'frontier', effort: 'max' },
+  ]);
+  assert.deepEqual(steps('light').map((s) => [s.class, s.effort]), [['light', 'medium'], ['light', 'medium'], ['light', 'medium']]);
+
+  // A legacy release names the workflow harness-task; a step with no effort takes the release's archon.effort.
+  retainRelease(f.state, 'rel-legacy', { 'harness-task': { implement: binding('claude', 'claude-sonnet-5-5', null) } }, { effort: 'low' });
+  f.run('legacy', '2026-11-16T11:00:00Z', { release: 'rel-legacy', workflow: 'harness-task' });
+  const legacy = sourcesOf(f.project);
+  assert.deepEqual(legacy.cohorts.entries.get(legacy.runs.find((r) => r.run === 'legacy').cohort).steps,
+    [{ step: 'implement', provider: 'claude', model: 'claude-sonnet-5-5', class: 'mid', effort: 'low' }]);
+});
+
+test('run cohorts: unattributed, unretained, unreadable, unmapped and contradicted runs are unknown; integrate has none', () => {
+  const f = fixture('run-unknown');
+  fs.mkdirSync(path.join(f.state, 'releases', 'rel-broken'), { recursive: true });
+  fs.writeFileSync(path.join(f.state, 'releases', 'rel-broken', 'release.json'), '{not json');
+  retainRelease(f.state, 'rel-nomap', { 'hornbook-groom': { draft: binding('claude', 'claude-opus-5-5', 'high') } });
+  retainRelease(f.state, 'rel-integrate', { 'hornbook-integrate': {} });
+  f.run('ok', '2026-11-16T08:00:00Z');
+  f.run('no-release', '2026-11-16T08:10:00Z', { release: null });
+  f.run('gone', '2026-11-16T08:20:00Z', { release: 'rel-gone' });
+  f.run('broken', '2026-11-16T08:30:00Z', { release: 'rel-broken' });
+  f.run('unmapped', '2026-11-16T08:40:00Z', { release: 'rel-nomap' });
+  f.run('contradicted', '2026-11-16T08:50:00Z', { record: { bindings: { 'implement': { provider: 'codex', requestedModel: 'gpt-6.2-sol', effort: 'high' } } } });
+  f.run('matching', '2026-11-16T08:55:00Z', { record: { bindings: { 'implement': { provider: 'claude', requestedModel: 'claude-opus-5-5', effort: 'high' } } } });
+  f.run('integrate', '2026-11-16T09:00:00Z', { release: 'rel-integrate', workflow: 'hornbook-integrate', nodes: {} });
+  const sources = sourcesOf(f.project);
+  const cohort = (id) => sources.runs.find((r) => r.run === id).cohort;
+  assert.deepEqual(['ok', 'matching'].map(cohort), [FRONTIER, FRONTIER]);
+  for (const id of ['no-release', 'gone', 'broken', 'unmapped', 'contradicted']) assert.equal(cohort(id), 'unknown', id);
+  assert.equal(cohort('integrate'), 'none');
+  const window = report(f.project).current;
+  assert.equal(total(window, 'runs.count', 'unknown').value, 5);
+  assert.equal(total(window, 'runs.count', 'none').value, 1);
+  assert.equal(total(window, 'runs.count', FRONTIER).value, 2);
+});
+
+test('run cohorts: a task takes the cohort of its builds, mixed when they differ and none without a build', () => {
+  const f = fixture('task-cohorts');
+  f.run('a1', '2026-11-16T08:00:00Z', { task: 'APP-1' });
+  f.run('a2', '2026-11-16T09:00:00Z', { task: 'APP-1' });
+  f.run('b1', '2026-11-16T10:00:00Z', { task: 'APP-2' });
+  f.run('b2', '2026-11-16T11:00:00Z', { task: 'APP-2', release: 'rel-light' });
+  const ledger = stubLedger([{ id: 'APP-1', criteria: 1, doneAt: ns('2026-11-17') }, { id: 'APP-3', criteria: 1, doneAt: ns('2026-11-18') }]);
+  const { cohorts } = withLedger(f.project, sourcesOf(f.project), ledger);
+  assert.deepEqual(['APP-1', 'APP-2', 'APP-3'].map((id) => cohorts.taskCohort(id)), [FRONTIER, 'mixed', 'none']);
+});
+
+test('two cohorts: ordinary rows are computed per cohort, never pooled, and task rows name their size', () => {
+  const f = fixture('two-cohorts');
+  f.run('f1', '2026-11-16T08:00:00Z', { task: 'APP-1' });
+  f.run('f2', '2026-11-17T08:00:00Z', { task: 'APP-1', nodes: { 'review-r1': 'completed', 'review-r2': 'completed' } });
+  f.run('l1', '2026-11-18T08:00:00Z', { task: 'APP-2', release: 'rel-light' });
+  const ledger = stubLedger([{ id: 'APP-1', criteria: 1, doneAt: ns('2026-11-19') }, { id: 'APP-2', criteria: 9, doneAt: ns('2026-11-20') }]);
+  const p = report(f.project, ledger);
+  const w = p.current;
+  assert.equal(p.cohorts.length, 2);
+  assert.deepEqual(p.cohorts.map((c) => c.key).sort(), [FRONTIER, LIGHT].sort());
+  // No run measure has a row without a cohort, so nothing is pooled: each cohort has its own total.
+  assert.deepEqual(w.rows.filter((r) => r.measureId === 'runs.count' && r.cohort === undefined), []);
+  assert.deepEqual([total(w, 'runs.count', FRONTIER), total(w, 'runs.count', LIGHT)].map((r) => [r.value, r.sampleSize]), [[2, 2], [1, 1]]);
+  assert.deepEqual([total(w, 'quality.first_pass_builds', FRONTIER), total(w, 'quality.first_pass_builds', LIGHT)].map((r) => r.value), [0.5, 1]);
+  // Task rows are split by the cohort of their builds and the size class of their text.
+  const throughput = w.rows.filter((r) => r.measureId === 'flow.throughput' && !Object.keys(r.dimensions).length);
+  assert.deepEqual(throughput.map((r) => [r.cohort, r.size, r.value]).sort(), [[FRONTIER, 'S', 1], [LIGHT, 'M', 1]].sort());
+  for (const row of w.rows.filter((r) => r.measureId.startsWith('flow.'))) assert.ok(['S', 'M', 'L', 'XL', 'unknown'].includes(row.size), `${row.measureId} names its size`);
+  assert.deepEqual(p.cohortChange, { onlyCurrent: [FRONTIER, LIGHT].sort(), onlyPrevious: [] });
+
+  // The text report has one heading per cohort and the same totals as the JSON.
+  const text = formatMetrics({ ...metricsReport([{ project: f.project, sources: withLedger(f.project, sourcesOf(f.project), ledger) }], metricWindows(range)) }).split('\n');
+  const current = text.slice(text.findIndex((l) => l.startsWith('current [')), text.findIndex((l) => l.startsWith('previous [')));
+  const headings = current.filter((l) => l.startsWith('Cohort '));
+  assert.deepEqual(headings.map((l) => l.replace(/^Cohort /, '').replace(/; classes .*$/, '')).filter((l) => l !== 'none').sort(), [FRONTIER, LIGHT].sort());
+  const section = (heading) => { const at = current.findIndex((l) => l.startsWith(`Cohort ${heading}`)); return current.slice(at + 1, current.findIndex((l, i) => i > at && l.startsWith('Cohort '))); };
+  assert.ok(section(FRONTIER).includes('runs.count | Total | all runs | 2 | 2 | 2 | complete'));
+  assert.ok(section(LIGHT).includes('runs.count | Total | all runs | 1 | 1 | 1 | complete'));
+  assert.ok(current.some((l) => l.startsWith('flow.throughput | Total, Size | all tasks, S | 1')));
+  assert.ok(text.some((l) => l.startsWith('Cohort change | only in current: ')));
+});
+
+test('cohort change: a difference exists only within one known cohort, the rest is marked as a cohort change', () => {
+  const f = fixture('cohort-change');
+  f.run('b1', '2026-11-08T00:00:00Z');
+  f.run('b2', '2026-11-14T12:00:00Z');
+  f.run('a1', '2026-11-16T08:00:00Z');
+  for (const [i, day] of ['17', '18', '19'].entries()) f.run(`l${i}`, `2026-11-${day}T08:00:00Z`, { release: 'rel-light' });
+  const activation = readMetricActivations(f.project);
+  const [p] = compareReport([{ project: f.project, activation }], parseChange('date:2026-11-15'), undefined, NOW).projects;
+  const row = (cohort) => p.comparisons.find((c) => c.measureId === 'runs.count' && c.cohort === cohort && !Object.keys(c.dimensions).length);
+  assert.deepEqual([row(FRONTIER).before.value, row(FRONTIER).after.value, row(FRONTIER).difference], [2, 1, -1]);
+  assert.equal(row(LIGHT).difference, null);
+  assert.equal(row(LIGHT).before, null);
+  assert.match(row(LIGHT).reason, /cohort change/);
+  assert.deepEqual(p.comparisons.filter((c) => c.measureId === 'runs.count' && c.cohort === undefined), []);
+  assert.deepEqual(p.cohortChange, { onlyCurrent: [LIGHT], onlyPrevious: [] });
+  // The ordinary report of the same two windows lists the light cohort as seen only in the current window.
+  assert.deepEqual(report(f.project).cohortChange, { onlyCurrent: [LIGHT], onlyPrevious: [] });
+});
+
+test('views: the three named views set cohorts side by side, labelled as cross-cohort comparisons', () => {
+  const f = fixture('views', { releases: false });
+  const releases = {
+    'rel-a': buildMapping('claude', 'claude-opus-5-5', { work: 'high', review: 'high' }),
+    'rel-b': buildMapping('claude', 'claude-opus-5-5', { work: 'high', review: 'max' }),
+    'rel-c': buildMapping('codex', 'gpt-6.2-sol', { work: 'high', review: 'max' }),
+    'rel-d': buildMapping('claude', 'claude-haiku-5-5', { work: 'medium', review: 'medium' }),
+  };
+  for (const [id, mapping] of Object.entries(releases)) retainRelease(f.state, id, { 'hornbook-task': mapping });
+  f.run('a1', '2026-11-02T08:00:00Z', { release: 'rel-a', task: 'APP-1' });
+  f.run('a2', '2026-11-03T08:00:00Z', { release: 'rel-a', task: 'APP-2', nodes: { 'review-r1': 'completed', 'review-r2': 'completed' } });
+  f.run('b1', '2026-11-04T08:00:00Z', { release: 'rel-b', task: 'APP-3' });
+  f.run('c1', '2026-11-04T09:00:00Z', { release: 'rel-c', task: 'APP-4' });
+  f.run('d1', '2026-11-05T08:00:00Z', { release: 'rel-d', task: 'APP-5' });
+  f.run('d2', '2026-11-05T09:00:00Z', { release: 'rel-d', task: 'APP-5' });
+  f.run('u1', '2026-11-05T10:00:00Z', { release: null });
+  const window = ['--since', '2026-11-01', '--until', '2026-11-08'];
+  const view = (...args) => JSON.parse(succeeds(invoke(f.project, [...args, ...window, '--json'])).stdout);
+  const columns = (r) => r.projects[0].columns.map((c) => [c.column, c.runs]);
+  const metrics = ['firstPass', 'reviewRounds', 'blockerFindings', 'rework', 'wallMs'];
+  const check = (r) => {
+    assert.equal(r.crossCohort, true);
+    for (const c of r.projects[0].columns) {
+      for (const m of metrics) assert.ok(Number.isInteger(c[m].sampleSize), `${c.column} ${m} has a sample size`);
+      for (const m of ['step', 'run']) assert.ok(Number.isInteger(c.usd[m].sampleSize) && Number.isInteger(c.tokens[m].output.sampleSize));
+    }
+  };
+
+  const effort = view('--view', 'effort-ladder', '--step', 'hornbook-task.review', '--model', OPUS);
+  check(effort);
+  assert.deepEqual(columns(effort), [['effort high', 2], ['effort max', 1]]);
+  assert.deepEqual(effort.projects[0].excluded, { unknownRuns: 1, outsideRuns: 3, unknownTasks: 0, mixedTasks: 0 });
+  const high = effort.projects[0].columns[0];
+  assert.deepEqual([high.firstPass.value, high.firstPass.sampleSize, high.reviewRounds.value, high.reviewRounds.sampleSize], [0.5, 2, 1.5, 2]);
+  assert.deepEqual(high.tasks, ['APP-1', 'APP-2']);
+  assert.deepEqual(high.cohorts, [key(OPUS, 'high', 'high')]);
+
+  const cls = view('--view', 'class-ladder', '--step', 'hornbook-task.implement');
+  check(cls);
+  assert.deepEqual(columns(cls), [['class frontier', 4], ['class light', 2]]);
+  assert.equal(cls.projects[0].columns[1].tasks.length, 1);
+
+  const provider = view('--view', 'provider', '--step', 'hornbook-task.review', '--class', 'frontier');
+  check(provider);
+  assert.deepEqual(columns(provider), [[`${OPUS} high`, 2], [`${OPUS} max`, 1], ['codex/gpt-6.2-sol max', 1]]);
+  assert.equal(provider.projects[0].excluded.outsideRuns, 2, 'the light runs are outside the frontier class');
+
+  // The text report is headed as a cross-cohort comparison and has one line per column.
+  const text = succeeds(invoke(f.project, ['--view', 'class-ladder', '--step', 'hornbook-task.implement', ...window])).stdout.split('\n');
+  assert.match(text[0], /^Cross-cohort comparison \| class ladder of hornbook-task\.implement/);
+  assert.ok(text.some((l) => l.startsWith('class frontier | ') && l.includes('(n=')));
+  assert.ok(text.some((l) => l.startsWith('class light | ')));
+});
+
+test('views: a task whose runs fall in different columns is left out and counted', () => {
+  const f = fixture('views-mixed');
+  f.run('a1', '2026-11-02T08:00:00Z', { task: 'APP-1' });
+  f.run('a2', '2026-11-03T08:00:00Z', { task: 'APP-1', release: 'rel-light' });
+  f.run('a3', '2026-11-03T09:00:00Z', { task: 'APP-2' });
+  const result = JSON.parse(succeeds(invoke(f.project, ['--view', 'class-ladder', '--step', 'hornbook-task.implement', '--since', '2026-11-01', '--until', '2026-11-08', '--json'])).stdout);
+  const [p] = result.projects;
+  assert.equal(p.excluded.mixedTasks, 1);
+  assert.deepEqual(p.columns.map((c) => [c.column, c.tasks]), [['class frontier', ['APP-2']], ['class light', []]]);
+});
+
+test('refusals: a bad modelClasses entry and impossible flag combinations are refused with the reason', () => {
+  const bad = fixture('bad-classes', { manifest: { modelClasses: { 'gpt-6.1-terra': 'huge' } } });
+  bad.run('r1', '2026-11-16T08:00:00Z');
+  const result = invoke(bad.project, ['--since', '2026-11-15', '--until', '2026-11-22']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /modelClasses\.gpt-6\.1-terra/);
+  assert.throws(() => validate({ name: 'x', version: '1.0.0', components: {}, modelClasses: { 'gpt-6.1-terra': 'huge' } }), /modelClasses\.gpt-6\.1-terra/);
+  assert.throws(() => validate({ name: 'x', version: '1.0.0', components: {}, modelClasses: ['frontier'] }), /modelClasses must be an object/);
+  validate({ name: 'x', version: '1.0.0', components: {}, modelClasses: { 'gpt-6.1-terra': 'mid' } });
+
+  const f = fixture('refusals');
+  const step = ['--step', 'hornbook-task.review'];
+  for (const [args, error] of [
+    [['--view', 'effort-ladder', ...step, '--model', OPUS, '--by', 'day'], /--by and --change cannot be combined with --view/],
+    [['--view', 'effort-ladder', ...step, '--model', OPUS, '--change', 'date:2026-11-15'], /cannot be combined with --view/],
+    [[...step], /--step needs --view/],
+    [['--model', OPUS], /--model needs --view/],
+    [['--class', 'frontier'], /--class needs --view/],
+    [['--view', 'effort-ladder', ...step], /needs --model/],
+    [['--view', 'effort-ladder', '--model', OPUS], /needs --step/],
+    [['--view', 'effort-ladder', ...step, '--model', OPUS, '--class', 'frontier'], /does not take --class/],
+    [['--view', 'class-ladder', ...step, '--model', OPUS], /does not take --model/],
+    [['--view', 'provider', ...step], /needs --class/],
+    [['--view', 'provider', ...step, '--class', 'huge'], /--class must be/],
+    [['--view', 'provider', ...step, '--class', 'mid', '--model', OPUS], /does not take --model/],
+    [['--view', 'sideways', ...step], /--view must be/],
+    [['--view', 'class-ladder', '--step', 'review'], /--step must be/],
+    [['--view', 'effort-ladder', ...step, '--model', 'opus'], /--model must be/],
+  ]) {
+    const refused = invoke(f.project, args);
+    assert.notEqual(refused.status, 0, args.join(' '));
+    assert.equal(refused.stdout, '', args.join(' '));
+    assert.match(refused.stderr, error, args.join(' '));
+  }
+});

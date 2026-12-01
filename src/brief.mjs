@@ -68,6 +68,13 @@ function backlogOf(project, { fetch, now }) {
 // moved) and the goal-fit count.
 const tasksOf = (project) => taskJson(project, ['list', '--json', '--no-fetch']).tasks ?? [];
 
+// The ids of DONE and CLOSED tasks, from list --all (a plain list leaves CLOSED out), or null when the read fails.
+const finishedTasks = (project) => {
+  const read = part(() => new Set((taskJson(project, ['list', '--all', '--json', '--no-fetch']).tasks ?? [])
+    .filter((t) => t.stage === 'DONE' || t.stage === 'CLOSED').map((t) => t.id)));
+  return read.unavailable ? null : read;
+};
+
 // --- release ---
 
 function releaseOf(project, route = originRoute) {
@@ -214,8 +221,10 @@ const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
 
 // Finished runs not yet written down, and passing task runs whose head is not on the task branch (#8).
-function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route = originRoute }) {
+// A run of a DONE or CLOSED task (`finished`, null when unread) owes no receipt, so it is counted, not listed as work.
+function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route = originRoute, finished = null }) {
   const out = [];
+  const done = [];
   const unavailable = [];
   if (!listErr) {
     const receipts = Array.isArray(backlog.runs) ? backlog.runs : [];
@@ -224,13 +233,15 @@ function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, rout
     for (const r of listing) {
       if (!TERMINAL.has(r.status)) continue;
       if ((currentWorkflow(r.workflow_name) === 'hornbook-task' || currentWorkflow(r.workflow_name) === 'hornbook-groom') && !named.has(r.id) && !checked.has(r.id)) {
-        out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>` });
+        if (finished?.has(taskOf(r))) done.push(r.id);
+        else out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>` });
       } else if (currentWorkflow(r.workflow_name) === 'hornbook-adjudicate' && r.status === 'completed' && !named.has(r.id) && !checked.has(r.id)) {
         try {
           if (hasProposal(project, r, client)) out.push({ kind: 'adjudication', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `inspect: hb run --check ${r.id} --as <coordinator>` });
         } catch (e) { unavailable.push(`adjudication ${r.id}: ${firstLine(e.message)}`); }
       }
     }
+    if (done.length) out.push({ kind: 'finished-task-runs', count: done.length, runs: done, note: 'runs of DONE or CLOSED tasks owe no record; hb runs recent shows them' });
   }
   if (!backlog.unavailable) {
     const receipts = Array.isArray(backlog.runs) ? backlog.runs : [];
@@ -536,7 +547,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now, client)),
-    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route })),
+    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished: finishedTasks(project) })),
   };
   let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active, route));
   if (fetchErr && Array.isArray(staleBranches)) staleBranches = { entries: staleBranches, unavailable: fetchErr };
@@ -651,6 +662,8 @@ function toRecordRows(toRecord) {
   const entries = Array.isArray(toRecord) ? toRecord : toRecord.entries;
   return [...(toRecord.unavailable || []).map((reason) => `unavailable: ${reason}`), ...entries.map((e) => (e.kind === 'task-run'
     ? `  ${e.task} ${e.note} ${e.run} ${e.head}`
+    : e.kind === 'finished-task-runs'
+    ? `  ${e.count} runs of DONE or CLOSED tasks are not listed (hb runs recent shows them): ${e.runs.map((id) => String(id).slice(0, 8)).join(' ')}`
     : `  ${String(e.run).slice(0, 8)} ${e.workflow} ${e.task ?? '-'} ${e.action}`))];
 }
 

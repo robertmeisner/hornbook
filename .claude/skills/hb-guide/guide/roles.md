@@ -52,6 +52,19 @@ The answer is `yes`, `partly` or `no`, followed by the reason. `partly` and `no`
 
 `hb task ready` approves a task without the line and prints a warning on stderr that names the task and the command. A project that wants the line on every approved task sets `hb task set goalFit required --as human:<name>`: `ready` then refuses such a task, names the command and writes nothing. `hb task set goalFit warn --as human:<name>` goes back to the warning, which is also what a ledger without the setting does. A person or the owner (an agent passes `--channel`) changes the setting. A decline (`--decline`) needs no line.
 
+#### Goal questions and reviews
+
+Goals drift when nobody checks them, so `docs/goals.md` can end with a `## Goal questions` section that is answered again at each review. Each question is one line, `- Q<n>.<m> <question> (check: <how it is checked>)`: `n` is 0 for the goal the numbered goals serve and 1 to 5 for G1 to G5, `m` counts from 1, and the check names where the answer comes from (`hb profile`, `hb runs report`, `hb metrics`, the friction log or a stated inspection). The section comes after the goals, so the lines `hb brief` shows and the numbered list stay as they are. The file holds questions and checks only; the answers live on the backlog ledger.
+
+- `hb task goals show [--json]` lists every question with its check and its latest answer (`yes`, `partly` or `no`), the date and the evidence, or `unanswered`. It reads only. `--json` gives each question's `answer`, `date` and `evidence` (null before a review answers it), the current `cycle` (major.minor of the project manifest's `version`, the part `hb build --bump minor` moves) and `lastReview` (its id, time, actor and cycle, or null).
+- `hb task goals review --answer <id>=<yes|partly|no>:<evidence> ... [--add-to <id>=<task>] ... --as <actor>` records one review. Both flags repeat, once per question. A review answers every question, each with evidence; an unknown question id, an unanswered question, a question given twice or another answer is refused and nothing is written. The review is one line in `goal-reviews.jsonl` at the ledger root (its id, such as `GR1`, the time, the actor, the cycle and every answer), written in one ledger commit before anything else and never undone.
+
+After recording, each `partly` or `no` answer is filed. With `--add-to <id>=<task>` the review adds a dated lesson to that open task's Implementation Notes; otherwise it files one improvement idea per question, titled `Goal review <question id>: <question>`, with `Cause: goal-review:<question id>` and the review id and evidence in its body. Because the cause is the question's own id, a later review of the same question while its idea is still open reports `not filed (duplicate, <task>)` and files nothing new. An `--add-to` for a missing or ended task, or for a question answered `yes`, is also `not filed`. The command prints `filed <task>`, `lesson on <task>` or `not filed (<reason>, <task>)` for each answer it files, and exits 1 when any is not filed; the review line stays.
+
+```bash
+hb task goals review --answer Q0.1=yes:"DH-9 to DH-14 built at medium effort" --answer Q1.1=partly:"lead time up 20%" --add-to Q1.1=APP-7 ... --as claude:coord
+```
+
 ### The optimisation log
 
 At least daily and after each batch of acceptances, the coordinator runs `hb runs report`, compares it with the previous period, records each change worth acting on with evidence, proposes and tests adjustments to model sets and effort per step, test selection, parallelism, workflow steps or a new workflow, and measures each against the report before keeping it.

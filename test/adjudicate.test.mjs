@@ -96,13 +96,15 @@ describe('hornbook-adjudicate selection', () => {
   });
 });
 
-describe('legacy code should findings (DH-726)', () => {
-  test('a should finding of a code review still blocks the review gate until it is adjudicated', () => {
+describe('legacy code should findings (DH-726, DH-1282)', () => {
+  test('a should finding of a code review is advice and does not block the review gate', () => {
     const { project: p } = fixtures.tasks(1);
     grill(p, [{ id: 'F1', severity: 'blocker', text: 'task blocker, adjudicated by toReview' }]);
     toReview(p, [{ id: 'R1', severity: 'should', text: 'legacy advice on code' }]);
-    assert.deepEqual(task(p, ['findings', 'DH-1', '--subject', 'code', '--json']).findings.map((f) => [f.finding, f.severity]), [['R1', 'should']]);
-    assert.match(gate(p, 'DH-1', 'VERIFY').reasons.join('\n'), /unadjudicated material findings: .*R1/);
+    const selection = task(p, ['findings', 'DH-1', '--subject', 'code', '--json']);
+    assert.deepEqual(selection.findings, []);
+    assert.deepEqual(selection.advice.map((f) => [f.id, f.text]), [['R1', 'legacy advice on code']]);
+    assert.doesNotMatch(gate(p, 'DH-1', 'VERIFY').reasons.join('\n'), /unadjudicated material findings/);
   });
 });
 

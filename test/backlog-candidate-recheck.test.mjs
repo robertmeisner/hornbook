@@ -15,7 +15,7 @@ describe('candidate rechecks before verify', () => {
     git(project, 'merge', '-q', '--no-ff', '-m', 'candidate DH-1', 'origin/hb/task/DH-1');
     const candidate = git(project, 'rev-parse', 'HEAD');
     git(project, 'reset', '-q', '--hard', 'origin/main');
-    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: candidate, findings: [{ id: 'F1', severity: 'should', text: 'the merge drops a guard' }] })], { as: 'claude:reviewer' });
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: candidate, findings: [{ id: 'F1', severity: 'blocker', text: 'the merge drops a guard' }] })], { as: 'claude:reviewer' });
     const open = task(project, ['findings', 'DH-1', '--subject', 'code', '--json']).findings;
     assert.deepEqual(open.map((f) => f.finding), ['F1']);
     const s = task(project, ['status', 'DH-1', '--json']);

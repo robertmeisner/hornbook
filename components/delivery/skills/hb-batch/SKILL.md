@@ -26,7 +26,7 @@ Two tasks, APP-3 and APP-4, wait at VERIFY on `main`; `hb start --as claude:coor
 ## Refusals you will meet
 
 - **`<you> is not the coordinator (...) or PO (...) of <id>`** at land: only the coordinator or PO of every task lands the lane. Drop that task with `hb lane drop` and prep again without it, or have its coordinator land it.
-- **`<id>: ... needs an independent recheck`** at land: the merge changed the patch the reviewer saw. A reviewer who did not build it records the recheck it names; then run `hb lane land` again.
+- **`<id>: ... needs an independent recheck`** at land: the merge changed the patch the reviewer saw. A reviewer who did not build it records the recheck it names; `hb lane recheck --as <reviewer>` starts `hb run hornbook-recheck` for every such merge at once, beside `hb lane check`. Then run `hb lane land` again.
 - **`the checks have not run on the lane head`** or **`the active release changed`**: run `hb lane check` again.
 - **`origin's <branch> is at ... the lane starts at ...`**: another task landed meanwhile. `hb lane drop`, then prep again.
 - **`<id> paths overlap ...`** at claim: take another task from `hb task next --parallel`; never retry the same claim in a loop.

@@ -45,7 +45,7 @@ describe('backlog flow', () => {
     assert.equal(read(project, ['status', 'DH-1', '--json']).stage, 'REVIEW');
     task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'r0.json', { base, head, findings: [] })], { as: 'codex:w1' });
     assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /review by an implementer/);
-    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'r1.json', { base, head, findings: [{ id: 'R1', severity: 'should', text: 'fix' }] })], { as: 'claude:reviewer' });
+    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'r1.json', { base, head, findings: [{ id: 'R1', severity: 'blocker', text: 'fix' }] })], { as: 'claude:reviewer' });
     const review = read(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
     const blocked = read(project, ['status', 'DH-1', '--json']);
     const finding = blocked.actionable.blockers.find((b) => b.message.includes(`${review}#R1`));

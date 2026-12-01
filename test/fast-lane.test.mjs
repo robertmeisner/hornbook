@@ -363,7 +363,7 @@ test('the coordinator cannot select the fast lane after a claim or reviewed sour
   }
 });
 
-test('fast lane sends review advice and nit findings to adjudication before integration', () => {
+test('fast lane leaves review advice and nit findings for the notes, not adjudication, through VERIFY and ACCEPTANCE', () => {
   const { project } = fixtures.tasks(1);
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
@@ -378,12 +378,17 @@ test('fast lane sends review advice and nit findings to adjudication before inte
   task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'nit.json', {
     base, head, findings: [{ id: 'N1', severity: 'nit', text: 'Consider a shorter title.' }],
   })], { as: 'claude:reviewer3' });
+  // Only a blocker stops a build (DH-1282): advice and nit findings are listed for the coordinator, never selected.
   const selection = task(project, ['findings', 'DH-1', '--subject', 'code', '--json']);
-  assert.deepEqual(selection.findings.map((f) => f.finding).sort(), ['A1', 'N1']);
-  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'REVIEW');
-  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'adjudication.json', {
-    subject: 'code', dispositions: selection.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, disposition: f.finding === 'A1' ? 'accepted' : 'rejected' })),
-  })], { as: 'claude:coord' });
-  assert.deepEqual(task(project, ['findings', 'DH-1', '--subject', 'code', '--json']).findings, []);
+  assert.deepEqual(selection.findings, []);
+  assert.deepEqual(selection.advice.map((f) => f.id).sort(), ['A1', 'N1']);
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'VERIFY');
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'pull', '-q', 'origin', 'main');
+  const integrationBase = git(project, 'rev-parse', 'HEAD');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'integrate', 'origin/hb/task/DH-1');
+  git(project, 'push', '-q', 'origin', 'main');
+  const integrated = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'verify.json', { integrated, integration: 'main', range: { base: integrationBase, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
 });

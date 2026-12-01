@@ -247,7 +247,7 @@ describe('hb task brief: the backlog part', () => {
     assert.match(actions(first).get('DH-1'), /^review: no review covering the batch from [0-9a-f]{40}$/);
     const s = task(p.project, ['status', 'DH-1', '--json', '--no-fetch']);
     task(p.project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r2.json', {
-      base: s.batchBaseline, head: s.inputs.taskBranch, findings: [{ id: 'F1', severity: 'should', text: 'fix it' }],
+      base: s.batchBaseline, head: s.inputs.taskBranch, findings: [{ id: 'F1', severity: 'blocker', text: 'fix it' }],
     })], { as: 'claude:rev2' });
     const second = briefJson(p.project);
     assert.equal(actions(second).get('DH-1'), 'adjudicate: hb run hornbook-adjudicate --task DH-1 --subject code --as <coordinator>');

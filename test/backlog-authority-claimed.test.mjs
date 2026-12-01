@@ -78,7 +78,7 @@ describe('batch reviews', () => {
     const base = status(project, 'DH-1').batchBaseline;
     const head = commitOnTaskBranch(project, 'DH-1');
     const [a, b] = [
-      receiptFile('DH-1', 'review', 'claude:reviewer-a', 0, { base, head, findings: [{ id: 'A1', severity: 'should', text: 'a' }] }, 'reviewer'),
+      receiptFile('DH-1', 'review', 'claude:reviewer-a', 0, { base, head, findings: [{ id: 'A1', severity: 'blocker', text: 'a' }] }, 'reviewer'),
       receiptFile('DH-1', 'review', 'claude:reviewer-b', 1, { base, head, findings: [] }, 'reviewer'),
     ];
     const push = (files) => { importCommits(p.remote, 'refs/heads/hb/backlog', [{ files, message: 'batch review' }]); git(project, 'fetch', '-q', 'origin'); };

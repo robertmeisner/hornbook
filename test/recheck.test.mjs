@@ -617,7 +617,7 @@ describe('hornbook-recheck confirmation', () => {
 
   test('a code confirmation records an unresolved finding as unresolved coverage and leaves it open', () => {
     const { project: p } = fixtures.ready();
-    const first = codeAt(p, [{ id: 'F2', severity: 'should', text: 'still loose' }]);
+    const first = codeAt(p, [{ id: 'F2', severity: 'blocker', text: 'still loose' }]);
     const review = history(p).filter((r) => r.type === 'review').at(-1).receipt;
     adjudicate(p, 'code', review, 'F2');
     const second = commitOnTaskBranch(p, 'DH-1', 'src/y.txt');
@@ -625,7 +625,7 @@ describe('hornbook-recheck confirmation', () => {
     assert.equal(prop.res.status, 0, prop.res.stderr);
     const out = confirm(p, prop, 'claude:coord', { subject: 'code' });
     const receipt = receiptOf(p, out.receipt);
-    assert.deepEqual(receipt.findings.map((f) => [f.id, f.severity, f.source]), [['F2', 'should', { receipt: review, finding: 'F2' }]]);
+    assert.deepEqual(receipt.findings.map((f) => [f.id, f.severity, f.source]), [['F2', 'blocker', { receipt: review, finding: 'F2' }]]);
     assert.deepEqual(receipt.coverage, [{ receipt: review, finding: 'F2', result: 'unresolved', sourceHead: first, head: second, branch: true }]);
     assert.match(gate(p, 'DH-1', 'VERIFY').reasons.join('\n'), /unadjudicated material findings: .*F2/);
   });

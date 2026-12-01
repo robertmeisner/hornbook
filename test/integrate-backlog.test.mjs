@@ -40,7 +40,7 @@ test('integration-check passes an unchanged patch and names what a differing one
   task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'i.json', { subject: 'code', head: diff.head, findings: [] })], { as: 'codex:w1' });
   assert.match(check(p, diff.base, diff.head).problems.join(), /differs from the reviewed one/);
   // A non-implementer's recheck covers it once its material findings are adjudicated.
-  task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'r.json', { subject: 'code', head: diff.head, findings: [{ id: 'F1', severity: 'should', text: 'extra file' }] })], { as: 'claude:reviewer' });
+  task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'r.json', { subject: 'code', head: diff.head, findings: [{ id: 'F1', severity: 'blocker', text: 'extra file' }] })], { as: 'claude:reviewer' });
   const open = check(p, diff.base, diff.head);
   assert.equal(open.ok, false);
   assert.match(open.problems.join(), /unadjudicated material findings in the integration recheck: .*#F1/);

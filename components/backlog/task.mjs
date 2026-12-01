@@ -2336,7 +2336,14 @@ const commands = {
     const d = model.derived(t.id);
     const subject = selectSubject(d.stage, opts.subject);
     const findings = selectionOf(d, subject).map(({ deferred, ...f }) => f);
-    const advice = subject === 'code' ? countedReceipts(model, t.id).valid.flatMap((r) => (r.advice ?? []).map((f) => ({ receipt: r.file, id: f.id, text: f.text }))) : (d.advice ?? []).map(({ severity, ...f }) => f);
+    // Code advice: a counted code receipt's advice and its should and nit findings, which never block (DH-1282); a
+    // finding already listed (an accepted one owed repair) is not repeated.
+    const listed = new Set(findings.map((f) => `${f.receipt}#${f.finding}`));
+    const advice = subject === 'code'
+      ? countedReceipts(model, t.id).valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
+        .flatMap((r) => [...(r.advice ?? []), ...(r.findings ?? []).filter((f) => f.severity === 'should' || f.severity === 'nit')].map((f) => ({ receipt: r.file, id: f.id, text: f.text })))
+        .filter((f) => !listed.has(`${f.receipt}#${f.id}`))
+      : (d.advice ?? []).map(({ severity, ...f }) => f);
     // Observations are listed with the task findings as information: they are not findings and need no disposition.
     const observations = subject === 'task' ? taskObservations(model, t.id) : [];
     print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings, advice, observations },

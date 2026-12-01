@@ -657,3 +657,19 @@ test('hb help ui prints the repeated --project usage', () => {
   assert.match(result.stdout, /^ {2}ui \[--project <dir>\]\.\.\. \[--port <n>\] \[--legacy-console\] {2,}open one page/m);
   assert.match(result.stdout, /example: hb ui --project \S+ --project \S+/);
 });
+
+test('the navigation names the Improvements view beside Backlog and Help, for every project', async (t) => {
+  const box = boxFor('nav-improvements');
+  const a = install(shopFixture(), { name: 'shop' });
+  const b = install(labFixture(), { name: 'lab' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const page = await readAt(new URL('/p/lab/improvements', url).toString());
+  assert.match(page, /<a class="section-link on" href="\/p\/lab\/improvements">[\s\S]*?Improvements<\/a>\s*<a class="section-link" href="\/p\/lab\/help">/, 'Improvements sits before Help and is current');
+  assert.match(page, /<option value="\/p\/lab\/improvements" selected>/, 'the switcher keeps the Improvements view');
+  assert.equal((await fetch(new URL('/p/lab/improvements/run/..%2Fx', url))).status, 404, 'a run id is one plain segment');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});

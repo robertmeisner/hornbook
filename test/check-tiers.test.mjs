@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { validate } from '../src/manifest.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { failureLine, fingerprintOf, readRecord, recordPath, recoverable, writeRecord } from '../components/workflows/.shared/fingerprints.mjs';
+import { HARNESS_GITIGNORE } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -576,6 +577,10 @@ test('the record drops entries older than 30 days, keeps the newest 200 and is w
   assert.equal(recoverable(make(1, at(31), at(0)), null), false);
   assert.equal(recoverable(make(1, at(1), at(0)), null), true);
   assert.equal(recoverable({ ...make(1, at(1), at(0)), classification: 'baseline', baseline: 'a'.repeat(40) }, null), false);
+});
+
+test('the project state folder ignores the fingerprint record the gate writes', () => {
+  assert.match(HARNESS_GITIGNORE, /^checks\/$/m);
 });
 
 test('the two fingerprints module copies are byte-identical', () => {

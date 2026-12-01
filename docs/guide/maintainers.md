@@ -30,6 +30,8 @@ Doctor's claim list and stale-claim check use `who` and therefore omit DONE clai
 
 Grooming proposes a parent and complete inline-list child drafts when criteria or plan steps exceed 10 (L or XL by that measure), independent of characters and paths, unless Implementation Notes record a coordinator decision to keep the task whole or the task is fixed, which is never split and needs no such decision. Smaller tasks retain the split decision and budget rules.
 
+The run detail of `hb ui` (`src/ui-run-detail.mjs`) reuses the `hb metrics` extraction in `src/metrics-tools.mjs` (`collectRunToolEvidence`, `claudeHookOutcome`, `claudeLoads`, `readClaudeStep`, `readArchonLog`), so a change to how tools, hooks or loads are counted changes both. It reads only sources inside `archonBase()`, the page's Archon home.
+
 Run evidence is read through the engine home that owns each run: the legacy base for 0.14.0, and `<base>/hornbook-engines/<version>` for another pinned engine. A run started on either engine keeps its original id, baseline, host and attribution after a cutover or a rollback, and `hb run --check`/`--wait` find it by id through that home. `hb ui` shows the selected engine's console; `hb ui --legacy-console` shows the legacy one. See [Archon engines and their homes](models.md#engines-and-their-homes).
 
 ### Trial driver

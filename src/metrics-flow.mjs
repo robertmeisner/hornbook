@@ -68,7 +68,7 @@ function utcBuckets(since, until, by, { DAY, floorDiv }) {
 
 // Build clipped release spans inside [since, until) from active.json history, including rollbacks.
 // Time outside evidenced activation history (before the first activation or after an undated entry) stays unattributed (release: null).
-function releaseTimeline(activations, activationCoverage, since, until) {
+export function releaseTimeline(activations, activationCoverage, since, until) {
   const activationGap = activationCoverage?.status !== 'complete';
   if (!activations?.length || activationCoverage?.status === 'missing' || activationCoverage?.status === 'invalid') {
     return { spans: [{ start: since, end: until, release: null }], activationGap };
@@ -154,7 +154,7 @@ function releaseKeysOf(spans) {
   return keys;
 }
 
-function releaseAtTime(spans, at) {
+export function releaseAtTime(spans, at) {
   for (const span of spans) {
     if (span.start <= at && at < span.end) return span.release;
   }

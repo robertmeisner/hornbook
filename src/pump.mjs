@@ -23,6 +23,7 @@ import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, task
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
+import { MOVED_ORIGIN } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 
@@ -130,7 +131,7 @@ export function launchOutcomes(project) {
 //   saveQuota(readings) -> records the readings in the project state folder
 //   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id }] at VERIFY in the ledger's
-//   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land or drop), or throws its refusal
+//   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or throws its refusal
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing.
 export async function pumpCycle({ actor, builds, grooms, land = false, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
@@ -704,20 +705,31 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       return true;
     };
     if (!ids.length) { drop('no task joined the lane'); return; }
-    let check;
-    try { check = io.lane('check'); } catch (e) { need(`land:check:${e.message}`, `hb lane check of ${ids.join(' ')} was refused: ${quote(e)}; the lane stays for you`); return; }
-    if (!check.ok) {
+    // True when the checks passed; otherwise the line is said and a failed lane dropped.
+    const checked = () => {
+      let check;
+      try { check = io.lane('check'); } catch (e) { need(`land:check:${e.message}`, `hb lane check of ${ids.join(' ')} was refused: ${quote(e)}; the lane stays for you`); return false; }
+      if (check.ok) return true;
       for (const l of check.lines ?? []) say(l);
       const suspects = (check.suspects ?? []).filter((id) => heads.has(id));
       const held = suspects.length ? suspects : ids;
-      if (!drop(`the checks of the lane ${ids.join(' ')} failed`)) return;
+      if (!drop(`the checks of the lane ${ids.join(' ')} failed`)) return false;
       hold(held);
       const repairs = (check.lines ?? []).filter((l) => l.startsWith('repair: '));
       need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}`, `the checks of the lane ${ids.join(' ')} failed and the lane was dropped; nothing was pushed. ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${held.length === 1 ? 'its' : 'their'} reviewed head changes${repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : 'no single task is named by the failing output; '}fix the cause first`}; the other tasks go in a later lane`);
-      return;
-    }
+      return false;
+    };
+    if (!checked()) return;
+    const refused = (e) => need(`land:land:${e.message}`, `hb lane land of ${ids.join(' ')} was refused after the checks passed: ${quote(e)}; hb lane status prints the next step`);
     let landed;
-    try { landed = io.lane('land'); } catch (e) { need(`land:land:${e.message}`, `hb lane land of ${ids.join(' ')} was refused after the checks passed: ${quote(e)}; hb lane status prints the next step`); return; }
+    try { landed = io.lane('land'); } catch (e) {
+      if (!MOVED_ORIGIN.test(e.message)) { refused(e); return; }
+      // The integration branch moved after the lane started: once per landing the lane is rebuilt on it, checked and landed.
+      try { io.lane('refresh'); } catch (r) { need(`land:refresh:${r.message}`, `hb lane land of ${ids.join(' ')} was refused because the integration branch moved (${quote(e)}), and hb lane refresh was refused: ${quote(r)}; the lane stays for you`); return; }
+      say(`the integration branch moved after the lane of ${ids.join(' ')} started; hb lane refresh rebuilt the lane on it and the checks run again`);
+      if (!checked()) return;
+      try { landed = io.lane('land'); } catch (again) { refused(again); return; }
+    }
     if (landed.ok === false) { need(`land:partial:${landed.lane ?? ids.join(' ')}`, `the lane of ${ids.join(' ')} landed in part: ${(landed.lines ?? []).join('; ').slice(0, 600)}`); return; }
     say(`landed ${(landed.tasks ?? ids).join(' ')} on ${landed.integration ?? 'the integration branch'} at ${String(landed.integrated ?? '').slice(0, 12)}; the pump accepts no task, acceptance stays with each task's owner`);
   }

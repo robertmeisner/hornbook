@@ -783,7 +783,7 @@ test('the sidebar brand reads Hornbook with an inline book mark, and the labelle
 });
 
 // DH-1319: an unread running count is a dash whose title says why, not the words "running unknown".
-const UNREAD = '<span class="counter running unread"><span class="dash" title="The Archon console could not be read, so active runs are not counted; the next page load reads it again">—</span> running</span>';
+const UNREAD = '<span class="counter running unread"><span class="dash" title="Active runs are not counted: the Archon console gave no readable answer. The next page load asks again">—</span> running</span>';
 test('the top bar shows the breadcrumb and the need-you and running counters summed over the named projects', async (t) => {
   const box = boxFor('topbar');
   const a = install(backlogFixture(), { name: 'shop', pin: '0.17.1' });

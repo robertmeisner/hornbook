@@ -1375,32 +1375,33 @@ function projectQuotaStops(artifacts, runId, history, detail) {
 // the home that owns it (the caller's), and the record lock makes concurrent observers record one entry. The journal is
 // written first and the run record projected from it, so an interrupted write is finished by the next observation. A
 // read that fails or proves nothing records nothing and never raises; the history already recorded is returned.
-export async function observeQuotaStop(project, runId, { read = archonJson, detail, now = () => new Date().toISOString() } = {}) {
-  if (!RUN_UUID.test(runId ?? '')) return [];
-  return withRecordLock(project, runId, async () => {
-    let probe = detail;
-    if (!probe) { try { probe = read(project, ['workflow', 'get', runId], STATUS_READ_MS); } catch (e) { if (e.recoveryBinding) throw e; } }
-    let artifacts = null;
-    let evidence = null;
-    if (probe?.id === runId && (probe.status === 'failed' || (probe.status === 'paused' && probe.metadata?.wait?.kind === 'quota'))) {
-      try { evidence = read(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS); } catch (e) { if (e.recoveryBinding) throw e; }
-      artifacts = evidence?.id === runId ? runArtifactsOf(evidence, runId) : null;
+export const observeQuotaStop = (project, runId, options = {}) => (RUN_UUID.test(runId ?? '')
+  ? withRecordLock(project, runId, () => observeQuotaStopLocked(project, runId, options)) : Promise.resolve([]));
+
+// The same observation for a caller that already holds the run's record lock (the recording pass), so the lock is not taken twice.
+async function observeQuotaStopLocked(project, runId, { read = archonJson, detail, now = () => new Date().toISOString() } = {}) {
+  let probe = detail;
+  if (!probe) { try { probe = read(project, ['workflow', 'get', runId], STATUS_READ_MS); } catch (e) { if (e.recoveryBinding) throw e; } }
+  let artifacts = null;
+  let evidence = null;
+  if (probe?.id === runId && (probe.status === 'failed' || (probe.status === 'paused' && probe.metadata?.wait?.kind === 'quota'))) {
+    try { evidence = read(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS); } catch (e) { if (e.recoveryBinding) throw e; }
+    artifacts = evidence?.id === runId ? runArtifactsOf(evidence, runId) : null;
+  }
+  const rows = journalLines(project);
+  let history = quotaStopsOf(rows, runId);
+  if (evidence && artifacts) {
+    const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
+    const recorded = provenance?.profile && typeof provenance.profile === 'object' ? provenance.profile : null;
+    const entry = quotaObservation({ run: runId, detail: probe, evidence, launch: { host: profileOf(project, runId), recorded }, now: now() });
+    if (entry && !history.some((h) => h.occurrence === entry.occurrence)) {
+      writeDeliveryLine(project, { run: runId, quotaStop: entry, artifacts, at: entry.observedAt });
+      history = [...history, entry];
     }
-    const rows = journalLines(project);
-    let history = quotaStopsOf(rows, runId);
-    if (evidence && artifacts) {
-      const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
-      const recorded = provenance?.profile && typeof provenance.profile === 'object' ? provenance.profile : null;
-      const entry = quotaObservation({ run: runId, detail: probe, evidence, launch: { host: profileOf(project, runId), recorded }, now: now() });
-      if (entry && !history.some((h) => h.occurrence === entry.occurrence)) {
-        writeDeliveryLine(project, { run: runId, quotaStop: entry, artifacts, at: entry.observedAt });
-        history = [...history, entry];
-      }
-    }
-    artifacts ??= rows.findLast((row) => row?.run === runId && row.quotaStop && typeof row.artifacts === 'string')?.artifacts ?? null;
-    projectQuotaStops(artifacts, runId, history, evidence ?? probe);
-    return history;
-  });
+  }
+  artifacts ??= rows.findLast((row) => row?.run === runId && row.quotaStop && typeof row.artifacts === 'string')?.artifacts ?? null;
+  projectQuotaStops(artifacts, runId, history, evidence ?? probe);
+  return history;
 }
 
 // Watches the status reads of a run that is going for a quota pause: each distinct pause is observed once, in the
@@ -3491,7 +3492,7 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     const deferred = {};
     // A verified quota stop is recorded before the verdict is read, so the run record the verdict writes carries it. A
     // failure to observe never changes the run's verdict or receipts.
-    await observeQuotaStop(project, runId, { read: recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson, detail }).catch((e) => { if (e.recoveryBinding) throw e; });
+    await observeQuotaStopLocked(project, runId, { read: recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson, detail }).catch((e) => { if (e.recoveryBinding) throw e; });
     const record = verifyRun(project, runId, workflow, { actor, recovery, recordStops: true, deferVerdict: deferred });
     // The verdict line goes down once the receipts are in: a recording killed before then leaves the run unrecorded, so
     // the next check or pump finishes it. A repeated plain check adds no second line for the same verdict, because the

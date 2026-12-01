@@ -9,6 +9,7 @@ import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { noMetrics } from './ui-page-helpers.mjs';
 
 export const PLATFORM = `${process.platform}-${process.arch}`;
 export { EventEmitter, HARNESS_GITIGNORE };
@@ -50,7 +51,7 @@ const fakeEnd = (child) => { child.emit('exit', null); child.emit('close', 0); r
 export function optionsFor(b, out, { signals, port, version = '0.17.1', extra = {} } = {}) {
   return {
     port: 0, cwd: b.root, health: async (p) => (p === port && version ? { version } : null), consoleSpawn: fakeConsole().spawn, endImpl: fakeEnd, signals,
-    consoleEnv: {}, archonHome: path.join(b.root, 'archon-home'), consolePort: async () => port, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, ...extra,
+    consoleEnv: {}, archonHome: path.join(b.root, 'archon-home'), consolePort: async () => port, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, ...extra,
   };
 }
 

@@ -10,7 +10,7 @@ import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { openUi } from '../src/ui.mjs';
 import {
-  EventEmitter, MIN, T0, box, definition, eventsFor, get, install, iso, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
+  EventEmitter, MIN, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
 } from './ui-workflow-helpers.mjs';
 
 
@@ -33,6 +33,8 @@ async function start(t, { pin = '0.17.1', version = '0.17.1', stub: spec = {}, e
   promise.catch(() => {});
   t.after(() => signals.emit('SIGTERM'));
   const url = await pageUrl(out);
+  // DH-1335: the page starts no console; a console that answers is opened as the sidebar link would. With no pin none can start.
+  if (up && pin !== null) await openConsole(url);
   return { b, dir, checkout, stub, cb, url, out, signals, promise, add: (run, events = [], defs) => { stub.runs.set(run.id, { run, events }); if (defs) stub.definitions.push(defs); } };
 }
 
@@ -374,7 +376,7 @@ test('console down: the recorded history stays and the failing source is named',
   const s = await start(t, { up: false });
   writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
   const body = await page(s.url, '/p/shop/workflows');
-  assert.match(body, /Archon console is unavailable: it did not answer when the page started/);
+  assert.match(body, /Archon console is unavailable: no console is running; the sidebar&#39;s Archon console link starts it/);
   assert.ok(body.includes(`data-run="${ID(1)}"`));
   assert.equal(s.stub.requests.length, 0, 'an unreachable console is not read');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
@@ -401,7 +403,7 @@ for (const [name, opts, reads] of [
     const body = await page(s.url, '/p/shop/workflows');
     assert.match(body, /Live runs and step graphs are unavailable: the console is a 0\.14\.0 console/);
     if (pin !== null) assert.ok(body.includes(`href="${s.stub.url}">Open Archon</a>`), 'the page links to Archon');
-    else assert.match(body, /Archon console unavailable/, 'with no pin there is no console to link');
+    else assert.ok(!body.includes('Open Archon'), 'with no pin no console runs, so none is linked');
     assert.ok(body.includes(`data-run="${ID(1)}"`), 'the recorded recent list stays');
     assert.ok(!body.includes(ID(30)), 'no live run is read');
     assert.deepEqual(s.stub.requests.filter((r) => r.path !== '/api/health'), [], 'no live list, codebase or detail is read');

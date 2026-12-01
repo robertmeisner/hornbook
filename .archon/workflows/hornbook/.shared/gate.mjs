@@ -9,6 +9,7 @@ import { acquireHeavyCheck, CUSTODY_ENV, groupGone, identityGone, loadAverage, p
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import writes from './test-writes.cjs';
+import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const SHARED = '.archon/workflows/hornbook/.shared';
@@ -1008,7 +1009,8 @@ function touchedBy(id, { diff, files }) {
 // baselineFor(failures) answers the baseline record for the failing identities that get a classification. `folder` is the gate
 // step's own folder under the run, so a later step or fix round never overwrites the evidence a recovered record names.
 // A check whose every named failing test passed at the claim baseline and passes alone counts as passed (DH-1240): the record
-// keeps the suite's exit in suiteExitCode and the tests in loadSensitive.
+// keeps the suite's exit in suiteExitCode and the tests in loadSensitive. A failure whose fingerprint the project's record holds
+// (DH-1245) is `known` when the change touches neither the test nor its imports: it runs nowhere, and it counts like a suite-only one.
 async function classify(root, tiers, results, seconds, env, baselineFor, { folder = 'required-check', owesSuite = false } = {}) {
   const dir = path.resolve(root, 'classification');
   const own = path.join(dir, folder);
@@ -1022,15 +1024,45 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
     for (const x of ids) failures.push({ check, id: x.id });
   }
   failures.sort((a, b) => a.check.name < b.check.name ? -1 : a.check.name > b.check.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  // The fingerprint of each failure, the record once, and the claim baseline the touch evidence and a new entry are judged against.
+  let provenance = {};
+  try { provenance = readJson(path.join(root, 'provenance.json')); } catch {}
+  const claim = provenance.claimBaseline ?? null;
+  const project = failures.length ? projectCheckout() : null;
+  const logs = new Map();
+  const logOf = (check) => { if (!logs.has(check.name)) { try { logs.set(check.name, fs.readFileSync(check.log, 'utf8')); } catch { logs.set(check.name, null); } } return logs.get(check.name); };
+  for (const x of failures) x.fingerprint = fingerprintOf(x.check.name, x.id, failureLine(logOf(x.check), x.id));
+  let entries = [];
+  if (project && failures.some((x) => x.fingerprint)) { try { entries = readRecord(project, (why) => console.log(`fingerprint record unreadable, classifying as before: ${why}`)); } catch (e) { console.log(`fingerprint record unreadable, classifying as before: ${oneLine(e.message)}`); } }
+  let touch = null;
+  const stored = new Map();
+  for (const x of failures) {
+    const entry = x.fingerprint && entries.find((e) => e.fingerprint === x.fingerprint);
+    if (!entry || !recoverable(entry, claim)) continue;
+    touch ??= touchContext(claim);
+    if (touchedBy(x.id, touch) === false) stored.set(x, entry);
+  }
   // Only the identities that get a rerun at the head are run at the baseline, and none when no test is named or all are paths outside the checkout.
-  const asked = failures.slice(0, 20).filter((x) => !outsideCheckout(x.id));
+  const rerun = failures.filter((x) => !stored.has(x));
+  const asked = rerun.slice(0, 20).filter((x) => !outsideCheckout(x.id));
   const baseline = asked.length ? await baselineFor(asked) : { reason: null, identities: [] };
   if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
-  let touch = null;
   const items = [];
-  for (const [i, { check, id }] of failures.entries()) {
+  const now = new Date().toISOString();
+  const written = [];
+  for (const x of failures) {
+    const { check, id } = x;
+    if (stored.has(x)) {
+      const entry = stored.get(x);
+      Object.assign(entry, { lastSeen: now, hits: (entry.hits ?? 0) + 1 });
+      const item = { check: check.name, id, classification: 'known', stored: entry.classification, fingerprint: x.fingerprint, record: 'known',
+        guidance: `Already classified as ${entry.classification} by a recorded fingerprint, so it was not run at the baseline or alone. Do not repair it unless the task covers it; when no task files this test's fix yet, report a coordinator: item that names the test.` };
+      evidence.push(item); items.push(item);
+      continue;
+    }
+    const i = rerun.indexOf(x);
     const item = { check: check.name, id, classification: 'unknown', baseline: null, isolated: null };
-    item.baseline = baseline.identities.find((x) => x.check === check.name && x.id === id)?.status ?? null;
+    item.baseline = baseline.identities.find((y) => y.check === check.name && y.id === id)?.status ?? null;
     if (i < 20) {
       const log = path.join(own, `${i}.log`), file = path.join(own, `${i}.json`);
       fs.rmSync(file, { force: true }); fs.rmSync(log, { force: true });
@@ -1041,15 +1073,19 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
         if (item.baseline === 'failed') item.classification = 'baseline';
         else if (item.baseline === 'passed' && res.status === 0) {
           // Its own passing result is the evidence: an exit 0 without it proves nothing, as in the lane.
-          if (testResults(file)?.find((x) => x.id === id)?.status === 'passed') item.classification = 'suite-only';
+          if (testResults(file)?.find((y) => y.id === id)?.status === 'passed') item.classification = 'suite-only';
           else item.reason = 'the isolated run exited 0 but its own results file has no passed entry for the test';
         } else if (item.baseline === 'passed') {
-          touch ??= touchContext(baseline.baseline);
+          touch ??= touchContext(claim);
           item.touched = touchedBy(id, touch);
           item.classification = item.touched === false ? 'flaky' : 'regression';
         }
       }
     } else item.reason = '20 isolated rerun limit reached';
+    if (x.fingerprint) {
+      item.fingerprint = x.fingerprint;
+      if (['suite-only', 'flaky', 'baseline'].includes(item.classification)) written.push({ item, entry: { fingerprint: x.fingerprint, check: check.name, id, classification: item.classification === 'baseline' ? 'baseline' : 'load-sensitive', baseline: item.classification === 'baseline' ? claim : null, task: provenance.criteriaSnapshot?.id ?? null, run: process.env.WORKFLOW_ID ?? null, firstSeen: now, lastSeen: now, hits: 1 } });
+    }
     // Each label says whose failure it is (DH-148), so a builder does not repair a failure its change did not cause.
     item.guidance = {
       baseline: 'Failed at the claim baseline too: this change did not cause it. Do not repair it unless the task covers it; when it keeps the checks failing, report it as a coordinator: item that names the test.',
@@ -1061,23 +1097,35 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
     evidence.push(item);
     items.push(item);
   }
-  const output = { baseline: { reason: baseline.reason, identities: baseline.identities }, evidence, limitReached: failures.length > 20 };
+  // Each new fingerprint replaces its entry; a reuse bumped lastSeen and hits. One atomic write; a failed one never fails a check,
+  // and an identity whose entry was not written keeps no `record` value, so the pump does not retry it.
+  if (project && (written.length || stored.size)) {
+    const fresh = new Set(written.map((w) => w.entry.fingerprint));
+    const old = new Map(entries.map((e) => [e.fingerprint, e]));
+    for (const { entry } of written) { const was = old.get(entry.fingerprint); if (was && Date.now() - Date.parse(was.firstSeen) <= WINDOW_DAYS * 86400000) Object.assign(entry, { firstSeen: was.firstSeen, task: was.task, run: was.run, hits: (was.hits ?? 0) + 1 }); }
+    try {
+      writeRecord(project, [...entries.filter((e) => !fresh.has(e.fingerprint)), ...written.map((w) => w.entry)]);
+      for (const { item } of written) item.record = 'new';
+      for (const { entry } of written) console.log(`new failure fingerprint ${entry.fingerprint} (${entry.classification}): ${oneLine(entry.id)} in ${entry.check}; file one fix task for it`);
+    } catch (e) { console.log(`fingerprint record not written, classifying as before: ${oneLine(e.message)}`); }
+  }
+  const output = { baseline: { reason: baseline.reason, identities: baseline.identities }, evidence, limitReached: rerun.length > 20 };
   fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(output, null, 2));
   console.log(`failure classifications: ${path.join(dir, 'results.json')}${output.limitReached ? ' (20 rerun limit reached)' : ''}`);
-  const LABELS = { regression: 'caused by this change', flaky: 'fails alone but this change does not touch it', baseline: 'failed before this change', 'suite-only': 'passes alone: load-sensitive or shared state', unknown: 'cause not established' };
+  const LABELS = { regression: 'caused by this change', flaky: 'fails alone but this change does not touch it', baseline: 'failed before this change', 'suite-only': 'passes alone: load-sensitive or shared state', known: 'already classified by a recorded fingerprint', unknown: 'cause not established' };
   for (const [label, meaning] of Object.entries(LABELS)) {
     const ids = evidence.filter((x) => x.classification === label).map((x) => x.id ?? x.check);
     if (ids.length) console.log(`${ids.length} ${label} (${meaning}): ${ids.slice(0, 5).map(oneLine).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`);
   }
-  // A check with at least one named failing test counts as passed only when every one of them passes alone (DH-1240).
+  // A check with at least one named failing test counts as passed only when every one of them passes alone or is a known fingerprint (DH-1240, DH-1245).
   for (const check of new Set(failures.map((x) => x.check))) {
     const mine = items.filter((x) => x.check === check.name);
-    if (!mine.every((x) => x.classification === 'suite-only')) continue;
+    if (!mine.every((x) => x.classification === 'suite-only' || x.classification === 'known')) continue;
     check.suiteExitCode = check.exitCode;
     check.exitCode = 0;
     if (owesSuite) check.wholeSuiteOwed = true;
-    check.loadSensitive = mine.map((x) => ({ id: x.id, log: x.isolated.log, results: x.isolated.results, durationMs: x.isolated.durationMs }));
-    console.log(`recovered ${check.name}: ${mine.length} failing test${mine.length === 1 ? '' : 's'} passed before this change and pass alone, so the check counts as passed (suite exit ${check.suiteExitCode}); file them as flaky tests: ${mine.slice(0, 5).map((x) => oneLine(x.id)).join(', ')}${mine.length > 5 ? ` and ${mine.length - 5} more` : ''}`);
+    check.loadSensitive = mine.map((x) => x.classification === 'known' ? { id: x.id, known: true, classification: x.stored, fingerprint: x.fingerprint } : { id: x.id, log: x.isolated.log, results: x.isolated.results, durationMs: x.isolated.durationMs });
+    console.log(`recovered ${check.name}: ${mine.length} failing test${mine.length === 1 ? '' : 's'} passed before this change and pass alone or are known, so the check counts as passed (suite exit ${check.suiteExitCode}); file them as flaky tests: ${mine.slice(0, 5).map((x) => oneLine(x.id)).join(', ')}${mine.length > 5 ? ` and ${mine.length - 5} more` : ''}`);
   }
 }
 

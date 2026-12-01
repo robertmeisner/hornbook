@@ -147,12 +147,18 @@ test('a pump that re-executes on a new hb keeps --land, and a plain pump does no
   assert.deepEqual(argv.map((a) => a.includes('--land')), [true, false]);
 });
 
-test('the pump rechecks while the lane is checked', async () => {
-  const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'] });
+// The refusal laneLand gives when origin's branch moved after the lane started.
+const moved = () => new Error("origin's main is at 1111111111aa, the lane starts at 2222222222bb; nothing is pushed or recorded. Rebuild the lane on it with hb lane refresh");
+
+test('the pump rechecks while the lane is checked, and again after a refresh', async () => {
+  // The first land is refused for a moved origin, and the refresh's merges again differ for DH-2.
+  const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'], lands: [moved()] });
   await p.cycle(true);
-  // The recheck starts before the check and is still pending when the check runs; land comes after both.
-  assert.deepEqual(p.calls.filter((c) => /^lane/.test(c) && c !== 'lane status'), ['lane prep DH-1 DH-2', 'laneAsync recheck', 'lane check', 'lane land']);
-  assert.ok(p.lines.indexOf('DH-2: the recheck of its merge ran as run-DH-2') < p.lines.findIndex((l) => l.startsWith('landed')), p.lines.join('\n'));
+  // Each recheck starts before its check and is still pending when the check runs; land comes after both.
+  assert.deepEqual(p.calls.filter((c) => /^lane/.test(c) && c !== 'lane status'), ['lane prep DH-1 DH-2', 'laneAsync recheck', 'lane check', 'lane land', 'lane refresh', 'laneAsync recheck', 'lane check', 'lane land']);
+  const ran = p.lines.map((l, i) => (l === 'DH-2: the recheck of its merge ran as run-DH-2' ? i : -1)).filter((i) => i >= 0);
+  assert.equal(ran.length, 2, p.lines.join('\n'));
+  assert.ok(ran[1] < p.lines.findIndex((l) => l.startsWith('landed')), p.lines.join('\n'));
   assert.equal(p.lines.filter((l) => l.startsWith('landed')).length, 1, p.lines.join('\n'));
   assert.deepEqual(p.needs(), []);
   // A lane whose merges all carry the reviewed patch starts no recheck.
@@ -160,9 +166,6 @@ test('the pump rechecks while the lane is checked', async () => {
   await same.cycle(true);
   assert.deepEqual(same.calls.filter((c) => c.startsWith('laneAsync')), []);
 });
-
-// The refusal laneLand gives when origin's branch moved after the lane started.
-const moved = () => new Error("origin's main is at 1111111111aa, the lane starts at 2222222222bb; nothing is pushed or recorded. Rebuild the lane on it with hb lane refresh");
 
 test('a moved-origin refusal is refreshed, checked and landed again', async () => {
   assert.ok(laneApi.MOVED_ORIGIN instanceof RegExp, 'src/lane.mjs exports MOVED_ORIGIN');

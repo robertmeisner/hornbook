@@ -30,7 +30,6 @@ import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
-import writesPreload from '../components/workflows/.shared/test-writes.cjs';
 import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, trackedCodexHook, verify } from './project.mjs';
 import { sourceAgrees, sourceCheckout } from './source-release.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
@@ -803,7 +802,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const fileWriteMB = readJson(shared('test-budget.json'), {}).fileWriteMB;
   if (typeof fileWriteMB === 'number' && fileWriteMB > 0) {
     const kind = report.platform.platform.split('-')[0]; // the tools' platform key is `<os>-<arch>`
-    report.checkWrites = { budget: fileWriteMB, measured: writesPreload.counterSupported(kind), platform: kind };
+    report.checkWrites = { budget: fileWriteMB, measured: kind === 'linux', platform: kind }; // the same Linux-only rule as test-writes.cjs counterSupported, which a host copy of src cannot import
   }
   // Where the workflow models come from, what else could be chosen, and the file that overrides it.
   const source = release.archon?.modelSource ?? 'default profile';

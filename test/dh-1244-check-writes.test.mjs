@@ -36,7 +36,7 @@ const FIXTURES = {
   'write.mjs': WRITE,
   'spawned.mjs': "import { write } from './write.mjs';\nwrite('.archon/b.bin', 500000);\n",
   'forked.mjs': "import { write } from './write.mjs';\nwrite('.archon/c.bin', 500000);\n",
-  'fixture-writes.mjs': "import { fork, spawnSync } from 'node:child_process';\nimport test from 'node:test';\nimport { write } from './write.mjs';\ntest('writes 2 MB, spawns 0.5 MB and forks 0.5 MB', async () => {\n  write('.archon/a.bin', 2000000);\n  spawnSync(process.execPath, ['spawned.mjs'], { stdio: 'inherit' });\n  await new Promise((resolve) => fork('forked.mjs').on('exit', resolve));\n});\n",
+  'fixture-writes.mjs': "import { fork, spawnSync } from 'node:child_process';\nimport test from 'node:test';\nimport { write } from './write.mjs';\ntest('writes 2 MB, spawns 0.5 MB and forks 0.5 MB', async () => {\n  write('.archon/a.bin', 2000000);\n  spawnSync(process.execPath, ['spawned.mjs'], { stdio: 'inherit', windowsHide: true });\n  await new Promise((resolve) => fork('forked.mjs', [], { windowsHide: true }).on('exit', resolve));\n});\n",
   'plain.mjs': "import { write } from './write.mjs';\nwrite('.archon/plain.bin', 1000000);\n",
   'fixture-ok.mjs': "import fs from 'node:fs';\nimport test from 'node:test';\ntest('records its process', () => {\n  fs.writeFileSync('.archon/seen.json', JSON.stringify({ options: process.env.NODE_OPTIONS ?? null }));\n});\n",
 };

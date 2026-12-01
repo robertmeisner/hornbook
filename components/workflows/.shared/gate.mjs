@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireHeavyCheck, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
+import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import writes from './test-writes.cjs';
@@ -133,7 +133,7 @@ function testConcurrencyOf(text) {
   try { r = JSON.parse(line.slice(RECORD.length)); } catch { return null; }
   const count = (n) => Number.isInteger(n) && n >= 1;
   const ok = r !== null && typeof r === 'object' && !Array.isArray(r) && Object.keys(r).sort().join() === 'cores,runningSuites,value'
-    && count(r.runningSuites) && count(r.cores) && (r.runningSuites === 1 ? r.value === null : Number.isInteger(r.value) && r.value >= 2);
+    && count(r.runningSuites) && count(r.cores) && (r.value === null || (Number.isInteger(r.value) && r.value >= 2));
   return ok ? { value: r.value, runningSuites: r.runningSuites, cores: r.cores } : null;
 }
 
@@ -219,13 +219,13 @@ async function superviseCheck(command) {
       try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }), ...(after !== null && { writeBytes: after - before }) }, stop); } catch { stop(); }
     } else stop();
   };
-  const begin = (custody) => {
+  const begin = (custody, admitted) => {
     if (started || finishing) return;
     started = true;
     if (process.env.HB_TEST_WRITES) before = writes.writeBytes();
     child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
       shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
-      env: custody ? { ...process.env, [CUSTODY_ENV]: custody } : process.env,
+      env: { ...process.env, ...(custody && { [CUSTODY_ENV]: custody }), ...(admitted && { [ADMITTED_ENV]: '1' }) },
     });
     // A check that could not be started is reported as such, not as a check that ran and exited 1.
     child.on('error', (e) => finish(1, typeof e.code === 'string' ? e.code : 'error'));
@@ -233,7 +233,7 @@ async function superviseCheck(command) {
   };
   process.on('disconnect', () => finish(1));
   for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));
-  process.on('message', (message) => { if (message?.start === true) begin(message.custody); });
+  process.on('message', (message) => { if (message?.start === true) begin(message.custody, message.admitted === true); });
   if (!process.connected) return finish(1);
   try { process.send({ ready: true, pid: process.pid }); } catch { finish(1); }
 }
@@ -243,10 +243,13 @@ async function superviseCheck(command) {
 // exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
 // (or failure to start) settles the result; the limit owns the end once it starts.
 function runCheck(name, command, env, seconds, options = {}) {
-  if (process.platform === 'linux' && options.slot) {
-    env = { ...env };
-    delete env[CUSTODY_ENV];
-  }
+  // A check is admitted only under a held slot: the supervisor (Linux) or this gate (elsewhere) then names it, so a test
+  // command inside it takes no second slot; with no slot neither marker may leak in from the gate's own environment.
+  const held = options.slot?.slot != null;
+  env = { ...env };
+  delete env[CUSTODY_ENV];
+  delete env[ADMITTED_ENV];
+  if (held && process.platform !== 'linux') env[ADMITTED_ENV] = '1';
   // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
   // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
@@ -325,7 +328,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       catch (e) { supervisorError = e; console.error(`heavy checks: ${e.message}`); void requireEnd(); return; }
       if (stopped) return;
       try { postFixSupervisor(supervisor); } catch (e) { die('post-fix: cannot record check owner: ' + e.message); }
-      try { child.send({ start: true, custody: registered ? options.slot?.custody : null }); } catch { /* the supervisor is gone; its exit settles the result */ }
+      try { child.send({ start: true, custody: registered ? options.slot?.custody : null, admitted: registered && held }); } catch { /* the supervisor is gone; its exit settles the result */ }
     });
     child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code, supervisorError));
   });
@@ -356,7 +359,7 @@ function stoppable() {
   return () => { for (const [s, h] of Object.entries(hooks)) process.off(s, h); };
 }
 
-// Admits one full-tier check to the machine-wide heavy-check limit (DH-636). The wait happens before runCheck, so it is
+// Admits every check the gate runs to the machine-wide heavy-check limit (DH-636, DH-1241). The wait happens before runCheck, so it is
 // outside the check's own time limit; the holder releases the slot once the supervised tree is confirmed stopped.
 // The run this gate works for: the id Archon gives every node, or the name of the run's artifacts folder.
 const runIdOf = (root) => process.env.WORKFLOW_ID || path.basename(path.resolve(root));
@@ -843,7 +846,7 @@ async function groomBaseline(outDir) {
         const available = !executable || (executable.includes('/') || executable.includes('\\')
           ? executableFile(path.resolve(worktree, executable))
           : (process.env.PATH ?? '').split(path.delimiter).some((p) => executableFile(path.resolve(worktree, p, executable))));
-        const slot = available && !tiers ? await admitHeavyCheck(root) : null; // the quick tier takes no heavy slot
+        const slot = available ? await admitHeavyCheck(root) : null;
         const load = slot ? loadAverage() : null;
         const recorded = available ? await runRecorded('groom-' + log, command, process.env, seconds, path.join(dir, log), { cwd: worktree, slot }) : null;
         const check = recorded ? recorded.res : { status: null, timedOut: false, stdout: '', stderr: 'cannot start ' + executable };
@@ -941,12 +944,13 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup, 
       fs.writeFileSync(record.setup.log, `${setup.stdout}${setup.stderr}`);
       if (setup.status !== 0) throw new Error('baseline setup failed or timed out');
     }
-    // One at a time and outside the heavy-check slots: a single named test is small next to a suite.
+    // One at a time, each under its own heavy-check slot.
     for (const [i, { check, id }] of failures.entries()) {
       const results = path.join(dir, `${i}.json`), log = path.join(dir, `${i}.log`);
       fs.rmSync(results, { force: true });
       const load = loadAverage();
-      const { res, durationMs } = await runRecorded(`baseline-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: results }, seconds, log, { cwd: worktree });
+      const slot = await admitHeavyCheck(root);
+      const { res, durationMs } = await runRecorded(`baseline-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: results }, seconds, log, { cwd: worktree, slot });
       const finished = !res.timedOut && res.status !== null;
       const status = finished ? testResults(results)?.find((x) => x.id === id)?.status ?? null : null;
       record.identities.push({ check: check.name, id, status, exitCode: res.status, timedOut: res.timedOut, results, log, durationMs, loadAverage: load });
@@ -1066,7 +1070,8 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
     if (i < 20) {
       const log = path.join(own, `${i}.log`), file = path.join(own, `${i}.json`);
       fs.rmSync(file, { force: true }); fs.rmSync(log, { force: true });
-      const { res, durationMs } = await runRecorded(`isolated-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, log);
+      const slot = await admitHeavyCheck(root);
+      const { res, durationMs } = await runRecorded(`isolated-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, log, { slot });
       item.isolated = { exitCode: res.status, timedOut: res.timedOut, log, results: file, durationMs };
       if (outsideCheckout(id)) item.reason = 'the identity is a path outside the baseline checkout, so it is not run at the baseline';
       if (res.status !== null && !res.timedOut) {
@@ -1381,10 +1386,9 @@ async function checks(outDir, step = null, flag) {
     }
   }
   for (const [name, command] of list) {
-    // Full-tier checks share the machine-wide heavy-check limit; a quick-tier implement check does not (DH-636).
-    const heavy = !tiers || step !== 'implement';
-    const slot = heavy ? await admitHeavyCheck(root) : null;
-    const load = heavy ? loadAverage() : null;
+    // Every check shares the machine-wide heavy-check limit, the quick-tier implement check too (DH-636, DH-1241).
+    const slot = await admitHeavyCheck(root);
+    const load = loadAverage();
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
     if (testFile) fs.rmSync(testFile, { force: true });
@@ -1413,7 +1417,7 @@ async function checks(outDir, step = null, flag) {
       stop = cannotStart(res, text, env, passed.has(command));
       if (res.status === 0 && !passed.has(command)) { passed.add(command); writeJson(path.join(root, PASSED_FILE), [...passed]); }
     } catch { /* reporting must not affect the check */ }
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, ...writeFields, testConcurrency: testConcurrencyOf(text) };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, loadAverage: load, ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, ...writeFields, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     const slowWrites = writeFields.slowWriteFiles?.length > 0;
     if (slowCheck || slowFiles.length || slowWrites) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null, ...(slowWrites && { fileWriteMB: writeBudget }) };
@@ -1603,6 +1607,9 @@ function provenance(outDir, runId, workflow, task) {
   let snapshot;
   // With a file route the message here is the short pointer; the checks below read the full message it names.
   task = fullMessage(task);
+  // The provider profile line hb writes for a profiled launch (DH-1170): the id and the compiled variant digest, echoed
+  // here so the run's own provenance carries the choice it settled against.
+  const profile = task.match(/^Provider profile: ([a-z][a-z0-9-]*) ([0-9a-f]{64})$/m);
   // The line says in words what it carries ("none", or the number of notes before the encoded list); a run started by
   // an older hb carries the encoded list alone.
   const input = task.match(/\nRun input: (?:none|(?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+))(?=\n\nClaim baseline: [^\n]+$|$)/);
@@ -1638,6 +1645,7 @@ function provenance(outDir, runId, workflow, task) {
     run: runId, workflow, task: originalTask, claimBaseline: workflow === 'hornbook-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/hornbook', workflow, `${workflow}.yaml`)),
+    ...(profile && { profile: { id: profile[1], variant: profile[2] } }),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
     node: process.version, startedAt: new Date().toISOString(),
   };

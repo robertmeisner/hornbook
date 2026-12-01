@@ -17,6 +17,7 @@ import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
 import { readProject } from '../src/ui-project.mjs';
+import { pageReader } from '../src/ui-reads.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -874,4 +875,14 @@ test('DH-1285: a request during a pending start read waits for that read and nev
   assert.equal(held.length, 1, 'the request started no second read');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
+});
+
+test('DH-1285: a failed read is not kept, so the next request reads again, and a good one is kept', async () => {
+  const dir = install(shopFixture(), { name: 'shop' });
+  let runs = 0;
+  const read = pageReader(async () => { runs += 1; if (runs === 1) throw new Error('first read fails'); return { runs }; });
+  const project = { dir };
+  await assert.rejects(read(project, ['list']), /first read fails/);
+  assert.deepEqual(await read(project, ['list']), { runs: 2 }, 'the failed read was dropped');
+  assert.deepEqual(await read(project, ['list']), { runs: 2 }, 'the good read is kept');
 });

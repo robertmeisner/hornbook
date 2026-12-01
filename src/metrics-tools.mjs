@@ -517,66 +517,29 @@ export function parseClaudeEvents(rows) {
 
   const seenHooks = new Set();
   for (const row of rows) {
-    if (!object(row)) continue;
-    const isAttachmentHook = object(row.attachment) && HOOK_ATTACHMENT_TYPES.has(row.attachment.type);
-    const isSystemHook = row.type === 'system' && row.subtype === 'hook_response';
-    if (!isAttachmentHook && !isSystemHook) continue;
+    const h = claudeHookOutcome(row, calls);
+    if (!h) continue;
     if (typeof row.uuid === 'string' && row.uuid) {
       if (seenHooks.has(row.uuid)) continue;
       seenHooks.add(row.uuid);
     }
-    const a = isAttachmentHook ? row.attachment : {
-      type: Number.isInteger(row.exit_code) && row.exit_code !== 0 ? 'hook_error' : 'hook_success',
-      hookEvent: row.hook_event ?? row.hookEvent,
-      hookName: row.hook_name ?? row.hookName,
-      command: row.command,
-      toolUseID: row.toolUseID,
-      stdout: row.output ?? row.stdout,
-      exitCode: row.exit_code ?? row.exitCode,
-      durationMs: explicitDurationMs(row),
-      plugin: row.plugin,
-    };
-    const toolUseID = typeof a.toolUseID === 'string' && a.toolUseID ? a.toolUseID : null;
-    if (toolUseID && !calls.has(toolUseID)) continue;
-    const call = toolUseID ? calls.get(toolUseID) : null;
-    let parsedStdout = null;
-    if (typeof a.stdout === 'string' && a.stdout.trim()) {
-      try { parsedStdout = JSON.parse(a.stdout); } catch { /* raw stdout, e.g. Ponytail SessionStart */ }
-    }
-    const hso = object(parsedStdout?.hookSpecificOutput) ? parsedStdout.hookSpecificOutput : null;
-    const { component, plugin } = identifyHook(a, call, hso);
+    const { component, plugin, durationMs } = h;
     if (component === 'policy' || component === 'ponytail') sessionHookRecorded = true;
-    const updatedCmd = hso?.updatedInput?.command;
-    const isRtkRewrite = component === 'rtk'
-      && /RTK auto-rewrite/.test(hso?.permissionDecisionReason ?? '')
-      && typeof updatedCmd === 'string'
-      && (call?.bashCommand == null || updatedCmd !== call.bashCommand);
-    const isOtherRewrite = component !== 'rtk'
-      && object(hso?.updatedInput) && Object.keys(hso.updatedInput).length > 0
-      && hso?.permissionDecision !== 'deny';
-    const isBlock = hso?.permissionDecision === 'deny' || a.type === 'hook_blocking_error';
-    const isFailure = !isBlock && (a.type === 'hook_error' || a.type === 'hook_non_blocking_error'
-      || (Number.isInteger(a.exitCode) && a.exitCode !== 0)
-      || (Number.isInteger(a.exit_code) && a.exit_code !== 0));
-    const isAllow = !isRtkRewrite && !isOtherRewrite && !isBlock && !isFailure
-      && (hso?.permissionDecision === 'allow' || (a.hookEvent === 'PreToolUse' && a.type === 'hook_success'));
-    const blockReason = isBlock ? classifyBlockReason(component, hso?.permissionDecisionReason ?? a.stderr ?? '', a.type) : null;
-    const durationMs = explicitDurationMs(a) ?? explicitDurationMs(row);
     components.push({
       kind: 'hook', component, plugin,
       firings: 1,
-      allowances: isAllow ? 1 : 0,
-      blocks: isBlock ? 1 : 0,
-      blockReason,
-      rewrites: (isRtkRewrite || isOtherRewrite) ? 1 : 0,
+      allowances: h.allowed ? 1 : 0,
+      blocks: h.blocked ? 1 : 0,
+      blockReason: h.blockReason,
+      rewrites: h.rewrote ? 1 : 0,
       outcomes: 1,
-      failures: isFailure ? 1 : 0,
+      failures: h.failed ? 1 : 0,
       durationMs,
     });
     if (plugin) {
       components.push({
         kind: 'plugin', component: plugin, plugin,
-        uses: 1, outcomes: 1, failures: isFailure ? 1 : 0, durationMs,
+        uses: 1, outcomes: 1, failures: h.failed ? 1 : 0, durationMs,
       });
     }
   }
@@ -592,6 +555,98 @@ export function parseClaudeEvents(rows) {
       plugins: pluginLoadsCovered ? 'complete' : 'unavailable',
     },
   };
+}
+
+// One Claude transcript hook record: its component and outcome as `hb metrics` counts them (the run detail of hb ui shows
+// the same). `calls` maps the step's own tool_use ids to `{ bashCommand }`; null for a row that is not a hook record or
+// names a tool call the step does not own.
+export function claudeHookOutcome(row, calls) {
+  if (!object(row)) return null;
+  const isAttachmentHook = object(row.attachment) && HOOK_ATTACHMENT_TYPES.has(row.attachment.type);
+  const isSystemHook = row.type === 'system' && row.subtype === 'hook_response';
+  if (!isAttachmentHook && !isSystemHook) return null;
+  const a = isAttachmentHook ? row.attachment : {
+    type: Number.isInteger(row.exit_code) && row.exit_code !== 0 ? 'hook_error' : 'hook_success',
+    hookEvent: row.hook_event ?? row.hookEvent,
+    hookName: row.hook_name ?? row.hookName,
+    command: row.command,
+    toolUseID: row.toolUseID,
+    stdout: row.output ?? row.stdout,
+    exitCode: row.exit_code ?? row.exitCode,
+    durationMs: explicitDurationMs(row),
+    plugin: row.plugin,
+  };
+  const toolUseID = typeof a.toolUseID === 'string' && a.toolUseID ? a.toolUseID : null;
+  if (toolUseID && !calls.has(toolUseID)) return null;
+  const call = toolUseID ? calls.get(toolUseID) : null;
+  let parsedStdout = null;
+  if (typeof a.stdout === 'string' && a.stdout.trim()) {
+    try { parsedStdout = JSON.parse(a.stdout); } catch { /* raw stdout, e.g. Ponytail SessionStart */ }
+  }
+  const hso = object(parsedStdout?.hookSpecificOutput) ? parsedStdout.hookSpecificOutput : null;
+  const { component, plugin } = identifyHook(a, call, hso);
+  const updatedCmd = hso?.updatedInput?.command;
+  const isRtkRewrite = component === 'rtk'
+    && /RTK auto-rewrite/.test(hso?.permissionDecisionReason ?? '')
+    && typeof updatedCmd === 'string'
+    && (call?.bashCommand == null || updatedCmd !== call.bashCommand);
+  const isOtherRewrite = component !== 'rtk'
+    && object(hso?.updatedInput) && Object.keys(hso.updatedInput).length > 0
+    && hso?.permissionDecision !== 'deny';
+  const isBlock = hso?.permissionDecision === 'deny' || a.type === 'hook_blocking_error';
+  const isFailure = !isBlock && (a.type === 'hook_error' || a.type === 'hook_non_blocking_error'
+    || (Number.isInteger(a.exitCode) && a.exitCode !== 0)
+    || (Number.isInteger(a.exit_code) && a.exit_code !== 0));
+  const isAllow = !isRtkRewrite && !isOtherRewrite && !isBlock && !isFailure
+    && (hso?.permissionDecision === 'allow' || (a.hookEvent === 'PreToolUse' && a.type === 'hook_success'));
+  const reasonText = hso?.permissionDecisionReason ?? a.stderr ?? '';
+  return {
+    component, plugin, hookName: label(a.hookName), hookEvent: label(a.hookEvent), toolUseID,
+    allowed: isAllow, blocked: isBlock, rewrote: isRtkRewrite || isOtherRewrite, failed: isFailure,
+    blockReason: isBlock ? classifyBlockReason(component, reasonText, a.type) : null,
+    reasonText: isBlock && typeof reasonText === 'string' ? reasonText : null,
+    updatedCommand: isRtkRewrite ? updatedCmd : null,
+    durationMs: explicitDurationMs(a) ?? explicitDurationMs(row),
+  };
+}
+
+// Where a run's Claude transcripts are: its transcript folder and, for a cross-run resume, the source run's sessions.
+export function claudeSources(record, claudeConfig, home = os.homedir()) {
+  const claudeDir = label(record?.claudeConfig?.dir) ?? label(claudeConfig?.dir) ?? path.join(home, '.claude');
+  const workingPath = label(record?.workingPath);
+  const claudeFolder = workingPath && path.isAbsolute(claudeDir) ? transcriptFolder(workingPath, claudeDir) : null;
+  const crossSources = {};
+  if (record?.recovery?.action === 'resume' && object(record.recovery.source)) {
+    const src = record.recovery.source;
+    const srcIds = (Array.isArray(src.sessionIds) && src.sessionIds.length ? src.sessionIds : [src.sessionId])
+      .filter((id) => typeof id === 'string' && id);
+    const srcClaudeDir = label(src.claudeConfig?.dir) ?? claudeDir;
+    const srcWt = label(src.workingPath);
+    crossSources.implement = {
+      run: src.run ?? 'unknown',
+      sessionIds: srcIds,
+      folder: srcWt && path.isAbsolute(srcClaudeDir) ? transcriptFolder(srcWt, srcClaudeDir) : null,
+    };
+  }
+  return { folder: claudeFolder, crossSources };
+}
+
+// One Claude step's own transcript rows, read only from the sessions its run record names (readStepTranscripts).
+export function readClaudeStep(stepId, record, { folder, crossSources }) {
+  const stepsObj = object(record?.steps) ? record.steps : {};
+  const bindingsObj = object(record?.bindings) ? record.bindings : {};
+  const rawStep = object(stepsObj[stepId]) ? stepsObj[stepId] : null;
+  const stepsForRead = rawStep ? stepsObj : {
+    ...stepsObj,
+    [stepId]: {
+      provider: 'claude',
+      state: 'completed',
+      sessionIds: Array.isArray(bindingsObj[stepId]?.sessions) ? bindingsObj[stepId].sessions : [],
+      origin: 'unrecorded',
+      resumeFrom: null,
+    },
+  };
+  return readStepTranscripts(stepId, stepsForRead, folder, crossSources, { validateSession: true });
 }
 
 export function collectRunToolEvidence({ run, workflow, task, artifacts, record, claudeConfig, home = os.homedir() }) {
@@ -611,22 +666,7 @@ export function collectRunToolEvidence({ run, workflow, task, artifacts, record,
     : new Map();
   for (const name of archonEvents.keys()) stepNames.add(name);
 
-  const claudeDir = label(record?.claudeConfig?.dir) ?? label(claudeConfig?.dir) ?? path.join(home, '.claude');
-  const workingPath = label(record?.workingPath);
-  const claudeFolder = workingPath && path.isAbsolute(claudeDir) ? transcriptFolder(workingPath, claudeDir) : null;
-  const crossSources = {};
-  if (record?.recovery?.action === 'resume' && object(record.recovery.source)) {
-    const src = record.recovery.source;
-    const srcIds = (Array.isArray(src.sessionIds) && src.sessionIds.length ? src.sessionIds : [src.sessionId])
-      .filter((id) => typeof id === 'string' && id);
-    const srcClaudeDir = label(src.claudeConfig?.dir) ?? claudeDir;
-    const srcWt = label(src.workingPath);
-    crossSources.implement = {
-      run: src.run ?? 'unknown',
-      sessionIds: srcIds,
-      folder: srcWt && path.isAbsolute(srcClaudeDir) ? transcriptFolder(srcWt, srcClaudeDir) : null,
-    };
-  }
+  const claude = claudeSources(record, claudeConfig, home);
 
   const stepEvidence = [];
   const sourceStats = {
@@ -673,17 +713,7 @@ export function collectRunToolEvidence({ run, workflow, task, artifacts, record,
     }
 
     if (binding.provider === 'claude') {
-      const stepsForRead = rawStep ? stepsObj : {
-        ...stepsObj,
-        [stepId]: {
-          provider: 'claude',
-          state: 'completed',
-          sessionIds: Array.isArray(bindingsObj[stepId]?.sessions) ? bindingsObj[stepId].sessions : [],
-          origin: 'unrecorded',
-          resumeFrom: null,
-        },
-      };
-      const read = readStepTranscripts(stepId, stepsForRead, claudeFolder, crossSources, { validateSession: true });
+      const read = readClaudeStep(stepId, record, claude);
       if (read.status === 'not-run') continue;
       if (read.status === 'complete') sourceStats.claudeSessions.complete++;
       else if (read.status === 'partial') sourceStats.claudeSessions.partial++;

@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { lanePrep, laneRecheck } from '../src/lane.mjs';
 import { lockDir } from '../src/integrate.mjs';
+import { runAsync } from '../src/util.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
 
 let p, steps;
@@ -63,7 +64,7 @@ test('a recheck runs while another process holds the lane lock', { timeout: 6000
   // As laneCheck does: the lock is held for as long as the work inside withLock runs, here until the test ends it.
   const holder = spawn(process.execPath, ['--input-type=module', '-e',
     `import { withLock } from ${JSON.stringify(integrate)}; withLock(${JSON.stringify(lock)}, () => { process.stdout.write('held\\n'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); });`],
-  { stdio: ['ignore', 'pipe', 'inherit'] });
+  { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
   try {
     await once(holder.stdout, 'data');
     assert.equal(fs.existsSync(lock), true);
@@ -79,4 +80,13 @@ test('a recheck runs while another process holds the lane lock', { timeout: 6000
       await exited;
     }
   }
+});
+
+test('runAsync, the start the recheck runs use, reports output and exit status without throwing', async () => {
+  const r = await runAsync(process.execPath, ['-e', "process.stdout.write('out'); process.stderr.write('err'); process.exit(3)"]);
+  assert.deepEqual([r.ok, r.status, r.stdout, r.stderr], [false, 3, 'out', 'err']);
+  assert.equal((await runAsync(process.execPath, ['-e', ''])).ok, true);
+  const missing = await runAsync('hb-no-such-program-dh-1304', []);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error?.code, 'ENOENT');
 });

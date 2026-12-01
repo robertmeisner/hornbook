@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { execFile, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -95,9 +95,12 @@ export function run(cmd, args, opts = {}) {
 
 // run, without blocking the event loop: for commands that run beside others (hb lane recheck, hb pump --land).
 export const runAsync = (cmd, args, opts = {}) => new Promise((resolve) => {
-  execFile(cmd, args, { ...DEFAULTS, ...opts, windowsHide: true }, (error, stdout, stderr) => resolve({
-    ok: !error, status: error ? (Number.isInteger(error.code) ? error.code : null) : 0, stdout: stdout ?? '', stderr: stderr ?? '', error,
-  }));
+  const out = { stdout: '', stderr: '' };
+  const child = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  child.stdout.setEncoding('utf8').on('data', (d) => { out.stdout += d; });
+  child.stderr.setEncoding('utf8').on('data', (d) => { out.stderr += d; });
+  child.on('error', (error) => resolve({ ok: false, status: null, ...out, error }));
+  child.on('close', (status) => resolve({ ok: status === 0, status, ...out, error: null }));
 });
 
 export const git = (cwd, ...args) => run('git', args, { cwd, allowFail: true });

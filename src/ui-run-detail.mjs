@@ -1,0 +1,496 @@
+// DH-1230: the read-only run detail of hb ui, under a run's page in the Workflows view (/p/<key>/workflows/run/<id>), and
+// its artifact viewer (/p/<key>/workflows/run/<id>/artifact/<path>). It reads only the selected run's recorded sources: the
+// artifacts folder the project's own run journal names (inside the page's Archon home, and, where the workspace links its
+// source, of this checkout), the run's Archon log beside it and the Claude sessions its run record names. Each path is
+// checked against the run id, the run record and the session list before it is opened. Nothing is written, copied or
+// sent, and every recorded value is rendered as escaped text.
+import fs from 'node:fs';
+import path from 'node:path';
+import { archonBase } from './archon-home.mjs';
+import { isInsideDir } from './evidence.mjs';
+import { claudeHookOutcome, claudeLoads, claudeSources, collectRunToolEvidence, normalizeArchonStep, readArchonLog, readClaudeStep, resolveStepBinding } from './metrics-tools.mjs';
+import { checkoutOf } from './report.mjs';
+import { chip, escapeHtml as esc, table } from './ui-components.mjs';
+import { bareFileName } from './util.mjs';
+
+export const DETAIL_LIMITS = { entries: 2000, text: 20000, files: 2000, fileBytes: 4 << 20, depth: 64 };
+const object = (x) => x && typeof x === 'object' && !Array.isArray(x);
+const label = (x) => (typeof x === 'string' && x.trim() ? x.trim() : null);
+const stampOf = (v) => { const ms = typeof v === 'number' ? v : Date.parse(v); return Number.isFinite(ms) ? ms : null; };
+const NR = 'not recorded';
+
+// ---- the run's recorded sources ----
+
+const real = (p) => fs.realpathSync.native(p);
+
+// The selected run's sources, or `refused` naming why none is read. `row` is the run's verdict row in the project's journal.
+export function runSources(project, id, row, readRecord, env = process.env) {
+  if (!row || typeof row.artifacts !== 'string') return { refused: 'the run journal names no artifacts folder for this run yet' };
+  const recorded = path.resolve(project.dir, row.artifacts);
+  let dir;
+  try { dir = real(recorded); } catch (e) { return { refused: `its artifacts folder is ${e.code === 'ENOENT' ? 'missing' : 'unreadable'}` }; }
+  if (path.basename(dir) !== id || path.basename(path.dirname(dir)) !== 'runs' || path.basename(path.dirname(path.dirname(dir))) !== 'artifacts') {
+    return { refused: 'its artifacts folder is not this run\'s' };
+  }
+  let base = null;
+  try { base = real(archonBase(env)); } catch { /* no Archon home: refused below */ }
+  if (!base || !isInsideDir(dir, base)) return { refused: 'its artifacts folder is outside this page\'s Archon home' };
+  const source = path.join(path.dirname(path.dirname(path.dirname(dir))), 'source');
+  let linked = null;
+  try { linked = real(source); } catch { /* a workspace without a source link is proved by the journal alone */ }
+  if (linked) {
+    let checkout = null;
+    try { checkout = real(checkoutOf(project.dir)); } catch { /* compared as unreadable */ }
+    if (linked !== checkout) return { refused: 'its Archon workspace belongs to another checkout' };
+  }
+  const found = readRecord(row.artifacts);
+  const record = object(found.record) ? found.record : null;
+  if (record && typeof record.run === 'string' && record.run !== id) return { refused: 'its run record names another run' };
+  return { dir, recorded, record, recordStatus: found.status, claudeConfig: object(row.claudeConfig) ? row.claudeConfig : null };
+}
+
+// ---- the log: Archon log rows and each Claude step's own transcript, as entries in time order ----
+
+const blocksOf = (row) => (Array.isArray(row?.message?.content) ? row.message.content : []);
+const clip = (s) => { const t = String(s ?? ''); return t.length > DETAIL_LIMITS.text ? `${t.slice(0, DETAIL_LIMITS.text)}\n… cut at ${DETAIL_LIMITS.text} characters` : t; };
+const json = (v) => { try { return JSON.stringify(v, null, 2) ?? ''; } catch { return ''; } };
+const resultText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (typeof b?.text === 'string' ? b.text : `[${b?.type ?? 'block'}]`)).join('\n') : json(c));
+const settle = (entry, at, failed, output) => {
+  entry.terminal = true;
+  entry.failed = failed;
+  if (output !== undefined) entry.output = clip(output);
+  if (entry.at !== null && at !== null && at >= entry.at) entry.durationMs = at - entry.at;
+};
+
+// Archon log rows. A Claude step whose transcript is read is shown from it, so its provider events here are left out.
+export function archonEntries(rows, record, fromTranscript = new Set()) {
+  const out = [];
+  const open = new Map();
+  const chunk = new Map();
+  for (const r of rows) {
+    const step = object(r) ? normalizeArchonStep(r.step, record) : null;
+    if (!step) continue;
+    const at = stampOf(r.ts ?? r.observedAt);
+    if (['node_start', 'node_complete', 'node_error'].includes(r.type)) {
+      chunk.delete(step);
+      out.push({ at, step, source: 'archon', kind: r.type.slice(5), text: r.type === 'node_error' ? clip(r.error ?? '') : '' });
+      continue;
+    }
+    if (r.type === 'exec_output') {
+      out.push({ at, step, source: 'archon', kind: 'output', text: `exit ${r.exit_code ?? NR}`, output: clip(r.stdout_tail ?? ''), failed: Number.isInteger(r.exit_code) && r.exit_code !== 0 });
+      continue;
+    }
+    if (r.type !== 'provider_event' || !object(r.event) || fromTranscript.has(step)) continue;
+    const ev = r.event;
+    if (ev.type === 'agent_message_chunk' || ev.type === 'agent_thought_chunk') {
+      const kind = ev.type === 'agent_message_chunk' ? 'message' : 'thought';
+      const last = chunk.get(step);
+      if (last?.kind === kind) last.text += String(ev.text ?? '');
+      else { const e = { at, step, source: 'archon', kind, text: String(ev.text ?? '') }; out.push(e); chunk.set(step, e); }
+      continue;
+    }
+    const key = (x) => `${step}\0${r.attemptId ?? ''}\0${x}`;
+    if (ev.type === 'subtask' && label(ev.taskId)) {
+      const command = ev.taskType === 'command_execution' || ev.taskType === 'local_bash';
+      const known = open.get(key(ev.taskId));
+      if (!known) {
+        chunk.delete(step);
+        const e = command ? { at, step, source: 'archon', kind: 'tool', tool: 'command', command: String(ev.description ?? '') } : { at, step, source: 'archon', kind: 'subtask', text: String(ev.description ?? '') };
+        out.push(e);
+        open.set(key(ev.taskId), e);
+      } else if (known.kind === 'tool' && !known.terminal && (ev.status === 'completed' || ev.status === 'failed')) settle(known, at, ev.status === 'failed', ev.summary ?? ev.output);
+      continue;
+    }
+    if (ev.type === 'tool_call' && label(ev.toolCallId) && !open.has(key(ev.toolCallId))) {
+      chunk.delete(step);
+      const name = String(ev.name ?? 'tool');
+      const e = { at, step, source: 'archon', kind: 'tool', tool: name, command: name === 'Bash' ? String(ev.rawInput?.command ?? '') : null, input: clip(json(ev.rawInput)) };
+      out.push(e);
+      open.set(key(ev.toolCallId), e);
+      continue;
+    }
+    if (ev.type === 'tool_call_update' && label(ev.toolCallId)) {
+      const e = open.get(key(ev.toolCallId));
+      if (e && !e.terminal && (ev.status === 'completed' || ev.status === 'failed')) settle(e, at, ev.status === 'failed', ev.output ?? '');
+      continue;
+    }
+    if (ev.type === 'hook' && label(ev.hookId)) {
+      let e = open.get(key(`hook:${ev.hookId}`));
+      if (!e) {
+        chunk.delete(step);
+        e = { at, step, source: 'archon', kind: 'hook', component: String(ev.hookName ?? ev.command ?? 'hook'), hookEvent: label(ev.hookEvent), outcome: 'started' };
+        out.push(e);
+        open.set(key(`hook:${ev.hookId}`), e);
+      }
+      if (ev.status === 'succeeded' || ev.status === 'failed') e.outcome = `${ev.status}${Number.isInteger(ev.exitCode) ? `, exit ${ev.exitCode}` : ''}`;
+    }
+  }
+  return out;
+}
+
+// One Claude step's own transcript rows: its messages, tool calls (outputs attached), hooks with their outcome and the
+// skills and plugins it loaded.
+export function claudeEntries(step, rows) {
+  const out = [];
+  const calls = new Map();
+  for (const row of rows) for (const b of blocksOf(row)) if (b?.type === 'tool_use' && label(b.id) && !calls.has(b.id)) calls.set(b.id, { bashCommand: b.name === 'Bash' ? String(b.input?.command ?? '') : null });
+  const tools = new Map();
+  const hooks = new Set();
+  for (const row of rows) {
+    if (!object(row)) continue;
+    const at = stampOf(row.timestamp);
+    const { skills, plugins } = claudeLoads(row);
+    if (skills.length || plugins.length) out.push({ at, step, source: 'claude', kind: 'loaded', skills, plugins });
+    const hook = claudeHookOutcome(row, calls);
+    if (hook) {
+      if (label(row.uuid) && hooks.has(row.uuid)) continue;
+      hooks.add(row.uuid);
+      const outcome = hook.blocked ? 'blocked' : hook.rewrote ? 'rewrote' : hook.failed ? 'failed' : hook.allowed ? 'allowed' : 'ran';
+      out.push({ at, step, source: 'claude', kind: 'hook', component: hook.component, plugin: hook.plugin, hookEvent: hook.hookEvent, hookName: hook.hookName, outcome, reason: hook.reasonText, blockReason: hook.blockReason, rewritten: hook.updatedCommand });
+      continue;
+    }
+    if (row.type === 'user' && typeof row.message?.content === 'string') out.push({ at, step, source: 'claude', kind: 'prompt', text: clip(row.message.content) });
+    for (const b of blocksOf(row)) {
+      if (row.type === 'assistant' && b?.type === 'text' && label(b.text)) out.push({ at, step, source: 'claude', kind: 'message', text: b.text });
+      else if (row.type === 'assistant' && b?.type === 'thinking' && label(b.thinking)) out.push({ at, step, source: 'claude', kind: 'thought', text: b.thinking });
+      else if (b?.type === 'tool_use' && label(b.id) && !tools.has(b.id)) {
+        const name = String(b.name ?? 'tool');
+        const e = { at, step, source: 'claude', kind: 'tool', tool: name, command: name === 'Bash' ? String(b.input?.command ?? '') : null, skill: name === 'Skill' ? label(b.input?.skill) : null, input: clip(json(b.input)) };
+        out.push(e);
+        tools.set(b.id, e);
+      } else if (b?.type === 'tool_result' && tools.has(b.tool_use_id) && !tools.get(b.tool_use_id).terminal) settle(tools.get(b.tool_use_id), at, b.is_error === true, resultText(b.content));
+    }
+  }
+  return out;
+}
+
+// ---- reading one run ----
+
+const coverage = (status) => (status === 'complete' ? 'complete' : status === 'partial' ? 'partial' : 'unavailable');
+
+export function readDetail(sources, id) {
+  const { dir, record } = sources;
+  const bindings = object(record?.bindings) ? record.bindings : {};
+  const reported = object(record?.steps) ? record.steps : {};
+  const log = readArchonLog(dir, id, label(record?.workflow), label(record?.workingPath));
+  const claude = claudeSources(record, sources.claudeConfig);
+  const steps = [...new Set([...Object.keys(reported), ...Object.keys(bindings)])];
+  const reads = [];
+  const entries = [];
+  for (const step of steps) {
+    if (resolveStepBinding(step, record).provider !== 'claude') continue;
+    const read = readClaudeStep(step, record, claude);
+    if (read.status === 'not-run') continue;
+    reads.push({ source: `${step} transcript`, status: read.status, coverage: read.coverage, skipped: read.skippedLines, missing: read.missingSessions });
+    if (read.coverage !== 'unavailable') entries.push(...claudeEntries(step, read.rows));
+  }
+  const fromTranscript = new Set(reads.filter((r) => r.coverage !== 'unavailable').map((r) => r.source.replace(/ transcript$/, '')));
+  entries.push(...archonEntries(log.rows, record, fromTranscript));
+  // A stable sort keeps each source's own order among rows with the same or no time.
+  entries.sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+  const evidence = collectRunToolEvidence({ run: id, workflow: label(record?.workflow), task: null, artifacts: dir, record, claudeConfig: sources.claudeConfig });
+  for (const step of entries.map((e) => e.step)) if (!steps.includes(step)) steps.push(step);
+  return {
+    steps, bindings, reported, entries, evidence: new Map(evidence.steps.filter((s) => s.step).map((s) => [s.step, s])),
+    reads: [{ source: 'Archon log', status: log.status, coverage: coverage(log.status), skipped: log.skipped, missing: 0 }, ...reads],
+    usage: object(record?.stepUsage) ? record.stepUsage : {},
+  };
+}
+
+// ---- artifacts ----
+
+export function listArtifacts(dir) {
+  const files = new Map();
+  let cut = false;
+  const walk = (rel) => {
+    let items;
+    try { items = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch { files.set(rel || '.', { rel: rel || '.', problem: 'unreadable folder' }); return; }
+    for (const d of items.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (files.size >= DETAIL_LIMITS.files) { cut = true; return; }
+      const r = rel ? `${rel}/${d.name}` : d.name;
+      if (d.isDirectory()) walk(r);
+      else if (d.isFile()) {
+        try { const st = fs.statSync(path.join(dir, r)); files.set(r, { rel: r, size: st.size, mtime: st.mtime.toISOString() }); } catch { files.set(r, { rel: r, problem: 'unreadable' }); }
+      } else files.set(r, { rel: r, problem: d.isSymbolicLink() ? 'a link, not opened' : 'not a regular file' });
+    }
+  };
+  walk('');
+  return { files, cut };
+}
+
+// The artifact paths each step's tool calls (inputs and command lines) or step record name, first step wins.
+function namedArtifacts(detail, sources) {
+  const prefixes = [...new Set([sources.dir, sources.recorded])].map((p) => `${p}/`).concat(['$ARTIFACTS_DIR/', '${ARTIFACTS_DIR}/']);
+  const named = new Map();
+  const scan = (step, text) => {
+    for (const prefix of prefixes) {
+      let at = text.indexOf(prefix);
+      while (at >= 0) {
+        const rel = text.slice(at + prefix.length).match(/^[^\s'"`;|&<>(){}\\,]+/)?.[0]?.replace(/[.:]+$/, '');
+        if (rel && rel.split('/').every(bareFileName) && !named.has(rel)) named.set(rel, step);
+        at = text.indexOf(prefix, at + prefix.length);
+      }
+    }
+  };
+  for (const e of detail.entries) if (e.kind === 'tool') scan(e.step, `${e.command ?? ''}\n${e.input ?? ''}`);
+  for (const [step, s] of Object.entries(detail.reported)) scan(step, json(s));
+  return named;
+}
+
+// ---- rendering ----
+
+const size = (n) => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
+const took = (ms) => (!Number.isFinite(ms) ? 'not measured' : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+const clock = (at) => (at === null ? 'no time' : new Date(at).toISOString().slice(11, 19));
+const runBase = (project, id) => `/p/${encodeURIComponent(project.key)}/workflows/run/${encodeURIComponent(id)}`;
+const artifactHref = (project, id, rel) => `${runBase(project, id)}/artifact/${rel.split('/').map(encodeURIComponent).join('/')}`;
+
+// One value as the record binds it and as the step reports it: one value when they agree, else both, each unrecorded
+// value named and a difference labelled.
+function pair(bound, said, extra = '') {
+  if (bound && said && bound === said) return `${esc(bound)}${extra}`;
+  const differs = bound && said ? ` ${chip('differs', 'chip differs')}` : '';
+  return `<span class="pair">bound ${esc(bound ?? NR)}${extra}</span><span class="pair">reported ${esc(said ?? NR)}</span>${differs}`;
+}
+
+function modelCell(b, s) {
+  const requested = label(b?.requestedModel), resolved = label(b?.resolvedModel);
+  const extra = resolved && requested && resolved !== requested ? ` <span class="muted">(${esc(resolved)})</span>` : '';
+  return pair(requested ?? resolved, label(s?.model), extra);
+}
+
+const sumOf = (xs) => xs.reduce((a, b) => a + b, 0);
+function toolCell(ev, usage) {
+  if (!ev) return 'no tool evidence';
+  if (ev.sourceCoverage === 'unavailable') return `unavailable (${esc(ev.sourceStatus)})`;
+  const recorded = Number.isInteger(usage?.toolCalls) ? usage.toolCalls : null;
+  const count = ev.calls.length;
+  const note = recorded !== null && recorded !== count ? ` <span class="pair">recorded ${recorded}</span> ${chip(`differs by ${Math.abs(recorded - count)}`, 'chip differs')}` : '';
+  return `${count}${ev.sourceCoverage === 'partial' ? ' <span class="muted">partial</span>' : ''}${note}`;
+}
+
+function stepsTable(detail) {
+  const rows = detail.steps.filter((s) => detail.bindings[s] || detail.reported[s]?.provider || detail.evidence.has(s)).map((s) => {
+    const b = detail.bindings[s], r = detail.reported[s], ev = detail.evidence.get(s);
+    const ok = ev && ev.sourceCoverage !== 'unavailable';
+    return `<tr data-step="${esc(s)}"><td><a href="#step-${esc(s)}">${esc(s)}</a></td><td>${pair(label(b?.provider), label(r?.provider))}</td><td>${modelCell(b, r)}</td><td>${pair(label(b?.effort), label(r?.effort))}</td>
+<td class="num">${toolCell(ev, detail.usage[s])}</td><td class="num">${ok ? ev.calls.filter((c) => c.failed).length : '—'}</td><td class="num">${ok ? esc(took(sumOf(ev.calls.filter((c) => c.durationMs !== null).map((c) => c.durationMs)))) : '—'}</td></tr>`;
+  }).join('');
+  return rows ? table('detail-steps', ['Step', 'Provider', 'Model', 'Effort', 'Tool calls', 'Failed', 'Tool time'], rows) : '<p class="muted">The run record names no model step.</p>';
+}
+
+function totals(detail) {
+  const evs = [...detail.evidence.values()];
+  const read = evs.filter((e) => e.sourceCoverage !== 'unavailable');
+  const calls = read.flatMap((e) => e.calls);
+  const gaps = evs.filter((e) => e.sourceCoverage !== 'complete').map((e) => `${e.step} ${e.sourceCoverage}`);
+  const unmeasured = calls.filter((c) => c.durationMs === null).length;
+  return `<p class="totals">Run: ${calls.length} tool calls · ${calls.filter((c) => c.failed).length} failed · ${esc(took(sumOf(calls.filter((c) => c.durationMs !== null).map((c) => c.durationMs))))}${unmeasured ? ` · ${unmeasured} not measured` : ''}${gaps.length ? ` · <span class="unavailable-inline">not counted: ${esc(gaps.join(', '))}</span>` : ''}</p>`;
+}
+
+function toolRows(ev) {
+  if (!ev) return '<p class="muted">hb metrics extracts no tools for this step.</p>';
+  if (ev.sourceCoverage === 'unavailable') return `<p class="unavailable">Tools unavailable: the ${ev.sourceKind === 'claude-transcript' ? 'transcript' : 'Archon log'} is ${esc(ev.sourceStatus)}.</p>`;
+  const by = new Map();
+  for (const c of ev.calls) {
+    const t = by.get(c.tool) ?? { calls: 0, failed: 0, ms: 0, unmeasured: 0 };
+    t.calls++; if (c.failed) t.failed++;
+    if (c.durationMs === null) t.unmeasured++; else t.ms += c.durationMs;
+    by.set(c.tool, t);
+  }
+  const rows = [...by].map(([tool, t]) => `<tr data-tool="${esc(tool)}"><td>${esc(tool)}</td><td class="num">${t.calls}</td><td class="num">${t.failed}</td><td class="num">${esc(t.calls > t.unmeasured ? took(t.ms) : 'not measured')}</td><td class="num">${t.unmeasured ? `${t.unmeasured} not measured` : '—'}</td></tr>`).join('');
+  return rows ? table('detail-tools', ['Tool', 'Calls', 'Failed', 'Time', 'Unmeasured'], rows) : '<p class="muted">No tool calls.</p>';
+}
+
+function componentRows(ev) {
+  if (!ev || ev.sourceCoverage === 'unavailable') return '';
+  const archon = ev.sourceKind === 'archon-log';
+  const rows = ev.components.map((c) => {
+    const blocked = c.kind !== 'hook' ? '—' : archon ? 'unavailable' : c.blocks ? `${c.blocks} (${esc(c.blockReason ?? 'other')})` : '0';
+    const rewrote = c.kind !== 'hook' ? '—' : archon ? 'unavailable' : String(c.rewrites);
+    return `<tr data-component="${esc(c.component)}" data-kind="${esc(c.kind)}"><td>${esc(c.component)}</td><td>${esc(c.kind)}</td><td class="num">${c.firings ?? c.uses ?? 0}</td><td class="num">${c.kind === 'hook' ? c.allowances : '—'}</td><td class="num">${blocked}</td><td class="num">${rewrote}</td><td class="num">${c.failures}</td></tr>`;
+  }).join('');
+  const skills = ev.loadedSkills ?? [];
+  const plugins = ev.loadedPlugins ?? [];
+  const loads = archon ? '<p class="muted">Loaded skills and plugins: unavailable in the Archon log. Block reasons and rewrites: unavailable, the Archon log records only the hook name, event, status and exit code.</p>'
+    : `<p class="loaded">Skills loaded: ${skills.length ? skills.map((s) => chip(s, 'chip skill')).join(' ') : `<span class="muted">${ev.componentLoadCoverage?.skills === 'unavailable' ? 'not recorded' : 'none'}</span>`}</p><p class="loaded">Plugins loaded: ${plugins.length ? plugins.map((s) => chip(s, 'chip plugin')).join(' ') : `<span class="muted">${ev.componentLoadCoverage?.plugins === 'unavailable' ? 'not recorded' : 'none'}</span>`}</p>`;
+  return `${rows ? table('detail-components', ['Component', 'Kind', 'Fired / used', 'Allowed', 'Blocked', 'Rewrote', 'Failed'], rows) : ''}${loads}`;
+}
+
+const callLine = (e) => `<li data-call="${esc(e.tool)}"${e.failed ? ' class="failed"' : ''}><code>${esc(e.command ?? (e.skill ? `Skill ${e.skill}` : e.tool))}</code> <span class="muted">${e.terminal ? (e.failed ? 'failed' : 'ok') : 'no result'} · ${esc(took(e.durationMs))}</span></li>`;
+
+function stepSections(project, id, detail, attached) {
+  return detail.steps.map((s) => {
+    const ev = detail.evidence.get(s);
+    const own = detail.entries.filter((e) => e.step === s);
+    const calls = own.filter((e) => e.kind === 'tool');
+    const files = attached.filter(([, step]) => step === s);
+    if (!ev && !calls.length && !files.length) return '';
+    const source = ev ? `${ev.sourceKind === 'claude-transcript' ? 'Claude transcript' : 'Archon log'}, ${ev.sourceCoverage}${ev.skippedLines ? `, ${ev.skippedLines} unreadable lines` : ''}${ev.missingSessions ? `, ${ev.missingSessions} sessions missing` : ''}` : 'no tool evidence';
+    return `<details class="step-detail" id="step-${esc(s)}" data-step="${esc(s)}"><summary>${esc(s)} <span class="muted">${esc(source)}</span></summary>
+${toolRows(ev)}${calls.length ? `<ol class="calls">${calls.map(callLine).join('')}</ol>` : ''}${componentRows(ev)}
+${files.length ? `<p class="attached">Artifacts: ${files.map(([rel]) => `<a href="${esc(artifactHref(project, id, rel))}">${esc(rel)}</a>`).join(' ')}</p>` : ''}</details>`;
+  }).join('');
+}
+
+const entryText = (e) => [e.text, e.command, e.tool, e.input, e.output, e.component, e.reason, ...(e.skills ?? []), ...(e.plugins ?? [])].filter(Boolean).join('\n');
+
+function entryBody(e) {
+  switch (e.kind) {
+    case 'message': return `<p class="msg">${esc(clip(e.text))}</p>`;
+    case 'thought': return `<p class="thought">${esc(clip(e.text))}</p>`;
+    case 'prompt': return `<details><summary>prompt</summary><pre>${esc(e.text)}</pre></details>`;
+    case 'tool': return `<details class="tool"><summary><code>${esc(e.command ?? (e.skill ? `Skill ${e.skill}` : e.tool))}</code> <span class="muted">${e.terminal ? (e.failed ? 'failed' : 'ok') : 'no result'} · ${esc(took(e.durationMs))}</span></summary>${e.input ? `<pre class="input">${esc(e.input)}</pre>` : ''}<pre class="output">${esc(e.output ?? 'no output recorded')}</pre></details>`;
+    case 'hook': return e.source === 'claude'
+      ? `<p class="hook">hook ${esc(e.component)}${e.hookName ? ` <span class="muted">${esc(e.hookName)}</span>` : ''}: <strong class="o-${esc(e.outcome)}">${esc(e.outcome)}</strong>${e.reason ? ` · ${esc(e.reason)}` : ''}${e.rewritten ? ` · <code>${esc(e.rewritten)}</code>` : ''}</p>`
+      : `<p class="hook">hook ${esc(e.component)}: ${esc(e.outcome)} <span class="muted">(block reason and rewrite unavailable in the Archon log)</span></p>`;
+    case 'loaded': return `<p class="loaded">loaded ${[...e.skills.map((s) => chip(s, 'chip skill')), ...e.plugins.map((p) => chip(p, 'chip plugin'))].join(' ')}</p>`;
+    case 'output': return `<details${e.failed ? ' class="failed"' : ''}><summary>${esc(e.text)}</summary><pre class="output">${esc(e.output || 'no output recorded')}</pre></details>`;
+    case 'subtask': return `<p class="msg">subtask: ${esc(clip(e.text))}</p>`;
+    default: return `<p class="muted">${esc(e.kind === 'start' ? 'started' : e.kind === 'complete' ? 'completed' : `error ${e.text}`)}</p>`;
+  }
+}
+
+function logSection(detail, q) {
+  const needle = q.toLowerCase();
+  const hits = needle ? detail.entries.filter((e) => entryText(e).toLowerCase().includes(needle)) : detail.entries;
+  const shown = hits.slice(0, DETAIL_LIMITS.entries);
+  const count = needle ? `${hits.length} of ${detail.entries.length} entries match` : `${detail.entries.length} entries`;
+  const cut = hits.length > shown.length ? ` · first ${shown.length} shown, search to narrow` : '';
+  const sources = detail.reads.map((r) => `<li class="${r.coverage === 'complete' ? 'ok' : 'unavailable'}">${esc(r.source)}: ${esc(r.status)}${r.skipped ? `, ${r.skipped} unreadable lines` : ''}${r.missing ? `, ${r.missing} sessions missing` : ''}</li>`).join('');
+  return `<section class="run-detail" id="log"><h2>Log</h2><ul class="sources">${sources}</ul>
+<form class="search" method="get" action="#log"><input type="search" name="q" value="${esc(q)}" placeholder="Search the log" aria-label="Search the log"><button type="submit">Search</button></form>
+<p class="muted">${esc(count + cut)}</p><ol class="log">${shown.map((e) => `<li class="e e-${esc(e.kind)}" data-step="${esc(e.step)}" data-kind="${esc(e.kind)}"><time>${clock(e.at)}</time><span class="e-step">${esc(e.step)}</span><div class="e-body">${entryBody(e)}</div></li>`).join('')}</ol></section>`;
+}
+
+function artifactsSection(project, id, listing, named) {
+  const rows = [...listing.files.values()].map((f) => {
+    const step = named.get(f.rel);
+    return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : esc(f.mtime.slice(0, 19).replace('T', ' '))}</td><td>${step ? `<a href="#step-${esc(step)}">${esc(step)}</a>` : '<span class="muted">unattached</span>'}</td></tr>`;
+  });
+  for (const [rel, step] of named) if (!listing.files.has(rel)) rows.push(`<tr data-file="${esc(rel)}" class="missing"><td>${esc(rel)}</td><td class="num">missing</td><td></td><td><a href="#step-${esc(step)}">${esc(step)}</a></td></tr>`);
+  return `<section class="run-detail" id="artifacts"><h2>Artifacts</h2>${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}${rows.length ? table('detail-artifacts', ['File', 'Size', 'Modified (UTC)', 'Step'], rows.join('')) : '<p class="muted">The artifacts folder is empty.</p>'}</section>`;
+}
+
+// The detail sections under a run's page. `row` is the run's verdict row; `q` the log search.
+export function runDetail(project, id, { row, readRecord, q = '' }) {
+  const sources = runSources(project, id, row, readRecord);
+  if (sources.refused) return `<section class="run-detail"><h2>Run detail</h2><p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p></section>`;
+  const detail = readDetail(sources, id);
+  const listing = listArtifacts(sources.dir);
+  const named = namedArtifacts(detail, sources);
+  const attached = [...named].filter(([rel]) => listing.files.has(rel));
+  const record = sources.record ? '' : `<p class="unavailable">The run record is ${esc(sources.recordStatus)}: steps, bindings and tool totals are not recorded.</p>`;
+  return `<section class="run-detail" id="steps"><h2>Steps</h2>${record}${stepsTable(detail)}${totals(detail)}${stepSections(project, id, detail, attached)}</section>
+${logSection(detail, q)}${artifactsSection(project, id, listing, named)}`;
+}
+
+// ---- the artifact viewer ----
+
+export function jsonTree(v, depth = 0) {
+  if ((Array.isArray(v) || object(v)) && depth < DETAIL_LIMITS.depth) {
+    const items = Array.isArray(v) ? v.map((x, i) => [i, x]) : Object.entries(v);
+    if (!items.length) return `<span class="j-empty">${Array.isArray(v) ? '[]' : '{}'}</span>`;
+    return `<details class="j"${depth < 2 ? ' open' : ''}><summary>${Array.isArray(v) ? `[${items.length}]` : `{${items.length}}`}</summary><ul>${items.map(([k, x]) => `<li><span class="j-key">${esc(k)}</span>: ${jsonTree(x, depth + 1)}</li>`).join('')}</ul></details>`;
+  }
+  return `<span class="j-${v === null ? 'null' : typeof v}">${esc(JSON.stringify(v))}</span>`;
+}
+
+// Markdown as formatted text: headings, lists, quotes, code blocks, inline code and bold. Raw HTML stays text, and a
+// link keeps its text only.
+export function markdown(src) {
+  const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  const out = [];
+  let para = [], list = null, code = null;
+  const flush = () => {
+    if (para.length) out.push(`<p>${inline(para.join(' '))}</p>`);
+    if (list) out.push(`<${list.tag}>${list.items.map((i) => `<li>${inline(i)}</li>`).join('')}</${list.tag}>`);
+    para = []; list = null;
+  };
+  for (const line of src.split('\n')) {
+    if (code !== null) {
+      if (/^\s*```/.test(line)) { out.push(`<pre>${esc(code.join('\n'))}</pre>`); code = null; } else code.push(line);
+      continue;
+    }
+    if (/^\s*```/.test(line)) { flush(); code = []; continue; }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    const li = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+    if (h) { flush(); out.push(`<h${h[1].length + 1}>${inline(h[2])}</h${h[1].length + 1}>`); } else if (li) {
+      const tag = /\d/.test(li[1]) ? 'ol' : 'ul';
+      if (para.length || list?.tag !== tag) flush();
+      list ??= { tag, items: [] };
+      list.items.push(li[2]);
+    } else if (!line.trim()) flush();
+    else if (list && /^\s+/.test(line)) list.items[list.items.length - 1] += ` ${line.trim()}`;
+    else { if (list) flush(); para.push(line.replace(/^>\s?/, '')); }
+  }
+  if (code !== null) out.push(`<pre>${esc(code.join('\n'))}</pre>`);
+  flush();
+  return `<div class="md">${out.join('\n')}</div>`;
+}
+
+function textView(text, q) {
+  const lines = text.split('\n');
+  const needle = q.toLowerCase();
+  const shown = lines.map((l, i) => [i + 1, l]).filter(([, l]) => !needle || l.toLowerCase().includes(needle));
+  const form = `<form class="search" method="get"><input type="search" name="q" value="${esc(q)}" placeholder="Search this file" aria-label="Search this file"><button type="submit">Search</button></form>`;
+  return `${form}<p class="muted">${needle ? `${shown.length} of ${lines.length} lines match` : `${lines.length} lines`}</p><pre class="text">${shown.map(([n, l]) => `<span class="ln">${n}</span>${esc(l)}`).join('\n')}</pre>`;
+}
+
+// One artifact of the selected run, read-only. Null (the page answers 404) for a path outside the run's listed files.
+export function artifactView(project, id, rel, { row, readRecord, q = '' }) {
+  if (!rel.length || !rel.every(bareFileName)) return null;
+  const sources = runSources(project, id, row, readRecord);
+  if (sources.refused) return null;
+  const name = rel.join('/');
+  const listed = listArtifacts(sources.dir).files.get(name);
+  if (!listed) return null;
+  const head = `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / <a href="${esc(runBase(project, id))}#artifacts">${esc(id.slice(0, 8))}</a> / ${esc(name)}</p>
+<h1>${esc(rel.at(-1))}</h1>`;
+  if (listed.problem) return `${head}<p class="unavailable">${esc(name)} is not shown: ${esc(listed.problem)}.</p>`;
+  let text, cut = false;
+  try {
+    const file = path.join(sources.dir, ...rel);
+    if (!isInsideDir(real(file), sources.dir)) return null;
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(Math.min(listed.size, DETAIL_LIMITS.fileBytes));
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      text = buf.subarray(0, n).toString('utf8');
+      cut = listed.size > n;
+    } finally { fs.closeSync(fd); }
+  } catch (e) { return `${head}<p class="unavailable">${esc(name)} is unreadable${e.code ? ` (${esc(e.code)})` : ''}.</p>`; }
+  const meta = `<p class="muted">${esc(size(listed.size))} · modified ${esc(listed.mtime.slice(0, 19).replace('T', ' '))} UTC · read-only${cut ? ` · first ${esc(size(DETAIL_LIMITS.fileBytes))} shown` : ''}</p>`;
+  let body;
+  if (/\.json$/i.test(name) && !cut) {
+    try { body = `<div class="json">${jsonTree(JSON.parse(text))}</div>`; } catch { body = `<p class="unavailable">Not valid JSON; shown as text.</p>${textView(text, q)}`; }
+  } else body = /\.md$/i.test(name) && !q ? markdown(text) : textView(text, q);
+  return `${head}${meta}<section class="viewer">${body}</section>`;
+}
+
+export const DETAIL_STYLE = `
+.run-detail{margin:18px 0 0;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.run-detail h2{margin:0 0 12px;font-size:17px}
+table.detail-steps,table.detail-tools,table.detail-components,table.detail-artifacts{width:100%;border-collapse:collapse;font-size:13px;margin:0 0 10px}
+.run-detail th,.run-detail td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}.run-detail th{color:var(--muted);font-weight:650}
+.run-detail td.num{font-variant-numeric:tabular-nums}
+.pair{display:block}.chip.differs{background:var(--warn-bg);color:var(--warn)}.chip.skill,.chip.plugin{background:var(--accent-soft);color:var(--accent)}
+.totals{margin:6px 0 12px;font-size:13px}.unavailable-inline{color:var(--warn)}
+.step-detail{border-top:1px solid var(--line);padding:8px 0}.step-detail>summary{cursor:pointer;font-weight:650;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+.calls{margin:6px 0;padding-left:22px;font-size:12.5px}.calls li.failed code,.o-blocked,.o-failed{color:#b91c1c}.o-rewrote{color:var(--accent)}
+.loaded,.attached{font-size:13px;margin:6px 0}
+.sources{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:12px}.sources li{padding:2px 8px;border-radius:7px;background:var(--panel-2)}.sources li.unavailable{margin:0}
+.search{display:flex;gap:8px;margin:0 0 8px}.search input{flex:1;max-width:420px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}
+.search button{padding:6px 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);color:var(--text);font:inherit;cursor:pointer}
+.log{list-style:none;margin:0;padding:0;font-size:13px}.log .e{display:grid;grid-template-columns:70px 160px 1fr;gap:10px;padding:5px 0;border-bottom:1px solid var(--line)}
+.log time{color:var(--muted);font-variant-numeric:tabular-nums}.e-step{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
+.e-body p{margin:0}.msg{white-space:pre-wrap}.thought{white-space:pre-wrap;color:var(--muted);font-style:italic}
+.e-body pre,.viewer pre{margin:6px 0 0;padding:8px 10px;background:var(--panel-2);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:480px;overflow:auto}
+.e-body summary{cursor:pointer}.e-body details.failed>summary,.e-tool details.tool .muted{color:inherit}
+.viewer{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.viewer pre.text{max-height:none}.ln{display:inline-block;width:48px;color:var(--muted);user-select:none}
+.json ul{list-style:none;margin:0;padding-left:18px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}.j-key{color:var(--accent)}.j-string{color:#15803d}.j-number,.j-boolean{color:#b45309}.j-null{color:var(--muted)}
+.md{max-width:860px;line-height:1.55}.md code{padding:1px 5px;border-radius:5px;background:var(--panel-2);font-size:12.5px}
+tr.missing td{color:var(--warn)}
+@media (max-width:760px){.log .e{grid-template-columns:auto 1fr}.log .e-body{grid-column:1/-1}.run-detail{overflow-x:auto}.run-detail table{min-width:640px}.run-detail td,.run-detail th{overflow-wrap:normal}}
+`;

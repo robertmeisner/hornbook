@@ -8,7 +8,7 @@ import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { preflightReport, prepareRun, verifyRun } from '../src/archon.mjs';
-import { continuationProfile, profileRecord, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
+import { continuationProfile, profileRecord, resolveAccounts, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
 
@@ -37,7 +37,8 @@ function project({ runtime = 'profile-selection', capable = true } = {}) {
   const rel = path.join(p, '.harness/releases/test');
   const subFolder = path.join(root, 'claude-sub');
   fs.mkdirSync(subFolder, { recursive: true });
-  writeFile(path.join(subFolder, '.credentials.json'), JSON.stringify({ account: 'sub-account' }));
+  writeFile(path.join(subFolder, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic-token-1' } }));
+  writeFile(path.join(subFolder, '.claude.json'), JSON.stringify({ numStartups: 1, oauthAccount: { accountUuid: 'uuid-sub-account' } }));
   const sub = profile('sub', subFolder, SUB_MODEL, { claude: { claudeConfigDir: subFolder } });
   const work = profile('work', null, WORK_MODEL, { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'WORK_CLAUDE_KEY' } } } });
   for (const [def, model] of [[sub, SUB_MODEL], [work, WORK_MODEL]]) {
@@ -243,7 +244,23 @@ test('profile recovery: a continuation holds before authentication when its refe
   // A folder whose login changed behind the same path also holds: the folder name alone is not the account.
   const folder = profileRecord(resolveRunProfile(release, rel, { workflow: 'demo', requested: 'sub', steps, env: env() }), 'src');
   assert.equal(folder.accounts[0].reference, subFolder);
-  writeFile(path.join(subFolder, '.credentials.json'), JSON.stringify({ account: 'someone-else' }));
+  // The same account keeps its id when the CLI restarts or refreshes its token: only the account itself is compared.
+  writeFile(path.join(subFolder, '.claude.json'), JSON.stringify({ numStartups: 9, projects: { x: 1 }, oauthAccount: { accountUuid: 'uuid-sub-account' } }));
+  writeFile(path.join(subFolder, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic-token-2' } }));
+  assert.ok(continuationProfile(release, rel, folder, env()));
+  // A Codex home keeps its id across a token refresh too, and a missing account id cannot establish an account.
+  const home = path.join(path.dirname(subFolder), 'codex-home');
+  const codex = (token, accountId) => writeFile(path.join(home, 'auth.json'), JSON.stringify({ tokens: { access_token: token, ...(accountId && { account_id: accountId }) } }));
+  const codexId = () => resolveAccounts('x', { accounts: { codex: { codexHome: home } } })[0].accountId;
+  codex('a', 'acct-1');
+  const first = codexId();
+  codex('b', 'acct-1');
+  assert.equal(codexId(), first);
+  codex('b', 'acct-2');
+  assert.notEqual(codexId(), first);
+  codex('b', null);
+  assert.throws(codexId, /cannot be established/);
+  writeFile(path.join(subFolder, '.claude.json'), JSON.stringify({ numStartups: 10, oauthAccount: { accountUuid: 'uuid-someone-else' } }));
   assert.throws(() => continuationProfile(release, rel, folder, env()),
     /run is held: the claude reference .* now resolves to a different account/);
 });

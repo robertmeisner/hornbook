@@ -5,8 +5,9 @@ import { git, tip } from '../components/backlog/lib/ledger.mjs';
 import { LOG_FILE, replay } from '../components/backlog/lib/optimisation.mjs';
 import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import {
-  DAY, DATE_LIMIT, NS_PER_MS, bucketKey, cells, countWindow, iso, metricCatalogue, readMetricSources, representable, timestamp,
+  DAY, DATE_LIMIT, NS_PER_MS, bucketKey, cells, iso, metricCatalogue, readMetricSources, representable, timestamp,
 } from './metrics.mjs';
+import { cohortSummary, cohortWindow, observedKind } from './metrics-cohorts.mjs';
 import { bareFileName } from './util.mjs';
 
 const DEFAULT_DAYS = 7n;
@@ -93,8 +94,10 @@ function pair(before, after, by, outside) {
   const place = (side, row) => {
     const { since, until, ...other } = row.dimensions;
     const bucket = since === undefined ? null : { since, until };
-    const key = dimsKey({ ...other, measure: row.measureId, ...(bucket && { bucket: String(bucketKey(timestamp(since), by)) }) });
-    const entry = entries.get(key) ?? { measureId: row.measureId, dimensions: other, bucket: bucket && { before: null, after: null }, before: null, after: null };
+    const key = dimsKey({ ...other, measure: row.measureId, ...(row.cohort !== undefined && { cohort: row.cohort }), ...(row.size !== undefined && { size: row.size }),
+      ...(bucket && { bucket: String(bucketKey(timestamp(since), by)) }) });
+    const entry = entries.get(key) ?? { measureId: row.measureId, dimensions: other, cohort: row.cohort, size: row.size,
+      bucket: bucket && { before: null, after: null }, before: null, after: null };
     entry[side] = row;
     if (bucket) entry.bucket[side] = bucket;
     entries.set(key, entry);
@@ -115,11 +118,15 @@ function pair(before, after, by, outside) {
     };
     const [b, a] = [side('before'), side('after')];
     const out = { measureId: entry.measureId, unit: metricCatalogue[entry.measureId]?.unit ?? null, dimensions: entry.dimensions,
+      ...(entry.cohort !== undefined && { cohort: entry.cohort }), ...(entry.size !== undefined && { size: entry.size }),
       ...(entry.bucket && { bucket: entry.bucket }), before: b, after: a, difference: null, reason: null };
     const model = isModel(entry);
-    if (!b || !a) {
+    if (entry.cohort === 'unknown' || entry.cohort === 'mixed') {
+      out.reason = `${entry.cohort} cohort: no like-for-like comparison`;
+    } else if (!b || !a) {
       const other = model && models[b ? 'after' : 'before'].has(scopeOf(entry.dimensions, entry.measureId));
-      out.reason = other ? 'the other side has other models; no model class or effort equivalence is recorded'
+      const changed = entry.cohort !== undefined && entry.cohort !== 'none';
+      out.reason = changed ? `cohort change: this cohort has rows in the ${b ? 'before' : 'after'} window only` : other ? 'the other side has other models; no model class or effort equivalence is recorded'
         : `no ${b ? 'after' : 'before'} row to pair with`;
     } else if (!b.complete || !a.complete) {
       out.reason = `${[['before', b], ['after', a]].filter(([, s]) => !s.complete).map(([n]) => n).join(' and ')} evidence incomplete`;
@@ -141,9 +148,9 @@ function pair(before, after, by, outside) {
 // projects: [{ project, activation }]. now: milliseconds since the epoch, the end of everything observed.
 export function compareReport(projects, change, by, now) {
   const nowNs = BigInt(now) * NS_PER_MS;
-  const measures = Object.fromEntries(Object.entries(metricCatalogue).map(([id, { name, definition, unit, source }]) => [id, { name, definition, unit, source }]));
+  const measures = Object.fromEntries(Object.entries(metricCatalogue).map(([id, { name, definition, unit, source }]) => [id, { name, definition, unit, source, observed: observedKind(id) }]));
   return {
-    schemaVersion: 1, measures, change: { selector: change.text, windowDays: change.days },
+    schemaVersion: 2, measures, change: { selector: change.text, windowDays: change.days },
     projects: projects.map(({ project, activation }) => {
       const anchor = resolveAnchor(project, change, activation);
       const windows = anchor.at === undefined ? null : windowsAround(anchor.at, change.span);
@@ -157,12 +164,12 @@ export function compareReport(projects, change, by, now) {
         const from = ledgerRow(measureId) ? starts.ledger : starts.journal;
         return from === null || since < from || until > nowNs;
       };
-      const [before, after] = [windows.previous, windows.current].map((w) => countWindow(sources, w, by));
+      const [before, after] = [windows.previous, windows.current].map((w) => cohortWindow(sources, w, by));
       return {
         project, coverage: sources.coverage,
         anchor: { status: 'available', at: iso(anchor.at), source: anchor.source },
         observed: { journalSince: starts.journal === null ? null : iso(starts.journal), ledgerSince: starts.ledger === null ? null : iso(starts.ledger), until: iso(nowNs) },
-        before, after, comparisons: pair(before, after, by, outside),
+        ...cohortSummary(sources, [before, after]), before, after, comparisons: pair(before, after, by, outside),
       };
     }),
   };
@@ -183,16 +190,17 @@ export function formatChange(report) {
       continue;
     }
     lines.push(`Anchor | ${p.anchor.at} | ${p.anchor.source}`,
+      `Cohort change | only after: ${p.cohortChange.onlyCurrent.length ? p.cohortChange.onlyCurrent.map(textLabel).join(', ') : 'none'} | only before: ${p.cohortChange.onlyPrevious.length ? p.cohortChange.onlyPrevious.map(textLabel).join(', ') : 'none'}`,
       `Before | [${p.before.since}, ${p.before.until})`, `After | [${p.after.since}, ${p.after.until})`,
       `Observed | run journal from ${p.observed.journalSince ?? 'unknown'}, ledger from ${p.observed.ledgerSince ?? 'unknown'}, until ${p.observed.until}`,
-      'Measure | Group | Scope | Unit | Before value | Before sample | Before coverage | After value | After sample | After coverage | Difference | Note');
+      'Measure | Cohort | Group | Scope | Unit | Before value | Before sample | Before coverage | After value | After sample | After coverage | Difference | Note');
     for (const c of p.comparisons) {
-      const [, group, scope] = cells({ measureId: c.measureId, dimensions: c.dimensions, value: null, sampleSize: 0, eligibleCount: null, sourceCoverage: '' });
+      const [, group, scope] = cells({ measureId: c.measureId, dimensions: c.dimensions, size: c.size, value: null, sampleSize: 0, eligibleCount: null, sourceCoverage: '' });
       const spans = c.bucket && ['before', 'after'].filter((n) => c.bucket[n]).map((n) => `${n} ${c.bucket[n].since} to ${c.bucket[n].until}`).join('; ');
       const bare = !Object.keys(c.dimensions).length;
       const note = c.difference === null ? `difference unavailable: ${c.reason}`
         : c.model ? `class ${textLabel(c.model.class)}, effort ${textLabel(c.model.beforeEffort)} to ${textLabel(c.model.afterEffort)}` : '';
-      lines.push([c.measureId, c.bucket ? (bare ? 'UTC bucket' : `${group}, UTC bucket`) : group, c.bucket ? (bare ? spans : `${scope}, ${spans}`) : scope,
+      lines.push([c.measureId, c.cohort === undefined ? '–' : textLabel(c.cohort), c.bucket ? (bare ? 'UTC bucket' : `${group}, UTC bucket`) : group, c.bucket ? (bare ? spans : `${scope}, ${spans}`) : scope,
         c.unit, ...sideText(c.before), ...sideText(c.after), c.difference === null ? 'unavailable' : signed(c.difference), note].join(' | '));
     }
   }

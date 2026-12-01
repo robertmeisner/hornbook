@@ -204,6 +204,7 @@ test('AC 1: Codex command statistics deduplicate repeated terminals, keep unterm
   const cur = data.projects[0].current;
   const gitRow = cur.tools.find((r) => r.tool === 'git');
   assert.deepEqual(gitRow, {
+    cohort: 'unknown',
     tool: 'git',
     calls: 3,
     failures: 1,
@@ -1011,7 +1012,7 @@ test('in-process metricsReport and formatMetrics match CLI output and handle emp
   const sources = [{ project: f.project, sources: readMetricSources(f.project) }];
   const windows = metricWindows({ since: '2026-11-01', until: '2026-11-08' });
   const report = metricsReport(sources, windows);
-  assert.equal(report.schemaVersion, 1);
+  assert.equal(report.schemaVersion, 2);
   assert.equal(report.projects[0].current.tools.length, 0);
   assert.equal(report.projects[0].current.components.length, 0);
   assert.equal(report.projects[0].current.rows.find((r) => r.measureId === 'tools.calls').value, 0);

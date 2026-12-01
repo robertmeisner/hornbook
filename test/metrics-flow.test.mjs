@@ -677,8 +677,8 @@ test('DoD #1 private route ignores origin decoy, stays write-free offline, and r
   assert.ok(pp.coverage.ledger, 'ledger coverage must be reported');
   assert.equal(pp.coverage.ledger.route, 'private');
   assert.equal(findRow(pp.current, 'flow.throughput').value, 1);
-  assert.match(privText, /^flow\.throughput \| Total \| all tasks \| 1 \| 1 \| 1 \| complete$/m);
-  assert.match(privText, /^flow\.lead_time \| Total \| all tasks \| 7200000 \| 1 \| 1 \| complete$/m);
+  assert.match(privText, /^flow\.throughput \| Total, Size \| all tasks, [A-Za-z]+ \| 1 \| 1 \| 1 \| complete$/m);
+  assert.match(privText, /^flow\.lead_time \| Total, Size \| all tasks, [A-Za-z]+ \| 7200000 \| 1 \| 1 \| complete$/m);
 
   // 2. Incomplete (shallow) history + backward committer timestamp + missing authority evidence
   const gaps = makeLedgerFixture('dod-gaps', {

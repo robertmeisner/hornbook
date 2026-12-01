@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveLimits } from './limits.mjs';
 import { PROVIDER_TABLE, modelSets } from './models.mjs';
+import { modelClassesProblem } from './model-classes.mjs';
 import { ALLOWED } from './retrospect.mjs';
 import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
 import { baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
@@ -392,6 +393,10 @@ export function validate(m, MANIFEST = 'the manifest') {
   if (m.modelSet != null) {
     if (typeof m.modelSet !== 'string') fail('modelSet must be a set name or null');
     if (!modelSets().includes(m.modelSet)) fail(`modelSet ${m.modelSet} is not a model set; use one of ${modelSets().join(', ')}`);
+  }
+  if (m.modelClasses !== undefined) {
+    const problem = modelClassesProblem(m.modelClasses);
+    if (problem) fail(problem);
   }
   if (m.providerProfiles !== undefined) {
     checkProviderProfiles(m.providerProfiles, MANIFEST, { ...PROVIDER_TABLE.pi.keys, ...(m.providers?.pi?.keys ?? {}) });

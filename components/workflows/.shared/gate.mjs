@@ -952,10 +952,58 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup, 
   return record;
 }
 
-// baselineFor(failures) answers the baseline record for the failing identities that get a classification.
-async function classify(root, tiers, results, seconds, env, baselineFor) {
+// Touch evidence for the `regression` and `flaky` labels (DH-1240), read in the checked worktree: the files the change from the
+// claim baseline adds, deletes, modifies or retypes, and the regular files of HEAD. `base` is usable only as a 40-character
+// commit that is an ancestor of HEAD. Returns { diff, files } with null for an unreadable part, so every answer is null.
+const CLOSURE_FILES = 200, CLOSURE_SPECIFIERS = 2000;
+function touchContext(base) {
+  const out = (...a) => { const r = spawnHidden('git', a, { encoding: 'utf8', maxBuffer: 1 << 28 }); return r.status === 0 ? r.stdout : null; };
+  if (!/^[0-9a-f]{40}$/.test(base ?? '') || out('cat-file', '-t', base)?.trim() !== 'commit' || git('merge-base', '--is-ancestor', base, 'HEAD').status !== 0) return { diff: null, files: null };
+  const diff = out('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=ADMT', base, 'HEAD', '--');
+  const tree = out('-c', 'core.quotePath=false', 'ls-tree', '-r', '-z', 'HEAD');
+  const files = tree === null ? null : new Set(tree.split('\0').flatMap((e) => { const m = /^(100644|100755) blob [0-9a-f]+\t(.+)$/s.exec(e); return m ? [m[2]] : []; }));
+  return { diff: diff === null ? null : new Set(diff.split('\n').filter(Boolean)), files };
+}
+
+// true when the identity's file or a module its relative imports reach is in the diff, false when the walk finished under the
+// caps and nothing is, null when the identity is no repository file, the base is unusable or a cap was reached.
+// shortcut: a text read of import, export-from and require literals; a dynamic or computed specifier is not followed, which only
+// keeps a failure labelled `regression`, never `flaky`.
+function touchedBy(id, { diff, files }) {
+  if (!diff || !files || typeof id !== 'string' || id.includes('\\') || id.includes('\0') || path.posix.isAbsolute(id)) return null;
+  const start = path.posix.normalize(id);
+  if (start === '.' || start === '..' || start.startsWith('../') || !files.has(start)) return null;
+  const seen = new Set([start]), queue = [start];
+  let specifiers = 0, capped = false;
+  for (let read = 0; queue.length; read++) {
+    if (read >= CLOSURE_FILES) { capped = true; break; }
+    const current = queue.shift();
+    if (!files.has(current)) continue;
+    let text;
+    try { text = fs.readFileSync(current, 'utf8'); } catch { return null; }
+    const found = [...text.matchAll(/\b(?:import|export)\b[^;'"`]*?\bfrom\s*(['"])([^'"\n]+)\1/g), ...text.matchAll(/\bimport\s*(['"])([^'"\n]+)\1/g), ...text.matchAll(/\brequire\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g)].map((m) => m[2]);
+    specifiers += found.length;
+    if (specifiers > CLOSURE_SPECIFIERS) { capped = true; break; }
+    for (const spec of found) {
+      if (!/^\.\.?(?:\/|$)/.test(spec)) continue;
+      const target = path.posix.join(path.posix.dirname(current), spec);
+      if (target === '..' || target.startsWith('../')) continue;
+      const member = files.has(target) || path.posix.extname(spec) ? target : ['.js', '.mjs', '.cjs', '.ts'].map((x) => target + x).find((x) => files.has(x)) ?? target;
+      if (!seen.has(member)) { seen.add(member); queue.push(member); }
+    }
+  }
+  if ([...seen].some((x) => diff.has(x))) return true;
+  return capped ? null : false;
+}
+
+// baselineFor(failures) answers the baseline record for the failing identities that get a classification. `folder` is the gate
+// step's own folder under the run, so a later step or fix round never overwrites the evidence a recovered record names.
+// A check whose every named failing test passed at the claim baseline and passes alone counts as passed (DH-1240): the record
+// keeps the suite's exit in suiteExitCode and the tests in loadSensitive.
+async function classify(root, tiers, results, seconds, env, baselineFor, { folder = 'required-check', owesSuite = false } = {}) {
   const dir = path.resolve(root, 'classification');
-  fs.mkdirSync(dir, { recursive: true });
+  const own = path.join(dir, folder);
+  fs.mkdirSync(own, { recursive: true });
   const evidence = [];
   const failures = [];
   for (const check of results.filter((x) => x.exitCode !== 0)) {
@@ -969,37 +1017,58 @@ async function classify(root, tiers, results, seconds, env, baselineFor) {
   const asked = failures.slice(0, 20).filter((x) => !outsideCheckout(x.id));
   const baseline = asked.length ? await baselineFor(asked) : { reason: null, identities: [] };
   if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
+  let touch = null;
+  const items = [];
   for (const [i, { check, id }] of failures.entries()) {
     const item = { check: check.name, id, classification: 'unknown', baseline: null, isolated: null };
     item.baseline = baseline.identities.find((x) => x.check === check.name && x.id === id)?.status ?? null;
     if (i < 20) {
-      const log = path.join(dir, `${i}.log`);
-      const res = await runCheck(`isolated-${i}`, singleTestCommand(tiers, id), env, seconds);
-      fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
-      item.isolated = { exitCode: res.status, timedOut: res.timedOut, log };
+      const log = path.join(own, `${i}.log`), file = path.join(own, `${i}.json`);
+      fs.rmSync(file, { force: true }); fs.rmSync(log, { force: true });
+      const { res, durationMs } = await runRecorded(`isolated-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, log);
+      item.isolated = { exitCode: res.status, timedOut: res.timedOut, log, results: file, durationMs };
       if (outsideCheckout(id)) item.reason = 'the identity is a path outside the baseline checkout, so it is not run at the baseline';
       if (res.status !== null && !res.timedOut) {
         if (item.baseline === 'failed') item.classification = 'baseline';
-        else if (item.baseline === 'passed' && res.status === 0) item.classification = 'suite-only';
-        else if (item.baseline === 'passed') item.classification = 'regression';
+        else if (item.baseline === 'passed' && res.status === 0) {
+          // Its own passing result is the evidence: an exit 0 without it proves nothing, as in the lane.
+          if (testResults(file)?.find((x) => x.id === id)?.status === 'passed') item.classification = 'suite-only';
+          else item.reason = 'the isolated run exited 0 but its own results file has no passed entry for the test';
+        } else if (item.baseline === 'passed') {
+          touch ??= touchContext(baseline.baseline);
+          item.touched = touchedBy(id, touch);
+          item.classification = item.touched === false ? 'flaky' : 'regression';
+        }
       }
     } else item.reason = '20 isolated rerun limit reached';
     // Each label says whose failure it is (DH-148), so a builder does not repair a failure its change did not cause.
     item.guidance = {
       baseline: 'Failed at the claim baseline too: this change did not cause it. Do not repair it unless the task covers it; when it keeps the checks failing, report it as a coordinator: item that names the test.',
-      'suite-only': 'Passed at the claim baseline and passes when run alone: load-sensitive, or dependent on test order or shared state. Repair it only when this change added that state or load; otherwise leave the code as it is and report again, which runs the checks again.',
+      'suite-only': 'Passed at the claim baseline and passes when run alone: load-sensitive, or dependent on test order or shared state. Repair it only when this change added that state or load; otherwise leave the code as it is. When every failing test of a check passes alone, the check counts as passed and the test is recorded under loadSensitive.',
       regression: 'Passed at the claim baseline and fails when run alone: caused by this change. Repair it first.',
+      flaky: 'Passed at the claim baseline and fails when run alone, but this change does not touch the test or the modules it imports. Do not repair it. Report a coordinator: item that names the test and asks for a retry, which runs the checks again.',
       unknown: 'Inspect logs and restore missing or ambiguous evidence.',
     }[item.classification];
     evidence.push(item);
+    items.push(item);
   }
   const output = { baseline: { reason: baseline.reason, identities: baseline.identities }, evidence, limitReached: failures.length > 20 };
   fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(output, null, 2));
   console.log(`failure classifications: ${path.join(dir, 'results.json')}${output.limitReached ? ' (20 rerun limit reached)' : ''}`);
-  const LABELS = { regression: 'caused by this change', baseline: 'failed before this change', 'suite-only': 'passes alone: load-sensitive or shared state', unknown: 'cause not established' };
+  const LABELS = { regression: 'caused by this change', flaky: 'fails alone but this change does not touch it', baseline: 'failed before this change', 'suite-only': 'passes alone: load-sensitive or shared state', unknown: 'cause not established' };
   for (const [label, meaning] of Object.entries(LABELS)) {
     const ids = evidence.filter((x) => x.classification === label).map((x) => x.id ?? x.check);
     if (ids.length) console.log(`${ids.length} ${label} (${meaning}): ${ids.slice(0, 5).map(oneLine).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`);
+  }
+  // A check with at least one named failing test counts as passed only when every one of them passes alone (DH-1240).
+  for (const check of new Set(failures.map((x) => x.check))) {
+    const mine = items.filter((x) => x.check === check.name);
+    if (!mine.every((x) => x.classification === 'suite-only')) continue;
+    check.suiteExitCode = check.exitCode;
+    check.exitCode = 0;
+    if (owesSuite) check.wholeSuiteOwed = true;
+    check.loadSensitive = mine.map((x) => ({ id: x.id, log: x.isolated.log, results: x.isolated.results, durationMs: x.isolated.durationMs }));
+    console.log(`recovered ${check.name}: ${mine.length} failing test${mine.length === 1 ? '' : 's'} passed before this change and pass alone, so the check counts as passed (suite exit ${check.suiteExitCode}); file them as flaky tests: ${mine.slice(0, 5).map((x) => oneLine(x.id)).join(', ')}${mine.length > 5 ? ` and ${mine.length - 5} more` : ''}`);
   }
 }
 
@@ -1289,7 +1358,9 @@ async function checks(outDir, step = null, flag) {
     if (stop) { blockedBy = { step, check: name, ...stop, head, tree, log }; break; }
   }
   if (tiers && step !== 'implement' && !blockedBy && results.some((r) => r.exitCode !== 0)) {
-    await classify(root, tiers, results, seconds, env, (failures) => baselineEvidence(root, tiers, release, seconds, process.env, checkSetup, failures));
+    // The evidence folder is the step's own under the run: post-fix/<n> for a fix round, else the step name.
+    const folder = step === 'post-fix' ? path.relative(root, outDir).split(path.sep).join('/') : step ?? 'required-check';
+    await classify(root, tiers, results, seconds, env, (failures) => baselineEvidence(root, tiers, release, seconds, process.env, checkSetup, failures), { folder, owesSuite });
   }
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));

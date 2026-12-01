@@ -154,6 +154,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Spend limits](guide/models.md#spend-limits)
   - [Context compaction in steps](guide/models.md#context-compaction-in-steps): the 20 percent default, choosing your own percentage, and which runs it covers
   - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step), including the `codex-sol` set and its requirements
+  - [Model classes](guide/models.md#model-classes): the frontier, mid and light classes `hb metrics` uses to group runs, and the `modelClasses` manifest key that overrides them
   - [Provider profiles](guide/models.md#provider-profiles): compile several prepared accounts and models into one verified release for run selection (DH-1170)
   - [Jev mode](guide/models.md#jev-mode)
   - [Learning from its own runs](guide/models.md#learning-from-its-own-runs)

@@ -245,14 +245,14 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   assert.equal(await run, 0);
 });
 
-test('the Backlog, Tasks, task and Help pages stay one self-contained document with no outside asset', async (t) => {
+test('the Backlog, Tasks, task, Connections and Help pages stay one self-contained document with no outside asset', async (t) => {
   const box = boxFor('selfcontained');
   const dir = install(backlogFixture(), { name: 'shop' });
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  for (const view of ['backlog', 'tasks', 'task/DH-1', 'decisions', 'workflows', 'help']) {
+  for (const view of ['backlog', 'tasks', 'task/DH-1', 'decisions', 'workflows', 'connections', 'help']) {
     const body = await readAt(new URL(`/p/shop/${view}`, url).toString());
     assert.ok(!/@import/.test(body), `${view}: no @import`);
     assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);

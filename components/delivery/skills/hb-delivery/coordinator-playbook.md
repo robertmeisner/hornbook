@@ -290,6 +290,8 @@ A project extends its harness through a task, never by editing generated paths:
 
 At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate after active runs drain. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
 
+Before a minor or major `hb upgrade` or `hb release` in a project whose `docs/goals.md` has goal questions, record `hb task goals review --as <you>` for the current cycle (major.minor of the manifest `version`): without it both refuse, naming that command, and build nothing. One review opens one such release, since it moves the cycle; a patch release is not gated.
+
 ### The Archon console after an update
 
 Run the console in the foreground from a stable, project-explicit command; repeat `--project` for each project whose backlog the one page should carry:

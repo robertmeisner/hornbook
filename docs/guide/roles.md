@@ -65,6 +65,8 @@ After recording, each `partly` or `no` answer is filed. With `--add-to <id>=<tas
 hb task goals review --answer Q0.1=yes:"DH-9 to DH-14 built at medium effort" --answer Q1.1=partly:"lead time up 20%" --add-to Q1.1=APP-7 ... --as claude:coord
 ```
 
+A minor or major release waits for a review of the current cycle: while the last review's `cycle` differs from the current one, `hb upgrade --bump minor|major` (minor is the default) and `hb release --bump minor|major` refuse with `a <bump> release waits for a goal review of release cycle <cycle>`, naming `hb task goals review --as <coordinator>`, and build nothing. Such a release moves the cycle, so each one needs a new review; a patch release is never gated ([the gate](updating.md)). `hb brief` adds `goal review: never`, or `goal review: <n> days ago, <k> partly or no` (`today` for the same day; `k` counts the last review's `partly` and `no` answers), to its `goals` part when the project has goal questions.
+
 ### The optimisation log
 
 At least daily and after each batch of acceptances, the coordinator runs `hb runs report`, compares it with the previous period, records each change worth acting on with evidence, proposes and tests adjustments to model sets and effort per step, test selection, parallelism, workflow steps or a new workflow, and measures each against the report before keeping it.

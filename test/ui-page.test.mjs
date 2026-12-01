@@ -192,6 +192,7 @@ test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads
   assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the page opens on the project Backlog');
   assert.ok(!body.includes('id="project-switcher"'), 'one project has no switcher');
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
+  assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Backlog, Documents and Help');
   assert.ok(body.includes('http://127.0.0.1:6600/'), 'the Archon console is linked');
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');

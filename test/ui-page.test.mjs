@@ -96,7 +96,8 @@ test('one project opens on its Backlog with its Project switcher, on 127.0.0.1, 
   const ended = [];
   const cons = fakeConsole();
   const remoteBefore = git(p.remote, 'rev-parse', 'hb/backlog');
-  const run = startUi(t, [dir], optionsFor(box, out, { signals, ended, cons }));
+  // DH-1335: no console answers and none is started at page start.
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, ended, cons, extra: { health: async () => null } }));
   const url = await pageUrl(out);
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   const pagePort = Number(new URL(url).port);
@@ -113,7 +114,11 @@ test('one project opens on its Backlog with its Project switcher, on 127.0.0.1, 
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
   // DH-1259: the nav reads Backlog, Documents and Metrics; Help moved to the sidebar footer. DH-1261 adds Board.
   assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/metrics">[^<]*<svg[\s\S]*Metrics<\/a>[\s\S]*<\/nav>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Backlog, Documents and Metrics, and Help follows it');
-  assert.ok(body.includes('http://127.0.0.1:6600/'), 'the Archon console is linked');
+  const shopBody = await readAt(new URL('/p/shop/backlog', url).toString());
+  assert.equal(cons.calls.length, 0, 'the page starts no Archon console by itself');
+  const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(shopBody)?.[1] ?? '';
+  assert.ok(foot.includes('href="/p/shop/open/console"'), 'the Archon console link is the open route');
+  assert.ok(!/unavailable/i.test(foot), 'the footer says nothing is unavailable');
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
   assert.match(body, /MIT License/i);
@@ -123,7 +128,7 @@ test('one project opens on its Backlog with its Project switcher, on 127.0.0.1, 
   assert.ok(!fs.existsSync(path.join(dir, 'backlog', 'unrelated-write')), 'nothing is written into the backlog checkout');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
-  assert.ok(ended.includes(cons.calls[0].child), 'the console this command started was ended');
+  assert.deepEqual(ended, [], 'no console was started, so none is ended');
   assert.equal(fs.existsSync(statePath(dir, 'ui-page.json')), false, 'the page start record goes when the command stops');
 });
 

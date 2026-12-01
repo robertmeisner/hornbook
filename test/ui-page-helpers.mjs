@@ -99,3 +99,21 @@ export async function readAt(url) {
   return readPage(new URL(url).toString());
 }
 
+
+// Words of Help markup, counted as the reader sees them: tags dropped, the three escaped characters decoded.
+const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
+
+// DH-1297: the Help pane's budget is a fixed base for its own text plus a cap per view sentence, so a new view with
+// a normal sentence passes; returns one problem per sentence over the cap and one when the rest exceeds the base.
+export function helpWordProblems(pane, helps, { base = 400, cap = 40 } = {}) {
+  const problems = [];
+  let viewWords = 0;
+  for (const help of helps) {
+    const n = words(help);
+    viewWords += n;
+    if (n > cap) problems.push(`view sentence has ${n} words, over ${cap}: ${help}`);
+  }
+  const rest = words(pane) - viewWords;
+  if (rest > base) problems.push(`the pane has ${rest} words outside the view sentences, over ${base}`);
+  return problems;
+}

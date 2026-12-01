@@ -1,5 +1,5 @@
-// Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger snapshots by commit and answers about fixed
-// commits. Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
+// Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger snapshots by commit, answers about fixed
+// commits and the printed results of reads (DH-1272). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -8,6 +8,7 @@ const KEEP_SNAPSHOTS = 4;
 // Snapshots one command keeps in memory: each holds the whole ledger text (about 50 MB on a large ledger).
 const MEMORY_SNAPSHOTS = 3;
 const MAX_ANSWERS = 50000;
+const KEEP_RESULTS = 20;
 const ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const isId = (s) => typeof s === 'string' && ID.test(s);
 
@@ -83,6 +84,10 @@ export function openCache(common, scriptHash, route) {
     return answers;
   };
 
+  const shallow = () => fs.existsSync(path.join(common, 'shallow'));
+  const resultFile = (key) => path.join(dir, `result-${key}.json`);
+  const resultFiles = () => attempt(() => fs.readdirSync(dir), []).filter((f) => /^result-[0-9a-f]{64}\.json$/.test(f));
+
   const snapshot = (commit) => {
     if (snapshots.has(commit)) return snapshots.get(commit);
     if (!dir) return null;
@@ -125,6 +130,22 @@ export function openCache(common, scriptHash, route) {
       const s = newest && readJson(path.join(dir, newest.f));
       if (newest && validSnapshot(s, newest.f.slice(9, -5))) for (const [, blob, content] of s.files) known.set(blob, content);
       return known;
+    },
+    // The output stored under `key` (a 64-digit hash) while `now` (epoch ms) is at or before its time limit; null otherwise.
+    result(key, now) {
+      if (!dir || !isId(key) || shallow()) return null;
+      const e = readJson(resultFile(key));
+      if (!e || e.key !== key || typeof e.output !== 'string') return null;
+      if (e.validUntil !== null && !(typeof e.validUntil === 'string' && now <= Date.parse(e.validUntil))) return null;
+      touch(resultFile(key));
+      return e.output;
+    },
+    // Stores one read's output; validUntil is an ISO time after which it is stale, or null. The newest 20 entries stay.
+    putResult(key, output, validUntil = null) {
+      if (!dir || !isId(key) || shallow()) return;
+      writeFile(resultFile(key), JSON.stringify({ key, validUntil, output }));
+      const old = resultFiles().filter((f) => f !== `result-${key}.json`).map((f) => ({ f, t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t).slice(KEEP_RESULTS - 1);
+      for (const { f } of old) attempt(() => fs.rmSync(path.join(dir, f), { force: true }));
     },
     answer(key) {
       const v = loadAnswers().get(key);

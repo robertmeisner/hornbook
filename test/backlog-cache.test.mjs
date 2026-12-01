@@ -13,6 +13,8 @@ import { clone, fixtures, git, makeProject, run, task, tmp, writeJsonFile } from
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COUNTER = ['--import', pathToFileURL(path.join(HERE, 'count-git.mjs')).href];
 const NOW = ['--now', '2026-11-04T12:00:00.000Z'];
+// A read after a change made in another clone fetches whatever the age of the fixture's last fetch (backlog-helpers.mjs, run).
+const FETCH = { HB_FETCH_WINDOW: '0' };
 const READS = ['ls-tree', 'cat-file', 'log'];
 const GATES = ['merge-base', 'rev-list', 'diff', 'patch-id'];
 
@@ -129,7 +131,8 @@ describe('ledger cache', () => {
     const old = git(other, 'log', '--format=%H', '--diff-filter=A', 'origin/hb/backlog', '--', 'receipts/DH-1').split('\n').pop();
     const rewritten = git(other, 'commit-tree', `${old}^{tree}`, '-p', `${old}~1`, '-m', 'rewritten');
     git(other, 'push', '-q', '-f', 'origin', `${rewritten}:refs/heads/hb/backlog`);
-    const list = JSON.parse(counted(project, ['list', '--json']).out);
+    // The push came from another clone, so the read fetches at once rather than within the 30 s window of the fixture's build.
+    const list = JSON.parse(counted(project, ['list', '--json'], { env: FETCH }).out);
     assert.equal(list.ledger, rewritten);
     assert.deepEqual(list.tasks.map((t) => t.id), ['DH-1']);
     const history = JSON.parse(counted(project, ['history', '--json']).out).history;
@@ -296,11 +299,11 @@ describe('ledger cache', () => {
     git(other, 'push', '-q', 'origin', 'main');
     const integrated = git(other, 'rev-parse', 'HEAD');
     task(other, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
-    const missing = counted(project, ['status', 'DH-1', '--json']);
+    const missing = counted(project, ['status', 'DH-1', '--json'], { env: FETCH });
     assert.equal(JSON.parse(missing.out).stage, 'VERIFY');
     assert.ok(missing.gits.some((g) => g.args[0] === 'merge-base' && g.status === 128));
     git(project, 'fetch', '-q', 'origin', 'main');
-    assert.equal(JSON.parse(counted(project, ['status', 'DH-1', '--json']).out).stage, 'ACCEPTANCE');
+    assert.equal(JSON.parse(counted(project, ['status', 'DH-1', '--json'], { env: FETCH }).out).stage, 'ACCEPTANCE');
   });
 
   test('two script versions taking turns both stay warm; only the 4 most recently used folders remain', () => {

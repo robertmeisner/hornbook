@@ -706,16 +706,23 @@ test('a host check keeps its slot while its tree lives, after the host and super
     // The slot still names the dead supervisor, whose group is alive: a contender keeps waiting and never runs beside it (DH-1241).
     const c = gateProject('host-death-contender');
     c.write('checks.json', { ok: `"${process.execPath}" -e 0` });
-    // The wait ends when the slot is reclaimed, which needs two clean scans of the whole process list, 100 ms apart; a
-    // busy machine's process churn can interrupt scans for longer than 10 s, and the report interval is short, so the
-    // contender reports more than once and only the reclaim ends its wait.
-    const contender = startGate(c.repo, c.out, heavyEnv(home, 'run-c', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));
+    // The wait ends when the slot is reclaimed, which needs two clean custody scans, 100 ms apart; the report interval is
+    // short, so the contender reports more than once and only the reclaim ends its wait. A scan of the machine's whole
+    // /proc that another suite's process churn interrupts at a report counts as unverifiable and runs without a slot,
+    // so the contender scans a process list that links only the real check: what it reads changes only on this test's
+    // own events, never on how busy the machine is.
+    const procRoot = fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-host-death-proc-'));
+    fs.symlinkSync(`/proc/${check}`, path.join(procRoot, String(check)));
+    const contender = startGate(c.repo, c.out, heavyEnv(home, 'run-c', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200', HB_TEST_PROC_ROOT: procRoot }));
     try {
       await waitFor(() => /still waiting after 1200 ms; .*waiting until a slot is free/.test(contender.output().stderr), 'the contender to report that it keeps waiting');
       assert.doesNotMatch(contender.output().stderr, /running without a slot|reclaimed slot 1/);
       assert.ok(fs.existsSync(lockFile), 'the slot is kept while the check tree lives');
       assert.ok(alive(check), 'the check was never reclaimed beside');
-      // Ending the check ends the group; only then may the contender reclaim the slot.
+      // Ending the check ends the group; only then may the contender reclaim the slot. The link goes first, so no scan
+      // meets the dead check's entry, while the live group still holds the slot.
+      fs.unlinkSync(path.join(procRoot, String(check)));
+      assert.ok(alive(check), 'the check still lives when its custody entry is dropped');
       process.kill(check, 'SIGKILL');
       await waitFor(() => groupGone(supervisor.pid), 'the check group to end');
       const reclaimed = await contender.done;

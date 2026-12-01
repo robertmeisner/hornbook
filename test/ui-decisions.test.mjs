@@ -180,7 +180,7 @@ test('channel-only decisions and answers to an earlier task version show from th
     const html = await read('/p/shop/decisions');
     assert.equal(html, before, 'the page keeps its pinned revision');
     assert.ok(!html.includes('after-the-pin'));
-    const declined = html.match(/<li class="record decision-row"><span class="type">PO decline<\/span>[\s\S]*?<\/li>/)[0];
+    const declined = html.match(/<li class="record decision-row"><details class="record-more"><summary><span class="type">PO decline<\/span>[\s\S]*?<\/li>/)[0];
     assert.ok(declined.includes('Channel: chat: alpha not yet &lt;b&gt;please&lt;/b&gt;'), 'a decision with no said person shows its stored channel text, escaped');
     assert.ok(declined.includes('recorded by human:ann') && !declined.includes('said:'));
     const answer = html.match(/<li class="record answer">(?:(?!<\/li>)[\s\S])*which option\?[\s\S]*?<\/li>/)[0];

@@ -741,6 +741,8 @@ test('skill and manifest: hb-report defines the four reports and Codex installs 
   assert.match(skill, /status-panel shape.*0 running · 0 need you · 0 ready.*### Numbers.*unavailable — Report: no backlog and no active harness in this project/s);
   assert.match(skill, /zero counts are placeholders, not observed state/);
   assert.match(skill, /\*\*0 running · 0 need you · 0 ready \(counts unknown\)\*\*/);
+  // DH-1317: Needs you holds open tasks only, names who each item waits on, and the agents' queue stays apart.
+  assert.match(skill, /Needs you lists open tasks only and names who each item waits on.*With agents block with its oldest wait/s);
   assert.ok(skill.includes('hb report'));
   const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles/default/hornbook.json'), 'utf8'));
   assert.ok(profile.components.delivery.codexSkills.includes('hb-report'));

@@ -2,9 +2,11 @@
 // check is a trivial command. Fixture evidence only. This file holds the landing and receipt cases.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { git, stageOf } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
 
 import { COORD, fixture, originMain, checksRun, receipts, message, prepared, pushedWithoutRecord } from './lane-fixture.mjs';
@@ -35,6 +37,9 @@ test('a land whose process died between the push and its record continues from o
   assert.deepEqual(['DH-1', 'DH-2'].map((id) => receipts(p, id, 'verify').length), [1, 1]);
   assert.equal(laneStatus(p.project).lane, null);
   assert.equal(originMain(p), prep.head);
+  // DH-1254: the temporary folder is the test's own, and a checked and landed lane leaves no worktree or check folder in it.
+  assert.ok(os.tmpdir().startsWith(TEST_TMP + path.sep), os.tmpdir());
+  assert.deepEqual(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('hb-lane')), []);
 });
 
 test('after its own push the lane records on the pass the push stood on, even once a retained log is gone; without proof of its push it asks for the checks again', () => {

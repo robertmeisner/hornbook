@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { selectSuccessor } from '../src/quota-failover.mjs';
+import { selectSuccessor, bindingOf, handoffQuota, handoffsOf, launchesOf, verifyStart } from '../src/quota-failover.mjs';
+import { takeActivationLock, takeTaskLaunchLock } from '../src/task-launch.mjs';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
+import { TEST_TMP } from './temp-root.mjs';
+import { quotaProject } from './quota-failover-fixture.mjs';
 
 // A roster of four profiles in allowed order. `b` shares a's Claude pool under another reference, `c` is another class,
 // `d` is the first that is genuinely free. Accounts are the non-secret routes resolveAccounts returns.
@@ -72,7 +77,6 @@ test('quota successor: holds, never guesses, when failover, class, record or poo
 // The engine here is the Archon 0.17.1 stand-in (test/archon-stand-in.mjs, the same executable stand-in the other suites
 // place), not the real binary: it answers a failed run's typed events and its checkout is a real git worktree of a real
 // project with a bare origin, so the settlement it is held back from is hb's real one.
-import { quotaProject } from './quota-failover-fixture.mjs';
 
 test('quota custody hold: through real settlement the checkout, index, run-branch tip and remote task-branch tip stay unchanged, even after a racing wake edit', () => {
   // Before the change (a team that did not opt in): the ordinary settlement of the same failed run delivers it to the
@@ -115,11 +119,6 @@ test('quota custody hold: through real settlement the checkout, index, run-branc
 });
 
 // --- the handoff over a fake io (no engine): binding, holds and the durable chain ------------------------------------------
-import { bindingOf, handoffQuota, handoffsOf, launchesOf, verifyStart } from '../src/quota-failover.mjs';
-import { takeActivationLock, takeTaskLaunchLock } from '../src/task-launch.mjs';
-import { spawnSync } from 'node:child_process';
-import os from 'node:os';
-import { TEST_TMP } from './temp-root.mjs';
 
 const WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck'];
 const workflowProfile = (id, workflow, extra = {}) => profile(id, {

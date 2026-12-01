@@ -10,7 +10,8 @@ import { fixtures, sharedSnapshot, refine, task, run, tmp, writeJsonFile, git, a
 import { lostLock, withFirstPush } from './lock-race.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
-import { handoverRequest } from '../components/backlog/lib/handover.mjs';
+import { authorizationStatement, handoverRequest } from '../components/backlog/lib/handover.mjs';
+import { canonical, sha256 } from '../components/backlog/lib/format.mjs';
 // Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -483,4 +484,10 @@ test('validating 300 handover receipts that share one 1,000-id selection takes u
 test('a remembered selection still refuses a handover recorded by another agent', () => {
   assert.deepEqual([bigReceipt('DH-1'), bigReceipt('DH-2', 'codex:other')].map(validateReceipt),
     [[], ['only the appointed agent records its own handover']]);
+});
+
+test('the handover request hash is unchanged, so receipts recorded before DH-1323 still match', () => {
+  const old = (a, requested) => sha256(canonical({ statement: authorizationStatement(a), roles: [...a.roles].sort(), tasks: [...a.tasks].sort(), requested: [...new Set(requested)].sort() }));
+  for (const [a, requested] of [[authorization(), ['DH-1']], [authorization({ tasks: ['*'], roles: ['po', 'implementer'] }), ['*']],
+    [authorization({ tasks: ['DH-3', 'DH-1', 'DH-3'] }), ['DH-3', 'DH-1', 'DH-1']], [bigAuthorization, [...bigIds].reverse()]]) assert.equal(handoverRequest(a, requested), old(a, requested));
 });

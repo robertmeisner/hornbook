@@ -164,8 +164,10 @@ export async function deliver(project, id, actor, {
   if (acquired.tookOver) tookOver(acquired.tookOver);
   try {
     const read = (opts) => {
-      const show = task(project, ['show', id, '--json'], opts);
-      const status = task(project, ['status', id, '--json'], opts);
+      const pair = () => ({ show: task(project, ['show', id, '--json'], opts), status: task(project, ['status', id, '--json'], opts) });
+      let { show, status } = pair();
+      // Another write to the shared ledger moves only its commit: read once more before refusing (DH-1287).
+      if (show.ledger !== status.ledger && show.version === status.version) ({ show, status } = pair());
       if (show.ledger !== status.ledger || show.version !== status.version) throw new Error(`${id} changed while reading it; inspect its status`);
       return { show, status };
     };
@@ -440,7 +442,9 @@ export async function deliver(project, id, actor, {
     // confirms it; that writes nothing to the ledger. With a digest it confirms that proposal instead and returns null.
     const weighNext = () => `hb deliver ${id} --as ${actor}${auto(state) ? '' : ' --admission "<instruction and current capacity decision>"'}`;
     // Compare against the same origin-backed selection and validation used by confirmation, not the fetch cache.
-    const freshness = (res, subject) => {
+    // A ledger commit that moved under the same task version (another task's write, a lesson) runs the whole refresh once
+    // more (`again`), and the second one compares strictly (DH-1287).
+    const freshness = (res, subject, again = true) => {
       const fetched = refreshRefs(project);
       if (!fetched?.ok) throw new Error(`cannot fetch the workflow route's refs: ${fetched?.stderr?.trim() || fetched?.error?.message || 'fetch failed'}`);
       const opts = { env: { ...process.env, HB_FETCH_WINDOW: '0' } };
@@ -454,9 +458,11 @@ export async function deliver(project, id, actor, {
         && taskRole(state.show, 'coordinator', actor);
       if (!eligible) return { eligible: false, matches: false };
       const selection = task(project, ['findings', id, '--subject', subject, '--json'], opts);
+      if (again && selection?.ledger !== state.show.ledger && selection?.taskVersion === state.show.version) return freshness(res, subject, false);
       if (selection?.id !== id || selection.subject !== subject || selection.ledger !== state.show.ledger || selection.taskVersion !== state.show.version || !Array.isArray(selection.findings) || !selection.findings.length)
         throw new Error('the current adjudication selection is unreadable or changed while reading it');
       const h = history(id, opts);
+      if (again && h.ledger !== state.show.ledger) return freshness(res, subject, false);
       if (h.ledger !== state.show.ledger) throw new Error('the ledger changed while reading adjudications');
       const confirmed = h.history.filter((row) => row.type === 'adjudication').some((row) => receipt(h.ledger, row).run === res.run);
       const p = checkProposal(res.proposal.bytes, { run: res.run, task: id, subject, taskVersion: state.show.version, selection: selection.findings });

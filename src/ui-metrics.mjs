@@ -7,10 +7,10 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { MODEL_CLASSES } from './model-classes.mjs';
+import { chip, escapeHtml as esc, problems, table } from './ui-components.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const READ_MS = 15 * 60 * 1000;
-const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 
 // The default reader: `hb metrics <args> --json` for the project's checkout, in a child process so the page keeps serving.
@@ -72,7 +72,6 @@ const addr = (key, tail, params) => {
 
 // ---- rendering ------------------------------------------------------------------------------------------------------
 
-const problems = (lines) => (lines.length ? `<ul class="source-problems" role="alert">${lines.map((l) => `<li class="source-problem"><strong>Not shown:</strong> ${esc(l)}</li>`).join('')}</ul>` : '');
 const period = (label, w) => `<div class="period"><span class="period-name">${label}</span><span class="period-range">${esc(w?.since)} to ${esc(w?.until)}</span><span class="period-note">UTC, from the start up to the end</span></div>`;
 
 function tabs(key, params, current) {
@@ -110,10 +109,12 @@ function cohortLabel(key, entry) {
   if (key === 'none') return { title: 'No model cohort', note: 'Lane and integration checks, and tasks no build touched. This is not a total of the cohorts and never combines them.' };
   if (key === 'unknown') return { title: 'Unknown setup', note: 'Runs whose release no longer records the model setup. Kept apart; it is not a total.' };
   if (key === 'mixed') return { title: 'Mixed setups', note: 'Tasks built under more than one model setup. Kept apart; it is not a total.' };
-  const steps = (entry?.steps ?? []).map((s) => `<li><code>${esc(entry.workflow ?? '')}.${esc(s.step)}</code> ${esc(s.provider)}/${esc(s.model)} <span class="stage-tag">${esc(s.class)}</span> <span class="stage-tag">effort ${esc(s.effort ?? 'unset')}</span></li>`).join('');
+  const steps = (entry?.steps ?? []).map((s) => `<li><code>${esc(entry.workflow ?? '')}.${esc(s.step)}</code> ${esc(s.provider)}/${esc(s.model)} ${chip(s.class)} ${chip(`effort ${s.effort ?? 'unset'}`)}</li>`).join('');
   const setups = [...new Set((entry?.steps ?? []).map((s) => `${s.provider}/${s.model} · effort ${s.effort ?? 'unset'}`))];
   return { title: setups.join(' + ') || key, key, steps };
 }
+
+const COLUMNS = '<colgroup><col style="width:26%"><col style="width:13%"><col style="width:22%"><col style="width:22%"><col style="width:17%"></colgroup>';
 
 function cohortSection(report, project, key) {
   const label = cohortLabel(key, project.cohorts?.find((c) => c.key === key));
@@ -129,7 +130,7 @@ function cohortSection(report, project, key) {
       const m = report.measures[row.measureId];
       return `<tr><th scope="row"><span title="${esc(m.definition)}">${esc(m.name)}</span> <code>${esc(row.measureId)}</code></th><td>${esc(scopeOf(row))}</td><td>${cellOf(now.get(k), m.unit)}</td><td>${cellOf(before.get(k), m.unit)}</td><td class="source">${esc(m.source)}</td></tr>`;
     }).join('');
-    return `<h3>${name}</h3><div class="table-wrap"><table class="metrics"><colgroup><col style="width:26%"><col style="width:13%"><col style="width:22%"><col style="width:22%"><col style="width:17%"></colgroup><thead><tr><th>Measure</th><th>Scope</th><th>Current</th><th>Previous</th><th>Source</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    return `<h3>${name}</h3><div class="table-wrap">${table('metrics', ['Measure', 'Scope', 'Current', 'Previous', 'Source'], body, COLUMNS)}</div>`;
   }).join('');
   return `<section class="cohort" data-cohort="${esc(key)}"><h2>${esc(label.title)}</h2>${label.key ? `<p class="cohort-key"><code>${esc(label.key)}</code></p>` : ''}${label.steps ? `<ul class="cohort-steps">${label.steps}</ul>` : `<p class="cohort-note">${esc(label.note)}</p>`}${tables || '<p class="empty">The report holds no measures for this cohort.</p>'}</section>`;
 }

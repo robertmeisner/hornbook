@@ -1,8 +1,11 @@
 // The hb page's read-only Decisions view (DH-1228): the selected project's recorded decisions and its recorded PO and
 // owner decisions and interpreted answers, all read from the page's pinned ledger revision. Nothing here writes: the
-// decision itself stays in the chat. Every value is escaped by the caller's `esc`.
+// decision itself stays in the chat. Every value is escaped.
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
+import { errorView } from './ui-backlog.mjs';
+import { badge, card, chip, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
+import { taskJson, verifyScript } from './ui-project.mjs';
 
 const KINDS = ['po-decision', 'owner-decision', 'interpretation'];
 const LABELS = { approve: 'PO approval', decline: 'PO decline', accept: 'Owner acceptance', reject: 'Owner rejection' };
@@ -55,9 +58,9 @@ function receiptRow({ path, body }) {
 }
 
 // The selected project's decisions and receipt rows, read once at the project's pinned revision (it never moves while the
-// page runs). `taskJson(project, args)` is the page's verified read of the project's task script. A part that cannot be
+// page runs) through the page's verified read of the project's task script. A part that cannot be
 // read is named in `unavailable` and the rest still shows.
-export function readDecisionData(project, taskJson) {
+function readDecisionData(project) {
   if (project.decisionData) return project.decisionData;
   const pin = ['--ref', project.ledger, '--no-fetch'];
   const data = { decisions: [], rows: [], unreadable: [], unavailable: [], taskIds: new Set() };
@@ -85,23 +88,25 @@ export function readDecisionData(project, taskJson) {
 }
 
 const pageBase = (project) => `/p/${encodeURIComponent(project.key)}`;
-const taskLink = (project, data, id, esc) => (id && data.taskIds.has(id)
-  ? `<a class="task-link" href="${pageBase(project)}/task/${encodeURIComponent(id)}">${esc(id)}</a>` : esc(id ?? ''));
-const decisionLink = (project, data, id, esc) => (data.decisions.some((d) => d.id === id)
+const knownTask = (project, data, id) => (id && data.taskIds.has(id) ? taskLink(project.key, id) : esc(id));
+const decisionLink = (project, data, id) => (data.decisions.some((d) => d.id === id)
   ? `<a class="decision-link" href="${pageBase(project)}/decision/${encodeURIComponent(id)}">${esc(id)}</a>` : esc(id));
 
 // The decisions a decision names or is named by: [label, id] pairs in the order they read best.
 const relations = (fields) => [['Supersedes', fields.supersedes], ['Partly supersedes', fields.partly_supersedes], ['Superseded by', fields.superseded_by], ['Partly superseded by', fields.partly_superseded_by]]
   .filter(([, id]) => id).map(([label, id]) => [label, text(id)]);
 
-function decisionCard(project, data, d, esc) {
+function decisionCard(project, data, d) {
   const f = d.fields;
-  const links = relations(f).map(([label, id]) => `<span class="relation">${esc(label)} ${decisionLink(project, data, id, esc)}</span>`).join('');
-  return `<li class="card decision-card"><a class="task-link" href="${pageBase(project)}/decision/${encodeURIComponent(d.id)}">${esc(d.id)}</a><span class="stage-tag">${esc(text(f.status))}</span>${f.task ? `<span class="claimant">${taskLink(project, data, text(f.task), esc)}</span>` : ''}<span class="task-title">${esc(text(f.title))}</span>${links}</li>`;
+  const links = relations(f).map(([label, id]) => `<span class="relation">${esc(label)} ${decisionLink(project, data, id)}</span>`).join('');
+  return card({
+    cls: 'card decision-card', title: text(f.title), tail: links,
+    head: `<a class="task-link" href="${pageBase(project)}/decision/${encodeURIComponent(d.id)}">${esc(d.id)}</a>${chip(text(f.status))}${f.task ? `<span class="claimant">${knownTask(project, data, text(f.task))}</span>` : ''}`,
+  });
 }
 
-function rowItem(project, data, row, esc) {
-  const task = taskLink(project, data, row.task, esc);
+function rowItem(project, data, row) {
+  const task = knownTask(project, data, row.task);
   const at = `<span class="who">${esc(text(row.at))}</span>`;
   const by = `<span class="who">recorded by ${esc(row.actor)}</span>`;
   if (row.kind === 'interpretation') {
@@ -116,11 +121,11 @@ function rowItem(project, data, row, esc) {
   return `<li class="record decision-row"><span class="type">${esc(label)}</span>${task} ${by} ${at}${decided}${version}</li>`;
 }
 
-export function decisionsView(project, data, esc) {
-  const cards = data.decisions.length ? `<ul class="card-list">${data.decisions.map((d) => decisionCard(project, data, d, esc)).join('')}</ul>` : '<p class="empty">No decisions are recorded.</p>';
-  const rows = data.rows.length ? `<ul class="records">${data.rows.map((r) => rowItem(project, data, r, esc)).join('')}</ul>` : '<p class="empty">No approvals, acceptances, rejections or answers are recorded.</p>';
+function decisionsView(project, data) {
+  const cards = data.decisions.length ? `<ul class="card-list">${data.decisions.map((d) => decisionCard(project, data, d)).join('')}</ul>` : '<p class="empty">No decisions are recorded.</p>';
+  const rows = data.rows.length ? `<ul class="records">${data.rows.map((r) => rowItem(project, data, r)).join('')}</ul>` : '<p class="empty">No approvals, acceptances, rejections or answers are recorded.</p>';
   const notes = [...data.unavailable.map((u) => `<li>${esc(u)}</li>`), ...data.unreadable.map((u) => `<li><code>${esc(u.unreadable)}</code>: ${esc(u.reason)}</li>`)];
-  return `<h1>Decisions <span class="badge">${esc(project.name)}</span></h1>
+  return `<h1>Decisions ${badge(project.name)}</h1>
 <p class="lead">Recorded at ledger ${esc(String(project.ledger).slice(0, 12))}, read when this page started. Decisions are made in chat, not on this page.</p>
 <div class="detail">
 <section><h2>Project decisions</h2>${cards}</section>
@@ -130,7 +135,7 @@ ${notes.length ? `<section class="unreadable"><h2>Not shown</h2><p>These could n
 }
 
 // One decision in full, or null when the ledger holds no such decision.
-export function decisionView(project, data, id, esc) {
+function decisionView(project, data, id) {
   const d = data.decisions.find((x) => x.id === id);
   if (!d) return null;
   const f = d.fields;
@@ -139,16 +144,35 @@ export function decisionView(project, data, id, esc) {
   const facts = [
     ['Status', esc(text(f.status))],
     ...(f.date ? [['Recorded', esc(text(f.date))]] : []),
-    ...(f.task ? [['Task', taskLink(project, data, text(f.task), esc)]] : []),
-    ...relations(f).map(([label, other]) => [label, decisionLink(project, data, other, esc)]),
+    ...(f.task ? [['Task', knownTask(project, data, text(f.task))]] : []),
+    ...relations(f).map(([label, other]) => [label, decisionLink(project, data, other)]),
     ...(f.replaces ? [['Replaces', esc(text(f.replaces))]] : []),
   ].map(([label, value]) => `<li><span class="type">${esc(label)}</span>${value}</li>`).join('');
   return `<p class="crumb"><a href="${key}/decisions">Decisions</a> / ${esc(d.id)}</p>
 <h1>${esc(text(f.title))}</h1>
 <p class="lead">${esc(d.id)}</p>
-<p class="stable">Stable link: <a class="stable-link" href="${key}/decision/${encodeURIComponent(d.id)}">${key}/decision/${esc(encodeURIComponent(d.id))}</a></p>
+${stableLink(`${key}/decision/${encodeURIComponent(d.id)}`)}
 <div class="detail">
 <section><h2>Record</h2><ul class="history">${facts}</ul></section>
 ${body}
 </div>`;
 }
+
+// DH-1228's Decisions view (DH-1256): it reads receipts through the page's verified task script. A missing decision
+// throws `no decision <id>`, which the request handler answers with 404.
+export const DECISIONS_VIEW = {
+  id: 'decisions', label: 'Decisions', on: ['decisions', 'decision'], keepOnSwitch: true,
+  icon: '<svg class="icon decisions" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="1.75" width="10.5" height="12.5" rx="2.2"/><path d="m5.5 7.6 1.7 1.7 3.3-3.4M5.5 11.5h5"/></svg>',
+  help: '<strong>Decisions</strong> reads recorded project decisions and recorded approvals, acceptances, rejections and answers.',
+  route: ({ project, parts }) => {
+    const list = parts[2] === 'decisions' && parts.length === 3;
+    const one = parts[2] === 'decision' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]);
+    if (!list && !one) return null;
+    if (project.error) return errorView(project, project.error);
+    verifyScript(project);
+    if (list) return decisionsView(project, readDecisionData(project));
+    const found = decisionView(project, readDecisionData(project), parts[3]);
+    if (!found) throw new Error(`no decision ${parts[3]}`);
+    return found;
+  },
+};

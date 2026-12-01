@@ -15,7 +15,8 @@ import { runObject, stubArchon } from './ui-workflow-helpers.mjs';
 import { boxFor, fakeConsole, fakeEnd, install, optionsFor, output, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
-import { openUi, readProject } from '../src/ui.mjs';
+import { openUi } from '../src/ui.mjs';
+import { readProject } from '../src/ui-project.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');

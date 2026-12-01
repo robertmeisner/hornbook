@@ -1958,6 +1958,93 @@ test('refresh refuses unreadable selections and no longer eligible subjects with
   }
 });
 
+// DH-1287: another write to the shared ledger moves its commit between two reads of one delivery call. `moveAt` names the
+// read the write lands before (a refresh read carries opts); that read and every later one see the next commit `l2`.
+const movingLedger = (f, moveAt) => {
+  const task = f.deps.task;
+  let moved = false;
+  f.deps.task = (project, args, opts) => {
+    const result = task(project, args, opts);
+    if (!moved && moveAt(args, opts)) moved = true;
+    return moved ? { ...result, ledger: 'l2' } : result;
+  };
+};
+
+test('a ledger write between the show and status reads costs one re-read, not a refusal or a second weighing (DH-1287)', async () => {
+  for (const point of ['refresh', 'entry']) {
+    const f = weighingFixture();
+    movingLedger(f, (args, opts) => args[0] === 'status' && (point === 'entry' || !!opts));
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'confirmation-required', `${point}: ${result.reason}`);
+    assert.deepEqual(f.calls, ['hornbook-adjudicate']);
+    assert.deepEqual(f.confirmations, []);
+  }
+});
+
+test('a ledger write between the refresh reads of the selection and history costs one refresh, not a second weighing (DH-1287)', async () => {
+  const f = weighingFixture();
+  movingLedger(f, (args, opts) => args[0] === 'history' && !!opts);
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'confirmation-required', result.reason);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate']);
+  assert.deepEqual(f.confirmations, []);
+});
+
+test('a moved task version, or a ledger still moving on the re-read, is refused without a confirmation or a new weighing (DH-1287)', async () => {
+  for (const mode of ['version', 'status-keeps-moving', 'history-keeps-moving', 'version-on-refresh']) {
+    const f = weighingFixture();
+    const task = f.deps.task;
+    let n = 0, moved = false;
+    f.deps.task = (project, args, opts) => {
+      const result = task(project, args, opts);
+      if (!opts) return result;
+      if (mode === 'version' && args[0] === 'status') return { ...result, ledger: 'l2', version: 'v2' };
+      if (mode === 'status-keeps-moving' && args[0] === 'status') return { ...result, ledger: `l${++n}` };
+      if (mode === 'history-keeps-moving' && args[0] === 'history') return { ...result, ledger: `l${++n}` };
+      if (mode !== 'version-on-refresh') return result;
+      // The ledger moves before the first history read and the task's own version with it on the next refresh.
+      if (args[0] === 'history') moved = true;
+      if (!moved) return result;
+      return args[0] === 'findings' ? { ...result, ledger: 'l2', taskVersion: 'v2' } : { ...result, ledger: 'l2', ...(args[0] === 'history' ? {} : { version: 'v2' }) };
+    };
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked', mode);
+    assert.match(result.reason, {
+      version: /cannot refresh the adjudication selection: DH-1 changed while reading it/,
+      'status-keeps-moving': /cannot refresh the adjudication selection: DH-1 changed while reading it/,
+      'history-keeps-moving': /cannot refresh the adjudication selection: the ledger changed while reading adjudications/,
+      'version-on-refresh': /the ledger changed while reading adjudications|weighed an older version of DH-1/,
+    }[mode], mode);
+    assert.deepEqual(f.calls, ['hornbook-adjudicate'], mode);
+    assert.deepEqual(f.confirmations, [], mode);
+  }
+});
+
+test('a lesson written on the task during the weighing moves only the ledger and still shows the proposal (DH-1287)', async () => {
+  const f = weighingFixture();
+  const task = f.deps.task;
+  const notes = [];
+  let ledger = LEDGER, lessonDue = false;
+  // The weighing run writes its suggestion as a lesson: one notes line, no receipt, the same version. It lands while
+  // delivery reads its refresh, after the status read and before the selection read.
+  f.deps.task = (project, args, opts) => {
+    if (lessonDue && args[0] === 'findings') { notes.push('- 2026-12-01: suggestion from the weighing'); ledger = 'l2'; lessonDue = false; }
+    const result = task(project, args, opts);
+    return args[0] === 'show' ? { ...result, ledger, sections: { ...result.sections, notes: notes.join('\n') } } : { ...result, ledger };
+  };
+  const launch = f.deps.launch;
+  f.deps.launch = async (...args) => { const result = await launch(...args); lessonDue = true; return result; };
+  const pick = (status) => ({ version: status.version, stage: status.stage, claim: status.claim, condition: status.condition, open: status.open });
+  const before = f.deps.task(f.project, ['status', 'DH-1', '--json']);
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'confirmation-required', result.reason);
+  assert.deepEqual(f.calls, ['hornbook-adjudicate']);
+  assert.deepEqual(notes, ['- 2026-12-01: suggestion from the weighing']);
+  assert.equal(result.status.ledger, 'l2');
+  assert.deepEqual(pick(result.status), pick(before));
+  assert.deepEqual(f.confirmations, []);
+});
+
 test('a weighing that is still running is waited for, never launched beside', async () => {
   const f = weighingFixture();
   const run = { id: 'weigh-live', workflow_name: 'hornbook-adjudicate', status: 'running', user_message: 'DH-1 code', started_at: '2026-01-01T00:00:00.000Z' };

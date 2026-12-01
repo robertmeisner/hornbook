@@ -7,7 +7,7 @@ import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
-import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, startArgs, taskOf } from '../src/pump.mjs';
+import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, reexecPump, startArgs, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -1142,8 +1142,10 @@ test('when the runs cannot be counted, the cycle starts nothing and says so', as
 test('the pump ends after its cycle limit and says so; the build limit comes from the ledger', async () => {
   const p = fake({ ready: ['DH-1', 'DH-2', 'DH-3', 'DH-4'] });
   const sleeps = [];
-  const options = { io: p.io, env: {}, lock: async () => async () => {}, say: (line) => p.lines.push(line), sleep: async (ms) => { sleeps.push(ms); } };
+  // A drift reader that reports nothing: every cycle runs, and the pump never re-executes.
+  const options = { io: p.io, env: {}, lock: async () => async () => {}, say: (line) => p.lines.push(line), sleep: async (ms) => { sleeps.push(ms); }, drift: () => ({ release: 'r1', fingerprint: 'f1' }), reexec: () => assert.fail('the pump re-executed') };
   assert.deepEqual(await pump('unused', ACTOR, { ...options, cycles: 3 }), { builds: 3, grooms: 0 });
+  assert.ok(!p.lines.some((l) => /re-execut/.test(l)));
   assert.deepEqual(sleeps, [60000, 60000]);
   assert.equal(p.lines[0], 'pump started for 3 cycles (builds 3, grooms 2)');
   assert.equal(p.lines.at(-1), 'pump ended after its limit of 3 cycles, with 3 builds and 0 grooms running; start it again or the places will empty');
@@ -1514,4 +1516,72 @@ test('pump profile forwarding: the nested hb run of each fresh start names the c
   assert.deepEqual(startArgs('hornbook-adjudicate', 'DH-10', ACTOR, 'work'), ['run', 'hornbook-adjudicate', '--task', 'DH-10', '--as', ACTOR, '--subject', 'task', '--profile', 'work']);
   // Without the option the request is the one the pump always made.
   assert.deepEqual(startArgs('hornbook-task', 'DH-10', ACTOR), ['run', 'hornbook-task', '--task', 'DH-10', '--as', ACTOR]);
+});
+
+// A pump on fakes whose drift reader returns states[i] at its i-th read (0 at the start, then before each later cycle).
+function drifting(states, { reexec = async () => 0 } = {}) {
+  const p = fake({ ready: ['DH-1', 'DH-2', 'DH-3', 'DH-4'] });
+  const log = { cycles: 0, reads: 0, reexecs: [], released: 0 };
+  const io = { ...p.io, runs: () => { log.cycles++; return p.io.runs(); } };
+  const options = {
+    io, env: {}, say: (line) => p.lines.push(line), sleep: async () => {}, builds: 2, grooms: 1, cycles: 5,
+    lock: async () => async () => { log.released++; },
+    drift: () => states[Math.min(log.reads++, states.length - 1)],
+    reexec: async (args) => { log.reexecs.push({ ...args, released: log.released }); return reexec(args); },
+  };
+  return { p, log, options };
+}
+const RE_EXEC = /re-execut/;
+
+test('a pump whose active release changed between cycles says so once and re-executes with the cycles left', async () => {
+  const before = { release: 'r1', fingerprint: 'f1' };
+  const { p, log, options } = drifting([before, before, { release: 'r2', fingerprint: 'f1' }]);
+  assert.equal(await pump('unused', ACTOR, { ...options, profile: 'fast' }), 0);
+  assert.equal(log.cycles, 2);
+  assert.deepEqual(p.lines.filter((l) => RE_EXEC.test(l)), ['the active release moved from r1 to r2; the pump re-executes on the current hb for the 3 cycles left']);
+  assert.deepEqual(log.reexecs, [{ actor: ACTOR, builds: 2, grooms: 1, profile: 'fast', cycles: 3, released: 1 }]);
+  assert.ok(!p.lines.some((l) => l.startsWith('pump ended')));
+});
+
+test('a pump whose hb code fingerprint changed re-executes', async () => {
+  const { p, log, options } = drifting([{ release: 'r1', fingerprint: 'f1' }, { release: 'r1', fingerprint: 'f2' }]);
+  assert.equal(await pump('unused', ACTOR, options), 0);
+  assert.equal(log.cycles, 1);
+  assert.deepEqual(p.lines.filter((l) => RE_EXEC.test(l)), ['the hb code changed; the pump re-executes on the current hb for the 4 cycles left']);
+  assert.equal(log.reexecs.length, 1);
+  assert.equal(log.reexecs[0].cycles, 4);
+});
+
+test('the lock is released before the re-exec and its exit code ends the pump', async () => {
+  const states = [{ release: 'r1', fingerprint: 'f1' }, { release: 'r2', fingerprint: 'f2' }];
+  const ok = drifting(states);
+  assert.equal(await pump('unused', ACTOR, ok.options), 0);
+  assert.equal(ok.log.reexecs[0].released, 1);
+  assert.equal(ok.log.released, 1);
+  assert.equal(ok.log.cycles, 1);
+  const failed = drifting(states, { reexec: async () => 3 });
+  await assert.rejects(pump('unused', ACTOR, failed.options), /^Error: the re-executed hb pump ended with exit code 3$/);
+  assert.equal(failed.log.released, 1);
+  assert.equal(failed.log.cycles, 1);
+});
+
+test('a pump whose release or hb code cannot be read, or did not change, runs every cycle', async () => {
+  const { p, log, options } = drifting([{ release: 'r1', fingerprint: 'f1' }, { release: null, fingerprint: null }, { release: 'r1', fingerprint: 'f1' }]);
+  assert.deepEqual(await pump('unused', ACTOR, options), { builds: 2, grooms: 0 });
+  assert.equal(log.cycles, 5);
+  assert.deepEqual(log.reexecs, []);
+  assert.ok(!p.lines.some((l) => RE_EXEC.test(l)));
+  assert.equal(log.released, 1);
+});
+
+test('the default re-exec runs hb pump on the same script with the explicit arguments and returns its code', async () => {
+  const calls = [];
+  const spawn = (cmd, argv, opts) => { calls.push([cmd, argv, opts.stdio]); return calls.length === 1 ? { status: 0 } : { status: null, signal: 'SIGTERM' }; };
+  assert.equal(reexecPump('/p', { actor: ACTOR, builds: 2, grooms: 1, cycles: 3 }, spawn), 0);
+  assert.equal(reexecPump('/p', { actor: ACTOR, builds: 0, grooms: 0, cycles: 1, profile: 'fast' }, spawn), 'SIGTERM');
+  assert.deepEqual(calls, [
+    [process.execPath, [process.argv[1], 'pump', '--as', ACTOR, '--builds', '2', '--grooms', '1', '--cycles', '3', '--project', '/p'], 'inherit'],
+    [process.execPath, [process.argv[1], 'pump', '--as', ACTOR, '--builds', '0', '--grooms', '0', '--cycles', '1', '--profile', 'fast', '--project', '/p'], 'inherit'],
+  ]);
+  assert.throws(() => reexecPump('/p', { actor: ACTOR, builds: 1, grooms: 1, cycles: 1 }, () => ({ error: new Error('spawn ENOENT') })), /spawn ENOENT/);
 });

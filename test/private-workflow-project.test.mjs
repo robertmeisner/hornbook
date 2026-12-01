@@ -18,7 +18,7 @@ import { doctor } from '../src/doctor.mjs';
 import { GUIDE_DIR } from '../src/guide.mjs';
 import { isLicenceFile } from '../src/licences.mjs';
 import { RELEASE_LOCK, statePath, stateRel } from '../src/names.mjs';
-import { readProject } from '../src/ui.mjs';
+import { readProject } from '../src/ui-project.mjs';
 import { sha256, treeHash, walk } from '../src/util.mjs';
 
 // Doctor's machine probes, answered without starting Claude, Codex or RTK.

@@ -2,8 +2,10 @@
 // computes nothing: every value, sample size, coverage and source is shown as the report gives it. Measures are grouped by
 // model cohort (provider, model, class and thinking effort) and never pooled across cohorts; the current window sits beside
 // the previous one. The three cross-cohort comparisons (`hb metrics --view ...`, DH-1176) are separate, labelled addresses.
-// A missing measure is named as missing with its coverage, never shown as zero. The report is read once per address and kept
-// until the page restarts, like the ledger the other views pin.
+// A missing measure is named as missing with its coverage, never shown as zero. DH-1258: the default report is read in the
+// background when the page starts, which fixes its period; another period is read on its first request. Each report is
+// kept until the page restarts, and a page whose read is pending answers at once with a notice that refreshes itself.
+// A measure table shows at most five rows, with a link to the address that shows the whole table.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { MODEL_CLASSES } from './model-classes.mjs';
@@ -14,10 +16,10 @@ const READ_MS = 15 * 60 * 1000;
 const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 
 // The default reader: `hb metrics <args> --json` for the project's checkout, in a child process so the page keeps serving.
-export function readMetrics(project, args) {
+export function readMetrics(project, args, signal) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [HB, 'metrics', ...args, '--project', project.dir, '--json'], {
-      cwd: project.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_MS,
+      cwd: project.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_MS, signal,
       env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' },
     });
     let out = '', err = '';
@@ -32,15 +34,29 @@ export function readMetrics(project, args) {
 }
 
 const reads = new WeakMap();
-// One read per project and address; a failed read is not kept, so the next request tries again.
-function cached(project, read, args) {
+// One read per project and address, started at most once and never rejecting: `done` is set when it settles.
+function cached(project, read, args, signal) {
   const mine = reads.get(project) ?? reads.set(project, new Map()).get(project);
   const key = JSON.stringify(args);
-  if (!mine.has(key)) mine.set(key, Promise.resolve().then(() => read(project, args)).catch((e) => { mine.delete(key); throw e; }));
+  if (!mine.has(key)) {
+    const entry = { done: false };
+    entry.settled = Promise.resolve().then(() => read(project, args, signal))
+      .then((value) => { entry.value = value; }, (error) => { entry.error = error ?? new Error('unreadable'); })
+      .finally(() => { entry.done = true; });
+    mine.set(key, Object.assign(entry, { forget: () => { if (mine.get(key) === entry) mine.delete(key); } }));
+  }
   return mine.get(key);
 }
-async function attempt(project, read, args) {
-  try { return { value: await cached(project, read, args) }; } catch (e) { return { problem: `hb metrics could not be read: ${lastLine(e?.message ?? e) || 'unreadable'}` }; }
+// A settled read's outcome; a failure is named once and then dropped, so the next request tries again.
+function outcome(entry) {
+  if (!entry.error) return { value: entry.value };
+  entry.forget();
+  return { problem: `hb metrics could not be read: ${lastLine(entry.error.message ?? entry.error) || 'unreadable'}` };
+}
+async function attempt(project, read, args, signal) {
+  const entry = cached(project, read, args, signal);
+  await entry.settled;
+  return outcome(entry);
 }
 
 // ---- the address ----------------------------------------------------------------------------------------------------
@@ -116,21 +132,28 @@ function cohortLabel(key, entry) {
 
 const COLUMNS = '<colgroup><col style="width:26%"><col style="width:13%"><col style="width:22%"><col style="width:22%"><col style="width:17%"></colgroup>';
 
-function cohortSection(report, project, key) {
+const ROWS = 5;
+const whole = (k) => { const [, dims, size] = JSON.parse(k); return !dims.length && size === null; };
+
+// One cohort's measure tables, each cut to ROWS rows (whole-cohort rows first) with a link to `full(cohort, group)`, the
+// address of that whole table; `group` names the one table shown in full.
+function cohortSection(report, project, key, full, group) {
   const label = cohortLabel(key, project.cohorts?.find((c) => c.key === key));
   const mine = (w) => new Map((w?.rows ?? []).filter((r) => r.cohort === key && report.measures?.[r.measureId]).map((r) => [rowKey(r), r]));
   const [now, before] = [mine(project.current), mine(project.previous)];
-  const tables = GROUPS.map(([name, wanted]) => {
+  const tables = GROUPS.filter(([name]) => !group || name === group).map(([name, wanted]) => {
     const keys = [...new Set([...now.keys(), ...before.keys()])].filter((k) => wanted(JSON.parse(k)[0]));
     if (!keys.length) return '';
     const order = Object.keys(report.measures);
-    keys.sort((a, b) => order.indexOf(JSON.parse(a)[0]) - order.indexOf(JSON.parse(b)[0]) || (a < b ? -1 : 1));
-    const body = keys.map((k) => {
+    keys.sort((a, b) => whole(b) - whole(a) || order.indexOf(JSON.parse(a)[0]) - order.indexOf(JSON.parse(b)[0]) || (a < b ? -1 : 1));
+    const shown = group ? keys : keys.slice(0, ROWS);
+    const more = shown.length < keys.length ? `<p class="more">showing ${shown.length} of ${keys.length} · <a href="${esc(full(key, name))}">the whole table</a></p>` : '';
+    const body = shown.map((k) => {
       const row = now.get(k) ?? before.get(k);
       const m = report.measures[row.measureId];
       return `<tr><th scope="row"><span title="${esc(m.definition)}">${esc(m.name)}</span> <code>${esc(row.measureId)}</code></th><td>${esc(scopeOf(row))}</td><td>${cellOf(now.get(k), m.unit)}</td><td>${cellOf(before.get(k), m.unit)}</td><td class="source">${esc(m.source)}</td></tr>`;
     }).join('');
-    return `<h3>${name}</h3><div class="table-wrap">${table('metrics', ['Measure', 'Scope', 'Current', 'Previous', 'Source'], body, COLUMNS)}</div>`;
+    return `<h3>${name}</h3><div class="table-wrap">${table('metrics', ['Measure', 'Scope', 'Current', 'Previous', 'Source'], body, COLUMNS)}</div>${more}`;
   }).join('');
   return `<section class="cohort" data-cohort="${esc(key)}"><h2>${esc(label.title)}</h2>${label.key ? `<p class="cohort-key"><code>${esc(label.key)}</code></p>` : ''}${label.steps ? `<ul class="cohort-steps">${label.steps}</ul>` : `<p class="cohort-note">${esc(label.note)}</p>`}${tables || '<p class="empty">The report holds no measures for this cohort.</p>'}</section>`;
 }
@@ -140,10 +163,16 @@ const sourcesLine = (coverage) => {
   return parts.length ? `<p class="stable">Sources: ${parts.join(', ')}.</p>` : '';
 };
 
-function defaultView(project, report) {
+// `params` is the address's period; with `only` ({ cohort, group }) the view shows that one table in full.
+function defaultView(project, report, params, only) {
   const p = report.projects?.[0];
   if (!p || !report.measures) return problems(['the report names no project or no measures']);
   const keys = [...new Set([...(p.current?.rows ?? []), ...(p.previous?.rows ?? [])].map((r) => r.cohort).filter((k) => k !== undefined))];
+  const full = (cohort, group) => addr(project.key, '', [...params, ['cohort', cohort], ['group', group]]);
+  if (only) {
+    if (!keys.includes(only.cohort) || !GROUPS.some(([name]) => name === only.group)) return problems([`the report holds no ${only.group} table for cohort ${only.cohort}`]);
+    return `<div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>${cohortSection(report, p, only.cohort, full, only.group)}`;
+  }
   const special = ['unknown', 'mixed', 'none'];
   keys.sort((a, b) => special.includes(a) - special.includes(b) || special.indexOf(a) - special.indexOf(b) || (a < b ? -1 : 1));
   const change = p.cohortChange ?? {};
@@ -151,7 +180,7 @@ function defaultView(project, report) {
   return `<div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
 <p class="stable">Cohorts only in the current period: ${list(change.onlyCurrent)}. Only in the previous period: ${list(change.onlyPrevious)}.</p>
 ${sourcesLine(p.coverage)}
-${keys.map((k) => cohortSection(report, p, k)).join('') || '<p class="empty">Neither period holds a measure.</p>'}
+${keys.map((k) => cohortSection(report, p, k, full)).join('') || '<p class="empty">Neither period holds a measure.</p>'}
 <p class="chat-note">Tool-call and component measures are left to <code>hb metrics</code>.</p>`;
 }
 
@@ -189,12 +218,12 @@ ${rows ? `<div class="table-wrap"><table class="metrics ladder"><thead><tr><th r
 <p class="source">Source: hb metrics --view, from runs.jsonl, each run-record.json and the pinned ledger history.</p>` : '<p class="empty">No run of this step in the period falls in the selection.</p>'}`;
 }
 
-async function ladderView(project, id, query, read) {
+async function ladderView(project, id, query, read, signal) {
   const view = VIEWS[id];
   const when = periodOf(query);
   const head = (body) => `<h1>Metrics: ${esc(view.label)}</h1>${tabs(project.key, when.params, `/${id}`)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
-  const base = await attempt(project, read, when.args);
+  const base = await attempt(project, read, when.args, signal);
   if (base.problem) return head(problems([base.problem]));
   const options = choices(base.value.projects?.[0]);
   if (!options.size) return head('<p class="empty">The report records no model step in this period, so there is nothing to compare. Try an earlier period with <code>?since=</code> and <code>?until=</code>.</p>');
@@ -210,7 +239,7 @@ async function ladderView(project, id, query, read) {
     + (view.needs === 'class' ? pick('Class', MODEL_CLASSES.filter((c) => here?.classes.has(c)).map((c) => [c, [['class', c]]]), sel.class) : '');
   if (view.needs && !sel[view.needs]) return head(`<p class="cross-banner">${esc(view.label)}: ${esc(view.what(sel))}</p>${pickers}<p class="empty">This step has no ${view.needs} to compare.</p>`);
   const args = ['--view', id, '--step', sel.step, ...(sel.model ? ['--model', sel.model] : []), ...(sel.class ? ['--class', sel.class] : []), ...when.args];
-  const got = await attempt(project, read, args);
+  const got = await attempt(project, read, args, signal);
   const named = `${view.what(sel)}${sel.model ? ` for ${sel.model}` : ''}${sel.class ? ` in class ${sel.class}` : ''}`;
   const banner = `<p class="cross-banner"><strong>Cross-cohort comparison.</strong> ${esc(named)}. The columns are different model setups, set side by side on purpose. It is observational: cost or time alone says nothing about quality.</p>`;
   if (got.problem) return head(`${banner}${pickers}${problems([got.problem])}`);
@@ -218,15 +247,18 @@ async function ladderView(project, id, query, read) {
   return head(`${banner}${pickers}${p && Array.isArray(p.columns) ? ladderTable(p) : problems(['the report names no project or columns'])}`);
 }
 
-async function metricsPage(project, query, read) {
+async function metricsPage(project, query, read, signal) {
   const when = periodOf(query);
   const head = (body) => `<h1>Metrics</h1>
 <p class="lead">What the project's work costs, how fast it moves and where it fails, by model cohort, with the previous period beside the current one. Read-only: this page shows what <code>hb metrics</code> reports and computes nothing.</p>
-<p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. The report is read once and kept until the page restarts.</p>
+<p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days, fixed when the page starts. A report is read once and kept until the page restarts.</p>
 ${tabs(project.key, when.params, '')}${body}`;
   if (when.problems.length) return head(problems(when.problems));
-  const got = await attempt(project, read, when.args);
-  return head(got.problem ? problems([got.problem]) : defaultView(project, got.value));
+  const entry = cached(project, read, when.args, signal);
+  if (!entry.done) return head('<meta http-equiv="refresh" content="5"><p class="empty">The report is being computed; this page refreshes itself.</p>');
+  const got = outcome(entry);
+  const only = query.get('cohort') && query.get('group') ? { cohort: query.get('cohort'), group: query.get('group') } : null;
+  return head(got.problem ? problems([got.problem]) : defaultView(project, got.value, when.params, only));
 }
 
 const STYLE = `
@@ -262,6 +294,7 @@ table.metrics .source{color:var(--muted);font-size:12px}
 .metrics .tok{display:block;white-space:nowrap}
 .metrics .tok .meta{display:inline;margin-left:6px}
 .gap{display:inline-block;white-space:nowrap;padding:0 8px;border-radius:999px;background:var(--warn-bg);color:var(--warn);font-size:12px;font-weight:650}
+.more{margin:6px 0 0;font-size:13px;color:var(--muted)}
 .cross-banner{margin:0 0 14px;padding:12px 16px;background:var(--accent-soft);color:var(--text);border-radius:12px}
 p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 `;
@@ -275,10 +308,15 @@ export const METRICS_VIEW = {
   help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one; comparisons across model setups are separate, labelled views. It is read-only and computes nothing.',
   style: STYLE,
   keepOnSwitch: true,
-  route({ project, parts, query, metrics = readMetrics }) {
+  // The default report is read in the background from the start, with the reader the page hands over; a project whose
+  // ledger did not load is not read.
+  load(project, { metrics, signal } = {}) {
+    if (metrics && !project.error) cached(project, metrics, [], signal);
+  },
+  route({ project, parts, query, metrics = readMetrics, signal }) {
     if (parts[2] !== 'metrics') return null;
-    if (parts.length === 3) return metricsPage(project, query, metrics);
-    if (parts.length === 4 && Object.hasOwn(VIEWS, parts[3])) return ladderView(project, parts[3], query, metrics);
+    if (parts.length === 3) return metricsPage(project, query, metrics, signal);
+    if (parts.length === 4 && Object.hasOwn(VIEWS, parts[3])) return ladderView(project, parts[3], query, metrics, signal);
     return null;
   },
 };

@@ -10,6 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { git, refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { noMetrics } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -80,7 +81,7 @@ async function start(t, dirs, box) {
     port: 0, cwd: box, health: async () => null, consoleSpawn: fakeConsole(), signals, consoleEnv: {},
     endImpl: (child) => { child.emit('exit', null); child.emit('close', 0); return Promise.resolve(); },
     archonHome: path.join(box, 'archon-home'), consolePort: async () => 6600,
-    say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5,
+    say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics,
   });
   promise.catch(() => {});
   t.after(() => signals.emit('SIGTERM'));

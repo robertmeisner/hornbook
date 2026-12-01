@@ -192,6 +192,7 @@ test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads
   assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the page opens on the project Backlog');
   assert.ok(!body.includes('id="project-switcher"'), 'one project has no switcher');
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
+  assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Backlog, Documents and Help');
   assert.ok(body.includes('http://127.0.0.1:6600/'), 'the Archon console is linked');
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
@@ -272,8 +273,8 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   const url = await pageUrl(out);
   const body = await readPage(url);
   const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
-  assert.match(css, /:root\{color-scheme:light dark;--bg:#f7f8fa[^}]*--text:#1b1f24/, 'the base palette is light and follows the system setting');
-  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\{[^}]*--bg:#12161b[^}]*--text:#eef1f5/, 'a dark block overrides the same tokens');
+  assert.match(css, /:root\{color-scheme:light dark;--bg:#f3f6fb[^}]*--text:#111827/, 'the base palette is light and follows the system setting');
+  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\{[^}]*--bg:#0d1117[^}]*--text:#eef1f5/, 'a dark block overrides the same tokens');
   assert.match(css, /:focus-visible\{outline:2px solid var\(--accent\)/, 'keyboard focus is visible');
   assert.match(css, /@media \(max-width:760px\)\{\.app\{grid-template-columns:1fr\}/, 'a narrow window lays the shell out as one column');
   assert.match(css, /\.help-inner\{max-width:78ch\}/, 'the Help column is capped near 78 characters');
@@ -283,6 +284,26 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   assert.match(help, /<div class="help help-inner">/, 'the Help pane carries both classes its rules target');
   assert.match(body, /<svg class="icon glyph-console"/, 'the console icon has its own class');
   assert.ok(!body.includes('class="icon console"'), 'the console icon does not inherit the footer style');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test('the Backlog, task and Help pages stay one self-contained document with no outside asset', async (t) => {
+  const box = boxFor('selfcontained');
+  const dir = install(backlogFixture(), { name: 'shop' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  for (const view of ['backlog', 'task/DH-1', 'help']) {
+    const body = await readAt(new URL(`/p/shop/${view}`, url).toString());
+    assert.ok(!/@import/.test(body), `${view}: no @import`);
+    assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);
+    assert.ok(!/<script[^>]*\ssrc=/i.test(body), `${view}: no script file`);
+    assert.ok(!/<img[\s>]/i.test(body), `${view}: no image`);
+    assert.ok(!/url\(\s*["']?https?:/i.test(body), `${view}: no url() naming http`);
+    assert.ok(!/\ssrc=["']?https?:/i.test(body), `${view}: no src naming http`);
+  }
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });

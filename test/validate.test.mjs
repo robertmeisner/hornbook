@@ -10,6 +10,7 @@ import { buildRelease } from '../src/build.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { readJson, run, writeJson } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const PLATFORM = `${process.platform}-${process.arch}`;
 const EXE = path.basename(process.execPath);
@@ -166,7 +167,7 @@ test('validation seeds the provider a step mapping names, not only the default p
   for (const id of ['codex', 'claude']) installProvider(base, id);
   const engine = toolPath('archon', { version: '0.14.0', bin: { [PLATFORM]: EXE } });
   fs.mkdirSync(path.dirname(engine), { recursive: true });
-  fs.copyFileSync(process.execPath, engine);
+  placeStandIn(engine);
   const shim = path.join(base, 'engine-shim.cjs');
   fs.writeFileSync(shim, ENGINE);
   const evidence = path.join(base, 'seeded.jsonl');

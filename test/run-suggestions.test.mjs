@@ -15,6 +15,7 @@ import { writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -81,7 +82,7 @@ function archon() {
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'run-sg-home-'));
   const tool = path.join(home, '.dev-harness/tools/archon/test', exe);
   fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.copyFileSync(process.execPath, tool);
+  placeStandIn(tool);
   const shim = path.join(home, 'shim.cjs');
   fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const fs = require('fs');

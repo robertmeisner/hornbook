@@ -20,6 +20,7 @@ import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs'
 import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 import { importCommits, run as runTask, setup, task as ledgerTask } from './backlog-helpers.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -3244,8 +3245,7 @@ test('hb run --answer continues a paused run on the release and engine home it s
   const installDir = path.join(storeDir(), 'tools', 'archon', RUN_ENGINE);
   fs.mkdirSync(installDir, { recursive: true });
   const standIn = path.join(installDir, path.basename(process.execPath));
-  fs.copyFileSync(process.execPath, standIn);
-  fs.chmodSync(standIn, 0o755);
+  placeStandIn(standIn);
   const saved = { ARCHON_HOME: process.env.ARCHON_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
   process.env.ARCHON_HOME = base;
   process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;

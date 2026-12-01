@@ -403,7 +403,7 @@ export function validate(m, MANIFEST = 'the manifest') {
   }
   if (m.optimisation !== undefined) checkOptimisation(m.optimisation, MANIFEST);
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
-    if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
+    if (!['suiteSeconds', 'fileSeconds', 'fileWriteMB'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
   }
   // `none` declares that no internal check runs, so a tier map has nothing to run: the two forms cannot be combined.

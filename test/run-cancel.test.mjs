@@ -1,5 +1,5 @@
 // DH-96: hb run cancels its own Archon run when it is stopped, names the run at start and reports stale runs.
-// A copied node binary under tools/archon/ is the stand-in Archon; a --require shim answers from files in STATE.
+// A linked node binary under tools/archon/ is the stand-in Archon; a --require shim answers from files in STATE.
 // Each started process records its own pid and start time, and a cleanup ends it only by that record (DH-174).
 import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,6 +22,7 @@ import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './releas
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 // DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
 armStallDump(import.meta.url, { folders: [TEST_TMP] });
@@ -42,7 +43,7 @@ const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).
 const HELLO_GRANDCHILD = `import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => { const record = { pid: process.pid, startTime: startTimeOf(process.pid) }; require('fs').writeFileSync(process.argv[1], JSON.stringify(record)); require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', ...record }) + '\\n'); }); setTimeout(() => process.exit(), 120000);`;
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
-fs.copyFileSync(process.execPath, bin);
+placeStandIn(bin);
 const relDir = path.join(p, '.harness/releases/test');
 fs.mkdirSync(relDir, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });

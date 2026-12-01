@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
+import writes from './test-writes.cjs';
+import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const SHARED = '.archon/workflows/hornbook/.shared';
@@ -117,6 +119,8 @@ function slow(r) {
   const s = (ms) => (ms / 1000).toFixed(1);
   if (r.slowCheck) console.log(`slow check ${r.name}: ${s(r.durationMs)} s, budget ${String(r.testBudget?.suiteSeconds)} s`);
   for (const f of r.slowFiles ?? []) console.log(`slow test file ${f.file}: ${s(f.ms)} s, budget ${String(r.testBudget?.fileSeconds)} s`);
+  for (const f of r.slowWriteFiles ?? []) console.log(`heavy test file ${f.file}: ${(f.bytes / 1e6).toFixed(1)} MB, budget ${String(r.testBudget?.fileWriteMB)} MB`);
+  if (r.writesUnmeasured) console.log(`test writes unmeasured (${r.writesUnmeasured})`);
 }
 
 // The test cap a check's own record line names (DH-155: test/run-suite.mjs prints it before the tests start). The last such
@@ -201,20 +205,24 @@ async function superviseCheck(command) {
   let child = null;
   let started = false;
   let finishing = false;
+  let before = null;
   const finish = (code, spawnError) => {
     if (finishing) return;
     finishing = true;
+    // The whole check's disk writes, once: the kernel counts the writes of the children this process waited for in its own figure (DH-1244).
+    const after = before === null ? null : writes.writeBytes();
     const stop = () => {
       try { process.kill(-process.pid, 'SIGTERM'); } catch {}
       setTimeout(() => { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } }, checkGraceMs());
     };
     if (process.connected) {
-      try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }) }, stop); } catch { stop(); }
+      try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }), ...(after !== null && { writeBytes: after - before }) }, stop); } catch { stop(); }
     } else stop();
   };
   const begin = (custody) => {
     if (started || finishing) return;
     started = true;
+    if (process.env.HB_TEST_WRITES) before = writes.writeBytes();
     child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
       shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
       env: custody ? { ...process.env, [CUSTODY_ENV]: custody } : process.env,
@@ -283,7 +291,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       if (capped) stderr += `\nhb: ${capped} passed ${OUTPUT_CAP} bytes; the check was ended\n`;
       if (timedOut) stderr += `\nhb: timed out after ${seconds} s; the check's process tree was ended\n`;
       if (error) stderr += `\n${error.message}\n`;
-      resolve({ status: timedOut || capped || error ? null : status, timedOut, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr, ...(error && { spawnError: typeof error.code === 'string' ? error.code : 'error' }) });
+      resolve({ status: timedOut || capped || error ? null : status, timedOut, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr, ...(supervisorWrites !== null && { writeBytes: supervisorWrites }), ...(error && { spawnError: typeof error.code === 'string' ? error.code : 'error' }) });
     };
     // A check that has exited on its own is not ended; the exit event that follows the tree's end settles the result.
     const limit = async () => {
@@ -298,11 +306,13 @@ function runCheck(name, command, env, seconds, options = {}) {
     cancelReady = whenReady(readyFile, () => { if (ended) return; deadline = performance.now() + seconds * 1000; arm(); });
     child.on('error', (e) => settle(null, e));
     let supervisorStatus = null;
+    let supervisorWrites = null;
     let supervisorError;
     let supervisorRecorded = false;
     if (process.platform === 'linux') child.on('message', (message) => {
       if (Number.isInteger(message?.status)) {
         supervisorStatus = message.status;
+        if (Number.isInteger(message.writeBytes)) supervisorWrites = message.writeBytes;
         if (typeof message.spawnError === 'string') supervisorError = Object.assign(new Error(`the check could not be started: ${message.spawnError}`), { code: message.spawnError });
         return;
       }
@@ -952,10 +962,59 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup, 
   return record;
 }
 
-// baselineFor(failures) answers the baseline record for the failing identities that get a classification.
-async function classify(root, tiers, results, seconds, env, baselineFor) {
+// Touch evidence for the `regression` and `flaky` labels (DH-1240), read in the checked worktree: the files the change from the
+// claim baseline adds, deletes, modifies or retypes, and the regular files of HEAD. `base` is usable only as a 40-character
+// commit that is an ancestor of HEAD. Returns { diff, files } with null for an unreadable part, so every answer is null.
+const CLOSURE_FILES = 200, CLOSURE_SPECIFIERS = 2000;
+function touchContext(base) {
+  const out = (...a) => { const r = spawnHidden('git', a, { encoding: 'utf8', maxBuffer: 1 << 28 }); return r.status === 0 ? r.stdout : null; };
+  if (!/^[0-9a-f]{40}$/.test(base ?? '') || out('cat-file', '-t', base)?.trim() !== 'commit' || git('merge-base', '--is-ancestor', base, 'HEAD').status !== 0) return { diff: null, files: null };
+  const diff = out('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=ADMT', base, 'HEAD', '--');
+  const tree = out('-c', 'core.quotePath=false', 'ls-tree', '-r', '-z', 'HEAD');
+  const files = tree === null ? null : new Set(tree.split('\0').flatMap((e) => { const m = /^(100644|100755) blob [0-9a-f]+\t(.+)$/s.exec(e); return m ? [m[2]] : []; }));
+  return { diff: diff === null ? null : new Set(diff.split('\n').filter(Boolean)), files };
+}
+
+// true when the identity's file or a module its relative imports reach is in the diff, false when the walk finished under the
+// caps and nothing is, null when the identity is no repository file, the base is unusable or a cap was reached.
+// shortcut: a text read of import, export-from and require literals; a dynamic or computed specifier is not followed, which only
+// keeps a failure labelled `regression`, never `flaky`.
+function touchedBy(id, { diff, files }) {
+  if (!diff || !files || typeof id !== 'string' || id.includes('\\') || id.includes('\0') || path.posix.isAbsolute(id)) return null;
+  const start = path.posix.normalize(id);
+  if (start === '.' || start === '..' || start.startsWith('../') || !files.has(start)) return null;
+  const seen = new Set([start]), queue = [start];
+  let specifiers = 0, capped = false;
+  for (let read = 0; queue.length; read++) {
+    if (read >= CLOSURE_FILES) { capped = true; break; }
+    const current = queue.shift();
+    if (!files.has(current)) continue;
+    let text;
+    try { text = fs.readFileSync(current, 'utf8'); } catch { return null; }
+    const found = [...text.matchAll(/\b(?:import|export)\b[^;'"`]*?\bfrom\s*(['"])([^'"\n]+)\1/g), ...text.matchAll(/\bimport\s*(['"])([^'"\n]+)\1/g), ...text.matchAll(/\brequire\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g)].map((m) => m[2]);
+    specifiers += found.length;
+    if (specifiers > CLOSURE_SPECIFIERS) { capped = true; break; }
+    for (const spec of found) {
+      if (!/^\.\.?(?:\/|$)/.test(spec)) continue;
+      const target = path.posix.join(path.posix.dirname(current), spec);
+      if (target === '..' || target.startsWith('../')) continue;
+      const member = files.has(target) || path.posix.extname(spec) ? target : ['.js', '.mjs', '.cjs', '.ts'].map((x) => target + x).find((x) => files.has(x)) ?? target;
+      if (!seen.has(member)) { seen.add(member); queue.push(member); }
+    }
+  }
+  if ([...seen].some((x) => diff.has(x))) return true;
+  return capped ? null : false;
+}
+
+// baselineFor(failures) answers the baseline record for the failing identities that get a classification. `folder` is the gate
+// step's own folder under the run, so a later step or fix round never overwrites the evidence a recovered record names.
+// A check whose every named failing test passed at the claim baseline and passes alone counts as passed (DH-1240): the record
+// keeps the suite's exit in suiteExitCode and the tests in loadSensitive. A failure whose fingerprint the project's record holds
+// (DH-1245) is `known` when the change touches neither the test nor its imports: it runs nowhere, and it counts like a suite-only one.
+async function classify(root, tiers, results, seconds, env, baselineFor, { folder = 'required-check', owesSuite = false } = {}) {
   const dir = path.resolve(root, 'classification');
-  fs.mkdirSync(dir, { recursive: true });
+  const own = path.join(dir, folder);
+  fs.mkdirSync(own, { recursive: true });
   const evidence = [];
   const failures = [];
   for (const check of results.filter((x) => x.exitCode !== 0)) {
@@ -965,41 +1024,108 @@ async function classify(root, tiers, results, seconds, env, baselineFor) {
     for (const x of ids) failures.push({ check, id: x.id });
   }
   failures.sort((a, b) => a.check.name < b.check.name ? -1 : a.check.name > b.check.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  // The fingerprint of each failure, the record once, and the claim baseline the touch evidence and a new entry are judged against.
+  let provenance = {};
+  try { provenance = readJson(path.join(root, 'provenance.json')); } catch {}
+  const claim = provenance.claimBaseline ?? null;
+  const project = failures.length ? projectCheckout() : null;
+  const logs = new Map();
+  const logOf = (check) => { if (!logs.has(check.name)) { try { logs.set(check.name, fs.readFileSync(check.log, 'utf8')); } catch { logs.set(check.name, null); } } return logs.get(check.name); };
+  for (const x of failures) x.fingerprint = fingerprintOf(x.check.name, x.id, failureLine(logOf(x.check), x.id));
+  let entries = [];
+  if (project && failures.some((x) => x.fingerprint)) { try { entries = readRecord(project, (why) => console.log(`fingerprint record unreadable, classifying as before: ${why}`)); } catch (e) { console.log(`fingerprint record unreadable, classifying as before: ${oneLine(e.message)}`); } }
+  let touch = null;
+  const stored = new Map();
+  for (const x of failures) {
+    const entry = x.fingerprint && entries.find((e) => e.fingerprint === x.fingerprint);
+    if (!entry || !recoverable(entry, claim)) continue;
+    touch ??= touchContext(claim);
+    if (touchedBy(x.id, touch) === false) stored.set(x, entry);
+  }
   // Only the identities that get a rerun at the head are run at the baseline, and none when no test is named or all are paths outside the checkout.
-  const asked = failures.slice(0, 20).filter((x) => !outsideCheckout(x.id));
+  const rerun = failures.filter((x) => !stored.has(x));
+  const asked = rerun.slice(0, 20).filter((x) => !outsideCheckout(x.id));
   const baseline = asked.length ? await baselineFor(asked) : { reason: null, identities: [] };
   if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
-  for (const [i, { check, id }] of failures.entries()) {
+  const items = [];
+  const now = new Date().toISOString();
+  const written = [];
+  for (const x of failures) {
+    const { check, id } = x;
+    if (stored.has(x)) {
+      const entry = stored.get(x);
+      Object.assign(entry, { lastSeen: now, hits: (entry.hits ?? 0) + 1 });
+      const item = { check: check.name, id, classification: 'known', stored: entry.classification, fingerprint: x.fingerprint, record: 'known',
+        guidance: `Already classified as ${entry.classification} by a recorded fingerprint, so it was not run at the baseline or alone. Do not repair it unless the task covers it; when no task files this test's fix yet, report a coordinator: item that names the test.` };
+      evidence.push(item); items.push(item);
+      continue;
+    }
+    const i = rerun.indexOf(x);
     const item = { check: check.name, id, classification: 'unknown', baseline: null, isolated: null };
-    item.baseline = baseline.identities.find((x) => x.check === check.name && x.id === id)?.status ?? null;
+    item.baseline = baseline.identities.find((y) => y.check === check.name && y.id === id)?.status ?? null;
     if (i < 20) {
-      const log = path.join(dir, `${i}.log`);
-      const res = await runCheck(`isolated-${i}`, singleTestCommand(tiers, id), env, seconds);
-      fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
-      item.isolated = { exitCode: res.status, timedOut: res.timedOut, log };
+      const log = path.join(own, `${i}.log`), file = path.join(own, `${i}.json`);
+      fs.rmSync(file, { force: true }); fs.rmSync(log, { force: true });
+      const { res, durationMs } = await runRecorded(`isolated-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, log);
+      item.isolated = { exitCode: res.status, timedOut: res.timedOut, log, results: file, durationMs };
       if (outsideCheckout(id)) item.reason = 'the identity is a path outside the baseline checkout, so it is not run at the baseline';
       if (res.status !== null && !res.timedOut) {
         if (item.baseline === 'failed') item.classification = 'baseline';
-        else if (item.baseline === 'passed' && res.status === 0) item.classification = 'suite-only';
-        else if (item.baseline === 'passed') item.classification = 'regression';
+        else if (item.baseline === 'passed' && res.status === 0) {
+          // Its own passing result is the evidence: an exit 0 without it proves nothing, as in the lane.
+          if (testResults(file)?.find((y) => y.id === id)?.status === 'passed') item.classification = 'suite-only';
+          else item.reason = 'the isolated run exited 0 but its own results file has no passed entry for the test';
+        } else if (item.baseline === 'passed') {
+          touch ??= touchContext(claim);
+          item.touched = touchedBy(id, touch);
+          item.classification = item.touched === false ? 'flaky' : 'regression';
+        }
       }
     } else item.reason = '20 isolated rerun limit reached';
+    if (x.fingerprint) {
+      item.fingerprint = x.fingerprint;
+      if (['suite-only', 'flaky', 'baseline'].includes(item.classification)) written.push({ item, entry: { fingerprint: x.fingerprint, check: check.name, id, classification: item.classification === 'baseline' ? 'baseline' : 'load-sensitive', baseline: item.classification === 'baseline' ? claim : null, task: provenance.criteriaSnapshot?.id ?? null, run: process.env.WORKFLOW_ID ?? null, firstSeen: now, lastSeen: now, hits: 1 } });
+    }
     // Each label says whose failure it is (DH-148), so a builder does not repair a failure its change did not cause.
     item.guidance = {
       baseline: 'Failed at the claim baseline too: this change did not cause it. Do not repair it unless the task covers it; when it keeps the checks failing, report it as a coordinator: item that names the test.',
-      'suite-only': 'Passed at the claim baseline and passes when run alone: load-sensitive, or dependent on test order or shared state. Repair it only when this change added that state or load; otherwise leave the code as it is and report again, which runs the checks again.',
+      'suite-only': 'Passed at the claim baseline and passes when run alone: load-sensitive, or dependent on test order or shared state. Repair it only when this change added that state or load; otherwise leave the code as it is. When every failing test of a check passes alone, the check counts as passed and the test is recorded under loadSensitive.',
       regression: 'Passed at the claim baseline and fails when run alone: caused by this change. Repair it first.',
+      flaky: 'Passed at the claim baseline and fails when run alone, but this change does not touch the test or the modules it imports. Do not repair it. Report a coordinator: item that names the test and asks for a retry, which runs the checks again.',
       unknown: 'Inspect logs and restore missing or ambiguous evidence.',
     }[item.classification];
     evidence.push(item);
+    items.push(item);
   }
-  const output = { baseline: { reason: baseline.reason, identities: baseline.identities }, evidence, limitReached: failures.length > 20 };
+  // Each new fingerprint replaces its entry; a reuse bumped lastSeen and hits. One atomic write; a failed one never fails a check,
+  // and an identity whose entry was not written keeps no `record` value, so the pump does not retry it.
+  if (project && (written.length || stored.size)) {
+    const fresh = new Set(written.map((w) => w.entry.fingerprint));
+    const old = new Map(entries.map((e) => [e.fingerprint, e]));
+    for (const { entry } of written) { const was = old.get(entry.fingerprint); if (was && Date.now() - Date.parse(was.firstSeen) <= WINDOW_DAYS * 86400000) Object.assign(entry, { firstSeen: was.firstSeen, task: was.task, run: was.run, hits: (was.hits ?? 0) + 1 }); }
+    try {
+      writeRecord(project, [...entries.filter((e) => !fresh.has(e.fingerprint)), ...written.map((w) => w.entry)]);
+      for (const { item } of written) item.record = 'new';
+      for (const { entry } of written) console.log(`new failure fingerprint ${entry.fingerprint} (${entry.classification}): ${oneLine(entry.id)} in ${entry.check}; file one fix task for it`);
+    } catch (e) { console.log(`fingerprint record not written, classifying as before: ${oneLine(e.message)}`); }
+  }
+  const output = { baseline: { reason: baseline.reason, identities: baseline.identities }, evidence, limitReached: rerun.length > 20 };
   fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(output, null, 2));
   console.log(`failure classifications: ${path.join(dir, 'results.json')}${output.limitReached ? ' (20 rerun limit reached)' : ''}`);
-  const LABELS = { regression: 'caused by this change', baseline: 'failed before this change', 'suite-only': 'passes alone: load-sensitive or shared state', unknown: 'cause not established' };
+  const LABELS = { regression: 'caused by this change', flaky: 'fails alone but this change does not touch it', baseline: 'failed before this change', 'suite-only': 'passes alone: load-sensitive or shared state', known: 'already classified by a recorded fingerprint', unknown: 'cause not established' };
   for (const [label, meaning] of Object.entries(LABELS)) {
     const ids = evidence.filter((x) => x.classification === label).map((x) => x.id ?? x.check);
     if (ids.length) console.log(`${ids.length} ${label} (${meaning}): ${ids.slice(0, 5).map(oneLine).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`);
+  }
+  // A check with at least one named failing test counts as passed only when every one of them passes alone or is a known fingerprint (DH-1240, DH-1245).
+  for (const check of new Set(failures.map((x) => x.check))) {
+    const mine = items.filter((x) => x.check === check.name);
+    if (!mine.every((x) => x.classification === 'suite-only' || x.classification === 'known')) continue;
+    check.suiteExitCode = check.exitCode;
+    check.exitCode = 0;
+    if (owesSuite) check.wholeSuiteOwed = true;
+    check.loadSensitive = mine.map((x) => x.classification === 'known' ? { id: x.id, known: true, classification: x.stored, fingerprint: x.fingerprint } : { id: x.id, log: x.isolated.log, results: x.isolated.results, durationMs: x.isolated.durationMs });
+    console.log(`recovered ${check.name}: ${mine.length} failing test${mine.length === 1 ? '' : 's'} passed before this change and pass alone or are known, so the check counts as passed (suite exit ${check.suiteExitCode}); file them as flaky tests: ${mine.slice(0, 5).map((x) => oneLine(x.id)).join(', ')}${mine.length > 5 ? ` and ${mine.length - 5} more` : ''}`);
   }
 }
 
@@ -1216,7 +1342,12 @@ async function checks(outDir, step = null, flag) {
   const timed = on(budget.fileSeconds);
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
-  const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
+  // Disk writes (DH-1244): independent of the file budget; only Linux has the per-process counter the preload reads.
+  const writeBudget = budget.fileWriteMB;
+  const measuring = on(writeBudget) && writes.counterSupported(process.platform);
+  const preload = path.join(import.meta.dirname, 'test-writes.cjs');
+  const options = [process.env.NODE_OPTIONS, timed && flags, measuring && `--require=${/\s/.test(preload) ? `"${preload}"` : preload}`].filter(Boolean).join(' ');
+  const env = { ...process.env, ...((timed || measuring) && { NODE_OPTIONS: options }) };
   // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931); else the run's
   // last passing changed-tier head, else the newest merged integration commit or the claim baseline (DH-969, DH-1239). They also
   // learn the tree whose quick tier already passed (DH-1239); each is unset when it cannot be proven, and no inherited value is
@@ -1257,7 +1388,12 @@ async function checks(outDir, step = null, flag) {
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
     if (testFile) fs.rmSync(testFile, { force: true });
-    const recorded = await runRecorded(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds, path.join(outDir, 'check-' + name + '.log'), { slot, started: t, exclusive: true, stopAware: true });
+    // A marker or runner context inherited from an outer test file would hide the check's own test files from the preload.
+    const writesFile = measuring ? path.resolve(outDir, `test-writes-${sha256(name).slice(0, 16)}.jsonl`) : null;
+    if (writesFile) fs.rmSync(writesFile, { force: true });
+    const checkEnv = { ...env, ...(testFile && { HB_TEST_RESULTS: testFile }), ...(writesFile && { HB_TEST_WRITES: writesFile }) };
+    if (writesFile) { delete checkEnv.HB_TEST_FILE; delete checkEnv.NODE_TEST_CONTEXT; }
+    const recorded = await runRecorded(name, command, checkEnv, seconds, path.join(outDir, 'check-' + name + '.log'), { slot, started: t, exclusive: true, stopAware: true });
     if (!recorded) return;
     const { res, durationMs, log, text } = recorded;
     // Read only the lines of the reporter the gate added; the last line for a path is the gate's own.
@@ -1265,6 +1401,11 @@ async function checks(outDir, step = null, flag) {
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
+    let writeFields = {};
+    try {
+      const lines = writesFile && fs.existsSync(writesFile) ? fs.readFileSync(writesFile, 'utf8').split('\n').filter(Boolean) : [];
+      writeFields = writes.writeReport(process.platform, writeBudget, res.writeBytes, lines, process.cwd());
+    } catch { /* reporting must not affect the check */ }
     let detail = null;
     try { if (res.status !== 0) detail = failureDetail(text, env); } catch { /* reporting must not affect the check */ }
     let stop = null;
@@ -1272,9 +1413,10 @@ async function checks(outDir, step = null, flag) {
       stop = cannotStart(res, text, env, passed.has(command));
       if (res.status === 0 && !passed.has(command)) { passed.add(command); writeJson(path.join(root, PASSED_FILE), [...passed]); }
     } catch { /* reporting must not affect the check */ }
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, ...writeFields, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
-    if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
+    const slowWrites = writeFields.slowWriteFiles?.length > 0;
+    if (slowCheck || slowFiles.length || slowWrites) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null, ...(slowWrites && { fileWriteMB: writeBudget }) };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
     if (testFile) {
       r.testResults = testFile;
@@ -1289,7 +1431,9 @@ async function checks(outDir, step = null, flag) {
     if (stop) { blockedBy = { step, check: name, ...stop, head, tree, log }; break; }
   }
   if (tiers && step !== 'implement' && !blockedBy && results.some((r) => r.exitCode !== 0)) {
-    await classify(root, tiers, results, seconds, env, (failures) => baselineEvidence(root, tiers, release, seconds, process.env, checkSetup, failures));
+    // The evidence folder is the step's own under the run: post-fix/<n> for a fix round, else the step name.
+    const folder = step === 'post-fix' ? path.relative(root, outDir).split(path.sep).join('/') : step ?? 'required-check';
+    await classify(root, tiers, results, seconds, env, (failures) => baselineEvidence(root, tiers, release, seconds, process.env, checkSetup, failures), { folder, owesSuite });
   }
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));

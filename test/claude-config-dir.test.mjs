@@ -22,6 +22,7 @@ import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -152,7 +153,7 @@ task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
 const show = task(p, ['show', 'DH-1', '--json']);
 const claimed = task(p, ['status', 'DH-1', '--json']);
 fs.mkdirSync(path.dirname(bin), { recursive: true });
-fs.copyFileSync(process.execPath, bin);
+placeStandIn(bin);
 const relDir = path.join(p, '.harness/releases/test');
 fs.mkdirSync(relDir, { recursive: true });
 const facts = writeWorkflows(relDir, { 'hornbook-task': ['provenance', 'verify', 'final-gate'], 'hornbook-selftest': ['x'] });

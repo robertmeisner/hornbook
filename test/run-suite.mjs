@@ -79,11 +79,14 @@ const QUICK_NAMES = [
   'sessions', 'shipped-text',
   'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps',
   // DH-906's stall-dump test ran in 2.4 to 2.7 s wall (2.1 s in node --test) through npm test, solo, on 2026-11-17.
-  'stall-dump', 'suggestions-split',
+  'stall-dump',
+  // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.
+  'stand-in-binary', 'suggestions-split',
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
   'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
   // DH-1012's ui-page test uses fake children, injected health and readiness answers and local remotes; it ran in 1.1 s solo on 2026-11-19.
-  'ui-page', 'validate',
+  // DH-1227's ui-documents test starts the page on real Git fixtures (about 1 s each); it ran in 10.6 s solo on 2026-12-01.
+  'ui-documents', 'ui-page', 'validate',
   'wordmerge', 'workflow-routing',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
@@ -394,9 +397,13 @@ export function isolatedEnv(env, dir) {
   const gitConfig = path.join(dir, 'iso-gitconfig');
   for (const d of [home, xdg, hbHome]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(gitConfig, '');
+  // A template with only these empty folders keeps the sample hooks out of every test repository; a fully empty template
+  // makes Git create neither folder, and tests append to .git/info/exclude and write hooks.
+  const gitTemplate = path.join(dir, 'git-template');
+  for (const d of ['hooks', 'info']) fs.mkdirSync(path.join(gitTemplate, d), { recursive: true });
   const out = {
     ...Object.fromEntries(Object.entries(env).filter(([k]) => !launcherVariable(k))),
-    HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
+    HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_TEMPLATE_DIR: gitTemplate,
     // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
     ...IDENTITY,
     // No test may start the background release check; a test of it clears this in its own process (DH-177).

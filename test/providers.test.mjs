@@ -12,6 +12,7 @@ import { loadManifest } from '../src/manifest.mjs';
 import { PROVIDER_TABLE, applyModels, parseModels, parseNodes, providerTable, resolveModels } from '../src/models.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { git, readJson, walk, writeFile, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
@@ -259,7 +260,7 @@ function setup(archon) {
   const tool = toolPath('archon', archonTool);
   if (!fs.existsSync(tool)) {
     fs.mkdirSync(path.dirname(tool), { recursive: true });
-    fs.copyFileSync(process.execPath, tool);
+    placeStandIn(tool);
   }
   return { root, p, tool };
 }
@@ -274,7 +275,7 @@ test('AC 4 and 5: hb tools registers pi, and hb run stops before Archon without 
   assert.deepEqual(seen, ['provider add claude', 'provider add pi', 'provider add codex']);
 
   const previous = { NODE_OPTIONS: process.env.NODE_OPTIONS };
-  // The stand-in Archon (the copied node binary runs this first) records its subcommand and whether the key reached it, never the value.
+  // The stand-in Archon (the linked node binary runs this first) records its subcommand and whether the key reached it, never the value.
   const shim = (root) => `const fs = require('fs'), path = require('path');
 const [cmd, sub] = [path.basename(process.argv[1] ?? ''), process.argv[2]];
 fs.appendFileSync(path.join(${JSON.stringify(root)}, 'calls.jsonl'), JSON.stringify([cmd, sub, Boolean(process.env.OPENAI_API_KEY)]) + '\\n');

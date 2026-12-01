@@ -38,6 +38,18 @@ test('isolatedEnv puts the home, XDG and hb folders and an empty global Git conf
   assert.ok(isolatedEnv({}, dir).HB_TEST_REAL_HOME, 'the account profile is used when nothing is set');
 });
 
+test('isolatedEnv gives a new repository the hooks and info folders and none of the sample hooks', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-template-'));
+  const env = isolatedEnv({ PATH: process.env.PATH }, dir);
+  const repo = path.join(dir, 'repo');
+  const init = spawnSync('git', ['init', '-q', repo], { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(init.status, 0, init.stderr);
+  assert.ok(fs.statSync(path.join(repo, '.git/info')).isDirectory());
+  assert.deepEqual(fs.readdirSync(path.join(repo, '.git/hooks')).filter((f) => f.endsWith('.sample')), []);
+  assert.deepEqual(fs.readdirSync(env.GIT_TEMPLATE_DIR).sort(), ['hooks', 'info']);
+  for (const d of ['hooks', 'info']) assert.deepEqual(fs.readdirSync(path.join(env.GIT_TEMPLATE_DIR, d)), []);
+});
+
 test('isolatedEnv removes the launching shell\'s hb, Claude and provider variables and keeps the suite\'s HB_TEST_* protocol (DH-1183)', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-launcher-'));
   const env = isolatedEnv({

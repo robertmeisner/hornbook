@@ -883,6 +883,27 @@ test('DH-1285: a request during a pending start read waits for that read and nev
   assert.equal(await run, 0);
 });
 
+test('DH-1285: Connections answers from the kept list --all read and never reads it again', async (t) => {
+  const box = boxFor('connections');
+  const dir = install(shopFixture(), { name: 'shop' });
+  const reader = countingReader();
+  // The kept read carries a marker title, so a Connections page drawn from any other read lacks it.
+  const taskRead = (project, args, opts) => reader.read(project, args, opts).then((answer) => (args[1] === '--all'
+    ? { ...answer, tasks: answer.tasks.map((row) => ({ ...row, title: `Kept-Read-Marker ${row.title}` })) } : answer));
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { taskRead } }));
+  const url = await pageUrl(out);
+  await until(() => out.said.some((l) => START_READS.test(l)), 'the start reads', 30000);
+  const started = reader.calls.length;
+  for (let i = 0; i < 2; i += 1) {
+    assert.ok((await readAt(new URL('/p/shop/connections', url).toString())).includes('Kept-Read-Marker'), 'Connections draws the kept read');
+  }
+  assert.deepEqual(reader.calls.slice(started), [], 'Connections makes no read of its own');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
 test('DH-1285: a failed read is not kept, so the next request reads again, and a good one is kept', async () => {
   const dir = install(shopFixture(), { name: 'shop' });
   let runs = 0;

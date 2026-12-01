@@ -3612,14 +3612,21 @@ const commands = {
     const needsYou = [], done = [], claims = [], next = [];
     const material = (text) => text.replace(/^material:\s*/i, '').replace(/^owner:\s*/i, '').replace(/\r?\n/g, ' ').trim();
     // AC #3: one item per reason, tasks in ordinal order and Decision before PO approval before Acceptance.
+    // DH-1317: ended tasks hold no item; each item names the role holder it waits on, whether that is a person (an
+    // empty holder too: someone must be named) and the newest receipt time as the wait's start.
     for (const t of byOrdinal(model)) {
       const d = model.derived(t.id);
-      for (const q of openQuestions(t).filter((x) => x.material)) needsYou.push({ id: t.id, outcome: 'Decision', result: `${material(q.text)} — ${settleLine(t.id)}` });
+      if (ended(d.stage)) continue;
+      const roles = effectiveRoles(model, t);
+      const since = (model.receipts.get(t.id) ?? []).map((r) => r.at).filter((at) => Number.isFinite(Date.parse(at)))
+        .reduce((a, b) => (a && Date.parse(a) >= Date.parse(b) ? a : b), null);
+      const item = (outcome, result, waitsOn) => needsYou.push({ id: t.id, outcome, result, waitsOn, person: !waitsOn || waitsOn.split(',').some((id) => id.trim().startsWith('human:')), since });
+      for (const q of openQuestions(t).filter((x) => x.material)) item('Decision', `${material(q.text)} — ${settleLine(t.id)}`, roles.owner.holder);
       if (d.stage === 'REFINING') {
         const ready = d.gates.find((g) => g.into === 'READY');
-        if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') needsYou.push({ id: t.id, outcome: 'PO approval', result: t.meta.title });
+        if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') item('PO approval', t.meta.title, roles.po.holder);
       }
-      if (d.stage === 'ACCEPTANCE') needsYou.push({ id: t.id, outcome: 'Acceptance', result: t.meta.title });
+      if (d.stage === 'ACCEPTANCE') item('Acceptance', t.meta.title, roles.owner.holder);
     }
     // AC #4: the latest owner acceptance in the window, with the count from the verify receipt it binds.
     for (const t of byOrdinal(model)) {

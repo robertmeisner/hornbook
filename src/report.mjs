@@ -123,8 +123,10 @@ const live = (items) => (items ?? []).filter((i) => i.id !== 'unavailable').leng
 // (in any block) keeps the line from claiming the project is quiet.
 export function statusOf({ needsYou = [], done = [], running = [], next = [], numbers = [] } = {}) {
   // A claim row is ownership, not a run: only the runs Archon has in flight count as running (DH-383).
-  const [runningCount, needsCount, readyCount] = [live(running.filter((i) => !String(i.outcome ?? '').startsWith('claim '))), live(needsYou), live(next)];
-  if (runningCount || needsCount || readyCount) return `${runningCount} running · ${needsCount} need you · ${readyCount} ready`;
+  // An item waiting on an agent is counted apart; an item without a person flag needs you (DH-1317).
+  const agentCount = live(needsYou.filter((i) => i.person === false));
+  const [runningCount, needsCount, readyCount] = [live(running.filter((i) => !String(i.outcome ?? '').startsWith('claim '))), live(needsYou) - agentCount, live(next)];
+  if (runningCount || needsCount || readyCount || agentCount) return `${runningCount} running · ${needsCount} need you · ${readyCount} ready${agentCount ? ` · ${agentCount} with agents` : ''}`;
   return [needsYou, done, running, next, numbers].flat().some((i) => i.id === 'unavailable') ? '0 running · 0 need you · 0 ready' : 'All quiet — nothing needs you';
 }
 
@@ -147,8 +149,8 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
     }
   }
   const ledger = ledgerError ? null : (data?.ledger ?? null);
-  const fromLedger = (items) => (ledgerError ? [unavailable('Ledger', ledgerError)] : (items ?? []).map(({ id, outcome, result }) => ({ id, outcome, result })));
-  const needsYou = fromLedger(data?.needsYou);
+  const fromLedger = (items, pick = ({ id, outcome, result }) => ({ id, outcome, result })) => (ledgerError ? [unavailable('Ledger', ledgerError)] : (items ?? []).map(pick));
+  const needsYou = fromLedger(data?.needsYou, ({ id, outcome, result, waitsOn, person, since }) => ({ id, outcome, result, waitsOn, person, since }));
   const done = fromLedger(data?.done);
   const next = fromLedger(data?.next);
 
@@ -275,13 +277,18 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
 const cell = (v) => String(v ?? '').replaceAll('|', '\\|').replace(/\r?\n/g, ' ');
 
 // AC #8: the status line, then the blocks in order. One or two items are lines, three or more a table, empty blocks are left out.
+// DH-1317: Needs you holds what waits on a person; what waits on an agent goes to With agents, under its oldest wait.
 export function render(data) {
   const lines = [`**${data.status}**`];
-  for (const [title, items] of [['Needs you', data.needsYou], ['Done', data.done], ['Running', data.running], ['Next', data.next], ['Numbers', data.numbers]]) {
+  const agents = (data.needsYou ?? []).filter((i) => i.person === false);
+  const oldest = agents.filter((i) => Number.isFinite(Date.parse(i.since))).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))[0];
+  const result = (i) => `${i.result}${i.waitsOn ? ` (waits on ${i.waitsOn})` : ''}`;
+  for (const [title, items] of [['Needs you', (data.needsYou ?? []).filter((i) => i.person !== false)], ['With agents', agents], ['Done', data.done], ['Running', data.running], ['Next', data.next], ['Numbers', data.numbers]]) {
     if (!items?.length) continue;
     lines.push(`### ${title}`);
-    if (items.length < 3) for (const i of items) lines.push(`- ${cell(i.id)} — ${cell(i.outcome)}: ${cell(i.result)}`);
-    else lines.push('| ID | Outcome | Result |', '|---|---|---|', ...items.map((i) => `| ${cell(i.id)} | ${cell(i.outcome)} | ${cell(i.result)} |`));
+    if (title === 'With agents' && oldest) lines.push(`Oldest wait: ${elapsed(oldest.since, Date.parse(data.now))} (${cell(oldest.id)})`);
+    if (items.length < 3) for (const i of items) lines.push(`- ${cell(i.id)} — ${cell(i.outcome)}: ${cell(result(i))}`);
+    else lines.push('| ID | Outcome | Result |', '|---|---|---|', ...items.map((i) => `| ${cell(i.id)} | ${cell(i.outcome)} | ${cell(result(i))} |`));
   }
   if (data.uiState) lines.push(uiStateText(data.uiState));
   return `${lines.join('\n')}\n`;

@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.296",
-  "content": "6d21ee45f08ae7727392e22072faa2aa83f33cafdbd711fd2eabe2450ba72132",
-  "lockFingerprint": "19a0d651fe15793763eba646df172bda5f7cc1ac933e1f07b987c344e6dd5bd8",
+  "release": "hornbook-0.12.297",
+  "content": "74fc3913be071d45936235451651bd5c0a93281febf1ec1a80e24321fab7bb6f",
+  "lockFingerprint": "214dba2e2a5ce5168926d61e6d397db6fdb3620d76d00d21d0847e64960e5c26",
   "builder": {
-    "version": "0.12.296",
-    "fingerprint": "07ea01903a11425d37c6818b963460212e2f02961c3eafd89e3d0d9fc1a2ce45",
-    "hostFingerprint": "06e002b79bd6e12f07b3bafe8cc964d5826b8711960284afd110463bc4cf53c3",
+    "version": "0.12.297",
+    "fingerprint": "3f0ff219ca97b35b86c49a58f5937d18e1423a0cf3972091435d0efb75cceabc",
+    "hostFingerprint": "c0ec92d45d47aa1af2c216f7d3a3ad492992ffb4dd52c6f2bcf339110e7fd3ce",
     "revision": null,
-    "sourceContent": "f274a55ff09e920514f26e3a871c417b7372cc5673f01eb040d3a6b6ae89a384",
-    "source": "files:f274a55ff09e920514f26e3a871c417b7372cc5673f01eb040d3a6b6ae89a384"
+    "sourceContent": "c277f77400e123b75666840a6443b3979069f1a66676d1a6d0f73ed9d27b6eb1",
+    "source": "files:c277f77400e123b75666840a6443b3979069f1a66676d1a6d0f73ed9d27b6eb1"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -20,15 +20,15 @@
     "hornbook-groom": {
       "draft-r1": {
         "usd": 1.12,
-        "samples": 6
+        "samples": 7
       },
       "grill-structure-r1": {
-        "usd": 2.93,
-        "samples": 6
+        "usd": 3.07,
+        "samples": 7
       },
       "grill-risk-r1": {
         "usd": 3.47,
-        "samples": 6
+        "samples": 7
       },
       "synthesize-r1": {
         "usd": 9999,
@@ -94,8 +94,8 @@
     "hornbook-integrate": {},
     "hornbook-recheck": {
       "review": {
-        "usd": 9999,
-        "samples": 0
+        "usd": 3.69,
+        "samples": 7
       }
     },
     "hornbook-selftest": {},
@@ -105,8 +105,8 @@
         "samples": 0
       },
       "review-r1": {
-        "usd": 4.55,
-        "samples": 19
+        "usd": 3.9,
+        "samples": 20
       },
       "fix-r1": {
         "usd": 9999,
@@ -131,11 +131,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.296",
-    "fingerprint": "07ea01903a11425d37c6818b963460212e2f02961c3eafd89e3d0d9fc1a2ce45",
+    "version": "0.12.297",
+    "fingerprint": "3f0ff219ca97b35b86c49a58f5937d18e1423a0cf3972091435d0efb75cceabc",
     "revision": null,
-    "source": "files:f274a55ff09e920514f26e3a871c417b7372cc5673f01eb040d3a6b6ae89a384",
-    "sourceContent": "f274a55ff09e920514f26e3a871c417b7372cc5673f01eb040d3a6b6ae89a384"
+    "source": "files:c277f77400e123b75666840a6443b3979069f1a66676d1a6d0f73ed9d27b6eb1",
+    "sourceContent": "c277f77400e123b75666840a6443b3979069f1a66676d1a6d0f73ed9d27b6eb1"
   },
   "previous": null,
   "history": []

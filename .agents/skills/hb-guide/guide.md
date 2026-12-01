@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.296.
+Applies to builder 0.12.297.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -26,6 +26,8 @@ Use `git remote get-url --push --all origin` to confirm every expected push dest
 ## Topics
 
 When setting up a project, `hb init` warns if an existing `origin` could expose the `hb/backlog` ledger or `hb/task/*` branches. Check who can access its push destinations before `hb apply` or ledger setup, including when you run `hb apply` directly. See [Install and initialise](guide/getting-started.md#install-and-initialise). To keep the ledger and task branches off a public `origin`, set up [a private workflow remote](guide/getting-started.md#a-private-workflow-remote) before `hb apply`; then `hb init` names each remote's role instead.
+
+`--profile <id>` on `hb run`, `hb deliver` and `hb pump` selects an approved provider profile for fresh runs (omitted: the first allowed); give it on each invocation that needs a non-default one. See [provider profiles](guide/models.md#provider-profiles).
 
 For task, integrate, adjudicate and recheck workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
 
@@ -100,6 +102,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Delivery quality from recorded builds and reviews](guide/runs.md#delivery-quality-from-recorded-builds-and-reviews): first-pass build rate and median review rounds, rechecks and findings by severity and disposition, owner rejections and returned work, and failed lane checks, with their denominators, event clocks and coverage gaps
   - [Comparing before and after a recorded change](guide/runs.md#comparing-before-and-after-a-recorded-change): `hb metrics --change release:<ID>|optimisation:O<n>|date:<UTC date or timestamp> [--window-days <n>]` pairs the rows of two equal windows either side of a release activation, an optimisation entry's first recorded date or an instant, with sample sizes, coverage and differences only for complete evidence
   - [Tool and harness component use](guide/runs.md#tool-and-harness-component-use) counts tool calls, confirmed failures and elapsed time by tool, workflow step, task and provider/model, and hook firings, skill and plugin loads and uses, with explicit coverage.
+  - [Time spent on checks and workflow steps](guide/runs.md#time-spent-on-checks-and-workflow-steps) reports the elapsed time of actual check executions by tier and check, a build's phases and their share of its wall time, test files with their trend, heavy-check slot waits, named-test reruns and each workflow step with its matched tokens and USD, from retained local evidence only, with the gaps counted and never filled in.
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
@@ -121,7 +124,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Roles and the skill of each role](guide/roles.md#roles-and-the-skill-of-each-role)
   - [Skills by situation](guide/roles.md#skills-by-situation)
   - [Goals and goal fit](guide/roles.md#goals-and-goal-fit)
-  - [The optimisation log](guide/roles.md#the-optimisation-log)
+  - [The optimisation log](guide/roles.md#the-optimisation-log): the `hb ui` Improvements view shows it read-only beside open improvement tasks and run suggestions
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.

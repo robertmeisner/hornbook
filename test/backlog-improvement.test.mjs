@@ -347,3 +347,12 @@ test('a task answer that names no task files nothing, records the judgement, and
   assert.equal(fs.existsSync(keep), false);
   assert.equal(taskFiles(project), 41);
 });
+
+test('list --json carries each task\'s labels as an additive field', () => {
+  const { project } = base();
+  const made = task(project, ['lesson', 'Claims go stale after a release', '--json'], { as: 'claude:coord' });
+  const rows = new Map(read(project, ['list']).tasks.map((r) => [r.id, r]));
+  assert.deepEqual(rows.get('DH-1').labels, []);
+  assert.deepEqual(rows.get(made.id).labels, ['improvement']);
+  assert.deepEqual(Object.keys(rows.get('DH-1')).slice(0, 4), ['id', 'title', 'stage', 'condition'], 'the existing fields keep their place');
+});

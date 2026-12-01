@@ -472,12 +472,17 @@ export function archonProjects(project, { timeout = 60000 } = {}) {
 // A hornbook-task run's start commit is the baseline its provenance.json names, and it must be the checkout baseline
 // Archon recorded for the run: the agent cannot change Archon's record, and the commit checks count from the start commit.
 // Both values are read as strings, and an empty one counts as absent.
-function startProblems(provenance, checkoutBaseline) {
+export function startProblems(provenance, checkoutBaseline) {
   const recorded = typeof checkoutBaseline?.commit === 'string' && checkoutBaseline.commit ? checkoutBaseline.commit : null;
   if (!recorded) return ['Archon recorded no checkout baseline for this run, so its start commit is not verified'];
   const named = typeof provenance?.baseline === 'string' && provenance.baseline ? provenance.baseline : null;
   if (named === recorded) return [];
   return [`provenance.json names start commit ${named ? named.slice(0, 7) : 'none'}, but Archon recorded ${recorded.slice(0, 7)}; the run's start commit is not verified`];
+}
+
+// A run's verdict from its recorded evidence; hb replay (src/replay.mjs) derives it again with the same rule.
+export function recordedVerdict({ stopped, start, status, problems, repaired }) {
+  return stopped || start.length ? 'blocked' : status === 'paused' ? 'paused' : problems.length || (status !== 'completed' && !repaired) ? 'blocked' : 'passed';
 }
 
 // The event log and a host-side hash check decide the verdict, not the agent-writable worktree.
@@ -968,7 +973,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
       mode: continuation.recovery, actor: continuation.actor ?? null,
       originalActor: continuation.originalActor ?? null, sourceRun: continuation.sourceRun ?? null,
     } }),
-    verdict: stopped || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || (detail.status !== 'completed' && !repaired) ? 'blocked' : 'passed',
+    verdict: recordedVerdict({ stopped, start, status: detail.status, problems, repaired }),
     ...(outcome && { outcome, limit }),
     ...(repaired && { outcome: 'refusal-repaired', archonStatus: detail.status, refusals: refused }),
     artifacts: exists(artifacts) ? artifacts : null,

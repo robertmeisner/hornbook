@@ -15,6 +15,7 @@ import { LEGACY_ENGINE, archonBase, engineHome } from './archon-home.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePath } from './names.mjs';
 import { readActive, verify } from './project.mjs';
+import { improvementsView, RUN_ID, runView } from './ui-improvements.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { readJson, userHome, writeJson } from './util.mjs';
 
@@ -25,6 +26,7 @@ const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;'
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   backlog: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
+  improvements: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
@@ -128,6 +130,19 @@ h2{font-size:17px;letter-spacing:-.01em;margin:0 0 12px}
 .finding .severity,.advice-item .severity{display:inline-block;padding:0 8px;margin-right:8px;border-radius:999px;background:var(--warn-bg);font-size:12px;font-weight:650;color:var(--warn)}
 .history .type{font-weight:650;margin-right:8px}
 .history .who,.history .outcome{color:var(--muted);font-size:13px}
+.detail.wide{max-width:1100px}
+.entries h2 .badge{margin-left:8px}
+.entry{padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
+.entry-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.entry-option{margin:8px 0 10px;font-weight:550}
+.facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:0 0 10px;font-size:14px}
+.facts dt{color:var(--muted)}.facts dd{margin:0}
+.evidence{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.evidence li{padding:8px 12px;background:var(--panel-2);border-radius:10px}
+.evidence .when,.evidence .who{color:var(--muted);font-size:12px}
+.stage-tag.flag{background:var(--warn-bg);color:var(--warn)}
+.source-problems{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:6px}
+.source-problem{padding:10px 12px;background:var(--warn-bg);color:var(--warn);border-radius:10px}
 .stable{margin:0 0 20px;font-size:13px;color:var(--muted)}
 .help-inner{max-width:78ch}
 .help-inner{padding:22px 26px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
@@ -149,7 +164,7 @@ function helpPane(named) {
   return `<div class="help help-inner">
 <h1>Help</h1>
 <h2>What each view shows</h2>
-<p><strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top. A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history. <strong>Help</strong> is this view. The <strong>Archon console</strong> link in the sidebar opens the harness console for run inspection; it is never embedded.</p>
+<p><strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top. A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history. <strong>Improvements</strong> shows the optimisation log, open improvement tasks and run suggestions, read-only. <strong>Help</strong> is this view. The <strong>Archon console</strong> link opens the harness console; it is never embedded.</p>
 <h2>Project selection and links</h2>
 <p>With one named project the page opens on that project's Backlog and shows no switcher. With several, one switcher moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
 <h2>How to read the backlog</h2>
@@ -216,6 +231,12 @@ ${needsYouView(project)}
 ${groups ? `<div class="board">${groups}</div>` : '<p class="empty">No tasks on the ledger.</p>'}`;
 }
 
+function improvementsPane(project) {
+  if (project.error) return errorView(project, project.error);
+  verifyScript(project);
+  return improvementsView(project, { read: (args) => taskJson(project, args), esc: escape });
+}
+
 function criterionLine(item) {
   return `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${escape(item.text)}</li>`;
 }
@@ -244,6 +265,7 @@ function taskView(project, id) {
 <p class="stable">Stable link: <a class="stable-link" href="/p/${key}/task/${taskId}">/p/${key}/task/${taskId}</a></p>
 <div class="detail">
 <section><h2>Description</h2><p>${escape(show.sections?.description ?? '')}</p></section>
+<section><h2>Implementation notes</h2><p>${escape(show.sections?.notes || 'No notes.')}</p></section>
 <section><h2>Acceptance criteria</h2><ul class="criteria">${criteria || '<li class="empty">No criteria.</li>'}</ul></section>
 <section><h2>Open findings</h2><ul class="findings">${findings}</ul></section>
 <section><h2>Review advice</h2><ul class="advice">${adviceList}</ul></section>
@@ -254,7 +276,7 @@ function taskView(project, id) {
 
 function switcher(projects, current, view) {
   if (projects.length < 2) return '';
-  const target = (p) => `/p/${encodeURIComponent(p.key)}/${view === 'help' ? 'help' : 'backlog'}`;
+  const target = (p) => `/p/${encodeURIComponent(p.key)}/${view === 'help' ? 'help' : view === 'improvements' ? 'improvements' : 'backlog'}`;
   const options = projects.map((p) => `<option value="${escape(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)} (${escape(p.release)})</option>`).join('');
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${options}</select></label>`;
 }
@@ -281,6 +303,7 @@ ${switcher(projects, current, view)}
 ${projectLine}
 <nav class="sections" aria-label="Views">
 <a class="section-link${view === 'backlog' || view === 'task' ? ' on' : ''}" href="/p/${key}/backlog">${ICONS.backlog} Backlog</a>
+<a class="section-link${view === 'improvements' ? ' on' : ''}" href="/p/${key}/improvements">${ICONS.improvements} Improvements</a>
 <a class="section-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${ICONS.help} Help</a>
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
@@ -465,7 +488,7 @@ const send = (res, status, body, method) => {
 };
 
 // The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/backlog`,
-// `/p/<key>/task/<id>` and `/p/<key>/help` serve the views. No path is read from disk.
+// `/p/<key>/task/<id>`, `/p/<key>/improvements`, `/p/<key>/improvements/run/<id>` and `/p/<key>/help` serve the views. No path is read from disk.
 function handler(state) {
   const { projects, byKey } = state;
   return (req, res) => {
@@ -486,6 +509,11 @@ function handler(state) {
       const view = parts[2];
       if (view === 'backlog' && parts.length === 3) return send(res, 200, shell(projects, project, 'backlog', backlogView(project), { consoleUrl: state.consoleUrl }), method);
       if (view === 'help' && parts.length === 3) return send(res, 200, shell(projects, project, 'help', helpPane(state.named), { consoleUrl: state.consoleUrl }), method);
+      if (view === 'improvements' && parts.length === 3) return send(res, 200, shell(projects, project, 'improvements', improvementsPane(project), { consoleUrl: state.consoleUrl }), method);
+      if (view === 'improvements' && parts.length === 5 && parts[3] === 'run' && RUN_ID.test(parts[4])) {
+        const body = project.error ? errorView(project, project.error) : runView(project, parts[4], { read: (args) => taskJson(project, args), esc: escape });
+        return body === null ? send(res, 404, '<!doctype html><p>That run is not among the latest 50 journal rows.</p>', method) : send(res, 200, shell(projects, project, 'improvements', body, { consoleUrl: state.consoleUrl }), method);
+      }
       // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
       if (view === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3])) return send(res, 200, shell(projects, project, 'task', taskView(project, parts[3]), { consoleUrl: state.consoleUrl }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);

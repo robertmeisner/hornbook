@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { advance, git, makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { boxFor, fakeConsole, fakeEnd, install, optionsFor, output, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi, readProject } from '../src/ui.mjs';
@@ -33,91 +34,6 @@ const labFixture = () => snapshot('ui-lab', () => {
   refine(p.project, 'DH-1', 'claude:coord', { description: 'Lab-Description-Marker' });
   return p;
 });
-
-function boxFor(name) {
-  const root = fs.mkdtempSync(path.join(TEST_TMP, `ui-page-${name}-`));
-  return { root };
-}
-
-// A verified installed script and an active release, so the page can run and check it. The ledger file hashes every
-// installed file, as hb apply does.
-function install(project, { name = 'shop', ui, release = 'rel-1', pin = '0.14.0' } = {}) {
-  const dir = project.project ?? project;
-  const state = stateName(dir);
-  if (ui === undefined) fs.rmSync(path.join(dir, 'harness.json'), { force: true });
-  writeJson(path.join(dir, 'harness.json'), { name, version: '1.0.0', ...(ui === undefined ? {} : { ui }) });
-  writeJson(statePath(dir, 'active.json'), { release, content: `${release}-content`, history: [] });
-  writeJson(statePath(dir, 'releases', release, 'release.json'), { id: release, tools: { archon: archonTool(pin) } });
-  writeFile(toolPath('archon', archonTool(pin)), 'fake archon');
-  const files = {};
-  for (const rel of walk(statePath(dir, 'bin'))) files[`${state}/bin/${rel}`] = hashFile(path.join(statePath(dir, 'bin'), rel));
-  writeJson(statePath(dir, 'ledger.json'), { files, preexisting: {}, reused: {} });
-  return dir;
-}
-
-function output() { const said = [], noted = []; return { said, noted, say: (l) => said.push(l), note: (l) => noted.push(l) }; }
-
-function fakeConsole() {
-  const calls = [];
-  const spawn = (cmd, args, opts) => {
-    const child = new EventEmitter();
-    child.pid = 70000 + calls.length;
-    calls.push({ cmd, args, opts, child });
-    setImmediate(() => child.emit('spawn'));
-    return child;
-  };
-  return { calls, spawn };
-}
-
-function fakeEnd(ended) {
-  return (child) => {
-    ended.push(child);
-    child.emit('exit', null);
-    child.emit('close', 0);
-    return Promise.resolve();
-  };
-}
-
-function optionsFor(box, out, { signals, ended = [], cons = fakeConsole(), extra = {}, consolePort = async () => 6600 } = {}) {
-  const health = extra.health ?? (async (port) => (port === (await consolePort()) ? { version: '0.14.0' } : null));
-  return {
-    port: 0, cwd: box.root, health, consoleSpawn: cons.spawn, endImpl: fakeEnd(ended), signals,
-    consoleEnv: {}, archonHome: path.join(box.root, 'archon-home'), consolePort,
-    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, ...extra,
-  };
-}
-
-function startUi(t, named, options) {
-  const promise = openUi(named, options);
-  promise.catch(() => {});
-  t.after(() => options.signals.emit('SIGTERM'));
-  return promise;
-}
-
-async function until(condition, what, ms = 5000) {
-  const end = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
-async function pageUrl(out) {
-  await until(() => out.said.some((l) => l.startsWith('hb: ui: ')), 'the page URL');
-  return out.said.find((l) => l.startsWith('hb: ui: ')).slice('hb: ui: '.length);
-}
-
-// Reads the page over loopback the way a browser would; redirects are followed.
-async function readPage(url) {
-  const res = await fetch(url);
-  assert.equal(res.status, 200);
-  assert.match(res.headers.get('content-type'), /^text\/html/);
-  return res.text();
-}
-
-async function readAt(url) {
-  return readPage(new URL(url).toString());
-}
 
 // A raw request, so a foreign Host and a POST can be sent exactly as given.
 function rawRequest(url, { method = 'GET', headers = {} } = {}) {

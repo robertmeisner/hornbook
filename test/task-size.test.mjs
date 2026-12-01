@@ -10,6 +10,8 @@ import { BRIEF_POINTER, preflightRun, readRunInput } from '../src/archon.mjs';
 import { openQuestions, runMessage, taskSize } from '../components/backlog/lib/format.mjs';
 import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { delivered, idOrder, numstatCounts } from '../components/backlog/task.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 const ACTOR = 'claude:tester';
 const sections = {

@@ -11,6 +11,8 @@ import { buildProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { pumpConfirmSetting } from '../components/backlog/lib/state.mjs';
 import { pumpCycle } from '../src/pump.mjs';
 import { git, importCommits, ledgerTip, setup, task, writeJsonFile, tmp } from './backlog-helpers.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 const NOW = Date.parse('2026-11-11T12:00:00Z');
 const PO = 'claude:po';

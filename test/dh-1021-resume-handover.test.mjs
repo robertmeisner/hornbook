@@ -4,6 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handoverRequest } from '../components/backlog/lib/handover.mjs';
 import { fixtures, git, importCommits, refine, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 const status = (p, id = 'DH-1') => task(p.project, ['status', id, '--json']);
 const show = (p, id = 'DH-1') => task(p.project, ['show', id, '--json']);

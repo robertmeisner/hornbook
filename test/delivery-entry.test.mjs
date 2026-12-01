@@ -22,6 +22,8 @@ import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 import { importCommits, run as runTask, setup, task as ledgerTask } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 

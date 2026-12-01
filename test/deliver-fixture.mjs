@@ -1,9 +1,9 @@
 // The project test/deliver-stop.test.mjs starts from: DH-1 and DH-2 claimed by codex:w1, an installed test release that
-// the baseline ledger names, and the Node executable linked into its HB_HOME as Archon (placed by deliverProject, not built into the snapshot). It is built once per test-file process,
-// and each test gets its own copy (snapshot in backlog-helpers).
+// the baseline ledger names, and the Node executable linked into its HB_HOME as Archon (placed by deliverProject, not built into the snapshot). It is built once per run
+// as a shared template, and each test gets its own copy (sharedSnapshot in backlog-helpers).
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, makeReady, setup, snapshot, task } from './backlog-helpers.mjs';
+import { git, makeReady, setup, sharedSnapshot, task } from './backlog-helpers.mjs';
 import { hashFile } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -95,7 +95,8 @@ function build() {
 // The stand-in Archon is the Node executable, linked into each delivered copy (DH-1238). The snapshot template holds no
 // copy of it: a template that does would copy 126 MB for every use, so a copy found before placement fails the use.
 export function deliverProject() {
-  const copy = snapshot('deliver project', build);
+  const sources = [import.meta.filename, path.join(ROOT, 'test/release-fixture.mjs'), path.join(ROOT, 'test/fixtures/legacy-review-workflow.yaml'), { text: JSON.stringify(builderIdentity()) }];
+  const copy = sharedSnapshot('deliver project', build, sources);
   const archon = path.join(copy.home, ARCHON_REL);
   if (fs.existsSync(archon)) throw new Error(`the delivery snapshot already holds the stand-in at ${archon}; build() must leave it out`);
   placeStandIn(archon);

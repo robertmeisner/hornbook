@@ -52,10 +52,11 @@ export function viaProgram(fn) {
 
 // Runs the task script in this process (runSync) and returns its exit status and both streams. It starts the program
 // instead for `nodeArgs` (which go before the script path), groom, `cli: true` and inside viaProgram().
-// Every read fetches unless the caller sets HB_FETCH_WINDOW.
+// A read reuses a fetch inside the product's 30 s window unless the caller sets HB_FETCH_WINDOW; a test that reads after
+// a change made outside the project (another clone, a push to the remote, an hb child process) sets HB_FETCH_WINDOW=0.
 export function run(project, args, { as, env = {}, nodeArgs = [], cli = false } = {}) {
   const full = [...args, ...(as ? ['--as', as] : [])];
-  const e = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...env };
+  const e = { ...process.env, HB_ACTOR: '', HB_SESSION: '', ...env };
   if (!nodeArgs.length && args[0] !== 'groom' && !cli && !program) return runSync(full, { project, cwd: project, env: e });
   return spawnSync(process.execPath, [...nodeArgs, statePath(project, 'bin/task.mjs'), ...full], { cwd: project, encoding: 'utf8', env: e, windowsHide: true });
 }
@@ -273,7 +274,8 @@ export function snapshot(name, build) {
 // Fixture templates shared by every test file of a run, and by every run of the same program: a state is built once,
 // kept under the test root, and copied from there. The key covers every source that shapes the state - the backlog
 // component and this helper's own builders, and the state layout in src/names.mjs - and the Git release, so a code
-// change or a different Git never reads an older template.
+// change or a different Git never reads an older template. A caller whose state also depends on its own files passes them
+// as `sources` (see sharedSnapshot).
 let fixtureKey;
 const fixtureCache = new Map();
 const hashDir = (hash, dir) => {
@@ -298,7 +300,20 @@ const sourceKey = () => {
 // the clock forward (20 hours, test/dh-383-claims-and-capacity.test.mjs) leaves four, and the build adds seconds, so a
 // copied claim is never expired when a test asks. Older templates are rebuilt in place under the lock.
 const TEMPLATE_MAX_AGE_MS = 2 * 3600000;
-const templateDir = (name) => path.join(path.dirname(TEST_TMP), 'backlog-fixtures', `${sourceKey()}-${name.replace(/[^a-z0-9]+/gi, '-')}`);
+const fixturesRoot = () => path.join(path.dirname(TEST_TMP), 'backlog-fixtures');
+const templateDir = (name) => path.join(fixturesRoot(), `${sourceKey()}-${name.replace(/[^a-z0-9]+/gi, '-')}`);
+// A file a template names by absolute path (a path written into a hashed or committed file cannot be edited in a copy),
+// kept at one place in the fixtures root, named by the hash of its text and rewritten by each build so the two-day prune
+// never leaves a template pointing at a removed file. The rename is atomic, so a copy running it never sees a gap.
+export function fixedFile(name, text) {
+  const dir = path.join(fixturesRoot(), `file-${createHash('sha256').update(text).digest('hex').slice(0, 20)}`);
+  const file = path.join(dir, name);
+  fs.mkdirSync(dir, { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, text);
+  fs.renameSync(temp, file);
+  return file;
+}
 // A template's map names each absolute path under its root relative to the root, so it reads in this process.
 const encodeMap = (obj, root) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k,
   typeof v === 'string' && path.isAbsolute(v) && under(v, root) ? { p: path.relative(root, path.resolve(v)) } : { v }]));
@@ -364,7 +379,15 @@ function template(name, build) {
     fs.rmSync(lock, { recursive: true, force: true });
   }
 }
-export function sharedSnapshot(name, build) {
+// `sources` are the caller's own inputs to the built state: a file path (its bytes) or { text } (a value such as a
+// builder fingerprint). Their hash and the Node version join the template's name, so a changed source or another Node
+// builds a new template and never reuses an older one.
+export function sharedSnapshot(name, build, sources = []) {
+  if (sources.length) {
+    const hash = createHash('sha256').update(process.version);
+    for (const s of sources) hash.update(typeof s === 'string' ? `${path.basename(s)}\0${fs.readFileSync(s)}` : `\0${s.text}`).update('\0\0');
+    name = `${name} ${hash.digest('hex').slice(0, 12)}`;
+  }
   if (!fixtureCache.has(name)) fixtureCache.set(name, loadTemplate(name) ?? template(name, build) ?? build());
   return relocate(name, fixtureCache.get(name), fs.mkdtempSync(path.join(TEST_TMP, 'copy-')));
 }

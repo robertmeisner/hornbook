@@ -5,6 +5,8 @@ import test from 'node:test';
 import { parseTask, sectionHashes } from '../components/backlog/lib/format.mjs';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
 import { fixtures, gate, git, makeProject, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 const recheck = (project, findings, { as = 'codex:rev', env = { HB_SESSION: 's-rev' } } = {}) =>
   task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'task', findings })], { as, env });

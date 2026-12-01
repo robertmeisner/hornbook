@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { importCommits, ledgerTip, makeProject, refine, task, taskFile, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 test('status proposes the fast lane only when the task meets every sign', async (t) => {
   const { project, remote } = makeProject();

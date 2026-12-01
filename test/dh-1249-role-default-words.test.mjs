@@ -34,7 +34,7 @@ test('the coordinator records the person\'s words', () => {
   const p = project();
   const res = run(p.project, ['role-default', 'po=claude:po2', ...said()], { as: CO });
   assert.equal(res.status, 0, res.stderr);
-  assert.match(show(p.remote, 'config.yml'), /^role_defaults:\n(?:  .*\n)*  po: claude:po2\n/m);
+  assert.match(show(p.remote, 'config.yml'), /^role_defaults:\n(?:  .*\n)*  po: '?claude:po2'?$/m);
   const msg = message(p.remote);
   assert.ok(msg.includes(WORDS), msg);
   assert.ok(msg.includes(SOURCE), msg);

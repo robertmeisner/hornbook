@@ -1643,16 +1643,22 @@ const commands = {
   // product owner, pool:agents as implementer) while no role default exists, and, as that coordinator, the owner a
   // person names, with the person's words, while no owner is recorded. A person's name needs that person's words. An
   // agent becomes the owner on a person's own command or on a person's words (--channel), as often as a person says so.
+  // The coordinator default records the project's human owner's chat words (--person, --words, --source; DH-1249) to
+  // move the po, coordinator or implementer default to an agent.
   'role-default'(opts) {
     const actor = makeActor(opts, call.env);
-    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>';
-    if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json', 'channel'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length) throw new Error(usage);
+    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>; or, recording a person\'s chat words: <po|coordinator|implementer>=<host>:<name> --person human:<name> --words "<their exact words>" --source "<where and when>" --as <coordinator default>';
+    if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json', 'channel', 'person', 'words', 'source'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length) throw new Error(usage);
     const pairs = opts.clear ? (opts._.length === 1 ? [[opts._[0], null]] : null)
       : opts._.every((a) => a.includes('=')) ? opts._.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)])
         : opts._.length === 2 ? [[opts._[0], opts._[1]]] : null;
     if (!pairs?.length || pairs.some(([role, value]) => !ROLE_DEFAULTS.includes(role) || (value !== null && (!value.trim() || /[\r\n\s]/.test(value)))) || new Set(pairs.map(([r]) => r)).size !== pairs.length) throw new Error(usage);
     const channel = String(opts.channel ?? '').trim();
     const human = actor.kind === 'human' && /^human:\S+$/.test(actor.id);
+    const said = chatWords(opts);
+    if (said && (opts.clear || pairs.some(([role, value]) => role === 'owner' || !/^[a-z][a-z0-9-]*:\S+$/.test(value) || /^human:/.test(value)))) {
+      throw refuse('a person\'s chat words move only the po, coordinator or implementer default to an agent (<host>:<name>); the owner default, --clear and a person\'s name take that person\'s own command; nothing was written');
+    }
     for (const [role, value] of pairs) {
       if (role === 'owner' && value !== null && !/^human:\S+$/.test(value)) {
         if (!agentOwner(value)) throw new Error(`the owner is one person or one agent, not ${value}`);
@@ -1672,9 +1678,17 @@ const commands = {
       }
       // A role default is a setting: the owner (an agent, or a ledger-wide owner delegate) changes po, coordinator and
       // implementer with --channel; the owner role itself keeps the rules below.
-      const admitted = human || pairs.some(([role]) => role === 'owner') ? null : settingVia(model, defaults, actor, 'role-default');
-      const note = admitted ? settingNote(opts, actor, 'role-default', admitted) : '';
-      if (!human && !admitted) {
+      // A person's chat words are the authority, checked before anything is written: (a) the recording agent is the
+      // coordinator default; (b) the person is the project's human owner (as hb task resume reads it).
+      if (said) {
+        if (actor.kind !== 'agent' || defaults.coordinator !== actor.id) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for a role default; only the coordinator default (${defaults.coordinator || 'none'}) may; nothing was written`);
+        const owner = projectOwner(model);
+        if (said.person !== owner) throw refuse(`limit (b): ${said.person} may not move a role default; only the project's human owner (${owner || 'none named'}) may; nothing was written`);
+      }
+      const admitted = said || human || pairs.some(([role]) => role === 'owner') ? null : settingVia(model, defaults, actor, 'role-default');
+      const note = said ? ` (${said.person} said ${JSON.stringify(said.words)} (${said.source}); recorded by ${actor.id}${channel ? `; channel: ${channel}` : ''})`
+        : admitted ? settingNote(opts, actor, 'role-default', admitted) : '';
+      if (!said && !human && !admitted) {
         if (opts.clear) throw settingRefusal(defaults, actor, 'role-default');
         const tasks = [...model.tasks.values()];
         // The first setup: no role default and no task that names a product owner, an owner or a coordinator.

@@ -237,6 +237,7 @@ test('build: the implement loop shows its pass count and the review rounds; a ne
   assert.equal((body.match(/<details class="round[ "]/g) ?? []).length, 3, 'review rounds are grouped');
   assert.match(body, /<details class="round all-skipped" data-round="3">/, 'round 3, all skipped, is closed and greyed');
   assert.match(body, /<details class="round" open data-round="1">/, 'round 1 is open');
+  assert.match(body, /<details class="round" open data-round="2"><summary>Round 2 <span class="muted">1 completed, 1 skipped<\/span><\/summary>/, 'a round with a skipped and a completed step stays open with its counts');
   const card = (node) => body.slice(body.indexOf(`data-node="${node}"`)).split('</li>')[0];
   assert.match(card('verify'), /trigger all_done/);
   assert.match(card('verify'), /class="shield"/, 'a gate has the shield icon');
@@ -253,6 +254,43 @@ test('build: the implement loop shows its pass count and the review rounds; a ne
   assert.ok(pair.split('</ul>')[0].includes('data-node="gamma"'), 'parallel steps share one column');
   const source = fs.readFileSync(new URL('../src/ui-workflows.mjs', import.meta.url), 'utf8');
   for (const name of ['review', 'grill', 'implement', 'synthesis', 'final-gate', 'draft']) assert.ok(!source.includes(name), `the page code names no workflow step (${name})`);
+});
+
+test('run page order: the panel and step graph come before the runs table; the list page keeps the table first', async (t) => {
+  const s = await start(t);
+  const run = runObject({ id: ID(61), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 0, nodeIds: NODE_IDS });
+  s.add(run, eventsFor({ provenance: { state: 'completed', ms: 1000 }, implement: { state: 'running', ms: 0, ...claude } }), buildDef);
+  writeJournal(s.dir, s.b, [{ run: ID(61), task: 'DH-1' }, ...[62, 63, 64].map((n, i) => ({ run: ID(n), task: 'DH-1', verdict: 'passed', at: iso((10 - i) * MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }))]);
+  const where = (body, ...marks) => marks.map((m) => { const at = body.indexOf(m); assert.ok(at >= 0, `the page has ${m}`); return at; });
+  const body = await page(s.url, `/p/shop/workflows/run/${ID(61)}`);
+  assert.ok((body.match(/<tr data-run=/g) ?? []).length >= 3, 'the runs table has at least three rows');
+  const [graph, panel, table] = where(body, '<section class="graph-section">', '<aside class="run-panel"', '<table class="runs"');
+  assert.ok(graph < table, 'the step graph comes before the runs table');
+  assert.ok(panel < table, 'the run panel comes before the runs table');
+  const list = await page(s.url, '/p/shop/workflows');
+  const [listTable, listGraph, listPanel] = where(list, '<table class="runs"', '<section class="graph-section">', '<aside class="run-panel"');
+  assert.ok(listTable < listGraph && listTable < listPanel, 'the Workflows list page keeps the table first');
+});
+
+test('skipped round: a round whose steps were skipped but for its completed check is one closed line', async (t) => {
+  const s = await start(t);
+  const def = definition('hornbook-groom', [['provenance'], ...[1, 2, 3].flatMap((r) => [
+    [`draft-r${r}`, [r === 1 ? 'provenance' : `refine-cycle-check-r${r - 1}`], { kind: 'agent', when: `$refine-cycle-check-r${r - 1}.output == 'again'` }],
+    [`grill-r${r}`, [`draft-r${r}`], { kind: 'agent' }],
+    [`refine-cycle-check-r${r}`, [`grill-r${r}`], { kind: 'exec', trigger_rule: 'all_done' }],
+  ])]);
+  const steps = { provenance: { state: 'completed' } };
+  for (const r of [1, 2]) Object.assign(steps, { [`draft-r${r}`]: { state: 'completed' }, [`grill-r${r}`]: { state: 'completed' }, [`refine-cycle-check-r${r}`]: { state: 'completed' } });
+  Object.assign(steps, { 'draft-r3': { state: 'skipped' }, 'grill-r3': { state: 'skipped' }, 'refine-cycle-check-r3': { state: 'completed' } });
+  const run = runObject({ id: ID(9), workflow: 'hornbook-groom', status: 'completed', origin: s.checkout, codebase: s.cb, endedAt: 10 * MIN, nodeIds: def.nodes.map((n) => n.id) });
+  s.add(run, eventsFor(steps), def);
+  writeJournal(s.dir, s.b, [{ run: ID(9), workflow: 'hornbook-groom', verdict: 'passed', at: iso(10 * MIN), startedAt: iso(0), completedAt: iso(10 * MIN), cost: 1, usd: 1 }]);
+  const body = await page(s.url, `/p/shop/workflows/run/${ID(9)}`);
+  const round = body.match(/<details class="round all-skipped" data-round="3"><summary>([\s\S]*?)<\/summary>/);
+  assert.ok(round, 'round 3 is closed and marked all skipped');
+  assert.equal(round[1].replace(/<[^>]*>/g, ''), 'Round 3 skipped, not needed');
+  assert.ok(body.includes('data-node="refine-cycle-check-r3"'), 'its steps stay reachable inside the closed round');
+  assert.match(body, /<details class="round" open data-round="2">/, 'a round that ran stays open');
 });
 
 test('two checkouts: only runs proved to be this checkout\'s are drawn, an ambiguous one is omitted and named', async (t) => {

@@ -1,10 +1,9 @@
 // Every temporary folder the tests make lies under the test root (test/test-root.mjs). Each test-file process
-// works in a folder of its own under the root and removes it at the end. The process also gets an isolated
+// works in a folder of its own under the root and removes it when the process exits. The process also gets an isolated
 // home and an empty global Git config (run-suite.mjs), so a test that does not import this file is isolated too.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after } from 'node:test';
 import { testRoot } from './test-root.mjs';
 import { isolatedEnv } from './run-suite.mjs';
 
@@ -21,4 +20,5 @@ export const TEST_TMP = fs.mkdtempSync(path.join(root, `${path.basename(entry, p
 process.env.ARCHON_HOME = path.join(TEST_TMP, 'archon-home');
 Object.assign(process.env, isolatedEnv(process.env, TEST_TMP));
 
-after(() => fs.rmSync(TEST_TMP, { recursive: true, force: true, maxRetries: 10 }));
+// The exit handler runs after every test-file after hook, so a later cleanup cannot recreate the folder.
+process.on('exit', () => fs.rmSync(TEST_TMP, { recursive: true, force: true, maxRetries: 10 }));

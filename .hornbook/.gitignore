@@ -14,6 +14,7 @@ steps.jsonl
 retrospective/
 upstream/
 integration/
+checks/
 task-context/
 replaced/
 probe-history.jsonl

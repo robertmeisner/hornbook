@@ -34,6 +34,8 @@ test('hb <command> --help exits 0 and names that command', () => {
     noTrace(result);
     assert.match(result.stdout, new RegExp(`^usage: hb ${command}\\b`), command);
   }
+  const metrics = run('metrics', '--help').stdout;
+  for (const flag of ['--change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp>', '--window-days <n>']) assert.ok(metrics.includes(flag), flag);
 });
 
 test('hb help run shows a required subject for recheck and an optional subject for adjudicate', () => {
@@ -83,7 +85,7 @@ test('an unknown command with --help exits 2 with one line', () => {
 });
 
 test('metrics options are rejected before other commands dispatch', () => {
-  for (const [command, option, value] of [['help', '--by', 'day'], ['version', '--until', '2026-11-04']]) {
+  for (const [command, option, value] of [['help', '--by', 'day'], ['version', '--until', '2026-11-04'], ['help', '--change', 'date:2026-11-04'], ['version', '--window-days', '3']]) {
     const result = run(command, option, value);
     assert.equal(result.status, 2);
     assert.equal(result.stdout, '');

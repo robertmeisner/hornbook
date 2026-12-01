@@ -10,13 +10,13 @@ import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metric
 import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
 
-const NS_PER_MS = 1000000n;
-const DAY = 86400000n * NS_PER_MS;
-const DATE_LIMIT = 8640000000000000n * NS_PER_MS;
+export const NS_PER_MS = 1000000n;
+export const DAY = 86400000n * NS_PER_MS;
+export const DATE_LIMIT = 8640000000000000n * NS_PER_MS;
 const DATE = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.(\d{1,9}))?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/;
 const floorDiv = (time, unit) => (time < 0n ? time - unit + 1n : time) / unit;
-const representable = time => -DATE_LIMIT <= time && time <= DATE_LIMIT;
-function iso(time) {
+export const representable = time => -DATE_LIMIT <= time && time <= DATE_LIMIT;
+export function iso(time) {
   const ms = floorDiv(time, NS_PER_MS);
   const fraction = time - ms * NS_PER_MS;
   const date = new Date(Number(ms)).toISOString();
@@ -25,7 +25,7 @@ function iso(time) {
 const label = value => typeof value === 'string' && value.trim() ? value : null;
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 
-function timestamp(value) {
+export function timestamp(value) {
   const parts = typeof value === 'string' && value === value.trim() && DATE.exec(value);
   if (!parts) return null;
   const [year, month, day] = parts.slice(1, 4).map(Number);
@@ -252,16 +252,19 @@ export const metricCatalogue = {
   ...qualityCatalogue,
 };
 
-function countWindow(sources, [since, until], by) {
+// The start of the UTC day, or the Monday-starting UTC week, that holds `time`.
+export function bucketKey(time, by) {
+  const utcDay = floorDiv(time, DAY);
+  return (by === 'day' ? utcDay : utcDay - ((utcDay + 3n) % 7n + 7n) % 7n) * DAY;
+}
+
+export function countWindow(sources, [since, until], by) {
   const { runs, coverage } = sources;
   const entries = runs.filter(run => since <= run.startedAt && run.startedAt < until);
   const gaps = coverage.journal.status !== 'readable' || coverage.journal.invalid > 0
     || Object.values(coverage.runRecords).some(count => count > 0);
   const groupKeyOf = (run) => {
-    if (by === 'release') return run.release;
-    const utcDay = floorDiv(run.startedAt, DAY);
-    const daysSinceMonday = ((utcDay + 3n) % 7n + 7n) % 7n;
-    return (by === 'day' ? utcDay : utcDay - daysSinceMonday) * DAY;
+    return by === 'release' ? run.release : bucketKey(run.startedAt, by);
   };
   const groupDimensionsOf = (key) => {
     if (by === 'release') return { release: key };
@@ -333,7 +336,7 @@ const reasonsText = (reasons) => {
   return pairs.length ? pairs.map(([k, v]) => `${textLabel(k)}=${v}`).join(', ') : 'none';
 };
 
-function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sourceCoverage }) {
+export function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sourceCoverage }) {
   const tail = [value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage];
   if (d.stage) {
     const [group, scope] = Object.hasOwn(d, 'release') ? ['Stage / Release', `${d.stage} / ${d.release ?? 'unattributed'}`]

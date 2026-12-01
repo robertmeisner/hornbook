@@ -50,7 +50,7 @@ Coordinators run unrelated or low-clash tasks at the same time wherever they can
 
 ### Integrating several tasks in one batch
 
-`hornbook-integrate` takes one task per run and runs the project's checks on each candidate. When several tasks are at VERIFY at the same time, `hb lane` integrates them as one batch, with one run of the checks for all of them:
+`hornbook-integrate` takes one task per run and runs the project's checks on each candidate. Open a lane when two or more tasks wait at VERIFY, unless one is urgent. Land an urgent task alone instead of holding it for another, because every lane runs the whole suite. When several tasks are at VERIFY at the same time, `hb lane` integrates them as one batch, with one run of the checks for all of them:
 
 ```bash
 hb lane prep APP-1 APP-2 APP-3     # one merge commit per task, in this order, on a temporary worktree; nothing is pushed

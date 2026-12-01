@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.294",
-  "content": "46b91288f7786494c12ea4a9eb6deedc98ffb219ea85d79c0bbcc0005c051b54",
-  "lockFingerprint": "e5c21864845c1332b81bc6a7e3a9cc70197830ca65e8c93feab8ef7769461d59",
+  "release": "hornbook-0.12.295",
+  "content": "bb950d5f1d8552c67e574e8ac6b366acec8403b286413b978dc7179e90868147",
+  "lockFingerprint": "98ef4c8d1e3be62d5a7209080f905947add73c612159b637be566a7b5a1abcfb",
   "builder": {
-    "version": "0.12.294",
-    "fingerprint": "5f80ce9b32e9e62af6600bbcd1a3d70073275f3b9097b28575ee0e040a231089",
-    "hostFingerprint": "fc72867cf31ff8adb0a17ad4e3beb337e82d805ce3a00a61c6f18c4d8ce07d52",
+    "version": "0.12.295",
+    "fingerprint": "3355fc02b0479544e9bf9d8d7200f4a7f48ed935a50ed7b66251ca5ca334428d",
+    "hostFingerprint": "1a95ef2aab88d24a112e43a1df927aff2688bc747c6d2a61685595eedd6f019e",
     "revision": null,
-    "sourceContent": "04d109213e2e21b074f1946d7592a45a694993c0af2e3857b0c812e75a41bcc3",
-    "source": "files:04d109213e2e21b074f1946d7592a45a694993c0af2e3857b0c812e75a41bcc3"
+    "sourceContent": "4f7c398e15f312fa981adb2391618ec8690e2fb48ce21156a8771c7ed369a29f",
+    "source": "files:4f7c398e15f312fa981adb2391618ec8690e2fb48ce21156a8771c7ed369a29f"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -105,8 +105,8 @@
         "samples": 0
       },
       "review-r1": {
-        "usd": 9999,
-        "samples": 0
+        "usd": 4.55,
+        "samples": 11
       },
       "fix-r1": {
         "usd": 9999,
@@ -131,11 +131,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.294",
-    "fingerprint": "5f80ce9b32e9e62af6600bbcd1a3d70073275f3b9097b28575ee0e040a231089",
+    "version": "0.12.295",
+    "fingerprint": "3355fc02b0479544e9bf9d8d7200f4a7f48ed935a50ed7b66251ca5ca334428d",
     "revision": null,
-    "source": "files:04d109213e2e21b074f1946d7592a45a694993c0af2e3857b0c812e75a41bcc3",
-    "sourceContent": "04d109213e2e21b074f1946d7592a45a694993c0af2e3857b0c812e75a41bcc3"
+    "source": "files:4f7c398e15f312fa981adb2391618ec8690e2fb48ce21156a8771c7ed369a29f",
+    "sourceContent": "4f7c398e15f312fa981adb2391618ec8690e2fb48ce21156a8771c7ed369a29f"
   },
   "previous": null,
   "history": []

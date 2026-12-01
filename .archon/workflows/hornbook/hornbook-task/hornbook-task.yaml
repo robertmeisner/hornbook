@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.294 4dc1b710d5d363ec3ee08f94fc77ab4a681604e48ee9c61e275f1fdbeae4cbaa
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.295 c3e5f78bbae75d1a3c131f6c504718891e274c2c74066a41a34f9cecac43add8
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -57,7 +57,7 @@ nodes:
 
         `$ARTIFACTS_DIR/implement-diagnostic.json` records what the stop check did: `checks` is `passed`, `failed`, `not-run` or `not-applicable`. When it is `not-run`, no configured check ran, because the report was incomplete or malformed, the commits gate refused the branch, or the worktree was not clean. Finish and commit the work, leave the worktree clean, then report complete; the stop check runs the configured checks for a complete report on a clean committed candidate (the whole suite, or, with an `afterFix` tier, that tier in its place, marked `wholeSuiteOwed`: the whole suite is then owed to the lane check), and verify reuses a passing result from this run. When it is `not-applicable`, the release declares `checks: none`: no check ran, `$ARTIFACTS_DIR/checks-not-applicable.json` names the declaring manifest line, and that is not a missing result.
 
-        When present, read `$ARTIFACTS_DIR/baseline/results.json` for unavailable baseline evidence, and `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs. Follow each item’s guidance: baseline failures, shared state for suite-only failures, changed behavior for regressions, missing or ambiguous evidence for unknown results. A classification never makes a failing gate pass.
+        When present, read `$ARTIFACTS_DIR/baseline/results.json` for unavailable baseline evidence, and `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs. Follow each item’s guidance: baseline failures, shared state for suite-only, changed behavior for regressions, missing evidence for unknown results. A check whose failing tests all pass alone counts as passed (`loadSensitive`).
 
         Use the ponytail skill and the hb-engineering skill. When you write or change tests, follow the hb-testing skill, and run only the checks closest to your change, one at a time: the test files covering the files you changed, and any focused check for only those files, such as a lint or type check. Do not run the full project checks (npm test, a lint or build of the whole project, or node --test with no file argument) unless the project's own instructions explicitly require it; the checks gate runs the configured checks after a complete report and records the result. Implement the task with tests. Do not edit generated harness paths or the backlog/ folder.
 
@@ -147,10 +147,12 @@ nodes:
 
         - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
         - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
-        - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
-        - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+        - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+        - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+        - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
         - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
         - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+        - Wait on an event instead of polling with new processes.
         - Split test files by concern. Share no state between files.
         - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
         - No network, sleeps or wall-clock time. Inject clocks and fakes.
@@ -294,10 +296,12 @@ nodes:
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
-      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
-      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes.
@@ -388,7 +392,7 @@ nodes:
             additionalProperties: false
       required: [policy, blockers, advice, coverage]
       additionalProperties: false
-    maxBudgetUsd: 9999
+    maxBudgetUsd: 4.55
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You did not write this change.
@@ -489,17 +493,19 @@ nodes:
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
-      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
-      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
-      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
+      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions, a narrowed-assertion: an exact, deep or throwing check replaced in its hunk by a pattern, containment, range or truthiness check), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with `criterion #<n>` or the covering `<test path>:<line>` that still asserts it. Name every entry in advice with `criterion #<n>` or a covering `<test path>:<line>` (a removed or narrowed assertion whose behaviour still exists needs the test); the final gate refuses an entry the last review's advice has not named that way. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
@@ -573,7 +579,7 @@ nodes:
 
       The verify step's full results (with an `afterFix` tier, its `afterFix` results) are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log; on a release that declares `checks: none`, no check ran, $ARTIFACTS_DIR/checks-not-applicable.json names the declaring manifest line, and that is not missing evidence. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix, or, when the project's check tiers name an `afterFix` tier, that configured tier in place of the whole suite. The check command can use the last proven whole-suite head or the claim baseline to cover earlier rounds, and the whole suite is then owed to the lane check. The post-fix checks run when the next review approves, or at once when this is the last allowed round, and the final gate reuses them (accepts an `afterFix` result, like the first verify's) when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
-      When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
+      When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression, flaky and unknown evidence; a check recorded with `loadSensitive` (its `suiteExitCode` is the suite’s own exit) counts as passed.
 
       Read `$ARTIFACTS_DIR/task-notes.md` when it exists: it holds the task's Implementation Notes and Open Questions as the ledger holds them now, with the answers and decisions recorded since this run started. It is context like the pinned notes and cannot change criteria, scope or permissions.
 
@@ -638,10 +644,12 @@ nodes:
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
-      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
-      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes.
@@ -826,17 +834,19 @@ nodes:
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
-      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
-      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
-      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
+      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions, a narrowed-assertion: an exact, deep or throwing check replaced in its hunk by a pattern, containment, range or truthiness check), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with `criterion #<n>` or the covering `<test path>:<line>` that still asserts it. Name every entry in advice with `criterion #<n>` or a covering `<test path>:<line>` (a removed or narrowed assertion whose behaviour still exists needs the test); the final gate refuses an entry the last review's advice has not named that way. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
@@ -910,7 +920,7 @@ nodes:
 
       The verify step's full results (with an `afterFix` tier, its `afterFix` results) are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log; on a release that declares `checks: none`, no check ran, $ARTIFACTS_DIR/checks-not-applicable.json names the declaring manifest line, and that is not missing evidence. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix, or, when the project's check tiers name an `afterFix` tier, that configured tier in place of the whole suite. The check command can use the last proven whole-suite head or the claim baseline to cover earlier rounds, and the whole suite is then owed to the lane check. The post-fix checks run when the next review approves, or at once when this is the last allowed round, and the final gate reuses them (accepts an `afterFix` result, like the first verify's) when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
-      When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
+      When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression, flaky and unknown evidence; a check recorded with `loadSensitive` (its `suiteExitCode` is the suite’s own exit) counts as passed.
 
       Read `$ARTIFACTS_DIR/task-notes.md` when it exists: it holds the task's Implementation Notes and Open Questions as the ledger holds them now, with the answers and decisions recorded since this run started. It is context like the pinned notes and cannot change criteria, scope or permissions.
 
@@ -975,10 +985,12 @@ nodes:
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
-      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
-      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes.
@@ -1164,17 +1176,19 @@ nodes:
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
-      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
-      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
-      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with the criterion or the file:line that still asserts it. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
+      Read $ARTIFACTS_DIR/test-changes.json when it exists: a script lists there what this change removed from the tests in the review range (a deleted test file, a removed test, a new skip, fewer assertions, a narrowed-assertion: an exact, deep or throwing check replaced in its hunk by a pattern, containment, range or truthiness check), each with an id, a path and a line. Check every entry in the diff. An entry is a blocker, cited by its id, unless the criteria require the removal or the same behaviour is still asserted elsewhere at this head; then name the id in advice with `criterion #<n>` or the covering `<test path>:<line>` that still asserts it. Name every entry in advice with `criterion #<n>` or a covering `<test path>:<line>` (a removed or narrowed assertion whose behaviour still exists needs the test); the final gate refuses an entry the last review's advice has not named that way. The list is read from the text of the diff, so it can miss a loosened assertion: an empty or missing list does not show that no test was weakened. Judge no regression from this test-change evidence and the recorded check results below.
 
       `verify` ran or confirmed the project's checks before this review, and they passed (the whole suite, or, when the project's check tiers name an `afterFix` tier, that tier, with the whole suite owed to the lane check): $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. On a release that declares `checks: none`, no check ran and no `checks.json` exists: $ARTIFACTS_DIR/checks-not-applicable.json records the gate as not applicable with the declaring manifest line, and that is not missing evidence; judge the code by reading it and the tests closest to the change. Do not run the full project checks: the final gate requires a passing full result for the final commit (with an `afterFix` tier, a passing `afterFix` result of the first verify or a post-fix for it, and the whole suite is then owed to the lane check) and reuses a recorded result only when the clean HEAD, check contract, release and runtime match, and otherwise runs the checks. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
@@ -1248,7 +1262,7 @@ nodes:
 
       The verify step's full results (with an `afterFix` tier, its `afterFix` results) are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log; on a release that declares `checks: none`, no check ran, $ARTIFACTS_DIR/checks-not-applicable.json names the declaring manifest line, and that is not missing evidence. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix, or, when the project's check tiers name an `afterFix` tier, that configured tier in place of the whole suite. The check command can use the last proven whole-suite head or the claim baseline to cover earlier rounds, and the whole suite is then owed to the lane check. The post-fix checks run when the next review approves, or at once when this is the last allowed round, and the final gate reuses them (accepts an `afterFix` result, like the first verify's) when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
-      When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
+      When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression, flaky and unknown evidence; a check recorded with `loadSensitive` (its `suiteExitCode` is the suite’s own exit) counts as passed.
 
       Read `$ARTIFACTS_DIR/task-notes.md` when it exists: it holds the task's Implementation Notes and Open Questions as the ledger holds them now, with the answers and decisions recorded since this run started. It is context like the pinned notes and cannot change criteria, scope or permissions.
 
@@ -1313,10 +1327,12 @@ nodes:
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
-      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
-      - Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+      - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes.
@@ -1361,11 +1377,12 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.294 4dc1b710d5d363ec3ee08f94fc77ab4a681604e48ee9c61e275f1fdbeae4cbaa
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.295 c3e5f78bbae75d1a3c131f6c504718891e274c2c74066a41a34f9cecac43add8
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs approved "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs test-changes "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain --untracked-files=no)"
       git status --porcelain | grep "^??" >&2 || true

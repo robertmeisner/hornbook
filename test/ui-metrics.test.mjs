@@ -416,7 +416,7 @@ test('dashboard tiles: five labelled tiles of the busiest cohort, each its repor
   await withPage(t, dashReader(), async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics'));
     const top = dash(body);
-    assert.match(top, /<p class="dash-cohort">Cohort <strong>claude\/claude-opus-5-5 · effort high<\/strong>/, 'the cohort with the most runs is named');
+    assert.match(top, /<div class="picker dash-cohort"><span class="picker-name">Cohort<\/span><a [^>]*class="on" aria-current="true">claude\/claude-opus-5-5 · effort high<\/a>/, 'the cohort with the most runs is named');
     const labels = [...top.matchAll(/<span class="tile-label">([^<]+)<\/span>/g)].map((m) => m[1]);
     assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Suite time']);
     const value = (label) => tile(top, label).match(/<span class="tile-value">(.*?)<\/span><span class="meta">/)[1];
@@ -428,7 +428,7 @@ test('dashboard tiles: five labelled tiles of the busiest cohort, each its repor
     assert.match(tile(top, 'Suite time'), /the project&#39;s full-suite time/);
 
     const other = dash((await settled(at(`/p/shop/metrics?cohort=${encodeURIComponent(SONNET)}`))).body);
-    assert.match(other, /Cohort <strong>claude\/claude-sonnet-5-5 · effort medium<\/strong>/, '?cohort= names the cohort shown');
+    assert.match(other, /class="on" aria-current="true">claude\/claude-sonnet-5-5 · effort medium<\/a>/, '?cohort= names the cohort shown');
     assert.match(tile(other, 'First-pass build rate'), /<span class="tile-value"><span class="gap">missing<\/span><\/span>/, 'a null row reads missing');
     assert.match(tile(other, 'Median lead time'), /<span class="gap">missing<\/span>/);
     assert.ok(!/tile-value">0/.test(other), 'no missing value is shown as zero');

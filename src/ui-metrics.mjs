@@ -316,7 +316,7 @@ function lineChart(p, key) {
   const legend = `<p class="legend"><span class="solid">Last ${esc(n)} days</span><span class="dashed">Previous ${esc(n)} days</span></p>`;
   const values = [...days, ...before.slice(0, days.length)].map((d) => d.value).filter(known);
   if (!values.length) return panel('line', 'Median build time per day', `<p class="empty">No build in this period</p>`);
-  const [W, H, L, R, T, B] = [560, 230, 64, 16, 14, 28];
+  const [W, H, L, R, T, B] = [560, 230, 64, 28, 14, 28];
   const max = Math.max(...values);
   const x = (i) => L + (days.length > 1 ? (i * (W - L - R)) / (days.length - 1) : (W - L - R) / 2);
   const y = (v) => T + (H - T - B) * (1 - v / max);
@@ -331,7 +331,8 @@ function lineChart(p, key) {
   const first = days.length ? Date.parse(`${days[0].day}T00:00:00Z`) : since;
   const marks = releases.slice(-5).map((r, k) => {
     const at = x(Math.min(days.length - 1, Math.floor((Date.parse(r.at) - first) / DAY_MS))).toFixed(1);
-    return `<line class="release" x1="${at}" x2="${at}" y1="${T}" y2="${H - B}" stroke-dasharray="3 3"/><text class="release-label" x="${at}" y="${T + 10 + k * 12}" dx="3">Release ${esc(r.release.replace(/^hornbook-/, ''))}</text>`;
+    const side = at > W / 2 ? 'dx="-3" text-anchor="end"' : 'dx="3"';
+    return `<line class="release" x1="${at}" x2="${at}" y1="${T}" y2="${H - B}" stroke-dasharray="3 3"/><text class="release-label" x="${at}" y="${T + 10 + k * 12}" ${side}>Release ${esc(r.release.replace(/^hornbook-/, ''))}</text>`;
   }).join('');
   const earlier = releases.length > 5 ? `<p class="meta">+${releases.length - 5} earlier releases</p>` : '';
   const svg = `<svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${yLabels}${xLabels}${marks}<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/><path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous')}${dots(days, 'current')}</svg>`;
@@ -380,10 +381,10 @@ function periodPicker(key, when) {
 function dashboard(project, p, when, asked, compare) {
   const key = dashCohort(p, asked);
   if (!key) return `<p class="empty">No model cohort ran in this period</p>${compare}`;
-  const label = cohortLabel(key, p.cohorts?.find((c) => c.key === key));
-  const others = (p.cohorts ?? []).filter((c) => !['unknown', 'mixed', 'none'].includes(c.key));
-  const pick = others.length > 1 ? `<div class="picker"><span class="picker-name">Cohort</span>${others.map((c) => `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on"' : ''}>${esc(cohortLabel(c.key, c).title)}</a>`).join('')}</div>` : '';
-  return `<p class="dash-cohort">Cohort <strong>${esc(label.title)}</strong> <code>${esc(key)}</code></p>${pick}${tiles(p, key)}<div class="dash-charts">${lineChart(p, key)}${barChart(p, key)}</div>${compare}`;
+  // The cohort shown, named among the other real cohorts the address can pick.
+  const list = (p.cohorts ?? []).filter((c) => c.key === key || !['unknown', 'mixed', 'none'].includes(c.key));
+  const pick = list.map((c) => `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}>${esc(cohortLabel(c.key, c).title)}</a>`).join('');
+  return `<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${pick}</div><p class="cohort-key"><code>${esc(key)}</code></p>${tiles(p, key)}<div class="dash-charts">${lineChart(p, key)}${barChart(p, key)}</div>${compare}`;
 }
 
 async function metricsPage(project, query, read, signal, now) {
@@ -439,9 +440,6 @@ table.metrics .source{color:var(--muted);font-size:12px}
 p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .picker .custom{padding:6px 14px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-weight:650;font-size:14px}
 .picker .meta{margin-left:6px;font-size:13px;color:var(--muted)}
-.dash-cohort{margin:6px 0 10px;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
-.dash-cohort strong{color:var(--text)}
-.dash-cohort code{font-size:12px}
 .dash-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:0 0 14px}
 .tile,.dash-panel{display:flex;flex-direction:column;gap:4px;padding:14px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);min-width:0}
 .tile-label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}

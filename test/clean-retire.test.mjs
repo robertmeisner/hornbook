@@ -7,16 +7,17 @@ import path from 'node:path';
 import { git, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { retireRun } from '../src/clean.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const EXE = path.basename(process.execPath);
 const HOME = path.join(TEST_TMP, 'home');
 const RUNS = path.join(TEST_TMP, 'runs.json');
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-// The fake Archon: a copy of node under tools/archon. It prints this test's run list, and `complete <branch>` removes
+// The fake Archon: a link to node under tools/archon. It prints this test's run list, and `complete <branch>` removes
 // that branch's worktree and the branch, as Archon's own complete does.
 fs.mkdirSync(path.join(HOME, '.dev-harness/tools/archon/test'), { recursive: true });
-fs.copyFileSync(process.execPath, path.join(HOME, '.dev-harness/tools/archon/test', EXE));
+placeStandIn(path.join(HOME, '.dev-harness/tools/archon/test', EXE));
 const SHIM = path.join(TEST_TMP, 'archon-shim.cjs');
 fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const { execFileSync } = require('child_process');

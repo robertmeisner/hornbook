@@ -1,6 +1,6 @@
 // DH-156: which Archon processes get the harness Git config. A run's Archon child gets it, in the foreground and detached;
 // hb's own queries and the detached supervisor's queries keep the person's GIT_CONFIG_GLOBAL; a refused run starts no
-// Archon process. A stand-in Archon (a copy of node under tools/archon) records every call with its Git environment.
+// Archon process. A stand-in Archon (a link to node under tools/archon) records every call with its Git environment.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,6 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { runWorkflow } from '../src/archon.mjs';
 import { cancelDetached, launchDetached, runEnvOf } from '../src/detach.mjs';
 import { harnessPath, personalSources } from '../src/archon-gitconfig.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
 const plat = `${process.platform}-${process.arch}`;
@@ -22,7 +23,7 @@ const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(proc
 const FAST = { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 30000 };
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
-fs.copyFileSync(process.execPath, bin);
+placeStandIn(bin);
 fs.mkdirSync(STATE, { recursive: true });
 fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', project], { windowsHide: true });

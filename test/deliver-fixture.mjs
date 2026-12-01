@@ -1,5 +1,5 @@
 // The project test/deliver-stop.test.mjs starts from: DH-1 and DH-2 claimed by codex:w1, an installed test release that
-// the baseline ledger names, and a copied node binary in its HB_HOME as Archon. It is built once per test-file process,
+// the baseline ledger names, and the Node executable linked into its HB_HOME as Archon (placed by deliverProject, not built into the snapshot). It is built once per test-file process,
 // and each test gets its own copy (snapshot in backlog-helpers).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,9 +56,8 @@ function build() {
   const { project: p, root } = setup(2);
   const home = path.join(root, 'home');
   const plat = `${process.platform}-${process.arch}`;
-  const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
-  fs.mkdirSync(path.dirname(archon), { recursive: true });
-  fs.copyFileSync(process.execPath, archon);
+  // The tool folder stays in the snapshot (so the store resolves to the old .dev-harness name); deliverProject() places the binary.
+  fs.mkdirSync(path.dirname(path.join(home, ARCHON_REL)), { recursive: true });
   fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   // The release copy holds the harness files the ledger names, as a build copies them, and its content hash is its folder's.

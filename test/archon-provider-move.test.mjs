@@ -19,6 +19,7 @@ import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflow
 import { archonBase, engineHome, engineHomes, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { dayRefusal, daySpend } from '../src/limits.mjs';
 import { storeDir, writeFile, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const PLATFORM = `${process.platform}-${process.arch}`;
 const EXE = path.basename(process.execPath);
@@ -36,13 +37,13 @@ const LEGACY_DETAIL = { id: 'legacy-1', workflow_name: 'hornbook-task', status: 
 ] };
 const LIMITS = { dayUsd: 10, dayTokens: 1000000000 };
 
-// A fake engine for each version: the copied node binary answers runs, a run detail and the project list from files in
+// A fake engine for each version: the linked node binary answers runs, a run detail and the project list from files in
 // PM_ROOT, distinguishes versions by the tool folder it was started from, and like Archon only answers for the home its
 // own engine uses: the legacy base for 0.14.0, its versioned folder for the others.
 const SHIM = `const fs = require('fs'), path = require('path');
 // Only the copied Archon stand-in is shimmed; a real node process (the test runner, hb itself) runs unchanged.
 if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
-  // The copied node binary is started as \`node workflow runs ...\`, so Node takes the first word as the script path.
+  // The linked node binary is started as \`node workflow runs ...\`, so Node takes the first word as the script path.
   const cmd = path.basename(process.argv[1] || '');
   const sub = process.argv[2];
   const root = process.env.PM_ROOT;
@@ -94,7 +95,7 @@ function fixture({ selected = SELECTED, legacy = LEGACY, detail = LEGACY_DETAIL,
   for (const v of copies) {
     const bin = path.join(store, 'tools/archon', v, EXE);
     fs.mkdirSync(path.dirname(bin), { recursive: true });
-    fs.copyFileSync(process.execPath, bin);
+    placeStandIn(bin);
   }
   writeFile(path.join(root, 'selected.json'), JSON.stringify(selected ? { runs: selected, total: selected.length } : { error: true }));
   // The project's own run log records the legacy run, evidence that the older home is used by it.
@@ -228,7 +229,7 @@ test('a stale run in another engine home is released there, and the command name
   fs.mkdirSync(newHome, { recursive: true });
   const newBin = path.join(f.home, '.dev-harness/tools/archon/0.17.1', EXE);
   fs.mkdirSync(path.dirname(newBin), { recursive: true });
-  fs.copyFileSync(process.execPath, newBin);
+  placeStandIn(newBin);
   const run = '0e7e1a2c-0000-4000-8000-000000000002';
   const detail = { id: run, workflow_name: 'hornbook-task', status: 'running',
     metadata: { execution_owner: { host: os.hostname(), pid: 2147483647 } }, working_path: path.join(f.root, 'no-longer-here') };
@@ -315,7 +316,7 @@ test('hb run --wait settles a pre-cutover run found in the legacy home after a s
     for (const version of ['0.14.0', '0.17.1']) {
       const bin = path.join(home, '.dev-harness/tools/archon', version, EXE);
       fs.mkdirSync(path.dirname(bin), { recursive: true });
-      fs.copyFileSync(process.execPath, bin);
+      placeStandIn(bin);
     }
     const waited = spawnSync(process.execPath, [HB, 'run', '--wait', run, '--as', 'fixture:actor', '--project', project, '--json'], {
       cwd: project, encoding: 'utf8', env: process.env, windowsHide: true, timeout: 120000,

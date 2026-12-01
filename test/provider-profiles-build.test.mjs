@@ -18,6 +18,7 @@ import { statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { readJson, run, writeJson } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
@@ -199,7 +200,7 @@ function engineRig() {
   const tool = { version: '0.14.0', bin: { [PLATFORM]: path.basename(process.execPath) } };
   const bin = toolPath('archon', tool);
   fs.mkdirSync(path.dirname(bin), { recursive: true });
-  fs.copyFileSync(process.execPath, bin);
+  placeStandIn(bin);
   const shim = path.join(base, 'engine-shim.cjs');
   fs.writeFileSync(shim, ENGINE);
   const evidence = path.join(base, 'seeded.jsonl');

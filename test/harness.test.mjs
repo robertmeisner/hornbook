@@ -12,6 +12,7 @@ import { activate, install, readActive, rollback, syncLocal, uninstall, verify }
 import { latestStable, resolveComponent } from '../src/resolve.mjs';
 import { hashFile, readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -550,7 +551,7 @@ test('host run verification blocks undeclared gates and nested stray files', () 
   writeJson(statePath(p, 'ledger.json'), { files: {}, preexisting: {}, reused: {} });
   const tool = path.join(storeDir(), 'tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.copyFileSync(process.execPath, tool);
+  placeStandIn(tool);
   const shim = path.join(tmp, 'archon-fixture.cjs');
   writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(${JSON.stringify(JSON.stringify({ working_path: wt, nodes: [{ nodeId: 'done', state: 'completed' }], status: 'completed' }))}); process.exit(0);`);
   const previous = process.env.NODE_OPTIONS;

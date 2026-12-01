@@ -10,6 +10,7 @@ import { statePath } from '../src/names.mjs';
 import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdsForWorkflow, recordHolds, routeHolds } from '../src/route-hold.mjs';
 import { RUN as HELP_RUN, node as retroNode, stage, useArchon } from './run-retrospective-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
 const iso = (ms) => new Date(ms).toISOString();
@@ -159,7 +160,7 @@ test('re-checking an old credits-blocked run does not re-add a hold the coordina
   } finally { restore(); }
 });
 
-// A stand-in Archon: a copied node binary under tools/archon/, with a --require shim that answers the run list and a run
+// A stand-in Archon: a linked node binary under tools/archon/, with a --require shim that answers the run list and a run
 // detail from files this test writes, and records every invocation.
 const platform = `${process.platform}-${process.arch}`;
 const archonRoot = fs.mkdtempSync(path.join(TEST_TMP, 'route-hold-archon-'));
@@ -168,7 +169,7 @@ const STATE = path.join(archonRoot, 'state');
 const standIn = path.join(home, `.dev-harness/tools/archon/test/${path.basename(process.execPath)}`);
 fs.mkdirSync(path.dirname(standIn), { recursive: true });
 fs.mkdirSync(STATE);
-fs.copyFileSync(process.execPath, standIn);
+placeStandIn(standIn);
 const shim = path.join(archonRoot, 'shim.cjs');
 fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   // process.argv is [node, "workflow", <subcommand>, ...]: the binary's first argument is the workflow command.

@@ -15,6 +15,7 @@ import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
 import { readJson, walk, writeFile, writeJson } from '../src/util.mjs';
 import { git, makeProject, makeReady, setup, task, tmp } from './backlog-helpers.mjs';
 import { gateWorkflow, legacyWorkflow, PLATFORM, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -270,7 +271,7 @@ test('old task and groom verdicts use their own gates after activation and deliv
 
   const archon = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(archon), { recursive: true });
-  fs.copyFileSync(process.execPath, archon);
+  placeStandIn(archon);
   importHost(ROOT, legacy.builder, { HB_HOME: home });
   const shim = path.join(root, 'archon.cjs');
   writeFile(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
@@ -316,7 +317,7 @@ test('a completed 0.17.1 groom is recorded after the rollback to the 0.14.0 rout
   for (const version of ['0.14.0', '0.17.1']) {
     const file = path.join(home, `.dev-harness/tools/archon/${version}`, path.basename(process.execPath));
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.copyFileSync(process.execPath, file);
+    placeStandIn(file);
   }
   fixtureRelease(project, 'routing-0.14.0', OLD_WORKFLOW_LAYOUT, gates, { tools: toolsFor('0.14.0'), withBacklog: true });
   saveMain(project, 'routing release');

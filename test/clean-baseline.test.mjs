@@ -10,6 +10,7 @@ import { git, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { cleanPlan, cleanRemove, formatClean, leftovers } from '../src/clean.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const EXE = path.basename(process.execPath);
 const GATE = path.resolve(import.meta.dirname, '../components/workflows/.shared/gate.mjs');
@@ -21,9 +22,9 @@ const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-clean-baseline-test-'));
 const made = [TEMP];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 
-// The fake Archon: a copy of node under tools/archon that prints the run list of this test.
+// The fake Archon: a link to node under tools/archon that prints the run list of this test.
 fs.mkdirSync(path.join(HOME, '.dev-harness/tools/archon/test'), { recursive: true });
-fs.copyFileSync(process.execPath, path.join(HOME, '.dev-harness/tools/archon/test', EXE));
+placeStandIn(path.join(HOME, '.dev-harness/tools/archon/test', EXE));
 const SHIM = path.join(TEST_TMP, 'archon-shim.cjs');
 fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { process.stdout.write(require('fs').readFileSync(${JSON.stringify(RUNS)}, 'utf8')); process.exit(0); }\n`);
 Object.assign(process.env, { HB_HOME: HOME, NODE_OPTIONS: `--require="${SHIM.replaceAll('\\', '/')}"` });

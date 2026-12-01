@@ -860,7 +860,7 @@ export function hbDrift(seen, now) {
 }
 
 // Starts `hb pump` again on the hb now on disk, with stdio inherited; returns its exit code, or its signal when killed.
-export function reexecPump(project, { actor, builds, grooms, profile, cycles }, spawn = spawnSync) {
+export function reexecPump(project, { actor, builds, grooms, profile, cycles }, spawn = (cmd, argv, options) => spawnSync(cmd, argv, { ...options, windowsHide: true })) {
   const r = spawn(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--cycles', String(cycles),
     ...(profile === undefined ? [] : ['--profile', profile]), '--project', project], { stdio: 'inherit' });
   if (r.error) throw r.error;

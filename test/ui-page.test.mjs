@@ -174,7 +174,8 @@ test('the Help view keeps its named sections, rerun command and checkout command
   }
   assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
   const words = pane.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
-  assert.ok(words < 450, `the Help pane stays under 450 words (${words})`);
+  // 550 since DH-1228: each registered view adds one Help sentence (DH-1256), so the budget grows with the views.
+  assert.ok(words < 550, `the Help pane stays under 550 words (${words})`);
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -211,7 +212,7 @@ test('the Backlog, task and Help pages stay one self-contained document with no 
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  for (const view of ['backlog', 'task/DH-1', 'help']) {
+  for (const view of ['backlog', 'task/DH-1', 'decisions', 'help']) {
     const body = await readAt(new URL(`/p/shop/${view}`, url).toString());
     assert.ok(!/@import/.test(body), `${view}: no @import`);
     assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);

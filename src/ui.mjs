@@ -1,6 +1,6 @@
 // One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
 // It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
-// serves the shell, the Backlog, task detail, Documents (committed Markdown at the start commit, DH-1227), Help and the
+// serves the shell, the Backlog, task detail, Documents (committed Markdown at the start commit, DH-1227), Decisions (DH-1228), Help and the
 // selected project's ui.menu links. Each view is a descriptor; src/ui-views.mjs lists the registered ones (DH-1256). The page records its own
 // start in each named project's state folder (ui-page.json) and removes it when it stops; Archon's console is a link,
 // not a frame. Every URL stays on 127.0.0.1 (DH-1012, DH-1037).
@@ -18,6 +18,7 @@ import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePat
 import { readActive, verify } from './project.mjs';
 import { buildViews } from './ui-views.mjs';
 import { improvementsView, RUN_ID, runView } from './ui-improvements.mjs';
+import { decisionView, decisionsView, readDecisionData } from './ui-decisions.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { readJson, userHome, writeJson } from './util.mjs';
 
@@ -29,6 +30,7 @@ const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   backlog: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
   improvements: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
+  decisions: '<svg class="icon decisions" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="1.75" width="10.5" height="12.5" rx="2.2"/><path d="m5.5 7.6 1.7 1.7 3.3-3.4M5.5 11.5h5"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
@@ -149,6 +151,12 @@ h2{font-size:17px;letter-spacing:-.01em;margin:0 0 12px}
 .stage-tag.flag{background:var(--warn-bg);color:var(--warn)}
 .source-problems{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:6px}
 .source-problem{padding:10px 12px;background:var(--warn-bg);color:var(--warn);border-radius:10px}
+.records{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.record{padding:12px 14px;background:var(--panel-2);border-radius:10px}
+.record .type{font-weight:650;margin-right:8px}
+.record p{margin:6px 0 0;white-space:pre-line}
+.record .who,.decision-card .relation{color:var(--muted);font-size:13px}
+.decision-card .relation{order:5}
 .stable{margin:0 0 20px;font-size:13px;color:var(--muted)}
 .help-inner{max-width:78ch}
 .help-inner{padding:22px 26px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
@@ -278,6 +286,20 @@ function taskView(project, id) {
 <section><h2>Code-review advice</h2><ul class="advice">${codeAdvice}</ul></section>
 <section><h2>History</h2><ul class="history">${rows}</ul></section>
 </div>`;
+}
+
+function decisionsPage(project) {
+  if (project.error) return errorView(project, project.error);
+  verifyScript(project);
+  return decisionsView(project, readDecisionData(project, taskJson), escape);
+}
+
+function decisionPage(project, id) {
+  if (project.error) return errorView(project, project.error);
+  verifyScript(project);
+  const found = decisionView(project, readDecisionData(project, taskJson), id, escape);
+  if (!found) throw new Error(`no decision ${id}`);
+  return found;
 }
 
 function switcher(projects, current, view, views) {
@@ -520,7 +542,18 @@ const IMPROVEMENTS_VIEW = {
     return null;
   },
 };
-const PAGE_IDS = ['backlog', 'task', 'improvements', 'help'];
+// DH-1228's Decisions view as a descriptor (DH-1256): it reads receipts through this page, so it is defined here. A missing
+// decision throws `no decision <id>`, which the request handler answers with 404.
+const DECISIONS_VIEW = {
+  id: 'decisions', label: 'Decisions', icon: ICONS.decisions, on: ['decisions', 'decision'], keepOnSwitch: true,
+  help: '<strong>Decisions</strong> reads recorded project decisions and recorded approvals, acceptances, rejections and answers.',
+  route: ({ project, parts }) => {
+    if (parts[2] === 'decisions' && parts.length === 3) return decisionsPage(project);
+    if (parts[2] === 'decision' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3])) return decisionPage(project, parts[3]);
+    return null;
+  },
+};
+const PAGE_IDS = ['backlog', 'task', 'improvements', 'decisions', 'decision', 'help'];
 
 // The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/<view>...` is answered by
 // the first view whose route returns a body. No path is read from disk.
@@ -547,7 +580,7 @@ function handler(state) {
       }
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
-      const status = /task: no task|no task /.test(String(e.message)) ? 404 : 500;
+      const status = /task: no task|no task |no decision /.test(String(e.message)) ? 404 : 500;
       try { send(res, status, `<!doctype html><p>${escape(e.message)}</p>`, 'GET'); } catch { /* the connection is already gone */ }
     }
   };
@@ -579,7 +612,7 @@ export async function openUi(named = [], options = {}) {
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));
   const state = { projects, byKey, named, pagePort: 0, consoleUrl: null };
-  state.views = [BACKLOG_VIEW, TASK_VIEW, ...registered, IMPROVEMENTS_VIEW, helpView(state)];
+  state.views = [BACKLOG_VIEW, TASK_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, helpView(state)];
   const started = [];
   const pageRecords = [];
   let page = null;

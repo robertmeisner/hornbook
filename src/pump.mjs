@@ -11,12 +11,14 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { openQuestions } from '../components/backlog/lib/format.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
+import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
 import { ACTIVE, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, taskScript, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
-import { readJson, run } from './util.mjs';
+import { git, readJson, run } from './util.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
@@ -42,6 +44,8 @@ const REGRILL_WAIT_MS = 10 * 60 * 1000;
 // A task whose launch line is this recent is still being launched: the cycle's Archon list may not show its run yet.
 const LAUNCH_HOLD_MS = 5 * 60000;
 const GROOMS = 2;
+// shortcut: a lane under --land takes at most this many tasks, since the pump cannot know the suite time per task; make it an option when a project needs another size.
+const LANE = 5;
 const CYCLES = 360;
 const WAITING = Symbol('waiting for hb');
 const CLAIM_CHANGED = Symbol('claim changed');
@@ -125,9 +129,11 @@ export function launchOutcomes(project) {
 //   quota() -> { readings, workflows } or absent (no pacing): the subscription rows and the accounts each workflow uses
 //   saveQuota(readings) -> records the readings in the project state folder
 //   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
+//   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id }] at VERIFY in the ledger's
+//   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land or drop), or throws its refusal
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing.
-export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
+export async function pumpCycle({ actor, builds, grooms, land = false, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
   const refused = (memo.refused ??= new Map());
   const deferred = (memo.deferred ??= new Map());
   // A journal deferral a fresh status shows against another claim is not that claim's attempt: dropping it for the
@@ -382,9 +388,33 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   const holders = new Map((brief.claims ?? []).map((c) => [c.task, c.actor?.id ?? null]));
   const claims = new Map((brief.claims ?? []).map((c) => [c.task, c]));
   const waits = new Set();
+  // The pump's actor is the PO of a task, or a PO delegate the task's human PO recorded.
+  const poOf = (id, roles) => roles?.po === actor || (brief.delegations ?? []).some((d) => d.role === 'po' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor === roles?.po && String(d.actor).startsWith('human:'));
+  // Under --land and pumpConfirm the PO approves a groom whose READY gate misses only that approval (DH-1291). True when
+  // recorded; otherwise why not, or false when --land is off.
+  const approved = (id) => {
+    if (!land) return false;
+    if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
+    if (busy(id)) return 'a run of it is running';
+    let s, roles, drafts;
+    try { s = io.status(id); roles = io.roles(id); drafts = io.splitDrafts?.(id, roles.version); } catch (e) { return `it could not be read: ${String(e.message).slice(0, 200)}`; }
+    const reasons = s?.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
+    if (s?.stage !== 'REFINING' || s.condition || reasons.length !== 1 || reasons[0] !== 'no PO approval for the current version') return `its READY gate needs more: ${reasons.join('; ') || s?.stage}`;
+    if (s.open?.task?.length) return 'it has open task findings';
+    if (s.fastLane) return 'it is on the fast lane';
+    if (roles?.material) return `it has ${roles.material} open material question(s)`;
+    if (drafts) return `its last groom left ${drafts.count} split drafts`;
+    if (!poOf(id, roles)) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
+    const channel = `approved by hb pump --land under the ledger setting pumpConfirm: the READY gate of ${id} missed only the PO approval of version ${roles.version}; READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
+    try { io.ready(id, roles.version, channel); } catch (e) { return `READY was refused: ${String(e.message).slice(0, 300)}`; }
+    say(`recorded READY for ${id} under pumpConfirm: its groom left only the PO approval missing`);
+    return true;
+  };
   for (const d of brief.decisions ?? []) {
     if (d.kind !== 'acceptance') waits.add(d.task);
-    need(`${d.kind}:${d.task}`, d.kind === 'po-approval' ? `approve READY for ${d.task}: hb task ready ${d.task} --channel "<approval>" --as <po>`
+    const why = d.kind === 'po-approval' ? approved(d.task) : false;
+    if (why === true) continue;
+    need(`${d.kind}:${d.task}`, d.kind === 'po-approval' ? `approve READY for ${d.task}: hb task ready ${d.task} --channel "<approval>" --as <po>${why ? ` (not approved by the pump: ${why})` : ''}`
       : d.kind === 'acceptance' ? `${d.task} waits for acceptance: ${d.text}` : `${d.task} has an open question for the owner: ${d.text}`);
   }
   // The pump's own claim that waits for a build and has been quiet for IDLE_MS: at IMPLEMENTING, or at REVIEW for want of
@@ -460,6 +490,8 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   }
   for (const n of brief.next ?? []) {
     if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
+    // Under --land the landing step below takes the tasks at VERIFY and names what it cannot land.
+    if (land && n.stage === 'VERIFY') continue;
     // Another actor's claimed work is that actor's to run.
     if (n.stage === 'IMPLEMENTING' && holders.has(n.id) && holders.get(n.id) !== actor) continue;
     // A refused launch recorded after the deferral is named once and stops the retry while the claim and stage stand.
@@ -534,8 +566,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (!once(`confirm:${run.id}`)) return false;
     let roles;
     try { roles = io.roles(id); } catch (e) { return `its roles could not be read: ${e.message}`; }
-    const delegate = (brief.delegations ?? []).some((d) => d.role === 'po' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor === roles?.po && String(d.actor).startsWith('human:'));
-    if (roles?.po !== actor && !delegate) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
+    if (!poOf(id, roles)) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
     let out;
     try { out = await io.check(run.id); } catch (e) { return `it could not be read: ${e.message}`; }
     let proposal;
@@ -633,7 +664,63 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (result === true) ng++;
     if (result === WAITING) memo.tried.delete(key);
   }
+
+  // (e) Under --land, last because it waits for the suite: one lane of the tasks at VERIFY, prepped, checked and landed.
+  if (land) await landing();
   return { builds: nb, grooms: ng };
+
+  async function landing() {
+    const quote = (e) => String(e.message).slice(0, 400);
+    let lane, verifying;
+    try { lane = io.lane('status'); verifying = io.verifying(); } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
+    if (lane?.lane) {
+      need(`land:lane:${lane.lane}`, `lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) already exists and this pump never touches it; hb lane status prints its next step`);
+      return;
+    }
+    // A task whose lane failed waits, held, until its reviewed head changes.
+    const holds = (memo.landHeld ??= new Map());
+    const set = [];
+    for (const { id } of verifying) {
+      if (set.length >= LANE || busy(id)) continue;
+      if (holds.has(id)) {
+        if (readStatus(id)?.reviewedHead === holds.get(id)) continue;
+        holds.delete(id);
+      }
+      if (mine(id, 'its landing')) set.push(id);
+    }
+    if (!set.length) return;
+    let prep;
+    try { prep = io.lane('prep', set); } catch (e) { need(`land:prep:${set.join(' ')}:${e.message}`, `hb lane prep ${set.join(' ')} was refused: ${quote(e)}; nothing was pushed`); return; }
+    const heads = new Map((prep.steps ?? []).map((s) => [s.task, s.reviewedHead]));
+    const hold = (ids) => { for (const id of ids) holds.set(id, heads.get(id) ?? readStatus(id)?.reviewedHead ?? null); };
+    const left = set.filter((id) => !heads.has(id));
+    if (left.length) {
+      hold(left);
+      need(`land:left:${left.join(' ')}:${left.map((id) => readStatus(id)?.reviewedHead).join(' ')}`, `${left.join(' ')} could not join the lane and wait until their reviewed head changes: ${(prep.lines ?? []).filter((l) => left.some((id) => l.startsWith(`${id}: `))).join('; ') || 'hb lane prep gave no reason'}`);
+    }
+    const ids = [...heads.keys()];
+    const drop = (what) => {
+      try { io.lane('drop'); } catch (e) { need(`land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; this pump leaves the lane to you`); return false; }
+      return true;
+    };
+    if (!ids.length) { drop('no task joined the lane'); return; }
+    let check;
+    try { check = io.lane('check'); } catch (e) { need(`land:check:${e.message}`, `hb lane check of ${ids.join(' ')} was refused: ${quote(e)}; the lane stays for you`); return; }
+    if (!check.ok) {
+      for (const l of check.lines ?? []) say(l);
+      const suspects = (check.suspects ?? []).filter((id) => heads.has(id));
+      const held = suspects.length ? suspects : ids;
+      if (!drop(`the checks of the lane ${ids.join(' ')} failed`)) return;
+      hold(held);
+      const repairs = (check.lines ?? []).filter((l) => l.startsWith('repair: '));
+      need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}`, `the checks of the lane ${ids.join(' ')} failed and the lane was dropped; nothing was pushed. ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${held.length === 1 ? 'its' : 'their'} reviewed head changes${repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : 'no single task is named by the failing output; '}fix the cause first`}; the other tasks go in a later lane`);
+      return;
+    }
+    let landed;
+    try { landed = io.lane('land'); } catch (e) { need(`land:land:${e.message}`, `hb lane land of ${ids.join(' ')} was refused after the checks passed: ${quote(e)}; hb lane status prints the next step`); return; }
+    if (landed.ok === false) { need(`land:partial:${landed.lane ?? ids.join(' ')}`, `the lane of ${ids.join(' ')} landed in part: ${(landed.lines ?? []).join('; ').slice(0, 600)}`); return; }
+    say(`landed ${(landed.tasks ?? ids).join(' ')} on ${landed.integration ?? 'the integration branch'} at ${String(landed.integrated ?? '').slice(0, 12)}; the pump accepts no task, acceptance stays with each task's owner`);
+  }
 }
 
 // One pump per project: a listening socket named after the repository. The system frees it when the process ends, so
@@ -803,7 +890,23 @@ function projectIo(project, actor) {
       // Pin the read to the claim write so a same-actor replacement cannot supply the receipt.
       try { return taskScript(project, ['status', id, '--no-fetch', '--ref', claimed.ledger, '--json']).claim?.receipt; } catch { return null; }
     },
-    roles: (id) => { const t = taskScript(project, ['show', id, '--no-fetch', '--json']); return { ...t.meta, coordinators: t.coordinators, version: t.version }; },
+    roles: (id) => { const t = taskScript(project, ['show', id, '--no-fetch', '--json']); return { ...t.meta, coordinators: t.coordinators, version: t.version, material: openQuestions(t).filter((q) => q.material).length }; },
+    // The split drafts hb task ready refuses (DH-1274), from the task's draft receipts as the ledger stores them.
+    splitDrafts(id, version) {
+      const { ledger, history } = taskScript(project, ['history', '--task', id, '--no-fetch', '--json']);
+      const drafts = history.filter((h) => h.type === 'draft').map((h) => {
+        const r = git(project, 'show', `${ledger}:${h.receipt}`);
+        if (!r.ok) throw new Error(`cannot read the draft receipt ${h.receipt} of ${id}`);
+        return JSON.parse(r.stdout);
+      });
+      return lastGroomSplit(drafts, id, version, statePath(project, 'runs.jsonl'));
+    },
+    verifying: () => taskScript(project, ['list', '--status', 'VERIFY', '--no-fetch', '--json']).tasks,
+    // hb lane itself, so each command takes the host, gates and lock a coordinator's would; a refusal throws its reason.
+    lane(sub, tasks = []) {
+      const r = hb(['lane', sub, ...tasks, '--json', ...(sub === 'land' ? ['--as', actor] : [])], sub === 'check' ? undefined : 30 * 60000);
+      try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+    },
     // Confirms an adjudication by the digest of the proposal just read, through hb run --check as a coordinator would.
     confirm(id, digest) {
       const r = hb(['run', '--check', id, '--as', actor, '--digest', digest, '--json'], 30 * 60000);
@@ -860,9 +963,9 @@ export function hbDrift(seen, now) {
 }
 
 // Starts `hb pump` again on the hb now on disk, with stdio inherited; returns its exit code, or its signal when killed.
-export function reexecPump(project, { actor, builds, grooms, profile, cycles }, spawn = (cmd, argv, options) => spawnSync(cmd, argv, { ...options, windowsHide: true })) {
+export function reexecPump(project, { actor, builds, grooms, profile, cycles, land }, spawn = (cmd, argv, options) => spawnSync(cmd, argv, { ...options, windowsHide: true })) {
   const r = spawn(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--cycles', String(cycles),
-    ...(profile === undefined ? [] : ['--profile', profile]), '--project', project], { stdio: 'inherit' });
+    ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), '--project', project], { stdio: 'inherit' });
   if (r.error) throw r.error;
   return r.status ?? r.signal;
 }
@@ -870,7 +973,7 @@ export function reexecPump(project, { actor, builds, grooms, profile, cycles }, 
 // Runs the cycles. It ends after its cycle limit and says so; the runs it started keep going without it. Before each
 // cycle after the first it re-executes itself, with the cycles left, when the active release or the hb code changed.
 export async function pump(project, actor, {
-  builds, grooms = GROOMS, cycles = CYCLES, once = false, profile, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
+  builds, grooms = GROOMS, cycles = CYCLES, once = false, profile, land = false, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   drift = () => hbState(project), reexec = (args) => reexecPump(project, args),
 } = {}) {
@@ -890,7 +993,7 @@ export async function pump(project, actor, {
     builds ??= io.max();
     const limit = once ? 1 : cycles;
     const memo = { said: new Set(), tried: new Set(), refused: new Map() };
-    say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms})`);
+    say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms}${land ? ', approving clean grooms under pumpConfirm and landing the tasks at VERIFY' : ''})`);
     const seen = drift();
     let places = { builds: null, grooms: null };
     for (let c = 1; c <= limit; c++) {
@@ -901,11 +1004,11 @@ export async function pump(project, actor, {
         say(`${why}; the pump re-executes on the current hb for the ${left} cycle${left === 1 ? '' : 's'} left`);
         held = false;
         await release();
-        const code = await reexec({ actor, builds, grooms, profile, cycles: left });
+        const code = await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }) });
         if (code !== 0) throw new Error(`the re-executed hb pump ended with exit code ${code}`);
         return code;
       }
-      try { places = await pumpCycle({ actor, builds, grooms, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      try { places = await pumpCycle({ actor, builds, grooms, land, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       if (c < limit) await sleep(intervalMs);
     }
     say(`pump ended after its limit of ${limit} cycle${limit === 1 ? '' : 's'}, with ${places.builds ?? 'unknown'} builds and ${places.grooms ?? 'unknown'} grooms running; start it again or the places will empty`);

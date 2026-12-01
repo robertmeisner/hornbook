@@ -8,13 +8,15 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { takeTaskLaunchLock } from '../src/task-launch.mjs';
 
 const ACTOR = 'codex:worker';
 const VERIFY = 'receipts/verify/01.json';
 
 // The injected parts of one task's delivery: its stage, moved on by the launches the test passes in. A new build's launch
 // names its run first (DH-925), which is when delivery lets the project-wide lock go; the build body runs after that.
-function parts(id, stage, launch, status = {}) {
+// With named, an integration's launch names its run too (DH-1289); the existing tests keep a launch still being named.
+function parts(id, stage, launch, status = {}, named = false) {
   const at = { stage };
   return {
     at,
@@ -28,6 +30,7 @@ function parts(id, stage, launch, status = {}) {
     readReceipt: () => ({ task: id, type: 'verify', node: 'host', integration: 'main', integrated: 'i'.repeat(40), reviewedHead: 'r'.repeat(40), range: { base: 'b'.repeat(40), head: 'i'.repeat(40) }, checks: [{ name: 'test', exitCode: 0 }] }),
     launch: (_project, workflow, _message, options) => {
       if (workflow === 'hornbook-task') { assert.equal(typeof options?.onNamed, 'function'); options.onNamed(`run-${id}`); }
+      else if (named) options?.onNamed?.(`run-${id}`);
       return launch(workflow, at);
     },
   };
@@ -45,7 +48,7 @@ test('while a build runs, another task integrates through hb deliver and the bui
     during.again = await deliver(project, 'DH-1', ACTOR, parts('DH-1', 'IMPLEMENTING', () => assert.fail('a task that is being delivered is not launched again')));
     const other = parts('DH-2', 'VERIFY', async (w, state) => {
       assert.equal(w, 'hornbook-integrate');
-      // The integration of DH-2 is a step that cannot run side by side: it holds the project-wide lock.
+      // The integration of DH-2 holds the landing lock, and the project-wide lock until Archon names its run.
       during.integrating = locks();
       state.stage = 'ACCEPTANCE';
       return { verdict: 'passed', recorded: { status: 'ACCEPTANCE', candidate: 'i'.repeat(40), checks: ['test 0'] } };
@@ -58,7 +61,7 @@ test('while a build runs, another task integrates through hb deliver and the bui
   assert.deepEqual(during.locks, ['delivery-DH-1.lock']);
   assert.equal(during.again.outcome, 'blocked');
   assert.match(during.again.reason, new RegExp(`^delivery lock held by process ${process.pid} on \\S+ for task DH-1;`));
-  assert.deepEqual(during.integrating, ['delivery-DH-1.lock', 'delivery-DH-2.lock', 'delivery.lock']);
+  assert.deepEqual(during.integrating, ['delivery-DH-1.lock', 'delivery-DH-2.lock', 'delivery-landing.lock', 'delivery.lock']);
   assert.equal(during.other.outcome, 'acceptance-required', JSON.stringify(during.other));
   // The build's own delivery goes on as before: the next step is the integration, under a new admission.
   assert.equal(result.outcome, 'admission-required', JSON.stringify(result));
@@ -125,7 +128,7 @@ test('under admission auto, the integration after a build holds the project-wide
   }));
   assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
   assert.deepEqual(during.build, ['delivery-DH-1.lock'], 'the build still runs without the project-wide lock');
-  assert.deepEqual(during.integrating, ['delivery-DH-1.lock', 'delivery.lock']);
+  assert.deepEqual(during.integrating, ['delivery-DH-1.lock', 'delivery-landing.lock', 'delivery.lock']);
   assert.equal(during.second.outcome, 'blocked');
   assert.match(during.second.reason, new RegExp(`^delivery lock held by process ${process.pid} on \\S+ for task DH-1;`));
   assert.deepEqual(locks(), []);
@@ -156,7 +159,7 @@ test('under admission auto, a lock another delivery holds at the continuation la
   assert.match(blocked.reason, new RegExp(`^delivery lock held by process ${process.pid} on \\S+ for task DH-2;`));
   assert.equal(blocked.source.verdict, 'passed');
   assert.deepEqual([launched, entries], [['hornbook-task'], ['hornbook-task']], 'no integration admission and no launch');
-  assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')).sort(), ['delivery-DH-2.lock', 'delivery.lock']);
+  assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')).sort(), ['delivery-DH-2.lock', 'delivery-landing.lock', 'delivery.lock']);
   finish();
   assert.equal((await during.other).outcome, 'acceptance-required');
 
@@ -196,5 +199,76 @@ test('under admission auto at parallel.max 1, a delivery started before the buil
   assert.match(during.late.reason, /1 runs are active and parallel\.max is 1/);
   assert.deepEqual(launched, ['hornbook-task'], 'only the first build launches');
   assert.deepEqual(entries.map((e) => [e.task, e.activeRuns.length]), [['DH-1', 0]], 'only the first build is admitted, at no active runs');
+  assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), []);
+});
+
+// DH-1289: a landing keeps the project-wide lock only until Archon names its integration run; from then a separate landing
+// lock keeps a second landing out, while builds and grooms launch beside it.
+test('once the integration is named, a task launch takes the project-wide lock while the landing goes on', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const locks = () => fs.readdirSync(path.join(project, '.git/hb')).sort();
+  const during = {};
+  const result = await deliver(project, 'DH-1', ACTOR, parts('DH-1', 'VERIFY', async (_workflow, at) => {
+    during.named = locks();
+    try { takeTaskLaunchLock(project, 'DH-9', ACTOR)(); during.taken = true; } catch (e) { during.taken = e.message; }
+    at.stage = 'ACCEPTANCE';
+    return PASSED;
+  }, {}, true));
+  assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
+  assert.equal(during.taken, true);
+  assert.deepEqual(during.named, ['delivery-DH-1.lock', 'delivery-landing.lock']);
+  assert.deepEqual(locks(), []);
+});
+
+test('a second delivery that reaches its integration while a landing runs is refused and launches nothing', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const locks = () => fs.readdirSync(path.join(project, '.git/hb')).sort();
+  const during = {};
+  const first = await deliver(project, 'DH-1', ACTOR, parts('DH-1', 'VERIFY', async (_workflow, at) => {
+    during.second = await deliver(project, 'DH-2', ACTOR, parts('DH-2', 'VERIFY', () => assert.fail('two landings never run side by side')));
+    during.locks = locks();
+    at.stage = 'ACCEPTANCE';
+    return PASSED;
+  }, {}, true));
+  assert.equal(first.outcome, 'acceptance-required', JSON.stringify(first));
+  assert.equal(during.second.outcome, 'blocked', JSON.stringify(during.second));
+  assert.match(during.second.reason, new RegExp(`^delivery lock held by process ${process.pid} on \\S+ for task DH-1;`));
+  assert.deepEqual(during.locks, ['delivery-DH-1.lock', 'delivery-landing.lock']);
+  assert.deepEqual(locks(), []);
+});
+
+test('a delivery that resumes an open integration holds only the landing lock, so another task\'s build launches meanwhile', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const locks = () => fs.readdirSync(path.join(project, '.git/hb')).sort();
+  const during = {}, launched = [];
+  const deps = autoParts('DH-1', 'VERIFY', () => assert.fail('an open integration is resumed, not launched again'));
+  deps.readJournals = () => [{ j: { task: 'DH-1', phase: 'running', run: 'run-int', launch: 'launch-int' } }];
+  deps.resume = async (_project, run) => {
+    during.resumed = run;
+    during.locks = locks();
+    during.build = await deliver(project, 'DH-2', ACTOR, parts('DH-2', 'IMPLEMENTING', async (workflow, at) => {
+      launched.push(workflow);
+      at.stage = 'VERIFY';
+      return { verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } };
+    }));
+    deps.at.stage = 'ACCEPTANCE';
+    return { run, ...PASSED };
+  };
+  const result = await deliver(project, 'DH-1', ACTOR, deps);
+  assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
+  assert.equal(during.resumed, 'run-int');
+  assert.deepEqual(during.locks, ['delivery-DH-1.lock', 'delivery-landing.lock']);
+  assert.deepEqual(launched, ['hornbook-task']);
+  assert.equal(during.build.outcome, 'admission-required', JSON.stringify(during.build));
+  assert.deepEqual(locks(), []);
+});
+
+test('a landing whose launch throws leaves no delivery lock behind', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  await assert.rejects(deliver(project, 'DH-1', ACTOR, parts('DH-1', 'VERIFY', () => { throw new Error('the launch failed'); }, {}, true)), /the launch failed/);
   assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), []);
 });

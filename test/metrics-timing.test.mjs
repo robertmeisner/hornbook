@@ -55,11 +55,16 @@ test('suite fixture takes the median of actual full executions and leaves copied
   });
   f.host('lane-run', 1, { at: '2026-11-02T09:00:00Z', durationMs: 6000 });
   const w = window(f.project);
-  const [full, owed] = ['full', 'afterFix'].map((tier) => w.timing.suite.find((s) => s.tier === tier && s.check === 'unit'));
-  assert.deepEqual([full.samples, full.medianMs, full.minMs, full.maxMs, full.sources], [2, 5000, 4000, 6000, { build: 1, lane: 1, integration: 0 }]);
+  // Build checks belong to the run's cohort (an unretained release here); lane and integration checks run no model.
+  const suite = (tier, cohort) => w.timing.suite.find((s) => s.tier === tier && s.check === 'unit' && s.cohort === cohort);
+  const [full, lane] = [suite('full', 'unknown'), suite('full', 'none')];
+  assert.deepEqual([full.samples, full.medianMs, full.minMs, full.maxMs, full.sources], [1, 4000, 4000, 4000, { build: 1, lane: 0, integration: 0 }]);
+  assert.deepEqual([lane.samples, lane.medianMs, lane.sources], [1, 6000, { build: 0, lane: 1, integration: 0 }]);
+  const owed = suite('afterFix', 'unknown');
   assert.deepEqual([owed.samples, owed.medianMs], [1, 3000]);
-  const row = rows(w, 'timing.suite.ms').find((r) => r.dimensions.tier === 'full');
-  assert.deepEqual([row.value, row.sampleSize, row.sourceCoverage], [5000, 2, 'complete']);
+  const row = (cohort) => rows(w, 'timing.suite.ms').find((r) => r.dimensions.tier === 'full' && r.cohort === cohort);
+  assert.deepEqual([row('unknown').value, row('unknown').sampleSize, row('unknown').sourceCoverage], [4000, 1, 'complete']);
+  assert.deepEqual([row('none').value, row('none').sampleSize], [6000, 1]);
 });
 
 test('build fixture shows phases and the share of the run wall time, partial without a wall time', () => {
@@ -105,11 +110,22 @@ test('admission fixture counts a measured wait only where one was measured, by s
   ] });
   f.host('lane-run', 1, { at: '2026-11-02T09:00:00Z', durationMs: 10, wait: { state: 'measured', ms: 300 } });
   const w = window(f.project);
-  const wait = (source) => w.timing.waits.find((x) => x.source === source && !x.dimensions.since);
+  const wait = (source) => w.timing.waits.find((x) => x.source === source && !x.dimensions.since && x.cohort === (source === 'build' ? 'unknown' : 'none'));
   assert.deepEqual([wait('build').eligible, wait('build').measured, wait('build').totalMs], [2, 1, 700]);
   assert.deepEqual([wait('lane').eligible, wait('lane').measured, wait('lane').totalMs], [1, 1, 300]);
-  const row = rows(w, 'timing.wait.ms').find((r) => r.dimensions.source === 'build');
+  const row = rows(w, 'timing.wait.ms').find((r) => r.dimensions.source === 'build' && r.cohort === 'unknown');
   assert.deepEqual([row.value, row.sampleSize, row.eligibleCount, row.sourceCoverage], [700, 1, 2, 'partial']);
+  // The lane's measured wait is reported in its row, under the no-model cohort.
+  const lane = rows(w, 'timing.wait.ms').find((r) => r.dimensions.source === 'lane' && !r.dimensions.since);
+  assert.deepEqual([lane.cohort, lane.value, lane.sampleSize, lane.eligibleCount, lane.sourceCoverage], ['none', 300, 1, 1, 'complete']);
+});
+
+test('a window with only a lane check lists its wait source once', () => {
+  const f = fixture('lane-only');
+  f.host('lane-run', 1, { at: '2026-11-02T09:00:00Z', durationMs: 10, wait: { state: 'measured', ms: 300 } });
+  const w = window(f.project);
+  assert.equal(w.timing.waits.filter((x) => x.source === 'lane' && !x.dimensions.since).length, 1);
+  assert.equal(rows(w, 'timing.wait.ms').find((r) => r.dimensions.source === 'lane' && !r.dimensions.since).value, 300);
 });
 
 test('rerun fixture totals each actual named rerun once, the failed solo included', () => {

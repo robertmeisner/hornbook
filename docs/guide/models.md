@@ -49,6 +49,16 @@ The defaults come from Archon's own record of the dev-harness runs, read on 2026
 
 Every AI step of a run started by `hb run` gets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=20` in its environment, unless the environment already holds a non-blank value, which is kept. Claude Code compacts a step's conversation once it reaches that share of the model window it assumes: about 1,000,000 tokens for Opus 5.5 and for a model ID it does not recognize, such as `deepseek-flash`, where 20 percent is about 200,000 tokens. Without it a long step keeps 300,000 to 480,000 tokens in context and re-reads them on every turn. To choose your own percentage, set `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` to a number below 100 in the environment before `hb run`; a blank value means the default of 20. The variable matters only to Claude Code steps and is inert on Codex and Pi steps. Runs started outside `hb run`, such as `hb ui` or the Archon command line, keep their own environment and are not covered. The control is a percentage and not `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, because the pinned Archon 0.17.1 deletes every `CLAUDE_CODE_*` variable except its own three at startup.
 
+### Model classes
+
+`hb metrics` groups results by model cohort and compares only models of the same class (see [model cohorts](runs.md#model-cohorts-and-cross-cohort-views)). A model's class is `frontier`, `mid` or `light`; any model the table does not name is `unknown`. The shipped table:
+
+- `frontier`: `claude-opus-5-5`, `opus`, `gpt-6.2-sol`, `openai/gpt-6.2-sol`, `gpt-6.1-sol` and `google/gemini-4-neon`.
+- `mid`: `claude-sonnet-5-5` and `sonnet`.
+- `light`: `claude-haiku-5-5`, `haiku`, `gpt-6.1-terra`, `openai/gpt-6.1-terra` and `deepseek-flash`.
+
+A project can set its own classes with `"modelClasses": {"<model ID>": "frontier|mid|light"}` in its manifest (`hornbook.json`). Its entries take precedence over the shipped table, for example `"modelClasses": {"gpt-6.1-terra": "mid"}` reports Terra as `mid` in the metrics cohorts. An entry with any other class, or a `modelClasses` that is not an object, is refused by `hb metrics` and by the manifest check, naming the entry. The key is not inherited through `extends`: the project's own manifest is read.
+
 ### Choosing the model for each step
 
 By default, every AI step of every workflow runs on the provider, model and effort set under `archon` in the project manifest. References to `hornbook.json` below mean the existing manifest. An optional `workflow-models.yaml` in the project root, next to the manifest, picks them per step instead. You can then, for example, have a model from another vendor review the work, or give an easy step a cheaper model. Without the file, nothing changes. The file is not merged from `extends` profiles. A `hornbook-task` run of a task whose card names an `effort` runs at that level instead: the top-level effort and every AI step left at `archon.effort` take the card's level, while a step a mapping or an effort hint gave another effort keeps it. The card wins over the manifest, and the manifest stays the fallback for every other run and workflow.

@@ -7,6 +7,7 @@ import { git as ledgerGit } from '../components/backlog/lib/ledger.mjs';
 import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
 import { metricsReport, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
+import { buildMapping, retainRelease } from './metrics-cohort-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const CLI = path.resolve('bin/hb.mjs');
@@ -22,10 +23,12 @@ function fixture(name, active = { release: 'new', history: [] }) {
   const journal = path.join(state, 'runs.jsonl');
   fs.writeFileSync(journal, '');
   const append = (row) => fs.appendFileSync(journal, `${JSON.stringify(row)}\n`);
+  // Every run starts on one retained release, so its runs share a known cohort unless a record says otherwise.
+  retainRelease(state, 'rel-frontier', { 'hornbook-task': buildMapping('claude', 'claude-opus-5-5') });
   let n = 0;
   function run(id, startedAt, { workflow = 'hornbook-task', record = {}, journalRow = {} } = {}) {
     const artifacts = path.join(project, 'artifacts', String(n++));
-    write(path.join(artifacts, 'run-record.json'), { run: id, workflow, startedAt, ...record });
+    write(path.join(artifacts, 'run-record.json'), { run: id, workflow, startedAt, provenance: { release: 'rel-frontier' }, ...record });
     append({ run: id, workflow, artifacts, verdict: 'passed', ...journalRow });
     return artifacts;
   }
@@ -134,7 +137,8 @@ test('two-window fixture compares run counts either side of the 15 November anch
   const [narrow] = compare([f.project], 'date:2026-11-15', { days: '3' }).projects;
   assert.deepEqual([narrow.before.since, narrow.after.until], ['2026-11-12T00:00:00.000Z', '2026-11-18T00:00:00.000Z']);
   assert.deepEqual([total(narrow).before.value, total(narrow).after.value, total(narrow).difference], [1, 1, 0]);
-  assert.equal(formatChange(compare([f.project], 'date:2026-11-15')).split('\n').filter((l) => l.startsWith('runs.count | Total | all runs')).join(''),
+  assert.equal(formatChange(compare([f.project], 'date:2026-11-15')).split('\n').filter((l) => /^runs\.count \| [^|]+ \| Total \| all runs/.test(l))
+    .map((l) => l.replace(/^runs\.count \| [^|]+ \|/, 'runs.count |')).join(''),
     'runs.count | Total | all runs | runs | 2 | 2 | complete | 3 | 3 | complete | +1 | ');
 });
 
@@ -203,21 +207,26 @@ test('missing-record fixture keeps the observed sample of a partly observed wind
 
 test('model cohort fixture pairs only identical recorded cohorts and leaves distinct models descriptive', () => {
   const f = fixture('models');
-  f.run('start', '2026-11-08T00:00:00Z', { record: usage(['implement', 'anthropic', 'opus-x', 'high'], ['review', 'deepseek', 'flash', 'max']) });
-  f.run('a1', '2026-11-16T00:00:00Z', { record: usage(['implement', 'openai', 'sol-y', 'high'], ['review', 'deepseek', 'flash', 'max']) });
+  const same = { review: { provider: 'deepseek', model: 'flash', effort: 'max' } };
+  retainRelease(f.state, 'rel-a', { 'hornbook-task': { implement: { provider: 'anthropic', model: 'opus-x', effort: 'high' }, ...same } });
+  retainRelease(f.state, 'rel-b', { 'hornbook-task': { implement: { provider: 'openai', model: 'sol-y', effort: 'high' }, ...same } });
+  const a = usage(['implement', 'anthropic', 'opus-x', 'high'], ['review', 'deepseek', 'flash', 'max']);
+  const b = usage(['implement', 'openai', 'sol-y', 'high'], ['review', 'deepseek', 'flash', 'max']);
+  f.run('start', '2026-11-08T00:00:00Z', { record: { ...a, provenance: { release: 'rel-a' } } });
+  f.run('same', '2026-11-09T00:00:00Z', { record: { ...a, provenance: { release: 'rel-a' } } });
+  f.run('a1', '2026-11-16T00:00:00Z', { record: { ...b, provenance: { release: 'rel-b' } } });
+  f.run('a2', '2026-11-17T00:00:00Z', { record: { ...a, provenance: { release: 'rel-a' } } });
+  f.run('a3', '2026-11-18T00:00:00Z', { record: { ...a, provenance: { release: 'rel-a' } } });
   const [p] = compare([f.project], 'date:2026-11-15').projects;
   const rows = p.comparisons.filter((c) => c.measureId === 'model.input' && c.dimensions.provider);
-  const by = (provider) => rows.find((c) => c.dimensions.provider === provider);
-  // Distinct models at the same effort label: both cohorts appear with their own side's value, and no difference.
-  for (const provider of ['anthropic', 'openai']) {
-    assert.equal(by(provider).difference, null);
-    assert.match(by(provider).reason, /no model class or effort equivalence/);
-  }
-  assert.deepEqual([by('anthropic').before.value, by('anthropic').after, by('openai').before, by('openai').after.value], [10, null, null, 10]);
-  // The same recorded provider, model and effort on both sides is an unambiguous pair; the class and both efforts are shown.
-  assert.equal(by('deepseek').difference, 0);
-  assert.deepEqual(by('deepseek').model, { class: 'deepseek flash', beforeEffort: 'max', afterEffort: 'max' });
-  assert.match(formatChange(compare([f.project], 'date:2026-11-15')), /model\.input \| Model \| anthropic opus-x effort high .*difference unavailable: .*no model class or effort equivalence/);
+  const by = (provider, cohort) => rows.find((c) => c.dimensions.provider === provider && c.cohort.includes(cohort));
+  // The openai cohort exists on the after side only: a cohort change, never a difference against another cohort.
+  assert.equal(by('openai', 'openai/sol-y').difference, null);
+  assert.match(by('openai', 'openai/sol-y').reason, /cohort change/);
+  // The same cohort on both sides pairs, and its rows keep the recorded provider, model and effort: the class is shown.
+  assert.equal(by('deepseek', 'anthropic/opus-x').difference, 0);
+  assert.deepEqual(by('deepseek', 'anthropic/opus-x').model, { class: 'deepseek flash', beforeEffort: 'max', afterEffort: 'max' });
+  assert.match(formatChange(compare([f.project], 'date:2026-11-15')), /model\.input \| [^|]*openai\/sol-y[^|]* \| Model \| openai sol-y effort high .*difference unavailable: cohort change/);
 });
 
 const invoke = (project, args, env = {}) => spawnSync(process.execPath, [CLI, 'metrics', ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true });
@@ -244,7 +253,7 @@ test('CLI prints the same rows as text and JSON, takes an explicit window length
   assert.equal(text.stdout.trimEnd(), formatChange(report));
   assert.match(text.stdout, /^Anchor \| 2026-11-15T00:00:00\.000Z \| recorded release activation$/m);
   assert.match(text.stdout, /^Anchor \| unavailable \| release rel-1 is not in the recorded activation history$/m);
-  assert.match(text.stdout, /^runs\.count \| Total \| all runs \| runs \| 1 \| 1 \| complete \| 2 \| 2 \| complete \| \+1 \| $/m);
+  assert.match(text.stdout, /^runs\.count \| [^|]+ \| Total \| all runs \| runs \| 1 \| 1 \| complete \| 2 \| 2 \| complete \| \+1 \| $/m);
 });
 
 test('CLI rejects malformed selectors, bad window lengths and flag combinations before reading any project', () => {

@@ -15,7 +15,7 @@ import { readJson, writeJson } from '../src/util.mjs';
 
 const SENTINEL = 'sk-SENTINEL-5f2c9e1a7d';
 const ROBERT = { as: 'human:robert' };
-const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
 
 // The guide holds three of the five linked files; getting-started.md lacks its heading and models.md is absent.
 const GUIDE = {

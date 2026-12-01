@@ -76,17 +76,23 @@ function moveMain(project, file) {
 
 test('model: a VERIFY task naming the retired branch is told to integrate into main, and a merge of main after its review is in recheck scope', () => {
   const { project } = retired();
+  const next = task(project, ['brief', '--json']).next.find((n) => n.id === 'DH-1');
+  assert.deepEqual([next.stage, next.action], ['VERIFY', 'verify: integrate into main and record verify']);
+
+  // After the review at A, the branch merges a commit main holds and the legacy branch lacks; the merge also edits the
+  // task's file, so the review no longer covers the head and a recheck reads only the merge.
   const reviewed = originHead(project, 'hb/task/DH-1');
   moveMain(project, 'main-only.txt');
   git(project, 'checkout', '-q', '-B', 'work-DH-1', 'origin/hb/task/DH-1');
-  git(project, 'merge', '-q', '--no-ff', '-m', 'merge main', 'origin/main');
+  git(project, 'merge', '-q', '--no-ff', '--no-commit', 'origin/main');
+  fs.appendFileSync(path.join(project, 'src/dh-1/DH-1.txt'), 'edited in the merge\n');
+  git(project, 'add', 'src/dh-1/DH-1.txt');
+  git(project, 'commit', '-qm', 'merge main');
   git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
   const head = git(project, 'rev-parse', 'HEAD');
   git(project, 'checkout', '-q', 'main');
-
-  const next = task(project, ['brief', '--json']).next.find((n) => n.id === 'DH-1');
-  assert.deepEqual([next.stage, next.action], ['VERIFY', 'verify: integrate into main and record verify']);
   const target = task(project, ['recheck-target', 'DH-1', '--subject', 'code', '--json']);
+  assert.equal(target.uncovered, true, target.reason);
   assert.deepEqual(target.mergeScope, { from: reviewed, merges: [head] });
   assert.equal(task(project, ['show', 'DH-1', '--json']).meta.integration, LEGACY, 'the stored field stays');
 });
@@ -113,17 +119,19 @@ test('lane: a lane led by a task naming the retired branch records main and take
 
 test('refresh: a claimed task naming the retired branch is refreshed from origin/main, not the older legacy tip', () => {
   const { project } = retired();
-  // The task branch names an older harness release; main names the active one.
+  // Main and the task branch name an older harness release; then main activates the current one.
+  const release = (name, message) => {
+    fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: name, files: {} }));
+    git(project, 'add', '-f', '.harness/ledger.json');
+    git(project, 'commit', '-qm', message);
+    git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  };
+  release('hornbook-1.1.0', 'main on the older release');
   git(project, 'checkout', '-q', '-B', 'work-DH-4', 'origin/hb/task/DH-4');
-  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'hornbook-1.1.0', files: {} }));
-  git(project, 'add', '-f', '.harness/ledger.json');
-  git(project, 'commit', '-qm', 'task branch on the older release');
+  git(project, 'merge', '-q', '--no-edit', 'main');
   git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-4');
   git(project, 'checkout', '-q', 'main');
-  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: RELEASE, files: {} }));
-  git(project, 'add', '-f', '.harness/ledger.json');
-  git(project, 'commit', '-qm', 'main activates the release');
-  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  release(RELEASE, 'main activates the release');
   const main = git(project, 'rev-parse', 'HEAD');
 
   const res = run(project, ['refresh', 'DH-4', '--json'], { as: BUILDER });
@@ -131,7 +139,7 @@ test('refresh: a claimed task naming the retired branch is refreshed from origin
   const out = JSON.parse(res.stdout);
   assert.deepEqual([out.integration, out.outcome], ['main', 'pushed']);
   git(project, 'fetch', '-q', 'origin');
-  assert.equal(git(project, 'rev-parse', `${out.to}^2`), main, 'the merge takes origin/main\'s tip');
+  assert.equal(git(project, 'merge-base', main, out.to), main, 'the refreshed branch holds origin/main\'s tip');
 });
 
 test('direct: a head off main is refused against origin/main for a task naming the retired branch', () => {

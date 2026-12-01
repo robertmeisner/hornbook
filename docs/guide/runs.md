@@ -285,6 +285,34 @@ Each window also counts the tools and harness components that recorded workflow 
 
 Only counts, tool and component names, provider/model bindings and reason categories are shown. Raw commands, arguments, outputs, payloads, transcripts, session identifiers and unfiltered reason text stay in the records.
 
+### Profiling a task
+
+`hb profile <task>` shows where one task's time went, from the ledger history and the retained run records (DH-1279). It reads only: it needs no claim and no `--as`, writes nothing and asks no provider. `--json` gives the same rows as JSON.
+
+- **Stages** lists each stay in a ledger stage, with its start and end (`open` while the task is still there). `working ms` is the time a run of the task was in progress during the stay, `waiting ms` the rest, and `person wait ms` the part of the wait spent on a person's decision (a READY approval or an acceptance).
+- **Runs** lists each run of the task with its workflow, verdict, start, end, wall time, tokens and USD.
+- **Steps** lists each step of each run: its wall time (attempts summed), and for an AI step its input and output tokens, USD and tool-call time split into `test`, `read`, `edit` and `other`. A test command such as `npm test` or `node --test` is `test`; file reads and searches are `read`; file edits are `edit`. Command text is never shown.
+- **Checks** lists each timed check from the build's `timing.jsonl`, with its tier, phase and duration, under the step that ran it.
+
+Missing evidence is never shown as zero. A value that was not recorded is `unknown` and the row names the gap, for example `no step time`, `no usage recorded`, `no transcript`, `partial transcript`, `3 tool calls without a time` or `run <id> has no run record` for a launched run whose record is gone.
+
+Abridged example (the Runs and Checks tables and some stages left out):
+
+```text
+$ hb profile APP-3
+Profile of APP-3 (read only; times in ms; "unknown" and a gap name evidence that is missing)
+Stages
+stage        | start                | end                  | length ms | working ms | waiting ms | person wait ms | gaps
+IMPLEMENTING | 2026-11-02T11:30:00Z | 2026-11-02T12:30:00Z | 3600000   | 3000000    | 600000     | 0              | -
+ACCEPTANCE   | 2026-11-02T13:00:00Z | 2026-11-02T14:00:00Z | 3600000   | 0          | 3600000    | 3600000        | -
+Steps
+run | step      | wall ms | tokens in/out | USD  | test ms | read ms | edit ms | other ms | tool ms | gaps
+r1  | implement | 1800000 | 3000/500      | 0.9  | 50000   | 1000    | 2000    | 500      | 53500   | -
+r1  | fix       | 300000  | unknown       | unknown | unknown | unknown | unknown | unknown | unknown | no Archon log, no usage recorded
+```
+
+`hb profile --since <date or timestamp>` gives the median working, waiting and person-wait time per stage over the tasks whose first DONE falls on or after that time, with each task's stays in a stage added together; an open task is left out. The tasks counted are listed after the table.
+
 ### Runs on a private workflow remote
 
 These directions apply to a release that supports them (DH-1074 and later; setup and the other commands from DH-1076, [A private workflow remote](getting-started.md#a-private-workflow-remote)). Before hb hands `hb run --check`, `--wait`, `hb deliver` or `hb lane` to a retained host on this route, including a proposal inspection, the host must carry the workflow push guard and the split-routing marker; an older host is refused before it runs. When the primary checkout's manifest sets `workflowRemote` ([Private workflow remote](tasks.md#private-workflow-remote)), `hb run` works on that route; from DH-1075 `hb deliver`, `hornbook-integrate` and `hb lane` land there too ([Landing on a private workflow remote](landing.md#landing-on-a-private-workflow-remote)), and the protected recheck still refuses there.

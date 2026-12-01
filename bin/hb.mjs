@@ -30,7 +30,8 @@ import { report, formatReport } from '../src/runs.mjs';
 import { replayRuns, replayText } from '../src/replay.mjs';
 import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
 import { formatView, parseView, viewReport } from '../src/metrics-cohorts.mjs';
-import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
+import { formatMetrics, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
+import { formatProfile, formatSince, profileSince, profileTask } from '../src/profile.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
 import { refuseShared } from '../src/source-release.mjs';
@@ -223,6 +224,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]
     compare recorded runs across two adjacent UTC periods, or the periods either side of a named change, per model cohort and never pooled;
     --view sets cohorts side by side on purpose (cross-cohort comparison)
+  profile <task> [--json] | profile --since <date or timestamp> [--json]
+    a task's timeline: each stage stay's working, waiting and person-wait time, each run step's wall time, tokens,
+    checks and tool-call time by kind; --since gives per-stage medians over tasks first DONE since then; read only
   guide                                 print the hb-guide skill for the active release
   ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with the named projects' backlog, stable task links and an Archon console link
   task <command> ...                    backlog commands; hb task help lists them
@@ -398,6 +402,7 @@ const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
   replay: 'hb replay [--limit <n>] [--release <id>] [--json]',
+  profile: 'hb profile <task> [--json] | hb profile --since <date or timestamp> [--json]',
   metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
   extract: 'hb extract <folder>',
@@ -445,6 +450,7 @@ const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
   replay: 'hb replay --release <candidate-release-id> --json',
+  profile: 'hb profile APP-3; hb profile --since 2026-11-01 --json',
   metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day; hb metrics --view effort-ladder --step hornbook-task.review --model claude/claude-opus-5-5',
   init: 'hb init --local-remote --as claude:setup',
   extract: 'hb extract ../acme-harness (prints the steps; run them from the project root)',
@@ -534,8 +540,10 @@ const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestio
 const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
 if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
-if (!plainHelp && cmd !== 'metrics') guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
-if (!globalCommand && !opts.help && cmd !== 'metrics') guardStagedGitContext();
+// hb metrics and hb profile only read, so they skip the project-wide gates and run their own per project below.
+const metricsRead = cmd === 'metrics' || cmd === 'profile';
+if (!plainHelp && !metricsRead) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
+if (!globalCommand && !opts.help && !metricsRead) guardStagedGitContext();
 const retryArgs = () => [
   ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),
   ...(args.length ? ['--', ...args] : []),
@@ -646,9 +654,9 @@ function limitsAfterActivation(write) {
   } catch { /* a limits record or the run list cannot be read: print nothing */ }
 }
 
-const invocationGate = cmd === 'metrics' ? undefined
+const invocationGate = metricsRead ? undefined
   : orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || cmd === 'trust' || noHarnessProject(project));
-if (!globalCommand && !opts.help && cmd !== 'metrics') {
+if (!globalCommand && !opts.help && !metricsRead) {
   const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
   const writesRefs = cmd === 'deliver' || (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
   const named = cmd === 'uninstall' && opts.all ? 'uninstall --all' : cmd;
@@ -918,6 +926,23 @@ const commands = {
     const result = metricsReport(sources, windows, opts.by);
     if (opts.json) show(result);
     else console.log(formatMetrics(result));
+  }, true),
+  profile: () => withLocalGit(() => {
+    if (Object.keys(opts).some((key) => !['since', 'project', 'json'].includes(key)) || namedProjects.length > 1
+      || args.length !== (opts.since === undefined ? 1 : 0)) throw new Error(`usage: ${HELP.profile}`);
+    const since = opts.since === undefined ? null : timestamp(opts.since);
+    if (opts.since !== undefined && since === null) throw new Error('--since must be a UTC date or an ISO timestamp with a zone and up to nine fractional digits');
+    guardStagedGitContext();
+    guardProject(project);
+    if (noHarnessProject(project) && !exists(statePath(project, 'runs.jsonl'))) throw new Error(`no Hornbook project or retained run journal in ${JSON.stringify(project)}`);
+    const activation = readMetricActivations(project);
+    localOrientationGate(project, cmd, args, opts, process.argv.slice(2), false, { active: activation.active, identity: () => thisHb({ writeCache: false }) });
+    guardStagedWorkflow(project, cmd);
+    const sources = readMetricSources(project, activation);
+    const now = BigInt(invocationStarted) * NS_PER_MS;
+    const result = since === null ? profileTask(sources, args[0], now) : profileSince(sources, since, now);
+    if (opts.json) show(result);
+    else console.log(since === null ? formatProfile(result) : formatSince(result));
   }, true),
   runs: () => {
     if (args.length === 1 && args[0] === 'recent') {

@@ -316,7 +316,10 @@ test('a conflicting refresh stops the run, names the files and leaves the branch
   assert.equal(fs.readFileSync(path.join(fx.project, '.harness/runs.jsonl'), 'utf8'), '');
 });
 
-test('a live run of the task, or unreadable run records, keeps the stale refusal and moves nothing', () => {
+// The line a kept stale refusal adds just above the brief pointer: why the automatic refresh did not run.
+const cause = (msg) => msg.split('\n').at(-2);
+
+test('a live or paused run of the task, or unreadable run records, keeps the stale refusal, names why and moves nothing', () => {
   // The records show a live hornbook-task run of this task: the branch is not refreshed under it.
   const live = setup();
   fs.writeFileSync(path.join(live.project, '.harness/runs.jsonl'), `${JSON.stringify({ run: 'live-1', workflow: 'hornbook-task', task: ID })}\n`);
@@ -324,16 +327,71 @@ test('a live run of the task, or unreadable run records, keeps the stale refusal
   const before = git(live.project, 'rev-parse', `origin/${BRANCH}`);
   const msg = refusal(() => stale(live.project));
   assert.match(msg, new RegExp(`origin's ${BRANCH} holds harness rel-A, but this project's active harness is rel-B`));
+  assert.match(cause(msg), new RegExp(`^No automatic refresh: run live-1 of ${ID} is live\\.`));
   assert.equal(refreshCalls(live.project), 0);
   assert.equal(git(live.project, 'rev-parse', `origin/${BRANCH}`), before);
+
+  // A paused run of this task records no end: it resumes in its own worktree, so the branch is not refreshed either.
+  const paused = setup();
+  fs.writeFileSync(path.join(paused.project, '.harness/runs.jsonl'), [
+    { run: 'paused-1', workflow: 'hornbook-task', task: ID },
+    { run: 'paused-1', workflow: 'hornbook-task', task: ID, verdict: 'paused' },
+  ].map((r) => `${JSON.stringify(r)}\n`).join(''));
+  stubRefresh(paused.project, { id: ID, from: 'rel-A', to: 'rel-B' });
+  const pausedBefore = git(paused.project, 'rev-parse', `origin/${BRANCH}`);
+  const pausedMsg = refusal(() => stale(paused.project));
+  assert.match(pausedMsg, /holds harness rel-A, but this project's active harness is rel-B/);
+  assert.match(cause(pausedMsg), new RegExp(`^No automatic refresh: run paused-1 of ${ID} is paused\\.`));
+  assert.equal(refreshCalls(paused.project), 0);
+  assert.equal(git(paused.project, 'rev-parse', `origin/${BRANCH}`), pausedBefore);
 
   // No run record file at all cannot be read, so the stale refusal stands there too.
   const unreadable = setup();
   stubRefresh(unreadable.project, { id: ID, from: 'rel-A', to: 'rel-B' });
   const unreadableBefore = git(unreadable.project, 'rev-parse', `origin/${BRANCH}`);
-  assert.match(refusal(() => stale(unreadable.project)), /holds harness rel-A, but this project's active harness is rel-B/);
+  const unreadableMsg = refusal(() => stale(unreadable.project));
+  assert.match(unreadableMsg, /holds harness rel-A, but this project's active harness is rel-B/);
+  assert.match(cause(unreadableMsg), /^No automatic refresh: hb's run records \(.*runs\.jsonl\) could not be read\./);
   assert.equal(refreshCalls(unreadable.project), 0);
   assert.equal(git(unreadable.project, 'rev-parse', `origin/${BRANCH}`), unreadableBefore);
+});
+
+// A stale branch with one row in runs.jsonl and a clean merge is refreshed once, and the run starts on rel-B.
+function refreshedPast(row) {
+  const fx = setup();
+  fs.writeFileSync(path.join(fx.project, '.harness/runs.jsonl'), `${JSON.stringify(row(fx.project))}\n`);
+  stubRefresh(fx.project, { id: ID, from: 'rel-A', to: 'rel-B' });
+  const mainHead = git(fx.project, 'rev-parse', 'origin/main');
+  const plan = stale(fx.project);
+  assert.equal(refreshCalls(fx.project), 1);
+  assert.equal(plan.warnings.filter((w) => /refreshed/.test(w)).length, 1, plan.warnings.join('\n'));
+  assert.equal(git(fx.project, 'rev-parse', `origin/${BRANCH}`), mainHead);
+}
+
+test('a live run with no recorded task does not stop the refresh', () => {
+  // A supervised hornbook-groom launch with no task and a fresh heartbeat in its log is not a run of this task.
+  const token = 'a'.repeat(24);
+  refreshedPast((project) => {
+    const log = path.join(project, '.harness/last-run-groom.log');
+    fs.writeFileSync(log, `heartbeat ${token} ${new Date().toISOString()}\n`);
+    return { run: 'groom-1', workflow: 'hornbook-groom', token, log };
+  });
+});
+
+test('a live run of another task does not stop the refresh', () => {
+  refreshedPast(() => ({ run: 'other-1', workflow: 'hornbook-task', task: `${ID}-other` }));
+});
+
+test('a refresh that fails without a conflict keeps the refusal and says how it failed', () => {
+  const fx = setup();
+  emptyRuns(fx.project);
+  // The stub has no refresh reply, so its refresh exits 1 with one stderr line and pushes nothing.
+  const before = git(fx.project, 'rev-parse', `origin/${BRANCH}`);
+  const msg = refusal(() => stale(fx.project));
+  assert.match(msg, /holds harness rel-A, but this project's active harness is rel-B/);
+  assert.equal(cause(msg), 'The automatic refresh failed: task refresh: task: the stub has no refresh reply');
+  assert.equal(refreshCalls(fx.project), 1);
+  assert.equal(git(fx.project, 'rev-parse', `origin/${BRANCH}`), before);
 });
 
 test('when origin/<integration> does not hold the active release, neither route is offered', () => {

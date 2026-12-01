@@ -13,7 +13,7 @@ import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STA
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
-import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
+import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
@@ -60,7 +60,8 @@ function harness() {
 
 // --- model access ---
 
-const cache = () => (call.store ??= openCache(commonDir(call.project), scriptHash(), call.route.key));
+const ownHash = () => (call.scriptHash ??= scriptHash());
+const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key));
 const routeRef = (branch) => call.route.ref(branch);
 const routeName = () => call.route.alias;
 const rawGit = (cwd, args, options) => git(cwd, args, { ...options, raw: true });
@@ -81,14 +82,21 @@ function fetchWindow(env) {
 
 const ledgerFiles = (snap) => [new Map(snap.files.map(([p, , c]) => [p, c])), new Map(snap.order.map(([p, index, commit]) => [p, { index, commit }]))];
 
-function load(opts) {
+// The ledger commit a cached read resolved before load(), so the ledger is fetched once (DH-1272).
+const LEDGER_COMMIT = Symbol('ledger commit');
+
+// The ledger tip a read uses: the last fetch while it is recent or with --no-fetch, otherwise a new fetch.
+function ledgerCommit(opts) {
   // The wall clock, not --now; a time in the future (the clock moved back) does not count as recent.
   const recent = () => { const age = Date.now() - (lastFetch(commonDir(call.project), call.route.key) ?? -Infinity); return age >= 0 && age < fetchWindow(call.env) * 1000 && !!tip(call.project, call.route); };
-  const latest = () => opts.noFetch || recent() ? tip(call.project, call.route) : fetchLedger(call.project, call.route);
-  const commit = opts.ref ? git(call.project, ['rev-parse', '--verify', '--end-of-options', `${opts.ref}^{commit}`]).out : latest();
+  return opts.noFetch || recent() ? tip(call.project, call.route) : fetchLedger(call.project, call.route);
+}
+
+function load(opts) {
+  const commit = opts[LEDGER_COMMIT] ?? (opts.ref ? git(call.project, ['rev-parse', '--verify', '--end-of-options', `${opts.ref}^{commit}`]).out : ledgerCommit(opts));
   if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
   if (opts.ref && call.route.key) {
-    const head = latest();
+    const head = ledgerCommit(opts);
     if (!head || !git(call.project, ['merge-base', '--is-ancestor', commit, head], { allowFail: true }).ok) {
       throw new Error(`the requested ledger snapshot is outside the history of ${routeName()}/${BRANCH}`);
     }
@@ -1499,14 +1507,20 @@ function activeRelease() {
 // The active release's declaration that no internal check runs, from the release copy in the state folder; null when it
 // has none. On such a release a receipt can neither record nor claim check evidence.
 function checksNoneDeclaration() {
-  const id = activeRelease();
+  const { id, release, declaration } = checksNoneSources();
   if (!id) return null;
   try {
-    const dir = statePath(call.project, 'releases', id);
-    if (JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8')).checks !== 'none') return null;
-    const declaration = JSON.parse(fs.readFileSync(sharedWorkflowFile(dir, 'checks-declaration.json'), 'utf8'));
-    return declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string' ? declaration : null;
+    if (JSON.parse(release).checks !== 'none') return null;
+    const d = JSON.parse(declaration);
+    return d?.checks === 'none' && typeof d.file === 'string' && typeof d.line === 'string' ? d : null;
   } catch { return null; }
+}
+// The release id and the text of the two files checksNoneDeclaration() reads, null when missing; part of a result key.
+function checksNoneSources() {
+  const id = activeRelease();
+  const dir = id && statePath(call.project, 'releases', id);
+  const read = (file) => { try { return fs.readFileSync(file(), 'utf8'); } catch { return null; } };
+  return { id, release: dir ? read(() => path.join(dir, 'release.json')) : null, declaration: dir ? read(() => sharedWorkflowFile(dir, 'checks-declaration.json')) : null };
 }
 const checksNoneRefusal = (d) => `the active release declares checks: none in ${d.file} (${d.line}): the project's checks are judged outside the harness, so no check evidence can be recorded or claimed`;
 
@@ -1798,7 +1812,7 @@ const commands = {
           throw refuse(`round ${n} holds split/${name}; drafts are files named 1.md, 2.md, ... without gaps; nothing written`);
         }
       }
-      // The evidence the host recorded must still describe these bytes: the proposal, the split and both grills.
+      // The evidence the host recorded must still describe these bytes: the proposal, the split and the round's grills.
       const evidence = roundEvidence(record, n);
       if (!evidence.version || !evidence.proposal || evidence.count === null || !evidence.split) {
         throw refuse(`run-record.json holds no proposal and split evidence for round ${n}; nothing written`);
@@ -1813,7 +1827,7 @@ const commands = {
         throw refuse(`round ${n}'s split drafts changed since the run recorded them; nothing written`);
       }
       const grills = {};
-      for (const reviewer of GRILLS) {
+      for (const reviewer of Object.keys(evidence.grills)) {
         let raw, saved;
         try { raw = fs.readFileSync(path.join(dir, `${reviewer}.json`)); saved = JSON.parse(raw); } catch { throw refuse(`round ${n} has no readable ${reviewer}.json; nothing written`); }
         if (evidence.grills[reviewer] !== hash32(raw)) throw refuse(`round ${n}'s ${reviewer} evidence changed since the run recorded it; nothing written`);
@@ -2658,6 +2672,9 @@ const commands = {
       // A split parent is never approved itself, also before its first child exists (DH-269); a decline is still recorded.
       const expected = expectedChildren(t);
       if (expected && !opts.decline) throw refuse(`${id} is a split parent that expects the children ${expected.join(', ')}; create and decide those instead, or empty expected_children when the task is delivered whole`);
+      // Nor is a task whose last groom left split drafts at this version before its children exist (DH-1274).
+      const drafts = opts.decline ? null : lastGroomSplit(countedReceipts(model, id).valid, id, t.version, statePath(call.project, 'runs.jsonl'));
+      if (drafts) throw refuse(`${id} was split by groom run ${drafts.run}: its last round holds ${drafts.count} child drafts; create the children with hb task split ${id} --run ${drafts.run} --as <po-or-coordinator>, or change the task text to deliver it whole`);
       const globals = model.receipts.get('*') ?? [];
       chatLimits(model, id, actor, said, 'po', 'decide');
       if (!roleFor(model, t, 'po', decider({ actor, said }).id)) {
@@ -3728,7 +3745,10 @@ const commands = {
     let admission = null, admissionError = null, parallelMax = null, parallelError = null;
     try { admission = admissionSetting(model).value; } catch (e) { admissionError = e.message; }
     try { parallelMax = parallelSettings(model.hb).max; } catch (e) { parallelError = e.message; }
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, lease: model.lease(d.id), actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    const lease = model.lease(d.id);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, lease, actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    // The one clock the output reads: a stored result is stale once the lease could expire (DH-1272).
+    return lease && !lease.expired ? lease.expires : null;
   },
 
   who(opts) {
@@ -3866,6 +3886,32 @@ const commands = {
     print(opts, { ledger: res.commit, tasks: parts.map((p) => p[1]) }, `migrated ${parts.length} task(s)`);
   },
 };
+
+// --- result cache (DH-1272) ---
+
+// list, show and status, run as the command itself, print a stored result when nothing it depends on changed: the script,
+// the ledger commit, the project and route, the options, every listed ref and the release files the fast-lane proposal reads.
+// An explicit --now, --ref or --out, and a status a write prints, are read afresh; loadLocal readers are never cached.
+// shortcut: the git object store is not in the key, so an object fetched without any ref moving is seen only after a ref moves.
+function cachedRead(name, read, opts) {
+  if (call.cmd !== name || opts.now !== undefined || opts.ref !== undefined || opts.out !== undefined) return read(opts);
+  const ledger = ledgerCommit(opts);
+  if (!ledger) return read(opts);
+  const listed = [...refs(call.project, call.route)].map(([ref, sha]) => `${sha} ${ref}`).sort().join('\n');
+  const options = Object.entries(opts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const key = sha256(JSON.stringify([ownHash(), ledger, call.project, call.route.key ?? null, name, options, sha256(listed), checksNoneSources()]));
+  const store = cache();
+  let hit = store.result(key, Date.now());
+  // A status --json from the store shows the time of this read; the lease limit keeps its expired flag true to it.
+  if (hit !== null && name === 'status' && opts.json) {
+    try { hit = `${JSON.stringify({ ...JSON.parse(hit), now: new Date().toISOString() }, null, 2)}\n`; } catch { hit = null; }
+  }
+  if (hit !== null) { out('stdout', hit); return; }
+  const [from, errors] = [call.stdout.length, call.stderr.length];
+  const validUntil = read({ ...opts, [LEDGER_COMMIT]: ledger });
+  if (call.stderr.length === errors) store.putResult(key, call.stdout.slice(from).join(''), validUntil ?? null);
+}
+for (const name of ['list', 'show', 'status']) commands[name] = cachedRead.bind(null, name, commands[name]);
 
 function migrateManifest(opts) {
   if (opts._.length || opts.stage.length || opts.claim.length) throw new Error('--manifest cannot be combined with a Markdown file, --stage or --claim');

@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "0613bc2969c5dd3246de5839f335034069ac7405047ff653f6ab89a34ca89771",
+  "fingerprint": "604d1ed6e430e0a0027a086ced6bdc23e72d9a643494217b4931f1b2dd03c675",
   "components": {
     "archon": {
       "kind": "tool",
@@ -122,9 +122,9 @@
         "type": "local",
         "path": "../../components/hb-read-guard"
       },
-      "version": "local-f4018fb8f7e9",
+      "version": "local-49aa0390029b",
       "snapshot": "content",
-      "treeSha256": "f4018fb8f7e91312d5dfc2be235f1cb698409c76292192fa529668d8be5e56e2",
+      "treeSha256": "49aa0390029b458cc0e3c943e4bf707dbca1a06d44b735c1e8c645cd45b4fa76",
       "license": "project"
     },
     "shell-guard": {
@@ -155,9 +155,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-571cce3a9f52",
+      "version": "local-b9db3402a808",
       "snapshot": "content",
-      "treeSha256": "571cce3a9f521e9f54b5891687eb05fe695806ee8ef2743049413e741e55b065",
+      "treeSha256": "b9db3402a808003567a1c7b3f982c2393262ea8c7ae5c330f7f1f63b5680962b",
       "license": "project"
     },
     "delivery": {
@@ -166,9 +166,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-a2997eccc6ce",
+      "version": "local-fd57d070d0c2",
       "snapshot": "content",
-      "treeSha256": "a2997eccc6ce232a53093ce400954039e15263024defd90b2dc44ed71a21da89",
+      "treeSha256": "fd57d070d0c28fcb099bdab917f3be1f26bd88c516dbd17b5a2be46e18a487d3",
       "license": "project"
     },
     "workflows": {
@@ -177,9 +177,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-ac40aa68d87c",
+      "version": "local-6a376ecfcacc",
       "snapshot": "content",
-      "treeSha256": "ac40aa68d87c8ca1cfd99571ae900cbe7c3fb44b7ff611d18db984836a1db2c8",
+      "treeSha256": "6a376ecfcacc2483c44a5b7bef37c06ce2b9c71937bf705352f7f2a22cfdae2d",
       "license": "project"
     },
     "authoring": {

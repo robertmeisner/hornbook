@@ -1,6 +1,6 @@
 // One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
 // It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
-// serves the shell, the Backlog, the Board (DH-1261), task detail, Documents (committed Markdown at the start commit, DH-1227), Metrics (DH-1233), Decisions (DH-1228), Workflows (DH-1229), Setup (DH-1231), Help and the
+// serves the shell, the Backlog, the Board (DH-1261), Tasks with each task's detail (DH-1262), Documents (committed Markdown at the start commit, DH-1227), Metrics (DH-1233), Decisions (DH-1228), Workflows (DH-1229), Setup (DH-1231), Help and the
 // selected project's ui.menu links. Each view is a descriptor; src/ui-views.mjs lists the registered ones (DH-1256). The shell
 // follows the owner's mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page
 // address, Help and the console link, and a top bar with the breadcrumb and live counters. The page records its own
@@ -20,12 +20,13 @@ import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePat
 import { readActive, verify } from './project.mjs';
 import { buildViews } from './ui-views.mjs';
 import { BOARD_STYLE, boardView, readCreated } from './ui-board.mjs';
+import { TASKS_STYLE, tasksView } from './ui-tasks.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { improvementsView, RUN_ID, runView } from './ui-improvements.mjs';
 import { decisionView, decisionsView, readDecisionData } from './ui-decisions.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { SETUP_READERS, SETUP_STYLE, setupView } from './ui-setup.mjs';
-import { ACTIVE, LIMITS, NO_CODEBASE, WORKFLOW_STYLE, escapeHtml, liveRuns, readJournal, runView as workflowRunView, taskRuns, workflowsView } from './ui-workflows.mjs';
+import { ACTIVE, LIMITS, NO_CODEBASE, WORKFLOW_STYLE, escapeHtml, liveRuns, readJournal, runView as workflowRunView, workflowsView } from './ui-workflows.mjs';
 import { readJson, userHome, writeJson } from './util.mjs';
 
 // Every value the page takes from a ledger, a manifest or a project is HTML-escaped.
@@ -280,42 +281,11 @@ function improvementsPane(project) {
   return improvementsView(project, { read: (args) => taskJson(project, args), esc: escape });
 }
 
-function criterionLine(item) {
-  return `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${escape(item.text)}</li>`;
-}
-
-// A task detail reads one pinned ledger revision with three reads: show (description, criteria, open findings, task
-// advice), the code-subject findings (code-review advice) and the receipt history.
-function taskView(project, id, ctx) {
+// DH-1262: the Tasks list with one task's detail pane; `id` null selects the first task that needs a person.
+function tasksPane(project, id, ctx) {
   if (project.error) return errorView(project, project.error);
   verifyScript(project);
-  const show = taskJson(project, ['show', id, '--ref', project.ledger, '--no-fetch']);
-  const code = taskJson(project, ['findings', id, '--subject', 'code', '--ref', project.ledger, '--no-fetch']);
-  const history = taskJson(project, ['history', id, '--ref', project.ledger, '--no-fetch']);
-  const open = [...(show.derived?.open?.task ?? []), ...(show.derived?.open?.code ?? []), ...(show.derived?.open?.owed ?? [])];
-  const advice = show.derived?.advice ?? [];
-  const findings = open.length ? open.map((f) => `<li class="finding"><span class="severity">${escape(f.severity ?? 'finding')}</span>${escape(f.receipt ?? '')}#${escape(f.finding ?? '')} ${escape(f.text ?? '')}</li>`).join('')
-    : '<li class="empty">No open findings.</li>';
-  const adviceList = advice.length ? advice.map((f) => `<li class="advice-item"><span class="severity">advice</span>${escape(f.receipt ?? '')}#${escape(f.id ?? '')} ${escape(f.text ?? '')}</li>`).join('') : '<li class="empty">No review advice.</li>';
-  const codeAdvice = (code.advice ?? []).length ? code.advice.map((f) => `<li class="advice-item"><span class="severity">code</span>${escape(f.receipt ?? '')}#${escape(f.id ?? '')} ${escape(f.text ?? '')}</li>`).join('') : '<li class="empty">No code-review advice.</li>';
-  const rows = (history.history ?? []).length ? history.history.map((r) => `<li class="history-row"><span class="type">${escape(r.type)}</span><span class="who">${escape(r.actor?.id ?? '')}</span> <span class="outcome">${escape(r.outcome ?? '')}</span> <span class="who">${escape(r.at ?? '')}</span></li>`).join('') : '<li class="empty">No receipts.</li>';
-  const criteria = (show.sections?.acceptance ?? []).map(criterionLine).join('');
-  const key = encodeURIComponent(project.key);
-  const taskId = encodeURIComponent(show.id);
-  return `<p class="crumb"><a href="/p/${key}/backlog">Backlog</a> / ${escape(show.id)}</p>
-<h1>${escape(show.id)} ${escape(show.meta?.title ?? '')}</h1>
-<p class="lead">${escape(show.derived?.stage ?? '')}${show.derived?.condition ? ` (${escape(show.derived.condition)})` : ''}</p>
-<p class="stable">Stable link: <a class="stable-link" href="/p/${key}/task/${taskId}">/p/${key}/task/${taskId}</a></p>
-<div class="detail">
-<section><h2>Description</h2><p>${escape(show.sections?.description ?? '')}</p></section>
-<section><h2>Implementation notes</h2><p>${escape(show.sections?.notes || 'No notes.')}</p></section>
-<section><h2>Acceptance criteria</h2><ul class="criteria">${criteria || '<li class="empty">No criteria.</li>'}</ul></section>
-<section><h2>Open findings</h2><ul class="findings">${findings}</ul></section>
-<section><h2>Review advice</h2><ul class="advice">${adviceList}</ul></section>
-<section><h2>Code-review advice</h2><ul class="advice">${codeAdvice}</ul></section>
-<section><h2>History</h2><ul class="history">${rows}</ul></section>
-${taskRuns(project, show.id, ctx)}
-</div>`;
+  return tasksView(project, { read: (args) => taskJson(project, args), selected: id, ctx });
 }
 
 function decisionsPage(project) {
@@ -341,10 +311,10 @@ function switcher(projects, current, view, views) {
 }
 
 // DH-1259: the nav reads in the mockup order. An entry whose view is not registered yet is shown inactive, not as a link,
-// until its task registers it (Overview DH-1260, Tasks DH-1262); any other labelled view follows. Help sits in the footer.
-// DH-1261: Board is its own view; the Backlog follows it under its own name until DH-1262 turns it into Tasks.
+// until its task registers it (Overview DH-1260); any other labelled view follows. Help sits in the footer.
+// DH-1261: Board is its own view; the Backlog follows it under its own name. DH-1262 registers Tasks.
 const NAV_ORDER = ['overview', 'board', 'backlog', 'tasks', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
-const PENDING_NAV = { overview: { label: 'Overview', icon: ICONS.overview }, tasks: { label: 'Tasks', icon: ICONS.tasks } };
+const PENDING_NAV = { overview: { label: 'Overview', icon: ICONS.overview } };
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
 function nav(views, view, key) {
@@ -570,10 +540,10 @@ const send = (res, status, body, method) => {
   res.end(method === 'HEAD' ? undefined : body);
 };
 
-// DH-1256: Backlog, task detail and Help stay here, described by the same descriptor shape as the registered views
-// (see src/ui-views.mjs). A task page keeps the Backlog on; Board is its own view since DH-1261.
+// DH-1256: Backlog, Tasks and Help stay here, described by the same descriptor shape as the registered views
+// (see src/ui-views.mjs). Board is its own view since DH-1261; a task page is part of Tasks since DH-1262.
 const BACKLOG_VIEW = {
-  id: 'backlog', label: 'Backlog', icon: ICONS.backlog, on: ['backlog', 'task'],
+  id: 'backlog', label: 'Backlog', icon: ICONS.backlog,
   help: "<strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top.",
   route: ({ project, parts }) => (parts[2] === 'backlog' && parts.length === 3 ? backlogView(project) : null),
 };
@@ -583,11 +553,16 @@ const BOARD_VIEW = {
   help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after a <strong>Needs you</strong> column; Done shows the 10 newest-created tasks and how many more.',
   route: ({ project, parts, ctx }) => (parts[2] === 'board' && parts.length === 3 ? boardPane(project, ctx) : null),
 };
-const TASK_VIEW = {
-  id: 'task',
-  help: "A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history.",
-  // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
-  route: ({ project, parts, ctx }) => (parts[2] === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]) ? taskView(project, parts[3], ctx) : null),
+// DH-1262: Tasks lists every task by stage beside one task's detail; `/task/<id>` is that task's stable address.
+const TASKS_VIEW = {
+  id: 'tasks', label: 'Tasks', icon: ICONS.tasks, keepOnSwitch: true, style: TASKS_STYLE,
+  help: "<strong>Tasks</strong> lists the selected project's tasks by stage, each with why it waits, beside one task's description, open questions, criteria, open findings, review advice and receipt history; a task's stable address opens it there.",
+  route: ({ project, parts, ctx }) => {
+    if (parts[2] === 'tasks' && parts.length === 3) return tasksPane(project, null, ctx);
+    // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
+    if (parts[2] === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3])) return tasksPane(project, parts[3], ctx);
+    return null;
+  },
 };
 const helpView = (state) => ({
   id: 'help', label: 'Help', icon: ICONS.help, keepOnSwitch: true,
@@ -640,7 +615,7 @@ const setupDescriptor = (state) => ({
     return setupView(project, state.setup);
   },
 });
-const PAGE_IDS = ['backlog', 'board', 'task', 'workflows', 'improvements', 'decisions', 'decision', 'setup', 'help'];
+const PAGE_IDS = ['backlog', 'board', 'tasks', 'task', 'workflows', 'improvements', 'decisions', 'decision', 'setup', 'help'];
 
 // DH-1259: the top bar's running counter: the active runs of every named project from one console read, bounded by
 // `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter absent, when the console
@@ -720,7 +695,7 @@ export async function openUi(named = [], options = {}) {
   const byKey = new Map(projects.map((project) => [project.key, project]));
   const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null,
     setup: { ...SETUP_READERS, task: (project, args) => { verifyScript(project); return taskJson(project, args); }, ...setup } };
-  state.views = [BACKLOG_VIEW, BOARD_VIEW, TASK_VIEW, WORKFLOWS_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, setupDescriptor(state), helpView(state)];
+  state.views = [BACKLOG_VIEW, BOARD_VIEW, TASKS_VIEW, WORKFLOWS_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, setupDescriptor(state), helpView(state)];
   const started = [];
   const pageRecords = [];
   let page = null;

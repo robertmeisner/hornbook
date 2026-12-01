@@ -51,7 +51,9 @@ test('every node that resumes a reviewer or synthesis session runs only when the
     for (const id of ['grill-structure', 'grill-risk']) {
       const resuming = graph.get(`${id}-r${r}`), twin = graph.get(`${id}-fresh-r${r}`);
       assert.deepEqual([resuming.context, twin.context], [`{ resume: ${id}-r${r - 1} }`, 'fresh']);
-      assert.deepEqual([resuming.when, twin.when], [`"$resume-route-r${r}.output == 'resume'"`, `"$resume-route-r${r}.output == 'fresh'"`]);
+      // grill-risk also keeps its own condition, the pair grill route (DH-1280).
+      const pair = id === 'grill-risk' ? `$grill-route-r${r}.output == 'pair' && ` : '';
+      assert.deepEqual([resuming.when, twin.when], [`"${pair}$resume-route-r${r}.output == 'resume'"`, `"${pair}$resume-route-r${r}.output == 'fresh'"`]);
       assert.deepEqual(twin.deps, resuming.deps);
       assert.ok(resuming.deps.includes(`resume-route-r${r}`));
     }
@@ -318,4 +320,96 @@ test('a run whose round 1 was refused and whose round 2 ran on fresh twins passe
   assert.equal(built.batch.receipts[1].actor.model, 'opus');
   task(c.p.project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', built.batch), '--json'], { as: 'claude:coord' });
   assert.equal(task(c.p.project, ['show', 'DH-1', '--json']).sections.description, 'A groomed description that differs from the original one.');
+});
+
+// --- the blocker-only settle rule and the combined grill (DH-1280) ---
+
+test('a round whose reviewers and synthesis hold only should and nit findings settles; one blocker keeps it open', () => {
+  const advice = { 'grill-structure': [{ id: 'S1', severity: 'should', text: 'advice', section: 'scope' }], 'grill-risk': [{ id: 'R1', severity: 'nit', text: 'a wish', section: 'plan' }] };
+  const merged = JSON.stringify({ findings: [{ id: 'M1', severity: 'should', text: 'advice' }, { id: 'M2', severity: 'nit', text: 'a wish' }] });
+  const quiet = reviewed(advice);
+  ok(synthesize(quiet, merged));
+  assert.equal(settles(quiet), 0);
+  const blocked = reviewed({ ...advice, 'grill-risk': [...advice['grill-risk'], { id: 'R2', severity: 'blocker', text: 'a defect', section: 'scope' }] });
+  ok(synthesize(blocked, merged));
+  assert.notEqual(settles(blocked), 0);
+});
+
+// Round n's draft checked and saved, its measured size class set to cls; returns check-proposal's output.
+function drafted(c, n, cls) {
+  const out = ok(gate(c.cwd, ['proposal', 'art', String(n)], as(`check-proposal-r${n}`)));
+  for (const f of ['round/round.json', `rounds/${n}/round.json`]) {
+    const round = readJson(path.join(c.art, f));
+    writeJson(path.join(c.art, f), { ...round, sizes: [{ ...round.sizes?.[0], class: cls }] });
+  }
+  return out.trim();
+}
+const route = (c, n, node = `grill-route-r${n}`) => gate(c.cwd, ['grill-route', 'art', String(n)], as(node));
+
+test('grill-route takes the combined grill for an S draft and the pair for any other, and later rounds keep the first choice', () => {
+  const small = fresh();
+  drafted(small, 1, 'S');
+  assert.equal(ok(route(small, 1)), 'combined\n');
+  assert.deepEqual(readJson(path.join(small.art, 'rounds/1/grill-route.json')), { round: 1, route: 'combined' });
+  drafted(small, 2, 'M');
+  assert.equal(ok(route(small, 2)), 'combined\n');
+
+  const medium = fresh();
+  drafted(medium, 1, 'M');
+  assert.equal(ok(route(medium, 1)), 'pair\n');
+  drafted(medium, 2, 'S');
+  assert.equal(ok(route(medium, 2)), 'pair\n');
+
+  // After a refused round 1 there is no earlier choice, so round 2 decides from its own draft.
+  const refused = fresh();
+  fs.mkdirSync(path.join(refused.art, 'refusals'));
+  fs.writeFileSync(path.join(refused.art, 'refusals/1.txt'), 'GATE FAILED: x\n');
+  drafted(refused, 2, 'S');
+  assert.equal(ok(route(refused, 2)), 'combined\n');
+  // Only the round's own node may decide.
+  assert.match(route(small, 2, 'save-grills-r2').stderr, /caller: node save-grills-r2 is not grill-route-r2/);
+});
+
+test('grill-risk and its fresh twin run only on the pair route, and grill-structure carries the risk review on the combined one', () => {
+  for (const r of [1, 2, 3]) assert.deepEqual(graph.get(`grill-route-r${r}`).deps, [`check-proposal-r${r}`]);
+  assert.equal(graph.get('grill-risk-r1').when, `"$grill-route-r1.output == 'pair'"`);
+  for (const r of [2, 3]) {
+    assert.equal(graph.get(`grill-risk-r${r}`).when, `"$grill-route-r${r}.output == 'pair' && $resume-route-r${r}.output == 'resume'"`);
+    assert.equal(graph.get(`grill-risk-fresh-r${r}`).when, `"$grill-route-r${r}.output == 'pair' && $resume-route-r${r}.output == 'fresh'"`);
+  }
+  // A skipped grill-risk must not skip the save: round 1 has no twin, so the save carries the trigger rule itself.
+  assert.equal(graph.get('save-grills-r1').rule, 'none_failed_min_one_success');
+  for (const r of [1, 2, 3]) {
+    const prompt = graph.get(`grill-structure-r${r}`).body;
+    assert.ok(prompt.includes(`$ARTIFACTS_DIR/rounds/${r}/grill-route.json`), `grill-structure-r${r} reads its route`);
+    for (const rule of ['`combined`', 'implementation_readiness.md', 'codebase_details.md', 'test-budget.json', 'claim-baseline task script', 'a missing statement or check is a should finding']) {
+      assert.ok(prompt.includes(rule), `grill-structure-r${r} prompt names ${rule}`);
+    }
+  }
+});
+
+test('a combined round settles and passes the host checks with grill-structure.json alone; a pair round still needs grill-risk.json', () => {
+  const c = fresh();
+  const outputs = { 'check-proposal-r1': drafted(c, 1, 'S') };
+  outputs['grill-route-r1'] = ok(route(c, 1)).trim();
+  assert.equal(outputs['grill-route-r1'], 'combined');
+  const structure = ok(gate(c.cwd, ['save-grill', 'art', 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings: [{ id: 'N1', severity: 'nit', text: 'a wish' }] }))).trim();
+  // The skipped reviewer's empty output saves nothing; an output from it would be refused.
+  const risk = ok(gate(c.cwd, ['save-grill', 'art', 'grill-risk', '1'], as('save-grills-r1'), '')).trim();
+  assert.equal(risk, 'grill-risk round 1: skipped on the combined grill route');
+  assert.ok(!fs.existsSync(path.join(c.art, 'rounds/1/grill-risk.json')));
+  assert.match(gate(c.cwd, ['save-grill', 'art', 'grill-risk', '1'], as('save-grills-r1'), '{"findings":[]}').stderr, /combined grill route, where grill-risk does not run/);
+  outputs['save-grills-r1'] = `${structure}\n${risk}`;
+  outputs['synthesis-route-r1'] = ok(gate(c.cwd, ['synthesis-route', 'art', '1'], as('synthesis-route-r1'))).trim();
+  assert.equal(outputs['synthesis-route-r1'], 'quiet');
+  outputs['save-synthesis-r1'] = ok(synthesize(c)).trim();
+  assert.equal(settles(c), 0);
+
+  const ran = new Set(['provenance', 'load', 'baseline-check', 'split-state', 'context-pack', 'draft-r1', 'check-proposal-r1', 'grill-route-r1', 'grill-structure-r1', 'save-grills-r1', 'synthesis-route-r1', 'save-synthesis-r1', 'refine-cycle-check-r1', 'refine-cycle-check-r2', 'refine-cycle-check-r3', 'refine-cycle', 'integrity', 'final-gate']);
+  const nodes = [...graph.keys()].map((nodeId) => ({ nodeId, state: ran.has(nodeId) ? 'completed' : 'skipped', outputPreview: outputs[nodeId] ?? null }));
+  assert.deepEqual(roundProblems(nodes, c.art, 'completed'), []);
+  const pair = nodes.map((n) => (n.nodeId === 'grill-route-r1' ? { ...n, outputPreview: 'pair' } : n));
+  assert.deepEqual(roundProblems(pair, c.art, 'completed').map((p) => p.problem), ['grill-risk.json is missing from the settled round']);
+  // A record from before the route existed has no grill-route node, which is the pair.
+  assert.deepEqual(roundProblems(nodes.filter((n) => n.nodeId !== 'grill-route-r1'), c.art, 'completed').map((p) => p.problem), ['grill-risk.json is missing from the settled round']);
 });

@@ -58,6 +58,8 @@ Either Archon workflow marker closes approval and transport, even if its value i
 
 ### Guards in workflow steps
 
+The read guard refuses a Read without `offset` or `limit` of a text file above 2000 lines, the limit of Claude Code's own Read; `READ_GUARD_MIN_LINES` in the environment sets another limit. Images, PDFs and notebooks (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.pdf` and `.ipynb`) always pass, because Read shows them as media, not text.
+
 Claude Code loads a project's plugins for a person working in it, but a workflow step is a separate Claude session that Archon starts, and Archon switches off every installed plugin the step does not name. A step that names none therefore runs with all of them off, `hb-read-guard` included. `archon.workflowPlugins` in `hornbook.json` lists the plugin components whose plugins the Claude steps name: The read-only Setup view of `hb ui` at `/p/<project>/setup` lists each plugin the release records, such as `read-guard`, with its pinned version and the state `hb doctor` reports for it.
 
 ```json

@@ -198,7 +198,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   const lane = readLaneEvidence(project);
   const cohorts = readCohorts(project, { runs, launches, launchWorkflows, ledger });
   return {
-    runs, launches, statuses, activations: activation.activations, ledger, reliability, hostTiming, lane, cohorts,
+    runs, launches, launchTasks, statuses, activations: activation.activations, ledger, reliability, hostTiming, lane, cohorts,
     coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, evidence, receipts: receipts.coverage, reliability: { undated: reliability.undated }, timing: { hostLegacy: hostTiming.gaps.legacy, hostInvalid: hostTiming.gaps.invalid }, lane: lane.coverage },
   };
 }

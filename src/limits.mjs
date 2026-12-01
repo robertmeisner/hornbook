@@ -50,6 +50,8 @@ export const releaseLimits = (releaseDir) => ({ ...DEFAULT_LIMITS, ...readJson(s
 
 const AI = new Set(['agent', 'loop']);
 const FINISHED = new Set(['completed', 'failed']);
+// Where a node's spend may come from: the provider, or the step's own session transcript (src/transcript-usage.mjs).
+const SOURCED = new Set(['provider', 'transcript']);
 
 // The environment variables that make a Claude step a paid API charge rather than a list-price estimate: an API key, a
 // gateway's base URL, Bedrock or Vertex, or the DeepSeek route (runEnv sets ANTHROPIC_BASE_URL for it).
@@ -70,18 +72,18 @@ export function chargeMode(providers = [], env = {}) {
 // node is charged its table price, and its Claude CLI figure is kept apart as `cliEstimateUsd`, which no cap counts.
 // A node inside an aggregate Archon records counts through the aggregate only when the aggregate reports a price;
 // otherwise the children's USD is taken, as before. `priceDeepseek` false keeps the provider figures for a run whose log
-// does not mark it DeepSeek.
+// does not mark it DeepSeek. A step read from its own session transcript (`transcript`) counts as a provider-reported one.
 export function runSpend(detail, billing = 'charged', { priceDeepseek = true } = {}) {
   const spend = { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, nodes: {}, unmetered: [], last: null };
   const add = (value) => { if (billing === 'estimate') spend.estimateUsd += value; else spend.chargedUsd += value; };
   const read = (n) => {
     const { costUsd, tokens } = n.execution.spend ?? {};
-    const usd = costUsd?.source === 'provider' ? Number(costUsd.value) || 0 : null;
-    const tok = tokens?.source === 'provider' ? (Number(tokens.value?.input) || 0) + (Number(tokens.value?.output) || 0) : null;
+    const usd = SOURCED.has(costUsd?.source) ? Number(costUsd.value) || 0 : null;
+    const tok = SOURCED.has(tokens?.source) ? (Number(tokens.value?.input) || 0) + (Number(tokens.value?.output) || 0) : null;
     const binding = n.execution?.binding;
     const deepseek = priceDeepseek && isDeepseekStep({ provider: binding?.provider, model: binding?.model?.requested });
     const priced = deepseek
-      ? deepseekPrice(tokens?.source === 'provider' ? { input: tokens.value?.input, cacheRead: tokens.value?.cacheRead, output: tokens.value?.output } : null, n.startedAt)
+      ? deepseekPrice(SOURCED.has(tokens?.source) ? { input: tokens.value?.input, cacheRead: tokens.value?.cacheRead, output: tokens.value?.output } : null, n.startedAt)
       : null;
     return { usd, tok, deepseek, priced };
   };
@@ -124,7 +126,7 @@ export function weighedRunTokens(detail) {
   let sum = 0;
   for (const n of detail?.nodes ?? []) {
     const t = AI.has(n.execution?.node?.kind) ? n.execution.spend?.tokens : null;
-    if (t?.source === 'provider') sum += weighedTokens(t.value?.input, t.value?.cacheRead, t.value?.output);
+    if (SOURCED.has(t?.source)) sum += weighedTokens(t.value?.input, t.value?.cacheRead, t.value?.output);
   }
   return sum;
 }

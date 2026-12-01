@@ -1700,6 +1700,12 @@ const BLOCKING = new Set(['blocker']);
 const GATE_FINDINGS = new Set(['SIZE', 'SPLIT', 'GROWTH', 'SPLIT-FIXED']);
 const notGate = (findings) => (findings ?? []).filter((f) => !GATE_FINDINGS.has(f.id));
 const GRILLS = ['grill-structure', 'grill-risk'];
+// The reviewers of round n: grill-structure alone on the combined grill route (DH-1280), else both, as in a round saved
+// before the route existed.
+const roundGrills = (outDir, n) => {
+  try { if (readJson(path.join(outDir, 'rounds', String(n), 'grill-route.json')).route === 'combined') return ['grill-structure']; } catch { /* no route: the pair */ }
+  return GRILLS;
+};
 // A saved finding needs an id and a severity the gate knows: an unknown severity would count as no finding at all.
 function checkFindings(findings, who) {
   if (findings !== undefined && !Array.isArray(findings)) die(`${who}: findings is not a list`);
@@ -1714,7 +1720,7 @@ const asQuestion = (f) => (f.kind === 'question' ? { ...f, severity: 'should' } 
 // The round's question findings, from its synthesis once that is saved and from its reviewers before.
 function writeQuestions(outDir, n) {
   const dir = path.join(outDir, 'rounds', String(n));
-  const files = fs.existsSync(path.join(dir, 'synthesis.json')) ? ['synthesis.json'] : GRILLS.map((g) => `${g}.json`);
+  const files = fs.existsSync(path.join(dir, 'synthesis.json')) ? ['synthesis.json'] : roundGrills(outDir, n).map((g) => `${g}.json`);
   const found = files.flatMap((f) => { try { return readJson(path.join(dir, f)).findings ?? []; } catch { return []; } }).filter((f) => f.kind === 'question');
   writeJson(path.join(dir, 'questions.json'), { round: n, questions: found.map(({ id, text }) => ({ id, text })) });
 }
@@ -1750,7 +1756,7 @@ const shownList = (outDir, n) => { try { return readJson(path.join(outDir, 'roun
 // The listed findings that no reviewer of round n named as resolved without reporting their id again: they stay open,
 // so the round cannot settle and the next draft repairs them.
 function stillOpen(outDir, n) {
-  const saved = GRILLS.map((g) => { try { return readJson(path.join(outDir, 'rounds', String(n), `${g}.json`)); } catch { return null; } }).filter(Boolean);
+  const saved = roundGrills(outDir, n).map((g) => { try { return readJson(path.join(outDir, 'rounds', String(n), `${g}.json`)); } catch { return null; } }).filter(Boolean);
   const named = (e) => saved.some((g) => (g.rechecked ?? []).includes(e.ref) && !(g.findings ?? []).some((f) => f.id === e.id));
   return shownList(outDir, n).filter((e) => BLOCKING.has(e.severity) && !named(e));
 }
@@ -2575,7 +2581,13 @@ async function proposal(outDir, raw) {
 
 async function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
-  const out = JSON.parse(stdin());
+  const input = stdin();
+  // On the combined grill route the risk reviewer was skipped, so its output is empty and nothing is saved for it.
+  if (!roundGrills(outDir, round.n).includes(node)) {
+    if (input.trim()) die(`${node}: round ${round.n} is on the combined grill route, where ${node} does not run`);
+    return console.log(`${node} round ${round.n}: skipped on the combined grill route`);
+  }
+  const out = JSON.parse(input);
   checkFindings(out.findings, node);
   const observations = out.observations ?? [];
   if (!Array.isArray(observations) || observations.some((o) => !o || !['change', 'prerequisite'].includes(o.intent) || !['pass', 'fail', 'untestable'].includes(o.result) || ![o.criterion, o.evidence].every((x) => typeof x === 'string' && x.trim()))) die('invalid mechanical observation');
@@ -2618,17 +2630,33 @@ async function saveGrill(outDir, node, raw) {
   console.log(`${node} round ${round.n} sha256 ${hash32(saved)}`);
 }
 
-// A round whose two reviewers left no blocker or should finding, whose drafts fit and whose listed earlier findings were
-// all named as resolved has nothing to merge and settles: its synthesis is the reviewers' own nits, and the synthesize
+// A round whose reviewers (both, or grill-structure alone on the combined grill route) left no blocker or should finding,
+// whose drafts fit and whose listed earlier findings were all named as resolved has nothing to merge and settles: its
+// synthesis is the reviewers' own nits, and the synthesize
 // model step is skipped. Any other round goes to the model, because the next round's synthesis continues that session.
 // Returns the quiet round's findings, or null.
 async function quietRound(outDir, n) {
-  const files = GRILLS.map((g) => path.join(outDir, 'round', `${g}.json`));
+  const files = roundGrills(outDir, n).map((g) => path.join(outDir, 'round', `${g}.json`));
   if (!files.every((f) => fs.existsSync(f))) return null;
   const findings = files.flatMap((f) => readJson(f).findings);
   const over = (await roundSizes(outDir, n)).some((x) => x.size.over);
   const split = splitState(readJson(path.join(outDir, 'task.json'))).fixed && draftNames(path.join(outDir, 'rounds', String(n), 'split')).length;
   return over || split || stillOpen(outDir, n).length || findings.some((f) => BLOCKING.has(f.severity)) ? null : findings;
+}
+
+// The grill route of round n (DH-1280): `combined` runs grill-structure alone with the risk review folded in, `pair` runs
+// both reviewers. The first round that decided keeps its choice for the run, so a resuming reviewer always continues a
+// session that ran; a round with no earlier choice (round 1, or the round after a refused draft) decides from its own
+// draft's size class, and only class S is combined. A round measured without sizes takes the pair.
+function grillRoute(outDir, raw) {
+  const round = currentRound(outDir, roundCall('grill-route', raw));
+  let route;
+  for (let k = 1; k < round.n && !route; k++) {
+    try { route = ['combined', 'pair'].find((r) => r === readJson(path.join(outDir, 'rounds', String(k), 'grill-route.json')).route); } catch { /* round k did not decide */ }
+  }
+  route ??= round.sizes?.[0]?.class === 'S' ? 'combined' : 'pair';
+  writeJson(path.join(outDir, 'rounds', String(round.n), 'grill-route.json'), { round: round.n, route });
+  console.log(route);
 }
 
 // The session choice of round n (n > 1), recorded in rounds/<n>/route.json: `resume` only when round n-1's reviewers and
@@ -2710,7 +2738,7 @@ async function settled(outDir) {
   if (!fs.existsSync(file) || !fs.existsSync(path.join(outDir, 'round/round.json'))) process.exit(1);
   const s = readJson(file);
   const round = readJson(path.join(outDir, 'round/round.json'));
-  const grills = GRILLS.map((n) => readJson(path.join(outDir, 'round', `${n}.json`)));
+  const grills = roundGrills(outDir, round.n).map((g) => readJson(path.join(outDir, 'round', `${g}.json`)));
   // A listed earlier finding (it has a ref) is open whatever its id; the gate's own size findings are decided below.
   const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => BLOCKING.has(f.severity) && (f.ref || !GATE_FINDINGS.has(f.id)));
   if (s.round !== round.n || material.length) process.exit(1);
@@ -3326,6 +3354,7 @@ else if (cmd === 'groom-facts') groomFacts(...args);
 else if (cmd === 'proposal') await proposal(...args);
 else if (cmd === 'save-grill') await saveGrill(...args);
 else if (cmd === 'resume-route') resumeRoute(...args);
+else if (cmd === 'grill-route') grillRoute(...args);
 else if (cmd === 'synthesis-route') await synthesisRoute(...args);
 else if (cmd === 'save-synthesis') await saveSynthesis(...args);
 else if (cmd === 'settled') await settled(...args);

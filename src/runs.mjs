@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJson } from './util.mjs';
+import { stepTotalsOf } from './costs.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
 export function calculateReport(content, records, { days = '7', end, now = new Date() } = {}, { latest, unreadableLines } = latestVerdicts(content)) {
@@ -84,8 +85,13 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   };
   const summary = (workflow, entries) => {
     const vals = (f, med = false) => metric(entries.map(({ record }) => f(record)), med);
+    // A run Archon marks token-unknown takes its complete step sum, for tokens and, when the sum has a number, for USD.
+    const totalsOf = (r) => {
+      const step = stepTotalsOf(r.tokens);
+      return step ? { input: step.input, cacheRead: step.cacheRead, output: step.output, usd: step.costUsd ?? r.costUsd } : { ...r.tokens?.run, usd: r.costUsd };
+    };
     return { runs: entries.length, passed: entries.filter(e => e.verdict === 'passed').length, passedFirstTime: entries.filter(e => firstTime(workflow, e)).length,
-      wallMs: vals(r => Date.parse(r.completedAt) - Date.parse(r.startedAt), true), rounds: vals(r => rounds(workflow, r), true), usd: vals(r => r.costUsd), input: vals(r => r.tokens?.run?.input), cached: vals(r => r.tokens?.run?.cacheRead), nonCached: vals(r => { const t = r.tokens?.run; return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => r.tokens?.run?.output) };
+      wallMs: vals(r => Date.parse(r.completedAt) - Date.parse(r.startedAt), true), rounds: vals(r => rounds(workflow, r), true), usd: vals(r => totalsOf(r).usd), input: vals(r => totalsOf(r).input), cached: vals(r => totalsOf(r).cacheRead), nonCached: vals(r => { const t = totalsOf(r); return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => totalsOf(r).output) };
   };
   const rows = [...groups].map(([key, entries]) => {
     const [day, workflow] = JSON.parse(key);

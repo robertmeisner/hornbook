@@ -64,7 +64,7 @@ These steps follow this release’s claim baseline. A fresh claim without its ow
 - **Stopping a run.** `hb run` prints the run ID. `hb run --wait <run-id> --as <actor>` records the result. Interrupting the launcher or wait does not cancel it. Use `hb run --cancel <run-id>` for your own run and check the result. After a forced kill, `hb run` saves work and prints the abandon command. Actor: the operator.
 - **Abandoning a run left without an owner.** `hb run` says the run is marked running but its owner process has gone, with `"<archon>" workflow abandon <run-id>`; hb abandons only a run it has just cancelled. It first delivers the run branch's commits the task branch lacks, naming any undelivered, then commits claim files; abandon deletes the rest (listed): copy them out. Check it is yours and run it. Actor: the run's owner.
 - **Activating a release while runs are in flight.** Activation neither stops nor refuses a run: each run is checked against the release it started on. Still wait for the runs first, so receipts and releases do not mix. Actor: the coordinator.
-- **A task split into children.** A settled groom's drafts (`rounds/<last>/split/`) become tasks with `hb task split <parent> --run <exact run id> --as <you>`: one ledger write, next ids, `parent_task_id: <parent id>`, placeholders mapped to the `real id`, and the round's `draft` and both `grill` receipts, each REFINING pending `hb task ready`. It refuses, writing nothing, for a run not completed, passed, problem-free, artifacts unlike `run-record.json.outputs`, a run that names another task or whose last round holds no drafts, a parent off `rounds/<last>/round.json.version` or already has children, or an actor not its PO, coordinator or a delegate. Never claim the parent; it waits on its children's dependencies, and its own `dependencies` do not move it, so put each dependency on each child that needs it. Actor: the parent's PO or coordinator.
+- **A task split into children.** A settled groom's drafts (`rounds/<last>/split/`) become tasks with `hb task split <parent> --run <exact run id> --as <you>`: one ledger write, next ids, `parent_task_id: <parent id>`, placeholders mapped to the `real id`, and the round's `draft` and both `grill` receipts, each REFINING pending `hb task ready`. It refuses, writing nothing, for a run not completed, passed, problem-free, artifacts unlike `run-record.json.outputs`, a run that names another task or whose last round holds no drafts, a parent off `rounds/<last>/round.json.version` or already has children, or an actor not its PO, coordinator or a delegate. Until they exist, `hb task ready <parent>` refuses while its last groom left drafts at its current version and names this command. Never claim the parent; it waits on its children's dependencies, and its own `dependencies` do not move it, so put each dependency on each child that needs it. Actor: the parent's PO or coordinator.
 - **A criterion quotes text that later changed.** The PO or recorded PO delegate changes scope with `hb task scope-change <id> --reason "<why>" --as <actor>`, adding `--regrill` to send it back for grilling. Run `hb run hornbook-groom --task <id> --as <you>` again. Actor: the PO or recorded PO delegate, then the grooming run.
 - **Reading a failed run when the shell log is gone.** If the selected state folder lacks `last-run-<pid>.log`, open `hb ui`. In its artifacts read `run-record.json`, `provenance.json`, and the node logs the nodes wrote there: `checks.json` and each `check-<name>.log`. Archon's run log is `logs/<run-id>.jsonl` in the project's Archon workspace, and `"<archon>" workflow get <run-id> --json` with the pinned Archon binary shows its status. Actor: whoever is diagnosing the run.
 - **A request for paid spend or a new data recipient.** Ask the person who owns the project, with context: what the spend or recipient is for, how much or who, and what each answer changes. Do not start a paid heavy run, raise a spend limit, or send data to a new service on your own. Actor: the project's owner.
@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.302`.
-- Lock fingerprint: `0613bc2969c5dd3246de5839f335034069ac7405047ff653f6ab89a34ca89771`.
-- Builder version: `0.12.302`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.304`.
+- Lock fingerprint: `604d1ed6e430e0a0027a086ced6bdc23e72d9a643494217b4931f1b2dd03c675`.
+- Builder version: `0.12.304`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -86,12 +86,12 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `ponytail`: plugin, version 5.3.3, enabled.
 - `egm`: plugin, version 0.1.1, enabled.
 - `core`: plugin, version local-721381cc7509, enabled.
-- `read-guard`: plugin, version local-f4018fb8f7e9, enabled.
+- `read-guard`: plugin, version local-49aa0390029b, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-1950fc3a1343, enabled.
-- `backlog`: backlog, version local-571cce3a9f52, enabled.
-- `delivery`: plugin, version local-a2997eccc6ce, enabled.
-- `workflows`: workflows, version local-ac40aa68d87c, enabled.
+- `backlog`: backlog, version local-b9db3402a808, enabled.
+- `delivery`: plugin, version local-fd57d070d0c2, enabled.
+- `workflows`: workflows, version local-6a376ecfcacc, enabled.
 - `authoring`: skills, version local-648d4ba280ae, enabled.
 
 ### Workflows

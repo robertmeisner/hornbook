@@ -49,6 +49,8 @@ function parseNodes(yaml) {
 
 function whenTrue(when, output) {
   const expr = when.replace(/^"|"$/g, '');
+  // Archon joins conditions with && (and || between such groups); the groom's grill-risk uses &&.
+  if (expr.includes(' && ')) return expr.split(' && ').every((part) => whenTrue(part, output));
   let m = expr.match(/^\$([\w-]+)\.output == '(\w+)'$/);
   if (m) return output.get(m[1]) === m[2];
   m = expr.match(/^\$([\w-]+)\.output\.verdict == '(\w+)'$/);
@@ -219,7 +221,7 @@ function taskScenario(scenario) {
 }
 
 // hornbook-groom carries no guard or continue_after: its check output is the settled predicate the scenario gives.
-function groomScenario(settledRounds) {
+function groomScenario(settledRounds, grillRoute = 'pair') {
   // A check after a settled round reads the latest saved round, so it stays settled when the round is skipped.
   const settled = (r) => settledRounds.some((k) => k <= r);
   return simulate(parseNodes(GROOM), (id) => {
@@ -233,6 +235,7 @@ function groomScenario(settledRounds) {
     // A round with material findings: the route sends its synthesis to the model step.
     if (/^synthesis-route-r\d+$/.test(id)) return { state: 'completed', output: 'merge' };
     if (/^resume-route-r\d+$/.test(id)) return { state: 'completed', output: 'resume' };
+    if (/^grill-route-r\d+$/.test(id)) return { state: 'completed', output: grillRoute };
     return { state: 'completed' };
   });
 }
@@ -485,7 +488,7 @@ test('hornbook-groom settles in round 2 without a round 3, or fails at its limit
   assert.equal(settled.output.get('refine-cycle-check-r1'), 'open');
   assert.equal(settled.state.get('draft-r2'), 'completed');
   assert.equal(settled.output.get('refine-cycle-check-r2'), 'settled');
-  for (const id of ['draft', 'check-proposal', 'resume-route', 'grill-structure', 'grill-structure-fresh', 'grill-risk', 'grill-risk-fresh', 'save-grills', 'synthesize', 'synthesize-fresh', 'save-synthesis']) {
+  for (const id of ['draft', 'check-proposal', 'resume-route', 'grill-route', 'grill-structure', 'grill-structure-fresh', 'grill-risk', 'grill-risk-fresh', 'save-grills', 'synthesize', 'synthesize-fresh', 'save-synthesis']) {
     assert.equal(settled.state.get(`${id}-r3`), 'skipped', `${id}-r3`);
   }
   // A resuming round runs the standard reviewers and skips their twins.
@@ -498,6 +501,22 @@ test('hornbook-groom settles in round 2 without a round 3, or fails at its limit
   assert.equal(limit.state.get('refine-cycle'), 'failed');
   assert.equal(limit.output.get('refine-cycle'), 'refine-cycle reached its limit of 3 rounds without settling');
   assert.ok(!parseNodes(GROOM).has('draft-r4'), 'no round past the limit exists');
+});
+
+test('a combined grill route runs grill-structure alone in every round, and each round still saves and settles', () => {
+  const combined = groomScenario([2], 'combined');
+  for (const r of [1, 2]) {
+    assert.equal(combined.state.get(`grill-risk-r${r}`), 'skipped', `grill-risk-r${r}`);
+    assert.equal(combined.state.get(`save-grills-r${r}`), 'completed', `save-grills-r${r}`);
+    assert.equal(combined.state.get(`save-synthesis-r${r}`), 'completed', `save-synthesis-r${r}`);
+  }
+  assert.equal(combined.state.get('grill-structure-r1'), 'completed');
+  assert.deepEqual([combined.state.get('grill-structure-r2'), combined.state.get('grill-structure-fresh-r2'), combined.state.get('grill-risk-fresh-r2')], ['completed', 'skipped', 'skipped']);
+  assert.equal(combined.output.get('refine-cycle-check-r2'), 'settled');
+  assert.equal(combined.state.get('refine-cycle'), 'completed');
+  // The pair route runs both reviewers, as before.
+  const pair = groomScenario([1]);
+  assert.deepEqual([pair.state.get('grill-structure-r1'), pair.state.get('grill-risk-r1'), pair.state.get('save-grills-r1')], ['completed', 'completed', 'completed']);
 });
 
 test('a quiet round skips only the synthesis model step: the round\'s own save node still runs', () => {
@@ -541,6 +560,7 @@ test('a refused proposal makes the next round start its reviewers and synthesis 
         return { state: 'completed', output: choice };
       }
       if (id.startsWith('synthesis-route-r')) return { state: 'completed', output: routes.get(n) === 'fresh' ? 'merge_fresh' : 'merge' };
+      if (id.startsWith('grill-route-r')) return { state: 'completed', output: 'pair' };
       return { state: 'completed' };
     });
   };

@@ -349,36 +349,7 @@ export function runningTasks(project, { missingIsEmpty = false } = {}) {
     if (!missingIsEmpty || e.code !== 'ENOENT') return null;
     text = '';
   }
-  const runs = new Map();
-  const intents = new Map();
-  text.split('\n').forEach((line, index) => {
-    let row;
-    try { row = JSON.parse(line); } catch { return; }
-    if (!row || typeof row !== 'object') return;
-    const task = row.deliveryLaunch?.task ?? row.task;
-    const intent = row.deliveryLaunch && typeof task === 'string' && task ? `${task}\n${row.deliveryLaunch.branch}` : null;
-    if (typeof row.run !== 'string') {
-      if (intent) intents.set(intent, task);
-      return;
-    }
-    if (intent) intents.delete(intent);
-    const st = runs.get(row.run) ?? { task: null, launch: null, index: -1, at: null, started: false, ended: false };
-    runs.set(row.run, st);
-    if (typeof task === 'string' && task) st.task = task;
-    const at = Date.parse(row.at);
-    if (Number.isFinite(at) && !(at <= st.at)) st.at = at;
-    // A supervisor's launch line (a continuation writes a new one) starts or restarts the run; a foreground run has
-    // its delivery line, or the line naming its task.
-    if (row.token && row.log) Object.assign(st, { launch: row, index, started: true, ended: false });
-    else if (row.deliveryLaunch || row.task) st.started = true;
-    if (row.recovery === 'resume' || row.recovery === 'adopt') {
-      if (row.state === 'starting') Object.assign(st, { started: true, ended: false });
-      // A failed continuation started nothing; an adopted source is continued by another run.
-      else if (row.state === 'failed' || (row.state === 'started' && row.continuedBy)) st.ended = true;
-    }
-    // A recorded verdict ends the run, and so does a spend stop. A pause does not: the run waits to be resumed.
-    if ((typeof row.verdict === 'string' && !['running', 'paused'].includes(row.verdict)) || typeof row.stopped === 'string') st.ended = true;
-  });
+  const { runs, intents } = runRows(text);
   const running = new Set(intents.values());
   const seen = new Map();
   for (const st of runs.values()) {
@@ -402,6 +373,55 @@ export function runningTasks(project, { missingIsEmpty = false } = {}) {
     return times.length ? Math.max(...times) : null;
   };
   return { running: [...running], lastSeen };
+}
+
+// The rows of runs.jsonl folded per run (by Archon run id) and the managed launches Archon has not named yet (by task and
+// branch); runningTasks and taskRuns read the same answer.
+function runRows(text) {
+  const runs = new Map();
+  const intents = new Map();
+  text.split('\n').forEach((line, index) => {
+    let row;
+    try { row = JSON.parse(line); } catch { return; }
+    if (!row || typeof row !== 'object') return;
+    const task = row.deliveryLaunch?.task ?? row.task;
+    const intent = row.deliveryLaunch && typeof task === 'string' && task ? `${task}\n${row.deliveryLaunch.branch}` : null;
+    if (typeof row.run !== 'string') {
+      if (intent) intents.set(intent, task);
+      return;
+    }
+    if (intent) intents.delete(intent);
+    const st = runs.get(row.run) ?? { task: null, launch: null, index: -1, at: null, started: false, ended: false, paused: false };
+    runs.set(row.run, st);
+    if (typeof task === 'string' && task) st.task = task;
+    const at = Date.parse(row.at);
+    if (Number.isFinite(at) && !(at <= st.at)) st.at = at;
+    // A supervisor's launch line (a continuation writes a new one) starts or restarts the run; a foreground run has
+    // its delivery line, or the line naming its task.
+    if (row.token && row.log) Object.assign(st, { launch: row, index, started: true, ended: false, paused: false });
+    else if (row.deliveryLaunch || row.task) st.started = true;
+    if (row.recovery === 'resume' || row.recovery === 'adopt') {
+      if (row.state === 'starting') Object.assign(st, { started: true, ended: false, paused: false });
+      // A failed continuation started nothing; an adopted source is continued by another run.
+      else if (row.state === 'failed' || (row.state === 'started' && row.continuedBy)) st.ended = true;
+    }
+    // A recorded verdict ends the run, and so does a spend stop. A pause does not: the run waits to be resumed.
+    if ((typeof row.verdict === 'string' && !['running', 'paused'].includes(row.verdict)) || typeof row.stopped === 'string') st.ended = true;
+    if (typeof row.verdict === 'string') st.paused = row.verdict === 'paused';
+  });
+  return { runs, intents };
+}
+
+// The runs of one task that have no recorded end, for hb run's choice to refresh a stale task branch (DH-1283): null when
+// runs.jsonl cannot be read, otherwise [{ run, paused }], with run null for a managed launch Archon has not named yet and
+// paused true while the run's latest verdict is a pause. Runs of other tasks, and runs with no recorded task, are not
+// listed: they cannot publish this task's branch.
+export function taskRuns(project, task) {
+  let text;
+  try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch { return null; }
+  const { runs, intents } = runRows(text);
+  const unnamed = [...intents.values()].filter((t) => t === task).map(() => ({ run: null, paused: false }));
+  return [...unnamed, ...[...runs].filter(([, st]) => st.task === task && st.started && !st.ended).map(([run, st]) => ({ run, paused: st.paused }))];
 }
 
 // Who holds a build place (DH-383). A claim is ownership; a place is taken by work in progress. An expired lease keeps

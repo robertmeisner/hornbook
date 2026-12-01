@@ -8,6 +8,7 @@ import { deepseekPrice, isDeepseekStep } from './deepseek.mjs';
 const count = (x) => Number.isInteger(x) && x >= 0;
 const usd = (x) => (Number.isFinite(x) && x >= 0 ? x : null);
 const NO_COUNTS = { input: null, cacheRead: null, nonCached: null, output: null };
+const SOURCED = new Set(['provider', 'transcript']);
 
 function counts(input, cacheRead, output) {
   return count(input) && count(cacheRead) && count(output) && cacheRead <= input
@@ -20,7 +21,15 @@ export function runTotals(meta) {
   const pick = (x) => (count(x) ? x : null);
   let [input, cacheRead, output] = [pick(m.total_tokens_in), pick(m.total_cache_read_tokens), pick(m.total_tokens_out)];
   if (input !== null && cacheRead !== null && cacheRead > input) input = cacheRead = output = null;
-  return { input, cacheRead, output, costUsd: usd(m.total_cost_usd) };
+  return { input, cacheRead, output, costUsd: usd(m.total_cost_usd), ...(m.total_tokens_unknown === true && { unknown: true }) };
+}
+
+// The complete step sum of an accounting record, when it may stand for a run whose Archon total is token-unknown: tokens
+// only when every counted step reported one, and USD only when that sum has a number too.
+export function stepTotalsOf(tokens) {
+  const total = tokens?.total;
+  if (tokens?.run?.unknown !== true || total?.steps?.unknown !== 0 || !count(total?.input)) return null;
+  return { input: total.input, cacheRead: total.cacheRead, nonCached: total.nonCached, output: total.output, costUsd: usd(total.costUsd) };
 }
 
 const sumOf = (values) => (values.length ? values.reduce((a, b) => a + b, 0) : null);
@@ -35,14 +44,15 @@ export function accounting(detail, { priceDeepseek = true } = {}) {
     const spend = n?.execution?.spend;
     const binding = n?.execution?.binding;
     const t = spend?.tokens;
-    const reported = t?.source === 'provider' ? counts(t.value?.input, t.value?.cacheRead, t.value?.output) : null;
+    // A step read from its own session transcript counts as reported, marked with where its figures came from.
+    const reported = SOURCED.has(t?.source) ? counts(t.value?.input, t.value?.cacheRead, t.value?.output) : null;
     const use = reported ? 'reported' : t?.source === 'unavailable' && t.reason === 'not_applicable' ? 'none' : 'unknown';
-    const providerUsd = use !== 'none' && spend?.costUsd?.source === 'provider' ? usd(spend.costUsd.value) : null;
+    const providerUsd = use !== 'none' && SOURCED.has(spend?.costUsd?.source) ? usd(spend.costUsd.value) : null;
     // A DeepSeek step is priced from its recorded split; its provider figure is Claude Code's Anthropic-rate estimate.
     const deepseek = priceDeepseek && isDeepseekStep({ provider: binding?.provider, model: binding?.model?.requested });
     const priced = deepseek && reported ? deepseekPrice(reported, n?.startedAt) : null;
     return { node, state: n?.state ?? null, use, ...(reported ?? NO_COUNTS), costUsd: priced ?? providerUsd,
-      ...(deepseek && { cliEstimateUsd: providerUsd }), includedIn: aggregates.find((a) => node.startsWith(`${a}.`)) ?? null };
+      ...(deepseek && { cliEstimateUsd: providerUsd }), ...(t?.source === 'transcript' && { via: 'transcript' }), includedIn: aggregates.find((a) => node.startsWith(`${a}.`)) ?? null };
   });
   const counted = entries.filter((e) => e.includedIn === null);
   const rep = counted.filter((e) => e.use === 'reported');
@@ -114,9 +124,10 @@ export function stepTable(tokens) {
     : total.steps.unknown > 0 ? `partial: ${total.steps.unknown} steps with unknown use` : 'total';
   // A DeepSeek run's Archon total is Claude Code's Anthropic-rate estimate; the priced total is the row above it.
   const archon = run.cliEstimateUsd !== undefined ? { ...run, costUsd: run.cliEstimateUsd } : run;
+  const nodeName = (e) => `${e.includedIn ? `${e.node} (in ${e.includedIn})` : e.node}${e.via === 'transcript' ? ' (from transcript)' : ''}`;
   const rows = [
     ['node', 'state', 'input (all)', 'cached', 'non-cached', 'output', 'USD'],
-    ...nodes.filter((e) => e.use !== 'none').map((e) => row(e.includedIn ? `${e.node} (in ${e.includedIn})` : e.node, String(e.state ?? ''), e, e.nonCached)),
+    ...nodes.filter((e) => e.use !== 'none').map((e) => row(nodeName(e), String(e.state ?? ''), e, e.nonCached)),
     row(label, '', total, total.nonCached),
     row(`Archon run total${run.cliEstimateUsd !== undefined ? ' (Claude CLI estimate)' : ''}`, '', archon, run.input !== null && run.cacheRead !== null ? run.input - run.cacheRead : null),
   ];

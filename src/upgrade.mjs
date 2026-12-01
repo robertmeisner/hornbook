@@ -115,8 +115,6 @@ function pushReadiness(project, setup) {
   return `origin push: pushed ${name} to the local bare origin; origin/${name} is ${head}`;
 }
 
-// What an upgrade leaves ready besides the new release, in one line each: an integration.allow entry for the actor, the
-// activation commit on the project's own bare origin, and the integration journals that would block a launch. The allow
 // The goal questions of docs/goals.md and their reviews, as the active task script's `goals show --json` prints them; null
 // when there is no task script or it is too old to have goals (it prints its usage). An unreadable ledger throws.
 export function readGoals(project) {
@@ -138,6 +136,8 @@ export function goalReviewRefusal(bump, goals) {
   return `a ${bump} release waits for a goal review of release cycle ${goals.cycle ?? 'unknown'}: ${last ? `the last review, ${last.id}, was of cycle ${last.cycle ?? 'unknown'}` : 'no goal review is recorded'}. Answer the goal questions of docs/goals.md with hb task goals review --as <coordinator>, then run this again; nothing was built. A patch release is not gated`;
 }
 
+// What an upgrade leaves ready besides the new release, in one line each: an integration.allow entry for the actor, the
+// activation commit on the project's own bare origin, and the integration journals that would block a launch. The allow
 // write comes before the setup list is computed, so the manifest is listed as a path to save.
 function readiness(project, actor, { stage = false } = {}) {
   const allow = ensureIntegrationAllow(project, actor);

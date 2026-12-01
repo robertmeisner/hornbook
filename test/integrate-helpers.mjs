@@ -69,13 +69,14 @@ function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, b
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const lockFingerprint = writeLock(rel, tools);
   // The check fails without the task's change, so it proves it ran at the candidate; FAKE_CHECK_FAIL fails it on demand.
-  // It lies at one fixed place in the shared fixtures root, so checks.json (inside the release content hash) names the
-  // same path in every copy and no copy is edited after the build.
-  const checkFile = fixedFile('check.cjs', `const fs = require('fs');
+  const checkText = `const fs = require('fs');
 if (process.env.FAKE_CHECK_COUNTER) fs.appendFileSync(process.env.FAKE_CHECK_COUNTER, 'x');
 process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines ? 'lines.txt' : 'src/dh-1/DH-1.txt')}) ? 3 : process.env.FAKE_CHECK_FAIL ? 4 : 0);
-`);
-  fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: `node "${checkFile.replaceAll('\\', '/')}"` }));
+`;
+  // The stand-in Archon runs the release's own copy. checks.json (inside the release content hash) names the same text at
+  // one fixed place in the shared fixtures root, so it holds one path in every copy and no copy is edited after the build.
+  fs.writeFileSync(path.join(rel, 'check.cjs'), checkText);
+  fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: `node "${fixedFile('check.cjs', checkText).replaceAll('\\', '/')}"` }));
   if (tiers) {
     const checks = JSON.parse(fs.readFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), 'utf8'));
     fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-tiers.json'), JSON.stringify({ quick: checks, full: checks, singleTest: ['node', '{test}'] }));

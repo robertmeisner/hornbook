@@ -436,7 +436,7 @@ const approvalGate = [{ into: 'READY', ok: false, reasons: ['no PO approval for 
 
 // The injected parts of one delivery over fixtures: the task script, the Archon run list, the journals and the launches.
 // `extra` overrides or, with an undefined value, restores the real implementation that key would default to.
-function deliveryDeps({ stage, claim = { actor: { id: AT } }, gates = [], po = 'human:po', fastLaneProposal, listing = () => [], resume, launch, extra = {} }) {
+function deliveryDeps({ stage, claim = { actor: { id: AT } }, gates = [], po = 'human:po', fastLaneProposal, dependencyWaits, listing = () => [], resume, launch, extra = {} }) {
   const at = { stage, claim, gates };
   const calls = [], resumed = [], requests = [];
   const deps = {
@@ -446,7 +446,7 @@ function deliveryDeps({ stage, claim = { actor: { id: AT } }, gates = [], po = '
     task: (_project, args) => {
       if (args[0] === 'show') return { ledger: 'l', version: 'v', meta: { coordinator: AT, po, owner: 'human:owner' }, sections: { description: '', scope: '', excluded: '', acceptance: '- [ ] #1 criteria' } };
       if (args[0] === 'history') return { ledger: 'l', history: [] };
-      return { ledger: 'l', version: 'v', stage: at.stage, fastLane: null, fastLaneProposal, claim: at.claim, open: { task: [], code: [] }, children: [], gates: at.gates };
+      return { ledger: 'l', version: 'v', stage: at.stage, fastLane: null, fastLaneProposal, claim: at.claim, open: { task: [], code: [] }, children: [], gates: at.gates, ...(dependencyWaits && { dependencyWaits }) };
     },
     runs: () => { const rows = listing(); return { runs: rows, total: rows.length }; },
     readJournals: () => [], journal: () => [], readReceipt: () => { throw new Error('no receipt'); },
@@ -482,6 +482,20 @@ test('delivery proposes the fast lane before launching a groom', async () => {
     assert.ok(result.nextAction.includes(`hb task fast-lane DH-1 --full --as ${as}`));
     assert.ok(result.nextAction.includes(`hb deliver DH-1 --as ${as}`));
   }
+});
+
+test('delivery of a REFINING task waiting for a declared dependency stops, naming it and the override, and launches no groom', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-dependency-wait-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const deps = deliveryDeps({
+    stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no grill receipt'] }],
+    dependencyWaits: ['dependency DH-9 is REFINING'],
+    launch: () => assert.fail('a waiting task is never groomed by delivery'),
+  });
+  const result = await deliver(project, 'DH-1', AT, deps);
+  assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+  assert.equal(result.reason, `DH-1 waits (dependency DH-9 is REFINING); delivery starts its groom once each dependency is DONE or overridden with hb task override DH-1 --dependency <id> --reason <why> --as ${AT}; nothing launched`);
+  assert.deepEqual([deps.calls, deps.resumed], [[], []]);
 });
 
 test('delivery records a signs selection, rereads READY, and launches no groom', async () => {

@@ -30,6 +30,8 @@ describe('backlog flow', () => {
     assert.match(child.actionable.next_action, /hb task resume DH-2 --channel "<channel>" --as <actor>/);
     const pause = child.actionable.blockers.find((b) => /paused.*hold/.test(b.message));
     assert.match(pause.references[0].value, new RegExp(`^${child.ledger}:receipts/DH-2/`));
+    // DH-1234: a list row names the recorded parent id, which the Connections view draws or names when it is missing.
+    assert.deepEqual(read(project, ['list', '--json']).tasks.map((t) => [t.id, t.parent_task_id]), [['DH-1', null], ['DH-2', 'DH-1']]);
     const parent = read(project, ['status', 'DH-1', '--json']);
     assert.match(parent.actionable.next_action, /children DH-2/);
     assert.ok(parent.actionable.blockers.some((b) => /DH-2:.*paused/.test(b.message)));
@@ -179,9 +181,12 @@ test('malformed task refuses backlog reads and claims until repaired', () => {
   const verify = task(project, ['verify', '--json'], { anyExit: true });
   assert.ok(verify.problems.some((p) => /tasks\/broken\.md:.*line 3: bad line/.test(p)));
   assert.equal(read(project, ['who', '--json']).claims.length, 0);
-  fs.writeFileSync(file, '---\nid: DH-99\ntitle: repaired\nstatus: DONE\n---\n');
+  fs.writeFileSync(file, "---\nid: DH-99\ntitle: repaired\nstatus: DONE\ndependencies: ['DH-1']\nreferences: ['DH-1', 'DH-404']\n---\n");
   git(wt, 'add', 'tasks/broken.md');
   git(wt, 'commit', '-qm', 'repair task');
   git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
-  assert.ok(read(project, ['list', '--json']).tasks.some((t) => t.id === 'DH-99'));
+  const rows = read(project, ['list', '--json']).tasks.filter((t) => ['DH-1', 'DH-99'].includes(t.id));
+  // DH-1234: each list row carries the task's recorded dependencies and references, empty when it records none.
+  assert.deepEqual(rows.map((t) => [t.id, t.dependencies]), [['DH-1', []], ['DH-99', ['DH-1']]]);
+  assert.deepEqual(rows.map((t) => [t.id, t.references]), [['DH-1', []], ['DH-99', ['DH-1', 'DH-404']]]);
 });

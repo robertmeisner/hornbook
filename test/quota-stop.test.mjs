@@ -276,3 +276,19 @@ test('quota occurrence history', async () => {
   assert.equal((await checkRun(p, UUID, 'claude:wait')).quotaStops.length, 2);
   assert.equal(journalStops().length, 2);
 });
+
+test('a run stopped from outside after a live quota pause is recorded as interrupted and keeps the quota history', async () => {
+  launch(PROFILE);
+  provenance(PROFILE);
+  runs([pausedRun()]);
+  const [entry] = await observe();
+  assert.equal(record().verdict, undefined, 'the live pause projects a verdict-less record');
+  runs([row('failed', { completed_at: '2026-12-01T10:00:00Z', metadata: { stop_reason: { reason: 'process_terminated', signal: 'SIGTERM' }, error: 'Process terminated (SIGTERM)' } })]);
+  const checked = await checkRun(p, UUID, 'claude:wait');
+  assert.equal(checked.verdict, 'interrupted');
+  assert.deepEqual([record().verdict, record().signal, record().status], ['interrupted', 'SIGTERM', 'failed']);
+  assert.ok(record().startedAt && record().provenance, 'the record is the full interrupted one, not the quota projection');
+  assert.deepEqual(record().quotaStops, [entry]);
+  assert.equal(journal().filter((r) => r.verdict === 'interrupted').length, 1);
+  assert.equal(journalStops().length, 1);
+});

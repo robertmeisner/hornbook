@@ -1157,13 +1157,17 @@ function recordInterrupted(project, runId, detail, actor, { cause, signal }) {
   const provenance = artifacts ? readJson(path.join(artifacts, 'provenance.json'), null) : null;
   let release = null;
   try { release = typeof provenance?.release === 'string' && provenance.release ? provenance.release : activeRelease(project).id; } catch { /* the report groups it as unrecorded */ }
-  // Keep an existing record as evidence; a run with none gets the minimal one the report reads for its day, workflow and release.
+  // Keep an existing verdict record as evidence; a run with none, or only the verdict-less file a live quota pause projected
+  // (DH-1172), gets the minimal one the report reads for its day, workflow and release, keeping the quota history.
   const file = artifacts && path.join(artifacts, 'run-record.json');
-  if (file && !exists(file)) {
+  const prior = file ? readJson(file, null) : null;
+  if (file && !prior?.verdict) {
     try {
       fs.mkdirSync(artifacts, { recursive: true });
-      writeJsonAtomic(file, { run: runId, workflow, status: detail.status, verdict: 'interrupted', cause, ...(signal && { signal }),
-        startedAt: detail.started_at ?? detail.completed_at ?? new Date().toISOString(), completedAt: detail.completed_at ?? null, provenance });
+      const quotaStops = quotaStopsFor(project, runId);
+      writeJsonAtomic(file, { ...prior, run: runId, workflow, status: detail.status, verdict: 'interrupted', cause, ...(signal && { signal }),
+        startedAt: detail.started_at ?? detail.completed_at ?? new Date().toISOString(), completedAt: detail.completed_at ?? null, provenance,
+        ...(quotaStops.length && { quotaStops }) });
     } catch { /* the journal line still records the interrupted verdict */ }
   }
   if (!journalLines(project).some((row) => row.run === runId && row.verdict === 'interrupted')) {

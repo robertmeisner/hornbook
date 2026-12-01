@@ -41,8 +41,7 @@ export function runScript(project, args, { signal } = {}) {
   });
 }
 
-// The same command, waited for: the start-time `report` read, which picks the page's pinned revision, and the Connections
-// view (DH-1234), which still reads on request, use it.
+// The same command, waited for: the start-time `report` read, which picks the page's pinned revision, uses it.
 export function readSync(project, args) {
   const [file, argv, options] = call(project, args);
   const res = spawnSync(file, argv, { ...options, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });

@@ -61,12 +61,17 @@ before(async () => {
 });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-// A fresh copy of the template with its own bare origin.
+// A fresh copy of the template with its own bare origin (local clones: DH-1250).
 function checkout(name) {
   const p = path.join(tmp, `${name}-${++count}`), bare = `${p}-origin.git`;
-  fs.cpSync(template.work, p, { recursive: true });
-  fs.cpSync(template.bare, bare, { recursive: true });
-  git(p, 'remote', 'set-url', 'origin', bare);
+  // Local clones hardlink the object store, so a copy writes the working tree and refs, not the history again.
+  git(tmp, 'clone', '-q', '--bare', template.bare, bare);
+  git(tmp, 'clone', '-q', bare, p);
+  // The installed release folder is untracked and ignored, so a clone does not carry it; the template's own identity and
+  // a branch without an upstream (the template had none) are kept.
+  fs.cpSync(path.join(template.work, '.harness/releases'), path.join(p, '.harness/releases'), { recursive: true });
+  for (const key of ['user.name', 'user.email']) git(p, 'config', key, git(template.work, 'config', key));
+  git(p, 'branch', '--unset-upstream');
   return { p, bare };
 }
 

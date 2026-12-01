@@ -26,6 +26,7 @@ import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
+import { formatView, parseView, viewReport } from '../src/metrics-cohorts.mjs';
 import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
@@ -211,8 +212,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     ledger then needs for it. The lane ends once no receipt is owed
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
-  metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] [--project <path>]... [--json]
-    compare recorded runs across two adjacent UTC periods, or the periods either side of a named change
+  metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]
+    compare recorded runs across two adjacent UTC periods, or the periods either side of a named change, per model cohort and never pooled;
+    --view sets cohorts side by side on purpose (cross-cohort comparison)
   guide                                 print the hb-guide skill for the active release
   ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with the named projects' backlog, stable task links and an Archon console link
   task <command> ...                    backlog commands; hb task help lists them
@@ -387,7 +389,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
 const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
-  metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] [--project <path>]... [--json]',
+  metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
   extract: 'hb extract <folder>',
   apply: 'hb apply [--force] [--as host:name]',
@@ -433,7 +435,7 @@ const HELP = {
 const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
-  metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day',
+  metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day; hb metrics --view effort-ladder --step hornbook-task.review --model claude/claude-opus-5-5',
   init: 'hb init --local-remote --as claude:setup',
   extract: 'hb extract ../acme-harness (prints the steps; run them from the project root)',
   apply: 'hb apply',
@@ -490,7 +492,7 @@ let opts, positionals;
 try {
   const options = {
     version: { type: 'boolean' },
-    days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, change: { type: 'string' }, 'window-days': { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+    days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, change: { type: 'string' }, 'window-days': { type: 'string' }, view: { type: 'string' }, step: { type: 'string' }, class: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
@@ -508,7 +510,7 @@ try {
     && parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0] === 'bench';
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
-  const metricsOption = ['until', 'by', 'change', 'window-days'].find(key => Object.hasOwn(opts, key));
+  const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
@@ -839,7 +841,8 @@ const commands = {
     show({ host: importHost(path.resolve(opts.path ?? builderRoot), builder) });
   },
   metrics: () => withLocalGit(() => {
-    if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json', 'change', 'window-days'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
+    if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json', 'change', 'window-days', 'view', 'step', 'class', 'model'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
+    const spec = parseView(opts);
     const named = opts.change !== undefined;
     if (!named && opts['window-days'] !== undefined) throw new Error('--window-days needs --change');
     if (named && (opts.since !== undefined || opts.until !== undefined)) throw new Error('--change cannot be combined with --since or --until');
@@ -874,6 +877,12 @@ const commands = {
       return;
     }
     const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation) }));
+    if (spec) {
+      const result = viewReport(sources, windows, spec);
+      if (opts.json) show(result);
+      else console.log(formatView(result));
+      return;
+    }
     const result = metricsReport(sources, windows, opts.by);
     if (opts.json) show(result);
     else console.log(formatMetrics(result));

@@ -52,7 +52,7 @@ test('window fixture counts starts once in adjacent UTC windows and clips day an
   f.append({ run: 'launch-only', workflow: 'hornbook-task', launch: 'launch', at: start });
   f.run('paused', start, { record: { verdict: 'paused' }, journalRow: { verdict: 'paused' } });
   const day = json(f.project, ...current, '--by', 'day');
-  assert.equal(day.schemaVersion, 1);
+  assert.equal(day.schemaVersion, 2);
   const [p] = day.projects;
   assert.deepEqual([p.current.since, p.current.until, p.previous.since, p.previous.until], [start, end, preceding, start]);
   const expectedDay = [

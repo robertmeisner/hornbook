@@ -8,6 +8,7 @@ import { computeTiming, formatTiming, readBuildTiming, readHostTiming, readStepT
 import { qualityCatalogue, qualityRows, readLaneEvidence } from './metrics-quality.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metrics-costs.mjs';
+import { cohortSummary, cohortWindow, observedKind, readCohorts, sliceWindow } from './metrics-cohorts.mjs';
 import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
 
@@ -15,7 +16,7 @@ export const NS_PER_MS = 1000000n;
 export const DAY = 86400000n * NS_PER_MS;
 export const DATE_LIMIT = 8640000000000000n * NS_PER_MS;
 const DATE = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.(\d{1,9}))?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/;
-const floorDiv = (time, unit) => (time < 0n ? time - unit + 1n : time) / unit;
+export const floorDiv = (time, unit) => (time < 0n ? time - unit + 1n : time) / unit;
 export const representable = time => -DATE_LIMIT <= time && time <= DATE_LIMIT;
 export function iso(time) {
   const ms = floorDiv(time, NS_PER_MS);
@@ -86,7 +87,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     content = readRunJournal(project);
     if (content === null) journal.status = 'missing';
   } catch { journal.status = 'invalid'; }
-  const launches = [], statuses = [], runs = [];
+  const launches = [], statuses = [], runs = [], launchWorkflows = new Map();
   const latest = new Map(), launchesByRun = new Map(), launchTasksByRun = new Map(), claudeConfigByRun = new Map(), launchTasks = new Map();
   for (const { row } of runJournalRows(content)) {
     if (!object(row) || (row.run !== undefined && !label(row.run))
@@ -116,6 +117,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     if (launched) {
       const release = label(row.deliveryLaunch?.release) ?? (row.verdict ? null : label(row.release));
       const launch = { ...observation, release };
+      launchWorkflows.set(launch, label(row.workflow));
       launches.push(launch);
       const related = launchesByRun.get(row.run) ?? [];
       related.push(launch);
@@ -184,7 +186,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const provenanceTask = typeof record.provenance?.task === 'string' ? record.provenance.task.match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] : null;
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
     const wallMs = completedAt !== null && completedAt > startedAt ? Number((completedAt - startedAt) / NS_PER_MS) : null;
-    runs.push({ run: entry.run, workflow, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage, wallMs,
+    runs.push({ run: entry.run, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: object(record.bindings) ? record.bindings : null, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage, wallMs,
       timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes),
       // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.
       rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });
@@ -194,8 +196,9 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   const reliability = readReliability(content, { timestamp, readRecord });
   const hostTiming = readHostTiming(project, { timestamp });
   const lane = readLaneEvidence(project);
+  const cohorts = readCohorts(project, { runs, launches, launchWorkflows, ledger });
   return {
-    runs, launches, statuses, activations: activation.activations, ledger, reliability, hostTiming, lane,
+    runs, launches, statuses, activations: activation.activations, ledger, reliability, hostTiming, lane, cohorts,
     coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, evidence, receipts: receipts.coverage, reliability: { undated: reliability.undated }, timing: { hostLegacy: hostTiming.gaps.legacy, hostInvalid: hostTiming.gaps.invalid }, lane: lane.coverage },
   };
 }
@@ -323,11 +326,11 @@ export function countWindow(sources, [since, until], by) {
 
 export function metricsReport(projects, windows, by) {
   const measures = Object.fromEntries(Object.entries(metricCatalogue).map(([id, { name, definition, unit, source }]) =>
-    [id, { name, definition, unit, source }]));
-  return { schemaVersion: 1, measures, projects: projects.map(({ project, sources }) => ({
-    project, coverage: sources.coverage,
-    current: countWindow(sources, windows.current, by), previous: countWindow(sources, windows.previous, by),
-  })) };
+    [id, { name, definition, unit, source, observed: observedKind(id) }]));
+  return { schemaVersion: 2, measures, projects: projects.map(({ project, sources }) => {
+    const current = cohortWindow(sources, windows.current, by), previous = cohortWindow(sources, windows.previous, by);
+    return { project, coverage: sources.coverage, ...cohortSummary(sources, [previous, current]), current, previous };
+  }) };
 }
 
 const textLabel = value => String(value).replace(/[\\|\p{Cc}\p{Cf}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`);
@@ -344,7 +347,7 @@ const reasonsText = (reasons) => {
   return pairs.length ? pairs.map(([k, v]) => `${textLabel(k)}=${v}`).join(', ') : 'none';
 };
 
-export function cells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sourceCoverage }) {
+function baseCells({ measureId, dimensions: d, value, sampleSize, eligibleCount, sourceCoverage }) {
   const tail = [value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage];
   if (d.stage) {
     const [group, scope] = Object.hasOwn(d, 'release') ? ['Stage / Release', `${d.stage} / ${d.release ?? 'unattributed'}`]
@@ -372,6 +375,88 @@ export function cells({ measureId, dimensions: d, value, sampleSize, eligibleCou
   return [measureId, parts.map(([group]) => group).join(', '), parts.map(([, scope]) => textLabel(scope)).join(', '),
     value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage];
 }
+// Task rows split by size class carry it beside their group and scope.
+export function cells(row) {
+  const out = baseCells(row);
+  if (row.size !== undefined) { out[1] += ', Size'; out[2] += `, ${textLabel(row.size)}`; }
+  return out;
+}
+
+const windowLines = ({ rows, tools = [], rollups = {}, components = [], evidenceCoverage = [], timing }) => {
+  const out = [];
+  const usage = rows.filter(r => Object.hasOwn(costMeasures, r.measureId));
+  out.push('Measure | Group | Scope | Value | Sample size | Eligible count | Coverage');
+  for (const row of rows.filter(r => !Object.hasOwn(costMeasures, r.measureId))) out.push(cells(row).join(' | '));
+  if (usage.length) {
+    out.push('Measure | Group | Scope | Value | Sample size | Eligible count | Coverage | Partial USD samples | Runs without node inventory');
+    for (const row of usage) out.push([...cells(row), row.partialSamples ?? '–', row.unavailableInventories ?? '–'].join(' | '));
+  }
+  if (tools.length) {
+    out.push('Tools', 'Tool | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+    for (const r of tools) out.push([textLabel(r.tool), ...callCols(r)].join(' | '));
+  }
+  if (rollups.runs?.length) {
+    out.push('Tool rollups (runs)', 'Run | Workflow | Task | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+    for (const r of rollups.runs) out.push([textLabel(r.run), textLabel(r.workflow), dimText(r.task), ...callCols(r)].join(' | '));
+  }
+  if (rollups.tasks?.length) {
+    out.push('Tool rollups (tasks)', 'Task | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+    for (const r of rollups.tasks) out.push([dimText(r.task), ...callCols(r)].join(' | '));
+  }
+  if (rollups.steps?.length) {
+    out.push('Tool rollups (steps)', 'Workflow | Step | Provider | Model | Effort | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+    for (const r of rollups.steps) out.push([textLabel(r.workflow), dimText(r.step), dimText(r.provider), dimText(r.model), dimText(r.effort, '–'), ...callCols(r)].join(' | '));
+  }
+  if (rollups.stepTools?.length) {
+    out.push('Tool rollups (step tools)', 'Workflow | Step | Provider | Model | Effort | Tool | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+    for (const r of rollups.stepTools) out.push([textLabel(r.workflow), dimText(r.step), dimText(r.provider), dimText(r.model), dimText(r.effort, '–'), textLabel(r.tool), ...callCols(r)].join(' | '));
+  }
+  if (rollups.bindings?.length) {
+    out.push('Tool rollups (bindings)', 'Provider | Model | Effort | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+    for (const r of rollups.bindings) out.push([dimText(r.provider), dimText(r.model), dimText(r.effort, '–'), ...callCols(r)].join(' | '));
+  }
+  if (rollups.groups?.length) {
+    out.push('Tool rollups (groups)', 'Group | Scope | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
+    for (const r of rollups.groups) {
+      const d = r.dimensions;
+      const group = Object.hasOwn(d, 'release') ? 'Release' : 'UTC bucket';
+      const scope = group === 'Release' ? dimText(d.release) : `${d.since} to ${d.until}`;
+      out.push([group, textLabel(scope), ...callCols(r)].join(' | '));
+    }
+  }
+  if (components.length) {
+    out.push('Harness components', 'Kind | Component | Plugin | Loads | Uses | Firings | Allowances | Blocks | Block reasons | Rewrites | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Load coverage | Outcome coverage | Timing coverage');
+    for (const r of components) {
+      const isHook = r.kind === 'hook';
+      out.push([
+        textLabel(r.kind), textLabel(r.component), dimText(r.plugin, '–'),
+        optionalVal(r.loads, !isHook), optionalVal(r.uses, !isHook),
+        optionalVal(r.firings, isHook), optionalVal(r.allowances, isHook),
+        optionalVal(r.blocks, isHook), isHook ? reasonsText(r.blockReasons) : '–',
+        optionalVal(r.rewrites, isHook),
+        metricVal(r.failures), metricVal(r.outcomes),
+        metricVal(r.totalMs), metricVal(r.medianMs), String(r.timingSamples),
+        r.sourceCoverage, r.loadCoverage, r.outcomeCoverage, r.timingCoverage,
+      ].join(' | '));
+    }
+  }
+  if (timing) out.push(...formatTiming(timing, textLabel));
+  if (evidenceCoverage.length) {
+    out.push('Evidence coverage', 'Run | Workflow | Task | Step | Provider | Source | Status | Coverage | Calls | Skipped lines | Missing sessions | Outcome coverage | Timing coverage | Skill loads | Plugin loads | Pre-tool hooks | Session hooks');
+    for (const r of evidenceCoverage) {
+      out.push([
+        textLabel(r.run), textLabel(r.workflow), dimText(r.task), dimText(r.step), dimText(r.provider),
+        textLabel(r.sourceKind), textLabel(r.sourceStatus), r.sourceCoverage, metricVal(r.calls),
+        String(r.skippedLines), String(r.missingSessions), r.outcomeCoverage, r.timingCoverage,
+        r.componentLoadCoverage.skills, r.componentLoadCoverage.plugins,
+        r.componentFiringCoverage.preTool, r.componentFiringCoverage.session,
+      ].join(' | '));
+    }
+  }
+  return out;
+};
+
+const changeText = keys => (keys.length ? keys.map(textLabel).join(', ') : 'none');
 export function formatMetrics(report) {
   const lines = [];
   for (const [id, measure] of Object.entries(report.measures)) {
@@ -391,76 +476,15 @@ export function formatMetrics(report) {
       const l = evidence.componentLoads;
       lines.push(`Evidence | archon logs ${a.complete} complete, ${a.partial} partial, ${a.missing} missing, ${a.unreadable} unreadable, ${a.mismatched} mismatched | claude sessions ${c.complete} complete, ${c.partial} partial, ${c.missing} missing, ${c.unreadable} unreadable, ${c.mismatched} mismatched, ${c.incompleteResumeSource} incomplete resume source | component loads skills ${l.skills}, plugins ${l.plugins}`);
     }
+    lines.push(`Cohort change | only in current: ${changeText(p.cohortChange.onlyCurrent)} | only in previous: ${changeText(p.cohortChange.onlyPrevious)}`);
     for (const period of ['current', 'previous']) {
-      const { since, until, rows, tools = [], rollups = {}, components = [], evidenceCoverage = [], timing } = p[period];
-      const usage = rows.filter(r => Object.hasOwn(costMeasures, r.measureId));
-      lines.push(`${period} [${since}, ${until})`, 'Measure | Group | Scope | Value | Sample size | Eligible count | Coverage');
-      for (const row of rows.filter(r => !Object.hasOwn(costMeasures, r.measureId))) lines.push(cells(row).join(' | '));
-      if (usage.length) {
-        lines.push('Measure | Group | Scope | Value | Sample size | Eligible count | Coverage | Partial USD samples | Runs without node inventory');
-        for (const row of usage) lines.push([...cells(row), row.partialSamples ?? '–', row.unavailableInventories ?? '–'].join(' | '));
-      }
-      if (tools.length) {
-        lines.push('Tools', 'Tool | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
-        for (const r of tools) lines.push([textLabel(r.tool), ...callCols(r)].join(' | '));
-      }
-      if (rollups.runs?.length) {
-        lines.push('Tool rollups (runs)', 'Run | Workflow | Task | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
-        for (const r of rollups.runs) lines.push([textLabel(r.run), textLabel(r.workflow), dimText(r.task), ...callCols(r)].join(' | '));
-      }
-      if (rollups.tasks?.length) {
-        lines.push('Tool rollups (tasks)', 'Task | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
-        for (const r of rollups.tasks) lines.push([dimText(r.task), ...callCols(r)].join(' | '));
-      }
-      if (rollups.steps?.length) {
-        lines.push('Tool rollups (steps)', 'Workflow | Step | Provider | Model | Effort | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
-        for (const r of rollups.steps) lines.push([textLabel(r.workflow), dimText(r.step), dimText(r.provider), dimText(r.model), dimText(r.effort, '–'), ...callCols(r)].join(' | '));
-      }
-      if (rollups.stepTools?.length) {
-        lines.push('Tool rollups (step tools)', 'Workflow | Step | Provider | Model | Effort | Tool | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
-        for (const r of rollups.stepTools) lines.push([textLabel(r.workflow), dimText(r.step), dimText(r.provider), dimText(r.model), dimText(r.effort, '–'), textLabel(r.tool), ...callCols(r)].join(' | '));
-      }
-      if (rollups.bindings?.length) {
-        lines.push('Tool rollups (bindings)', 'Provider | Model | Effort | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
-        for (const r of rollups.bindings) lines.push([dimText(r.provider), dimText(r.model), dimText(r.effort, '–'), ...callCols(r)].join(' | '));
-      }
-      if (rollups.groups?.length) {
-        lines.push('Tool rollups (groups)', 'Group | Scope | Calls | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Outcome coverage | Timing coverage');
-        for (const r of rollups.groups) {
-          const d = r.dimensions;
-          const group = Object.hasOwn(d, 'release') ? 'Release' : 'UTC bucket';
-          const scope = group === 'Release' ? dimText(d.release) : `${d.since} to ${d.until}`;
-          lines.push([group, textLabel(scope), ...callCols(r)].join(' | '));
-        }
-      }
-      if (components.length) {
-        lines.push('Harness components', 'Kind | Component | Plugin | Loads | Uses | Firings | Allowances | Blocks | Block reasons | Rewrites | Failures | Outcomes | Total ms | Median ms | Timing samples | Source coverage | Load coverage | Outcome coverage | Timing coverage');
-        for (const r of components) {
-          const isHook = r.kind === 'hook';
-          lines.push([
-            textLabel(r.kind), textLabel(r.component), dimText(r.plugin, '–'),
-            optionalVal(r.loads, !isHook), optionalVal(r.uses, !isHook),
-            optionalVal(r.firings, isHook), optionalVal(r.allowances, isHook),
-            optionalVal(r.blocks, isHook), isHook ? reasonsText(r.blockReasons) : '–',
-            optionalVal(r.rewrites, isHook),
-            metricVal(r.failures), metricVal(r.outcomes),
-            metricVal(r.totalMs), metricVal(r.medianMs), String(r.timingSamples),
-            r.sourceCoverage, r.loadCoverage, r.outcomeCoverage, r.timingCoverage,
-          ].join(' | '));
-        }
-      }
-      if (timing) lines.push(...formatTiming(timing, textLabel));
-      if (evidenceCoverage.length) {
-        lines.push('Evidence coverage', 'Run | Workflow | Task | Step | Provider | Source | Status | Coverage | Calls | Skipped lines | Missing sessions | Outcome coverage | Timing coverage | Skill loads | Plugin loads | Pre-tool hooks | Session hooks');
-        for (const r of evidenceCoverage) {
-          lines.push([
-            textLabel(r.run), textLabel(r.workflow), dimText(r.task), dimText(r.step), dimText(r.provider),
-            textLabel(r.sourceKind), textLabel(r.sourceStatus), r.sourceCoverage, metricVal(r.calls),
-            String(r.skippedLines), String(r.missingSessions), r.outcomeCoverage, r.timingCoverage,
-            r.componentLoadCoverage.skills, r.componentLoadCoverage.plugins,
-            r.componentFiringCoverage.preTool, r.componentFiringCoverage.session,
-          ].join(' | '));
-        }
+      const w = p[period];
+      lines.push(`${period} [${w.since}, ${w.until})`);
+      const keys = [...new Set(w.rows.map(r => r.cohort).filter(k => k !== undefined))].sort((a, b) => (a === 'none') - (b === 'none') || (a < b ? -1 : a > b ? 1 : 0));
+      for (const key of keys) {
+        const entry = p.cohorts.find(c => c.key === key);
+        const classes = entry?.steps?.length ? ` | classes ${entry.steps.map(s => `${s.step} ${s.class}`).join(', ')}` : '';
+        lines.push(`Cohort | ${textLabel(key)}${classes}`, ...windowLines(sliceWindow(w, key)));
       }
     }
   }

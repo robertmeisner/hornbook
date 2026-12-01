@@ -134,12 +134,12 @@ function logSection(ctx, log, known) {
   const rows = log.value.map((e) => {
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
     const status = STATUSES.has(e.status) ? ` ${e.status}` : '';
-    return `<tr class="entry" id="${esc(`entry-${e.id}`)}"><td><strong>${ctx.text(e.id)} · ${ctx.text(e.option)}</strong></td><td>${chip(e.status, `opt-status${status}`)}</td>
+    return `<tr class="opt-entry" id="${esc(`entry-${e.id}`)}"><td><strong>${ctx.text(e.id)} · ${ctx.text(e.option)}</strong></td><td>${chip(e.status, `opt-status${status}`)}</td>
 <td class="num">${typeof e.weight === 'number' ? e.weight.toFixed(2) : ctx.text(e.weight)}${e.flagged ? ` ${chip('re-test or archive', 'stage-tag flag')}` : ''}</td><td class="ev">${linkIds(ctx, evidence.at(-1)?.text, known)}</td><td><div class="ba">${beforeAfter(evidence)}</div></td></tr>
-<tr class="entry-more"><td colspan="5"><details><summary>Details</summary><dl class="facts"><dt>Effect</dt><dd>${ctx.text(e.effect)}</dd><dt>First seen</dt><dd>${ctx.text(e.firstSeen)}</dd><dt>Last confirmed</dt><dd>${ctx.text(e.lastConfirmed)}</dd><dt>Re-test flag</dt><dd>${e.flagged ? 'yes: re-test or archive' : 'no'}</dd></dl>
+<tr class="opt-more"><td colspan="5"><details><summary>Details</summary><dl class="facts"><dt>Effect</dt><dd>${ctx.text(e.effect)}</dd><dt>First seen</dt><dd>${ctx.text(e.firstSeen)}</dd><dt>Last confirmed</dt><dd>${ctx.text(e.lastConfirmed)}</dd><dt>Re-test flag</dt><dd>${e.flagged ? 'yes: re-test or archive' : 'no'}</dd></dl>
 <ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details></td></tr>`;
   }).join('');
-  return `<section class="entries"><h2>Optimisation log</h2>${rows ? table('optlog', ['ID · Experiment', 'Status', 'Weight', 'Evidence', 'Before → After'], rows) : '<p class="empty">No active entries.</p>'}</section>`;
+  return `<section class="entries"><h2>Optimisation log</h2>${rows ? `<div class="optlog-wrap">${table('optlog', ['ID · Experiment', 'Status', 'Weight', 'Evidence', 'Before → After'], rows)}</div>` : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
 // One item of a card: a bold one-line title, a short explanation and its links on the right.
@@ -199,13 +199,13 @@ function lessonsCard(project, ctx, list) {
 }
 
 const IMPROVEMENTS_STYLE = `
-table.optlog{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);font-size:14px}
+.optlog-wrap{overflow-x:auto}table.optlog{width:100%;min-width:820px;border-collapse:collapse;font-size:14px}
 table.optlog th,table.optlog td{padding:10px 12px;text-align:left;vertical-align:middle}
 table.optlog th{font-size:13px;font-weight:650;color:var(--muted);border-bottom:1px solid var(--line)}
-table.optlog tr.entry td{border-top:1px solid var(--line)}table.optlog tr.entry .ev{color:var(--muted);font-size:13px;max-width:320px}
+table.optlog tr.opt-entry td{border-top:1px solid var(--line)}table.optlog tr.opt-entry .ev{color:var(--muted);font-size:13px;max-width:320px}
 table.optlog td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
-table.optlog tr.entry-more td{padding:0 12px 8px}table.optlog summary{cursor:pointer;color:var(--muted);font-size:12px}
-.opt-status{display:inline-block;padding:2px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
+table.optlog tr.opt-more td{padding:0 12px 8px}table.optlog summary{cursor:pointer;color:var(--muted);font-size:12px}
+.opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
 .opt-status.works{background:#dcfce7;color:#15803d}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:#fee2e2;color:#b91c1c}
 .ba{display:grid;grid-template-columns:auto auto;gap:2px 18px;padding:6px 10px;background:var(--panel-2);border-radius:8px;font-size:13px;white-space:nowrap}
 .ba .after{color:var(--accent)}.ba .none{color:var(--muted)}

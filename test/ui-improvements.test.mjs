@@ -79,7 +79,7 @@ function recordRun(dir, box, id, { suggestions, retrospective, provenance = `Bac
 // The log table's rows by entry id: the row itself and the collapsed details row under it.
 function logRows(body) {
   const log = section(body, 'Optimisation log');
-  return Object.fromEntries(log.split('<tr class="entry" ').slice(1).map((r) => [r.match(/^id="entry-(\w+)"/)[1], r]));
+  return Object.fromEntries(log.split('<tr class="opt-entry" ').slice(1).map((r) => [r.match(/^id="entry-(\w+)"/)[1], r]));
 }
 
 test('log: the log is a table, one row per active entry with id and option, status chip, weight and newest evidence, and collapsed details', async (t) => {
@@ -102,7 +102,7 @@ test('log: the log is a table, one row per active entry with id and option, stat
     assert.match(o1, /<td class="ev">Still slow on <a class="task-link" href="\/p\/shop\/task\/DH-3">DH-3<\/a> &lt;b&gt;raw&lt;\/b&gt;<\/td>/, 'the Evidence cell holds the newest line, escaped');
     assert.match(o3, /<td class="ev">Still fails on <a class="task-link" href="\/p\/shop\/task\/DH-1">DH-1<\/a><\/td>/);
     // The collapsed details under each row keep what DH-1232 showed.
-    assert.match(o1, /<tr class="entry-more"><td colspan="5"><details><summary>/);
+    assert.match(o1, /<tr class="opt-more"><td colspan="5"><details><summary>/);
     assert.ok(!/<details open/.test(log), 'the details are collapsed');
     assert.match(o1, /<dt>Effect<\/dt><dd>Faster grooms<\/dd>/);
     assert.match(o1, /<dt>First seen<\/dt><dd>2026-01-01<\/dd><dt>Last confirmed<\/dt><dd>2026-01-02<\/dd>/);
@@ -251,7 +251,7 @@ test('missing: an unreadable log, an absent suggestions folder, malformed files 
     recordRun(dir, box, 'run-4', { artifacts: elsewhere });
     const body = await readPage(at('/p/shop/improvements'));
     assert.match(section(body, 'Optimisation log'), /the optimisation log cannot be read: [^<]*JSON/, 'the unreadable log is named with its reason');
-    assert.ok(!body.includes('class="entry"'), 'no entry is shown');
+    assert.ok(!body.includes('class="opt-entry"'), 'no entry is shown');
     assert.ok(section(body, 'Suggestions from runs').includes('run run-2: '), 'run problems are named in the Suggestions card');
     assert.match(body, /run run-2: retrospective\.json: /, 'a malformed retrospective is named');
     assert.match(body, /run run-2: [^<]*suggestions: the folder is absent/, 'an absent suggestions folder is named');

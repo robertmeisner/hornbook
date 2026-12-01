@@ -235,32 +235,43 @@ export function headingIds(docs, file) {
 // ---- Views -------------------------------------------------------------------------------------------------------
 
 export const DOCS_STYLE = `
-.docs-search{display:flex;gap:8px;margin:0 0 22px;max-width:640px}
-.docs-search input{flex:1;min-width:0;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);box-shadow:var(--shadow);font:inherit}
-.docs-search button{padding:10px 18px;border:1px solid var(--line);border-radius:10px;background:var(--accent-soft);color:var(--accent);font:inherit;font-weight:650;cursor:pointer}
-.docs-group{margin:0 0 24px;padding:16px 20px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
-.docs-group h2{margin-bottom:8px}
-.docs-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:2px 16px}
-.docs-list a{display:block;padding:6px 10px;border-radius:8px;text-decoration:none;word-break:break-word}
-.docs-list a:hover{background:var(--panel-2)}
-.docs-hits{list-style:none;margin:0;padding:0}
-.docs-hit{margin:0 0 12px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
-.docs-hit a{font-weight:650;text-decoration:none}
-.docs-hit p{margin:4px 0 0;color:var(--muted);font-size:14px}
+.docs-search{display:flex;gap:8px;margin:0 0 20px;max-width:640px}
+.docs-search input{flex:1;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}
+.docs-search input:focus{border-color:var(--accent)}
+.docs-search button{padding:8px 16px;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:var(--panel);font:inherit;font-weight:600;cursor:pointer}
+.docs-group{max-width:960px;margin:0 0 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
+.docs-group h2{margin:0;padding:9px 16px;background:var(--panel-2);border-bottom:1px solid var(--line);font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.docs-list{list-style:none;margin:0;padding:0}
+.doc-row+.doc-row{border-top:1px solid var(--line)}
+.doc-row a{display:block;padding:9px 16px;color:var(--text);font-weight:500;text-decoration:none;word-break:break-word}
+.doc-row a:hover{background:var(--panel-2);color:var(--accent)}
+.docs-hits{list-style:none;margin:0;padding:0;max-width:960px}
+.docs-hit{margin:0 0 10px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.docs-hit a{font-weight:600;text-decoration:none}
+.docs-hit p{margin:4px 0 0;color:var(--muted);font-size:13px}
 .docs-hit mark{background:var(--warn-bg);color:var(--text);border-radius:3px;padding:0 2px}
-.doc{max-width:86ch;padding:22px 28px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.reader{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr);gap:20px;align-items:start}
+.reader>.doc-nav{position:sticky;top:64px;max-height:calc(100vh - 84px);overflow:auto;padding:10px 8px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);font-size:13px}
+@media (max-width:900px){.reader{grid-template-columns:minmax(0,1fr)}.reader>.doc-nav{position:static;max-height:none}}
+.doc-nav h2{margin:10px 8px 6px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.doc-nav ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.doc-nav a{display:block;padding:5px 8px;border-radius:8px;color:var(--muted);text-decoration:none;word-break:break-word}
+.doc-nav a:hover{background:var(--panel-2);color:var(--text)}
+.doc-nav a[aria-current]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.doc-nav .doc-nav-all{color:var(--accent);font-weight:550}
+.doc{max-width:86ch;min-width:0;padding:22px 28px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .doc>:first-child{margin-top:0}
 .doc h1,.doc h2,.doc h3,.doc h4{margin:1.6em 0 .5em;line-height:1.25}
-.doc h1{font-size:28px}.doc h2{font-size:21px}.doc h3{font-size:17px}.doc h4,.doc h5,.doc h6{font-size:15px}
+.doc h1{font-size:24px}.doc h2{font-size:19px}.doc h3{font-size:16px}.doc h4,.doc h5,.doc h6{font-size:14px}
 .doc p,.doc ul,.doc ol,.doc blockquote,.doc pre,.doc .doc-table{margin:0 0 14px}
 .doc code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-.doc pre{overflow:auto;padding:14px 16px;background:var(--panel-2);border:1px solid var(--line);border-radius:10px}
+.doc pre{overflow:auto;padding:14px 16px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px}
 .doc pre code{background:none;border:0;padding:0}
-.doc blockquote{padding:2px 16px;border-left:3px solid var(--line);color:var(--muted)}
+.doc blockquote{padding:2px 16px;border-left:3px solid var(--accent);color:var(--muted)}
 .doc .doc-table{overflow:auto}
 .doc table{border-collapse:collapse;width:100%}
 .doc th,.doc td{padding:8px 12px;border:1px solid var(--line);text-align:left;vertical-align:top}
-.doc th{background:var(--panel-2)}
+.doc th{background:var(--panel-2);font-weight:600}
 .doc hr{border:0;border-top:1px solid var(--line);margin:22px 0}
 .doc-unlinked,.doc-image{color:var(--muted)}
 `;
@@ -271,6 +282,9 @@ const GROUPS = [
   ['Other documents in docs/', (p) => p.startsWith('docs/')],
   ['Root documents', () => true],
 ];
+// A document's group: the first one that takes it.
+const groupOf = (file) => GROUPS.findIndex(([, take]) => take(file));
+const inGroup = (docs, n) => [...docs.files.keys()].filter((f) => groupOf(f) === n).sort();
 
 function notice(docs) {
   return `<p class="lead">Committed Markdown at commit ${escape(docs.commit.slice(0, 12))}, read when this page started. Uncommitted edits are not shown.${docs.omitted ? ` ${docs.omitted} larger or surplus documents are left out.` : ''}</p>`;
@@ -318,11 +332,9 @@ export function documentsView(project, query = '') {
     return `${head}<p class="lead">${found.length} ${found.length === 1 ? 'document matches' : 'documents match'} &ldquo;${escape(q)}&rdquo;${found.length > shown.length ? `; the first ${shown.length} are shown` : ''}.</p>\n<ul class="docs-hits">${shown.join('')}</ul>`;
   }
   if (!docs.files.size) return `${head}<p class="empty">This commit holds no Markdown documents.</p>`;
-  const left = new Set(docs.files.keys());
-  const groups = GROUPS.map(([title, take]) => {
-    const files = [...left].filter(take).sort();
-    files.forEach((f) => left.delete(f));
-    return files.length ? `<section class="docs-group"><h2>${title}</h2><ul class="docs-list">${files.map((f) => `<li><a href="${escape(addressOf(project.key, f))}">${escape(f)}</a></li>`).join('')}</ul></section>` : '';
+  const groups = GROUPS.map(([title], n) => {
+    const files = inGroup(docs, n);
+    return files.length ? `<section class="docs-group"><h2>${title}</h2><ul class="docs-list">${files.map((f) => `<li class="doc-row"><a href="${escape(addressOf(project.key, f))}">${escape(f)}</a></li>`).join('')}</ul></section>` : '';
   }).join('');
   return `${head}\n${groups}`;
 }
@@ -337,9 +349,13 @@ export function documentView(project, file) {
   const crumb = `<p class="crumb"><a href="/p/${key}/docs">Documents</a> / ${escape(file)}</p>`;
   let text;
   try { [text] = readBlobs(docs, [entry.sha]); } catch (e) { return `${crumb}${unavailable(project, { error: e.message })}`; }
+  // The reader lists only the open document's group, so the page does not grow with the whole index.
+  const group = groupOf(file);
+  const nav = `<nav class="doc-nav" aria-label="Documents"><a class="doc-nav-all" href="/p/${key}/docs">All documents</a><h2>${GROUPS[group][0]}</h2><ul>${inGroup(docs, group).map((f) => `<li><a href="${escape(addressOf(project.key, f))}"${f === file ? ' aria-current="page"' : ''}>${escape(f)}</a></li>`).join('')}</ul></nav>`;
   return `${crumb}
 <p class="stable">Stable link: <a class="stable-link" href="${escape(addressOf(project.key, file))}">${escape(addressOf(project.key, file))}</a> &middot; committed at ${escape(docs.commit.slice(0, 12))}</p>
-<article class="doc">${renderMarkdown(text, { docs, key: project.key, file })}</article>`;
+<div class="reader">${nav}
+<article class="doc">${renderMarkdown(text, { docs, key: project.key, file })}</article></div>`;
 }
 
 // DH-1256: the Documents view's descriptor, which src/ui-views.mjs registers.

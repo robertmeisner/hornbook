@@ -128,12 +128,6 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .stage-tag.flag{background:var(--warn-bg);color:var(--warn)}
 .source-problems{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:6px}
 .source-problem{padding:10px 12px;background:var(--warn-bg);color:var(--warn);border-radius:10px}
-.records{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
-.record{padding:12px 14px;background:var(--panel-2);border-radius:10px}
-.record .type{font-weight:650;margin-right:8px}
-.record p{margin:6px 0 0;white-space:pre-line}
-.record .who,.decision-card .relation{color:var(--muted);font-size:13px}
-.decision-card .relation{order:5}
 .stable{margin:0 0 20px;font-size:13px;color:var(--muted)}
 .help-inner{max-width:78ch}
 .help-inner{padding:22px 26px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}

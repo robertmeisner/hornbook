@@ -15,7 +15,8 @@ import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { checkExecution, checksOf, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
-import { exists, git, readJson, run, sha256, writeJsonAtomic } from './util.mjs';
+import { exists, git, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
+import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { statePath } from './names.mjs';
 
@@ -294,6 +295,54 @@ function prepare(project, tasks, earlier = [], start = null) {
   const conflicts = (lane.conflicts ?? []).filter((c) => tasks.includes(c.task));
   lines.push(`lane head ${short(head(lane))}: ${lane.steps.map((s) => s.task).join(' ') || 'no task'}${lane.steps.length ? '; next: hb lane check' : ''}`);
   return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, conflicts, lines };
+}
+
+// shortcut: at most this many recheck runs at once, like LANE in src/pump.mjs; make it a setting when a project needs another.
+const RECHECKS = 4;
+const HB = path.join(builderRoot, 'bin/hb.mjs');
+const hbReason = (r) => (r.stderr.trim().split('\n').filter((l) => l.startsWith('hb: ')).pop() ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`)).replace(/^hb: /, '');
+// One recheck, as a coordinator starts it by hand: hb run hornbook-recheck, then hb run --wait until the run pauses or ends.
+// The run proposes the recheck; its reviewer confirms it, as for every recheck.
+async function startRecheck(project, { task, merge, actor }) {
+  const hb = (...args) => runAsync(process.execPath, [HB, ...args, '--project', project], { cwd: project, ...startEnv(process.env) });
+  const r = await hb('run', 'hornbook-recheck', '--task', task, '--subject', 'code', '--head', merge, '--as', actor, '--json');
+  let started = null;
+  try { started = JSON.parse(r.stdout); } catch { /* the reason is in stderr */ }
+  if (!r.ok || !started?.run) throw new Error(started?.message ?? hbReason(r));
+  const w = await hb('run', '--wait', started.run, '--as', actor, '--json');
+  let waited = null;
+  try { waited = JSON.parse(w.stdout); } catch { /* the reason is in stderr */ }
+  const verdict = waited?.verdict;
+  if (!w.ok || (verdict && verdict !== 'passed')) throw new Error(`run ${started.run}: ${verdict && verdict !== 'passed' ? `ended ${verdict}` : hbReason(w)}`);
+  return { run: started.run, digest: waited?.proposal?.digest ?? null };
+}
+
+// Starts the independent recheck of every lane merge the ledger still asks one for, at most RECHECKS at once, waits for
+// them all and reports each. It takes no lane lock and writes no lane state: hb lane check holds that lock for the
+// whole suite, and the rechecks run beside it. The lane records no recheck: each run's reviewer does.
+export async function laneRecheck(project, { actor, start = (s) => startRecheck(project, s) } = {}) {
+  if (!ACTOR.test(actor ?? '') || actor === 'pool:agents') throw new Error('name who starts the rechecks with --as <host>:<name>');
+  const lane = load(project);
+  const lines = [], owed = [], skipped = [];
+  for (const s of lane.steps) {
+    const range = fresh(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);
+    if (!range.ok && range.problems.some((p) => p.includes('has no recheck'))) owed.push(s);
+    else { skipped.push(s.task); lines.push(`${s.task}: no recheck started; the ledger asks none for its merge ${short(s.merge)}`); }
+  }
+  const results = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < owed.length) {
+      const { task, merge } = owed[next++];
+      try { results.push({ task, merge, result: 'done', ...(await start({ task, merge, actor })) }); } catch (e) { results.push({ task, merge, result: 'failed', reason: e.message }); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(RECHECKS, owed.length) }, worker));
+  results.sort((a, b) => owed.findIndex((s) => s.task === a.task) - owed.findIndex((s) => s.task === b.task));
+  for (const r of results) lines.push(r.result === 'done' ? `${r.task}: the recheck of ${short(r.merge)} ran${r.run ? ` as ${r.run}; its reviewer confirms the proposal with hb run --check ${r.run} --as <reviewer>${r.digest ? ` --digest ${r.digest}` : ''}` : ''}` : `${r.task}: the recheck of ${short(r.merge)} failed: ${r.reason}`);
+  const failed = results.filter((r) => r.result === 'failed').map(({ task, reason }) => ({ task, reason }));
+  lines.push(owed.length ? `${results.length - failed.length} of ${owed.length} recheck(s) ran${failed.length ? `; failed: ${failed.map((f) => f.task).join(' ')}` : ''}` : 'no merge of the lane needs a recheck');
+  return { ok: !failed.length, lane: lane.id, started: owed.map((s) => s.task), skipped, results, failed, lines };
 }
 
 // The results list a check writes to HB_TEST_RESULTS, in the format the build gate reads: unique {id, status} entries; null when it is not one.

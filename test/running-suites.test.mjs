@@ -199,9 +199,10 @@ function recordSpawn() {
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 const spawn = cp.spawn;
-cp.spawn = function (command, args, ...rest) {
+cp.spawn = function (command, args, options) {
   fs.writeFileSync(process.env.ARGS_FILE, JSON.stringify(args));
-  return spawn.call(this, command, args, ...rest);
+  options = { ...options, windowsHide: true };
+  return spawn.call(this, command, args, options);
 };
 syncBuiltinESMExports();
 `);

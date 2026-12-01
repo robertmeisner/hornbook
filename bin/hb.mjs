@@ -23,7 +23,7 @@ import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { protectedControl, protectedLaunchOf } from '../src/archon.mjs';
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
-import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneSplit, laneStatus } from '../src/lane.mjs';
+import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
@@ -221,6 +221,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     rebuild a lane that was not pushed without the named tasks, or with the
     first half of its tasks; a task whose merge conflicts is left out by prep
     with a hand-off file for its claimant
+  lane refresh
+    rebuild a lane that was not pushed on its branch's new tip when no commit
+    the branch gained changes a file of the lane's tasks; run hb lane check again
   lane drop --give-up <task> --as host:name
     give up the verify receipt a lane landed in part owes a task; prints what the
     ledger then needs for it. The lane ends once no receipt is owed
@@ -435,7 +438,7 @@ const HELP = {
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>]',
-  lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane recheck --as host:name',
+  lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name',
   promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--land]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
@@ -1210,7 +1213,7 @@ const commands = {
   // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
   async lane(host = null) {
     const [sub, ...tasks] = args;
-    if (!['prep', 'check', 'land', 'status', 'drop', 'split', 'recheck'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop')) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
+    if (!['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop')) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
     // A recheck changes no lane state, so it needs no release recovery: it only starts hb run hornbook-recheck.
     if (!['status', 'recheck'].includes(sub)) {
       await (host ? host.recoverRelease : recoverRelease)(project);
@@ -1219,7 +1222,7 @@ const commands = {
     }
     if (host) await host.revalidate();
     const r = sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR }) : sub === 'prep' ? lanePrep(project, tasks) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
-      : sub === 'split' ? laneSplit(project, tasks) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
+      : sub === 'split' ? laneSplit(project, tasks) : sub === 'refresh' ? laneRefresh(project) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
     // The JSON keeps the lines, so hb pump --land can show what a lane command said.
     if (opts.json) show(r); else for (const line of r.lines) console.log(line);
     if (r.ok === false) process.exitCode = 1;

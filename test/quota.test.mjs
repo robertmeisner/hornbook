@@ -96,6 +96,22 @@ test('a reading older than seven days and a reading whose reset has passed are u
   assert.deepEqual(afterReset.rows.find((r) => r.account === 'codex'), { account: 'codex', unknown: true });
 });
 
+test('DH-1199: a Codex used_percent that is not a number reads as unknown, not 0% used; numbers and numeric strings read', () => {
+  const codexWith = (usedPercent) => {
+    const home = fresh('quota-codex-value');
+    const file = path.join(home, 'sessions/2026/11/28/rollout-value.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const primary = { used_percent: usedPercent, window_minutes: 10080, resets_at: 1796083200 };
+    fs.writeFileSync(file, `${JSON.stringify({ timestamp: '2026-11-28T09:02:00.000Z', type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary } } })}\n`);
+    fs.utimesSync(file, new Date(NOW), new Date(NOW));
+    return readQuota({ env: { ...emptyEnv(), CODEX_HOME: home }, now: NOW }).rows.find((r) => r.account === 'codex');
+  };
+  for (const value of [null, '', '  ', false]) {
+    assert.deepEqual(codexWith(value), { account: 'codex', unknown: true }, `used_percent ${JSON.stringify(value)}`);
+  }
+  for (const value of [85, '85']) assert.deepEqual(codexWith(value), row({}), `used_percent ${JSON.stringify(value)}`);
+});
+
 // --- routing ---
 
 test('a workflow is paced only by the subscription accounts its own mapped steps use', () => {

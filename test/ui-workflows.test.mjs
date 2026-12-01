@@ -255,6 +255,51 @@ test('build: the implement loop shows its pass count and the review rounds; a ne
   for (const name of ['review', 'grill', 'implement', 'synthesis', 'final-gate', 'draft']) assert.ok(!source.includes(name), `the page code names no workflow step (${name})`);
 });
 
+// DH-1275: each round group's header carries the round's result chip, read from the run's recorded artifacts folder.
+const roundHead = (body, n) => body.slice(body.indexOf(`data-round="${n}"`)).split('</summary>')[0];
+const roundChip = (body, n) => roundHead(body, n).match(/class="chip round-chip[^"]*">([^<]*)</)?.[1] ?? null;
+const settledBuild = (s, n) => s.add(runObject({ id: ID(n), status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: NODE_IDS }), eventsFor({
+  provenance: { state: 'completed' }, implement: { state: 'completed' }, verify: { state: 'completed' },
+  ...Object.fromEntries([1, 2, 3].flatMap((r) => [[`review-r${r}`, { state: 'completed' }], [`fix-r${r}`, { state: 'completed' }]])), 'final-gate': { state: 'completed' },
+}), buildDef);
+const finding = (severity) => ({ id: `F-${severity}`, severity, title: 'Secret-Finding-Text', file: 'src/a.mjs' });
+const verdictRow = (n, extra) => ({ run: ID(n), task: 'DH-1', verdict: 'passed', at: iso(20 * MIN), startedAt: iso(0), completedAt: iso(20 * MIN), cost: 1, usd: 1, ...extra });
+
+test('round chips: a build run\'s reviews and a groom run\'s syntheses give 1 blocker, N blockers or approved; a round with no file has none', async (t) => {
+  const s = await start(t);
+  settledBuild(s, 81);
+  s.add(runObject({ id: ID(82), workflow: 'hornbook-groom', status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: groomDef.nodes.map((n) => n.id) }),
+    eventsFor(groomSteps({ state: 'completed' })), groomDef);
+  writeJournal(s.dir, s.b, [
+    verdictRow(81, { files: { 'reviews/01.json': { n: 1, verdict: 'changes', findings: [finding('blocker'), finding('should')] }, 'reviews/02.json': { n: 2, verdict: 'approve', findings: [] } } }),
+    verdictRow(82, { workflow: 'hornbook-groom', files: { 'rounds/1/synthesis.json': { round: 1, findings: [finding('blocker'), finding('blocker'), finding('nit')] }, 'rounds/2/synthesis.json': { round: 2, findings: [] } } }),
+  ]);
+  const build = await page(s.url, `/p/shop/workflows/run/${ID(81)}`);
+  assert.deepEqual([1, 2, 3].map((n) => roundChip(build, n)), ['1 blocker', 'approved', null], 'build rounds: 1 blocker, approved, and no chip without a file');
+  assert.ok(!roundHead(build, 3).includes('round-chip'));
+  assert.match(roundHead(build, 1), /class="chip round-chip v-blocked">1 blocker</);
+  assert.match(roundHead(build, 2), /class="chip round-chip v-passed">approved</);
+  assert.ok(!build.includes('Secret-Finding-Text'), 'only counts are shown, never a finding\'s text');
+  const groom = await page(s.url, `/p/shop/workflows/run/${ID(82)}`);
+  assert.deepEqual([1, 2, 3].map((n) => roundChip(groom, n)), ['2 blockers', 'approved', null], 'groom rounds: 2 blockers, approved, none');
+});
+
+test('round chips: an invalid, oversize or linked file is not readable, and a run with no recorded artifacts folder has no chip', async (t) => {
+  const s = await start(t);
+  settledBuild(s, 83);
+  settledBuild(s, 84);
+  const big = { n: 2, findings: [{ ...finding('blocker'), pad: 'x'.repeat(1 << 20) }] };
+  writeJournal(s.dir, s.b, [
+    verdictRow(83, { files: { 'valid.json': { findings: [finding('blocker')] }, 'reviews/01.json': '{"findings": [', 'reviews/02.json': big, 'reviews/03.json': { link: '../valid.json' } } }),
+    verdictRow(84, { artifacts: false, files: { 'reviews/01.json': { findings: [finding('blocker')] } } }),
+  ]);
+  const bad = await page(s.url, `/p/shop/workflows/run/${ID(83)}`);
+  assert.deepEqual([1, 2, 3].map((n) => roundChip(bad, n)), ['not readable', 'not readable', 'not readable'], 'bad JSON, a file over 1 MiB and a symlink are each not readable');
+  const none = await page(s.url, `/p/shop/workflows/run/${ID(84)}`);
+  assert.equal((none.match(/<details class="round[ "]/g) ?? []).length, 3, 'its rounds are drawn');
+  assert.ok(!none.includes('round-chip'), 'a run whose journal row names no artifacts folder shows no chip');
+});
+
 test('two checkouts: only runs proved to be this checkout\'s are drawn, an ambiguous one is omitted and named', async (t) => {
   const s = await start(t);
   const other = path.join(TEST_TMP, 'elsewhere-checkout');

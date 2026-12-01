@@ -4,13 +4,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pumpCycle, reexecPump } from '../src/pump.mjs';
+import * as laneApi from '../src/lane.mjs';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const PO = 'claude:po';
 const V = 'a'.repeat(64);
 const ONLY = 'no PO approval for the current version';
 
-function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [] } = {}) {
+// `lands` holds what each land answers in turn: an Error is thrown as its refusal, and once it is empty land succeeds.
+// `refresh`, when set, is the Error hb lane refresh throws. `differs` names the tasks whose merge differs (DH-1304).
+function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null } = {}) {
   const calls = [], lines = [], rechecks = [];
   const heads = Object.fromEntries(verify.map((id) => [id, `${id}-head`]));
   let current = lane, readied = false;
@@ -37,6 +40,8 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
       if (sub === 'prep') { current = { id: 'lane-1', steps: tasks.map((task) => ({ task, reviewedHead: heads[task], ...(differs.length && { samePatch: !differs.includes(task) }) })) }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
       // A recheck started beside the check settles only once the check has been called.
       if (sub === 'check') { for (const settle of rechecks.splice(0)) settle(); return checks.shift() ?? { ok: true, lines: [] }; }
+      if (sub === 'land' && lands.length) throw lands.shift();
+      if (sub === 'refresh') { if (refresh) throw refresh; return { ok: true, steps: current.steps, lines: ['lane head rebuilt; next: hb lane check'] }; }
       if (sub === 'land') { const ids = current.steps.map((s) => s.task); current = null; return { ok: true, tasks: ids, integration: 'main', integrated: 'f'.repeat(40), lines: [] }; }
       if (sub === 'drop') { if (drop) throw drop; current = null; return { ok: true, lines: ['lane lane-1 removed'] }; }
       throw new Error(`unknown lane command ${sub}`);
@@ -154,4 +159,36 @@ test('the pump rechecks while the lane is checked', async () => {
   const same = project({ verify: ['DH-1'], differs: ['DH-9'] });
   await same.cycle(true);
   assert.deepEqual(same.calls.filter((c) => c.startsWith('laneAsync')), []);
+});
+
+// The refusal laneLand gives when origin's branch moved after the lane started.
+const moved = () => new Error("origin's main is at 1111111111aa, the lane starts at 2222222222bb; nothing is pushed or recorded. Rebuild the lane on it with hb lane refresh");
+
+test('a moved-origin refusal is refreshed, checked and landed again', async () => {
+  assert.ok(laneApi.MOVED_ORIGIN instanceof RegExp, 'src/lane.mjs exports MOVED_ORIGIN');
+  assert.match(moved().message, laneApi.MOVED_ORIGIN);
+  const p = project({ lands: [moved()] });
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane land', 'lane refresh', 'lane check', 'lane land']);
+  assert.deepEqual(p.needs(), [], p.lines.join('\n'));
+  assert.ok(p.lines.at(-1).startsWith('landed DH-1'), p.lines.join('\n'));
+  // Any other refusal of land behaves as before: one line, no refresh.
+  const other = project({ lands: [new Error('the ledger does not accept the batch, nothing is pushed')] });
+  await other.cycle(true);
+  assert.deepEqual(other.lanes(), ['lane prep DH-1', 'lane check', 'lane land']);
+  assert.equal(other.needs().length, 1, other.lines.join('\n'));
+});
+
+test('a second moved-origin refusal, or a refused refresh, stops with one line', async () => {
+  const cases = [
+    ['a second refusal', { lands: [moved(), moved()] }, ['lane prep DH-1', 'lane check', 'lane land', 'lane refresh', 'lane check', 'lane land']],
+    ['a refused refresh', { lands: [moved()], refresh: new Error('commit 333333333333 changes src/dh-1/DH-1.txt; nothing is changed') }, ['lane prep DH-1', 'lane check', 'lane land', 'lane refresh']],
+  ];
+  for (const [name, options, calls] of cases) {
+    const p = project(options);
+    await p.cycle(true);
+    assert.deepEqual(p.lanes(), calls, name);
+    assert.equal(p.needs().length, 1, `${name}\n${p.lines.join('\n')}`);
+    assert.equal(p.lines.some((l) => l.startsWith('landed')), false, name);
+  }
 });

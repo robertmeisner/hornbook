@@ -294,7 +294,7 @@ test('the Backlog, task and Help pages stay one self-contained document with no 
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  for (const view of ['backlog', 'task/DH-1', 'help']) {
+  for (const view of ['backlog', 'task/DH-1', 'decisions', 'help']) {
     const body = await readAt(new URL(`/p/shop/${view}`, url).toString());
     assert.ok(!/@import/.test(body), `${view}: no @import`);
     assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);

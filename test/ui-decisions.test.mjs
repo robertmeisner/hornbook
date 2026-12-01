@@ -230,3 +230,27 @@ test('a receipt that cannot be parsed or lacks its fields is named from the pinn
     assert.equal((html.match(/<span class="type">PO approval<\/span>/g) ?? []).length, 1, 'no decision row is invented from either file');
   });
 });
+
+// DH-1285: 250 PO approvals, one a minute, so the newest-first order is known.
+const pagedFixture = () => snapshot('ui-decisions paged', () => {
+  const p = setup(1);
+  commitToLedger(p.project, Object.fromEntries(Array.from({ length: 250 }, (_, i) => handReceipt(receipt('DH-1', 'po-decision', new Date(Date.UTC(2026, 10, 27, 0, i)).toISOString(), ANN, { outcome: 'approve', taskVersion: VERSION, channel: `chat: paged-${i}` }), String(i).padStart(8, '0')))));
+  return p;
+});
+
+test('DH-1285: the Decisions list shows 100 receipt rows a page, newest first, with a link to the next page', async () => {
+  const p = pagedFixture();
+  await withPage([install(p, 'shop')], async (read) => {
+    const channels = (html) => [...section(html, 'Approvals, acceptances, rejections and answers').matchAll(/Channel: chat: paged-(\d+)/g)].map((m) => Number(m[1]));
+    const first = await read('/p/shop/decisions');
+    assert.ok(Buffer.byteLength(first) <= 300000, `the first page is at most 300 KB (${Buffer.byteLength(first)})`);
+    assert.deepEqual(channels(first), Array.from({ length: 100 }, (_, i) => 249 - i), 'the first page holds the 100 newest rows');
+    assert.ok(hrefs(first).includes('/p/shop/decisions?page=2'), 'the first page links the next');
+    const second = await read('/p/shop/decisions?page=2');
+    assert.deepEqual(channels(second), Array.from({ length: 100 }, (_, i) => 149 - i));
+    assert.ok(hrefs(second).includes('/p/shop/decisions?page=3'));
+    const third = await read('/p/shop/decisions?page=3');
+    assert.deepEqual(channels(third), Array.from({ length: 50 }, (_, i) => 49 - i), 'the last page holds the last 50 rows');
+    assert.ok(!hrefs(third).some((h) => h.includes('?page=')), 'the last page links no further page');
+  });
+});

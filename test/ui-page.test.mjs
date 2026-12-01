@@ -2,7 +2,7 @@
 // Fixtures are real harness projects whose installed backlog script reads their own ledger; the console is a fake child
 // process and its health answer is injected. No network, no browser and no real Archon or npm registry.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -801,4 +801,76 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   assert.ok(down.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you stays');
   signalsDown.emit('SIGINT');
   assert.equal(await runDown, 0);
+});
+
+// DH-1285: a counting task-script reader the page takes as its `taskRead` option. It runs the project's installed script
+// the way the page does and records each argument list it is asked for.
+function countingReader() {
+  const calls = [];
+  const run = (project, args) => new Promise((resolve, reject) => {
+    execFile(process.execPath, [statePath(project.dir, 'bin/task.mjs'), ...args, '--json'], { cwd: project.dir, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' } },
+      (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(JSON.parse(stdout))));
+  });
+  return { calls, run, read: (project, args) => { calls.push(args.join(' ')); return run(project, args); } };
+}
+const START_READS = /^hb: ui start reads done/;
+const count = (calls, args) => calls.filter((c) => c === args).length;
+
+test('DH-1285: once the start reads are done, every view and a second task page answer without a task-script read', async (t) => {
+  const box = boxFor('reads');
+  const dir = install(backlogFixture(), { name: 'shop' });
+  const reader = countingReader();
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { taskRead: reader.read } }));
+  const url = await pageUrl(out);
+  await until(() => out.said.some((l) => START_READS.test(l)), 'the start reads', 30000);
+  const ledger = readProject(dir).ledger;
+  const pin = `--ref ${ledger} --no-fetch`;
+  for (const args of [`list ${pin}`, `list --all ${pin}`, `optimise list ${pin}`, `decision list ${pin}`]) {
+    assert.equal(count(reader.calls, args), 1, `the start reads ran ${args} once`);
+  }
+  assert.equal(new Set(reader.calls).size, reader.calls.length, 'no address is read twice');
+  const started = reader.calls.length;
+  const views = ['backlog', 'board', 'improvements', 'decisions'];
+  for (const view of views) assert.ok((await readAt(new URL(`/p/shop/${view}`, url).toString())).length > 0);
+  assert.deepEqual(reader.calls.slice(started), [], 'the first request of each view makes no read');
+  await readAt(new URL('/p/shop/task/DH-1', url).toString());
+  const opened = reader.calls.length;
+  for (const view of [...views, 'task/DH-1']) await readAt(new URL(`/p/shop/${view}`, url).toString());
+  assert.deepEqual(reader.calls.slice(opened), [], 'a second request of each view and of a task page makes no read');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test('DH-1285: a request during a pending start read waits for that read and never starts a second one', async (t) => {
+  const box = boxFor('pending');
+  const dir = install(shopFixture(), { name: 'shop' });
+  const reader = countingReader();
+  const held = [];
+  const taskRead = (project, args) => {
+    if (args[0] !== 'list' || args[1] !== '--ref') return reader.read(project, args);
+    reader.calls.push(args.join(' '));
+    return new Promise((resolve, reject) => { held.push(() => reader.run(project, args).then(resolve, reject)); });
+  };
+  // The handler takes the clock once per request before it routes, so a clock read after the URL marks an arrived request.
+  let ticks = 0;
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { taskRead, now: () => { ticks += 1; return new Date(); } } }));
+  const url = await pageUrl(out);
+  await until(() => held.length === 1, 'the held start read', 30000);
+  const before = ticks;
+  const page = fetch(new URL('/p/shop/backlog', url));
+  await until(() => ticks > before, 'the request to reach the page');
+  assert.ok(!out.said.some((l) => START_READS.test(l)), 'the start reads are still running');
+  held[0]();
+  const res = await page;
+  assert.equal(res.status, 200);
+  assert.ok((await res.text()).includes('/p/shop/task/DH-1'), 'the waiting request answers from the read it waited for');
+  const list = reader.calls.filter((c) => c.startsWith('list --ref '));
+  assert.equal(list.length, 1, 'the list read was made once');
+  assert.equal(held.length, 1, 'the request started no second read');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
 });

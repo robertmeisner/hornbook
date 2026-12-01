@@ -93,7 +93,7 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .stage h2{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.07em}
 .stage h2::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--dot)}
 .stage h2 .badge{margin-left:auto;background:var(--panel);color:var(--muted);border:1px solid var(--line)}
-.stage[data-stage=REFINING]{--dot:#d97706}.stage[data-stage=READY]{--dot:#0d9488}.stage[data-stage=IMPLEMENTING]{--dot:#2563eb}.stage[data-stage=REVIEW]{--dot:#7c3aed}.stage[data-stage=VERIFY]{--dot:#0891b2}.stage[data-stage=ACCEPTANCE]{--dot:#c2410c}.stage[data-stage=DONE]{--dot:#16a34a}
+[data-stage=IDEA]{--dot:#64748b}[data-stage=REFINING]{--dot:#d97706}[data-stage=READY]{--dot:#0d9488}[data-stage=IMPLEMENTING]{--dot:#2563eb}[data-stage=REVIEW]{--dot:#7c3aed}[data-stage=VERIFY]{--dot:#0891b2}[data-stage=ACCEPTANCE]{--dot:#c2410c}[data-stage=DONE]{--dot:#16a34a}[data-stage=CLOSED]{--dot:#9ca3af}
 .card-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .card{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);transition:box-shadow .15s,border-color .15s}
 .card:hover{box-shadow:var(--lift);border-color:var(--accent)}
@@ -157,8 +157,8 @@ function switcher(projects, current, view, views) {
 
 // DH-1259: the nav reads in the mockup order. An entry whose view is not registered yet is shown inactive, not as a link,
 // until its task registers it (Overview DH-1260); any other labelled view follows. Help sits in the footer.
-// DH-1261: Board is its own view; the Backlog follows it under its own name. DH-1262 registers Tasks.
-const NAV_ORDER = ['overview', 'board', 'backlog', 'tasks', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
+// DH-1261: Board is its own view; the Backlog follows it under its own name. DH-1262 registers Tasks, DH-1234 Connections.
+const NAV_ORDER = ['overview', 'board', 'backlog', 'tasks', 'connections', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
 const PENDING_NAV = { overview: { label: 'Overview', icon: ICONS.overview } };
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 

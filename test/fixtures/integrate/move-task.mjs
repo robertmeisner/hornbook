@@ -4,4 +4,4 @@ import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from '../../backlog
 
 const project = process.argv[2];
 const head = process.argv[3] === 'finding' ? git(project, 'rev-parse', 'origin/main') : commitOnTaskBranch(project, 'DH-1', 'src/dh-1/DH-1.txt');
-task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'code', head, findings: process.argv[3] === 'finding' ? [{ id: 'F1', severity: 'should', text: 'candidate finding' }] : [] })], { as: 'claude:reviewer' });
+task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'code', head, findings: process.argv[3] === 'finding' ? [{ id: 'F1', severity: 'blocker', text: 'candidate finding' }] : [] })], { as: 'claude:reviewer' });

@@ -13,7 +13,8 @@ export const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '
 const esc = escapeHtml;
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100 };
-const ACTIVE = new Set(['running', 'pending', 'queued', 'paused']);
+export const ACTIVE = new Set(['running', 'pending', 'queued', 'paused']);
+export const NO_CODEBASE = 'no codebase is registered for this checkout';
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 const TASK = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ROUND = /^(.*)-r(\d+)$/;
@@ -110,7 +111,7 @@ export async function liveRuns(project, ctx, journal) {
     if (!Array.isArray(all)) throw new Error('its codebase list is unreadable');
     live.codebases = all.filter((c) => isObject(c) && typeof c.id === 'string' && typeof c.default_cwd === 'string' && samePath(c.default_cwd, checkout));
   } catch (e) { return fail('Archon codebase list', e); }
-  if (!live.codebases.length) { live.unavailable.push({ source: 'Archon codebase list', reason: 'no codebase is registered for this checkout' }); return live; }
+  if (!live.codebases.length) { live.unavailable.push({ source: 'Archon codebase list', reason: NO_CODEBASE }); return live; }
   for (const codebase of live.codebases.slice(0, 3)) {
     try {
       const listed = await reader.get(`/api/dashboard/runs?codebaseId=${encodeURIComponent(codebase.id)}&limit=${limits(ctx).list}`);
@@ -131,7 +132,7 @@ const limits = (ctx) => ctx.limits ?? LIMITS;
 // The definition of a run's workflow, read from the registered codebase (the only cwd the console accepts).
 async function definitionOf(live, run, cache) {
   const codebase = run.codebase ?? live.codebases[0];
-  if (!codebase) throw new Error('no codebase is registered for this checkout');
+  if (!codebase) throw new Error(NO_CODEBASE);
   if (!cache.has(codebase.id)) cache.set(codebase.id, live.reader.get(`/api/workflows?cwd=${encodeURIComponent(codebase.default_cwd)}`));
   const listed = await cache.get(codebase.id);
   const found = (Array.isArray(listed?.workflows) ? listed.workflows : []).map((w) => w?.workflow ?? w).find((w) => w?.name === run.workflow_name);

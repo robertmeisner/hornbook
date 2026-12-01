@@ -1,7 +1,9 @@
 // One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
 // It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
 // serves the shell, the Backlog, task detail, Documents (committed Markdown at the start commit, DH-1227), Metrics (DH-1233), Decisions (DH-1228), Workflows (DH-1229), Help and the
-// selected project's ui.menu links. Each view is a descriptor; src/ui-views.mjs lists the registered ones (DH-1256). The page records its own
+// selected project's ui.menu links. Each view is a descriptor; src/ui-views.mjs lists the registered ones (DH-1256). The shell
+// follows the owner's mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page
+// address, Help and the console link, and a top bar with the breadcrumb and live counters. The page records its own
 // start in each named project's state folder (ui-page.json) and removes it when it stops; Archon's console is a link,
 // not a frame. Every URL stays on 127.0.0.1 (DH-1012, DH-1037).
 import { spawnSync } from 'node:child_process';
@@ -21,7 +23,7 @@ import { readMetrics } from './ui-metrics.mjs';
 import { improvementsView, RUN_ID, runView } from './ui-improvements.mjs';
 import { decisionView, decisionsView, readDecisionData } from './ui-decisions.mjs';
 import { pageRecordPath } from './ui-state.mjs';
-import { WORKFLOW_STYLE, escapeHtml, runView as workflowRunView, taskRuns, workflowsView } from './ui-workflows.mjs';
+import { ACTIVE, LIMITS, NO_CODEBASE, WORKFLOW_STYLE, escapeHtml, liveRuns, readJournal, runView as workflowRunView, taskRuns, workflowsView } from './ui-workflows.mjs';
 import { readJson, userHome, writeJson } from './util.mjs';
 
 // Every value the page takes from a ledger, a manifest or a project is HTML-escaped.
@@ -34,9 +36,11 @@ const ICONS = {
   improvements: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
   decisions: '<svg class="icon decisions" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="1.75" width="10.5" height="12.5" rx="2.2"/><path d="m5.5 7.6 1.7 1.7 3.3-3.4M5.5 11.5h5"/></svg>',
   workflows: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
+  overview: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
+  tasks: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
 };
-const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
+const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>Hornbook</span>';
 
 // DH-1018: what a person can do from a project checkout, each with one plain line.
 const HELP_COMMANDS = [
@@ -71,38 +75,50 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 // The page style: the base rules, then each view's own `style`.
 const BASE_STYLE = `
-:root{color-scheme:light dark;--bg:#f3f6fb;--panel:#fff;--panel-2:#eef2f8;--line:#dbe2ec;--text:#111827;--muted:#4b5563;--accent:#1d4ed8;--accent-soft:#e3ecfd;--warn:#92400e;--warn-bg:#fef3c7;--radius:14px;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.04);--lift:0 4px 14px rgba(16,24,40,.08);--dot:#64748b}
+:root{color-scheme:light dark;--bg:#f5f6f8;--panel:#fff;--panel-2:#f3f4f6;--line:#e5e7eb;--text:#111827;--muted:#6b7280;--accent:#2563eb;--accent-soft:#eff6ff;--warn:#b45309;--warn-bg:#fef3c7;--radius:10px;--shadow:0 1px 2px rgba(16,24,40,.05);--lift:0 4px 12px rgba(16,24,40,.08);--dot:#64748b}
 @media (prefers-color-scheme: dark){:root{--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--warn:#fbbf6a;--warn-bg:#33270f;--shadow:0 1px 2px rgba(0,0,0,.5);--lift:0 6px 18px rgba(0,0,0,.45);--dot:#8b97a7}}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
-body{background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
-.app{display:grid;grid-template-columns:256px minmax(0,1fr);min-height:100vh}
-.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:22px 16px 18px;display:flex;flex-direction:column;gap:20px}
-.brand{display:flex;align-items:center;gap:10px;padding:0 6px;font-size:21px;font-weight:700;letter-spacing:-.02em}
-.brand-mark{flex:none;width:26px;height:26px;color:var(--accent)}
-.project-switcher{display:flex;flex-direction:column;gap:6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
-.project-switcher select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);box-shadow:var(--shadow);font:inherit;font-size:14px;text-transform:none;letter-spacing:0}
-.project-note{font-size:13px;color:var(--muted);margin:0;padding:8px 10px;background:var(--panel-2);border-radius:10px}
-.sections{display:flex;flex-direction:column;gap:4px}
-.section-link{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;color:var(--muted);text-decoration:none;font-weight:550}
-.section-link .icon{flex:none;width:18px;height:18px}
-.section-link:hover{background:var(--panel-2);color:var(--text)}
-.section-link.on{background:var(--accent-soft);color:var(--accent);font-weight:650}
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
+.brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-size:17px;font-weight:700;letter-spacing:-.01em}
+.brand-mark{flex:none;width:24px;height:24px;color:var(--accent)}
+.project-switcher{display:flex;flex-direction:column;gap:5px;padding:0 4px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.project-switcher select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:13px;font-weight:500;text-transform:none;letter-spacing:0}
+.project-note{font-size:13px;color:var(--muted);margin:0 4px;padding:7px 9px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px}
+.sections{display:flex;flex-direction:column;gap:2px}
+.section-link{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:500}
+.section-link .icon{flex:none;width:16px;height:16px}
+a.section-link:hover{background:var(--panel-2);color:var(--text)}
+.section-link.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.section-link.off{opacity:.5;cursor:default}
 .side-heading{margin:0 0 6px;padding:0 10px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .menu{display:flex;flex-direction:column;gap:2px}
-.menu-link{padding:7px 12px;border-radius:10px;color:var(--accent);text-decoration:none;word-break:break-word}
+.menu-link{padding:6px 10px;border-radius:8px;color:var(--accent);text-decoration:none;word-break:break-word}
 .menu-link:hover{background:var(--panel-2)}
-.console{margin-top:auto;padding-top:14px;border-top:1px solid var(--line);font-size:13px}
-.console a,.console-unavailable{display:flex;align-items:center;gap:8px;padding:6px 10px}
-.console-link{text-decoration:none;font-weight:550}
-.console-unavailable{color:var(--muted)}
-.main{padding:clamp(20px,3vw,40px);width:100%;min-width:0;overflow-wrap:anywhere}
-h1{font-size:clamp(26px,2.6vw,34px);line-height:1.15;letter-spacing:-.025em;font-weight:750;margin:0 0 6px}
-h2{font-size:17px;letter-spacing:-.01em;margin:0 0 12px}
+.side-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:2px;font-size:13px}
+.address{padding:4px 10px;color:var(--muted);font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
+.foot-link,.console-link,.console-unavailable{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:500}
+.foot-link:hover,.console-link:hover{background:var(--panel-2);color:var(--text)}
+.foot-link.on{background:var(--accent-soft);color:var(--accent)}
+.content{display:flex;flex-direction:column;min-width:0}
+.topbar{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px clamp(20px,3vw,32px);background:var(--panel);border-bottom:1px solid var(--line)}
+.breadcrumb{margin:0;color:var(--muted);overflow-wrap:anywhere}
+.breadcrumb a{color:var(--muted);text-decoration:none}
+.breadcrumb [aria-current]{color:var(--text);font-weight:600}
+.counters{display:flex;flex-wrap:wrap;gap:8px}
+.counter{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
+.counter::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.counter.running{color:var(--accent)}
+.counter.amber{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
+.main{padding:clamp(20px,3vw,32px);width:100%;min-width:0;overflow-wrap:anywhere}
+h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 4px}
+h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .badge{display:inline-block;margin-left:8px;padding:2px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:650;letter-spacing:0;vertical-align:middle}
-.lead{color:var(--muted);margin:0 0 26px}
+.lead{color:var(--muted);margin:0 0 22px}
 .crumb{font-size:13px;color:var(--muted);margin:0 0 14px}
 .crumb a{text-decoration:none;font-weight:550}
 .needs-you{margin:0 0 28px;padding:18px 20px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
@@ -170,7 +186,7 @@ h2{font-size:17px;letter-spacing:-.01em;margin:0 0 12px}
 .help dt{margin:12px 0 2px}
 .help dd{margin:0;color:var(--muted)}
 .help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.console{margin:0;border:0;padding:0}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
+@media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.side-foot{margin:0;border:0;padding:0;flex-direction:row;flex-wrap:wrap;align-items:center}.topbar{position:static;flex-wrap:wrap}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
 `;
 
 // DH-1018: Help answers the person already using the page and describes the native page: its views, project selection,
@@ -306,25 +322,44 @@ function decisionPage(project, id) {
   return found;
 }
 
+// DH-1259: All projects stays inactive until an All projects view exists (DH-1260).
 function switcher(projects, current, view, views) {
   if (projects.length < 2) return '';
   const target = (p) => `/p/${encodeURIComponent(p.key)}/${views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'backlog'}`;
   const options = projects.map((p) => `<option value="${escape(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)} (${escape(p.release)})</option>`).join('');
-  return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${options}</select></label>`;
+  return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)"><option disabled>All projects</option>${options}</select></label>`;
 }
 
-function shell(projects, current, view, content, { consoleUrl, views }) {
+// DH-1259: the nav reads in the mockup order. An entry whose view is not registered yet is shown inactive, not as a link,
+// until its task registers it (Overview DH-1260, Tasks DH-1262); any other labelled view follows. Help sits in the footer.
+const NAV_ORDER = ['overview', 'backlog', 'tasks', 'docs', 'decisions', 'workflows', 'metrics', 'improvements'];
+const PENDING_NAV = { overview: { label: 'Overview', icon: ICONS.overview }, tasks: { label: 'Tasks', icon: ICONS.tasks } };
+const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
+
+function nav(views, view, key) {
+  const listed = views.filter((v) => v.label && v.id !== 'help');
+  const byId = new Map(listed.map((v) => [v.id, v]));
+  const entries = [...NAV_ORDER.map((id) => byId.get(id) ?? PENDING_NAV[id]).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
+  return entries.map((v) => (v.route
+    ? `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="/p/${key}/${encodeURIComponent(v.id)}">${v.icon} ${escape(v.label)}</a>`
+    : `<span class="section-link off" aria-disabled="true">${v.icon} ${escape(v.label)}</span>`)).join('\n');
+}
+
+function shell(projects, current, view, content, { consoleUrl, views, pagePort, running }) {
   const key = encodeURIComponent(current.key);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   const consoleLink = consoleUrl
     ? `<a class="console-link" href="${escape(consoleUrl)}">${ICONS.console} Archon console</a>`
     : `<span class="console-unavailable">${ICONS.console} Archon console unavailable</span>`;
   const projectLine = projects.length < 2 ? `<p class="project-note">${escape(current.name)} (${escape(current.release)})</p>` : '';
+  const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
+  const needYou = projects.reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
+  const counters = `${running === null ? '' : `<span class="counter running">${running} running</span>`}<span class="counter amber">${needYou} need you</span>`;
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>hb ui — ${escape(current.name)}</title>
+<title>Hornbook — ${escape(current.name)}</title>
 ${NOTICE}
 <style>${BASE_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}</style></head>
 <body>
@@ -334,12 +369,19 @@ ${BRAND}
 ${switcher(projects, current, view, views)}
 ${projectLine}
 <nav class="sections" aria-label="Views">
-${views.filter((v) => v.label).map((v) => `<a class="section-link${(v.on ?? [v.id]).includes(view) ? ' on' : ''}" href="/p/${key}/${encodeURIComponent(v.id)}">${v.icon} ${escape(v.label)}</a>`).join('\n')}
+${nav(views, view, key)}
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
-<div class="console">${consoleLink}</div>
+<footer class="side-foot">
+<span class="address">127.0.0.1:${pagePort}</span>
+<a class="foot-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${ICONS.help} Help</a>
+${consoleLink}
+</footer>
 </aside>
+<div class="content">
+<header class="topbar"><p class="breadcrumb"><a href="/p/${key}/backlog">${escape(current.name)}</a> / <span aria-current="page">${escape(here)}</span></p><div class="counters">${counters}</div></header>
 <main class="main">${content}</main>
+</div>
 </div>
 </body></html>`;
 }
@@ -518,9 +560,9 @@ const send = (res, status, body, method) => {
 };
 
 // DH-1256: Backlog, task detail and Help stay here, described by the same descriptor shape as the registered views
-// (see src/ui-views.mjs). Backlog is first in the nav and Help last; a task page keeps the Backlog link on.
+// (see src/ui-views.mjs). The Backlog is the nav's Board (DH-1259); a task page keeps it on.
 const BACKLOG_VIEW = {
-  id: 'backlog', label: 'Backlog', icon: ICONS.backlog, on: ['backlog', 'task'],
+  id: 'backlog', label: 'Board', icon: ICONS.backlog, on: ['backlog', 'task'],
   help: "<strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top.",
   route: ({ project, parts }) => (parts[2] === 'backlog' && parts.length === 3 ? backlogView(project) : null),
 };
@@ -572,6 +614,24 @@ const WORKFLOWS_VIEW = {
 };
 const PAGE_IDS = ['backlog', 'task', 'workflows', 'improvements', 'decisions', 'decision', 'help'];
 
+// DH-1259: the top bar's running counter: the active runs of every named project from one console read, bounded by
+// `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter absent, when the console
+// cannot be read; a project with no registered codebase counts none.
+const COUNT_REUSE_MS = 15000;
+function runningCount(state) {
+  const now = state.now().getTime();
+  if (state.running && now - state.running.at < COUNT_REUSE_MS) return state.running.value;
+  const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, fetchImpl: state.fetchImpl, limits: { ...(state.limits ?? LIMITS), timeoutMs: state.countMs } };
+  const unread = (live) => live.legacy || live.unavailable.some((u) => u.reason !== NO_CODEBASE);
+  const count = Promise.all(state.projects.map((p) => liveRuns(p, ctx, readJournal(p.dir))))
+    .then((lives) => (lives.some(unread) ? null : lives.reduce((n, live) => n + live.runs.filter((x) => ACTIVE.has(x.status)).length, 0)))
+    .catch(() => null);
+  const late = new Promise((resolve) => { setTimeout(resolve, state.countMs, null).unref(); });
+  const value = Promise.race([count, late]);
+  state.running = { at: now, value };
+  return value;
+}
+
 // The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/<view>...` is answered by
 // the first view whose route returns a body. No path is read from disk.
 function handler(state) {
@@ -592,9 +652,10 @@ function handler(state) {
       if (!project) return send(res, 404, '<!doctype html><p>No such project.</p>', method);
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/backlog`);
       const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
+      const running = runningCount(state);
       for (const view of state.views) {
         const body = await view.route({ project, parts, query: url.searchParams, ctx, metrics: state.metrics });
-        if (typeof body === 'string') return send(res, 200, shell(projects, project, view.id, body, { consoleUrl: state.consoleUrl, views: state.views }), method);
+        if (typeof body === 'string') return send(res, 200, shell(projects, project, view.id, body, { consoleUrl: state.consoleUrl, views: state.views, pagePort: port, running: await running }), method);
       }
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
@@ -612,7 +673,7 @@ export async function openUi(named = [], options = {}) {
     consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
-    consoleWaitMs = 5000, pollMs = 50,
+    consoleWaitMs = 5000, pollMs = 50, countMs = 500,
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
@@ -629,7 +690,7 @@ export async function openUi(named = [], options = {}) {
   }
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null };
   state.views = [BACKLOG_VIEW, TASK_VIEW, WORKFLOWS_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, helpView(state)];
   const started = [];
   const pageRecords = [];

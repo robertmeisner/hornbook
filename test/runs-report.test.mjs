@@ -91,6 +91,7 @@ const journal = () => {
 };
 const calculateReportOf = async (content, records, days) => (await import('../src/runs.mjs')).calculateReport(content, records, { days, end: '2026-11-07' });
 const FIRST = { nodes: { 'review-r1': 'completed' } };
+const PROFILES = 'Day | Workflow | Profile | Runs | Passed | Median wall ms | USD | Input (all) | Cached | Non-cached | Output';
 const BUILDS = 'Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Not applicable | Harness | Provider | Task | Unclassified';
 
 test('release rows count builds, first-time passes, pauses and blocks by the release of the last verdict line', async () => {
@@ -167,7 +168,7 @@ test('selftest runs are counted apart as passed, probe blocks or other and never
   assert.equal(releases[0].builds, 0); assert.equal(releases[0].blocked, 0);
 });
 
-test('the printed report ends with the Builds and Selftest tables, after the earlier tables unchanged', async () => {
+test('the printed report holds the Builds and Selftest tables, then the profile table, after the earlier tables unchanged', async () => {
   const { formatReport } = await import('../src/runs.mjs');
   const j = journal();
   j.add('a', 'hornbook-task', 'passed', FIRST, { release: 'rel-9' });
@@ -191,11 +192,15 @@ test('the printed report ends with the Builds and Selftest tables, after the ear
     'Release | Passed | Probe blocks | Other',
     'rel-9 | 1 | 0 | 0',
     'rel-10 | 0 | 1 | 0',
+    '',
+    PROFILES,
+    '2026-11-07 | hornbook-selftest | unknown | 2 | 1 | – | – | – | – | – | –',
+    '2026-11-07 | hornbook-task | unknown | 5 | 2 | – | – | – | – | – | –',
   ]);
   assert.equal(text[0], 'Runs 2026-11-07 to 2026-11-07 UTC; 0 not reported; 0 unreadable lines');
   assert.equal(text[at - 1], '');
-  // With no runs both tables still print their headers.
-  assert.deepEqual(formatReport(await journal().report()).split('\n').slice(-4), ['', BUILDS, '', 'Release | Passed | Probe blocks | Other']);
+  // With no runs every table still prints its header.
+  assert.deepEqual(formatReport(await journal().report()).split('\n').slice(-6), ['', BUILDS, '', 'Release | Passed | Probe blocks | Other', '', PROFILES]);
 });
 
 test('hb runs report --json carries the release rows read from local records', () => {
@@ -209,5 +214,103 @@ test('hb runs report --json carries the release rows read from local records', (
     const [row] = JSON.parse(json.stdout).releases;
     assert.deepEqual([row.release, row.builds, row.blocked, row.causes.harness], ['hornbook-1.2.3', 1, 1, 1]);
     assert.match(run().stdout, /\nhornbook-1\.2\.3 \| 1 \| 0 \| 0 \| 0 \| 1 \| 0 \| 0 \| 1 \| 0 \| 0 \| 0(\n|$)/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// DH-1174: the recorded-profile table, record identity and the two ends of a quota handoff.
+const measured = (input, usd) => ({ completedAt: '2026-11-07T08:01:00Z', costUsd: usd, tokens: { run: { input, cacheRead: input / 4, output: input / 10 } } });
+// One run: its journal verdict line, and a record that names the profile (or none, as a legacy run does).
+function profiled() {
+  const records = new Map(); const lines = [];
+  const add = (id, workflow, verdict, profile, extra = {}, day = '2026-11-07') => {
+    lines.push(JSON.stringify({ run: id, workflow, verdict }));
+    records.set(id, { workflow, startedAt: `${day}T08:00:00Z`, ...(profile && { profile: { id: profile } }), ...extra });
+  };
+  return { records, lines, add, report: () => calculateReportOf(lines.join('\n'), records, '3') };
+}
+const rowOf = (data, day, workflow, profile) => data.profiles.find((p) => p.day === day && p.workflow === workflow && p.profile === profile);
+
+test('runs by recorded profile: separate profiles by UTC day and workflow, legacy and conflicting evidence as unknown', async () => {
+  const { formatReport } = await import('../src/runs.mjs');
+  const j = profiled();
+  j.add('a1', 'hornbook-task', 'passed', 'sub', measured(100, 2));
+  j.add('a2', 'hornbook-task', 'passed', 'sub', measured(200, 1.5));
+  j.add('b1', 'hornbook-task', 'blocked', 'work', measured(40, 0.5));
+  j.add('l1', 'hornbook-task', 'passed', null, measured(60, 1));
+  j.add('g1', 'hornbook-groom', 'passed', 'sub', {}, '2026-11-06');
+  // Host launch evidence and the record disagree: the run is unknown, never one of the two.
+  j.add('x1', 'hornbook-task', 'passed', 'sub', measured(10, 1));
+  j.lines.push(JSON.stringify({ run: 'x1', profile: { id: 'work' } }));
+  // Evidence only in the host launch line counts for its full run id; another run's prefix does not.
+  j.add('h1', 'hornbook-task', 'passed', null, measured(20, 1));
+  j.lines.push(JSON.stringify({ run: 'h1', profile: { id: 'work' } }), JSON.stringify({ run: 'h', profile: { id: 'sub' } }));
+  const data = await j.report();
+  assert.deepEqual(data.profiles.map((p) => [p.day, p.workflow, p.profile, p.runs]), [
+    ['2026-11-06', 'hornbook-groom', 'sub', 1],
+    ['2026-11-07', 'hornbook-task', 'sub', 2],
+    ['2026-11-07', 'hornbook-task', 'unknown', 2],
+    ['2026-11-07', 'hornbook-task', 'work', 2],
+  ]);
+  const sub = rowOf(data, '2026-11-07', 'hornbook-task', 'sub');
+  assert.equal(sub.passed, 2); assert.deepEqual(sub.usd, { value: 3.5, count: 2 }); assert.deepEqual(sub.input, { value: 300, count: 2 });
+  assert.deepEqual(sub.cached, { value: 75, count: 2 }); assert.deepEqual(sub.nonCached, { value: 225, count: 2 }); assert.deepEqual(sub.output, { value: 30, count: 2 });
+  assert.deepEqual(rowOf(data, '2026-11-07', 'hornbook-task', 'unknown').input, { value: 70, count: 2 });
+  const work = rowOf(data, '2026-11-07', 'hornbook-task', 'work');
+  assert.equal(work.passed, 1); assert.deepEqual(work.input, { value: 60, count: 2 });
+  // The earlier tables keep their totals and coverage: every run is still in them once.
+  assert.equal(data.rows.find((r) => r.workflow === 'hornbook-task').runs, 6);
+  const text = formatReport(data).split('\n');
+  assert.equal(text.filter((l) => l === PROFILES).length, 1);
+  const at = text.indexOf(PROFILES);
+  assert.ok(at > text.indexOf('Release | Passed | Probe blocks | Other'));
+  assert.equal(text[at + 1], '2026-11-06 | hornbook-groom | sub | 1 | 1 | – | – | – | – | – | –');
+  assert.equal(text.length, at + 5);
+});
+
+test('runs by recorded profile: a handoff successor shows alone until its source is report eligible, then each run once under its own profile', async () => {
+  const j = profiled();
+  // The source's verdict line is not written yet: only the successor is a report row.
+  j.records.set('src', { workflow: 'hornbook-task', startedAt: '2026-11-07T07:00:00Z', profile: { id: 'sub' }, ...measured(100, 2) });
+  j.add('succ', 'hornbook-task', 'passed', 'work', { ...measured(300, 1), continuation: { mode: 'handoff', sourceRun: 'src' } });
+  let data = await j.report();
+  assert.deepEqual(data.profiles.map((p) => [p.profile, p.runs]), [['work', 1]]);
+  assert.equal(data.notReported, 0);
+  // Once the source has its verdict line and its record, each end counts independently, once.
+  j.lines.unshift(JSON.stringify({ run: 'src', workflow: 'hornbook-task', verdict: 'paused' }));
+  data = await j.report();
+  assert.deepEqual(data.profiles.map((p) => [p.profile, p.runs, p.input.value, p.usd.value]), [['sub', 1, 100, 2], ['work', 1, 300, 1]]);
+  assert.equal(data.rows[0].runs, 2); assert.equal(data.rows[0].input.value, 400);
+});
+
+test('runs by recorded profile: a record naming another run, or no string, is only not reported with no measurements', async () => {
+  const { formatReport } = await import('../src/runs.mjs');
+  const j = profiled();
+  j.add('b', 'hornbook-task', 'passed', 'sub', { run: 'b', ...measured(100, 3) });
+  // Journal ids A and C both read B's record; a record whose run is not a string is no record of that run either.
+  j.lines.push(JSON.stringify({ run: 'A', workflow: 'hornbook-task', verdict: 'passed' }), JSON.stringify({ run: 'C', workflow: 'hornbook-task', verdict: 'passed' }));
+  j.records.set('A', j.records.get('b'));
+  j.records.set('C', { ...j.records.get('b'), run: 7 });
+  j.add('legacy', 'hornbook-task', 'passed', null, measured(60, 1));
+  j.add('same', 'hornbook-task', 'passed', 'work', { run: 'same', ...measured(40, 1) });
+  const data = await j.report();
+  assert.equal(data.notReported, 2);
+  const [row] = data.rows;
+  assert.equal(row.runs, 3); assert.deepEqual(row.input, { value: 200, count: 3 }); assert.deepEqual(row.usd, { value: 5, count: 3 });
+  assert.deepEqual(data.profiles.map((p) => [p.profile, p.runs, p.input.value]), [['sub', 1, 100], ['unknown', 1, 60], ['work', 1, 40]]);
+  assert.equal(data.steps.reduce((sum, s) => sum + s.runs, 0), 3);
+  assert.match(formatReport(data), /^Runs 2026-11-05 to 2026-11-07 UTC; 2 not reported;/);
+});
+
+test('runs by recorded profile: a journal alias of another run record on disk is counted only as not reported', async () => {
+  const { report } = await import('../src/runs.mjs');
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'runs-alias-'));
+  try {
+    fs.mkdirSync(path.join(dir, '.harness')); fs.mkdirSync(path.join(dir, 'b'));
+    fs.writeFileSync(path.join(dir, 'b', 'run-record.json'), JSON.stringify({ run: 'b', workflow: 'hornbook-task', startedAt: '2026-11-07T08:00:00Z', profile: { id: 'sub' }, costUsd: 3, tokens: { run: { input: 100, cacheRead: 0, output: 10 } } }));
+    fs.writeFileSync(path.join(dir, '.harness/runs.jsonl'), ['b', 'a'].map((run) => JSON.stringify({ run, workflow: 'hornbook-task', verdict: 'passed', artifacts: path.join(dir, 'b') })).join('\n'));
+    const data = report(dir, { end: '2026-11-07', days: '1' });
+    assert.equal(data.notReported, 1);
+    assert.deepEqual([data.rows[0].runs, data.rows[0].input.value, data.rows[0].usd.value], [1, 100, 3]);
+    assert.deepEqual(data.profiles.map((p) => [p.profile, p.runs, p.input.value]), [['sub', 1, 100]]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

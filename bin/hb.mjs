@@ -806,7 +806,27 @@ async function runRetainedCheck(snapshot, detail) {
     // A private route needs the marked host even for a read: the host's own reads assume its routing (DH-1076).
     if (!readOnly || config.alias !== 'origin') requireWorkflowPushGuard(snapshot, config);
   }
+  const before = costsFileState();
   process.exitCode = await runHost(snapshot);
+  refreshProfileCosts(before);
+}
+
+// The state of docs/costs.md (whether it exists, its inode and its digest), to see whether a retained host rewrote it.
+function costsFileState() {
+  const file = path.join(project, 'docs/costs.md');
+  try { return { ino: fs.statSync(file, { bigint: true }).ino, digest: createHash('sha256').update(fs.readFileSync(file)).digest('hex') }; }
+  catch { return null; }
+}
+
+// A retained host knows only docs/costs.md. When its check rewrote that file, refresh the marked docs/costs-profiles.md
+// under the cost lock; a failure is one stderr line and never changes the check's exit code.
+function refreshProfileCosts(before) {
+  try {
+    const after = costsFileState();
+    if (before?.digest === after?.digest && before?.ino === after?.ino) return;
+    const c = updateCostRecord(project, undefined, undefined, undefined, undefined, undefined, { only: 'profiles' });
+    if (c.error) console.error(`docs/costs-profiles.md was not refreshed: ${c.error}`);
+  } catch (e) { console.error(`docs/costs-profiles.md was not refreshed: ${e.message.split('\n')[0]}`); }
 }
 
 // DH-688: a run whose verdict was just recorded gives back its worktree, branch and baseline checkouts, unless something

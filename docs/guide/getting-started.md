@@ -287,6 +287,8 @@ git push hb-private main
 
 The `step boundary` row reports whether the installed release, Linux host and dedicated Codex profile can run a protected code recheck. A maintainer selects it explicitly on a fresh recheck. Ordinary launches and console starts use their usual provider access. [Protected code rechecks](runs.md#protected-code-rechecks)
 
+On a profiled release `hb doctor` also prints a `Provider profiles (release <id>): <ids>` line, the first id being the default, then one line per account route with `ready`, `unavailable` or `unknown` and its recorded quota reset or `reset unknown`; when the release or its roster fails verification it prints `Provider profiles: unavailable (<reason>)` and runs no probe. The checks are bounded local reads that never sign in or start a run. A release without profiles prints neither.
+
 Run `hb doctor` after the push. The header lines in the test copy:
 
 ```

@@ -27,6 +27,7 @@ import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '
 import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
+import { replayRuns, replayText } from '../src/replay.mjs';
 import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
 import { formatView, parseView, viewReport } from '../src/metrics-cohorts.mjs';
 import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
@@ -217,6 +218,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     ledger then needs for it. The lane ends once no receipt is owed
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
+  replay [--limit <n>] [--release <id>] [--json]
+    re-derive the newest recorded runs' verdicts under a release's gates; exit 1 when one differs; read only
   metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]
     compare recorded runs across two adjacent UTC periods, or the periods either side of a named change, per model cohort and never pooled;
     --view sets cohorts side by side on purpose (cross-cohort comparison)
@@ -394,6 +397,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
 const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
+  replay: 'hb replay [--limit <n>] [--release <id>] [--json]',
   metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
   extract: 'hb extract <folder>',
@@ -440,6 +444,7 @@ const HELP = {
 const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
+  replay: 'hb replay --release <candidate-release-id> --json',
   metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day; hb metrics --view effort-ladder --step hornbook-task.review --model claude/claude-opus-5-5',
   init: 'hb init --local-remote --as claude:setup',
   extract: 'hb extract ../acme-harness (prints the steps; run them from the project root)',
@@ -504,7 +509,7 @@ try {
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
-    limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
+    limit: { type: 'string' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
@@ -924,6 +929,13 @@ const commands = {
     if (args.length !== 1 || args[0] !== 'report') throw new Error('usage: hb runs report [--days <n>] [--end <date>] [--json]');
     const result = report(project, { days: opts.days, end: opts.end });
     if (opts.json) show(result); else console.log(formatReport(result));
+  },
+  replay: () => {
+    if (args.length) throw new Error(`usage: ${HELP.replay}`);
+    if (opts.limit !== undefined && !/^[1-9]\d*$/.test(opts.limit)) throw new Error(`--limit needs a positive whole number, not "${opts.limit}"`);
+    const result = replayRuns(project, { limit: Number(opts.limit ?? 20), release: opts.release });
+    if (opts.json) show(result); else console.log(replayText(result));
+    if (!result.ok) process.exitCode = 1;
   },
   init: () => {
     const result = initProject(project, { localRemote: opts['local-remote'], as: opts.as });

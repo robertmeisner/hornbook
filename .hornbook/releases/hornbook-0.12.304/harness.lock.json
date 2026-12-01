@@ -1,0 +1,197 @@
+{
+  "lockVersion": 1,
+  "name": "hornbook",
+  "fingerprint": "604d1ed6e430e0a0027a086ced6bdc23e72d9a643494217b4931f1b2dd03c675",
+  "components": {
+    "archon": {
+      "kind": "tool",
+      "source": {
+        "type": "github-release",
+        "repo": "coleam00/Archon",
+        "constraint": "0.17.2"
+      },
+      "version": "0.17.2",
+      "tag": "v0.17.2",
+      "commit": "a6086a0e04f6be0bd73d596cb7923611f1cdea91",
+      "assets": {
+        "win32-x64": {
+          "name": "archon-windows-x64.exe",
+          "sha256": "fbab83963b09a036fe732aca8f27eeff15fc70ea2e2c4b8555e5f79ac718e77b"
+        },
+        "linux-x64": {
+          "name": "archon-linux-x64",
+          "sha256": "27d9407438ae16061e3367e31b84ec5a48fdfdaf3cab4908b911a371352f68b3"
+        },
+        "darwin-arm64": {
+          "name": "archon-darwin-arm64",
+          "sha256": "f7c8568d9febdb058d6ccf4f469379f739fc3fea5facaedae173bf4d33d3f62f"
+        }
+      },
+      "license": "MIT"
+    },
+    "rtk": {
+      "kind": "tool",
+      "source": {
+        "type": "github-release",
+        "repo": "rtk-ai/rtk",
+        "constraint": "1.3.0"
+      },
+      "version": "1.3.0",
+      "tag": "v1.3.0",
+      "commit": "b3693b49c56ce2bf8d6529600a8a586345a6f226",
+      "assets": {
+        "win32-x64": {
+          "name": "rtk-oss-x86_64-pc-windows-msvc.zip",
+          "sha256": "dafffdafcaf7213a5ce125e5d1ffe17207ce93bbb7b69214199b0bef11dc1341"
+        },
+        "linux-x64": {
+          "name": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a"
+        },
+        "darwin-arm64": {
+          "name": "rtk-oss-aarch64-apple-darwin.tar.gz",
+          "sha256": "a6c8188d84e0f412418748febb2fe9ae819bf79974d7822384b072a7f9de10fc"
+        }
+      },
+      "license": "Apache-2.0"
+    },
+    "ponytail": {
+      "kind": "plugin",
+      "source": {
+        "type": "git",
+        "repo": "DietrichGebert/ponytail",
+        "constraint": "5.3.3"
+      },
+      "include": [
+        ".claude-plugin/plugin.json",
+        "LICENSE",
+        "package.json",
+        "hooks/claude-codex-hooks.json",
+        "hooks/ponytail-activate.js",
+        "hooks/ponytail-config.js",
+        "hooks/ponytail-instructions.js",
+        "hooks/ponytail-mode-tracker.js",
+        "hooks/ponytail-runtime.js",
+        "hooks/ponytail-subagent.js",
+        "skills/ponytail",
+        "skills/ponytail-review"
+      ],
+      "version": "5.3.3",
+      "tag": "v5.3.3",
+      "commit": "7801d061243d7b753bad0e0b3c057cd250b11755",
+      "treeSha256": "6726d3df1276b2879010edd05116ad4208f88efd6eac2b3915cd6dc7f7d5e4d9",
+      "license": "MIT"
+    },
+    "egm": {
+      "kind": "plugin",
+      "source": {
+        "type": "git",
+        "repo": "google/elephant-goldfish-model",
+        "constraint": "0.1.1"
+      },
+      "include": [
+        ".claude-plugin/plugin.json",
+        ".claude-plugin/agents",
+        "LICENSE",
+        "agents",
+        "docs/claude.md",
+        "docs/harnesses.md",
+        "resources",
+        "skills"
+      ],
+      "version": "0.1.1",
+      "tag": "v0.1.1",
+      "commit": "dea7761de06ce5b51c177ebb9bba0469f24af5a4",
+      "treeSha256": "967b4dd68830f8e0718ed260f55dfe99b6d4a001d6839a56dfdbdd8626f9f498",
+      "license": "Apache-2.0"
+    },
+    "core": {
+      "kind": "plugin",
+      "source": {
+        "type": "local",
+        "path": "../../components/core"
+      },
+      "version": "local-721381cc7509",
+      "snapshot": "content",
+      "treeSha256": "721381cc750985fd5da0575a8ccef7ae9caecf28eeec6a6da4cc32fbd831c34c",
+      "license": "project"
+    },
+    "read-guard": {
+      "kind": "plugin",
+      "source": {
+        "type": "local",
+        "path": "../../components/hb-read-guard"
+      },
+      "version": "local-49aa0390029b",
+      "snapshot": "content",
+      "treeSha256": "49aa0390029b458cc0e3c943e4bf707dbca1a06d44b735c1e8c645cd45b4fa76",
+      "license": "project"
+    },
+    "shell-guard": {
+      "kind": "plugin",
+      "source": {
+        "type": "local",
+        "path": "../../components/hb-shell-guard"
+      },
+      "version": "local-017788d081cc",
+      "snapshot": "content",
+      "treeSha256": "017788d081ccf7c86b8d1da1ce298771e006e96c304cca6a6fb2791bd91cabb6",
+      "license": "project"
+    },
+    "policy": {
+      "kind": "policy",
+      "source": {
+        "type": "local",
+        "path": "../../components/policy"
+      },
+      "version": "local-1950fc3a1343",
+      "snapshot": "content",
+      "treeSha256": "1950fc3a1343cef86061d2ba5cac95312ffe66e38e3b518a8b28349cf1ab0794",
+      "license": "project"
+    },
+    "backlog": {
+      "kind": "backlog",
+      "source": {
+        "type": "local",
+        "path": "../../components/backlog"
+      },
+      "version": "local-b9db3402a808",
+      "snapshot": "content",
+      "treeSha256": "b9db3402a808003567a1c7b3f982c2393262ea8c7ae5c330f7f1f63b5680962b",
+      "license": "project"
+    },
+    "delivery": {
+      "kind": "plugin",
+      "source": {
+        "type": "local",
+        "path": "../../components/delivery"
+      },
+      "version": "local-fd57d070d0c2",
+      "snapshot": "content",
+      "treeSha256": "fd57d070d0c28fcb099bdab917f3be1f26bd88c516dbd17b5a2be46e18a487d3",
+      "license": "project"
+    },
+    "workflows": {
+      "kind": "workflows",
+      "source": {
+        "type": "local",
+        "path": "../../components/workflows"
+      },
+      "version": "local-6a376ecfcacc",
+      "snapshot": "content",
+      "treeSha256": "6a376ecfcacc2483c44a5b7bef37c06ce2b9c71937bf705352f7f2a22cfdae2d",
+      "license": "project"
+    },
+    "authoring": {
+      "kind": "skills",
+      "source": {
+        "type": "local",
+        "path": "../../components/authoring"
+      },
+      "version": "local-648d4ba280ae",
+      "snapshot": "content",
+      "treeSha256": "648d4ba280ae5f2ef504b8d815d7a058cde13811a75563dd20e13375dffbede3",
+      "license": "project"
+    }
+  }
+}

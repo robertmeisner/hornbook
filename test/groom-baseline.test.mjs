@@ -254,7 +254,7 @@ test('DH-870 controlled groom and all adoption records keep literal bytes', asyn
   const options = { release: 'literal-groom', seconds: 30, tiers, checkSetup };
   const digest = text => createHash('sha256').update(text).digest('hex');
   const contract = { project: fs.realpathSync(runs), checks: config, tiers, execution: execution(), release: options.release, baseline, tier: 'quick', checkSetup };
-  const entry = { name: 'bytes', exitCode: 0, timedOut: false, log: digest('bytes').slice(0, 16) + '.log', sha256: digest('check\n'), durationMs: 0, loadAverage: null };
+  const entry = { name: 'bytes', exitCode: 0, timedOut: false, log: digest('bytes').slice(0, 16) + '.log', sha256: digest('check\n'), durationMs: 0, loadAverage: 7 };
   const setupProof = { command: checkSetup, exitCode: 0, timedOut: false, durationMs: 0, log: 'check-setup.log', sha256: digest('setup\n') };
   const fresh = { contract, checks: [entry], setup: { exitCode: 0, timedOut: false, sha256: digest('baseline\n') }, checkSetup: setupProof, repair: null, red: [] };
   const runControlled = opts => {

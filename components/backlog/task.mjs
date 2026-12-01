@@ -21,6 +21,7 @@ import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindin
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, improvementAnswers, improvementRequest, judgeCause, oneLine, receiptCite, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
+import { REVIEW_FILE, cycleOf, fold, nextReviewId, parseQuestions, readReviews, validateReview } from './lib/goals.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { assertStoreSeparate, lockName, manifestName, prospectiveRealpath, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile, within } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
@@ -712,6 +713,26 @@ function appendNote(raw, line) {
   return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
 }
 
+// An improvement idea with the same `Cause:` line or title, or undefined. The check is exact and covers every open task,
+// and every task the PO closed as declined, duplicate or not-a-fit, so that idea is not filed again; one closed as obsolete may come back.
+const improvementDuplicate = (model, line, title) => [...openTasks(model), ...byOrdinal(model).filter((t) => model.derived(t.id).closed && model.derived(t.id).closed.kind !== 'obsolete')]
+  .find((t) => [].concat(t.meta.labels ?? []).includes('improvement') && (t.sections.description.split('\n').includes(line) || t.meta.title === title));
+
+// Files one improvement idea in one ledger write unless a duplicate holds its cause or title, checked again on the tip it writes to.
+function fileIdea(opts, actor, { title, description, cause, sourceTask }) {
+  let raced = null;
+  const res = write(opts, actor, (m) => {
+    raced = improvementDuplicate(m, `Cause: ${cause}`, title)?.id ?? null;
+    if (raced) return null;
+    const { id, change } = newIdea(m, { title, description, labels: ['improvement'], sourceTask });
+    return { message: `Improvement ${id}: ${cause}`, result: id, changes: [change] };
+  });
+  return raced ? { filed: false, reason: 'duplicate', task: raced } : { filed: true, task: res.result, ledger: res.commit };
+}
+
+// The write of a lesson: one dated line in a task's Implementation Notes.
+const lessonPlan = (t, date, text) => ({ message: `Lesson for ${t.id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: ${text}`)]] });
+
 // hb task intake: at most INTAKE_READ events read and INTAKE_FILED filed per call, each body cut at INTAKE_BODY characters.
 // shortcut: the limits are constants, as hb pump's are; make them options when a project needs others.
 const INTAKE_READ = 100;
@@ -904,6 +925,67 @@ const optimisation = {
     const head = `half-life ${days} days, from ${source === 'release' ? `the active release ${release}` : 'the default (the active release sets none)'}`;
     print(opts, { ledger: model.commit, halfLifeDays: days, halfLifeSource: source, release, now: model.now, entries: rows },
       () => [head, ...(rows.length ? rows.map(row) : ['no active entries'])].join('\n'));
+  },
+};
+
+// --- goal questions: the rules are in lib/goals.mjs; a review is one ledger commit that appends one line, then one write per weak answer ---
+
+const projectFile = (rel) => { try { return fs.readFileSync(path.join(call.project, rel), 'utf8'); } catch { return null; } };
+const goalQuestions = () => parseQuestions(projectFile('docs/goals.md'));
+// The cycle hb build --bump moves: major.minor of the project manifest's version, or null when it has none.
+function currentCycle() {
+  try { return cycleOf(JSON.parse(projectFile(manifestName(call.project)) ?? '{}').version); } catch { return null; }
+}
+
+// A weak answer's lesson on an open task; a missing or ended task is not filed and writes nothing.
+function goalLesson(opts, actor, id, date, text) {
+  let reason = null;
+  write(opts, actor, (model) => {
+    const t = model.tasks.get(id);
+    reason = !t ? 'no such task' : openTasks(model).some((o) => o.id === id) ? null : 'task not open';
+    return reason ? null : lessonPlan(t, date, text);
+  });
+  return reason ? { filed: false, reason, task: id } : { filed: true, lesson: true, task: id };
+}
+
+const goalCommands = {
+  show(opts) {
+    const model = load(opts);
+    const data = { ledger: model.commit, cycle: currentCycle(), ...fold(goalQuestions(), readReviews(model.files.get(REVIEW_FILE))) };
+    const last = data.lastReview;
+    print(opts, data, () => [
+      `cycle ${data.cycle ?? 'unknown'}; last review ${last ? `${last.id} ${last.time} by ${last.actor} in cycle ${last.cycle ?? 'unknown'}` : 'none'}`,
+      ...(data.questions.length ? data.questions.map((q) => `${q.id} ${q.answer ? `${q.answer} ${q.date}` : 'unanswered'}  ${q.question}\n      check: ${q.check}${q.evidence ? `\n      evidence: ${q.evidence}` : ''}`)
+        : ['docs/goals.md has no goal questions']),
+    ].join('\n'));
+  },
+
+  // Records first, in one commit that is never undone; then each partly or no answer gets a lesson (--add-to) or an idea.
+  review(opts) {
+    const questions = goalQuestions();
+    const { answers, addTo } = validateReview(questions, opts.answer, opts.addTo);
+    for (const a of answers) a.evidence = scrub(a.evidence).replace(/\s+/g, ' ').trim();
+    const actor = makeActor(opts, call.env);
+    const cycle = currentCycle();
+    const res = write(opts, actor, (model, files) => {
+      if (!model.commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
+      if (!Number.isFinite(Date.parse(model.now))) throw new Error(`not a date or time: ${model.now}`);
+      const text = files.get(REVIEW_FILE) ?? '';
+      const ev = { id: nextReviewId(readReviews(text)), time: new Date(model.now).toISOString(), actor: actor.id, cycle, answers };
+      return { message: `Goal review ${ev.id}`, result: ev, changes: [[REVIEW_FILE, `${text}${JSON.stringify(ev)}\n`]] };
+    });
+    const ev = res.result;
+    const byId = new Map(questions.map((q) => [q.id, q]));
+    const results = ev.answers.flatMap((a) => {
+      const q = byId.get(a.id), target = addTo.get(a.id), head = { question: a.id, answer: a.answer };
+      if (a.answer === 'yes') return target ? [{ ...head, filed: false, reason: 'answered yes', task: target }] : [];
+      if (target) return [{ ...head, ...goalLesson(opts, actor, target, ev.time.slice(0, 10), `Goal review ${ev.id}: ${a.id} ${a.answer}, ${q.question} Evidence: ${a.evidence}`) }];
+      const description = [`Goal review ${ev.id} by ${ev.actor} answered ${a.id} ${a.answer}: ${q.question}`, '', `Evidence: ${a.evidence}`, '', `Check: ${q.check}`, '', `Cause: goal-review:${a.id}`].join('\n');
+      return [{ ...head, ...fileIdea(opts, actor, { title: `Goal review ${a.id}: ${q.question}`, description, cause: `goal-review:${a.id}` }) }];
+    });
+    if (results.some((r) => !r.filed)) call.status = 1;
+    print(opts, { id: ev.id, ledger: res.commit, cycle, results }, () => [`recorded ${ev.id}${cycle ? ` in cycle ${cycle}` : ''}`,
+      ...results.map((r) => `${r.question} ${r.answer}: ${r.filed ? `${r.lesson ? 'lesson on' : 'filed'} ${r.task}` : `not filed (${r.reason}, ${r.task})`}`)].join('\n'));
   },
 };
 
@@ -1914,12 +1996,9 @@ const commands = {
     const description = text.split('\n').includes(line) ? text : `${text}\n\n${line}`;
     const runs = String(opts.run ?? '').split(',').filter(Boolean);
     const reply = (data) => print(opts, data, data.filed ? `filed ${data.task}` : `not filed (${data.reason}${data.task ? ` ${data.task}` : ''})`);
-    // The check is exact and covers every open task, and every task the PO closed as declined, duplicate or not-a-fit,
-    // so that idea is not filed again; one closed as obsolete may come back. Jev's choice is limited to the first 40 open tasks.
-    const duplicate = (model) => [...openTasks(model), ...byOrdinal(model).filter((t) => model.derived(t.id).closed && model.derived(t.id).closed.kind !== 'obsolete')].find((t) => [].concat(t.meta.labels ?? []).includes('improvement')
-      && (t.sections.description.split('\n').includes(line) || t.meta.title === title));
+    // Jev's choice is limited to the first 40 open tasks.
     const model = load(opts);
-    const dup = duplicate(model);
+    const dup = improvementDuplicate(model, line, title);
     if (dup) return reply({ filed: false, reason: 'duplicate', task: dup.id });
     let jevFallback;
     if (opts.judge) {
@@ -1946,15 +2025,8 @@ const commands = {
       if (judged.fallback) jevFallback = 'jev-fallback';
       else if (judged.verdict !== 'harness' || judged.task) return reply({ filed: false, reason: 'judged-task', task: judged.task });
     }
-    let raced = null;
-    const res = write(opts, actor, (m) => {
-      raced = duplicate(m)?.id ?? null;
-      if (raced) return null;
-      const { id, change } = newIdea(m, { title, description, labels: ['improvement'], sourceTask: opts.sourceTask });
-      return { message: `Improvement ${id}: ${cause}`, result: id, changes: [change] };
-    });
-    if (raced) return reply({ filed: false, reason: 'duplicate', task: raced });
-    reply({ filed: true, task: res.result, ledger: res.commit, runs, ...(jevFallback && { jevFallback }) });
+    const res = fileIdea(opts, actor, { title, description, cause, sourceTask: opts.sourceTask });
+    reply(res.filed ? { ...res, runs, ...(jevFallback && { jevFallback }) } : res);
   },
 
   // Outside events (a source link, a title and a text) filed as IDEA tasks labelled intake, once per source, at most
@@ -2024,7 +2096,7 @@ const commands = {
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
-      if (!opts.answers) return { message: `Lesson for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: ${text}`)]] };
+      if (!opts.answers) return lessonPlan(t, date, text);
       const d = model.derived(id);
       const valid = countedReceipts(model, id).valid;
       if (!roleFor(model, t, 'po', actor.id)) throw refuse(`only the PO (${t.meta.po}) or a delegate recorded for that role may answer a finding`);
@@ -2934,6 +3006,12 @@ const commands = {
     const dropped = key === 'parallel.exclusive' ? PARALLEL_DEFAULTS.exclusive.filter((f) => !value.includes(f)) : [];
     const exclusiveText = key !== 'parallel.exclusive' ? '' : `\nparallel.exclusive replaces the default list; the resulting list is ${JSON.stringify(value)}${dropped.length ? `; it drops the default${dropped.length > 1 ? 's' : ''} ${dropped.join(', ')}` : '; it keeps every default'}`;
     print(opts, { key, value, ledger: res.commit ?? null, unchanged: !!res.unchanged, ...(key === 'parallel.exclusive' && { replacesDefaults: true, dropped }) }, (res.unchanged ? `${key} unchanged` : `set ${key} to ${JSON.stringify(value)}`) + exclusiveText);
+  },
+
+  goals(opts) {
+    const sub = opts._[0];
+    if (!Object.hasOwn(goalCommands, sub)) throw new Error('usage: goals show [--json] | review --answer <id>=<yes|partly|no>:<evidence> ... [--add-to <id>=<task>] ... --as <actor>');
+    goalCommands[sub](opts);
   },
 
   optimise(opts) {
@@ -4327,6 +4405,11 @@ Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
                                        record a decision in decisions/ on the ledger; a supersession marks the earlier one
   decision list [--json] | show <id> [--json]
                                        list the decisions, or print one; neither writes
+  goals show [--json]                  the goal questions of docs/goals.md (## Goal questions) with their latest answers, the
+                                       current cycle and the last review; reads only
+  goals review --answer <id>=<yes|partly|no>:<evidence> ... [--add-to <id>=<task>] ... --as <actor>
+                                       record one answer per question in goal-reviews.jsonl, then file each partly or no answer:
+                                       a lesson on the --add-to task, else one improvement idea per question; exits 1 if one is not filed
   --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing`;
 
 // One example for each backlog command a session uses most; help <command> prints it under the command's lines.

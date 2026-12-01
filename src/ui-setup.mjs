@@ -12,12 +12,14 @@ import { PARALLEL_DEFAULTS } from '../components/backlog/lib/groom.mjs';
 import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
 import { manifestPath } from './names.mjs';
 import { releasePath } from './project.mjs';
+import { errorView } from './ui-backlog.mjs';
+import { badge, chip, escapeHtml as esc } from './ui-components.mjs';
 import { addressOf, headingIds, slug } from './ui-documents.mjs';
+import { taskJson, verifyScript } from './ui-project.mjs';
 import { readJson } from './util.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const DOCTOR_MS = 5 * 60 * 1000;
-const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 const oneLine = (e) => lastLine(e?.message ?? e) || 'unreadable';
 const plain = (v) => (['string', 'number', 'boolean'].includes(typeof v) ? String(v) : '');
@@ -27,7 +29,7 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 // `hb doctor --json` for the project, in a child process so the page keeps serving. Doctor exits 1 when it finds drift
 // and still prints its report, so any exit with a JSON report is a reading.
-export function readDoctor(project) {
+function readDoctor(project) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [HB, 'doctor', '--json', '--project', project.dir], {
       cwd: project.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: DOCTOR_MS,
@@ -52,13 +54,14 @@ function readLedgerSettings(project) {
   return JSON.parse(res.stdout);
 }
 
-// The default readers; the page adds `task` (its verified task script) and a test passes its own.
-export const SETUP_READERS = {
+// The default readers, with the page's verified task script as `task`; a test passes its own over them.
+const SETUP_READERS = {
   doctor: readDoctor,
   release: (project) => readJson(path.join(releasePath(project.dir, project.release), 'release.json')),
   manifest: (project) => readJson(manifestPath(project.dir)),
   settings: readLedgerSettings,
   env: process.env,
+  task: (project, args) => { verifyScript(project); return taskJson(project, args); },
 };
 
 async function attempt(label, read) {
@@ -121,7 +124,7 @@ const sourcesLine = (sources) => `<p class="source">Read from ${sources.map((s) 
 const facts = (rows) => `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
 const table = (head, rows, cls = '') => `<div class="setup-table-wrap${cls ? ` ${cls}` : ''}"><table class="setup-table"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', 'signed out': 'bad', missing: 'bad', unavailable: 'bad' };
-const state = (text) => `<span class="state${TONE[text] ? ` ${TONE[text]}` : ''}">${esc(text)}</span>`;
+const state = (text) => chip(text, `state${TONE[text] ? ` ${TONE[text]}` : ''}`);
 const dash = '<span class="none">&mdash;</span>';
 const shown = (v) => (plain(v) && plain(v) !== 'n/a' ? esc(plain(v)) : dash);
 
@@ -252,7 +255,7 @@ function rolesPart(project, { start, brief }) {
   }
   if (brief.value) {
     const all = list(brief.value.delegations).slice().reverse();
-    body += `<h3>Delegations <span class="badge">${all.length}</span></h3>`;
+    body += `<h3>Delegations ${badge(all.length)}</h3>`;
     body += all.length
       ? table(['Role', 'Delegate', 'Delegator', 'Scope', 'Recorded'], all.map((d) => [`<strong>${esc(plain(d?.role))}</strong>`, `<code>${esc(plain(d?.delegate))}</code>`, `<code>${esc(plain(d?.actor))}</code>`, esc(plain(d?.scope)), esc(plain(d?.at))]), 'tall')
       : '<p class="empty">No delegation is recorded on the ledger.</p>';
@@ -260,8 +263,8 @@ function rolesPart(project, { start, brief }) {
   return part(project, { id: 'roles', title: 'Roles and delegations', sources: [start, brief], body, wide: true });
 }
 
-// The Setup view's body for one project; `readers` are SETUP_READERS with the page's `task` reader.
-export async function setupView(project, readers) {
+// The Setup view's body for one project; `readers` are SETUP_READERS with a test's own over them.
+async function setupView(project, readers) {
   const read = await loadSetup(project, readers);
   const all = { ...read, env: readers.env ?? {} };
   return `<h1>Setup</h1>
@@ -275,7 +278,7 @@ ${rolesPart(project, all)}
 </div>`;
 }
 
-export const SETUP_STYLE = `
+const SETUP_STYLE = `
 .setup{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:18px;align-items:start}
 .setup-part{margin:0;padding:18px 20px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .setup-part.wide{grid-column:1/-1}
@@ -306,3 +309,16 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup .source{margin:14px 0 0;font-size:12px}
 @media (prefers-color-scheme: dark){.setup .state.ok{background:#12301e;color:#86efac}}
 `;
+
+// DH-1231's Setup view: it reads the ledger through the page's verified task script. The route context's `setup` holds
+// a caller's own readers, so a test supplies fixtures.
+export const SETUP_VIEW = {
+  id: 'setup', label: 'Setup', keepOnSwitch: true, style: SETUP_STYLE,
+  icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
+  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing.",
+  route: ({ project, parts, setup }) => {
+    if (parts[2] !== 'setup' || parts.length !== 3) return null;
+    if (project.error) return errorView(project, project.error);
+    return setupView(project, { ...SETUP_READERS, ...setup });
+  },
+};

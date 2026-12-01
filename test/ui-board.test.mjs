@@ -8,7 +8,7 @@ import test from 'node:test';
 import { makeReady, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
 import { BOARD_STYLE, age, boardView } from '../src/ui-board.mjs';
-import { escapeHtml } from '../src/ui-workflows.mjs';
+import { escapeHtml } from '../src/ui-components.mjs';
 
 const DAY = 86400000;
 const ORDER = ['needs-you', 'IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];

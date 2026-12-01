@@ -6,13 +6,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { statePath } from './names.mjs';
+import { errorView } from './ui-backlog.mjs';
+import { badge, card, chip, escapeHtml as esc, problems, stableLink, taskLink } from './ui-components.mjs';
+import { taskJson, verifyScript } from './ui-project.mjs';
 
 const MAX_ROWS = 50;
 const MAX_FILE = 1 << 20;
 const LABELS = ['improvement', 'intake'];
 const ENDED = new Set(['DONE', 'CLOSED']);
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
-export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const NODE_FILE = /^[\w-]+\.json$/;
 
 const oneLine = (e) => String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable';
@@ -92,17 +95,14 @@ function readRun(project, run) {
   return out;
 }
 
-// The shared context: the page's escape, the project's pinned ledger reads and its stable addresses.
-export function context(project, { read, esc }) {
+// The shared context: the project's pinned ledger reads and its stable addresses.
+function context(project, { read }) {
   const key = encodeURIComponent(project.key);
   const text = (v) => (v === undefined || v === null ? '' : esc(typeof v === 'string' ? v : JSON.stringify(v)));
   const taskHref = (id) => `/p/${key}/task/${encodeURIComponent(id)}`;
-  const link = (id) => (TASK_ID.test(String(id)) ? `<a class="task-link" href="${taskHref(id)}">${esc(id)}</a>` : text(id));
-  return { read, esc, key, text, taskHref, link, ref: ['--ref', project.ledger, '--no-fetch'] };
+  const link = (id) => (TASK_ID.test(String(id)) ? taskLink(project.key, id) : text(id));
+  return { read, key, text, taskHref, link, ref: ['--ref', project.ledger, '--no-fetch'] };
 }
-
-const problem = (ctx, line) => `<li class="source-problem"><strong>Not shown:</strong> ${ctx.esc(line)}</li>`;
-const problems = (ctx, lines) => (lines.length ? `<ul class="source-problems" role="alert">${lines.map((l) => problem(ctx, l)).join('')}</ul>` : '');
 
 function evidenceLine(ctx, e, known) {
   const body = ctx.text(e?.text).replace(/\b[A-Za-z][A-Za-z0-9]*-\d+\b/g, (id) => (known.has(id) ? `<a class="task-link" href="${ctx.taskHref(id)}">${id}</a>` : id));
@@ -110,31 +110,36 @@ function evidenceLine(ctx, e, known) {
 }
 
 function logSection(ctx, log, known) {
-  if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${problems(ctx, [log.problem])}</section>`;
+  if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${problems([log.problem])}</section>`;
   const entries = log.value;
-  const cards = entries.map((e) => `<li class="entry" id="${ctx.esc(`entry-${e.id}`)}"><div class="entry-head"><strong>${ctx.text(e.id)}</strong> <span class="stage-tag">${ctx.text(e.status)}</span> <span class="stage-tag">weight ${ctx.text(typeof e.weight === 'number' ? e.weight.toFixed(3) : e.weight)}</span>${e.flagged ? ' <span class="stage-tag flag">re-test or archive</span>' : ''}</div>
+  const cards = entries.map((e) => `<li class="entry" id="${esc(`entry-${e.id}`)}"><div class="entry-head"><strong>${ctx.text(e.id)}</strong> ${chip(e.status)} ${chip(`weight ${typeof e.weight === 'number' ? e.weight.toFixed(3) : e.weight ?? ''}`)}${e.flagged ? ` ${chip('re-test or archive', 'stage-tag flag')}` : ''}</div>
 <p class="entry-option">${ctx.text(e.option)}</p>
 <dl class="facts"><dt>Effect</dt><dd>${ctx.text(e.effect)}</dd><dt>First seen</dt><dd>${ctx.text(e.firstSeen)}</dd><dt>Last confirmed</dt><dd>${ctx.text(e.lastConfirmed)}</dd><dt>Re-test flag</dt><dd>${e.flagged ? 'yes: re-test or archive' : 'no'}</dd></dl>
 <ul class="evidence">${(Array.isArray(e.evidence) ? e.evidence : []).map((x) => evidenceLine(ctx, x, known)).join('')}</ul></li>`).join('');
-  return `<section class="entries"><h2>Optimisation log <span class="badge">${entries.length}</span></h2>${cards ? `<ul class="card-list">${cards}</ul>` : '<p class="empty">No active entries.</p>'}</section>`;
+  return `<section class="entries"><h2>Optimisation log ${badge(entries.length)}</h2>${cards ? `<ul class="card-list">${cards}</ul>` : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
 function tasksSection(ctx, list) {
-  if (list.problem) return `<section class="entries"><h2>Improvement and intake tasks</h2>${problems(ctx, [list.problem])}</section>`;
+  if (list.problem) return `<section class="entries"><h2>Improvement and intake tasks</h2>${problems([list.problem])}</section>`;
   const open = list.value.filter((t) => !ENDED.has(t.stage) && (t.labels ?? []).some((l) => LABELS.includes(l)));
-  const cards = open.map((t) => `<li class="card">${ctx.link(t.id)}<span class="task-title">${ctx.text(t.title)}</span><span class="stage-tag">${ctx.text(t.stage)}</span>${(t.labels ?? []).filter((l) => LABELS.includes(l)).map((l) => `<span class="stage-tag">${ctx.text(l)}</span>`).join('')}</li>`).join('');
-  return `<section class="entries"><h2>Improvement and intake tasks <span class="badge">${open.length}</span></h2>${cards ? `<ul class="card-list">${cards}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}
+  const cards = open.map((t) => card({ head: ctx.link(t.id), titleHtml: ctx.text(t.title), tail: `${chip(t.stage)}${(t.labels ?? []).filter((l) => LABELS.includes(l)).map((l) => chip(l)).join('')}` })).join('');
+  return `<section class="entries"><h2>Improvement and intake tasks ${badge(open.length)}</h2>${cards ? `<ul class="card-list">${cards}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}
 <p class="chat-note">A lesson is a dated line in a task's Implementation Notes; open the task to read it.</p></section>`;
 }
 
 function runsSection(ctx, j, runs) {
-  if (j.problem) return `<section class="entries"><h2>Runs with suggestions or a retrospective</h2>${problems(ctx, [j.problem])}</section>`;
+  if (j.problem) return `<section class="entries"><h2>Runs with suggestions or a retrospective</h2>${problems([j.problem])}</section>`;
   const listed = runs.filter((r) => r.left);
   const notes = [];
   if (j.unreadable) notes.push(`${j.unreadable} of the latest ${MAX_ROWS} journal rows cannot be read`);
   for (const r of runs.filter((x) => x.problems.length)) notes.push(`run ${r.id}: ${r.problems.join('; ')}`);
-  const rows = listed.map((r) => `<li class="card"><a class="task-link" href="/p/${ctx.key}/improvements/run/${encodeURIComponent(r.id)}">${ctx.text(r.id)}</a><span class="task-title">${ctx.text(r.workflow ?? 'unknown workflow')} · ${ctx.text(r.verdict ?? 'no verdict')}${r.task ? ` · ${ctx.link(r.task)}` : ''}</span>${r.problems.length ? `<span class="stage-tag flag">${r.problems.length} unreadable</span>` : ''}<span class="stage-tag">${r.suggestions.length} suggestion${r.suggestions.length === 1 ? '' : 's'}</span>${r.retrospective ? `<span class="stage-tag">${(r.retrospective.findings ?? []).length} finding${(r.retrospective.findings ?? []).length === 1 ? '' : 's'}</span>` : ''}</li>`).join('');
-  return `<section class="entries"><h2>Runs with suggestions or a retrospective <span class="badge">${listed.length}</span></h2>${problems(ctx, notes)}${rows ? `<ul class="card-list">${rows}</ul>` : '<p class="empty">None of the latest 50 journal rows names a run that left suggestions or a retrospective.</p>'}</section>`;
+  const plural = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+  const rows = listed.map((r) => card({
+    head: `<a class="task-link" href="/p/${ctx.key}/improvements/run/${encodeURIComponent(r.id)}">${ctx.text(r.id)}</a>`,
+    titleHtml: `${ctx.text(r.workflow ?? 'unknown workflow')} · ${ctx.text(r.verdict ?? 'no verdict')}${r.task ? ` · ${ctx.link(r.task)}` : ''}`,
+    tail: `${r.problems.length ? chip(`${r.problems.length} unreadable`, 'stage-tag flag') : ''}${chip(plural(r.suggestions.length, 'suggestion'))}${r.retrospective ? chip(plural((r.retrospective.findings ?? []).length, 'finding')) : ''}`,
+  })).join('');
+  return `<section class="entries"><h2>Runs with suggestions or a retrospective ${badge(listed.length)}</h2>${problems(notes)}${rows ? `<ul class="card-list">${rows}</ul>` : '<p class="empty">None of the latest 50 journal rows names a run that left suggestions or a retrospective.</p>'}</section>`;
 }
 
 // One read of everything the view and the run detail share.
@@ -154,20 +159,20 @@ function load(project, ctx) {
   return { log, list, j, runs, known: new Set((list.value ?? []).map((t) => t.id)) };
 }
 
-export function improvementsView(project, deps) {
+function improvementsView(project, deps) {
   const ctx = context(project, deps);
   const { log, list, j, runs, known } = load(project, ctx);
   return `<h1>Improvements</h1>
 <p class="lead">What the harness tried, measured and suggested. Everything here is recorded text shown as data; this view changes nothing and runs nothing.</p>
-<p class="stable">Stable link: <a class="stable-link" href="/p/${ctx.key}/improvements">/p/${ctx.key}/improvements</a></p>
+${stableLink(`/p/${ctx.key}/improvements`)}
 <div class="detail wide">${logSection(ctx, log, known)}${tasksSection(ctx, list)}${runsSection(ctx, j, runs)}</div>`;
 }
 
 // null when the run is not among the latest 50 journal rows.
-export function runView(project, id, deps) {
+function runView(project, id, deps) {
   const ctx = context(project, deps);
   const j = journal(project);
-  if (j.problem) return `<p class="crumb"><a href="/p/${ctx.key}/improvements">Improvements</a> / ${ctx.esc(id)}</p><h1>Run ${ctx.esc(id)}</h1>${problems(ctx, [j.problem])}`;
+  if (j.problem) return `<p class="crumb"><a href="/p/${ctx.key}/improvements">Improvements</a> / ${esc(id)}</p><h1>Run ${esc(id)}</h1>${problems([j.problem])}`;
   const found = j.runs.find((r) => r.id === id);
   if (!found) return null;
   const run = readRun(project, found);
@@ -178,11 +183,28 @@ export function runView(project, id, deps) {
   const findings = (retro?.findings ?? []).map((f) => `<li class="finding"><span class="severity">${ctx.text(f?.cause)}</span> <strong>${ctx.text(f?.title)}</strong>
 <dl class="facts"><dt>Summary</dt><dd>${ctx.text(f?.summary)}</dd><dt>Detail</dt><dd>${ctx.text(f?.detail)}</dd></dl></li>`).join('');
   const tasks = (label, items) => (Array.isArray(items) && items.length ? `<p><strong>${label}:</strong> ${items.map((x) => `${ctx.link(x?.task)} <span class="who">(${ctx.text(x?.cause)})</span>`).join(', ')}</p>` : '');
-  return `<p class="crumb"><a href="/p/${ctx.key}/improvements">Improvements</a> / ${ctx.esc(id)}</p>
-<h1>Run ${ctx.esc(id)}</h1>
+  return `<p class="crumb"><a href="/p/${ctx.key}/improvements">Improvements</a> / ${esc(id)}</p>
+<h1>Run ${esc(id)}</h1>
 <p class="lead">${ctx.text(run.workflow ?? 'unknown workflow')} · ${ctx.text(run.verdict ?? 'no verdict')}${run.task ? ` · ${ctx.link(run.task)}` : ''}</p>
-<p class="stable">Stable link: <a class="stable-link" href="${where}">${where}</a></p>
-${problems(ctx, run.problems)}
-<div class="detail"><section><h2>Suggestions <span class="badge">${run.suggestions.length}</span></h2><ul class="findings">${suggestions || '<li class="empty">No readable suggestions.</li>'}</ul></section>
+${stableLink(where)}
+${problems(run.problems)}
+<div class="detail"><section><h2>Suggestions ${badge(run.suggestions.length)}</h2><ul class="findings">${suggestions || '<li class="empty">No readable suggestions.</li>'}</ul></section>
 <section><h2>Retrospective</h2>${retro ? `${retro.line ? `<p>${ctx.text(retro.line)}</p>` : ''}<ul class="findings">${findings || '<li class="empty">No findings.</li>'}</ul>${tasks('Filed', retro.filed)}${tasks('Already open', retro.alreadyOpen)}` : '<p class="empty">No readable retrospective.</p>'}</section></div>`;
 }
+
+// DH-1232's Improvements view (DH-1256): it reads the ledger through the page's verified task script.
+export const IMPROVEMENTS_VIEW = {
+  id: 'improvements', label: 'Improvements', keepOnSwitch: true,
+  icon: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
+  help: '<strong>Improvements</strong> shows the optimisation log, open improvement tasks and run suggestions, read-only.',
+  route: ({ project, parts }) => {
+    if (parts[2] !== 'improvements') return null;
+    const run = parts.length === 5 && parts[3] === 'run' && RUN_ID.test(parts[4]);
+    if (parts.length !== 3 && !run) return null;
+    if (project.error) return errorView(project, project.error);
+    const deps = { read: (args) => taskJson(project, args) };
+    if (run) return runView(project, parts[4], deps);
+    verifyScript(project);
+    return improvementsView(project, deps);
+  },
+};

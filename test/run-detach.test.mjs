@@ -236,6 +236,59 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.equal(supervisionOf(p, UUID).state, 'supervised');
   });
 
+  // DH-1170 B1: the pre-spawn profile evidence must not be mistaken for the launch line. The release records a
+  // run-time profile selection, so an omitted or explicit --profile composes its variant source before the supervisor
+  // starts; the run is confirmed only from the supervisor's own line.
+  test('a profiled fresh launch is confirmed from Archon and records its profile in both evidence rows', async (t) => {
+    const rel = path.join(p, '.harness/releases/test');
+    const releaseFile = path.join(rel, 'release.json');
+    const savedRelease = fs.readFileSync(releaseFile, 'utf8');
+    const text = 'name: profile-demo\nnodes:\n  - id: plan\n    provider: claude\n    model: opus\n    prompt: plan\n';
+    const variant = path.join(rel, 'provider-profiles/work/profile-demo.yaml');
+    const rosterFile = path.join(rel, 'provider-profiles.json');
+    const installed = path.join(p, '.archon/workflows/hornbook/profile-demo/profile-demo.yaml');
+    for (const file of [variant, installed]) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); }
+    const roster = {
+      runtime: 'profile-selection', failover: false,
+      profiles: [{
+        id: 'work', modelClass: 'frontier',
+        accounts: { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'WORK_CLAUDE_KEY' } } } },
+        providers: ['claude'], efforts: { 'profile-demo': { plan: 'high' } },
+        models: { 'profile-demo': { plan: { provider: 'claude', model: 'opus', effort: 'high' } } },
+        gates: { 'profile-demo': [] }, sessions: { 'profile-demo': {} }, variants: { 'profile-demo': hashFile(variant) }, stepCaps: {},
+      }],
+    };
+    const release = JSON.parse(savedRelease);
+    release.archon = { ...release.archon, effort: release.archon?.effort ?? 'high', models: { ...(release.archon?.models ?? {}), 'profile-demo': { plan: { provider: 'claude', model: 'opus', effort: 'high' } } } };
+    release.providerProfiles = roster;
+    fs.writeFileSync(rosterFile, JSON.stringify(roster));
+    fs.writeFileSync(releaseFile, JSON.stringify(release));
+    const savedKey = process.env.WORK_CLAUDE_KEY;
+    process.env.WORK_CLAUDE_KEY = 'synthetic-work-key';
+    t.after(() => {
+      fs.writeFileSync(releaseFile, savedRelease);
+      for (const file of [variant, rosterFile, installed]) fs.rmSync(file, { force: true });
+      if (savedKey === undefined) delete process.env.WORK_CLAUDE_KEY; else process.env.WORK_CLAUDE_KEY = savedKey;
+    });
+    const r = await launch('profile-demo', { profile: 'work' });
+    assert.ok(r.started, JSON.stringify(r));
+    assert.deepEqual([r.started.run, r.started.workflow], [UUID, 'profile-demo']);
+    const rows = runsLines();
+    const pending = rows.find((row) => row.launchPending);
+    assert.ok(pending, 'the pre-spawn profile evidence');
+    assert.equal(pending.run, undefined, 'the pre-spawn row is not a launch line');
+    assert.equal(pending.profile.id, 'work');
+    const line = rows.find((row) => row.launch === r.started.launch && row.run === UUID);
+    assert.ok(line, 'the supervisor wrote the launch line');
+    assert.deepEqual(line.profile, pending.profile);
+    assert.equal(line.profile.variant, hashFile(variant));
+    // The run's own source is the compiled variant, not the installed conventional workflow.
+    const argv = calls('run')[0];
+    const at = argv.indexOf('--workflow-source');
+    assert.ok(at > 0, JSON.stringify(argv));
+    assert.equal(fs.readFileSync(path.join(argv[at + 1], '.archon/workflows/hornbook/profile-demo/profile-demo.yaml'), 'utf8'), text);
+  });
+
   // DH-1152 B1: the supervisor is started with the launch environment, whose ARCHON_HOME is the selected engine's home.
   // Its own reads must keep that home; deriving the legacy base pairs the selected engine with the 0.14.0 store.
   test("the supervisor reads through the run's own engine home", async () => {
@@ -318,6 +371,65 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.deepEqual(verdictLines().map((l) => l.verdict), ['blocked']);
     assert.equal(JSON.parse(fs.readFileSync(runRecordOf(transcript), 'utf8')).run, UUID);
     assert.equal(calls('cancel').length, 0);
+    // An ordinary failure has no typed provider usage-limit event, so it records no quota stop (DH-1172).
+    assert.deepEqual(runsLines().filter((l) => l.quotaStop), []);
+    assert.equal(JSON.parse(fs.readFileSync(runRecordOf(transcript), 'utf8')).quotaStops, undefined);
+  });
+
+  test('a typed quota failure is recorded once by the supervisor, apart from the verdict (DH-1172)', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const transcript = path.join(STATE, 'archon with spaces', 'logs', `${UUID}.jsonl`);
+    const artifacts = artifactOf(transcript);
+    fs.mkdirSync(artifacts, { recursive: true });
+    fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+    const secret = 'sk-provider-secret-must-stay-out';
+    const at = '2026-12-01T09:00:00.000Z';
+    const events = [
+      { id: 'ev-1', workflow_run_id: UUID, event_type: 'node_failed', step_name: 'build', data: { provider_failure: { class: 'quota_exhausted', resetAt: '2026-12-01T14:00:00Z', evidence: secret } }, created_at: at },
+      { id: 'ev-2', workflow_run_id: UUID, event_type: 'workflow_failed', step_name: null, data: {}, created_at: at },
+    ];
+    const log = await finishDetached(r, { status: 'failed', transcript_path: transcript, working_path: p, checkout_baseline: { commit: baseline }, events,
+      nodes: [{ nodeId: 'build', state: 'failed', execution: { path: 'build', runId: UUID, binding: { provider: 'claude' } } }] });
+    await until(() => fs.existsSync(runRecordOf(transcript)) && verdictLines().length > 0, 'the supervisor to record the failed run');
+    const stops = runsLines().filter((l) => l.quotaStop);
+    assert.equal(stops.length, 1, log);
+    assert.equal(stops[0].quotaStop.occurrence, 'failed:ev-2');
+    assert.deepEqual(stops[0].quotaStop.steps.map((s) => [s.step, s.provider, s.reset]), [['build', 'claude', '2026-12-01T14:00:00.000Z']]);
+    assert.ok(!stops[0].verdict, 'the quota row is independent of the verdict row');
+    assert.deepEqual(verdictLines().map((l) => l.verdict), ['blocked']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(runRecordOf(transcript), 'utf8')).quotaStops, [stops[0].quotaStop]);
+    assert.ok(!JSON.stringify(runsLines()).includes(secret) && !log.includes(secret), 'no raw evidence text is copied');
+  });
+
+  test('a live quota pause is recorded by the supervisor while the Archon child is still alive (DH-1172)', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const run = await peer('run');
+    const transcript = path.join(STATE, 'archon with spaces', 'logs', `${UUID}.jsonl`);
+    const artifacts = artifactOf(transcript);
+    fs.mkdirSync(artifacts, { recursive: true });
+    fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+    const at = '2026-12-01T09:00:00.000Z';
+    const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(state.runs.find((x) => x.id === UUID), {
+      status: 'paused', transcript_path: transcript, working_path: p,
+      metadata: { ...state.runs.find((x) => x.id === UUID).metadata, wait: { pauseId: 'pause-live', kind: 'quota', waitingSince: at, resumeAt: '2026-12-01T14:00:00Z', nodeId: 'build' } },
+      nodes: [{ nodeId: 'build', state: 'failed', execution: { path: 'build', runId: UUID, binding: { provider: 'codex' } } }],
+      events: [{ id: 'ev-9', workflow_run_id: UUID, event_type: 'node_failed', step_name: 'build', data: { provider_failure: { class: 'quota_exhausted' } }, created_at: at }],
+    });
+    publishStandInState(fs, STATE, state);
+    const stops = await until(() => { const found = runsLines().filter((l) => l.quotaStop); return found.length ? found : null; }, 'the paused quota stop to be recorded');
+    assert.equal(stops[0].quotaStop.occurrence, 'pause:pause-live');
+    assert.equal(stops[0].quotaStop.complete, true);
+    assert.equal(startTimeOf(run.pid) !== null, true, 'the Archon child is still alive when the stop is recorded');
+    // Further reads of the same pause add nothing.
+    const spent = () => (fs.readFileSync(r.started.log, 'utf8').match(/^spend /gm) ?? []).length;
+    const seen = spent();
+    await until(() => spent() >= seen + 3, 'three more status reads of the same pause');
+    assert.equal(runsLines().filter((l) => l.quotaStop).length, 1);
+    assert.deepEqual(verdictLines(), []);
+    run.sock.end();
   });
 
   for (const located of [false, true]) test(`a terminal failure says evidence is unavailable when ${located ? 'the retained files are missing' : 'its artifact location is missing'}`, async () => {

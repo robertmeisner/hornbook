@@ -148,4 +148,4 @@ Batch C's run `8b2d769c` was blocked on one narrow new issue, which the coordina
 
 **Acceptance, 2026-11-03, DH-1.** Robert (acceptance owner) accepted builder 0.7.1 with active harness 0.10.1 as is, including the accepted limits in R4, R5 and `docs/evidence.md`. Open user-side steps, not part of DH-1: `claude auth login` for Archon's Claude provider, the Claude Code workspace trust dialog, Codex project trust and `/hooks` review.
 
-Refresh browser documents with `hb task docs refresh --as <actor>`.
+Refresh the Backlog.md browser copy of the documents with `hb task docs refresh --as <actor>`. The read-only Documents view of `hb ui` is separate: it reads the committed Markdown of the project's `HEAD` at page start and does not use that copy.

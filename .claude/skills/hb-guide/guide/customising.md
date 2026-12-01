@@ -111,7 +111,7 @@ A domain harness is a repository of your own that builds on this builder for ano
 - `checks`, `archon`, `limits`, `testBudget`, `optimisation` and `improvement` merge key by key.
 - `checks` also takes the single string `"none"`, which declares that no internal check runs: a file's own `"none"` replaces an inherited map, and a file's own map, an empty one included, replaces an inherited `"none"`.
 - `providers` merge by provider, then by vendor under its `keys`.
-- `providerProfiles` is inherited whole, or replaced whole by the file's own policy: it never merges key by key, so a project that supplies one must repeat every profile it keeps. Its `accounts` are references only, and each profile's own mapping is checked where it is built.
+- `providerProfiles` is inherited whole, or replaced whole by the file's own policy: it never merges key by key, so a project that supplies one must repeat every profile it keeps. Its `accounts` are references only, and each profile's own mapping is checked where it is built. A release built from the policy selects one allowed profile per fresh run with `--profile <id>` (or the first allowed when omitted), and an explicit profile is refused on a release built without the run-time selection capability. See [provider profiles](models.md#provider-profiles).
 - An inherited `archon.workflowPlugins` list, when the file sets none of its own, drops the ids the file removes with `null`.
 - `policy.append` lines are the base's lines followed by yours.
 - Other top-level keys, such as `name`, `version`, `modelSet`, `jev` and `agents`, take the value the extending file sets, and the base's value otherwise.

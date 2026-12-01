@@ -49,7 +49,7 @@ export function mkRepo() {
   const gate = (...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8', env, windowsHide: true });
   const marks = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
   const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
-  return { repo, out, config, git, gate, marks, entries, setConfig, write };
+  return { repo, out, config, git, gate, marks, entries, setConfig, write, env };
 }
 
 // Writes the fix receipt for round n at the current HEAD and runs the gate's post-fix checks; returns their checks.json.

@@ -6,7 +6,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { CUSTODY_ENV, loadAverage, processIdentity, withSlotGuard } from './heavy-checks.mjs';
+import { ADMITTED_ENV, CUSTODY_ENV, loadAverage, processIdentity, withSlotGuard } from './heavy-checks.mjs';
 
 const [lockFile, heldJson, handoff, command] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
@@ -68,7 +68,21 @@ if (refused) process.exit(1);
 delete process.env.BUN_BE_BUN;
 // The check joins this process's group (the host spawned this process detached), so the group led by the recorded
 // supervisor reaches the check and everything it starts.
-const env = !note && held?.custody ? { ...process.env, [CUSTODY_ENV]: held.custody } : process.env;
+// The check is named admitted while its host still holds the slot (also after a registration that failed and kept it), so
+// its own test command takes no second slot; the custody token is passed only when registration succeeded. With no slot,
+// neither value may leak in from this process's environment.
+function hostKeepsSlot() {
+  if (!lockFile || !held) return false;
+  try {
+    const meta = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    return meta.pid === held.pid && meta.start === held.start && (!held.custody || meta.custody === held.custody);
+  } catch { return false; }
+}
+const env = { ...process.env };
+delete env[CUSTODY_ENV];
+delete env[ADMITTED_ENV];
+if (!note && held?.custody) env[CUSTODY_ENV] = held.custody;
+if (hostKeepsSlot()) env[ADMITTED_ENV] = '1';
 const child = spawn(command, { shell: true, cwd: process.cwd(), stdio: 'inherit', windowsHide: true, env });
 let finishing = false;
 

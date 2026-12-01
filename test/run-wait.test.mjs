@@ -194,6 +194,10 @@ beforeEach(() => {
       assert.ok(result.actionable.blockers.length);
       assert.deepEqual(result.actionable.references, [{ kind: 'run', value: `${UUID}:run-record.json` }]);
       assert.match(result.actionable.next_action, status === 'paused' ? /resolve.*pause/i : /inspect.*run/i);
+      // No typed provider usage-limit event: no quota evidence in the output, the journal or the run record (DH-1172).
+      assert.equal(result.quotaStops, undefined);
+      assert.deepEqual(runsLines().filter((l) => l.quotaStop), []);
+      assert.ok(!/quota:/.test(cli.stderr), cli.stderr);
     }
   });
 
@@ -282,6 +286,8 @@ beforeEach(() => {
     assert.equal(first.verdict, 'paused');
     assert.equal(first.recorded, null);
     assert.equal(RECORD_REFS(), '');
+    assert.equal(first.quotaStops, undefined, 'a generic pause has no quota evidence');
+    assert.deepEqual(runsLines().filter((l) => l.quotaStop), []);
     runs([run('completed')]);
     const second = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
     assert.equal(second.status, 'completed');

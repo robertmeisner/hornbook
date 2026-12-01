@@ -30,7 +30,7 @@ Every write names you with `--as <host>:<name>`, the name the task's `coordinato
 4. **Build and integrate.** The coordinator or PO, as an allowed implementer, runs `hb deliver <id> --as <actor>`. Admission defaults to auto: it checks capacity below `parallel.max`; an authorized owner can require a typed instruction and capacity decision with `hb task set admission declared --channel "<why>" --as <owner>`. It claims a READY task nobody holds first. The ID is positional; the actor needs integration authority. Each call starts at most one workflow in declared mode (two under auto), on `hb/task/<id>` in its own worktree, and prints the next action. After a stop, rerun without `--admission` to resume; on `admission-required`, rerun with a fresh one. With open findings the call weighs them: read the proposal in `confirmation-required`, then run the `--digest` command shown. Run one delivery at a time. Respect pauses; never retry a coordinator-blocked task unchanged. Any other claimant runs `hb run hornbook-task --task <id> --as <you>`, then `hb run --wait <run-id> --as <you>`.
 5. **Accept.** `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Run the checks the task's Acceptance Criteria and Definition of Done name on that exact result. The owner or existing authorized delegate then checks its exact revision and evidence and records `hb task accept <id> --expect-version <version> --expect-verify <receipt> --channel "<decision>" --as <you>` under its own name, refused if either moved. Before operator or release work, fetch the target and fast-forward only a clean checkout on the right branch whose HEAD is its ancestor; preserve any other work.
 
-A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats them. An actor holding every role gets one `hb deliver` (see "One actor who holds every role" in `guide.md`). If a command refuses, supply its missing gate and retry. Never work around a gate by editing receipts, `backlog/` or project state, or by taking another route to the same stage.
+A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats them. An actor holding every role gets one `hb deliver` (see `guide.md`). If a command refuses, supply its missing gate and retry. Never work around a gate by editing receipts, `backlog/` or project state, or by taking another route to the same stage.
 
 - Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json` and stop on blocked or unknown; this is not a reservation.
 - A separate claimant, or a case `hb deliver` cannot handle, uses hb-delivery's fallback route, under actual actors.
@@ -38,7 +38,7 @@ A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats the
 - Never edit generated paths: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/hornbook`, or the active project state folder and lock (normally `.hornbook/` and `hornbook.lock.json`).
 - Work by hand only in an emergency the harness cannot handle (a refusal the task itself must fix, a missing workflow, an outage), after `hb task lesson <text> --task <id> --as <you>` records the block.
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give its person steps to the person.
-- Models: `workflow-models.yaml` beside `hornbook.json` wins over `modelSet`; `providerProfiles` compiles profiles into variants. See `guide.md`. After editing, run `hb build --bump patch` and `hb apply`.
+- Models: `workflow-models.yaml` beside `hornbook.json` wins over `modelSet`; `providerProfiles` compiles profiles into variants, selected on fresh `hb run`/`deliver`/`pump` by `--profile`. See `guide.md`. After editing: `hb build --bump patch`, `hb apply`.
 - A PO declines this version of a task with `hb task ready <id> --decline` (it stays open), or closes a task the project will not do with `hb task close <id> --kind <kind> --reason "<one sentence>"` (status CLOSED; `hb task reopen` brings it back).
 - Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-batch` for several tasks at once.
 - `hb-archon` is for people who create or change harness workflows; add it with `hb component enable authoring`, then `hb upgrade`.
@@ -75,23 +75,23 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.295`.
-- Lock fingerprint: `98ef4c8d1e3be62d5a7209080f905947add73c612159b637be566a7b5a1abcfb`.
-- Builder version: `0.12.295`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.297`.
+- Lock fingerprint: `214dba2e2a5ce5168926d61e6d397db6fdb3620d76d00d21d0847e64960e5c26`.
+- Builder version: `0.12.297`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
 - `archon`: tool, version 0.17.1, enabled.
-- `rtk`: tool, version 1.2.1, enabled.
+- `rtk`: tool, version 1.3.0, enabled.
 - `ponytail`: plugin, version 5.3.3, enabled.
 - `egm`: plugin, version 0.1.1, enabled.
 - `core`: plugin, version local-721381cc7509, enabled.
 - `read-guard`: plugin, version local-f4018fb8f7e9, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-1950fc3a1343, enabled.
-- `backlog`: backlog, version local-19c5e62c033b, enabled.
-- `delivery`: plugin, version local-27315f6ebf72, enabled.
-- `workflows`: workflows, version local-ecd48de9ef0d, enabled.
+- `backlog`: backlog, version local-571cce3a9f52, enabled.
+- `delivery`: plugin, version local-6a57b93d9040, enabled.
+- `workflows`: workflows, version local-ac40aa68d87c, enabled.
 - `authoring`: skills, version local-b49c1068d111, enabled.
 
 ### Workflows

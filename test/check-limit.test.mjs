@@ -13,7 +13,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { acquireHeavyCheck as acquireV1 } from './fixtures/heavy-checks-v1.mjs';
 import { checkLimitSeconds, loadManifest } from '../src/manifest.mjs';
-import { acquireHeavyCheck, groupGone, heavyCheckSettings, identityGone, loadAverage, lockDirectory, processStart, slotName, WAIT_LIMIT_MS, withSlotGuard } from '../components/workflows/.shared/heavy-checks.mjs';
+import { acquireHeavyCheck, groupGone, heavyCheckSettings, identityGone, loadAverage, lockDirectory, processStart, slotName, WAIT_LIMIT_MS, withSlotGuard, ADMITTED_ENV } from '../components/workflows/.shared/heavy-checks.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
@@ -226,7 +226,9 @@ test('the two copies are byte-identical, a reused PID is told apart, and the loa
   }
   const load = loadAverage();
   assert.ok(load === null || Number.isFinite(load));
+  // The interval between the waiting reports; a waiter never runs without a slot at the bound (DH-1241).
   assert.equal(WAIT_LIMIT_MS, 30 * 60 * 1000);
+  assert.equal(ADMITTED_ENV, 'HB_HEAVY_ADMITTED');
 });
 
 test('two projects sharing an hb home take one full-tier slot each, and both record duration and load', async () => {
@@ -251,7 +253,7 @@ test('two projects sharing an hb home take one full-tier slot each, and both rec
       const first = marks(path.join(a.repo, 'a.log'));
       const second = marks(path.join(b.repo, 'b.log'));
       assert.ok(second.start >= first.end, `the second check started at ${second.start}, before the first ended at ${first.end}`);
-      assert.match(rb.stderr, /heavy checks: waiting for a slot; held by .* \(run run-a\); without one after 20000 ms/);
+      assert.match(rb.stderr, /heavy checks: waiting for a slot; held by .* \(run run-a\); waiting until a slot is free/);
       assert.match(rb.stderr, /heavy checks: slot 1 admitted after \d+\.\d s/);
       assert.doesNotMatch(rb.stderr, /still waiting/);
       const ea = evidence(a.out)[0];
@@ -295,7 +297,8 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
   const home = heavyHome('identity');
   const p = gateProject('identity');
   p.write('checks.json', { ok: withNode('ok.mjs') });
-  fs.writeFileSync(path.join(p.repo, 'ok.mjs'), '');
+  const ran = path.join(p.repo, 'ran.log');
+  fs.writeFileSync(path.join(p.repo, 'ok.mjs'), `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(ran)}, '');\n`);
   const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
   try {
     const start = await waitFor(() => processStart(helper.pid), 'the helper process to appear');
@@ -303,11 +306,24 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
     fs.mkdirSync(path.dirname(lockFile), { recursive: true });
     const held = { version: 1, slot: 1, pid: helper.pid, start, project: '/work/other', run: 'other-run', at: new Date().toISOString() };
     fs.writeFileSync(lockFile, JSON.stringify(held));
-    let res = runGate(p.repo, p.out, heavyEnv(home, 'run-gate', { HB_TEST_HEAVY_CHECK_WAIT_MS: '400' }));
-    assert.equal(res.status, 0, res.stderr);
-    assert.match(res.stderr, /heavy checks: waiting for a slot; held by \/work\/other \(run other-run\); without one after 400 ms/);
-    assert.match(res.stderr, /heavy checks: still waiting after 400 ms; running without a slot/);
-    assert.deepEqual(JSON.parse(fs.readFileSync(lockFile, 'utf8')), held);
+    // A live holder is waited for: the waiter reports again at each interval and never runs without a slot (DH-1241); its
+    // check starts only once the holder releases the slot.
+    const waiter = startGate(p.repo, p.out, heavyEnv(home, 'run-gate', { HB_TEST_HEAVY_CHECK_WAIT_MS: '400' }));
+    try {
+      await waitFor(() => (waiter.output().stderr.match(/still waiting after \d+ ms; held by \/work\/other \(run other-run\); waiting until a slot is free/g) ?? []).length >= 2, 'two waiting reports');
+      assert.match(waiter.output().stderr, /heavy checks: waiting for a slot; held by \/work\/other \(run other-run\); waiting until a slot is free/);
+      assert.match(waiter.output().stderr, /still waiting after 400 ms; held by .*; waiting until a slot is free/);
+      assert.match(waiter.output().stderr, /still waiting after 800 ms/);
+      assert.doesNotMatch(waiter.output().stderr, /running without a slot/);
+      assert.equal(fs.existsSync(ran), false, 'the check did not run beside the live holder');
+      assert.deepEqual(JSON.parse(fs.readFileSync(lockFile, 'utf8')), held);
+      fs.rmSync(lockFile);
+      const done = await waiter.done;
+      assert.equal(done.status, 0, done.stderr);
+      assert.ok(fs.existsSync(ran), 'the check ran once the holder released the slot');
+      assert.match(done.stderr, /heavy checks: slot 1 admitted after/);
+    } finally { stop(waiter.child); }
+    let res;
     if (process.platform === 'linux') {
       // The same PID with another start time is a different process: the original holder is gone.
       fs.writeFileSync(lockFile, JSON.stringify({ ...held, start: start + 1 }));
@@ -316,14 +332,14 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
       assert.match(res.stderr, /heavy checks: reclaimed slot 1 from \/work\/other \(run other-run\)/);
       assert.equal(fs.existsSync(lockFile), false, res.stderr);
     }
-    assert.deepEqual(fs.readdirSync(lockDir(home)), [], res.stderr);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), [], res?.stderr);
     // Incomplete metadata is unverifiable, so it is named and left in place rather than reclaimed.
     const truncated = '{"version":1,"slot":1,';
     fs.writeFileSync(lockFile, truncated);
     res = runGate(p.repo, p.out, heavyEnv(home, 'run-gate', { HB_TEST_HEAVY_CHECK_WAIT_MS: '300' }));
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stderr, /held by slot 1 \(unverifiable: incomplete metadata\)/);
-    assert.match(res.stderr, /still waiting after 300 ms; running without a slot/);
+    assert.match(res.stderr, /still waiting after 300 ms; held by slot 1 \(unverifiable: incomplete metadata\); running without a slot/);
     assert.equal(fs.readFileSync(lockFile, 'utf8'), truncated);
     // A dead holder without a start time cannot prove PID reuse, so its lock is unverifiable too.
     const dead = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });
@@ -678,26 +694,27 @@ test('a host check keeps its slot while its tree lives, after the host and super
     process.kill(supervisor.pid, 'SIGKILL');
     await waitFor(() => !alive(supervisor.pid), 'the supervisor to die');
     assert.ok(alive(check), 'the check survived the host and the supervisor');
-    // The slot still names the dead supervisor, whose group is alive: a contender waits and runs without the slot.
+    // The slot still names the dead supervisor, whose group is alive: a contender keeps waiting and never runs beside it (DH-1241).
     const c = gateProject('host-death-contender');
     c.write('checks.json', { ok: `"${process.execPath}" -e 0` });
-    const waited = runGate(c.repo, c.out, heavyEnv(home, 'run-c', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));
-    assert.equal(waited.status, 0, waited.stderr);
-    assert.match(waited.stderr, /still waiting after 1200 ms; running without a slot/);
-    assert.doesNotMatch(waited.stderr, /reclaimed slot 1/);
-    assert.ok(fs.existsSync(lockFile), 'the slot is kept while the check tree lives');
-    assert.ok(alive(check), 'the check was never reclaimed beside');
-    // Ending the check ends the group; only then may the next contender reclaim the slot.
-    process.kill(check, 'SIGKILL');
-    await waitFor(() => groupGone(supervisor.pid), 'the check group to end');
-    const d = gateProject('host-death-reclaimer');
-    d.write('checks.json', { ok: `"${process.execPath}" -e 0` });
     // The wait ends when the slot is reclaimed, which needs two clean scans of the whole process list, 100 ms apart; a
-    // busy machine's process churn can interrupt scans for longer than 10 s, so the limit is far above that.
-    const reclaimed = runGate(d.repo, d.out, heavyEnv(home, 'run-d', { HB_TEST_HEAVY_CHECK_WAIT_MS: '60000' }));
-    assert.equal(reclaimed.status, 0, reclaimed.stderr);
-    assert.match(reclaimed.stderr, /reclaimed slot 1 from .* \(run real-run\)/);
-    assert.deepEqual(fs.readdirSync(lockDir(home)), [], reclaimed.stderr);
+    // busy machine's process churn can interrupt scans for longer than 10 s, and the report interval is short, so the
+    // contender reports more than once and only the reclaim ends its wait.
+    const contender = startGate(c.repo, c.out, heavyEnv(home, 'run-c', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));
+    try {
+      await waitFor(() => /still waiting after 1200 ms; .*waiting until a slot is free/.test(contender.output().stderr), 'the contender to report that it keeps waiting');
+      assert.doesNotMatch(contender.output().stderr, /running without a slot|reclaimed slot 1/);
+      assert.ok(fs.existsSync(lockFile), 'the slot is kept while the check tree lives');
+      assert.ok(alive(check), 'the check was never reclaimed beside');
+      // Ending the check ends the group; only then may the contender reclaim the slot.
+      process.kill(check, 'SIGKILL');
+      await waitFor(() => groupGone(supervisor.pid), 'the check group to end');
+      const reclaimed = await contender.done;
+      assert.equal(reclaimed.status, 0, reclaimed.stderr);
+      assert.match(reclaimed.stderr, /reclaimed slot 1 from .* \(run real-run\)/);
+      assert.doesNotMatch(reclaimed.stderr, /running without a slot/);
+      assert.deepEqual(fs.readdirSync(lockDir(home)), [], reclaimed.stderr);
+    } finally { stop(contender.child); }
   } finally {
     stop(child);
     if (supervisor) { try { process.kill(supervisor.pid, 'SIGKILL'); } catch {} }
@@ -809,6 +826,18 @@ async function cleanupCustody(fixture) {
 
 const linuxCustody = { skip: process.platform !== 'linux' && 'Linux custody' };
 
+// The contender reclaims once the leaf is gone. A scan that loses the leaf's exit mid-scan is unverifiable, and the
+// contender then runs without a slot as documented; the slot is then reclaimed by the next check.
+function reclaimedAfter(output, repo, out, home) {
+  if (!/reclaimed slot 1/.test(output)) {
+    assert.match(output, /unverifiable: process list changed during scan\); running without a slot/);
+    const next = runGate(repo, out, heavyEnv(home, 'reclaimer', { HB_TEST_HEAVY_CHECK_WAIT_MS: '60000' }));
+    assert.equal(next.status, 0, next.stderr);
+    assert.match(next.stderr, /reclaimed slot 1/);
+  }
+  assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+}
+
 function startCustodyGate(p, env, longAfterKeep = false) {
   const record = path.join(p.dir, 'gate-pid.json');
   const wrapper = path.join(p.dir, 'gate-wrapper.mjs');
@@ -846,17 +875,17 @@ test('detached custody retains a slot for other gates and is reclaimed by the ne
     assert.match(leaf.custody, /^[0-9a-f]{32}$/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(lockDir(home), slotName(1)))).custody, leaf.custody);
     gb = startCustodyGate(b, heavyEnv(home, 'custody-b', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1000' }));
-    const rb = await gb.done;
-    assert.equal(rb.status, 0, rb.stderr);
-    assert.match(rb.stderr, new RegExp(`custody held by pid ${leaf.pid}`));
-    assert.match(rb.stderr, /still waiting after 1000 ms; running without a slot/);
-    assert.doesNotMatch(rb.stderr, /reclaimed slot 1/);
+    // A live custody holder keeps the contender waiting beyond its bound: it neither runs without a slot nor reclaims.
+    await waitFor(() => /still waiting after 1000 ms; .*waiting until a slot is free/.test(gb.output().stderr), 'the contender to report its wait');
+    assert.match(gb.output().stderr, new RegExp(`custody held by pid ${leaf.pid}`));
+    assert.doesNotMatch(gb.output().stderr, /running without a slot|reclaimed slot 1/);
+    assert.ok(fs.existsSync(path.join(lockDir(home), slotName(1))));
     fs.writeFileSync(fixture.stopFile, '');
     await waitFor(() => !startTimeOf(leaf.pid), 'leaf to end');
-    const ra = await ga.done;
+    const [ra, rb] = await Promise.all([ga.done, gb.done]);
     assert.equal(ra.status, 0, ra.stderr);
-    assert.match(ra.stderr, /reclaimed slot 1/);
-    assert.deepEqual(fs.readdirSync(lockDir(home)), [], ra.stderr);
+    assert.equal(rb.status, 0, rb.stderr);
+    reclaimedAfter(ra.stderr + rb.stderr, b.repo, b.out, home);
   } finally { await cleanupCustody(fixture); if (gb) await cleanupRecordedChild(gb.child, gb.record); await cleanupRecordedChild(ga.child, ga.record); }
 });
 
@@ -867,6 +896,7 @@ test('a killed gate cannot surrender the slot beside its detached descendant', l
   a.write('checks.json', { leaves: fixture.command });
   b.write('checks.json', { quick: `"${process.execPath}" -e 0` });
   const ga = startCustodyGate(a, heavyEnv(home, 'killed'));
+  let contender;
   try {
     const leaf = await waitFor(() => { try { return JSON.parse(fs.readFileSync(fixture.ready)); } catch { return null; } }, 'detached leaf');
     const identity = JSON.parse(fs.readFileSync(ga.record, 'utf8'));
@@ -874,18 +904,16 @@ test('a killed gate cannot surrender the slot beside its detached descendant', l
     assert.equal(startTimeOf(identity.pid), identity.start);
     ga.child.kill('SIGKILL');
     assert.equal((await ga.done).signal, 'SIGKILL');
-    const rb = runGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));
-    assert.equal(rb.status, 0, rb.stderr);
-    assert.match(rb.stderr, /still waiting after 1200 ms; running without a slot/);
-    assert.doesNotMatch(rb.stderr, /reclaimed slot 1/);
+    contender = startGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));
+    await waitFor(() => /still waiting after 1200 ms; .*waiting until a slot is free/.test(contender.output().stderr), 'the contender to report its wait');
+    assert.doesNotMatch(contender.output().stderr, /running without a slot|reclaimed slot 1/);
     assert.ok(fs.existsSync(path.join(lockDir(home), slotName(1))));
     fs.writeFileSync(fixture.stopFile, '');
     await waitFor(() => !startTimeOf(leaf.pid), 'leaf to end');
-    const rc = runGate(b.repo, b.out, heavyEnv(home, 'reclaimer', { HB_TEST_HEAVY_CHECK_WAIT_MS: '60000' }));
+    const rc = await contender.done;
     assert.equal(rc.status, 0, rc.stderr);
-    assert.match(rc.stderr, /reclaimed slot 1/);
-    assert.deepEqual(fs.readdirSync(lockDir(home)), [], rc.stderr);
-  } finally { await cleanupCustody(fixture); await cleanupRecordedChild(ga.child, ga.record); }
+    reclaimedAfter(rc.stderr, b.repo, b.out, home);
+  } finally { if (contender) stop(contender.child); await cleanupCustody(fixture); await cleanupRecordedChild(ga.child, ga.record); }
 });
 
 test('host check retains custody for a detached descendant against a real gate', linuxCustody, async () => {
@@ -905,15 +933,22 @@ process.exitCode = r.exitCode;`);
   let stderr = '';
   child.stderr.on('data', (data) => { stderr += data; });
   const done = new Promise((resolve) => child.on('close', resolve));
+  let contender;
   try {
     const leaf = await waitFor(() => { try { return JSON.parse(fs.readFileSync(fixture.ready)); } catch { return null; } }, 'host leaf');
     assert.equal(await done, 0, stderr);
     assert.match(stderr, new RegExp(`slot 1 kept;.*live: pid ${leaf.pid}`));
-    const r = runGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1000' }));
+    contender = startGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1000' }));
+    await waitFor(() => /still waiting after 1000 ms; .*waiting until a slot is free/.test(contender.output().stderr), 'the contender to report its wait');
+    assert.match(contender.output().stderr, new RegExp(`custody held by pid ${leaf.pid}`));
+    assert.doesNotMatch(contender.output().stderr, /running without a slot|reclaimed slot 1/);
+    fs.writeFileSync(fixture.stopFile, '');
+    await waitFor(() => !startTimeOf(leaf.pid), 'leaf to end');
+    const r = await contender.done;
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, new RegExp(`custody held by pid ${leaf.pid}`));
-    assert.doesNotMatch(r.stderr, /reclaimed slot 1/);
+    reclaimedAfter(r.stderr, b.repo, b.out, home);
   } finally {
+    if (contender) stop(contender.child);
     try {
       await cleanupCustody(fixture);
       await waitFor(() => child.exitCode !== null || child.signalCode !== null, 'host fixture to finish');
@@ -991,13 +1026,15 @@ test('unreadable processes count only through a counted parent, including a cach
   fs.writeFileSync(file, JSON.stringify(record));
   const env = heavyEnv(home, 'parent-test', { HB_TEST_PROC_ROOT: procRoot, HB_TEST_HEAVY_CHECK_WAIT_MS: '250' });
   const log = [];
-  const blocked = await acquireHeavyCheck({ env, log: (s) => log.push(s) });
-  assert.equal(blocked.fallback, true);
+  // The counted processes keep the waiter waiting past its bound; it neither reclaims nor runs without a slot.
+  const pending = acquireHeavyCheck({ env, log: (s) => log.push(s) });
+  await waitFor(() => log.some((t) => /still waiting after 250 ms/.test(t)), 'the waiter to report its wait');
   assert.match(log.join('\n'), /custody held by pid 10001, 10002/);
-  assert.doesNotMatch(log.join('\n'), /10003/);
+  assert.match(log.join('\n'), /waiting until a slot is free/);
+  assert.doesNotMatch(log.join('\n'), /10003|running without a slot/);
   fs.writeFileSync(path.join(procRoot, '10001', 'environ'), '');
   fs.writeFileSync(file, JSON.stringify({ ...record, supervisor: { pid: 2147483647, start: 1 } }));
-  const reclaimed = await acquireHeavyCheck({ env, waitLimitMs: 60000, log: (s) => log.push(s) });
+  const reclaimed = await pending;
   assert.equal(reclaimed.slot, 1);
   assert.match(log.join('\n'), /reclaimed slot 1/);
   assert.equal(reclaimed.releaseSync(), true, log.join('\n'));
@@ -1245,18 +1282,26 @@ fs.renameSync = function(from, to) {
   const env = heavyEnv(home, 'race', { HB_TEST_PROC_ROOT: proc, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require=${JSON.stringify(preload)}`].filter(Boolean).join(' ') });
   const child = spawn(process.execPath, [runner, file, JSON.stringify(held), handoff, `"${process.execPath}" -e 0`], { env, stdio: 'ignore', windowsHide: true });
   const done = new Promise((resolve) => child.on('close', resolve));
+  let contender = null;
   try {
     await waitFor(() => fs.existsSync(ready), 'host registration to pause');
     const logs = [];
-    const contender = await acquireHeavyCheck({ env, waitLimitMs: 700, pollMs: 100, log: (text) => logs.push(text) });
-    assert.equal(contender.fallback, true);
-    assert.doesNotMatch(logs.join('\n'), /reclaimed slot/);
+    // The contender waits while the registration is in progress: it neither reclaims nor runs without a slot.
+    contender = acquireHeavyCheck({ env, waitLimitMs: 700, pollMs: 100, log: (text) => logs.push(text) });
+    await waitFor(() => logs.some((t) => /still waiting after 700 ms/.test(t)), 'the contender to report its wait');
+    assert.doesNotMatch(logs.join('\n'), /reclaimed slot|running without a slot/);
     assert.deepEqual(JSON.parse(fs.readFileSync(file)), record);
     fs.writeFileSync(proceed, '');
     assert.equal(await done, 0);
-    assert.equal(JSON.parse(fs.readFileSync(file)).supervisor.pid, child.pid);
+    assert.equal(JSON.parse(fs.readFileSync(handoff)).note, null, 'the registration completed');
+    // Only once the registration is done and its supervisor and group are gone is the slot reclaimed.
+    const got = await contender;
+    assert.equal(got.slot, 1);
+    assert.match(logs.join('\n'), /reclaimed slot 1/);
+    assert.equal(got.releaseSync(), true);
   } finally {
     fs.writeFileSync(proceed, '');
+    if (contender) await Promise.race([contender.then((got) => got.releaseSync()), new Promise((resolve) => setTimeout(resolve, 5000))]).catch(() => {});
     await cleanupRecordedChild(child, ready);
     await done;
   }
@@ -1341,4 +1386,202 @@ test('a legacy reclaim marker cannot dislodge a version-2 registration guard', l
     assert.equal(withSlotGuard(file, () => true), false);
     return true;
   }), true);
+});
+
+// DH-1241: every check a gate runs, the runner and a host check run under a held slot and say so with HB_HEAVY_ADMITTED.
+const ADMITTED = ADMITTED_ENV;
+const CUSTODY = 'HB_HEAVY_CUSTODY';
+const linux = process.platform === 'linux';
+// One line of a test's slot environment: the marker, and whether a custody token came with it.
+const slotEnv = (labelExpr) => `JSON.stringify({ label: ${labelExpr}, admitted: process.env.${ADMITTED} ?? null, custody: !!process.env.${CUSTODY} })`;
+const probed = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+// A held slot of a scratch store: a lock file that names this live test process.
+function holdSlot(home) {
+  const lockFile = path.join(lockDir(home), slotName(1));
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  fs.writeFileSync(lockFile, JSON.stringify({ version: 1, slot: 1, pid: process.pid, start: processStart(process.pid), project: '/work/holder', run: 'holder-run', at: new Date().toISOString() }));
+  return lockFile;
+}
+const cleanEnv = (env) => Object.fromEntries(Object.entries(env).filter(([k, v]) => v !== undefined && k !== ADMITTED && k !== CUSTODY));
+
+test('the runner takes a slot unless it is named admitted, names its test process admitted, and keeps an outer custody token', async () => {
+  const home = heavyHome('runner');
+  const holder = holdSlot(home);
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-runner-'));
+  const probe = path.join(dir, 'probe.log');
+  const fixture = path.join(dir, 'fixture');
+  fs.mkdirSync(path.join(fixture, 'test'), { recursive: true });
+  fs.writeFileSync(path.join(fixture, 'test', 'probe.test.mjs'), `import fs from 'node:fs';\nimport test from 'node:test';\ntest('probed', () => { fs.appendFileSync(${JSON.stringify(probe)}, ${slotEnv("'test'")} + '\\n'); });\n`);
+  const launch = (name, extra = {}) => {
+    const env = { ...cleanEnv(process.env), HB_HOME: home, HB_HEAVY_CHECKS: '1', HB_TEST_TMP: path.join(dir, name), HB_TEST_HEAVY_CHECK_WAIT_MS: '20000', ...extra };
+    delete env.NODE_TEST_CONTEXT;
+    delete env.NODE_OPTIONS;
+    const child = spawn(process.execPath, [path.join(root, 'test/run-suite.mjs')], { cwd: fixture, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let stderr = '';
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.stdout.resume();
+    return { child, stderr: () => stderr, done: new Promise((resolve) => child.on('exit', (status) => resolve({ status, stderr }))) };
+  };
+  // Not named admitted: the run waits while the only slot is held, and starts its tests only after the holder lets go.
+  const waiting = launch('waits');
+  try {
+    await waitFor(() => waiting.stderr().includes('waiting for a slot'), 'the runner to wait for the slot');
+    assert.deepEqual(probed(probe), [], 'no test started while the slot was held');
+    fs.rmSync(holder);
+    const res = await waiting.done;
+    assert.equal(res.status, 0, res.stderr);
+  } finally { stop(waiting.child); }
+  assert.deepEqual(probed(probe).map((r) => r.admitted), ['1'], 'the test process of an admitted run carries the marker');
+  assert.deepEqual(fs.readdirSync(lockDir(home)), [], 'the runner released its slot');
+  // Named admitted: no second slot, so the tests start while another run holds the only one.
+  fs.rmSync(probe);
+  holdSlot(home);
+  const res = await launch('admitted', { [ADMITTED]: '1' }).done;
+  assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stderr, /waiting for a slot/);
+  assert.deepEqual(probed(probe).map((r) => r.admitted), ['1']);
+  assert.equal(fs.existsSync(path.join(lockDir(home), slotName(1))), true, 'the holder kept its slot');
+  // An outer custody token counts as admitted too, and the test process keeps it.
+  fs.rmSync(probe);
+  const custody = await launch('custody', { [CUSTODY]: 'a'.repeat(32) }).done;
+  assert.equal(custody.status, 0, custody.stderr);
+  assert.deepEqual(probed(probe).map((r) => [r.admitted, r.custody]), [['1', true]]);
+});
+
+// One repository for the gate-path cases: the quick and full tiers and a single-test command that passes at the claim
+// baseline and fails at the head. Every command appends its slot environment to one log.
+function tierProject(name) {
+  const p = gateProject(name);
+  const log = path.join(p.dir, 'checks.log');
+  const git = (...a) => { const r = spawnSync('git', a, { cwd: p.repo, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const note = (labelExpr) => `require('fs').appendFileSync(${JSON.stringify(log)}, ${slotEnv(labelExpr)} + '\\n');`;
+  const file = (n, text) => fs.writeFileSync(path.join(p.repo, n), text);
+  git('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(p.repo, '.git/info/exclude'), '.archon/\n.harness/\n');
+  file('state', 'baseline');
+  file('quick.cjs', note("'quick'"));
+  file('suite.cjs', `${note("'full'")} require('fs').writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'one', status: 'failed' }])); process.exit(1);`);
+  file('one.cjs', `const fs = require('fs'); const base = fs.readFileSync('state', 'utf8') === 'baseline'; ${note(`process.cwd() === ${JSON.stringify(p.repo)} ? 'isolated' : 'baseline'`)} if (process.cwd() !== ${JSON.stringify(p.repo)}) fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: process.argv[2], status: base ? 'passed' : 'failed' }])); process.exit(base ? 0 : 1);`);
+  git('add', 'state', 'quick.cjs', 'suite.cjs', 'one.cjs');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'claim baseline');
+  const claim = git('rev-parse', 'HEAD');
+  file('state', 'changed');
+  git('add', 'state');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'implementation');
+  const node = (...a) => [process.execPath, ...a];
+  p.write('checks.json', {});
+  p.write('identity.json', { release: 'r1' });
+  p.write('check-tiers.json', { quick: { quick: node('quick.cjs') }, full: { full: node('suite.cjs') }, singleTest: node('one.cjs', '{test}') });
+  fs.mkdirSync(path.join(p.repo, '.harness'), { recursive: true });
+  fs.writeFileSync(path.join(p.repo, '.harness/active.json'), JSON.stringify({ release: 'r1' }));
+  fs.mkdirSync(path.join(p.repo, '.archon/workflows/hornbook/hornbook-task'), { recursive: true });
+  fs.writeFileSync(path.join(p.repo, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'workflow');
+  const task = `Backlog task DH-1 (version abcdef012345): test\n\nAcceptance criteria:\n1. Works\n\nDefinition of done:\n1. Done\n\nClaim baseline: ${claim}`;
+  return { ...p, log, claim, git, task, node };
+}
+
+test('every check the gate runs takes a slot and runs admitted: the implement quick tier, the full tier, the baseline single test and the isolated rerun', async () => {
+  const home = heavyHome('tiers');
+  const p = tierProject('tiers');
+  const env = heavyEnv(home, 'run-tiers', { HB_TEST_CHECK_GRACE_MS: '0' });
+  const prov = spawnSync(process.execPath, [GATE, 'provenance', p.out, 'run-tiers', 'hornbook-task', p.task], { cwd: p.repo, encoding: 'utf8', env, windowsHide: true });
+  assert.equal(prov.status, 0, prov.stderr);
+  // The only slot is held: the implement quick check waits for it and starts once it is released.
+  const holder = holdSlot(home);
+  const gate = startGate(p.repo, p.out, env, 'implement');
+  try {
+    await waitFor(() => gate.output().stderr.includes('waiting for a slot'), 'the implement check to wait for the slot');
+    assert.deepEqual(probed(p.log), [], 'the quick check did not run beside the held slot');
+    fs.rmSync(holder);
+    const res = await gate.done;
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+  } finally { stop(gate.child); }
+  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux }]);
+  // The failing full check, its baseline run and its isolated rerun each take a slot of their own.
+  fs.rmSync(p.log);
+  const verify = runGate(p.repo, p.out, env, 'verify');
+  assert.equal(verify.status, 1, verify.stdout + verify.stderr);
+  assert.deepEqual(probed(p.log).map((r) => [r.label, r.admitted, r.custody]), [['full', '1', linux], ['baseline', '1', linux], ['isolated', '1', linux]]);
+  assert.deepEqual(fs.readdirSync(lockDir(home)), [], verify.stderr);
+  // With the limit off there is no slot, and a marker in the gate's own environment never reaches a check.
+  fs.rmSync(p.log);
+  const off = runGate(p.repo, p.out, { ...env, HB_HEAVY_CHECKS: '0', [ADMITTED]: '1', [CUSTODY]: 'outer-marker' }, 'implement');
+  assert.equal(off.status, 0, off.stdout + off.stderr);
+  assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: null, custody: false }]);
+});
+
+test('the groom baseline checks run admitted, with and without check tiers', () => {
+  const home = heavyHome('groom');
+  for (const tiered of [false, true]) {
+    const p = tierProject(`groom-${tiered}`);
+    if (!tiered) { fs.rmSync(path.join(p.repo, SHARED, 'check-tiers.json')); p.write('checks.json', { quick: p.node('quick.cjs') }); }
+    const art = path.join(p.dir, 'artifacts/runs/r1');
+    fs.mkdirSync(art, { recursive: true });
+    fs.writeFileSync(path.join(art, 'task.json'), JSON.stringify({ id: 'T-1', meta: { baseline: p.claim } }));
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ release: 'r1' }));
+    fs.writeFileSync(path.join(art, 'run-input.json'), '[]');
+    const env = heavyEnv(home, `groom-${tiered}`, { HB_TEST_GROOM_RETENTION_MS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
+    const res = spawnSync(process.execPath, [GATE, 'groom-baseline', art], { cwd: p.repo, encoding: 'utf8', env, windowsHide: true });
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux }], `tiered ${tiered}: ${res.stderr}`);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), [], res.stderr);
+  }
+});
+
+test('a host check is named admitted while its host still holds the slot, and carries neither marker without one', { skip: process.platform === 'win32' && 'POSIX folder permissions' }, () => {
+  const home = heavyHome('host-marker');
+  const p = gateProject('host-marker');
+  const log = path.join(p.dir, 'host.log');
+  fs.writeFileSync(path.join(p.repo, 'probe.cjs'), `require('fs').appendFileSync(${JSON.stringify(log)}, ${slotEnv("'host'")} + '\\n');`);
+  const command = `"${process.execPath}" probe.cjs`;
+  const dir = lockDir(home);
+  fs.mkdirSync(dir, { recursive: true });
+  const lockFile = path.join(dir, slotName(1));
+  const start = processStart(process.pid);
+  const custody = 'b'.repeat(32);
+  const lock = (extra = {}) => fs.writeFileSync(lockFile, JSON.stringify({ version: extra.custody ? 2 : 1, slot: 1, pid: process.pid, start, project: p.repo, run: 'host-run', at: new Date().toISOString(), ...extra }));
+  const runner = path.join(root, 'components/backlog/lib/heavy-check-run.mjs');
+  const outer = { ...process.env, [ADMITTED]: '1', [CUSTODY]: 'outer-marker' };
+  const run = (held) => {
+    fs.rmSync(log, { force: true });
+    const res = spawnSync(process.execPath, [runner, lockFile, held ? JSON.stringify(held) : '', path.join(p.dir, 'handoff.json'), command], { cwd: p.repo, encoding: 'utf8', env: outer, windowsHide: true });
+    assert.equal(res.status, 0, res.stderr);
+    return probed(log).map((r) => [r.admitted, r.custody]);
+  };
+  const held = { pid: process.pid, start, slot: 1 };
+  // Registration succeeded: the marker, and the custody token a version-2 slot recorded.
+  lock({ custody });
+  assert.deepEqual(run({ ...held, custody }), [['1', true]]);
+  lock();
+  assert.deepEqual(run(held), [['1', false]]);
+  // Registration failed but the host kept its slot (the slot folder cannot be written): the marker and no token.
+  if (process.getuid?.() !== 0) {
+    lock({ custody });
+    fs.chmodSync(dir, 0o555);
+    try { assert.deepEqual(run({ ...held, custody }), [['1', false]]); } finally { fs.chmodSync(dir, 0o755); }
+  }
+  // No slot, a removed slot, or a slot that names another holder: neither marker, whatever the environment held.
+  fs.rmSync(lockFile, { force: true });
+  assert.deepEqual(run(null), [[null, false]]);
+  assert.deepEqual(run({ ...held, custody }), [[null, false]]);
+  lock({ custody: 'c'.repeat(32) });
+  assert.deepEqual(run({ ...held, custody }), [[null, false]]);
+});
+
+test('a waiter keeps waiting while a live holder occupies the slot, however long, and takes it once it is free', async () => {
+  const home = heavyHome('firm-wait');
+  const holder = holdSlot(home);
+  const log = [];
+  const waiter = acquireHeavyCheck({ project: '/work/waiter', run: 'waiter', env: { HB_HOME: home, HB_HEAVY_CHECKS: '1', HB_TEST_HEAVY_CHECK_WAIT_MS: '150' }, log: (t) => log.push(t) });
+  let settled = false;
+  waiter.then(() => { settled = true; });
+  await waitFor(() => log.filter((t) => t.startsWith('still waiting after')).length >= 2, 'two waiting reports');
+  assert.equal(settled, false, 'the waiter is still waiting after the bound');
+  assert.equal(log[0], 'waiting for a slot; held by /work/holder (run holder-run); waiting until a slot is free');
+  assert.ok(log.every((t) => !t.includes('running without a slot')), log.join('\n'));
+  fs.rmSync(holder);
+  const slot = await waiter;
+  assert.equal(slot.slot, 1);
+  assert.equal(slot.fallback, false);
+  await slot.release();
 });

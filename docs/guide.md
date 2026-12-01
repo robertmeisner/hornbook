@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.295.
+Applies to builder 0.12.297.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -26,6 +26,8 @@ Use `git remote get-url --push --all origin` to confirm every expected push dest
 ## Topics
 
 When setting up a project, `hb init` warns if an existing `origin` could expose the `hb/backlog` ledger or `hb/task/*` branches. Check who can access its push destinations before `hb apply` or ledger setup, including when you run `hb apply` directly. See [Install and initialise](guide/getting-started.md#install-and-initialise). To keep the ledger and task branches off a public `origin`, set up [a private workflow remote](guide/getting-started.md#a-private-workflow-remote) before `hb apply`; then `hb init` names each remote's role instead.
+
+`--profile <id>` on `hb run`, `hb deliver` and `hb pump` selects an approved provider profile for fresh runs (omitted: the first allowed); give it on each invocation that needs a non-default one. See [provider profiles](guide/models.md#provider-profiles).
 
 For task, integrate, adjudicate and recheck workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
 
@@ -89,7 +91,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Weighing findings](guide/findings.md#weighing-findings)
   - [Rechecking a repaired version](guide/findings.md#rechecking-a-repaired-version)
   - [Answering a finding with a dated note](guide/findings.md#answering-a-finding-with-a-dated-note)
-- [`guide/runs.md`](guide/runs.md): which workflow to run, watching a run and continuing a stopped one.
+- [`guide/runs.md`](guide/runs.md): which workflow to run, watching a run and continuing a stopped one, and the `hb ui` page with its read-only, searchable Documents view of the committed Markdown.
   - [Which workflow for which job](guide/runs.md#which-workflow-for-which-job)
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
@@ -99,7 +101,9 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Comparing token and USD usage](guide/runs.md#comparing-token-and-usd-usage)
   - [Run interruptions and time lost](guide/runs.md#run-interruptions-and-time-lost) counts failures, pauses and stops by outcome and cause, sums the elapsed milliseconds they account for with the number of measured intervals, and names interruptions without a start, end or time.
   - [Delivery quality from recorded builds and reviews](guide/runs.md#delivery-quality-from-recorded-builds-and-reviews): first-pass build rate and median review rounds, rechecks and findings by severity and disposition, owner rejections and returned work, and failed lane checks, with their denominators, event clocks and coverage gaps
+  - [Comparing before and after a recorded change](guide/runs.md#comparing-before-and-after-a-recorded-change): `hb metrics --change release:<ID>|optimisation:O<n>|date:<UTC date or timestamp> [--window-days <n>]` pairs the rows of two equal windows either side of a release activation, an optimisation entry's first recorded date or an instant, with sample sizes, coverage and differences only for complete evidence
   - [Tool and harness component use](guide/runs.md#tool-and-harness-component-use) counts tool calls, confirmed failures and elapsed time by tool, workflow step, task and provider/model, and hook firings, skill and plugin loads and uses, with explicit coverage.
+  - [Time spent on checks and workflow steps](guide/runs.md#time-spent-on-checks-and-workflow-steps) reports the elapsed time of actual check executions by tier and check, a build's phases and their share of its wall time, test files with their trend, heavy-check slot waits, named-test reruns and each workflow step with its matched tokens and USD, from retained local evidence only, with the gaps counted and never filled in.
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
@@ -121,7 +125,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Roles and the skill of each role](guide/roles.md#roles-and-the-skill-of-each-role)
   - [Skills by situation](guide/roles.md#skills-by-situation)
   - [Goals and goal fit](guide/roles.md#goals-and-goal-fit)
-  - [The optimisation log](guide/roles.md#the-optimisation-log)
+  - [The optimisation log](guide/roles.md#the-optimisation-log): the `hb ui` Improvements view shows it read-only beside open improvement tasks and run suggestions
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.
@@ -163,7 +167,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Sampling and what it does not prove](guide/benchmark.md#sampling-and-what-it-does-not-prove)
   - [Cost and time](guide/benchmark.md#cost-and-time)
   - [Isolation and what it leaves behind](guide/benchmark.md#isolation-and-what-it-leaves-behind)
-- [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide, preparing a local review candidate and building a Bun-compiled hb.
+- [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide, preparing a local review candidate and building a Bun-compiled hb; `hb task docs refresh` fills the Backlog.md browser copy, not the `hb ui` Documents view.
   - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
     - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)
     - [Trial driver](guide/maintainers.md#trial-driver) covers delivery admission and the launch lock shared with manual runs and the pump.
@@ -184,6 +188,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - **Workflows never approve for you.** Archon cannot tell who clicked a button, so approvals come from you directly.
 - **Supported platforms are `win32-x64`, `linux-x64` and `darwin-arm64`, and macOS is untested.** These are the platforms the pinned tools (Archon, RTK) have a download for. Windows and Linux x64 have been tested; `darwin-arm64` has pinned assets but nothing has run on it. On any other platform (`darwin-x64`, `linux-arm64`, `win32-arm64`) `hb init` refuses before it writes `hornbook.json` or adds a remote, giving the list in its error; `hb apply` refuses after the build and before the release is activated (the build has already written `hornbook.lock.json`, `.hornbook/.gitignore` and the build folder); `hb doctor` prints a platform line, warns and gives one next step in place of the `hb tools` steps. On a supported platform, successful `hb init` prints the list on stderr and includes it as `platforms` in its JSON result. Each refusal names this platform, the list and the options: use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for the platform to be pinned. The [support matrix](capabilities.md#supported-platforms) has the evidence per platform. One known Windows gap: when an installed workflow’s Claude prompt step declares an active release plugin, the plugin preflight searches the run’s step PATH. It cannot start the npm-installed `claude.cmd` shim and refuses before any model call; the [support matrix](capabilities.md#support-matrix) has the row and the [DH-951 evidence](evidence.md#dh-951-windows-npm-installed-claudecmd-in-the-plugin-preflight) has the probe.
 - **Detached runs survive the command, and record their own result.** The supervisor starts in its own session and outside the launching command's process tree, so stopping that command, its shell or a queue does not stop it. When the run ends it records the result through the same verified check `hb run --check` runs, with the actor the launch was given; a launch without an actor keeps the diagnostic and records nothing. An integration run is the exception: its supervisor records nothing, because finishing an integration pushes the candidate, so `hb run --check` or `--wait` stays the coordinator's recording step. A run whose supervisor died is recorded by `hb run --check` or by one `hb pump` cycle; the supervisor writes the verdict line only after the run's receipts, so a recording killed partway leaves the run unrecorded and the same check or pump finishes it once, adding no second line. A run whose supervisor stopped is reported as unsupervised, and nothing cancels it; a supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. After a machine restart, use `--wait` or `--check` to see what Archon recorded. Interrupting a wait cancels nothing.
+- **A provider usage-limit stop is recorded apart from the verdict.** When Archon's typed `quota_exhausted` event ties a run's quota pause or failed pass to an account, the run's journal gets one `quotaStop` row and `run-record.json` one `quotaStops` entry per pause or failed pass, as soon as the pause is seen and again at `--wait` and `--check`. Prose, rate limits and other stops record nothing; an unproven attribution is `complete: false` with `null` fields. See [Provider usage-limit stops](guide/runs.md#provider-usage-limit-stops).
 - **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed; its caller refuses after 60 seconds, records nothing and says so. Nothing else is locked: an ordinary run records itself through its supervisor when it ends, or through `hb run --check` or one `hb pump` cycle when that supervisor died; an integration run records only through `hb run --check` or `--wait`. A run that none of these reaches is not recorded.
 - **Protections vary by tool and launch form.** The large-file read guard runs in Claude Code. An opt-in fresh Codex code recheck on Linux x64 can use the host's filesystem and credential boundary. Ordinary workflow runs and console starts use their usual provider access. [Protected code rechecks](guide/runs.md#protected-code-rechecks), [capability matrix](capabilities.md)
 - **The Claude Code guard covers only its listed forms.** An unsafe command outside them runs unchecked.

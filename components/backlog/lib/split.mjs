@@ -22,7 +22,7 @@ export function draftNames(dir) {
 // (found as hb task split finds it) gives the artifacts; the run must have groomed this task, not the parent of a child
 // split from it, and its last saved round must have settled at that version.
 export function lastGroomSplit(receipts, id, version, runsFile) {
-  const run = receipts.filter((r) => r.type === 'draft' && r.run && r.actor?.kind === 'workflow-node' && r.taskVersion === version).at(-1)?.run;
+  const run = receipts.filter((r) => r.type === 'draft' && r.run && r.node && r.taskVersion === version).at(-1)?.run;
   if (!run) return null;
   try {
     const line = fs.readFileSync(runsFile, 'utf8').split('\n').filter((l) => l.includes(run)).map(JSON.parse)

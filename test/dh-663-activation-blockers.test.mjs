@@ -14,6 +14,7 @@ import { buildRelease } from '../src/build.mjs';
 import { readActive } from '../src/project.mjs';
 import { statePath } from '../src/names.mjs';
 import { writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 // This file tests an option a workflow run refuses, so it must not inherit the run's HB_READONLY when the suite runs in one.
 delete process.env.HB_READONLY;
@@ -138,7 +139,7 @@ test('runsInProgress counts this project\'s running and paused runs, and nothing
   assert.equal(runsInProgress(project, { list: () => null }), null);
 });
 
-// Every activating command, through the real CLI, against a fake Archon: a copy of node under the tool store that
+// Every activating command, through the real CLI, against a fake Archon: a link to node under the tool store that
 // answers `workflow runs` with the file DH663_RUNS names, and fails when the file is missing.
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const EXE = path.basename(process.execPath);
@@ -157,7 +158,7 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
 test('apply, upgrade, install, activate and rollback all meet the guard; --force and --ignore-unreadable-runs do not skip it', async () => {
   const bin = path.join(process.env.HB_HOME, '.dev-harness/tools/archon', TOOL.version, EXE);
   fs.mkdirSync(path.dirname(bin), { recursive: true });
-  fs.copyFileSync(process.execPath, bin);
+  placeStandIn(bin);
   const p = fresh('cli');
   const remote = fresh('remote');
   const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
@@ -286,7 +287,7 @@ test('a paused integration run in the legacy home holds an activation after 0.17
     for (const version of ['0.17.1', '0.14.0']) {
       const bin = path.join(home, '.dev-harness/tools/archon', version, EXE);
       fs.mkdirSync(path.dirname(bin), { recursive: true });
-      fs.copyFileSync(process.execPath, bin);
+      placeStandIn(bin);
     }
     const tool = { version: '0.17.1', bin: { [PLATFORM]: EXE }, assets: { [PLATFORM]: { name: EXE, sha256: 'x' } } };
     writeJson(path.join(project, '.harness/active.json'), { release: 'shop-1.0.0' });

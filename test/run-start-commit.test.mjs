@@ -9,6 +9,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { buildBatch, verifyRun } from '../src/archon.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const RUN = 'run-start';
 const platform = `${process.platform}-${process.arch}`;
@@ -33,7 +34,7 @@ function setup() {
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   const tool = toolPath('archon', archonTool);
   fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.copyFileSync(process.execPath, tool);
+  placeStandIn(tool);
   return { root, p };
 }
 
@@ -48,7 +49,7 @@ function verify({ workflow = 'hornbook-task', status = 'completed', provenance, 
     const art = path.join(root, 'artifacts/runs', RUN);
     writeJson(path.join(art, 'reviews/01.json'), { n: 1, verdict: 'approve' });
     if (provenance !== undefined) writeJson(path.join(art, 'provenance.json'), provenance);
-    // A fake Archon: the copied node binary prints the run detail, or an empty project list, and exits.
+    // A fake Archon: the linked node binary prints the run detail, or an empty project list, and exits.
     const detail = path.join(root, 'detail.json');
     const shim = path.join(root, 'archon-fixture.cjs');
     writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);

@@ -1,4 +1,4 @@
-// A stand-in Archon for hornbook-integrate tests, loaded with --require into a copied node binary under tools/archon/.
+// A stand-in Archon for hornbook-integrate tests, loaded with --require into a linked node binary under tools/archon/.
 // It keeps its runs in $FAKE_ARCHON_STATE/db.json. `workflow run` cuts a real worktree from --from, runs the real
 // gate.mjs merge and candidate commands in it, then applies the mode in $FAKE_ARCHON_STATE/mode.json:
 // merge (default), ff, noop, extra, tree, dirty, gate-fail, forged-checks, message, none, two, quiet.

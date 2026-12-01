@@ -10,6 +10,7 @@ import { readModelSet, resolveModels } from '../src/models.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { git, readJson, writeFile, writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
@@ -126,11 +127,11 @@ function setup(archon) {
   git(p, 'init', '-q');
   const tool = toolPath('archon', archonTool);
   fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.copyFileSync(process.execPath, tool);
+  placeStandIn(tool);
   return { root, p };
 }
 
-// The copied node binary runs this before its "script": argv[1] is the resolved path of `workflow`, argv[2] its subcommand.
+// The linked node binary runs this before its "script": argv[1] is the resolved path of `workflow`, argv[2] its subcommand.
 // It never writes a credential value; the token is reported only as two booleans.
 const SHIM = `const fs = require('fs'), path = require('path');
 const dir = __dirname, [cmd, sub] = [path.basename(process.argv[1] ?? ''), process.argv[2]];

@@ -9,6 +9,7 @@ import { writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 export const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 export const ROOT = path.resolve(import.meta.dirname, '..');
@@ -60,14 +61,14 @@ export function project(root, improvement, stub, legacy = false, builder = BUILD
 }
 export const calls = (p) => (fs.existsSync(path.join(p, '.harness/calls.jsonl')) ? fs.readFileSync(path.join(p, '.harness/calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 
-// One copied node binary is the stand-in Archon; its --require shim prints the run detail HB_TEST_DETAIL names.
+// One linked node binary is the stand-in Archon; its --require shim prints the run detail HB_TEST_DETAIL names.
 let fake;
 export function archon() {
   if (fake) return fake;
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-home-'));
   const tool = path.join(home, '.dev-harness/tools/archon/test', exe);
   fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.copyFileSync(process.execPath, tool);
+  placeStandIn(tool);
   const shim = path.join(home, 'shim.cjs');
   fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const fs = require('fs');

@@ -13,6 +13,7 @@ import { OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, WORKFLOW_RENAMES, workflowFile, w
 import { checksKey, verifyRun } from '../src/archon.mjs';
 import { activate, install, releasePath } from '../src/project.mjs';
 import { hashFile, readJson, storeDir, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const A = 'rel-a-1.0.0';
 const B = 'rel-b-1.0.0';
@@ -98,7 +99,7 @@ before(() => {
   // installed Archon asks it for the runs in progress (DH-663).
   const bin = path.join(storeDir(), 'tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(bin), { recursive: true });
-  try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
+  placeStandIn(bin);
 });
 
 // A copy of the base project (A committed as the baseline, B active), a run worktree at the baseline and a fake Archon.

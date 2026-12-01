@@ -1,5 +1,5 @@
 // The project test/deliver-stop.test.mjs starts from: DH-1 and DH-2 claimed by codex:w1, an installed test release that
-// the baseline ledger names, and a copied node binary in its HB_HOME as Archon. It is built once per test-file process,
+// the baseline ledger names, and the Node executable linked into its HB_HOME as Archon (placed by deliverProject, not built into the snapshot). It is built once per test-file process,
 // and each test gets its own copy (snapshot in backlog-helpers).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +9,10 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
+import { placeStandIn } from './stand-in-binary.mjs';
+
 const ROOT = path.resolve(import.meta.dirname, '..');
+const ARCHON_REL = path.join('.dev-harness/tools/archon/test', path.basename(process.execPath));
 export const GATES = ['provenance', 'verify', 'final-gate'];
 
 // Publish the dispatched message in the inventory only when the stand-in starts the run. The detail file keeps
@@ -53,9 +56,8 @@ function build() {
   const { project: p, root } = setup(2);
   const home = path.join(root, 'home');
   const plat = `${process.platform}-${process.arch}`;
-  const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
-  fs.mkdirSync(path.dirname(archon), { recursive: true });
-  fs.copyFileSync(process.execPath, archon);
+  // The tool folder stays in the snapshot (so the store resolves to the old .dev-harness name); deliverProject() places the binary.
+  fs.mkdirSync(path.dirname(path.join(home, ARCHON_REL)), { recursive: true });
   fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   // The release copy holds the harness files the ledger names, as a build copies them, and its content hash is its folder's.
@@ -90,4 +92,12 @@ function build() {
   return { root, project: p, home, lockFingerprint, builder };
 }
 
-export const deliverProject = () => snapshot('deliver project', build);
+// The stand-in Archon is the Node executable, linked into each delivered copy (DH-1238). The snapshot template holds no
+// copy of it: a template that does would copy 126 MB for every use, so a copy found before placement fails the use.
+export function deliverProject() {
+  const copy = snapshot('deliver project', build);
+  const archon = path.join(copy.home, ARCHON_REL);
+  if (fs.existsSync(archon)) throw new Error(`the delivery snapshot already holds the stand-in at ${archon}; build() must leave it out`);
+  placeStandIn(archon);
+  return copy;
+}

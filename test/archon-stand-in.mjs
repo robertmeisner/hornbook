@@ -1,4 +1,4 @@
-// The stand-in Archon for the run tests: a copy of node under tools/archon/ that loads this shim. Flag files in STATE
+// The stand-in Archon for the run tests: a link to node under tools/archon/ that loads this shim. Flag files in STATE
 // choose its behaviour (see the comments in each test file). Hangs ignore SIGTERM on purpose. Each started process writes
 // its own pid and start time (DH-174), in the file it writes or the peer message it sends, so a test cleanup can end it
 // by a time the process wrote about itself; hb's supervisor, which loads this shim through NODE_OPTIONS, records itself.

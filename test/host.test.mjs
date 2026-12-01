@@ -8,6 +8,7 @@ import { verifyRun } from '../src/archon.mjs';
 import { hostRelease, importHost, recoveryBinding, verifyHost } from '../src/host.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
 import { releaseContent, writeLock } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const base = process.env.HB_TEST_TMP ?? path.join(os.tmpdir(), 'hb-test-tmp');
 fs.mkdirSync(base, { recursive: true });
@@ -144,7 +145,7 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   const home = path.join(root, 'historic home');
   const tools = path.join(home, '.dev-harness/tools/archon/test');
   fs.mkdirSync(tools, { recursive: true });
-  fs.copyFileSync(process.execPath, path.join(tools, path.basename(process.execPath)));
+  placeStandIn(path.join(tools, path.basename(process.execPath)));
   fs.mkdirSync(path.join(project, '.harness/releases'), { recursive: true });
   const git = (...args) => {
     const r = spawnSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true });
@@ -327,6 +328,7 @@ test('recovery binding detects a changed activation or engine identity', () => {
     const tool = { version: '0.14.0', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } };
     const bin = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
     fs.mkdirSync(path.dirname(bin), { recursive: true });
+    // Its own copy, never a link: this case appends bytes to the stand-in, which through a link would change the Node executable itself.
     fs.copyFileSync(process.execPath, bin);
     const make = (id) => {
       const dir = path.join(project, '.harness/releases', id);

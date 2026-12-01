@@ -7,6 +7,7 @@ import { buildBatch, installTools, verifyRun } from '../src/archon.mjs';
 import { engineHome, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const RUN = 'run-models';
 // The run's start commit: provenance.json names it and Archon recorded it as the checkout baseline, so the run's start is verified.
@@ -30,7 +31,7 @@ function setup(archon) {
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   const tool = toolPath('archon', archonTool);
   fs.mkdirSync(path.dirname(tool), { recursive: true });
-  fs.copyFileSync(process.execPath, tool);
+  placeStandIn(tool);
   return { root, p, tool };
 }
 
@@ -107,7 +108,7 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
       const art = path.join(root, 'artifacts/runs', RUN);
       writeJson(path.join(art, 'reviews/01.json'), { n: 1, verdict: 'approve' });
       writeJson(path.join(art, 'provenance.json'), { baseline: START });
-      // A fake Archon: the copied node binary prints the run detail and exits before running anything.
+      // A fake Archon: the linked node binary prints the run detail and exits before running anything.
       const detail = path.join(root, 'detail.json');
       const shim = path.join(root, 'archon-fixture.cjs');
       writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);

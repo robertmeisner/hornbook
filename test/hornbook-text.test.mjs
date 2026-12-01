@@ -11,6 +11,7 @@ import { appendHistory } from '../src/probe.mjs';
 import { install, verify } from '../src/project.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { copyFile, readJson, walk, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const legacy = /(?<![\w.-])(?:harness(?:\.lock)?\.json|\.harness|\.dev-harness)(?![\w-]|\.[\w.-])/g;
@@ -112,7 +113,7 @@ test('old-layout upgrade validates and activates a new release after the noticeâ
   });
 
   // The validator and installer are real. The cached Archon only answers read-only queries for this tool-only fixture.
-  copyFile(process.execPath, toolPath('archon', { version: pin.version, bin: archon.bin }));
+  placeStandIn(toolPath('archon', { version: pin.version, bin: archon.bin }));
   const shim = path.join(TEST_TMP, 'offline.mjs');
   fs.writeFileSync(shim, `
     import path from 'node:path';

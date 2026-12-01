@@ -1,0 +1,308 @@
+// DH-1231: the read-only Setup view of hb ui. It shows the selected project's harness setup in five parts: the active
+// release and its builder; the release record's components with the doctor state; providers and accounts; the model
+// mapping, provider profiles and settings; and the roles and delegations in force. It reads only local sources, once per
+// page start: `hb doctor --json`, the release record, the manifest, the ledger's hb.json at the pinned revision and the
+// task script's `start --json` and `brief --json`. Every field it shows is picked by name from those sources, so a
+// credential value never reaches the page: a key is named present or missing, never shown. A source that cannot be read
+// is named with its reason. Each part links to the guide section that explains it, at the commit the page pinned.
+import { spawn, spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fastLaneSettings } from '../components/backlog/lib/fast-lane.mjs';
+import { PARALLEL_DEFAULTS } from '../components/backlog/lib/groom.mjs';
+import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
+import { manifestPath } from './names.mjs';
+import { releasePath } from './project.mjs';
+import { addressOf, headingIds, slug } from './ui-documents.mjs';
+import { readJson } from './util.mjs';
+
+const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+const DOCTOR_MS = 5 * 60 * 1000;
+const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
+const oneLine = (e) => lastLine(e?.message ?? e) || 'unreadable';
+const plain = (v) => (['string', 'number', 'boolean'].includes(typeof v) ? String(v) : '');
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const list = (v) => (Array.isArray(v) ? v : []);
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// `hb doctor --json` for the project, in a child process so the page keeps serving. Doctor exits 1 when it finds drift
+// and still prints its report, so any exit with a JSON report is a reading.
+export function readDoctor(project) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [HB, 'doctor', '--json', '--project', project.dir], {
+      cwd: project.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: DOCTOR_MS,
+      env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' },
+    });
+    let out = '', err = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => { err += d; });
+    child.once('error', reject);
+    child.once('close', (code, signal) => {
+      try { resolve(JSON.parse(out)); } catch { reject(new Error(lastLine(err) || `hb doctor ${signal ? `was stopped by ${signal}` : `exited ${code}`} with no JSON report`)); }
+    });
+  });
+}
+
+// The ledger's hb.json at the revision the page pinned, read from Git's object store.
+function readLedgerSettings(project) {
+  const env = { ...process.env };
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR']) delete env[name];
+  const res = spawnSync('git', ['show', `${project.ledger}:hb.json`], { cwd: project.dir, env, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 24 });
+  if (res.error || res.status !== 0) throw new Error(lastLine(res.stderr) || res.error?.message || `git exited ${res.status}`);
+  return JSON.parse(res.stdout);
+}
+
+// The default readers; the page adds `task` (its verified task script) and a test passes its own.
+export const SETUP_READERS = {
+  doctor: readDoctor,
+  release: (project) => readJson(path.join(releasePath(project.dir, project.release), 'release.json')),
+  manifest: (project) => readJson(manifestPath(project.dir)),
+  settings: readLedgerSettings,
+  env: process.env,
+};
+
+async function attempt(label, read) {
+  try { return { label, value: await read() }; } catch (e) { return { label, problem: oneLine(e) }; }
+}
+
+// Every source, read the first time the view is requested and kept for this page start.
+function loadSetup(project, readers) {
+  project.setup ??= (async () => {
+    const pinned = ['--ref', project.ledger, '--no-fetch'];
+    const [doctor, release, manifest, settings, start, brief] = await Promise.all([
+      attempt('hb doctor --json', () => readers.doctor(project)),
+      attempt(`the release record of ${project.release}`, () => readers.release(project)),
+      attempt(path.basename(manifestPath(project.dir)), () => readers.manifest(project)),
+      attempt(`the ledger's hb.json at ${String(project.ledger).slice(0, 12)}`, () => readers.settings(project)),
+      attempt('the task script start --json', () => readers.task(project, ['start', ...pinned])),
+      attempt('the task script brief --json', () => readers.task(project, ['brief', ...pinned])),
+    ]);
+    return { doctor, release, manifest, settings, start, brief };
+  })();
+  return project.setup;
+}
+
+// ---- Guide links -------------------------------------------------------------------------------------------------
+
+const GUIDE = {
+  release: [['docs/guide/updating.md', 'Keeping the harness up to date']],
+  components: [['docs/guide/customising.md', 'Guards in workflow steps']],
+  accounts: [['docs/guide/getting-started.md', 'Reading hb doctor']],
+  models: [['docs/guide/models.md', 'Choosing the model for each step'], ['docs/guide/models.md', 'Spend limits'], ['docs/guide/models.md', 'Jev mode']],
+  roles: [['docs/guide/roles.md', 'Roles and the skill of each role']],
+};
+
+// A link to the Documents view's address for a guide heading that exists at the pinned commit; otherwise the file or
+// heading the project does not have is named, never linked.
+function guideLinks(project, links) {
+  const docs = project.docs;
+  project.guideIds ??= new Map();
+  return links.map(([file, heading]) => {
+    if (!docs || docs.error) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: the committed documents cannot be read${docs?.error ? ` (${esc(docs.error)})` : ''}</span>`;
+    if (!project.guideIds.has(file)) {
+      try { project.guideIds.set(file, headingIds(docs, file)); } catch (e) { project.guideIds.set(file, { error: oneLine(e) }); }
+    }
+    const ids = project.guideIds.get(file);
+    if (!ids) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} is not in this project's committed documents</span>`;
+    if (ids.error) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} cannot be read (${esc(ids.error)})</span>`;
+    const id = slug(heading);
+    if (!ids.has(id)) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} has no such heading</span>`;
+    return `<a class="guide-link" href="${esc(addressOf(project.key, file))}#${esc(encodeURIComponent(id))}">Guide: ${esc(heading)}</a>`;
+  }).join('');
+}
+
+// ---- Rendering helpers -------------------------------------------------------------------------------------------
+
+const problems = (sources) => {
+  const bad = sources.filter((s) => s.problem);
+  return bad.length ? `<ul class="source-problems">${bad.map((s) => `<li class="source-problem">${esc(s.label)} cannot be read: ${esc(s.problem)}</li>`).join('')}</ul>` : '';
+};
+const sourcesLine = (sources) => `<p class="source">Read from ${sources.map((s) => esc(s.label)).join(', ')}.</p>`;
+const facts = (rows) => `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
+const table = (head, rows, cls = '') => `<div class="setup-table-wrap${cls ? ` ${cls}` : ''}"><table class="setup-table"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', 'signed out': 'bad', missing: 'bad', unavailable: 'bad' };
+const state = (text) => `<span class="state${TONE[text] ? ` ${TONE[text]}` : ''}">${esc(text)}</span>`;
+const dash = '<span class="none">&mdash;</span>';
+const shown = (v) => (plain(v) && plain(v) !== 'n/a' ? esc(plain(v)) : dash);
+
+function part(project, { id, title, sources, body, wide = false }) {
+  return `<section class="setup-part${wide ? ' wide' : ''}" id="${id}" aria-labelledby="${id}-title"><div class="part-head"><h2 id="${id}-title">${esc(title)}</h2><div class="guide">${guideLinks(project, GUIDE[id])}</div></div>
+${problems(sources)}${body}
+${sourcesLine(sources)}</section>`;
+}
+
+// ---- The five parts ----------------------------------------------------------------------------------------------
+
+function releasePart(project, { release, doctor }) {
+  const r = obj(release.value);
+  const v = obj(doctor.value?.versions);
+  const rows = [['Active release', esc(project.release)]];
+  if (release.value) {
+    rows.push(['Release version', shown(r.version)], ['Built by hb', shown(obj(r.builder).version)]);
+    if (plain(obj(r.builder).revision)) rows.push(['Builder revision', esc(plain(r.builder.revision))]);
+  }
+  if (doctor.value) rows.push(['Previous release', shown(doctor.value.previous ?? 'none')], ['hb reading it now', shown(v.hb)]);
+  return part(project, { id: 'release', title: 'Release and builder', sources: [release, doctor], body: `${facts(rows)}<p class="note">The pinned versions are shown; the update guide says how to look for newer ones.</p>` });
+}
+
+function componentsPart(project, { release, doctor }) {
+  const r = obj(release.value);
+  const rows = new Map(list(doctor.value?.components).filter((c) => plain(c?.id)).map((c) => [c.id, c]));
+  const unread = doctor.value ? dash : '<span class="none">not read</span>';
+  const body = release.value
+    ? table(['Component', 'Kind', 'Pinned', 'Installed', 'Active and hooks', 'Signed in'], Object.entries(obj(r.components)).map(([id, c]) => {
+      const d = rows.get(id);
+      const pinned = obj(obj(r.tools)[id]).version ?? obj(c).version;
+      return [`<strong>${esc(id)}</strong>${obj(c).enabled === false ? ' <span class="state">disabled</span>' : ''}`, shown(obj(c).kind), `<code>${shown(pinned)}</code>`,
+        d ? shown(d.installed) : unread, d ? shown(d.active) : unread, d ? shown(d.authenticated) : unread];
+    }))
+    : '';
+  return part(project, { id: 'components', title: 'Components', sources: [release, doctor], body, wide: true });
+}
+
+// The sign-in state doctor reports for one account on its archon row ("codex true, claude false (...)").
+function signedIn(doctor, account) {
+  if (!doctor.value) return 'unknown';
+  const text = plain(list(doctor.value.components).find((c) => c?.id === 'archon')?.authenticated);
+  const m = new RegExp(`\\b${account} (true|false)\\b`).exec(text);
+  return m ? (m[1] === 'true' ? 'signed in' : 'signed out') : 'unknown';
+}
+
+function resetOf(doctor, account) {
+  const row = list(doctor.value?.quota?.rows).find((q) => q?.account === account);
+  if (!row || row.unknown) return doctor.value?.quota?.unavailable ? `quota unreadable` : 'no recent limit reading';
+  return `${row.atLimit ? 'at its limit' : `${plain(row.usedPercent)}% used`}; resets ${plain(row.reset)}`;
+}
+
+function accountsPart(project, { release, manifest, doctor, env }) {
+  const r = obj(release.value);
+  const agents = list(r.agents).filter((a) => typeof a === 'string');
+  const rows = [];
+  for (const account of ['claude', 'codex'].filter((a) => agents.includes(a) || !release.value)) {
+    rows.push([`<strong>${account}</strong>`, 'account', state(signedIn(doctor, account)), esc(resetOf(doctor, account))]);
+  }
+  const keys = new Map();
+  const need = (name, why) => { if (ENV_NAME.test(name) && !keys.has(name)) keys.set(name, why); };
+  for (const [vendor, name] of Object.entries(obj(obj(obj(manifest.value?.providers).pi).keys))) need(plain(name), `pi (${vendor})`);
+  // The same needs hb run checks before a launch: each pick's `key` and a set's route key.
+  for (const [name, by] of keyNeeds(obj(obj(r.archon).models), obj(r.archon).modelSource)) need(plain(name), `needed by ${plain(by)}`);
+  const steps = Object.values(obj(obj(r.archon).models)).flatMap((w) => Object.values(obj(w)));
+  if (steps.some((s) => typeof s?.model === 'string' && onDeepseek(s))) need(DEEPSEEK.key, 'the DeepSeek steps');
+  for (const p of list(doctor.value?.profiles?.profiles)) for (const route of list(p?.routes)) if (route?.mode === 'api-key') need(plain(route.reference), `profile ${plain(p.id)}`);
+  for (const [name, why] of keys) {
+    const value = env[name];
+    rows.push([`<strong>${esc(why)}</strong>`, `key <code>${esc(name)}</code>`, state(typeof value === 'string' && value !== '' ? 'present' : 'missing'), dash]);
+  }
+  const body = rows.length ? table(['Provider', 'Kind', 'State', 'Usage limit'], rows) : '<p class="empty">The release names no provider account or key.</p>';
+  return part(project, { id: 'accounts', title: 'Providers and accounts', sources: [release, manifest, doctor, { label: 'the page environment (names only)' }], body });
+}
+
+function modelsPart(project, { release, manifest, settings, brief, doctor }) {
+  const archon = obj(obj(release.value).archon);
+  let body = '';
+  if (release.value) {
+    body += facts([['Model source', shown(archon.modelSource ?? 'default profile')], ['Default', `${shown(archon.provider)} ${shown(archon.model)} ${shown(archon.effort)}`]]);
+    const steps = Object.entries(obj(archon.models)).flatMap(([wf, s]) => Object.entries(obj(s)).map(([step, pick]) => [esc(wf), `<strong>${esc(step)}</strong>`, shown(obj(pick).provider), `<code>${shown(obj(pick).model)}</code>`, shown(obj(pick).effort)]));
+    body += `<h3>Step mapping</h3>${steps.length ? table(['Workflow', 'Step', 'Provider', 'Model', 'Effort'], steps, 'tall') : '<p class="empty">The release maps no step.</p>'}`;
+  }
+  const profiles = doctor.value?.profiles;
+  if (profiles) {
+    body += '<h3>Provider profiles</h3>';
+    body += profiles.status === 'ok'
+      ? `<p>Allowed: ${list(profiles.allowed).map((id) => `<span class="state">${esc(plain(id))}${id === profiles.default ? ' (default)' : ''}</span>`).join(' ') || 'none'}${profiles.selectable ? '; a run may select one' : ''}.</p>`
+      : `<p class="source-problem">Provider profiles unavailable: ${esc(plain(profiles.reason))}</p>`;
+  }
+  const m = obj(manifest.value);
+  const hb = settings.value ? obj(settings.value) : null;
+  const rows = [];
+  const from = (src) => `<span class="from">${esc(src.label)}</span>`;
+  if (manifest.value) {
+    rows.push(['Jev mode', m.jev === undefined ? 'not set' : m.jev ? 'on' : 'off', from(manifest)]);
+    rows.push(['Model set', plain(m.modelSet) || 'not set', from(manifest)]);
+    const limits = Object.entries(obj(m.limits));
+    if (limits.length) for (const [k, val] of limits) rows.push([`Spend limit ${k}`, plain(val), from(manifest)]);
+    else rows.push(['Spend limits', 'not set; the defaults apply', from(manifest)]);
+    rows.push(['Checks', m.checks === 'none' ? 'none declared' : Object.entries(obj(m.checks)).map(([k, c]) => `${k}: ${plain(c)}`).join('; ') || 'not set', from(manifest)]);
+    rows.push(['LFS in runs', plain(obj(m.lfs).runs) || 'content (default)', from(manifest)]);
+  }
+  if (hb) {
+    const f = fastLaneSettings(hb);
+    rows.push(['Fast lane', f.enabled ? `on; maxFiles ${f.maxFiles}, maxLines ${f.maxLines}, maxSupportFiles ${f.maxSupportFiles}, maxSupportLines ${f.maxSupportLines}; auto selection ${f.auto ? 'on' : 'off'}` : `off (${f.reason})`, from(settings)]);
+    const max = obj(hb.parallel).max;
+    rows.push(['Parallel places', max === undefined ? `${PARALLEL_DEFAULTS.max} (default)` : plain(max), from(settings)]);
+  }
+  const s = obj(brief.value?.settings);
+  for (const [name, key] of [['Admission', 'admission'], ['Pump confirmation', 'pumpConfirm']]) {
+    if (!brief.value) continue;
+    const set = obj(s[key]);
+    const value = typeof set.value === 'boolean' ? (set.value ? 'on' : 'off') : plain(set.value);
+    rows.push([name, `${value || 'unknown'} (${plain(set.source) || 'unknown'}${set.problem ? `: ${plain(set.problem)}` : ''})`, from(brief)]);
+  }
+  body += `<h3>Settings</h3>${rows.length ? table(['Setting', 'Value', 'Source'], rows.map(([k, v, src]) => [`<strong>${esc(k)}</strong>`, esc(v), src])) : '<p class="empty">No settings source could be read.</p>'}`;
+  return part(project, { id: 'models', title: 'Models and settings', sources: [release, manifest, settings, brief, doctor], body, wide: true });
+}
+
+function rolesPart(project, { start, brief }) {
+  let body = '';
+  if (start.value) {
+    const named = obj(start.value.named);
+    const rows = ['owner', 'po', 'coordinator', 'implementer'].map((role) => [`<strong>${role}</strong>`, list(named[role]).map((n) => `<code>${esc(plain(n))}</code>`).join(' ') || '<span class="none">nobody named</span>']);
+    body += `<h3>Role holders</h3>${table(['Role', 'Holders (task fields and role defaults)'], rows)}`;
+    if (plain(start.value.coordinatorDefault)) body += `<p class="note">Coordinator default for new tasks: <code>${esc(start.value.coordinatorDefault)}</code></p>`;
+  }
+  if (brief.value) {
+    const all = list(brief.value.delegations).slice().reverse();
+    body += `<h3>Delegations <span class="badge">${all.length}</span></h3>`;
+    body += all.length
+      ? table(['Role', 'Delegate', 'Delegator', 'Scope', 'Recorded'], all.map((d) => [`<strong>${esc(plain(d?.role))}</strong>`, `<code>${esc(plain(d?.delegate))}</code>`, `<code>${esc(plain(d?.actor))}</code>`, esc(plain(d?.scope)), esc(plain(d?.at))]), 'tall')
+      : '<p class="empty">No delegation is recorded on the ledger.</p>';
+  }
+  return part(project, { id: 'roles', title: 'Roles and delegations', sources: [start, brief], body, wide: true });
+}
+
+// The Setup view's body for one project; `readers` are SETUP_READERS with the page's `task` reader.
+export async function setupView(project, readers) {
+  const read = await loadSetup(project, readers);
+  const all = { ...read, env: readers.env ?? {} };
+  return `<h1>Setup</h1>
+<p class="lead">How the harness is set up for ${esc(project.name)}, read when this view was first opened and kept until the page restarts. The view is read-only: it changes no setting and never shows a key's value.</p>
+<div class="setup">
+${releasePart(project, all)}
+${accountsPart(project, all)}
+${componentsPart(project, all)}
+${modelsPart(project, all)}
+${rolesPart(project, all)}
+</div>`;
+}
+
+export const SETUP_STYLE = `
+.setup{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:18px;align-items:start}
+.setup-part{margin:0;padding:18px 20px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.setup-part.wide{grid-column:1/-1}
+.part-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:0 0 14px}
+.part-head h2{margin:0;font-size:17px}
+.guide{display:flex;flex-wrap:wrap;gap:6px}
+.guide-link,.guide-missing{display:inline-block;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;text-decoration:none}
+.guide-link{background:var(--accent-soft);color:var(--accent)}
+.guide-link:hover{text-decoration:underline}
+.guide-missing{background:var(--panel-2);color:var(--muted);font-weight:500}
+.setup h3{display:flex;align-items:center;gap:6px;margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+.setup h3 .badge{margin-left:2px}
+.setup .facts{margin:0}
+.setup-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+.setup-table-wrap.tall{max-height:420px;overflow-y:auto}
+table.setup-table{width:100%;border-collapse:collapse;font-size:13px}
+table.setup-table th,table.setup-table td{padding:8px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+table.setup-table thead th{position:sticky;top:0;background:var(--panel-2);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+table.setup-table tbody tr:last-child>*{border-bottom:0}
+.setup code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+table.setup-table code{overflow-wrap:normal;white-space:nowrap}
+.setup .state{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--panel-2);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
+.setup .state.ok{background:#e7f6ec;color:#17673a}
+.setup .state.bad{background:var(--warn-bg);color:var(--warn)}
+.setup .none,.setup .from,.setup .note,.setup .source{color:var(--muted)}
+.setup .from{font-size:12px}
+.setup .note{margin:12px 0 0;font-size:13px}
+.setup .source{margin:14px 0 0;font-size:12px}
+@media (prefers-color-scheme: dark){.setup .state.ok{background:#12301e;color:#86efac}}
+`;

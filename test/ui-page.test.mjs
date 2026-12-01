@@ -54,6 +54,10 @@ function rawRequest(url, { method = 'GET', headers = {} } = {}) {
 }
 
 const linkTargets = (body) => [...body.matchAll(/(?:href|src)="([^"]*)"/g)].map((m) => m[1]);
+// DH-1314: the brand logo and page icon are the only embedded image; every other check reads the page without them.
+const BRAND_IMG = /<img class="brand-mark" src="data:image\/png;base64,([A-Za-z0-9+/]+=*)" alt=""[^>]*>/;
+const BRAND_ICON = /<link rel="icon" type="image\/png" href="data:image\/png;base64,([A-Za-z0-9+/]+=*)">/;
+const withoutBrand = (body) => body.replace(new RegExp(BRAND_IMG, 'g'), '').replace(new RegExp(BRAND_ICON, 'g'), '');
 
 // Sets a block of Open Questions (one material question) and saves the task.
 function ask(project, id, text, as = 'claude:coord') {
@@ -117,7 +121,7 @@ test('one project opens on its Backlog with its Project switcher, on 127.0.0.1, 
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
   assert.match(body, /MIT License/i);
-  for (const found of linkTargets(body)) assert.match(found, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$|#)/, `every link is local or loopback: ${found}`);
+  for (const found of linkTargets(withoutBrand(body))) assert.match(found, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$|#)/, `every link is local or loopback: ${found}`);
   assert.equal(git(dir, 'status', '--porcelain', '--', 'backlog'), '', 'the page does not change the backlog checkout');
   assert.equal(git(p.remote, 'rev-parse', 'hb/backlog'), remoteBefore, 'the page does not move the remote ledger');
   assert.ok(!fs.existsSync(path.join(dir, 'backlog', 'unrelated-write')), 'nothing is written into the backlog checkout');
@@ -232,6 +236,10 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   // DH-1259: the Backlog.md-like light tokens: light-grey background, white panel, grey border, blue accent.
   assert.match(css, /:root\{color-scheme:light dark;--bg:#f5f6f8;--panel:#fff;[^}]*--line:#e5e7eb;[^}]*--text:#111827;[^}]*--accent:#2563eb;/, 'the base palette is light and follows the system setting');
   assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\{[^}]*--bg:#0d1117[^}]*--text:#eef1f5/, 'a dark block overrides the same tokens');
+  // DH-1314: the brand block alone takes the DH-117 palette, ink navy on light and antique brass on dark.
+  assert.match(css, /:root\{color-scheme:light dark;[^}]*--brand:#1b2a41[;}]/, 'the light brand colour is ink navy');
+  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\{[^}]*--brand:#b08d57[;}]/, 'the dark brand colour is brass');
+  assert.match(css, /\.brand\{[^}]*color:var\(--brand\)/, 'the brand word takes the brand colour');
   assert.match(css, /:focus-visible\{outline:2px solid var\(--accent\)/, 'keyboard focus is visible');
   assert.match(css, /@media \(max-width:760px\)\{\.app\{grid-template-columns:1fr\}/, 'a narrow window lays the shell out as one column');
   assert.match(css, /\.help-inner\{max-width:78ch\}/, 'the Help column is capped near 78 characters');
@@ -257,9 +265,20 @@ test('the Backlog, Tasks, task and Help pages stay one self-contained document w
     assert.ok(!/@import/.test(body), `${view}: no @import`);
     assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);
     assert.ok(!/<script[^>]*\ssrc=/i.test(body), `${view}: no script file`);
-    assert.ok(!/<img[\s>]/i.test(body), `${view}: no image`);
+    assert.ok(!/<img[\s>]/i.test(withoutBrand(body)), `${view}: no image beside the embedded brand logo`);
     assert.ok(!/url\(\s*["']?https?:/i.test(body), `${view}: no url() naming http`);
     assert.ok(!/\ssrc=["']?https?:/i.test(body), `${view}: no src naming http`);
+    // DH-1314: the sidebar shows the embedded logo beside Hornbook, and the same image is the page icon.
+    assert.match(body, /<span class="brand"><img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>Hornbook<\/span>/, `${view}: the brand shows the logo beside Hornbook`);
+    const head = body.slice(0, body.indexOf('</head>'));
+    assert.equal((head.match(new RegExp(BRAND_ICON, 'g')) ?? []).length, 1, `${view}: the head carries one PNG icon link`);
+    assert.equal(BRAND_ICON.exec(head)[1], BRAND_IMG.exec(body)[1], `${view}: the icon is the brand image`);
+    const png = Buffer.from(BRAND_IMG.exec(body)[1], 'base64');
+    assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], `${view}: the logo is a PNG`);
+    assert.equal(png.toString('latin1', 12, 16), 'IHDR');
+    assert.ok(png.readUInt32BE(16) <= 96 && png.readUInt32BE(20) <= 96, `${view}: the logo is at most 96 pixels square`);
+    assert.equal(png[25], 6, `${view}: the logo has an alpha channel`);
+    assert.ok(png.length <= 12 * 1024, `${view}: the logo is at most 12 KB`);
   }
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -750,7 +769,7 @@ test('the sidebar nav follows the mockup order with the Backlog current after Bo
   assert.equal(await run, 0);
 });
 
-test('the sidebar brand reads Hornbook with an inline book mark, and the labelled Project switcher names each project, with All projects only with several', async (t) => {
+test('the sidebar brand reads Hornbook with the embedded logo, and the labelled Project switcher names each project, with All projects only with several', async (t) => {
   const box = boxFor('brand');
   const a = install(shopFixture(), { name: 'shop' });
   const b = install(labFixture(), { name: 'lab' });
@@ -758,8 +777,8 @@ test('the sidebar brand reads Hornbook with an inline book mark, and the labelle
   const signals1 = new EventEmitter();
   const run1 = startUi(t, [a], optionsFor(box, out1, { signals: signals1 }));
   const one = await readPage(await pageUrl(out1));
-  assert.match(one, /<span class="brand"><svg class="brand-mark"[^>]*>[\s\S]*?<\/svg>Hornbook<\/span>/, 'the brand reads Hornbook beside its inline mark');
-  assert.ok(!/<img[\s>]/i.test(one) && !/\ssrc=/i.test(one), 'the mark is no outside asset');
+  assert.match(one, /<span class="brand"><img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>Hornbook<\/span>/, 'the brand reads Hornbook beside its embedded logo');
+  assert.ok(!/<img[\s>]/i.test(withoutBrand(one)) && !/\ssrc=/i.test(withoutBrand(one)), 'the logo is no outside asset and no other image is shown');
   // DH-1271: one project has the mockup's labelled dropdown too, with its name only and no All projects.
   assert.equal((one.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project gives one switcher');
   assert.match(one, /<label class="project-switcher"><span>Project<\/span><select id="project-switcher"/, 'the switcher sits in a label reading Project');

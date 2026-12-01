@@ -826,6 +826,18 @@ async function cleanupCustody(fixture) {
 
 const linuxCustody = { skip: process.platform !== 'linux' && 'Linux custody' };
 
+// The contender reclaims once the leaf is gone. A scan that loses the leaf's exit mid-scan is unverifiable, and the
+// contender then runs without a slot as documented; the slot is then reclaimed by the next check.
+function reclaimedAfter(output, repo, out, home) {
+  if (!/reclaimed slot 1/.test(output)) {
+    assert.match(output, /unverifiable: process list changed during scan\); running without a slot/);
+    const next = runGate(repo, out, heavyEnv(home, 'reclaimer', { HB_TEST_HEAVY_CHECK_WAIT_MS: '60000' }));
+    assert.equal(next.status, 0, next.stderr);
+    assert.match(next.stderr, /reclaimed slot 1/);
+  }
+  assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+}
+
 function startCustodyGate(p, env, longAfterKeep = false) {
   const record = path.join(p.dir, 'gate-pid.json');
   const wrapper = path.join(p.dir, 'gate-wrapper.mjs');
@@ -873,8 +885,7 @@ test('detached custody retains a slot for other gates and is reclaimed by the ne
     const [ra, rb] = await Promise.all([ga.done, gb.done]);
     assert.equal(ra.status, 0, ra.stderr);
     assert.equal(rb.status, 0, rb.stderr);
-    assert.match(ra.stderr + rb.stderr, /reclaimed slot 1/);
-    assert.deepEqual(fs.readdirSync(lockDir(home)), [], ra.stderr + rb.stderr);
+    reclaimedAfter(ra.stderr + rb.stderr, b.repo, b.out, home);
   } finally { await cleanupCustody(fixture); if (gb) await cleanupRecordedChild(gb.child, gb.record); await cleanupRecordedChild(ga.child, ga.record); }
 });
 
@@ -901,8 +912,7 @@ test('a killed gate cannot surrender the slot beside its detached descendant', l
     await waitFor(() => !startTimeOf(leaf.pid), 'leaf to end');
     const rc = await contender.done;
     assert.equal(rc.status, 0, rc.stderr);
-    assert.match(rc.stderr, /reclaimed slot 1/);
-    assert.deepEqual(fs.readdirSync(lockDir(home)), [], rc.stderr);
+    reclaimedAfter(rc.stderr, b.repo, b.out, home);
   } finally { if (contender) stop(contender.child); await cleanupCustody(fixture); await cleanupRecordedChild(ga.child, ga.record); }
 });
 
@@ -936,7 +946,7 @@ process.exitCode = r.exitCode;`);
     await waitFor(() => !startTimeOf(leaf.pid), 'leaf to end');
     const r = await contender.done;
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, /reclaimed slot 1/);
+    reclaimedAfter(r.stderr, b.repo, b.out, home);
   } finally {
     if (contender) stop(contender.child);
     try {

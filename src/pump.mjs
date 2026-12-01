@@ -657,6 +657,12 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       need(`fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}, then confirm with ${fresh.fastLaneProposal.command}`);
       continue;
     }
+    // A groom now would find the code a declared dependency adds missing (DH-1307); said once per task and list.
+    if (fresh.dependencyWaits?.length) {
+      const list = fresh.dependencyWaits.join(', ');
+      tell(`dependency-wait:${t.id}:${list}`, `${t.id} waits (${list}); this pump grooms it once each dependency is DONE or overridden with hb task override ${t.id} --dependency <id> --reason <why>`);
+      continue;
+    }
     // The read takes seconds; a hand launch may have begun meanwhile.
     if (held(t.id, 'groom')) continue;
     once(key);

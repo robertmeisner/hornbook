@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.298.
+Applies to builder 0.12.299.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -108,7 +108,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
-  - [Protected code rechecks](guide/runs.md#protected-code-rechecks) covers the pinned Archon 0.17.1 and protocol-4 Codex provider, Linux confinement and session keyring requirements, cancellation, uninstall and daily admission when provider token usage is unknown.
+  - [Protected code rechecks](guide/runs.md#protected-code-rechecks) covers the pinned Archon 0.17.2 and protocol-4 Codex provider, Linux confinement and session keyring requirements, cancellation, uninstall and daily admission when provider token usage is unknown.
   - [Long run messages and the message file](guide/runs.md#long-run-messages-and-the-message-file)
   - [Starting a run in the background, and waiting for it](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it)
   - [Operator stops](guide/runs.md#operator-stops) and the [cleanup exception](guide/runs.md#seeing-what-is-going-on)
@@ -151,7 +151,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Moving a project's own harness into a domain harness](guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness), with `hb extract`
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
-  - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.1, gets its own provider and run store
+  - [Archon engines and their homes](guide/models.md#engines-and-their-homes): the baseline 0.14.0 keeps the base, and each newer engine, such as the pinned 0.17.2, gets its own provider and run store
   - [Spend limits](guide/models.md#spend-limits)
   - [Context compaction in steps](guide/models.md#context-compaction-in-steps): the 20 percent default, choosing your own percentage, and which runs it covers
   - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step), including the `codex-sol` set and its requirements
@@ -183,6 +183,8 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 ## Subscription quota
 
 `hb brief` and `hb doctor` read the quota each subscription account exposes locally, with no network call: Codex's `rate_limits` in its session files, and Claude Code's usage-limit report in the config folder the runs use. Each account gets one row with its used percent, remaining share, window and reset in ISO form, or `unknown` when no readable record exists. Both warn at 80% used and more strongly at 95% used or when a limit is reached. A reading expires once its reset time passes and is ignored when older than seven days. `hb pump` starts at most one new run of a workflow whose mapped steps use an account at or above 80% used, and none at or above 95% or at a reached limit, until the reset; it names the account, the reading and the reset once and records the readings as `quota.json` in the project's state folder. DeepSeek steps and ambient-key model sets such as `work-claude` never pace on a Claude subscription reading.
+
+On a release with provider profiles, `hb brief` and `hb doctor` also show which approved profiles are ready, in text and in a `profiles` key of the JSON (absent on a release without profiles, or with no active release, whose output is unchanged). They first verify the active release and its compiled roster, and when that fails they say `Provider profiles: unavailable (<reason>)` and run no probe. Otherwise they list the allowed profile ids in order, the first being the default, and for each profile's account route (Claude config folder or `work-claude` API key variable, Codex home, keyed or keyless Pi vendor, DeepSeek) one of three states: `ready`, `unavailable` (a confirmed sign-out, an unusable folder or a required key variable that is not set) or `unknown` (a probe that timed out, is missing, fails or prints nothing readable). Each probe is one bounded local read (`claude auth status`, `codex login status`, `pi --version`, five seconds at most) that never signs in, starts an AI run or asks a vendor for a quota; a key variable that is set shows configuration only, and no credential value is printed. Each route also shows the latest valid reset time of the newest complete quota stop (DH-1172) recorded for the same provider and account route, including a run that is still paused and has no verdict line, or `reset unknown`.
 
 ## What it does not promise
 

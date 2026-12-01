@@ -104,7 +104,7 @@ export async function liveRuns(project, ctx, journal) {
     const health = await reader.get('/api/health');
     if (isLegacyEngine(health?.version) && health?.version) { live.legacy = true; return live; }
   } catch (e) { return fail('Archon health', e); }
-  const checkout = checkoutOf(project);
+  const checkout = checkoutOf(project.dir);
   try {
     const all = await reader.get('/api/codebases');
     if (!Array.isArray(all)) throw new Error('its codebase list is unreadable');
@@ -267,10 +267,10 @@ export function duration(ms) {
 const money = (usd) => (typeof usd === 'number' ? `$${usd.toFixed(usd < 1 ? 4 : 2)}` : null);
 
 function stepCard(n, { consoleUrl, runId }) {
-  const tok = n.tokens ? `in ${number(n.tokens.input ?? 0)}, out ${number(n.tokens.output ?? 0)}${n.tokens.cacheRead ? `, cache read ${number(n.tokens.cacheRead)}` : ''}` : 'tokens not reported';
+  const tok = n.tokens ? `in ${number(n.tokens.input ?? 0)}, out ${number(n.tokens.output ?? 0)}${n.tokens.cacheRead ? `, cache read ${number(n.tokens.cacheRead)}` : ''}` : 'not reported';
   const facts = [
     ['time', duration(n.durationMs) ?? 'not recorded'], ['provider', n.provider ?? 'none'], ['model', n.model ?? 'none'],
-    ['effort', n.effort ?? 'none'], ['tokens', tok], ['cost', money(n.cost) ?? 'cost not reported'],
+    ['effort', n.effort ?? 'none'], ['tokens', tok], ['cost', money(n.cost) ?? 'not reported'],
   ].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
   const flow = [n.deps.length ? `after ${n.deps.join(', ')}` : null, n.trigger ? `trigger ${n.trigger}` : null, n.when ? `when ${n.when}` : null].filter(Boolean).join(' · ');
   const transcript = consoleUrl ? `<a class="transcript" href="${esc(new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl))}">transcript</a>` : '';

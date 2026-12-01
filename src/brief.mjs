@@ -15,6 +15,7 @@ import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
 import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
+import { profileLines, profileStatus } from './profile-status.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -491,6 +492,12 @@ function defaultArchon(project, limit = 100) {
 // `as` (a host:name, or null for an unnamed caller) adds the `you` part: the caller's role and next step. The CLI always
 // passes it; a caller that leaves it out gets the parts as before. `ui` is the already-resolved src/ui-state.mjs answer
 // (the one health read is async and happens before this read-only, synchronous read of the rest).
+// The provider profile status of a profiled active release, as `{ profiles }`, or nothing: legacy briefs keep their keys (DH-1174).
+function profilesOf(project, env) {
+  try { const profiles = profileStatus(project, { env }); return profiles ? { profiles } : {}; }
+  catch (e) { return { profiles: { status: 'unavailable', reason: firstLine(e.message) } }; }
+}
+
 export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, env = process.env } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
@@ -553,6 +560,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
       const { rows } = readQuota({ env, now: Date.parse(now) || Date.now() });
       return { rows, warnings: quotaWarnings(rows) };
     }),
+    ...profilesOf(project, env),
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks)),
     ...(you && { you }),
@@ -711,6 +719,7 @@ export function briefText(result) {
   section(lines, 'changed', changedRows(result.changed));
   section(lines, 'spend', spendRows(result.spend));
   if (result.quota) section(lines, 'quota', quotaRows(result.quota));
+  if (result.profiles) section(lines, 'profiles', profileLines(result.profiles).map((l) => (l.startsWith(' ') ? l : `  ${l}`)));
   section(lines, 'rules', rulesRows(result.rules));
   section(lines, 'goals', goalsRows(result.goals));
   return lines.join('\n');

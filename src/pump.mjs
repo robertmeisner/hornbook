@@ -12,13 +12,14 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { launchesInProgress } from './activation.mjs';
-import { ACTIVE, allRunsJson, appendRunsLine, archonJson, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, taskScript, workflowSteps } from './archon.mjs';
+import { ACTIVE, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, taskScript, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { readJson, run } from './util.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
+import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
@@ -124,7 +125,7 @@ export function launchOutcomes(project) {
 //   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing.
-export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now() }) {
+export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
   const refused = (memo.refused ??= new Map());
   const deferred = (memo.deferred ??= new Map());
   // A journal deferral a fresh status shows against another claim is not that claim's attempt: dropping it for the
@@ -242,6 +243,12 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     refused.delete(r.id);
     const settled = ['passed', 'blocked'].includes(out?.verdict);
     if (settled) recorded.set(r.id, out.verdict);
+    // A build that failed its checks has the gate's classification of each failure (DH-1245); unreadable is recorded as null.
+    if (r.workflow === 'hornbook-task' && r.status === 'failed' && out?.failedChecks?.length && io.classification) {
+      let found = null;
+      try { found = io.classification(r.id) ?? null; } catch { /* the last-build line stays */ }
+      (memo.classified ??= new Map()).set(r.id, found);
+    }
     say(`${settled ? 'recorded' : 'checked'} ${r.task ?? 'run'} ${r.workflow} ${r.id.slice(0, 8)}: ${out?.verdict ?? 'no verdict'}${out?.problems?.length ? ` (${String(out.problems[0]).slice(0, 200)})` : ''}`);
   }
 
@@ -250,7 +257,17 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   // The worst subscription account a workflow's own mapped steps use. A stop account starts none of its runs and a warn
   // account keeps at most one live run; both are printed once per pump, naming the account, the reading and its reset.
   // Only the accounts a workflow's steps use are considered, so a blocked workflow does not hold another one back.
+  // An explicit --profile the active release has stopped allowing starts nothing new, whatever the roster's default is now:
+  // no claim, no fresh run, and an existing claim stays as it is (DH-1171). Checked once per cycle, before any claim.
+  let profileRefusal;
+  const profileBlocked = () => {
+    if (profile === undefined || !io.checkProfile) return false;
+    if (profileRefusal === undefined) { try { io.checkProfile(profile); profileRefusal = null; } catch (e) { profileRefusal = e.message; } }
+    if (profileRefusal) need(`profile:${profile}:${profileRefusal}`, `this pump starts no claim or run: ${profileRefusal.slice(0, 300)}; restore the profile in the active release, or start the pump again with another --profile`);
+    return !!profileRefusal;
+  };
   const quotaBlocked = (workflow) => {
+    if (profileBlocked()) return true;
     const accounts = quota?.workflows?.[workflow] ?? [];
     const paced = accounts.length ? pacingOf(quota.readings ?? [], accounts, now) : null;
     if (!paced) return false;
@@ -269,7 +286,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     deferredReason = null;
     startError = null;
     if (quotaBlocked(workflow)) return QUOTA;
-    const start = () => io.start(workflow, task, receipt);
+    const start = () => io.start(workflow, task, receipt, profile);
     let s = await start();
     if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged) {
       const next = retry();
@@ -399,6 +416,46 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     deferred.set(id, { receipt: o.receipt, reason: o.deferred, at: o.at });
   }
   for (const id of deferred.keys()) if (holders.get(id) !== actor) deferred.delete(id);
+  // A claimed task whose last build failed only on failures the gate classified (DH-1245) gets that build again, once per task per
+  // pump, under the idle build path's guards and the claim's receipt; each new fingerprint is one coordinator item, for one fix task.
+  // True when the retry started. Any other case keeps the last-build line, which is the alert.
+  const retriedClassified = (memo.retriedClassified ??= new Set());
+  const retryClassified = async (n, build) => {
+    const evidence = build.status === 'failed' ? memo.classified?.get(build.id)?.evidence : null;
+    const claim = claims.get(n.id);
+    if (!Array.isArray(evidence) || !evidence.length || claim?.actor?.id !== actor || retriedClassified.has(n.id)) return false;
+    const fresh = (e) => e?.record === 'new' && ['suite-only', 'flaky', 'baseline'].includes(e.classification);
+    if (!evidence.every((e) => e?.classification === 'known' || fresh(e))) return false;
+    const status = readStatus(n.id)?.claim;
+    const receipt = status?.actor?.id === actor && status.at === claim.since ? status.receipt : undefined;
+    if (!receipt || !mine(n.id, 'its build') || live('hornbook-task').length >= builds || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) return false;
+    retriedClassified.add(n.id);
+    if (await started('build', 'hornbook-task', n.id, undefined, receipt) !== true) return false;
+    const added = evidence.filter(fresh);
+    for (const e of added) need(`fingerprint:${e.fingerprint}`, `${e.check} test ${e.id} failed with the new fingerprint ${e.fingerprint} (${e.classification}) and the build of ${n.id} was started again; file one fix task for it`);
+    if (!added.length) say(`${n.id}: its last build failed only on failures already classified by a recorded fingerprint; started it again`);
+    return true;
+  };
+  // A run that ended on a verified quota stop of a team that opted in to failover is continued on the next allowed same-class
+  // profile (DH-1173): asked once per source and pump, and only where an ordinary launch of its workflow has a free slot
+  // now, with the same route, quota and profile holds. A hold is one coordinator item naming its reason; it starts nothing.
+  if (io.handoffs && io.handoff) {
+    let sources = [];
+    try { sources = io.handoffs() ?? []; } catch (e) { tell('handoff:read', `the quota-stopped runs could not be read (${String(e.message).slice(0, 200)}); this pump continues none of them now`); }
+    for (const src of sources) {
+      const wf = src.workflow;
+      if (!['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate'].includes(wf) || memo.tried.has(`handoff:${src.run}`)) continue;
+      if (src.task && !mine(src.task, `the handoff of run ${src.run}`)) continue;
+      if (live(wf).length >= (wf === 'hornbook-task' ? builds : grooms) || heldRoutes(wf).length || quotaBlocked(wf)) continue;
+      memo.tried.add(`handoff:${src.run}`);
+      let out;
+      try { out = await io.handoff(src.run); } catch (e) { need(`handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
+      if (out?.state === 'started' && out.successor) {
+        say(`run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was continued as run ${out.successor}${out.reason ? ` (${out.reason})` : ''}`);
+        runs.push({ id: out.successor, workflow: wf, task: src.task ?? null, status: 'running', live: true, stale: false, started: now, ended: now });
+      } else need(`handoff:${src.run}:${createHash('sha256').update(String(out?.reason ?? '')).digest('hex').slice(0, 12)}`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was not continued: ${String(out?.reason ?? 'no reason given').slice(0, 400)}; nothing was started for it`);
+    }
+  }
   for (const n of brief.next ?? []) {
     if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
     // Another actor's claimed work is that actor's to run.
@@ -461,6 +518,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       if (result !== false) continue;
     }
     const build = n.stage === 'IMPLEMENTING' ? last('hornbook-task', n.id) : null;
+    if (build && await retryClassified(n, build)) continue;
     need(`${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }
 
@@ -667,6 +725,9 @@ export function decisionOf(detail, id, interpretations = []) {
   return { decision: true, task, items, answered };
 }
 
+// The hb run a fresh start is: an explicit profile is its own option, so the run selects it exactly as a hand launch would.
+export const startArgs = (workflow, task, actor, profile) => ['run', workflow, '--task', task, '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', 'task'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
+
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
 function projectIo(project, actor) {
@@ -675,6 +736,11 @@ function projectIo(project, actor) {
     runs: () => inventoryRuns(project),
     // Read afresh each cycle, and recorded in the project's state folder each cycle.
     quota: () => ({ readings: readQuota({ env: process.env }).rows, workflows: releaseWorkflowAccounts(project) }),
+    handoffs: () => handoffSources(project),
+    handoff(run) {
+      const r = hb(['run', '--handoff', run, '--as', actor, '--json'], 30 * 60000);
+      try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+    },
     saveQuota: (rows) => writeQuota(project, rows),
     recorded() {
       const out = new Map();
@@ -699,13 +765,22 @@ function projectIo(project, actor) {
       if (task) { try { interpretations = taskScript(project, ['show', task, '--no-fetch', '--json']).interpretations ?? []; } catch { /* no answer is known */ } }
       return decisionOf(detail, id, interpretations);
     },
+    // A failed build's classification/results.json in its artifacts folder, read through its Archon detail as decision() does;
+    // null when it cannot be read.
+    classification(id) {
+      try {
+        const artifacts = runArtifactsOf(archonJson(project, ['workflow', 'get', id, '--verbose'], 60000), id);
+        return artifacts ? readJson(path.join(artifacts, 'classification/results.json')) : null;
+      } catch { return null; }
+    },
     answer(id) {
       const r = hb(['run', '--answer', id, '--as', actor, '--json'], 10 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
-    start(workflow, task, receipt) {
+    // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.
+    start(workflow, task, receipt, profile) {
       const env = receipt ? { ...process.env, HB_PUMP_CLAIM_RECEIPT: receipt } : undefined;
-      const r = hb(['run', workflow, '--task', task, '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', 'task'] : [])], 10 * 60000, env);
+      const r = hb(startArgs(workflow, task, actor, profile), 10 * 60000, env);
       return pumpStartResult(r);
     },
     propose(n) {
@@ -760,6 +835,7 @@ function projectIo(project, actor) {
       const runs = archonJson(project, ['workflow', 'runs', '--limit', '1000']).runs;
       return holdsForWorkflow(project, workflow, { steps, runs, readDetail: (id) => archonJson(project, ['workflow', 'get', id, '--verbose']) });
     },
+    checkProfile: (profile) => checkProfileSelection(project, ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate'], profile),
     outcomes: () => launchOutcomes(project),
     recordOutcome: (row) => appendRunsLine(project, row),
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
@@ -768,7 +844,7 @@ function projectIo(project, actor) {
 
 // Runs the cycles. It ends after its cycle limit and says so; the runs it started keep going without it.
 export async function pump(project, actor, {
-  builds, grooms = GROOMS, cycles = CYCLES, once = false, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
+  builds, grooms = GROOMS, cycles = CYCLES, once = false, profile, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
 } = {}) {
   // A workflow node performs its own assignment; it starts no runs and claims nothing.
@@ -778,6 +854,8 @@ export async function pump(project, actor, {
     'hb pump requires the current workflow layout before it can claim tasks. To keep the rolled-back release, run pump with the Hornbook version that built it.',
     ...workflowMigration(manifestName(project)),
   ].join('\n'));
+  // An explicit profile the active release does not allow refuses the pump before it takes the lock or claims anything.
+  if (profile !== undefined) io.checkProfile?.(profile);
   const release = await lock(project);
   try {
     // The ledger's parallel.max is the number of builds unless the command names one.
@@ -787,7 +865,7 @@ export async function pump(project, actor, {
     say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms})`);
     let places = { builds: null, grooms: null };
     for (let c = 1; c <= limit; c++) {
-      try { places = await pumpCycle({ actor, builds, grooms, io, say, memo }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      try { places = await pumpCycle({ actor, builds, grooms, io, say, memo, profile }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       if (c < limit) await sleep(intervalMs);
     }
     say(`pump ended after its limit of ${limit} cycle${limit === 1 ? '' : 's'}, with ${places.builds ?? 'unknown'} builds and ${places.grooms ?? 'unknown'} grooms running; start it again or the places will empty`);

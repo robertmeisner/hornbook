@@ -136,18 +136,21 @@ test('a file that does not pass alone fails the lane: the record stays as the su
   const before = originMain(p);
   const odd = 'test/odd name; & more.test.mjs';
   const cases = [
-    ['singleTest exits non-zero', failing(FLAKY), { [FLAKY]: { exit: 1 } }, [FLAKY]],
-    ['singleTest writes a failed entry and exits 0', failing(FLAKY), { [FLAKY]: { status: 'failed' } }, [FLAKY]],
-    ['singleTest writes no entry', failing(FLAKY), { [FLAKY]: { status: null } }, [FLAKY]],
+    ['singleTest exits non-zero', failing(FLAKY), { [FLAKY]: { exit: 1 } }, [FLAKY], ['failed']],
+    ['singleTest writes a failed entry and exits 0', failing(FLAKY), { [FLAKY]: { status: 'failed' } }, [FLAKY], ['failed']],
+    ['singleTest writes no entry', failing(FLAKY), { [FLAKY]: { status: null } }, [FLAKY], ['failed']],
     // The literal id is one argument, with no shell; the first file passes, the second fails, so the lane fails and the rest are not run.
-    ['the second of two files fails alone', failing(odd, FLAKY, 'test/never.test.mjs'), { [FLAKY]: { exit: 1 } }, [odd, FLAKY]],
+    ['the second of two files fails alone', failing(odd, FLAKY, 'test/never.test.mjs'), { [FLAKY]: { exit: 1 } }, [odd, FLAKY], ['passed', 'failed']],
   ];
-  for (const [what, suite, plan, ran] of cases) {
+  for (const [what, suite, plan, ran, outcomes] of cases) {
     fs.rmSync(process.env.FAKE_ALONE_LOG, { force: true });
     const checked = check(p, suite, plan);
     assert.equal(checked.ok, false, what);
     const [record] = checked.checks;
     assert.deepEqual([record.exitCode, 'loadSensitive' in record, 'suiteExitCode' in record], [1, false, false], what);
+    // DH-1167: every rerun that ran, the failed one too, keeps its own timing observation; the verdict above is unchanged.
+    assert.deepEqual(record.reruns.map((x) => x.outcome), outcomes, what);
+    assert.ok(record.reruns.every((x) => /^[0-9a-f]{32}$/.test(x.id) && Number.isInteger(x.durationMs) && x.durationMs >= 0), what);
     assert.deepEqual(alone().map((x) => x.argv), ran.map((id) => [id]), what);
     assert.equal(laneStatus(p.project).checks, 'failed', what);
     assert.equal(laneStatus(p.project).loadSensitive.length, 0, what);

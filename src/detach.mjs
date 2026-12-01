@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, appendAdvice, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, gone, lastAttemptOf, launchLine, liveLimits, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
+import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, gone, lastAttemptOf, launchLine, liveLimits, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
@@ -137,7 +137,8 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   const inventory = (timeout = () => undefined) => taskLaunchInventory(project, id, (dir, args) => archonJson(dir, args, timeout()));
   let release;
   try {
-    release = takeTaskLaunchLock(project, id, opts.actor);
+    // A handoff already holds the project launch reservation (DH-1173); it is the one this launch runs under.
+    release = opts.reserved === true ? () => {} : takeTaskLaunchLock(project, id, opts.actor);
     const guard = { id, inventory, release };
     guard.check = () => {
       const state = resolveTaskLaunch(project, id, opts.actor, inventory);
@@ -164,7 +165,9 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, actor: opts.actor,
     ...(prep.boundary ? { boundary: prep.boundary } : { args: [...prep.where, prep.message] }),
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, billing: prep.billing,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, billing: prep.billing, ...(opts.quotaSource && { quotaSource: opts.quotaSource }),
+    // The profile selection is non-secret evidence: id, variant digest, source digest and account references only.
+    ...(prep.profile && { profile: prep.profile }),
     ...(prep.deepseek && { deepseek: true }), log, timing,
     // The supervisor owns the run message folder and the per-run workflow source once it starts; it removes them when
     // Archon exits.
@@ -173,6 +176,10 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     // The private route's Git view goes to the Archon child only; the supervisor's own queries never see it.
     ...(prep.view && { view: prep.view }),
   };
+  // Host evidence written before the supervisor or Archon starts, bound to this launch id by a key of its own: a `launch`
+  // key would match the launch-line lookup before Archon names the run and leave its `run` undefined. The supervisor's
+  // launch line repeats the profile with `launch` and the run id, so the two correlate (DH-1170).
+  if (prep.profile || opts.quotaSource) writeDeliveryLine(project, { launchPending: launch, workflow, ...(prep.profile && { profile: prep.profile }), ...(opts.quotaSource && { quotaSource: opts.quotaSource }), at: new Date().toISOString() });
   let child;
   let attempt;
   try {
@@ -353,7 +360,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     argv: adopt ? ['workflow', 'run', workflow, argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
     expectedRun: adopt ? null : prep.runId,
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, billing: prep.billing, ...(prep.deepseek && { deepseek: true }),
-    deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing,
+    deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing, ...(prep.profile && { profile: prep.profile }),
     // An adopted run is a new run and records its folder; a resumed one keeps the line of its original launch.
     ...(adopt && prep.claudeConfig && { claudeConfig: prep.claudeConfig }),
     ...(messageFile && { messageDir: messageFile.dir }),
@@ -421,7 +428,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
           if (detail.working_path !== prep.workingPath) return fail(`the adopted run works at ${detail.working_path ?? 'no path'}, not the original worktree ${prep.workingPath}`, line.run);
           const at = new Date().toISOString();
           appendRunsLine(project, { ...row, state: 'started', continuedBy: line.run, at });
-          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', billing: prep.billing, ...(prep.deepseek && { deepseek: true }), actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
+          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', billing: prep.billing, ...(prep.deepseek && { deepseek: true }), ...(prep.profile && { profile: prep.profile }), actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
           return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
         }
       }
@@ -445,7 +452,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     if (!resumed(detail) && state === 'exited') detail = readStatus();
     if (resumed(detail)) {
       // The recovered supervisor replaces the original one as the run's watcher; its line is what --cancel connects to.
-      appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, billing: prep.billing, ...(prep.deepseek && { deepseek: true }), actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
+      appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, billing: prep.billing, ...(prep.deepseek && { deepseek: true }), ...(prep.profile && { profile: prep.profile }), actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
       return { started: { run: prep.runId, workflow, status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
     }
@@ -507,7 +514,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // diagnostics.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, billing, deepseek, messageDir, workflowSourceDir, timing, boundary, view, attempt, actor } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, billing, deepseek, profile, quotaSource, messageDir, workflowSourceDir, timing, boundary, view, attempt, actor } = spec;
   // The detached launcher created the run message folder and the per-run workflow source and hands them to this supervisor,
   // which removes them after Archon has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -586,7 +593,7 @@ export async function supervise() {
     runId = id;
     if (view) restoreBaseView(project, view, args?.[1]);
     appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore, ...(billing && { billing }), ...(deepseek && { deepseek: true }),
-      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }),
+      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }), ...(profile && { profile }), ...(quotaSource && { quotaSource }),
       ...(boundary && { stepBoundary: boundary.dir }),
       ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
       at: new Date().toISOString() });
@@ -618,6 +625,12 @@ export async function supervise() {
   child.stderr.on('data', onData);
   // A failed status read writes no spend line, so the wait sees the limit as not enforced.
   let reading = false;
+  // The supervisor reads Archon with the launch's own binary and home, a protected boundary run never through this route.
+  const quota = boundary ? null : quotaWatcher(project, { read: (_project, args, timeout) => {
+    const answer = archonTry(bin, project, [...args, '--json'], timeout, plain);
+    if (!answer) throw new Error('Archon did not answer');
+    return answer;
+  }, say: (m) => out(`${m}\n`) });
   const spendTimer = setInterval(async () => {
     if (limited || reading) return;
     reading = true;
@@ -627,6 +640,7 @@ export async function supervise() {
       const detail = boundary ? boundaryStatus(boundary, runId, '--verbose') : await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
       if (!detail) return;
       out(`spend ${token} ${new Date().toISOString()}\n`);
+      quota?.watch(runId, detail, { failed: false });
       if (!ACTIVE.includes(detail.status)) return;
       limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing });
       if (!limited) return;
@@ -690,6 +704,12 @@ export async function supervise() {
       } else if (!detail?.status) {
         out(`hb: final status and failure evidence unavailable for run ${runId}; run ${check}\n`);
       }
+    }
+    // A pause the loop saw, or a failed end the loop never saw, is recorded before the run's own recording below; either
+    // way a quota stop is kept apart from the verdict, which this does not write.
+    if (quota && runId) {
+      quota.watch(runId, detail);
+      await quota.done();
     }
     server.close();
     if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }

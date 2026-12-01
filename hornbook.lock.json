@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "e9eba4736a91fdbbb7e52352c2f820cedb706037e6b7738ec0682b801b2f13d0",
+  "fingerprint": "6e0a5ccaa1e1306913b613ee84a530684b366bf899bbc65da6f386d8f0b7845a",
   "components": {
     "archon": {
       "kind": "tool",
@@ -34,23 +34,23 @@
       "source": {
         "type": "github-release",
         "repo": "rtk-ai/rtk",
-        "constraint": "1.2.1"
+        "constraint": "1.3.0"
       },
-      "version": "1.2.1",
-      "tag": "v1.2.1",
-      "commit": "d0f0399a5ff8cd1d81325a033f0b2d8864d665f6",
+      "version": "1.3.0",
+      "tag": "v1.3.0",
+      "commit": "b3693b49c56ce2bf8d6529600a8a586345a6f226",
       "assets": {
         "win32-x64": {
           "name": "rtk-oss-x86_64-pc-windows-msvc.zip",
-          "sha256": "43124168ec0733b50f7e9e1f1b994ced9b0693b9e92281428f64990c308bf1c8"
+          "sha256": "dafffdafcaf7213a5ce125e5d1ffe17207ce93bbb7b69214199b0bef11dc1341"
         },
         "linux-x64": {
           "name": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
-          "sha256": "44aa460c4827d206d11405c652832c9f7082edccfbc3a9f15a69a851e8a9e8b4"
+          "sha256": "e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a"
         },
         "darwin-arm64": {
           "name": "rtk-oss-aarch64-apple-darwin.tar.gz",
-          "sha256": "5a37e5e8e016b559597024900e7b21cff7a0015aa189ac6ac80d461cbb4be65b"
+          "sha256": "a6c8188d84e0f412418748febb2fe9ae819bf79974d7822384b072a7f9de10fc"
         }
       },
       "license": "Apache-2.0"
@@ -155,9 +155,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-19c5e62c033b",
+      "version": "local-571cce3a9f52",
       "snapshot": "content",
-      "treeSha256": "19c5e62c033b8524c3f1234c2bd9aed8e3ab388702e6a5fed960b5f191a49503",
+      "treeSha256": "571cce3a9f521e9f54b5891687eb05fe695806ee8ef2743049413e741e55b065",
       "license": "project"
     },
     "delivery": {
@@ -166,9 +166,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-27315f6ebf72",
+      "version": "local-d8c00cc1f13e",
       "snapshot": "content",
-      "treeSha256": "27315f6ebf729440daa9ce6e0b1a1e20f62d5509f25fc0149e5328d39a578e46",
+      "treeSha256": "d8c00cc1f13e1af2f2a5a63ca47aa2e3a0b8b99004abc614d5a074df82c6912e",
       "license": "project"
     },
     "workflows": {
@@ -177,9 +177,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-ecd48de9ef0d",
+      "version": "local-ac40aa68d87c",
       "snapshot": "content",
-      "treeSha256": "ecd48de9ef0d6404947e8f776b25d4f6835f7920d710441a6b6bf0b7f05acf4c",
+      "treeSha256": "ac40aa68d87c8ca1cfd99571ae900cbe7c3fb44b7ff611d18db984836a1db2c8",
       "license": "project"
     },
     "authoring": {

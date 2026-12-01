@@ -10,28 +10,31 @@ import { closeIntegrate } from '../src/integrate.mjs';
 import { check, COORD, fixture, hb, integrate, journal, journalDir, journalFiles, originMain, refusal, ROOT, useArchon, verifies } from './integrate-helpers.mjs';
 import { killed, worktreeOf } from './integrate-recovery-helpers.mjs';
 
-// The launcher's first launch-line read is stalled until the supervisor has recorded the line, and is then answered
-// with the stale content it saw first; each log read waits for the supervisor's exit line. Together they reproduce the
-// race in which the line is written as the launcher reads, and the start is reported as Archon exiting before naming.
+// The launcher's first launch-line read after the supervisor has recorded the line is answered with the content it saw
+// before (a stale read, marked in the file named by HB_STALE_MARKER), and each read of the supervisor's log after it waits
+// for its exit line. Together they reproduce the race in which the line is written as the launcher reads, and the start is
+// reported as Archon exiting before naming a run. Nothing waits before the supervisor has started: the launcher's
+// synchronous read stops its event loop, and the supervisor's stager gets the end of its input only when that loop runs
+// (measured, DH-1251), so a wait that began before the supervisor's first log line could only end at its 60 s limit.
 const STALE_LAUNCH = `const fs = require('node:fs');
 const read = fs.readFileSync;
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 if (!process.argv.includes('--supervise') && !/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   let stalled = false;
+  let seen = null;
   fs.readFileSync = function (file, ...args) {
     const name = String(file);
-    const stack = new Error().stack ?? '';
-    if (!stalled && /runs\\.jsonl$/.test(name) && stack.includes('launchLine') && stack.includes('startDetached')) {
-      stalled = true;
-      const stale = read.call(this, file, ...args);
-      for (let end = Date.now() + 60000; Date.now() < end;) {
-        if (String(read.call(this, file, ...args)) !== String(stale)) return stale;
-        pause(10);
-      }
-      return stale;
-    }
     const value = read.call(this, file, ...args);
-    if (/last-run-.*\\.log$/.test(name) && !String(value).includes('archon exited')) {
+    if (!stalled && /runs\\.jsonl$/.test(name) && (new Error().stack ?? '').includes('launchLine') && (new Error().stack ?? '').includes('startDetached')) {
+      if (seen !== null && String(value) !== seen) {
+        stalled = true;
+        fs.writeFileSync(process.env.HB_STALE_MARKER, JSON.stringify({ answered: seen, actual: String(value) }));
+        return seen;
+      }
+      seen = String(value);
+      return value;
+    }
+    if (stalled && /last-run-.*\\.log$/.test(name) && !String(value).includes('archon exited')) {
       for (let end = Date.now() + 60000; Date.now() < end;) {
         const now = read.call(this, file, ...args);
         if (String(now).includes('archon exited')) return now;
@@ -51,10 +54,16 @@ test('a launch line the supervisor records as Archon exits is not reported as a 
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-stale-launch-'));
   const preload = path.join(dir, 'stale-launch.cjs');
   fs.writeFileSync(preload, STALE_LAUNCH);
+  const marker = path.join(dir, 'stale-read.json');
   const r = hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD], {
+    HB_STALE_MARKER: marker,
     NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require=${JSON.stringify(preload)}`].filter(Boolean).join(' '),
   });
   assert.equal(r.status, 0, r.stderr);
+  // The launcher's read was answered with the empty journal while the supervisor's launch line was already recorded.
+  const stale = JSON.parse(fs.readFileSync(marker, 'utf8'));
+  assert.equal(stale.answered, '');
+  assert.match(stale.actual, /"launch"/);
   const started = JSON.parse(r.stdout);
   assert.match(started.run, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   assert.equal(started.workflow, 'hornbook-integrate');

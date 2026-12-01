@@ -1,0 +1,327 @@
+// Model cohorts for `hb metrics` (DH-1176). A run's cohort is the provider, model, class and effort of each AI step its
+// starting release maps for its workflow; ordinary measures are computed once per cohort, never pooled across cohorts, and
+// the named views set cohorts side by side on purpose. Reads only: retained releases, run records and the pinned ledger.
+import fs from 'node:fs';
+import path from 'node:path';
+import { taskSize } from '../components/backlog/lib/format.mjs';
+import { usdSum } from './costs.mjs';
+import { DAY, countWindow, floorDiv, iso, timestamp } from './metrics.mjs';
+import { qualityRows } from './metrics-quality.mjs';
+import { MODEL_CLASSES, modelClassOf, readProjectModelClasses } from './model-classes.mjs';
+import { releasePath } from './project.mjs';
+import { firstTimeRound } from './runs.mjs';
+import { bareFileName } from './util.mjs';
+
+export const SPECIAL_COHORTS = ['unknown', 'mixed', 'none'];
+export const VIEWS = ['effort-ladder', 'class-ladder', 'provider'];
+const BUILD = 'hornbook-task';
+const label = (value) => (typeof value === 'string' && value.trim() ? value : null);
+const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
+const stepOf = (node) => node.replace(/-r\d+$/, '').replace(/-fresh$/, '');
+
+// What each catalogue measure observes: a run, a step of a run, a task (its ledger history), or no model work at all.
+const TASK_MEASURES = new Set(['quality.recheck_receipts', 'quality.findings', 'quality.owner_rejections', 'quality.returns']);
+export function observedKind(id) {
+  if (id.startsWith('flow.') || TASK_MEASURES.has(id)) return 'task';
+  if (id === 'quality.lane_failures') return 'none';
+  return id.startsWith('step.') || id.startsWith('model.') || id === 'timing.step.ms' ? 'step' : 'run';
+}
+
+// The mapping a retained release records, or null when it is not retained, unreadable or maps no steps.
+function readMapping(project, release, cache) {
+  if (cache.has(release)) return cache.get(release);
+  let mapping = null;
+  try {
+    if (bareFileName(release)) {
+      const archon = JSON.parse(fs.readFileSync(path.join(releasePath(project, release), 'release.json'), 'utf8')).archon;
+      if (object(archon?.models)) mapping = { models: archon.models, effort: label(archon.effort) };
+    }
+  } catch { /* not retained or unreadable */ }
+  cache.set(release, mapping);
+  return mapping;
+}
+
+// The cohorts of a project's runs and tasks: attached to the sources by readMetricSources.
+export function readCohorts(project, { runs, launches, launchWorkflows, ledger }) {
+  const classes = readProjectModelClasses(project);
+  const mappings = new Map(), entries = new Map(), perWorkflow = new Map();
+  const mapped = (release, rawName, workflow) => {
+    const id = JSON.stringify([release, rawName, workflow]);
+    if (perWorkflow.has(id)) return perWorkflow.get(id);
+    const mapping = release && readMapping(project, release, mappings);
+    const names = [rawName, workflow].filter(Boolean);
+    const found = mapping && names.find((name) => Object.hasOwn(mapping.models, name) && object(mapping.models[name]));
+    let result = 'unknown';
+    if (found) {
+      const steps = [];
+      let valid = true;
+      for (const [step, binding] of Object.entries(mapping.models[found]).sort(([a], [b]) => (a < b ? -1 : 1))) {
+        if (!object(binding) || !label(binding.provider) || !label(binding.model)) { valid = false; break; }
+        steps.push({ step, provider: binding.provider, model: binding.model, class: modelClassOf(binding.model, classes), effort: label(binding.effort) ?? mapping.effort });
+      }
+      if (valid && !steps.length) result = 'none';
+      else if (valid) {
+        const key = steps.map((s) => `${workflow}.${s.step}=${s.provider}/${s.model} ${s.effort ?? 'unset'}`).join('; ');
+        entries.set(key, { key, workflow, steps });
+        result = key;
+      }
+    }
+    perWorkflow.set(id, result);
+    return result;
+  };
+  // A recorded step binding that differs from the release mapping is evidence the run did not run that setup.
+  const contradicted = (key, bindings) => {
+    const steps = entries.get(key)?.steps ?? [];
+    return object(bindings) && Object.entries(bindings).some(([node, b]) => {
+      const want = steps.find((s) => s.step === stepOf(node));
+      return want && object(b) && ((label(b.provider) && b.provider !== want.provider) || (label(b.requestedModel) && b.requestedModel !== want.model)
+        || (label(b.effort) && want.effort && b.effort !== want.effort));
+    });
+  };
+  const ofRun = new Map();
+  for (const l of launches) if (l.release && !ofRun.has(l.run)) ofRun.set(l.run, mapped(l.release, launchWorkflows?.get(l) ?? l.workflow, l.workflow));
+  for (const run of runs) {
+    const key = mapped(run.release, run.workflowRaw, run.workflow);
+    run.cohort = key !== 'unknown' && key !== 'none' && contradicted(key, run.bindings) ? 'unknown' : key;
+    ofRun.set(run.run, run.cohort);
+  }
+  const builds = new Map();
+  for (const run of runs) if (run.workflow === BUILD && run.task) builds.set(run.task, [...(builds.get(run.task) ?? []), run.cohort]);
+  const model = ledger?.tipModel ?? null;
+  const sizes = new Map();
+  const sizeOfTask = (id) => {
+    if (!sizes.has(id)) {
+      let size = 'unknown';
+      const task = model?.tasks.get(id);
+      if (task) { try { size = taskSize({ id, version: task.version, title: task.meta.title, sections: task.sections, meta: task.meta }, model.hb ?? {}).class; } catch { /* unreadable task text */ } }
+      sizes.set(id, size);
+    }
+    return sizes.get(id);
+  };
+  const taskCohort = (id) => {
+    const list = builds.get(id);
+    return !list ? 'none' : new Set(list).size === 1 ? list[0] : 'mixed';
+  };
+  return { classes, entries, ofRun: (id) => ofRun.get(id) ?? 'unknown', taskCohort, taskSize: sizeOfTask };
+}
+
+const tagged = (list, extra) => list.map((item) => ({ ...item, ...extra }));
+// Adds one partition's lists, tagged with its cohort, to the merged window; counts add up and flags join.
+function merge(target, part, extra) {
+  for (const [key, value] of Object.entries(part ?? {})) {
+    if (Array.isArray(value)) (target[key] ??= []).push(...(extra ? tagged(value, extra) : value));
+    else if (typeof value === 'number') target[key] = (target[key] ?? 0) + value;
+    else if (typeof value === 'boolean') target[key] = (target[key] ?? false) || value;
+    else if (object(value)) merge(target[key] ??= {}, value, extra);
+  }
+}
+
+const cohortOfIncident = (c, incident) => c.ofRun(incident.run);
+// The ledger restricted to some tasks; coverage gaps stay whole because they describe the history, not a task.
+function ledgerOf(ledger, tasks) {
+  const keep = (item) => tasks.has(item.task);
+  const model = ledger.tipModel;
+  return { ...ledger, completions: ledger.completions.filter(keep), regressions: (ledger.regressions ?? []).filter(keep),
+    stageIntervals: ledger.stageIntervals.filter(keep), waitIntervals: ledger.waitIntervals.filter(keep),
+    ...(model && { tipModel: { ...model, receipts: new Map([...model.receipts].filter(([task]) => tasks.has(task))) } }) };
+}
+
+// One window's report, computed once per cohort: runs by their cohort, tasks by their cohort and size class, and the
+// measures with no model work once without a cohort.
+export function cohortWindow(sources, window, by) {
+  const [since, until] = window;
+  const c = sources.cohorts;
+  const placed = (at) => at !== null && since <= at && at < until;
+  const seen = new Set([...sources.runs.filter((r) => placed(r.startedAt)).map((r) => r.cohort),
+    ...sources.reliability.incidents.filter((i) => placed(i.at)).map((i) => cohortOfIncident(c, i))]);
+  const out = { since: iso(since), until: iso(until), rows: [] };
+  const noLedger = { ledger: null, lane: null };
+  const noRuns = { runs: [], reliability: { ...sources.reliability, incidents: [] } };
+  const part = (sub, keep, extra) => {
+    const result = countWindow({ ...sub }, window, by);
+    const { rows, since: _s, until: _u, ...rest } = result; // eslint-disable-line no-unused-vars
+    out.rows.push(...tagged(rows.filter(keep), extra));
+    return rest;
+  };
+  const cohorts = [...seen].sort();
+  // A window with no runs still reports its zero counts, under no cohort at all.
+  for (const key of cohorts.length ? cohorts : ['none']) {
+    const mine = (id) => id === key;
+    const rest = part({ ...sources, ...noLedger, hostTiming: null,
+      runs: sources.runs.filter((r) => mine(r.cohort)),
+      reliability: { ...sources.reliability, incidents: sources.reliability.incidents.filter((i) => mine(cohortOfIncident(c, i))) } },
+    // A run partition has no host checks: its empty lane and integration wait entries would only shadow the real ones below.
+    (row) => ['run', 'step'].includes(observedKind(row.measureId)) && !(row.measureId === 'timing.wait.ms' && !row.eligibleCount), { cohort: key });
+    if (rest.timing?.waits) rest.timing.waits = rest.timing.waits.filter((w) => w.eligible);
+    merge(out, rest, { cohort: key });
+  }
+  // Tasks: every task the ledger or a build names, in the cohort of its builds and the size class of its text.
+  const ledger = sources.ledger;
+  const readable = ledger?.coverage.status === 'readable';
+  const ids = new Set([...sources.runs.filter((r) => r.workflow === BUILD && r.task).map((r) => r.task)]);
+  if (readable) {
+    for (const list of [ledger.completions, ledger.regressions ?? [], ledger.stageIntervals, ledger.waitIntervals]) for (const item of list) ids.add(item.task);
+    for (const task of ledger.tipModel?.receipts.keys() ?? []) ids.add(task);
+  }
+  const groups = new Map();
+  for (const id of ids) {
+    const [cohort, size] = [c.taskCohort(id), c.taskSize(id)];
+    const key = JSON.stringify([cohort, size]);
+    groups.set(key, { cohort, size, tasks: new Set([...(groups.get(key)?.tasks ?? []), id]) });
+  }
+  const taskPartitions = readable ? [...groups.values()].sort((a, b) => JSON.stringify([a.cohort, a.size]).localeCompare(JSON.stringify([b.cohort, b.size])))
+    : [{ cohort: 'unknown', size: 'unknown', tasks: new Set() }];
+  if (readable && !taskPartitions.length) taskPartitions.push({ cohort: 'none', size: 'unknown', tasks: new Set() });
+  for (const { cohort, size, tasks } of taskPartitions) {
+    part({ ...sources, ...noRuns, lane: null, hostTiming: null, ledger: readable ? ledgerOf(ledger, tasks) : ledger },
+      (row) => observedKind(row.measureId) === 'task', { cohort, size });
+  }
+  // No model work: lane failures, and what the lane and integration runs executed themselves: their check times, slot waits and reruns.
+  const HOST = new Set(['timing.suite.ms', 'timing.wait.ms', 'timing.rerun.ms']);
+  const rest = part({ ...sources, ...noRuns, ledger: null }, (row) => observedKind(row.measureId) === 'none' || HOST.has(row.measureId), { cohort: 'none' });
+  merge(out, { timing: rest.timing }, { cohort: 'none' });
+  out.cohorts = cohorts;
+  return out;
+}
+
+// The project's cohort list and the cohorts seen in only one window: the part of a report both kinds of report share.
+export function cohortSummary(sources, windows) {
+  const keys = new Set();
+  for (const w of windows) for (const k of w.cohorts) keys.add(k);
+  const [before, after] = windows;
+  return {
+    cohorts: [...keys].sort().map((key) => {
+      const entry = sources.cohorts.entries.get(key);
+      return { key, ...(entry ? { workflow: entry.workflow, steps: entry.steps } : { steps: [] }) };
+    }),
+    cohortChange: { onlyCurrent: after.cohorts.filter((k) => !before.cohorts.includes(k)), onlyPrevious: before.cohorts.filter((k) => !after.cohorts.includes(k)) },
+  };
+}
+
+// The part of a window that belongs to one cohort, for the text report; `undefined` is the measures with no model work.
+export function sliceWindow(window, cohort) {
+  const slice = (value) => (Array.isArray(value) ? value.filter((item) => item.cohort === cohort)
+    : object(value) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, slice(v)]))
+      : typeof value === 'number' ? 0 : typeof value === 'boolean' ? false : value);
+  return slice(window);
+}
+
+// --- The comparison views --------------------------------------------------------------------------------------------
+
+const median = (list) => {
+  const sorted = [...list].sort((a, b) => a - b), mid = sorted.length >> 1;
+  return sorted.length ? (sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2) : null;
+};
+const sum = (list) => list.reduce((a, b) => a + b, 0);
+const stat = (values) => ({ value: values.length ? median(values) : null, sampleSize: values.length });
+const total = (values) => ({ value: values.length ? sum(values) : null, sampleSize: values.length });
+
+export function parseView(opts) {
+  const { view, step, model, class: cls } = opts;
+  if (view === undefined) {
+    const stray = ['step', 'model', 'class'].find((key) => opts[key] !== undefined);
+    if (stray) throw new Error(`--${stray} needs --view`);
+    return null;
+  }
+  if (!VIEWS.includes(view)) throw new Error(`--view must be ${VIEWS.join(', ')}`);
+  if (opts.by !== undefined || opts.change !== undefined || opts['window-days'] !== undefined) throw new Error('--by and --change cannot be combined with --view');
+  if (step === undefined) throw new Error(`--view ${view} needs --step <workflow>.<step>`);
+  const [workflow, ...rest] = String(step).split('.');
+  if (!/^[a-z][a-z0-9-]*$/i.test(workflow) || !rest.length || !/^[a-z][a-z0-9-]*$/i.test(rest.join('.'))) throw new Error('--step must be <workflow>.<step>, such as hornbook-task.review');
+  const need = { 'effort-ladder': ['model'], 'class-ladder': [], provider: ['class'] }[view];
+  for (const key of ['model', 'class']) {
+    if (need.includes(key) && opts[key] === undefined) throw new Error(`--view ${view} needs --${key}`);
+    if (!need.includes(key) && opts[key] !== undefined) throw new Error(`--view ${view} does not take --${key}`);
+  }
+  if (model !== undefined && !/^[^/\s]+\/\S+$/.test(model)) throw new Error('--model must be <provider>/<model>, such as claude/claude-opus-5-5');
+  if (cls !== undefined && !MODEL_CLASSES.includes(cls)) throw new Error(`--class must be ${MODEL_CLASSES.join(', ')}`);
+  return { view, workflow, step: rest.join('.'), ...(model !== undefined && { model }), ...(cls !== undefined && { class: cls }) };
+}
+
+// One project's view: the runs of the step's workflow started in the window, grouped into columns by the step's binding.
+export function cohortView(sources, [since, until], spec) {
+  const c = sources.cohorts;
+  const columnOf = (run) => {
+    if (run.cohort === 'unknown') return { skip: 'unknown' };
+    const s = c.entries.get(run.cohort)?.steps.find((x) => x.step === spec.step);
+    if (!s) return { skip: 'outside' };
+    const id = `${s.provider}/${s.model}`;
+    if (spec.view === 'effort-ladder') return id === spec.model ? { key: `effort ${s.effort ?? 'unset'}`, column: { effort: s.effort } } : { skip: 'outside' };
+    if (spec.view === 'class-ladder') return { key: `class ${s.class}`, column: { class: s.class } };
+    return s.class === spec.class ? { key: `${id} ${s.effort ?? 'unset'}`, column: { provider: s.provider, model: s.model, effort: s.effort } } : { skip: 'outside' };
+  };
+  const runs = sources.runs.filter((r) => r.workflow === spec.workflow);
+  const classified = new Map(runs.map((r) => [r, columnOf(r)]));
+  const inWindow = runs.filter((r) => since <= r.startedAt && r.startedAt < until);
+  const excluded = { unknownRuns: 0, outsideRuns: 0, unknownTasks: 0, mixedTasks: 0 };
+  const columns = new Map();
+  for (const run of inWindow) {
+    const { key, column, skip } = classified.get(run);
+    if (skip) { excluded[`${skip}Runs`]++; continue; }
+    if (!columns.has(key)) columns.set(key, { column, runs: [], tasks: new Set() });
+    columns.get(key).runs.push(run);
+  }
+  // A task joins a column only when every run of the workflow it has is in that column.
+  const byTask = new Map();
+  for (const run of runs) if (run.task) byTask.set(run.task, [...(byTask.get(run.task) ?? []), run]);
+  for (const [task, list] of byTask) {
+    if (!list.some((r) => inWindow.includes(r))) continue;
+    const keys = new Set(list.map((r) => classified.get(r).key ?? classified.get(r).skip));
+    const [only] = keys;
+    if (keys.size === 1 && columns.has(only)) columns.get(only).tasks.add(task);
+    else if (keys.has('unknown')) excluded.unknownTasks++;
+    else if (keys.size > 1) excluded.mixedTasks++;
+  }
+  const helpers = { DAY, floorDiv, iso, timestamp };
+  const ledger = sources.ledger?.coverage.status === 'readable' ? sources.ledger : null;
+  const rowsOf = (tasks) => (ledger ? qualityRows({ ...sources, ledger: ledgerOf(ledger, tasks), runs: [], lane: null }, [since, until], undefined, helpers) : []);
+  const valueOf = (rows, id, dims = {}) => rows.filter((r) => r.measureId === id && Object.keys(dims).every((k) => r.dimensions[k] === dims[k]) && !Object.hasOwn(r.dimensions, 'release') && r.value !== null);
+  const nodes = (r) => (r.usage.nodes ?? []).filter((n) => stepOf(n.node) === spec.step);
+  const known = (items, field) => items.map((i) => i[field]).filter((v) => v !== null && v !== undefined);
+  const usd = (items) => { const v = known(items, 'usd'); return { value: v.length ? usdSum(v) : null, sampleSize: v.length }; };
+  const tokens = (items) => Object.fromEntries(['input', 'cacheRead', 'output'].map((f) => [f, total(known(items, f))]));
+  const result = [];
+  for (const [key, { column, runs: members, tasks }] of [...columns].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))) {
+    const eligible = members.filter((r) => r.checkApplicable !== false);
+    const quality = rowsOf(tasks);
+    const blockers = valueOf(quality, 'quality.findings', { severity: 'blocker' });
+    const rework = ['quality.owner_rejections', 'quality.returns'].map((id) => valueOf(quality, id, {})[0]?.value ?? null);
+    const stepNodes = members.flatMap(nodes);
+    result.push({
+      column: key, ...column, cohorts: [...new Set(members.map((r) => r.cohort))].sort(), runs: members.length, tasks: [...tasks].sort(),
+      firstPass: { value: eligible.length ? eligible.filter((r) => firstTimeRound(r.workflow, r.verdict, r.rounds)).length / eligible.length : null, sampleSize: eligible.length },
+      reviewRounds: stat(members.map((r) => r.rounds).filter((n) => Number.isInteger(n) && n >= 1)),
+      blockerFindings: { value: ledger ? sum(blockers.map((r) => r.value)) : null, sampleSize: tasks.size },
+      rework: { value: ledger && rework.some((v) => v !== null) ? sum(rework.filter((v) => v !== null)) : null, sampleSize: tasks.size },
+      // The step's own usage beside the whole runs': a ladder on one step costs the step, but the build costs the run.
+      usd: { step: usd(stepNodes), run: usd(members.map((r) => r.usage)) },
+      tokens: { step: tokens(stepNodes), run: tokens(members.map((r) => r.usage)) },
+      wallMs: stat(members.map((r) => r.wallMs).filter((n) => n !== null)),
+    });
+  }
+  return { since: iso(since), until: iso(until), columns: result, excluded };
+}
+
+export function viewReport(projects, windows, spec) {
+  const { view, workflow, step, model, class: cls } = spec;
+  return { schemaVersion: 2, crossCohort: true, view, step: `${workflow}.${step}`, ...(model && { model }), ...(cls && { class: cls }),
+    projects: projects.map(({ project, sources }) => ({ project, coverage: sources.coverage, ...cohortView(sources, windows.current, spec) })) };
+}
+
+const cell = ({ value, sampleSize }) => `${value ?? 'unavailable'} (n=${sampleSize})`;
+const tokenCell = (t) => ['input', 'cacheRead', 'output'].map((f) => `${f} ${cell(t[f])}`).join(', ');
+const textLabel = (value) => String(value).replace(/[\\|\p{Cc}\p{Cf}]/gu, (char) => `\\u{${char.codePointAt(0).toString(16)}}`);
+export function formatView(report) {
+  const what = { 'effort-ladder': `effort ladder on ${report.model}`, 'class-ladder': 'class ladder', provider: `provider view within class ${report.class}` }[report.view];
+  const lines = [`Cross-cohort comparison | ${what} of ${report.step} | columns are different model setups, set side by side on purpose; observational, not causal`];
+  for (const p of report.projects) {
+    lines.push('', textLabel(p.project), `Period | [${p.since}, ${p.until})`,
+      `Left out | ${p.excluded.unknownRuns} unknown runs, ${p.excluded.unknownTasks} unknown tasks, ${p.excluded.mixedTasks} mixed tasks, ${p.excluded.outsideRuns} runs outside the selection`,
+      'Column | Run cohorts | Runs | Tasks | First-pass rate | Median review rounds | Blocker findings | Rework | Step USD | Run USD | Step tokens | Run tokens | Median run ms');
+    for (const col of p.columns) {
+      lines.push([textLabel(col.column), col.cohorts.map(textLabel).join(' / '), col.runs, col.tasks.length, cell(col.firstPass), cell(col.reviewRounds), cell(col.blockerFindings),
+        cell(col.rework), cell(col.usd.step), cell(col.usd.run), tokenCell(col.tokens.step), tokenCell(col.tokens.run), cell(col.wallMs)].join(' | '));
+    }
+  }
+  return lines.join('\n');
+}

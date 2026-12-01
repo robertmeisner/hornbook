@@ -8,6 +8,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { git, importCommits, ledgerTip, run, setup, task } from './backlog-helpers.mjs';
 import { guideText } from './guide-text.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const message = (remote) => git(remote, 'log', '-1', '--format=%B', 'refs/heads/hb/backlog');

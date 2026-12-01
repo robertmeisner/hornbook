@@ -27,6 +27,7 @@ import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
 import { loadManifest } from './manifest.mjs';
 import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
+import { profileLines, profileStatus } from './profile-status.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
@@ -749,6 +750,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     report.quota = { rows, warnings };
     report.warnings.push(...warnings);
   } catch (e) { report.quota = { unavailable: e.message.split('\n')[0].trim() }; }
+  // The approved provider profiles of a profiled active release and their local route status (DH-1174); no key otherwise.
+  try { const profiles = profileStatus(project, { env }); if (profiles) report.profiles = profiles; }
+  catch (e) { report.profiles = { status: 'unavailable', reason: e.message.split('\n')[0].trim() }; }
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   // The recorded callers of each actor, from the verify summary; a mismatch is a warning only and never moves the exit status.
   if (report.backlog.state === 'ok') report.warnings.push(...(report.backlog.verify.identities?.mismatches ?? [])
@@ -912,6 +916,7 @@ export function printDoctor(r) {
     if (r.quota.unavailable) console.log(`quota unavailable: ${r.quota.unavailable}`);
     else for (const row of r.quota.rows ?? []) console.log(`quota ${quotaLine(row)}`);
   }
+  for (const line of profileLines(r.profiles)) console.log(line);
   for (const [service, last] of Object.entries(r.probes ?? {})) {
     console.log(last ? `probe ${service} ${last.time} ${last.version ?? 'unknown'} ${last.result}` : `probe ${service} never`);
   }

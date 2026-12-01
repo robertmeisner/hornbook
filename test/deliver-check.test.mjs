@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { git, importCommits, task } from './backlog-helpers.mjs';
 import { deliverProject, writeDeliveryArchonShim } from './deliver-fixture.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATES = ['provenance', 'verify', 'final-gate'];

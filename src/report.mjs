@@ -69,10 +69,24 @@ async function defaultBalance(env = process.env) {
   }
 }
 
-const normPath = (p) => {
+export const normPath = (p) => {
   const s = path.resolve(String(p)).replaceAll('\\', '/');
   return process.platform === 'win32' ? s.toLowerCase() : s;
 };
+
+export const checkoutOf = (project) => normPath(path.dirname(commonDir(project) ?? path.join(project, '.git')));
+
+// Whose an Archon run is, by the origin of its workflow source: 'own' (the checkout), 'other' (another checkout) or
+// 'unproven' (no origin, or a temporary source this project's log does not name). A hornbook-task run with a task card's
+// effort reads its workflow from a temporary source (DH-1032), so its origin is that folder; the launch line in this
+// project's log is what still makes it this checkout's run. A codebase or remote match is never proof.
+export function runOwner(x, checkout, launched) {
+  const origin = x?.metadata?.workflow_source?.origin;
+  if (typeof origin !== 'string' || !origin) return 'unproven';
+  if (normPath(origin) === checkout) return 'own';
+  if (path.basename(origin).startsWith('hb-workflow-source-')) return launched.has(x.id) ? 'own' : 'unproven';
+  return 'other';
+}
 
 // `<m>m` under an hour, `<h>h <mm>m` from an hour on, 0m under a minute; an unknown start is said as such.
 function elapsed(from, now) {
@@ -153,14 +167,8 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   if (!listed?.error && (!Array.isArray(listed?.runs) || listed.runs.some((r) => !r || typeof r !== 'object' || Array.isArray(r)))) listed = { error: "Archon's run list is unreadable" };
   if (listed?.error) running.push(unavailable('Runs', listed.error));
   else {
-    const checkout = normPath(path.dirname(commonDir(project) ?? path.join(project, '.git')));
-    // A hornbook-task run with a task card's effort reads its workflow from a temporary source (DH-1032), so the origin of
-    // its workflow source is that folder; the launch line in this project's log is what still makes it this checkout's run.
-    const own = (x) => {
-      const origin = x?.metadata?.workflow_source?.origin;
-      if (typeof origin !== 'string' || !origin) return false;
-      return normPath(origin) === checkout || (launched.has(x.id) && path.basename(origin).startsWith('hb-workflow-source-'));
-    };
+    const checkout = checkoutOf(project);
+    const own = (x) => runOwner(x, checkout, launched) === 'own';
     const inFlight = (listed.runs ?? []).filter((x) => IN_FLIGHT.has(x?.status) && own(x))
       .sort((a, b) => time(b.started_at) - time(a.started_at));
     for (const x of inFlight) {

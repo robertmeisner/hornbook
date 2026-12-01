@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { estimateFromCosts } from '../src/build.mjs';
-import { accounting, renderCosts, stepTable } from '../src/costs.mjs';
+import os from 'node:os';
+import { accounting, renderCosts, renderProfileCosts, stepTable } from '../src/costs.mjs';
 import { stoppedSpend, updateCostRecord } from '../src/archon.mjs';
 import { statePath } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -574,5 +575,165 @@ describe('a run the spend limit stopped', () => {
       assert.match(updateCostRecord(dir, () => LIST4).error, /^run log: EISDIR/);
       assert.equal(record(dir), before);
     });
+  });
+});
+
+describe('cost by recorded profile', () => {
+  const PBEGIN = '<!-- hb:costs:profiles:begin -->\n';
+  const PEND = '<!-- hb:costs:profiles:end -->\n';
+  const CBEGIN = '<!-- hb:costs:begin -->\n';
+  const CEND = '<!-- hb:costs:end -->\n';
+  const PROFILE_HEAD = '# Profiles \xff\r\nkept\n';
+  const PROFILE_TAIL = `${PEND}\nhand-kept – text\n`;
+  const jsonl = (...rows) => `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`;
+  const meta = (cost) => ({ total_tokens_in: 1000000, total_cache_read_tokens: 400000, total_tokens_out: 100000, ...(cost !== undefined && { total_cost_usd: cost }) });
+  const settled = (id, task, status, metadata) => ({ ...stopped(id, task, status), metadata });
+  // p1: profile alpha, $1.50. p2: alpha, no Archon total but a spend stop with $4.25 known. p3: beta, cancelled, so its time is unknown.
+  // p4: no journal line at all (legacy). p5: its launch line and its record name two profiles. p6: no tokens and no USD. p7: not settled.
+  const PLIST = { runs: [
+    settled('p1111111-a', 'DH-60', 'completed', meta(1.5)),
+    settled('p2222222-a', 'DH-60', 'failed', meta()),
+    settled('p3333333-a', 'DH-61', 'cancelled', meta(2)),
+    settled('p4444444-a', 'DH-61', 'completed', meta(0.25)),
+    settled('p5555555-a', 'DH-62', 'completed', meta(1)),
+    settled('p6666666-a', 'DH-62', 'failed', {}),
+    settled('p7777777-a', 'DH-62', 'running', meta(9)),
+  ], total: 7 };
+  const launch = (run, release, profile) => ({ run, release, profile: { id: profile } });
+
+  // A disposable project with a state folder, both cost files marked, and a journal naming each run's release and profile.
+  const project = ({ costs = true, profiles = true } = {}) => {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'costs-profiles-'));
+    fs.mkdirSync(path.join(dir, 'docs'));
+    if (costs) fs.writeFileSync(path.join(dir, 'docs/costs.md'), `# Costs\n${CBEGIN}old\n${CEND}tail\n`);
+    if (profiles) fs.writeFileSync(path.join(dir, 'docs/costs-profiles.md'), Buffer.concat([Buffer.from(PROFILE_HEAD, 'latin1'), Buffer.from(`${PBEGIN}old\n${PROFILE_TAIL}`)]));
+    const art = path.join(dir, 'art-p5');
+    fs.mkdirSync(art);
+    fs.writeFileSync(path.join(art, 'run-record.json'), JSON.stringify({ run: 'p5555555-a', profile: { id: 'beta' } }));
+    const other = path.join(dir, 'art-other');
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, 'run-record.json'), JSON.stringify({ run: 'someone-else', profile: { id: 'beta' } }));
+    fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
+    fs.writeFileSync(statePath(dir, 'runs.jsonl'), jsonl(
+      launch('p1111111-a', 'r1', 'alpha'), { run: 'p1111111-a', verdict: 'passed', release: 'r1' },
+      launch('p2222222-a', 'r1', 'alpha'), { run: 'p2222222-a', stopped: 'run limit $5.00 reached', usd: 4.25 },
+      launch('p3333333-a', 'r1', 'beta'),
+      // A record that names another run is not read: only the journal's own lines count.
+      launch('p6666666-a', 'r2', 'beta'), { run: 'p6666666-a', verdict: 'failed', release: 'r2', artifacts: 'art-other' },
+      launch('p5555555-a', 'r2', 'alpha'), { run: 'p5555555-a', verdict: 'passed', release: 'r2', artifacts: 'art-p5' },
+    ));
+    return dir;
+  };
+  const read = (dir, rel) => fs.readFileSync(path.join(dir, rel));
+  const rowsOf = (text) => text.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Release')).map((l) => l.split(' | '));
+  const cellsOf = (text, release, profile) => text.split('\n').find((l) => l.startsWith(`| ${release} | ${profile} |`));
+
+  test('the companion file is generated between its own markers, byte-exact outside them, and costs.md is unchanged', () => {
+    const dir = project();
+    assert.deepEqual(updateCostRecord(dir, () => PLIST, () => null, undefined, undefined), { updated: 6 });
+    const text = read(dir, 'docs/costs-profiles.md');
+    const spent = new Map([['p2222222-a', 4.25]]);
+    const body = renderProfileCosts(PLIST, new Map([
+      ['p1111111-a', { release: 'r1', profile: 'alpha' }], ['p2222222-a', { release: 'r1', profile: 'alpha' }], ['p3333333-a', { release: 'r1', profile: 'beta' }],
+      ['p5555555-a', { release: 'r2', profile: 'unknown' }], ['p6666666-a', { release: 'r2', profile: 'beta' }],
+    ]), spent).text;
+    assert.deepEqual(text, Buffer.concat([Buffer.from(PROFILE_HEAD, 'latin1'), Buffer.from(PBEGIN), Buffer.from(body), Buffer.from(PROFILE_TAIL)]));
+    assert.equal(read(dir, 'docs/costs.md').toString(), `# Costs\n${CBEGIN}${renderCosts(PLIST, null, spent).text}${CEND}tail\n`);
+    assert.ok(!fs.existsSync(statePath(dir, 'costs.lock')));
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'docs')).filter((f) => f.endsWith('.tmp')), []);
+  });
+
+  test('each release and profile row adds the settled runs by the Per task rules, and its Total equals the Per task Total', () => {
+    const dir = project();
+    updateCostRecord(dir, () => PLIST, () => null);
+    const profiles = read(dir, 'docs/costs-profiles.md').toString();
+    // alpha on r1: p1 (1h, $1.50) and p2 (1h, partial $4.25 added plain). beta on r1: p3 is cancelled, so its time is a dash.
+    assert.match(cellsOf(profiles, 'r1', 'alpha'), /^\| r1 \| alpha \| 2 \| 2h 00m \| 2\.00M \| 0\.80M \| 1\.20M \| 200k \| \$5\.75 \|$/);
+    assert.match(cellsOf(profiles, 'r1', 'beta'), /^\| r1 \| beta \| 1 \| – \| /);
+    // p4 has no journal line at all and p5 names two profiles: both are unknown, never guessed. p6's record names another run.
+    assert.match(cellsOf(profiles, 'unknown', 'unknown'), /^\| unknown \| unknown \| 1 \| /);
+    assert.match(cellsOf(profiles, 'r2', 'unknown'), /^\| r2 \| unknown \| 1 \| /);
+    assert.match(cellsOf(profiles, 'r2', 'beta'), /^\| r2 \| beta \| 1 \| 1h 00m \| – \| – \| – \| – \| – \|$/);
+    assert.ok(!profiles.includes('p7777777'), 'a running run is not settled');
+    const costs = read(dir, 'docs/costs.md').toString();
+    const total = (t) => t.split('\n').find((l) => l.startsWith('| **Total** |')).split(' | ').slice(-6).join(' | ');
+    assert.equal(total(profiles), total(costs));
+    assert.equal(rowsOf(profiles).find((r) => r[0] === '| **Total**')[2], '6');
+  });
+
+  test('a project with neither file marked is skipped without asking Archon, and one marked file is updated alone', () => {
+    const list = mock.fn(() => PLIST);
+    const none = project({ costs: false, profiles: false });
+    assert.deepEqual(updateCostRecord(none, list), { skipped: true });
+    assert.equal(list.mock.callCount(), 0);
+    const profilesOnly = project({ costs: false });
+    assert.deepEqual(updateCostRecord(profilesOnly, list, () => { throw new Error('sizes are not read'); }), { updated: 6 });
+    assert.ok(!fs.existsSync(path.join(profilesOnly, 'docs/costs.md')));
+    const costsOnly = project({ profiles: false });
+    assert.deepEqual(updateCostRecord(costsOnly, list, () => null), { updated: 6 });
+    assert.ok(!fs.existsSync(path.join(costsOnly, 'docs/costs-profiles.md')));
+    // `only` leaves the other marked file alone.
+    const both = project();
+    const before = read(both, 'docs/costs.md');
+    assert.deepEqual(updateCostRecord(both, list, undefined, undefined, undefined, undefined, { only: 'profiles' }), { updated: 6 });
+    assert.deepEqual(read(both, 'docs/costs.md'), before);
+  });
+
+  test('the companion survives a prior-release retained updater that read costs.md early and renames it over costs.md last', () => {
+    const dir = project();
+    const costsFile = path.join(dir, 'docs/costs.md');
+    // The retained updater reads costs.md before the current updater writes.
+    const retained = fs.readFileSync(costsFile);
+    assert.deepEqual(updateCostRecord(dir, () => PLIST, () => null), { updated: 6 });
+    const generated = read(dir, 'docs/costs-profiles.md');
+    // The retained updater writes its own regeneration of the older snapshot last; it knows only costs.md.
+    const tmp = `${costsFile}.retained.tmp`;
+    fs.writeFileSync(tmp, retained);
+    fs.renameSync(tmp, costsFile);
+    assert.deepEqual(read(dir, 'docs/costs-profiles.md'), generated, 'the companion is not touched by the retained write');
+    assert.deepEqual(read(dir, 'docs/costs.md'), retained);
+    // The refresh after the retained check reconciles both files with the settled runs again.
+    assert.deepEqual(updateCostRecord(dir, () => PLIST, () => null), { updated: 6 });
+    assert.deepEqual(read(dir, 'docs/costs-profiles.md'), generated);
+    assert.match(read(dir, 'docs/costs.md').toString(), /\| p1111111 \|/);
+    // A refresh of the companion alone leaves the retained costs.md as it was.
+    fs.writeFileSync(costsFile, retained);
+    assert.deepEqual(updateCostRecord(dir, () => PLIST, undefined, undefined, undefined, undefined, { only: 'profiles' }), { updated: 6 });
+    assert.deepEqual(read(dir, 'docs/costs.md'), retained);
+    assert.deepEqual(read(dir, 'docs/costs-profiles.md'), generated);
+  });
+
+  test('the cost lock serialises updaters: a live holder blocks, a gone holder is taken over, and the lock is released', () => {
+    const dir = project();
+    const lock = statePath(dir, 'costs.lock');
+    const before = read(dir, 'docs/costs-profiles.md');
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, host: os.hostname() }));
+    const list = mock.fn(() => PLIST);
+    assert.deepEqual(updateCostRecord(dir, list, () => null, undefined, undefined, undefined, { lockMs: 120 }), { error: 'cost lock is held by another process' });
+    assert.equal(list.mock.callCount(), 0);
+    assert.deepEqual(read(dir, 'docs/costs-profiles.md'), before);
+    // A holder on another host is never judged gone.
+    fs.writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 1, host: 'elsewhere' }));
+    assert.match(updateCostRecord(dir, list, () => null, undefined, undefined, undefined, { lockMs: 120 }).error, /held by another process/);
+    // This host reports the pid gone: the lock is taken over.
+    fs.writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 1, host: os.hostname() }));
+    assert.deepEqual(updateCostRecord(dir, list, () => null, undefined, undefined, undefined, { lockMs: 120 }), { updated: 6 });
+    assert.ok(!fs.existsSync(lock));
+    // The lock is also released after a refusal.
+    assert.deepEqual(updateCostRecord(dir, () => ({ ...PLIST, total: 99 }), () => null), { error: 'Archon listed 7 of 99 runs' });
+    assert.ok(!fs.existsSync(lock));
+  });
+
+  test('a refused list, an unreadable attribution or a failed rename leaves both files as they were', (t) => {
+    const dir = project();
+    const files = () => ['docs/costs.md', 'docs/costs-profiles.md'].map((f) => read(dir, f));
+    const before = files();
+    assert.deepEqual(updateCostRecord(dir, () => ({ ...PLIST, scopeFallback: true }), () => null), { error: "Archon's run list fell back to another scope" });
+    assert.deepEqual(updateCostRecord(dir, () => PLIST, () => null, undefined, undefined, undefined, { attribution: () => { throw new Error('boom'); } }), { error: 'run log: boom' });
+    assert.deepEqual(files(), before);
+    t.mock.method(fs, 'renameSync', () => { throw new Error('EBUSY'); });
+    assert.deepEqual(updateCostRecord(dir, () => PLIST, () => null), { error: 'EBUSY' });
+    assert.deepEqual(files(), before);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'docs')).filter((f) => f.endsWith('.tmp')), []);
   });
 });

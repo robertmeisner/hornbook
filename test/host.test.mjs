@@ -45,6 +45,9 @@ test('retains the complete host from a locally recorded legacy revision', () => 
     return result.stdout.trim();
   };
   git('init', '-q');
+  fs.writeFileSync(path.join(source, 'earlier.txt'), 'earlier');
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'earlier');
   for (const f of ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json']) {
     fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true });
     fs.writeFileSync(path.join(source, f), f);
@@ -54,6 +57,8 @@ test('retains the complete host from a locally recorded legacy revision', () => 
   const builder = { revision: git('rev-parse', 'HEAD'), fingerprint: treeHash(source, walk(source).filter((f) => /^(bin|src)\/|^package\.json$/.test(f))) };
   const env = { HB_HOME: path.join(root, 'legacy home') };
   const snapshot = importHost(source, builder, env);
+  const stored = (...args) => spawnSync('git', ['--git-dir', path.join(snapshot, '.git'), ...args], { encoding: 'utf8', windowsHide: true }).stdout.trim();
+  assert.equal(stored('rev-list', '--count', 'refs/hb/host'), '1', 'the import fetched the one recorded commit, not the history before it');
   fs.writeFileSync(path.join(source, 'src/util.mjs'), 'new source');
   const gc = spawnSync('git', ['--git-dir', path.join(snapshot, '.git'), 'gc', '--prune=now'], { encoding: 'utf8', windowsHide: true });
   assert.equal(gc.status, 0, gc.stderr);

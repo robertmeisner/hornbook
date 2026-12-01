@@ -1,0 +1,139 @@
+// DH-1256: each hb ui view is a descriptor, so a new view adds one module and one list entry and never edits src/ui.mjs.
+// A fixture view is passed through openUi's `views` option; the page, Help, load and refusal are read over loopback.
+// Setup mirrors test/ui-page.test.mjs: a real harness project fixture, a fake console child and an injected health answer.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { setup, refine, snapshot } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+import { stateName, statePath } from '../src/names.mjs';
+import { toolPath } from '../src/tools.mjs';
+import { openUi } from '../src/ui.mjs';
+import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
+
+process.env.HB_HOME = path.join(TEST_TMP, 'home');
+const PLATFORM = `${process.platform}-${process.arch}`;
+const archonTool = (version) => ({ version, bin: { [PLATFORM]: 'archon' } });
+
+const shopFixture = () => snapshot('ui-views-shop', () => {
+  const p = setup(1);
+  refine(p.project, 'DH-1', 'claude:coord', { description: 'Views-Description-Marker' });
+  return p;
+});
+
+function install(project, { name = 'shop' } = {}) {
+  const dir = project.project ?? project;
+  const state = stateName(dir);
+  fs.rmSync(path.join(dir, 'harness.json'), { force: true });
+  writeJson(path.join(dir, 'harness.json'), { name, version: '1.0.0' });
+  writeJson(statePath(dir, 'active.json'), { release: 'rel-1', content: 'rel-1-content', history: [] });
+  writeJson(statePath(dir, 'releases', 'rel-1', 'release.json'), { id: 'rel-1', tools: { archon: archonTool('0.14.0') } });
+  writeFile(toolPath('archon', archonTool('0.14.0')), 'fake archon');
+  const files = {};
+  for (const rel of walk(statePath(dir, 'bin'))) files[`${state}/bin/${rel}`] = hashFile(path.join(statePath(dir, 'bin'), rel));
+  writeJson(statePath(dir, 'ledger.json'), { files, preexisting: {}, reused: {} });
+  return dir;
+}
+
+function options(root, said, signals, views) {
+  const child = () => { const c = new EventEmitter(); c.pid = 71000; setImmediate(() => c.emit('spawn')); return c; };
+  return {
+    port: 0, cwd: root, health: async () => ({ version: '0.14.0' }), consoleSpawn: child, signals, views,
+    endImpl: (c) => { c.emit('exit', null); c.emit('close', 0); return Promise.resolve(); },
+    consoleEnv: {}, archonHome: path.join(root, 'archon-home'), consolePort: async () => 6600,
+    say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5,
+  };
+}
+
+const ICON = '<svg class="icon fixture" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12"/></svg>';
+const HELP = '<strong>Fixture</strong> shows the fixture view.';
+
+function fixtureView(extra = {}) {
+  const loaded = [];
+  const view = {
+    id: 'fixture', label: 'Fixture View', icon: ICON, help: HELP, style: '.fixture-mark{color:red}',
+    load: (project) => { loaded.push(project.name); },
+    route: ({ project, parts }) => (parts[2] === 'fixture' && parts.length === 3 ? `<h1>Fixture-Body-Marker ${project.name}</h1>` : null),
+    ...extra,
+  };
+  return { view, loaded };
+}
+
+// Starts the page with the fixture view and returns what the tests read; the page stops after the test.
+async function start(t, views) {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-views-'));
+  const dir = install(shopFixture());
+  const said = [];
+  const signals = new EventEmitter();
+  const run = openUi([dir], options(root, said, signals, views));
+  run.catch(() => {});
+  t.after(() => signals.emit('SIGTERM'));
+  const end = Date.now() + 5000;
+  while (!said.some((l) => l.startsWith('hb: ui: '))) {
+    if (Date.now() > end) throw new Error('timed out waiting for the page URL');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const base = said.find((l) => l.startsWith('hb: ui: ')).slice('hb: ui: '.length);
+  return { dir, get: (p) => fetch(new URL(p, base)).then(async (res) => ({ status: res.status, body: await res.text() })) };
+}
+
+test('a view passed to openUi gets its nav link, its route inside the shell and its style', async (t) => {
+  const { view } = fixtureView();
+  const page = await start(t, [view]);
+  const home = await page.get('/p/shop/backlog');
+  const nav = /<nav class="sections"[\s\S]*?<\/nav>/.exec(home.body)[0];
+  assert.ok(nav.includes(`href="/p/shop/fixture">${ICON} Fixture View</a>`), 'the nav link carries the view icon and label');
+  const order = ['Documents</a>', 'Fixture View</a>', 'Help</a>'].map((x) => nav.indexOf(x));
+  assert.ok(order[0] > 0 && order[0] < order[1] && order[1] < order[2], 'the link sits after Documents and before Help');
+  assert.ok(home.body.includes('.fixture-mark{color:red}'), 'the view style joins the page style');
+  const own = await page.get('/p/shop/fixture');
+  assert.equal(own.status, 200);
+  assert.match(own.body, /<main class="main"><h1>Fixture-Body-Marker shop<\/h1><\/main>/, 'the body sits in the shell');
+  assert.match(own.body, /<a class="section-link on" href="\/p\/shop\/fixture">/, 'the view link is marked on');
+  assert.equal((await page.get('/p/shop/fixture/extra')).status, 404, 'a path the view does not own is not found');
+});
+
+test('Help lists the view sentence after Documents and before Help, and load ran once per project', async (t) => {
+  const { view, loaded } = fixtureView();
+  const page = await start(t, [view]);
+  const help = (await page.get('/p/shop/help')).body;
+  const at = (text) => help.indexOf(text);
+  assert.ok(at('<strong>Backlog</strong> lists') < at('<strong>Documents</strong> lists'), 'built-in sentences keep their order');
+  assert.ok(at('<strong>Documents</strong> lists') < at(HELP) && at(HELP) < at('<strong>Help</strong> is this view.'), 'the fixture sentence sits between Documents and Help');
+  assert.ok(help.includes("<strong>Documents</strong> lists and searches the project's committed Markdown, read-only. "), 'the Documents sentence is unchanged');
+  assert.deepEqual(loaded, ['shop'], 'load ran once for the one project, at start');
+  await page.get('/p/shop/fixture');
+  await page.get('/p/shop/help');
+  assert.equal(loaded.length, 1, 'a request does not load again');
+});
+
+// Runs openUi with these views and returns the error it rejects with. A page that starts instead is stopped and
+// reported by its announced URL, so a missing refusal fails here and never hangs the test.
+async function refusal(views) {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-views-dup-'));
+  const dir = install(shopFixture());
+  const said = [];
+  const signals = new EventEmitter();
+  const settled = openUi([dir], options(root, said, signals, views)).then(() => null, (e) => e);
+  const watch = setInterval(() => { if (said.length) signals.emit('SIGTERM'); }, 20);
+  const error = await settled;
+  clearInterval(watch);
+  assert.deepEqual(said, [], 'no page URL was announced');
+  assert.ok(!fs.existsSync(statePath(dir, 'ui-page.json')), 'no page start record was written');
+  return error;
+}
+
+test('openUi refuses two views with one id, naming it, before any server listens', async () => {
+  const a = fixtureView().view;
+  const b = fixtureView({ label: 'Other' }).view;
+  assert.match((await refusal([a, b]))?.message ?? 'started', /"fixture"/);
+});
+
+test('openUi refuses an id the page already uses and a view without an id or a label', async () => {
+  assert.match((await refusal([fixtureView({ id: 'docs' }).view]))?.message ?? 'started', /"docs"/, 'the registered Documents id is taken');
+  assert.match((await refusal([fixtureView({ id: 'help' }).view]))?.message ?? 'started', /"help"/, 'Help is the page\'s own id');
+  assert.match((await refusal([fixtureView({ id: '' }).view]))?.message ?? 'started', /needs an id/);
+  assert.match((await refusal([fixtureView({ label: '' }).view]))?.message ?? 'started', /nonempty label/);
+});

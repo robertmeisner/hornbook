@@ -5,15 +5,15 @@ description: "Required: load this skill whenever you act as implementer in a pro
 
 # Acting as implementer
 
-The implementer claims a READY task and builds it on its own branch. A task names who may claim it in its `implementer` field (`pool:agents` lets any agent). Name yourself with your own `--as`, such as `codex:worker-1`: the host part is your program, the name part is given by the person or the project, and a pool builder's name by whoever starts it.
+The implementer claims a READY task and builds it on its own branch. A task names who may claim it in its `implementer` field (`pool:agents` lets any agent). Name yourself with your own `--as`, such as `codex:worker-1`: the host part is your program, the name part comes from the person or project, and a pool builder's from its starter.
 
 ## Commands, one per line
 
 - See what you may take: `hb task next --parallel 1 --as <you>`
 - Claim it: `hb task claim <id> --as <you>`
 - Build it the way `hb task next-step <id> --as <you>` names: `hb run hornbook-task --task <id> --as <you>`, then `hb run --wait <the run id it printed> --as <you>`; or, when you are the task's own coordinator or PO, `hb deliver <id> --as <you>`. Admission defaults to auto below `parallel.max`; under `declared` add `--admission "<the instruction you follow and your capacity decision>"` (the authorized owner opts out with `hb task set admission declared`).
-- After an operator stop (`outcome_unknown`), inspect the step's effects. Explicitly resume the same run if eligible, or preserve its checkout before explicitly abandoning it. Inspect any adopter using the checkout first. Check the original run again. Automatic retirement and bulk cleanup keep its checkout and branch until resolution is verified.
-- After an ordinary failed run: continue it in its worktree with `hb run --resume <run-id> --as <you>`, or start over with `hb run hornbook-task --task <id> --as <you>`
+- After an operator stop (`outcome_unknown`), inspect the step's effects. Explicitly resume the same run if eligible, or preserve its checkout before explicitly abandoning it. Inspect any adopter of the checkout first, then check the original run again. Cleanup keeps its checkout and branch until resolved.
+- After an ordinary failed run: continue it in its worktree with `hb run --resume <run-id> --as <you>`, or start over with `hb run hornbook-task --task <id> --as <you>`. A quota-held run refuses `--resume`; see `hb-delivery`
 - Before touching a file the task does not list: `hb task path-ownership <id> <path...> --json`
 - Keep the claim alive during long work: `hb task heartbeat <id> --as <you>`
 - Give the task back: `hb task release <id> --reason "<why>" --as <you>`

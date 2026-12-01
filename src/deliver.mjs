@@ -4,9 +4,10 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, checkOperatorStop, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
+import { handoffRun } from './quota-handoff.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive, shellArg } from './project.mjs';
@@ -97,13 +98,17 @@ const splitDrafts = (artifacts) => {
   } catch { return 0; }
 };
 
+// The workflows whose fresh runs an explicit --profile selects; integration is model-free and takes none (DH-1171).
+const PROFILED_WORKFLOWS = ['hornbook-groom', 'hornbook-adjudicate', 'hornbook-task'];
+
 // One task through the real workflows: groom a task nobody holds until it needs the PO's approval, claim a READY task nobody holds,
 // implement and review, integrate and verify, then either resume a known attempt of this delivery or start the next one. It never
 // repeats an unrecorded attempt, guesses an identity, approves READY or decides acceptance.
 export async function deliver(project, id, actor, {
+  profile, checkProfile = (requested) => checkProfileSelection(project, PROFILED_WORKFLOWS, requested),
   task = taskScript, runs = runsReader, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, journal = journalLines, active = readActive,
-  continuation = stoppedContinuation, continueRun = recoverRun,
+  continuation = stoppedContinuation, continueRun = recoverRun, handoff = handoffRun, quotaHeld = quotaCustodyRefusal,
   admission, digest, confirm = checkRun, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
   // The task script's ledger fetch must see the old tip to audit rewrites. A private workflow route fetches from its
   // verified remote into its own tracking refs (DH-1075).
@@ -169,6 +174,14 @@ export async function deliver(project, id, actor, {
       nextAction: `run hb task status ${id} --json, fix what it reports, then run hb deliver ${id} --as ${actor} again`,
       ...extra,
     });
+    // An explicit --profile is checked against the active release before every claim and fresh AI launch of this call; the
+    // launcher repeats the check, and existing runs keep the profile they started with (DH-1171).
+    const profiled = profile === undefined ? {} : { profile };
+    const profileRefusal = (state) => {
+      if (profile === undefined) return null;
+      try { checkProfile(profile); } catch (e) { return stop(`${e.message}; nothing claimed or launched`, state); }
+      return null;
+    };
     // Injected delivery adapters supply their own launch evidence. The CLI uses the real launcher.
     const guarded = launch === runWorkflow;
     const freshInventory = () => taskLaunchInventory(project, id, runs);
@@ -485,9 +498,11 @@ export async function deliver(project, id, actor, {
           }
         }
         if (!res) {
+          const refused = profileRefusal(state);
+          if (refused) return refused;
           const denied = admit('hornbook-adjudicate', state);
           if (denied) return denied;
-          res = await launch(project, 'hornbook-adjudicate', '', { task: id, actor, subject, onNamed: building, namingMs: NAMING_MS });
+          res = await launch(project, 'hornbook-adjudicate', '', { task: id, actor, subject, onNamed: building, namingMs: NAMING_MS, ...profiled });
         }
       }
       state = read();
@@ -605,6 +620,8 @@ export async function deliver(project, id, actor, {
         return { outcome: 'fast-lane-proposed', task: id, version: state.show.version, status: state.status, reasons: proposal.reasons, command: proposal.command,
           nextAction: `Inspect each criterion, then confirm with ${proposal.command}. To decline, run hb task fast-lane ${taskArg} --full --as ${as}, then hb deliver ${taskArg} --as ${as}.` };
       }
+      const refused = profileRefusal(state);
+      if (refused) return refused;
       const fresh = await launchRows('hornbook-groom');
       if (fresh.stop) return fresh.stop;
       if (fresh.resumed) return fresh.resumed;
@@ -619,7 +636,7 @@ export async function deliver(project, id, actor, {
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
     const launchOptions = (rows) => ({ task: id, actor, onNamed: building, namingMs: NAMING_MS,
-      ...(guarded && { guardedTaskLaunch: { rows: rows.inventory, inventory: freshInventory } }) });
+      ...(guarded && { guardedTaskLaunch: { rows: rows.inventory, inventory: freshInventory } }), ...profiled });
     const launchRows = async (workflow) => {
       if (!guarded) return {};
       try {
@@ -645,6 +662,8 @@ export async function deliver(project, id, actor, {
     // the call goes on with the new claim. The claim is no launch: the build below is the call's one launch under one admission.
     // A refused claim launches nothing and gives the claim's own text; any other actor keeps the refusal below.
     if (state.status.stage === 'READY' && !state.status.claim && actor !== 'pool:agents' && (taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) {
+      const refused = profileRefusal(state);
+      if (refused) return refused;
       try { task(project, ['claim', id, '--as', actor]); } catch (e) { return stop(`cannot claim ${id} for ${actor}: ${e.message}`, state); }
       state = read();
     }
@@ -713,6 +732,20 @@ export async function deliver(project, id, actor, {
         if (refused) return refused;
         if (attempt?.run && attempt.run !== continued.run) return stop(`unsettled source run ${attempt.run} differs from answered coordinator run ${continued.run}; resolve both before continuation`, state,
           { runs: [attempt.run, continued.run], nextAction: `hb run --check ${attempt.run} --as ${actor}; hb run --check ${continued.run} --as ${actor}` });
+        // A source that ended on a verified usage-limit stop and is held in hb custody is continued on the next allowed profile
+        // instead (DH-1173). This call's one admission covers that one launch: with none left nothing is started.
+        if (quotaHeld(project, continued.run)) {
+          const rows = await launchRows('hornbook-task');
+          if (rows.stop) return rows.stop;
+          const denied = admit('hornbook-task', state, rows.inventory);
+          if (denied) return denied;
+          building();
+          let out;
+          try { out = await handoff(project, continued.run, { actor }); } catch (e) { return stop(`source run ${continued.run} stopped on a usage limit and its handoff failed: ${e.message}`, state, { nextAction: `hb run --handoff ${continued.run} --as ${actor}` }); }
+          return stop(out.state === 'started'
+            ? `source run ${continued.run} stopped on a usage limit and continues as run ${out.successor}; finish it with hb run --wait ${out.successor} --as ${actor}, then run hb deliver ${id} --as ${actor} again`
+            : `source run ${continued.run} stopped on a usage limit and was not continued: ${out.reason}; nothing was started`, state, { runs: [continued.run, ...(out.successor ? [out.successor] : [])], nextAction: out.successor ? `hb run --wait ${out.successor} --as ${actor}` : `hb run --handoff ${continued.run} --as ${actor}` });
+        }
         building();
         if (staleHistory) saySource(`hb: ${staleHistory}; continuing source run ${continued.run}`);
         try {
@@ -783,6 +816,8 @@ export async function deliver(project, id, actor, {
         building();
         source = await resumeSource(attempt.run);
       } else {
+        const refused = profileRefusal(state);
+        if (refused) return refused;
         const rows = await launchRows('hornbook-task');
         if (rows.stop) return rows.stop;
         const denied = admit('hornbook-task', state, rows.inventory);

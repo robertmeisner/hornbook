@@ -52,7 +52,7 @@ test('window fixture counts starts once in adjacent UTC windows and clips day an
   f.append({ run: 'launch-only', workflow: 'hornbook-task', launch: 'launch', at: start });
   f.run('paused', start, { record: { verdict: 'paused' }, journalRow: { verdict: 'paused' } });
   const day = json(f.project, ...current, '--by', 'day');
-  assert.equal(day.schemaVersion, 1);
+  assert.equal(day.schemaVersion, 2);
   const [p] = day.projects;
   assert.deepEqual([p.current.since, p.current.until, p.previous.since, p.previous.until], [start, end, preceding, start]);
   const expectedDay = [
@@ -266,6 +266,14 @@ test('final verdicts survive paused status and malformed journal updates', async
   const { runs, coverage } = readMetricSources(f.project);
   assert.equal(coverage.journal.invalid, 2);
   assert.deepEqual(runs.map(({ run, verdict }) => [run, verdict]), [['stopped', 'blocked']]);
+});
+
+test('a pre-spawn profile intent is a valid journal row, so coverage stays complete', async () => {
+  const { readMetricSources } = await import('../src/metrics.mjs');
+  const f = fixture('prelaunch-profile');
+  f.append({ launchPending: 'launch-1', workflow: 'profile-demo', profile: { id: 'work', variant: 'a'.repeat(64), source: 'b'.repeat(64) }, at: start });
+  const { coverage } = readMetricSources(f.project);
+  assert.equal(coverage.journal.invalid, 0);
 });
 
 test('conflicting launch workflows and shared ID-less artifacts leave coverage gaps', async () => {

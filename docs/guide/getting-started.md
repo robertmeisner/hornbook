@@ -287,6 +287,8 @@ git push hb-private main
 
 The `step boundary` row reports whether the installed release, Linux host and dedicated Codex profile can run a protected code recheck. A maintainer selects it explicitly on a fresh recheck. Ordinary launches and console starts use their usual provider access. [Protected code rechecks](runs.md#protected-code-rechecks)
 
+On a profiled release `hb doctor` also prints a `Provider profiles (release <id>): <ids>` line, the first id being the default, then one line per account route with `ready`, `unavailable` or `unknown` and its recorded quota reset or `reset unknown`; when the release or its roster fails verification it prints `Provider profiles: unavailable (<reason>)` and runs no probe. The checks are bounded local reads that never sign in or start a run. A release without profiles prints neither.
+
 Run `hb doctor` after the push. The header lines in the test copy:
 
 ```
@@ -357,7 +359,7 @@ After the grooming run:
 
 1. **Adjudicate.** If `hb task findings APP-1` lists open material findings, the coordinator decides each one and records it, as [Weighing findings](findings.md#weighing-findings) describes.
 2. **Ready.** The PO approves: `hb task ready APP-1 --channel "<your words>" --as human:you`. Then run `hb task status APP-1`: a ready command that exits 0 does not by itself prove the task is READY.
-3. **Claim and implement.** `hb task claim APP-1 --as codex:worker-1`, then `hb run hornbook-task --task APP-1 --as codex:worker-1`. A passed run delivers the branch `hb/task/APP-1`.
+3. **Claim and implement.** `hb task claim APP-1 --as codex:worker-1`, then `hb run hornbook-task --task APP-1 --as codex:worker-1`. A passed run delivers the branch `hb/task/APP-1`. On a release compiled from a `providerProfiles` policy, add `--profile <id>` to choose the account and model for this run, or omit it for the first allowed profile, and `hb run hornbook-task --preflight` reports the same choice before anything starts; see [provider profiles](models.md#provider-profiles). A team that sets `failover: true` in that policy continues a build that stopped on its account's usage limit on the next allowed account, as a fresh run under the same claim ([how](runs.md#continuing-a-quota-stopped-run-on-another-account)); otherwise a stopped run keeps its ordinary recovery.
 4. **Verify.** The coordinator integrates `hb/task/APP-1` into the task's `integration` branch, runs every command in `checks` on the integrated revision, and records the verify receipt with `hb task record APP-1 verify --file <file> --as claude:me`. The file holds `integrated`, `integration`, `range`, `reviewedHead` and `checks`; hb-delivery stage 9 has the rules.
 5. **Accept.** The owner decides: `hb task accept APP-1 --channel "<your words>" --as human:you`, then `hb task status APP-1`.
 

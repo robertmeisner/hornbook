@@ -14,13 +14,16 @@ import { processStart } from '../src/retrospect.mjs';
 import { ON_BRANCH } from '../src/limits.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
-import { hashFile, storeDir, treeHash } from '../src/util.mjs';
+import { hashFile, storeDir, treeHash, writeFile, writeJson } from '../src/util.mjs';
+import { variantFile } from '../src/provider-profiles.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 import { importCommits, run as runTask, setup, task as ledgerTask } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+// Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
+process.env.HB_FETCH_WINDOW = '0';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -165,6 +168,48 @@ test('delivery continues an answered coordinator stop through the same run befor
   assert.deepEqual(continued, [{ mode: 'resume', runId: 'stopped', actor: 'codex:worker' }]);
   assert.deepEqual(f.resumed, ['stopped']);
   assert.deepEqual(f.calls, [], 'no fresh implementation or integration run starts');
+});
+
+// DH-1173: an answered stop whose source ended on a verified usage-limit stop and is held in hb custody is continued by a
+// handoff on the next allowed profile instead of the same run. The call's one typed admission covers that one launch.
+test('quota launch hold: delivery asks for one handoff with its own admission, never continues the held source, and never reuses a consumed admission', async () => {
+  const held = () => {
+    const f = fixture({ stage: 'REVIEW', deliveryRuns: [{ run: 'stopped', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'run-branch' } }],
+      resume: { run: 'stopped', verdict: 'passed', recorded: { delivery: { outcome: 'unchanged' } } } });
+    const handoffs = [], continued = [], admissions = [];
+    f.deps.continuation = () => ({ action: 'resume', run: 'stopped', reason: 'all exact items answered' });
+    f.deps.continueRun = async (_project, opts) => { continued.push(opts); return { started: { run: opts.runId } }; };
+    f.deps.quotaHeld = (_project, run) => (run === 'stopped' ? 'run stopped is held in hb custody after its quota stop' : null);
+    f.deps.handoff = async (_project, run, opts) => { handoffs.push([run, opts.actor]); return { state: 'started', successor: 'successor-run' }; };
+    f.deps.recordAdmission = (_project, entry) => admissions.push(entry);
+    f.deps.sayAdmission = () => {};
+    f.deps.admission = '';
+    return { f, handoffs, continued, admissions };
+  };
+  // Without an admission the call starts nothing: no handoff, no continuation of the held source, no admission record.
+  const none = held();
+  const refused = await deliver(none.f.project, 'DH-1', 'codex:worker', none.f.deps);
+  assert.equal(refused.outcome, 'blocked');
+  assert.match(refused.reason, /needs --admission/);
+  assert.deepEqual([none.handoffs, none.continued, none.admissions, none.f.calls], [[], [], [], []]);
+  // With its own admission the call requests exactly one handoff, records that one admission and continues nothing else.
+  const one = held();
+  const out = await deliver(one.f.project, 'DH-1', 'codex:worker', { ...one.f.deps, admission: 'the owner allows one more build' });
+  assert.deepEqual(one.handoffs, [['stopped', 'codex:worker']]);
+  assert.deepEqual(one.continued, []);
+  assert.equal(one.admissions.length, 1);
+  assert.match(out.reason, /continues as run successor-run/);
+  // The consumed admission does not authorize a second call: the next call with none starts nothing.
+  const again = await deliver(one.f.project, 'DH-1', 'codex:worker', one.f.deps);
+  assert.equal(again.outcome, 'blocked');
+  assert.equal(one.handoffs.length, 1);
+  assert.equal(one.admissions.length, 1);
+  // A held handoff reports its reason and nothing was started.
+  const stuck = held();
+  stuck.f.deps.handoff = async () => ({ state: 'held', reason: 'no later allowed profile can continue hornbook-task' });
+  const reported = await deliver(stuck.f.project, 'DH-1', 'codex:worker', { ...stuck.f.deps, admission: 'one more' });
+  assert.match(reported.reason, /was not continued: no later allowed profile.*nothing was started/);
+  assert.deepEqual(stuck.continued, []);
 });
 
 test('recorded non-passing resumed reviews hand open findings to delivery, not a new build', async () => {
@@ -1542,7 +1587,7 @@ test('the CLI exposes admission only for delivery', () => {
   const other = spawnSync(process.execPath, [cli, 'version', '--admission', 'basis'], { encoding: 'utf8', windowsHide: true });
   assert.equal(other.status, 1);
   assert.match(other.stderr, /--admission applies only to hb deliver/);
-  assert.match(usage.stdout, /deliver <task> --as host:name \[--admission text\] \[--digest sha256\]/);
+  assert.match(usage.stdout, /deliver <task> --as host:name \[--admission text\] \[--digest sha256\] \[--profile <id>\]/);
   const digest = spawnSync(process.execPath, [cli, 'version', '--digest', 'a'.repeat(64)], { encoding: 'utf8', windowsHide: true });
   assert.equal(digest.status, 1);
   assert.match(digest.stderr, /--digest applies only to hb deliver and hb run --check/);
@@ -3347,4 +3392,136 @@ test('hb run --answer continues under the Claude config folder the launch record
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
+});
+
+// DH-1171: hb deliver selects a provider profile for the fresh AI runs of one call. The launcher gets the chosen id on a groom,
+// a build and an adjudication; a run that already exists is waited for, confirmed or continued by its recorded identity;
+// the model-free integration takes no profile; and a profile the release does not allow stops the call before a claim or launch.
+const PROFILED_WORKFLOWS = ['hornbook-groom', 'hornbook-adjudicate', 'hornbook-task'];
+
+// A project whose active release carries a two-profile roster that supports runtime selection, with one rendered variant per
+// workflow and an API-key account per profile; the keys are synthetic and reach the process environment only inside a check.
+function profiledProject(dir, { runtime = 'profile-selection' } = {}) {
+  const rel = path.join(dir, '.harness/releases/test');
+  const text = (name) => `name: ${name}\nnodes:\n  - id: plan\n    provider: claude\n    model: sonnet\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
+  const model = { provider: 'claude', model: 'sonnet', effort: 'high' };
+  const byWorkflow = (value) => Object.fromEntries(PROFILED_WORKFLOWS.map((wf) => [wf, value(wf)]));
+  const profiles = ['sub', 'work'].map((id) => {
+    const variants = byWorkflow((wf) => { const file = variantFile(rel, id, wf); writeFile(file, text(wf)); return hashFile(file); });
+    return { id, modelClass: id, accounts: { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: `${id.toUpperCase()}_PROFILE_KEY` } } } }, providers: ['claude'],
+      efforts: byWorkflow(() => ({ plan: 'high' })), models: byWorkflow(() => ({ plan: model })), gates: byWorkflow(() => ['final-gate']), sessions: byWorkflow(() => ({})), stepCaps: {}, variants };
+  });
+  const roster = { runtime, failover: false, profiles };
+  const archon = { provider: 'claude', effort: 'high', models: byWorkflow(() => ({ plan: model })) };
+  const platform = `${process.platform}-${process.arch}`;
+  writeJson(path.join(rel, 'provider-profiles.json'), roster);
+  writeJson(path.join(rel, 'release.json'), { id: 'test', gates: byWorkflow(() => ['final-gate']), sessions: byWorkflow(() => ({})), archon, providerProfiles: roster,
+    tools: { archon: { version: 'test', bin: { [platform]: 'node' }, assets: { [platform]: { name: 'unused', sha256: 'x' } } } } });
+  writeJson(path.join(dir, '.harness/active.json'), { release: 'test' });
+  writeJson(path.join(dir, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
+  for (const wf of PROFILED_WORKFLOWS) writeFile(path.join(dir, `.archon/workflows/hornbook/${wf}/${wf}.yaml`), text(wf));
+}
+
+const withKeys = async (fn) => {
+  const keys = { SUB_PROFILE_KEY: 'synthetic-sub-key', WORK_PROFILE_KEY: 'synthetic-work-key' };
+  const saved = Object.fromEntries(Object.keys(keys).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, keys);
+  try { return await fn(); } finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+};
+
+// The fresh launches of one fixture, with the options each was asked for.
+const recordLaunches = (f) => {
+  const launches = [];
+  const launch = f.deps.launch;
+  f.deps.launch = async (project, workflow, message, opts) => { launches.push({ workflow, profile: opts?.profile, hasProfile: Object.hasOwn(opts ?? {}, 'profile') }); return launch(project, workflow, message, opts); };
+  return launches;
+};
+
+test('delivery profile forwarding: a build, an adjudication and the build after its confirmation carry the chosen profile into the launcher', async () => {
+  const build = fixture();
+  const builds = recordLaunches(build);
+  assert.equal((await deliver(build.project, 'DH-1', 'codex:worker', { ...build.deps, profile: 'work', checkProfile: () => {} })).outcome, 'admission-required');
+  assert.deepEqual(builds, [{ workflow: 'hornbook-task', profile: 'work', hasProfile: true }]);
+
+  const f = weighingFixture();
+  const launches = recordLaunches(f);
+  const options = { ...f.deps, profile: 'work', checkProfile: () => {} };
+  const shown = await deliver(f.project, 'DH-1', 'codex:worker', options);
+  assert.equal(shown.outcome, 'confirmation-required');
+  f.deps.admission = 'the instruction and capacity for the build';
+  await deliver(f.project, 'DH-1', 'codex:worker', { ...options, admission: f.deps.admission, digest: shown.proposal.digest });
+  // The confirmation names the recorded run and digest and takes no profile; the build after it is a fresh launch and does.
+  assert.deepEqual(f.confirmations, [{ runId: 'weigh-1', actor: 'codex:worker', digest: shown.proposal.digest }]);
+  assert.deepEqual(launches, [{ workflow: 'hornbook-adjudicate', profile: 'work', hasProfile: true }, { workflow: 'hornbook-task', profile: 'work', hasProfile: true }]);
+});
+
+test('delivery profile forwarding: a task adjudication launched by a delivery without a code finding carries the profile too', async () => {
+  const f = weighingFixture({ status: { open: { task: [{ finding: 'T1' }], code: [] } } });
+  const launches = recordLaunches(f);
+  await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, profile: 'sub', checkProfile: () => {} });
+  assert.deepEqual(launches, [{ workflow: 'hornbook-adjudicate', profile: 'sub', hasProfile: true }]);
+});
+
+test('delivery profile default: without the option no launch names a profile, so the launcher selects the release default as hb run does', async () => {
+  const build = fixture();
+  const builds = recordLaunches(build);
+  let checks = 0;
+  await deliver(build.project, 'DH-1', 'codex:worker', { ...build.deps, checkProfile: () => { checks++; } });
+  assert.deepEqual(builds, [{ workflow: 'hornbook-task', profile: undefined, hasProfile: false }]);
+  assert.equal(checks, 0);
+});
+
+test('delivery profile routing isolation: an existing run and the model-free integration take no profile and trace the same with one', async () => {
+  const trace = async (profile) => {
+    const f = fixture({ deliveryRuns: [{ run: 'lost', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }],
+      resume: { run: 'lost', verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } } });
+    const launches = recordLaunches(f);
+    const options = { ...f.deps, ...(profile && { profile, checkProfile: () => {} }) };
+    f.deps = options;
+    const done = await completeDelivery(f);
+    assert.equal(done.outcome, 'acceptance-required', JSON.stringify(done));
+    return { resumed: f.resumed, launches };
+  };
+  const without = await trace(undefined);
+  assert.deepEqual(without.resumed, ['lost']);
+  assert.deepEqual(without.launches, [{ workflow: 'hornbook-integrate', profile: undefined, hasProfile: false }]);
+  assert.deepEqual(await trace('work'), without);
+});
+
+test('delivery profile selection refusal: a profile the active release does not allow stops the call before a claim or a launch', async () => {
+  for (const [what, stage, claim] of [['a READY task it would claim', 'READY', null], ['a build', 'IMPLEMENTING', 'codex:worker']]) {
+    const f = fixture({ stage, claim, coordinator: 'codex:worker', status: { fastLane: null, gates: [] } });
+    profiledProject(f.project);
+    const launches = recordLaunches(f);
+    const writes = [];
+    const task = f.deps.task;
+    f.deps.task = (project, args, opts) => { if (!['show', 'status', 'history', 'findings'].includes(args[0])) writes.push(args[0]); return task(project, args, opts); };
+    const result = await withKeys(() => deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, profile: 'nope' }));
+    assert.equal(result.outcome, 'blocked', what);
+    assert.match(result.reason, /provider profile "nope" is not allowed by release test; allowed profiles: sub, work; nothing claimed or launched/, what);
+    assert.deepEqual([writes, launches], [[], []], what);
+    // An allowed profile passes the same check: the READY task is claimed and the build reaches the launcher with it.
+    const allowed = fixture({ stage, claim, coordinator: 'codex:worker' });
+    profiledProject(allowed.project);
+    const seen = recordLaunches(allowed);
+    const claimed = [];
+    const read = allowed.deps.task;
+    allowed.deps.task = (project, args, opts) => { if (args[0] === 'claim') claimed.push(args[0]); return read(project, args, opts); };
+    await withKeys(() => deliver(allowed.project, 'DH-1', 'codex:worker', { ...allowed.deps, profile: 'work' }));
+    assert.deepEqual(stage === 'READY' ? claimed : seen.map((l) => l.profile), stage === 'READY' ? ['claim'] : ['work'], what);
+  }
+});
+
+test('delivery profile selection refusal: a release that cannot select at runtime refuses an explicit profile, and the CLI names the options it takes', async () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-roster-only-'));
+  fs.mkdirSync(path.join(dir, '.git'));
+  profiledProject(dir, { runtime: null });
+  await assert.rejects(withKeys(() => sourceApi.checkProfileSelection(dir, PROFILED_WORKFLOWS, 'work')), /roster-only\), so --profile "work" is refused/);
+  await withKeys(() => sourceApi.checkProfileSelection(dir, PROFILED_WORKFLOWS, undefined));
+  const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+  const other = spawnSync(process.execPath, [cli, 'version', '--profile', 'work'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(other.status, 1);
+  assert.match(other.stderr, /--profile applies only to hb run, hb deliver and hb pump/);
+  const help = spawnSync(process.execPath, [cli, 'help', 'deliver'], { encoding: 'utf8', windowsHide: true });
+  assert.match(help.stdout, /^usage: hb deliver <task> --as host:name \[--admission text\] \[--digest sha256\] \[--profile <id>\]/m);
 });

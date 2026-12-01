@@ -12,15 +12,20 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   if (!Number.isFinite(+firstDate)) throw new Error(`invalid days: ${days}`);
   const first = firstDate.toISOString().slice(0, 10);
   let notReported = 0;
-  const groups = new Map(), bindings = new Map(), cache = new Map(), byRelease = new Map();
+  const groups = new Map(), bindings = new Map(), cache = new Map(), byRelease = new Map(), byProfile = new Map();
+  const launched = launchProfiles(content);
   for (const entry of latest.values()) {
     const record = records.get(entry.run);
     if (!record || typeof record !== 'object' || Array.isArray(record)) { notReported++; continue; }
+    // A record that names another run (two journal ids reading one record file) is no record of this one: it adds no measurement.
+    if (Object.hasOwn(record, 'run') && record.run !== entry.run) { notReported++; continue; }
     const day = typeof record.startedAt === 'string' && Number.isFinite(Date.parse(record.startedAt)) ? new Date(record.startedAt).toISOString().slice(0, 10) : null;
     if (!day || day < first || day > end) continue;
     const workflow = currentWorkflow(typeof record.workflow === 'string' ? record.workflow : typeof entry.workflow === 'string' ? entry.workflow : '(unknown)');
     const key = JSON.stringify([day, workflow]);
     const rows = groups.get(key) ?? []; rows.push({ record, verdict: entry.verdict }); groups.set(key, rows);
+    const profileKey = JSON.stringify([day, workflow, profileOf(entry.run, record, launched)]);
+    const profileRows = byProfile.get(profileKey) ?? []; profileRows.push({ record, verdict: entry.verdict }); byProfile.set(profileKey, profileRows);
     if (workflow === 'hornbook-task' || workflow === 'hornbook-selftest') {
       const release = [entry.release, record.provenance?.release].find((r) => typeof r === 'string' && r) ?? UNRECORDED;
       const row = byRelease.get(release) ?? { release, builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, interrupted: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } };
@@ -77,21 +82,47 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     const v = values.filter((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0).sort((a, b) => a - b);
     return { value: v.length ? median ? (v[Math.floor((v.length - 1) / 2)] + v[Math.floor(v.length / 2)]) / 2 : Number(v.reduce((a, b) => a + b, 0).toPrecision(15)) : null, count: v.length };
   };
+  const summary = (workflow, entries) => {
+    const vals = (f, med = false) => metric(entries.map(({ record }) => f(record)), med);
+    return { runs: entries.length, passed: entries.filter(e => e.verdict === 'passed').length, passedFirstTime: entries.filter(e => firstTime(workflow, e)).length,
+      wallMs: vals(r => Date.parse(r.completedAt) - Date.parse(r.startedAt), true), rounds: vals(r => rounds(workflow, r), true), usd: vals(r => r.costUsd), input: vals(r => r.tokens?.run?.input), cached: vals(r => r.tokens?.run?.cacheRead), nonCached: vals(r => { const t = r.tokens?.run; return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => r.tokens?.run?.output) };
+  };
   const rows = [...groups].map(([key, entries]) => {
     const [day, workflow] = JSON.parse(key);
-    const vals = (f, med = false) => metric(entries.map(({ record }) => f(record)), med);
-    return { day, workflow, runs: entries.length, passed: entries.filter(e => e.verdict === 'passed').length, passedFirstTime: entries.filter(e => firstTime(workflow, e)).length,
-      wallMs: vals(r => Date.parse(r.completedAt) - Date.parse(r.startedAt), true), rounds: vals(r => rounds(workflow, r), true), usd: vals(r => r.costUsd), input: vals(r => r.tokens?.run?.input), cached: vals(r => r.tokens?.run?.cacheRead), nonCached: vals(r => { const t = r.tokens?.run; return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => r.tokens?.run?.output) };
+    return { day, workflow, ...summary(workflow, entries) };
   }).sort((a, b) => a.day.localeCompare(b.day) || a.workflow.localeCompare(b.workflow));
+  // The recorded-profile table: the same measures per UTC day, workflow and profile; no profile evidence is `unknown`.
+  const profiles = [...byProfile].map(([key, entries]) => {
+    const [day, workflow, profile] = JSON.parse(key);
+    const { runs, passed, wallMs, usd, input, cached, nonCached, output } = summary(workflow, entries);
+    return { day, workflow, profile, runs, passed, wallMs, usd, input, cached, nonCached, output };
+  }).sort((a, b) => a.day.localeCompare(b.day) || a.workflow.localeCompare(b.workflow) || a.profile.localeCompare(b.profile));
   const steps = [...bindings].map(([k, runs]) => { const [day, workflow, step, provider, model, effort] = JSON.parse(k); return { day, workflow, step, provider, model, effort, runs }; }).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   const caching = [...cache.values()].map(({ toolCalls, ...c }) => ({ ...c, share: c.input ? Number((c.cacheRead / c.input).toFixed(4)) : null, toolCalls: metric(toolCalls, true) }))
     .sort((a, b) => a.workflow.localeCompare(b.workflow) || (b.step === ALL_STEPS) - (a.step === ALL_STEPS) || a.step.localeCompare(b.step, 'en', { numeric: true }));
   const releases = [...byRelease.values()].sort((a, b) => (a.release === UNRECORDED) - (b.release === UNRECORDED) || a.release.localeCompare(b.release, 'en', { numeric: true }));
-  return { first, last: end, missing: content === null, notReported, unreadableLines, rows, steps, caching, releases };
+  return { first, last: end, missing: content === null, notReported, unreadableLines, rows, steps, caching, releases, profiles };
 }
 
 const ALL_STEPS = '(all steps)';
 const UNRECORDED = '(unrecorded)';
+const UNKNOWN_PROFILE = 'unknown';
+
+// The profile ids the journal's host launch lines name, by full run id.
+function launchProfiles(content) {
+  const found = new Map();
+  for (const { row } of runJournalRows(content)) {
+    if (typeof row?.run === 'string' && typeof row.profile?.id === 'string' && row.profile.id) found.set(row.run, [...(found.get(row.run) ?? []), row.profile.id]);
+  }
+  return found;
+}
+
+// The provider profile a run was admitted on (DH-1170): the one id its record, its provenance and its host launch lines agree on.
+// No evidence, or two ids, is unknown: a profile is never guessed.
+function profileOf(run, record, launched) {
+  const named = [record.profile?.id, record.provenance?.profile?.id, ...(launched.get(run) ?? [])].filter((id) => typeof id === 'string' && id);
+  return new Set(named).size === 1 ? named[0] : UNKNOWN_PROFILE;
+}
 
 // The completed review (task) or draft (groom) round a run reached; null for other workflows or when none completed.
 export function rounds(workflow, record) {
@@ -173,6 +204,32 @@ function latestVerdicts(content) {
   return { latest, unreadableLines };
 }
 
+// The release a run started on and the provider profile it was admitted on, by full run id, for the cost page: the one id the
+// run's journal lines and its identity-verified run record agree on (a record that names another run is not read). No
+// evidence, or two ids, is `unknown`: neither is ever guessed.
+export function runAttribution(project) {
+  const readRecord = runRecordReader(project);
+  const named = new Map();
+  const add = (run, key, id) => {
+    if (typeof id !== 'string' || !id) return;
+    if (!named.has(run)) named.set(run, { release: new Set(), profile: new Set() });
+    named.get(run)[key].add(id);
+  };
+  for (const { row } of runJournalRows(readRunJournal(project))) {
+    if (typeof row?.run !== 'string' || !row.run) continue;
+    add(row.run, 'release', row.release);
+    add(row.run, 'profile', row.profile?.id);
+    const { record } = readRecord(row.artifacts);
+    if (record && (!Object.hasOwn(record, 'run') || record.run === row.run)) {
+      add(row.run, 'release', record.provenance?.release);
+      add(row.run, 'profile', record.profile?.id);
+      add(row.run, 'profile', record.provenance?.profile?.id);
+    }
+  }
+  const one = (ids) => (ids.size === 1 ? [...ids][0] : UNKNOWN_PROFILE);
+  return new Map([...named].map(([run, { release, profile }]) => [run, { release: one(release), profile: one(profile) }]));
+}
+
 export function report(project, options = {}) {
   const content = readRunJournal(project);
   const verdicts = latestVerdicts(content);
@@ -197,5 +254,7 @@ export function formatReport(r) {
   for (const x of r.releases.filter((x) => x.builds || x.interrupted)) lines.push([x.release, x.builds, x.passed, x.passedFirstTime, x.paused, x.blocked, x.interrupted, x.notApplicable, ...['harness', 'provider', 'task', 'unclassified'].map(k => x.causes[k])].join(' | '));
   lines.push('', 'Release | Passed | Probe blocks | Other');
   for (const x of r.releases.filter((x) => x.selftest.passed + x.selftest.probeBlocks + x.selftest.other)) lines.push([x.release, x.selftest.passed, x.selftest.probeBlocks, x.selftest.other].join(' | '));
+  lines.push('', 'Day | Workflow | Profile | Runs | Passed | Median wall ms | USD | Input (all) | Cached | Non-cached | Output');
+  for (const x of r.profiles ?? []) lines.push([x.day, x.workflow, x.profile, x.runs, x.passed, ...['wallMs', 'usd', 'input', 'cached', 'nonCached', 'output'].map(k => cell(x[k], x.runs))].join(' | '));
   return lines.join('\n');
 }

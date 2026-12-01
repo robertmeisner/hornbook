@@ -8,9 +8,11 @@ import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from '../src/archon.mjs';
+import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
+import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
@@ -25,6 +27,8 @@ import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '
 import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
+import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
+import { formatView, parseView, viewReport } from '../src/metrics-cohorts.mjs';
 import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
@@ -61,6 +65,9 @@ import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs'
 // The verified host snapshot binds this capability to its CLI and push implementation. 2: hb run routes its launch,
 // continuation and delivery to the private workflow route (DH-1074); a host with an older marker is refused for writes.
 const WORKFLOW_PUSH_GUARD = 2;
+// 1: this CLI's hb deliver forwards an explicit --profile to its fresh AI launches (DH-1171). A retained host without the
+// marker may read --profile for hb run only and would drop it here, so hb deliver refuses before handing it over.
+const DELIVER_PROFILE = 1;
 // On a private workflow route every command runs except the ones that cannot tell the two remotes apart (unroutedCommand
 // in components/backlog/lib/remotes.mjs, DH-1076). The commands that only replace or inspect the installed release
 // still run when that release is older than the split-routing marker, so a project can be moved onto a current one.
@@ -134,18 +141,21 @@ const USAGE = `hb <command> [--project dir] [--help]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
-  deliver <task> --as host:name [--admission text] [--digest sha256]  propose the fast lane or groom an unclaimed task,
+  deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>]  propose the fast lane or groom an unclaimed task,
     or resume or start delivery; confirms a weighing. Admission defaults to auto below parallel.max; the owner can
-    require typed declarations with hb task set admission declared
+    require typed declarations with hb task set admission declared. --profile picks the allowed provider profile of the
+    fresh runs this call starts (default: the first); existing runs keep theirs
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
-  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]  keep build and groom places full
-  run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
+  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>]  keep build and groom places full;
+    --profile picks the allowed provider profile of every fresh run this pump starts (default: the first)
+  run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
     pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate and hornbook-recheck
     hornbook-groom also accepts a positional task ID (hb run hornbook-groom APP-3)
+    --profile picks an allowed provider profile on a release that supports runtime selection (default: the first)
   run <workflow> --message-file <path> [same options]  message from a UTF-8 file, not words
   run hornbook-groom --task ID --as host:name --claimed
     groom a claimed task; only its coordinator or PO may, and the result is noted on the task
@@ -179,6 +189,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     adjudication or recheck: print the proposal; with --digest, confirm it
   run --recover-launch <launch-id> --as host:name
     bind an interrupted integration launch to its unique matching run
+  run --handoff <run-id> --as host:name [--release-custody] [--json]
+    continue a quota-stopped run held in hb custody on the next allowed profile of the same class
+    (only with failover: true); --release-custody gives the held run back to its own recovery
   run hornbook-integrate --task ID --as host:name
     merge a VERIFY task in a worktree; the host checks it, updates
     the integration branch and records the verify receipt. Only the
@@ -204,8 +217,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     ledger then needs for it. The lane ends once no receipt is owed
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
-  metrics [--since <date or timestamp>] [--until <date or timestamp>] [--by day|week|release] [--project <path>]... [--json]
-    compare recorded runs across two adjacent UTC periods
+  metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]
+    compare recorded runs across two adjacent UTC periods, or the periods either side of a named change, per model cohort and never pooled;
+    --view sets cohorts side by side on purpose (cross-cohort comparison)
   guide                                 print the hb-guide skill for the active release
   ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with the named projects' backlog, stable task links and an Archon console link
   task <command> ...                    backlog commands; hb task help lists them
@@ -380,7 +394,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
 const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
-  metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] [--by day|week|release] [--project <path>]... [--json]',
+  metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
   extract: 'hb extract <folder>',
   apply: 'hb apply [--force] [--as host:name]',
@@ -404,11 +418,11 @@ const HELP = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
-  deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256]',
+  deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
   promote: 'hb promote <task>... --to <branch>',
-  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
-  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --clear-route-hold <route> --as host:name',
+  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>]',
+  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
@@ -426,7 +440,7 @@ const HELP = {
 const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
-  metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day',
+  metrics: 'hb metrics --since 2026-11-01 --until 2026-11-08 --by day; hb metrics --view effort-ladder --step hornbook-task.review --model claude/claude-opus-5-5',
   init: 'hb init --local-remote --as claude:setup',
   extract: 'hb extract ../acme-harness (prints the steps; run them from the project root)',
   apply: 'hb apply',
@@ -483,13 +497,13 @@ let opts, positionals;
 try {
   const options = {
     version: { type: 'boolean' },
-    days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+    days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, change: { type: 'string' }, 'window-days': { type: 'string' }, view: { type: 'string' }, step: { type: 'string' }, class: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
-    preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
+    preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
-    'give-up': { type: 'string' }, label: { type: 'string' },
+    'give-up': { type: 'string' }, label: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
@@ -501,7 +515,7 @@ try {
     && parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0] === 'bench';
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
-  const metricsOption = ['until', 'by'].find(key => Object.hasOwn(opts, key));
+  const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
@@ -739,6 +753,10 @@ function hasWorkflowPushGuard(snapshot) {
     && !splitRoutingRefusal(path.join(snapshot, 'components/backlog/lib/remotes.mjs'), 'the retained host');
 }
 
+function hostForwardsProfile(snapshot) {
+  return fs.readFileSync(path.join(snapshot, 'bin/hb.mjs'), 'utf8').split(/\r?\n/).includes(`const DELIVER_PROFILE = ${DELIVER_PROFILE};`);
+}
+
 // Only a private route needs the guard; a default-origin project hands off to its recorded host as before DH-1073.
 function requireSplitHost(snapshot, config = workflowConfig(project, routeGit)) {
   if (config.alias !== 'origin' && !hasWorkflowPushGuard(snapshot)) throw new Error('workflowRemote routing refused: the retained host lacks the workflow push guard or the split-routing marker; use a current release for operations on a private workflow route');
@@ -788,7 +806,27 @@ async function runRetainedCheck(snapshot, detail) {
     // A private route needs the marked host even for a read: the host's own reads assume its routing (DH-1076).
     if (!readOnly || config.alias !== 'origin') requireWorkflowPushGuard(snapshot, config);
   }
+  const before = costsFileState();
   process.exitCode = await runHost(snapshot);
+  refreshProfileCosts(before);
+}
+
+// The state of docs/costs.md (whether it exists, its inode and its digest), to see whether a retained host rewrote it.
+function costsFileState() {
+  const file = path.join(project, 'docs/costs.md');
+  try { return { ino: fs.statSync(file, { bigint: true }).ino, digest: createHash('sha256').update(fs.readFileSync(file)).digest('hex') }; }
+  catch { return null; }
+}
+
+// A retained host knows only docs/costs.md. When its check rewrote that file, refresh the marked docs/costs-profiles.md
+// under the cost lock; a failure is one stderr line and never changes the check's exit code.
+function refreshProfileCosts(before) {
+  try {
+    const after = costsFileState();
+    if (before?.digest === after?.digest && before?.ino === after?.ino) return;
+    const c = updateCostRecord(project, undefined, undefined, undefined, undefined, undefined, { only: 'profiles' });
+    if (c.error) console.error(`docs/costs-profiles.md was not refreshed: ${c.error}`);
+  } catch (e) { console.error(`docs/costs-profiles.md was not refreshed: ${e.message.split('\n')[0]}`); }
 }
 
 // DH-688: a run whose verdict was just recorded gives back its worktree, branch and baseline checkouts, unless something
@@ -807,7 +845,9 @@ function retire(r) {
 
 // DH-897: what the record says beside its verdict, only when it has it: a groom Archon failed for a refused proposal that a later round repaired
 // is recorded passed, and these keys show Archon's own status and the refused rounds.
-const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.archonStatus && { archonStatus: r.archonStatus }), ...(r.refusals && { refusals: r.refusals }) });
+const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.archonStatus && { archonStatus: r.archonStatus }), ...(r.refusals && { refusals: r.refusals }), ...(r.quotaStops?.length && { quotaStops: r.quotaStops }) });
+// The newest provider usage-limit stop the run recorded (DH-1172), as one plain line beside the JSON `quotaStops`.
+const quotaNote = (r) => { if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1))); };
 const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
 const STORED_VERDICT = (run) => `recorded verdict shown as it stands; not reverified or re-recorded (the worktree was given back after the pass); this check may note a pending or changed build record on the task; verify it again with: hb run --check ${run} --reverify --as <you>`;
 // After a groom: the check that shows it again, and where its proposal and split drafts are (the final round's folder in the run's artifacts).
@@ -828,8 +868,14 @@ const commands = {
     show({ host: importHost(path.resolve(opts.path ?? builderRoot), builder) });
   },
   metrics: () => withLocalGit(() => {
-    if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
-    const windows = metricWindows(opts, invocationStarted);
+    if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json', 'change', 'window-days', 'view', 'step', 'class', 'model'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
+    const spec = parseView(opts);
+    const named = opts.change !== undefined;
+    if (!named && opts['window-days'] !== undefined) throw new Error('--window-days needs --change');
+    if (named && (opts.since !== undefined || opts.until !== undefined)) throw new Error('--change cannot be combined with --since or --until');
+    if (named && opts.by !== undefined && !['day', 'week', 'release'].includes(opts.by)) throw new Error('--by must be day, week or release');
+    const change = named ? parseChange(opts.change, opts['window-days']) : null;
+    const windows = named ? null : metricWindows(opts, invocationStarted);
     const projects = new Map();
     let me;
     const identity = () => me ??= thisHb({ writeCache: false });
@@ -851,7 +897,19 @@ const commands = {
       guardStagedWorkflow(checkout, cmd);
       projects.set(checkout, activation);
     }
+    if (named) {
+      const result = compareReport([...projects].map(([project, activation]) => ({ project, activation })), change, opts.by, invocationStarted);
+      if (opts.json) show(result);
+      else console.log(formatChange(result));
+      return;
+    }
     const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation) }));
+    if (spec) {
+      const result = viewReport(sources, windows, spec);
+      if (opts.json) show(result);
+      else console.log(formatView(result));
+      return;
+    }
     const result = metricsReport(sources, windows, opts.by);
     if (opts.json) show(result);
     else console.log(formatMetrics(result));
@@ -1097,7 +1155,7 @@ const commands = {
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest });
+    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, profile: opts.profile });
     show(result);
     if (result.outcome === 'blocked') {
       process.exitCode = 1;
@@ -1138,11 +1196,32 @@ const commands = {
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    await pump(project, opts.as ?? process.env.HB_ACTOR, limits);
+    await pump(project, opts.as ?? process.env.HB_ACTOR, { ...limits, profile: opts.profile });
   },
   async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
+    // --profile selects the provider profile of a fresh run or its preflight; a continuation keeps the account it was
+    // admitted on, and no other mode selects one (DH-1170).
+    if (opts.profile !== undefined && ['cancel', 'retire', 'answer', 'wait', 'check', 'recover-launch', 'clear-route-hold', 'resume', 'adopt', 'digest', 'reconcile', 'close', 'reverify'].some(given)) {
+      throw new Error('--profile selects the provider profile of a fresh run or its --preflight; it goes with no --check, --wait, --resume, --adopt, --cancel, --retire, --answer or --recover-launch');
+    }
+    // Continue a quota-stopped run on the next allowed same-class profile (DH-1173). It is a fresh launch, so the ordinary actor,
+    // route and spend checks apply; --release-custody instead gives a held run back to its own recovery.
+    if (given('handoff')) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'cancel', 'answer', 'profile', 'require-step-boundary', 'message-file'].some(given)) {
+        throw new Error('--handoff takes only a run id, --as host:name and optionally --release-custody');
+      }
+      if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--handoff needs --as host:name');
+      if (opts['release-custody']) return show(releaseCustody(project, opts.handoff, actor));
+      await recoverRelease(project);
+      const out = await handoffRun(project, opts.handoff, { actor });
+      if (opts.json) return show(out);
+      console.log(`${out.state}: ${out.reason}${out.successor ? ` (run ${out.successor})` : ''}`);
+      if (out.state === 'held') process.exitCode = 1;
+      return;
+    }
+    if (opts['release-custody']) throw new Error('--release-custody goes with --handoff <run-id>');
     // Clearing a credits hold writes only the project state folder, so it needs neither an active release nor Archon.
     if (given('clear-route-hold')) {
       if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'reason', 'cancel', 'require-step-boundary'].some(given)) {
@@ -1217,7 +1296,7 @@ const commands = {
       if (!args.length) throw Object.assign(new Error('usage: hb run <workflow> --preflight [--task ID --as host:name]'), { exitCode: 2 });
       await recoverRelease(project);
       const report = preflightReport(project, args[0], {
-        task: opts.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: fileMessage ?? args.slice(1).join(' '), noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary,
+        task: opts.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: fileMessage ?? args.slice(1).join(' '), noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary, profile: opts.profile,
       });
       for (const line of report.lines) console.log(line);
       if (!report.ok) process.exitCode = 1;
@@ -1225,7 +1304,7 @@ const commands = {
     }
     if (!readOnlyResult && !protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
-      const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary });
+      const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, profile: opts.profile });
       if (d.error) { console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return opts.json ? show(d.noWork) : console.log(d.noWork.message);
       const { supervisorPid, ...started } = d.started;
@@ -1267,6 +1346,7 @@ const commands = {
         actionable: { blockers, next_action, references } };
       show(summary);
       taskRecordFailure(r);
+      quotaNote(r);
       if (stopNotice(r)) console.error(stopNotice(r));
       // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
       const caps = capsLine(r.workflow, r.limits?.stepCaps);
@@ -1305,6 +1385,7 @@ const commands = {
       taskRecord: r.taskRecord ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
+    quotaNote(r);
     // A collection failure goes to stderr; a line goes to stdout, unless stdout already carries the proposal bytes.
     const suggestionsTo = (print) => {
       // The sentinel is in the summary only; printing it would put a line after every run's JSON.
@@ -1483,6 +1564,7 @@ if (asked) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
+    if (opts.profile !== undefined && !['run', 'deliver', 'pump'].includes(cmd)) throw new Error('--profile applies only to hb run, hb deliver and hb pump');
     if (opts.answer !== undefined && cmd !== 'run') throw new Error('--answer applies only to hb run');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
     if (opts['require-step-boundary'] && cmd !== 'run') throw new Error('--require-step-boundary applies only to hb run');
@@ -1625,6 +1707,7 @@ if (asked) {
         if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');
         if (retainedDetail) await runRetainedCheck(snapshot, retainedDetail);
         else {
+          if (cmd === 'deliver' && opts.profile !== undefined && !hostForwardsProfile(snapshot)) throw new Error('the active release host cannot forward --profile to its deliveries; build and activate a release with a current builder (hb upgrade), or run hb deliver without --profile. Nothing was claimed or launched');
           if (cmd !== 'lane' || args[0] === 'land') requireWorkflowPushGuard(snapshot);
           else requireSplitHost(snapshot);
           process.exitCode = await runHost(snapshot);

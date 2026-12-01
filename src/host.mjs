@@ -84,7 +84,7 @@ export function importHost(source, builder, env = process.env) {
       if (!revision(builder)) throw new Error(`matching host source is unavailable in ${source}; ${recovery}`);
       const repo = path.join(temp, '.git');
       gitBytes(['init', '--bare', '--quiet', repo]);
-      try { gitBytes(['--git-dir', repo, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', path.resolve(source), builder.revision]); }
+      try { gitBytes(['--git-dir', repo, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', path.resolve(source), builder.revision]); }
       catch { throw new Error(`recorded revision ${builder.revision} is unavailable in ${source}; ${recovery}`); }
       gitBytes(['--git-dir', repo, 'update-ref', 'refs/hb/host', builder.revision]);
       for (const { hash, file } of revisionFiles(repo, builder)) {

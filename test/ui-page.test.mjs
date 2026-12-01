@@ -208,7 +208,8 @@ test('the Help view keeps its named sections, rerun command and checkout command
   const words = pane.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
   // 550 since DH-1228: each registered view adds one Help sentence (DH-1256), so the budget grows with the views;
   // 575 since DH-1231 adds the Setup view's sentence (21 words) beside DH-1262's Tasks sentence.
-  assert.ok(words < 575, `the Help pane stays under 575 words (${words})`);
+  // 590 since DH-1284 adds the Overview view's sentence (11 words) beside DH-1230's run-page words.
+  assert.ok(words < 590, `the Help pane stays under 590 words (${words})`);
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
   signals.emit('SIGINT');
   assert.equal(await run, 0);

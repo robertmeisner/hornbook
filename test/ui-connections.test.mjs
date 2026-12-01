@@ -11,6 +11,7 @@ import { git, link, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
 import { runObject, stubArchon } from './ui-workflow-helpers.mjs';
+import { STAGES } from '../src/ui-components.mjs';
 import { CONNECTIONS_VIEW, connectionsView } from '../src/ui-connections.mjs';
 import { taskRunStates } from '../src/ui-workflows.mjs';
 
@@ -174,7 +175,7 @@ test('every node links its task detail, the detail links the focused diagram, an
   assert.equal((all.match(/the run source is unavailable/g) ?? []).length, 1);
   assert.ok(nodes(all).every((n) => n.run === 'run state unavailable'));
   const css = all.slice(all.indexOf('<style>'), all.indexOf('</style>'));
-  assert.match(css, /\[data-stage=CLOSED\]\{--dot:#[0-9a-f]{6}\}/, 'the shell carries a colour for every stage, CLOSED included');
+  for (const stage of [...STAGES, 'CLOSED']) assert.match(css, new RegExp(`\\[data-stage=${stage}\\]\\{--dot:#[0-9a-f]{6}\\}`), `the shell carries a colour for ${stage}`);
   const detail = await at('/p/shop/task/DH-2');
   const back = /<a class="connections-link" href="([^"]+)">/.exec(detail);
   assert.ok(back, 'the task detail links the diagram');

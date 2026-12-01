@@ -2,7 +2,7 @@
 // exact markup the views wrote by hand before, so the pages stay as they were.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { badge, bar, card, chip, escapeHtml, problems, stableLink, table, taskLink } from '../src/ui-components.mjs';
+import { STAGES, badge, bar, byStage, card, chip, escapeHtml, problems, stableLink, table, taskLink } from '../src/ui-components.mjs';
 
 const HOSTILE = '<script>"&';
 const SAFE = '&lt;script&gt;&quot;&amp;';
@@ -44,4 +44,11 @@ test('each helper writes the markup the views wrote by hand', () => {
   assert.equal(problems(['a', 'b'], 'Ages not shown'), '<ul class="source-problems" role="alert"><li class="source-problem"><strong>Ages not shown:</strong> a</li><li class="source-problem"><strong>Ages not shown:</strong> b</li></ul>');
   assert.equal(stableLink('/p/shop/task/DH-1'), '<p class="stable">Stable link: <a class="stable-link" href="/p/shop/task/DH-1">/p/shop/task/DH-1</a></p>');
   assert.equal(taskLink('my shop', 'DH-1'), '<a class="task-link" href="/p/my%20shop/task/DH-1">DH-1</a>');
+});
+
+test('byStage groups tasks in stage order and keeps an unknown stage after the known ones', () => {
+  const groups = byStage([{ id: 'a', stage: 'DONE' }, { id: 'b', stage: 'ODD' }, { id: 'c', stage: 'IDEA' }]);
+  assert.deepEqual([...groups.keys()], [...STAGES, 'ODD']);
+  assert.deepEqual(groups.get('IDEA').map((t) => t.id), ['c']);
+  assert.deepEqual(groups.get('READY'), []);
 });

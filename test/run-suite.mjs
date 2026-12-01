@@ -396,9 +396,13 @@ export function isolatedEnv(env, dir) {
   const gitConfig = path.join(dir, 'iso-gitconfig');
   for (const d of [home, xdg, hbHome]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(gitConfig, '');
+  // A template with only these empty folders keeps the sample hooks out of every test repository; a fully empty template
+  // makes Git create neither folder, and tests append to .git/info/exclude and write hooks.
+  const gitTemplate = path.join(dir, 'git-template');
+  for (const d of ['hooks', 'info']) fs.mkdirSync(path.join(gitTemplate, d), { recursive: true });
   const out = {
     ...Object.fromEntries(Object.entries(env).filter(([k]) => !launcherVariable(k))),
-    HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
+    HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_TEMPLATE_DIR: gitTemplate,
     // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
     ...IDENTITY,
     // No test may start the background release check; a test of it clears this in its own process (DH-177).

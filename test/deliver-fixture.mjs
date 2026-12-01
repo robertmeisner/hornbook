@@ -9,7 +9,10 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
+import { placeStandIn } from './stand-in-binary.mjs';
+
 const ROOT = path.resolve(import.meta.dirname, '..');
+const ARCHON_REL = path.join('.dev-harness/tools/archon/test', path.basename(process.execPath));
 export const GATES = ['provenance', 'verify', 'final-gate'];
 
 // Publish the dispatched message in the inventory only when the stand-in starts the run. The detail file keeps
@@ -90,4 +93,12 @@ function build() {
   return { root, project: p, home, lockFingerprint, builder };
 }
 
-export const deliverProject = () => snapshot('deliver project', build);
+// The stand-in Archon is the Node executable, linked into each delivered copy (DH-1238). The snapshot template holds no
+// copy of it: a template that does would copy 126 MB for every use, so a copy found before placement fails the use.
+export function deliverProject() {
+  const copy = snapshot('deliver project', build);
+  const archon = path.join(copy.home, ARCHON_REL);
+  if (fs.existsSync(archon)) throw new Error(`the delivery snapshot already holds the stand-in at ${archon}; build() must leave it out`);
+  placeStandIn(archon);
+  return copy;
+}

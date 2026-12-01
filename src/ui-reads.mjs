@@ -2,7 +2,7 @@
 // HB_PROJECT set to the selected checkout (never inherited) and returns its JSON answer. The page keeps one read per
 // project and argument list in memory until it stops, so a view answers from memory once its reads are done; a failed
 // read is dropped, so the next request tries again.
-import { execFile, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { STATE_DIRS, statePath } from './names.mjs';
 import { verify } from './project.mjs';
 
@@ -17,17 +17,25 @@ export function verifyScript(project) {
 }
 
 const call = (project, args) => [process.execPath, [statePath(project.dir, 'bin/task.mjs'), ...args, '--json'], {
-  cwd: project.dir, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28,
-  env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' },
+  cwd: project.dir, env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' },
 }];
 const failed = (args, stdout, stderr, code) => new Error(lastLine(stderr || stdout) || `${args[0]} exited ${code}`);
 
-// One read-only task command in a child process, so a slow read never stops the page from answering others.
+// One read-only task command in a child process, so a slow read never stops the page from answering others. An aborted
+// read settles only once its process has exited, so a stopped page leaves no read running.
 export function runScript(project, args, { signal } = {}) {
   const [file, argv, options] = call(project, args);
   return new Promise((resolve, reject) => {
-    execFile(file, argv, { ...options, signal }, (error, stdout, stderr) => {
-      if (error) return reject(typeof error.code === 'number' ? failed(args, stdout, stderr, error.code) : error);
+    let stdout = '';
+    let stderr = '';
+    let failure = null;
+    const child = spawn(file, argv, { ...options, signal, windowsHide: true });
+    child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+    child.once('error', (e) => { failure = e; if (!child.pid) reject(e); });
+    child.once('close', (code) => {
+      if (failure) return reject(failure);
+      if (code !== 0) return reject(failed(args, stdout, stderr, code));
       try { resolve(JSON.parse(stdout)); } catch (e) { reject(e); }
     });
   });
@@ -36,7 +44,7 @@ export function runScript(project, args, { signal } = {}) {
 // The same command, waited for: only the start-time `report` read, which picks the page's pinned revision, uses it.
 export function readSync(project, args) {
   const [file, argv, options] = call(project, args);
-  const res = spawnSync(file, argv, options);
+  const res = spawnSync(file, argv, { ...options, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
   if (res.status !== 0) throw failed(args, res.stdout, res.stderr, res.status);
   return JSON.parse(res.stdout);
 }

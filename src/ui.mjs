@@ -184,9 +184,16 @@ export async function openUi(named = [], options = {}) {
   }
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  // Stopping the page ends the task-script reads still running.
+  // Stopping the page ends the task-script reads still running and waits for them.
   const reads = new AbortController();
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null, setup, views, read: pageReader(taskRead, reads.signal) };
+  const inflight = new Set();
+  const tracked = (project, args, opts) => {
+    const read = taskRead(project, args, opts);
+    inflight.add(read);
+    read.then(() => inflight.delete(read), () => inflight.delete(read));
+    return read;
+  };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null, setup, views, read: pageReader(tracked, reads.signal) };
   const started = [];
   const pageRecords = [];
   let page = null;
@@ -202,6 +209,7 @@ export async function openUi(named = [], options = {}) {
     ended = true;
     off();
     reads.abort();
+    await Promise.allSettled([...inflight]);
     // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
     for (const file of pageRecords.splice(0)) {
       try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }

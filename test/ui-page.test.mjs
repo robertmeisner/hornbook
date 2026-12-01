@@ -2,7 +2,7 @@
 // Fixtures are real harness projects whose installed backlog script reads their own ledger; the console is a fake child
 // process and its health answer is injected. No network, no browser and no real Archon or npm registry.
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -17,7 +17,7 @@ import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
 import { readProject } from '../src/ui-project.mjs';
-import { pageReader } from '../src/ui-reads.mjs';
+import { pageReader, runScript } from '../src/ui-reads.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -806,14 +806,10 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
 });
 
 // DH-1285: a counting task-script reader the page takes as its `taskRead` option. It runs the project's installed script
-// the way the page does and records each argument list it is asked for.
+// the way the page does, passing the page's stop signal on, and records each argument list it is asked for.
 function countingReader() {
   const calls = [];
-  const run = (project, args) => new Promise((resolve, reject) => {
-    execFile(process.execPath, [statePath(project.dir, 'bin/task.mjs'), ...args, '--json'], { cwd: project.dir, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' } },
-      (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(JSON.parse(stdout))));
-  });
-  return { calls, run, read: (project, args) => { calls.push(args.join(' ')); return run(project, args); } };
+  return { calls, run: runScript, read: (project, args, opts) => { calls.push(args.join(' ')); return runScript(project, args, opts); } };
 }
 const START_READS = /^hb: ui start reads done/;
 const count = (calls, args) => calls.filter((c) => c === args).length;
@@ -850,10 +846,10 @@ test('DH-1285: a request during a pending start read waits for that read and nev
   const dir = install(shopFixture(), { name: 'shop' });
   const reader = countingReader();
   const held = [];
-  const taskRead = (project, args) => {
-    if (args[0] !== 'list' || args[1] !== '--ref') return reader.read(project, args);
+  const taskRead = (project, args, opts) => {
+    if (args[0] !== 'list' || args[1] !== '--ref') return reader.read(project, args, opts);
     reader.calls.push(args.join(' '));
-    return new Promise((resolve, reject) => { held.push(() => reader.run(project, args).then(resolve, reject)); });
+    return new Promise((resolve, reject) => { held.push(() => reader.run(project, args, opts).then(resolve, reject)); });
   };
   // The handler takes the clock once per request before it routes, so a clock read after the URL marks an arrived request.
   let ticks = 0;

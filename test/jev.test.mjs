@@ -569,7 +569,7 @@ test('jev-check asks about the code findings from IMPLEMENTING on', () => {
   const status = task(p.project, ['status', 'DH-1', '--json', '--no-fetch']);
   const base = status.batchBaseline;
   const head = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
-  task(p.project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base, head, findings: [{ id: 'R1', severity: 'should', text: 'src/dh-1/DH-1.txt is wrong' }] })], { as: 'claude:reviewer' });
+  task(p.project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base, head, findings: [{ id: 'R1', severity: 'blocker', text: 'src/dh-1/DH-1.txt is wrong' }] })], { as: 'claude:reviewer' });
   const res = check(p, ['DH-1', '--for', 'adjudication', '--subject', 'code', '--json']);
   assert.equal(res.status, 0, res.stderr);
   const data = JSON.parse(res.stdout);
@@ -580,7 +580,7 @@ test('an unavailable reviewed head routes the whole run to the agent after load,
   const p = withMarker(fixtures.at('REVIEW'));
   const status = task(p.project, ['status', 'DH-1', '--json', '--no-fetch']);
   const head = '0'.repeat(40);
-  task(p.project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base: status.batchBaseline, head, findings: [{ id: 'R1', severity: 'should', text: '`src/trial.mjs` is missing' }] })], { as: 'claude:reviewer' });
+  task(p.project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base: status.batchBaseline, head, findings: [{ id: 'R1', severity: 'blocker', text: '`src/trial.mjs` is missing' }] })], { as: 'claude:reviewer' });
   const art = fs.mkdtempSync(path.join(TEST_TMP, 'jev-load-'));
   fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: 'run-1' }));
   const env = { ...process.env, ...standIn() };

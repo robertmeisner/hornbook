@@ -99,7 +99,7 @@ test('a DH-2-like batch whose merged patch differs needs a covering recheck and 
   assert.ok(j.refusal.message.includes(candidate));
   assert.match(j.refusal.message, /hb task record DH-1 recheck --file/);
   const t = tmp();
-  task(p.project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'r.json', { subject: 'code', head: candidate, findings: [{ id: 'F1', severity: 'should', text: 'check the merged context' }] })], { as: 'claude:reviewer' });
+  task(p.project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'r.json', { subject: 'code', head: candidate, findings: [{ id: 'F1', severity: 'blocker', text: 'check the merged context' }] })], { as: 'claude:reviewer' });
   assert.equal(await refusal(check(p, run)), 'range-differs');
   assert.match(journal(p, run).refusal.message, /unadjudicated material findings in the integration recheck/);
   const recheck = task(p.project, ['history', '--task', 'DH-1', '--json']).history.filter((h) => h.type === 'recheck').at(-1).receipt;

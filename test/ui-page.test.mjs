@@ -319,8 +319,9 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   const url = await pageUrl(out);
   const body = await readPage(url);
   const needs = body.slice(body.indexOf('<section class="needs-you">'), body.indexOf('</section>', body.indexOf('<section class="needs-you">')));
-  assert.match(needs, /DH-2<\/a> waits for acceptance by the owner: Task 2</, 'the ACCEPTANCE task waits for acceptance');
-  assert.match(needs, /DH-3<\/a> waits for PO approval: Task 3</, 'the refined task waits for PO approval');
+  const needsText = needs.replace(/<[^>]+>/g, '');
+  assert.ok(needsText.includes('DH-2 waits for acceptance by the owner: Task 2'), 'the ACCEPTANCE task waits for acceptance');
+  assert.ok(needsText.includes('DH-3 waits for PO approval: Task 3'), 'the refined task waits for PO approval');
   // DH-1320: a decision item is one sentence naming the task, the question and who answers it.
   const decision = /<li>(<a class="needs-task"[^>]*>DH-4<\/a>[\s\S]*?)<\/li>/.exec(needs)?.[1] ?? '';
   assert.equal(decision.replace(/<[^>]+>/g, ''), 'DH-4 waits for a decision from the owner or PO: Material-Question-Marker', 'the decision card is one plain sentence');

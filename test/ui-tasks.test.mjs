@@ -9,7 +9,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { tasksView } from '../src/ui-tasks.mjs';
 
 const QUESTION = `Long-Question-Start ${'which of the two layouts should the owner pick for the list and the pane '.repeat(3)}Long-Question-End`;
 
@@ -124,4 +125,12 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   }
   signals.emit('SIGINT');
   assert.equal(await run, 0);
+});
+
+test('a stage group of the Tasks list shows its first 8 rows and folds the rest behind "Show N more"', () => {
+  const tasks = Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Task ${i + 1}`, stage: 'READY' }));
+  const list = listOf(tasksView({ key: 'shop', name: 'shop', ledger: 'abc', needsYou: [] }, { read: () => ({ tasks }), selected: null, ctx: {} }));
+  assert.equal(rows(list).length, 12, 'every task keeps its row');
+  assert.equal(rows(outsideDetails(list.replace(/^<details class="stage-group"[^>]*>|<\/details>$/g, ''))).length, 8, 'eight rows before the toggle');
+  assert.match(list, /<details class="fold"><summary>Show 4 more<\/summary>/, 'the toggle is closed and names the rest');
 });

@@ -15,7 +15,7 @@
   "components": {
     "archon": {
       "kind": "tool",
-      "source": { "type": "github-release", "repo": "coleam00/Archon", "constraint": "0.17.1" },
+      "source": { "type": "github-release", "repo": "coleam00/Archon", "constraint": "0.17.2" },
       "license": "MIT",
       "assets": {
         "win32-x64": "archon-windows-x64.exe",

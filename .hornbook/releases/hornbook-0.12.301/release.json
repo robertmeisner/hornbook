@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.300",
+  "id": "hornbook-0.12.301",
   "name": "hornbook",
-  "version": "0.12.300",
-  "content": "61e9500b5a1e499def1081427ca50736f2b238d1cbe53a1c818f290cbfebc778",
+  "version": "0.12.301",
+  "content": "6dfde07f9e3fd5ab0bb3f6a6397390335bd756d87aa9e12153bec67ebe75ccef",
   "lockFingerprint": "0613bc2969c5dd3246de5839f335034069ac7405047ff653f6ab89a34ca89771",
   "builder": {
-    "version": "0.12.300",
-    "fingerprint": "01582a3a12967906ebe1406851d7aa0f68cbde305f0313e19bff173c65a001f9",
-    "hostFingerprint": "9f0c7f891f302476e8ed8bfe72e344f596df927cdb4a236e86258427d1514476",
+    "version": "0.12.301",
+    "fingerprint": "8739aa68eecbedfd5167b3304938a1d3945a58a0a508404ee787e72f9a5fec84",
+    "hostFingerprint": "edcafa1b201529a729bf01a7a06363553d4cded6f15747714271f08e655a542b",
     "revision": null,
-    "sourceContent": "efe9f199a3c723f4acb9379a69fb8af06543655cbee59c90106d311d4852a4cc",
-    "source": "files:efe9f199a3c723f4acb9379a69fb8af06543655cbee59c90106d311d4852a4cc"
+    "sourceContent": "790475c92f340d72288d1bf280febc21b4037c426532af1f7e923293e0e969c0",
+    "source": "files:790475c92f340d72288d1bf280febc21b4037c426532af1f7e923293e0e969c0"
   },
   "components": {
     "archon": {
@@ -385,13 +385,13 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 749,
-        "seconds": 2098,
+        "runs": 751,
+        "seconds": 2094,
         "usd": null
       },
       "hornbook-groom": {
-        "runs": 707,
-        "seconds": 824,
+        "runs": 715,
+        "seconds": 826,
         "usd": null
       },
       "hornbook-selftest": {
@@ -453,35 +453,35 @@
     "hornbook-groom": {
       "draft-r1": {
         "usd": 1.12,
-        "samples": 8
+        "samples": 15
       },
       "grill-structure-r1": {
-        "usd": 3.07,
-        "samples": 8
+        "usd": 3.13,
+        "samples": 15
       },
       "grill-risk-r1": {
-        "usd": 3.47,
-        "samples": 8
+        "usd": 3.43,
+        "samples": 15
       },
       "synthesize-r1": {
         "usd": 0.04,
-        "samples": 5
+        "samples": 6
       },
       "draft-r2": {
-        "usd": 0.68,
-        "samples": 5
+        "usd": 0.86,
+        "samples": 6
       },
       "grill-structure-r2": {
-        "usd": 3.25,
-        "samples": 5
+        "usd": 3.63,
+        "samples": 6
       },
       "grill-structure-fresh-r2": {
         "usd": 9999,
         "samples": 0
       },
       "grill-risk-r2": {
-        "usd": 3.52,
-        "samples": 5
+        "usd": 3.92,
+        "samples": 6
       },
       "grill-risk-fresh-r2": {
         "usd": 9999,

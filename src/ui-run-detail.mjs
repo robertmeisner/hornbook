@@ -358,7 +358,7 @@ function logSection(detail, q) {
   const count = needle ? `${hits.length} of ${detail.entries.length} entries match` : `${detail.entries.length} entries`;
   const cut = hits.length > shown.length ? ` · first ${shown.length} shown, search to narrow` : '';
   const sources = detail.reads.map((r) => `<li class="${r.coverage === 'complete' ? 'ok' : 'unavailable'}">${esc(r.source)}: ${esc(r.status)}${r.skipped ? `, ${r.skipped} unreadable lines` : ''}${r.missing ? `, ${r.missing} sessions missing` : ''}</li>`).join('');
-  return `<section class="detail" id="log"><h2>Log</h2><ul class="sources">${sources}</ul>
+  return `<section class="run-detail" id="log"><h2>Log</h2><ul class="sources">${sources}</ul>
 <form class="search" method="get" action="#log"><input type="search" name="q" value="${esc(q)}" placeholder="Search the log" aria-label="Search the log"><button type="submit">Search</button></form>
 <p class="muted">${esc(count + cut)}</p><ol class="log">${shown.map((e) => `<li class="e e-${esc(e.kind)}" data-step="${esc(e.step)}" data-kind="${esc(e.kind)}"><time>${clock(e.at)}</time><span class="e-step">${esc(e.step)}</span><div class="e-body">${entryBody(e)}</div></li>`).join('')}</ol></section>`;
 }
@@ -369,19 +369,19 @@ function artifactsSection(project, id, listing, named) {
     return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : esc(f.mtime.slice(0, 19).replace('T', ' '))}</td><td>${step ? `<a href="#step-${esc(step)}">${esc(step)}</a>` : '<span class="muted">unattached</span>'}</td></tr>`;
   });
   for (const [rel, step] of named) if (!listing.files.has(rel)) rows.push(`<tr data-file="${esc(rel)}" class="missing"><td>${esc(rel)}</td><td class="num">missing</td><td></td><td><a href="#step-${esc(step)}">${esc(step)}</a></td></tr>`);
-  return `<section class="detail" id="artifacts"><h2>Artifacts</h2>${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}${rows.length ? table('detail-artifacts', ['File', 'Size', 'Modified (UTC)', 'Step'], rows.join('')) : '<p class="muted">The artifacts folder is empty.</p>'}</section>`;
+  return `<section class="run-detail" id="artifacts"><h2>Artifacts</h2>${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}${rows.length ? table('detail-artifacts', ['File', 'Size', 'Modified (UTC)', 'Step'], rows.join('')) : '<p class="muted">The artifacts folder is empty.</p>'}</section>`;
 }
 
 // The detail sections under a run's page. `row` is the run's verdict row; `q` the log search.
 export function runDetail(project, id, { row, readRecord, q = '' }) {
   const sources = runSources(project, id, row, readRecord);
-  if (sources.refused) return `<section class="detail"><h2>Run detail</h2><p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p></section>`;
+  if (sources.refused) return `<section class="run-detail"><h2>Run detail</h2><p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p></section>`;
   const detail = readDetail(sources, id);
   const listing = listArtifacts(sources.dir);
   const named = namedArtifacts(detail, sources);
   const attached = [...named].filter(([rel]) => listing.files.has(rel));
   const record = sources.record ? '' : `<p class="unavailable">The run record is ${esc(sources.recordStatus)}: steps, bindings and tool totals are not recorded.</p>`;
-  return `<section class="detail" id="steps"><h2>Steps</h2>${record}${stepsTable(detail)}${totals(detail)}${stepSections(project, id, detail, attached)}</section>
+  return `<section class="run-detail" id="steps"><h2>Steps</h2>${record}${stepsTable(detail)}${totals(detail)}${stepSections(project, id, detail, attached)}</section>
 ${logSection(detail, q)}${artifactsSection(project, id, listing, named)}`;
 }
 
@@ -469,11 +469,11 @@ export function artifactView(project, id, rel, { row, readRecord, q = '' }) {
 }
 
 export const DETAIL_STYLE = `
-.detail{margin:18px 0 0;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
-.detail h2{margin:0 0 12px;font-size:17px}
+.run-detail{margin:18px 0 0;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.run-detail h2{margin:0 0 12px;font-size:17px}
 table.detail-steps,table.detail-tools,table.detail-components,table.detail-artifacts{width:100%;border-collapse:collapse;font-size:13px;margin:0 0 10px}
-.detail th,.detail td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}.detail th{color:var(--muted);font-weight:650}
-.detail td.num{font-variant-numeric:tabular-nums}
+.run-detail th,.run-detail td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}.run-detail th{color:var(--muted);font-weight:650}
+.run-detail td.num{font-variant-numeric:tabular-nums}
 .pair{display:block}.chip.differs{background:var(--warn-bg);color:var(--warn)}.chip.skill,.chip.plugin{background:var(--accent-soft);color:var(--accent)}
 .totals{margin:6px 0 12px;font-size:13px}.unavailable-inline{color:var(--warn)}
 .step-detail{border-top:1px solid var(--line);padding:8px 0}.step-detail>summary{cursor:pointer;font-weight:650;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
@@ -492,4 +492,5 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .json ul{list-style:none;margin:0;padding-left:18px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}.j-key{color:var(--accent)}.j-string{color:#15803d}.j-number,.j-boolean{color:#b45309}.j-null{color:var(--muted)}
 .md{max-width:860px;line-height:1.55}.md code{padding:1px 5px;border-radius:5px;background:var(--panel-2);font-size:12.5px}
 tr.missing td{color:var(--warn)}
+@media (max-width:760px){.log .e{grid-template-columns:auto 1fr}.log .e-body{grid-column:1/-1}.run-detail{overflow-x:auto}.run-detail table{min-width:640px}.run-detail td,.run-detail th{overflow-wrap:normal}}
 `;

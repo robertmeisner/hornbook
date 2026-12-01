@@ -15,6 +15,7 @@ import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
 import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
+import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
@@ -52,7 +53,9 @@ export const NO_START = 'the active release has no start screen; build and activ
 
 function taskJson(project, args, env) {
   const res = run(process.execPath, [backlogScript(project), ...args], { cwd: project, allowFail: true, ...(env && { env }), ...startEnv(env) });
-  if (!res.ok && args[0] === 'start' && String(res.stdout).startsWith('usage: task.mjs')) throw new Error(NO_START);
+  const usage = !res.ok && String(res.stdout).startsWith('usage: task.mjs');
+  if (usage && args[0] === 'start') throw new Error(NO_START);
+  if (usage && args[0] === 'goals') return null; // a task script older than goal questions
   if (!res.ok) throw new Error(firstLine(res.stderr) || `the backlog script exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch { throw new Error('the backlog script printed no JSON'); }
 }
@@ -461,13 +464,25 @@ function rulesOf(project, backlog) {
 
 // The project's goals: the first lines of docs/goals.md, and how many tasks not yet built say nothing about them.
 // missingFit is null when the list could not be read or its script is older than the goalFit field.
+// review (DH-1300) is the last goal review's age in days and its partly or no answers, { days: null } before any; it is
+// absent without goal questions or with a task script older than them.
 const GOALS_FILE = 'docs/goals.md';
-function goalsOf(project, tasks) {
+function goalsOf(project, tasks, now) {
   const file = path.join(project, GOALS_FILE);
   const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(0, 8) : null;
   const known = !tasks.unavailable && tasks.every((t) => typeof t.goalFit === 'boolean');
-  return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null };
+  const review = lines && part(() => parseQuestions(fs.readFileSync(file, 'utf8')).length) ? part(() => {
+    const g = taskJson(project, ['goals', 'show', '--json', '--no-fetch']);
+    if (!g?.questions?.length) return null;
+    const last = g.lastReview;
+    if (!last) return { days: null };
+    return { days: Math.max(0, Math.floor((Date.parse(now) - Date.parse(last.time)) / 86400000)), weak: g.questions.filter((q) => q.review === last.id && q.answer !== 'yes').length };
+  }) : null;
+  return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null, ...(review && { review }) };
 }
+
+const reviewLine = (r) => (r.unavailable ? `goal review: unavailable: ${r.unavailable}`
+  : r.days === null ? 'goal review: never' : `goal review: ${r.days === 0 ? 'today' : `${r.days} day${r.days === 1 ? '' : 's'} ago`}, ${r.weak} partly or no`);
 
 // --- the default Archon client ---
 
@@ -573,7 +588,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     }),
     ...profilesOf(project, env),
     rules: part(() => rulesOf(project, backlog)),
-    goals: part(() => goalsOf(project, tasks)),
+    goals: part(() => goalsOf(project, tasks, now)),
     ...(you && { you }),
     ...(ui && { uiState: ui }),
   };
@@ -714,7 +729,8 @@ function goalsRows(goals) {
   const unavailable = unavailableRows(goals);
   if (unavailable) return unavailable;
   return [...(goals.lines ? goals.lines.map((l) => `  ${l}`) : [`  no ${goals.file}; write the project's goals there as a short numbered list`]),
-    `  tasks at REFINING or READY without a goal-fit record: ${goals.missingFit ?? 'unknown'}`];
+    `  tasks at REFINING or READY without a goal-fit record: ${goals.missingFit ?? 'unknown'}`,
+    ...(goals.review ? [`  ${reviewLine(goals.review)}`] : [])];
 }
 
 export function briefText(result) {

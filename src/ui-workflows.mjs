@@ -5,11 +5,13 @@
 // /api/workflows?cwd=<codebase path> for the definition. A run is drawn only when its workflow source origin proves it
 // belongs to this checkout (src/report.mjs's rule); every request is bounded and stays on the console's own origin.
 import fs from 'node:fs';
+import path from 'node:path';
 import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { badge, bar, chip, escapeHtml as esc, table } from './ui-components.mjs';
+import { roundResults } from './ui-round-results.mjs';
 
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100 };
@@ -53,7 +55,7 @@ export function recordedRow(row, journal, readRecord) {
     run: row.run, attempt: row.attempt ?? null, workflow: record?.workflow ?? row.workflow ?? null, verdict: row.verdict, at: row.at ?? null,
     task: journal.launches.get(row.run)?.task ?? record?.provenance?.criteriaSnapshot?.id ?? null,
     durationMs: start !== null && end !== null && end >= start ? end - start : null,
-    usd: cost ?? null, tokens: tokens ?? null, record, recordStatus: found.status,
+    usd: cost ?? null, tokens: tokens ?? null, record, recordStatus: found.status, artifacts: typeof row.artifacts === 'string' ? row.artifacts : null,
   };
 }
 
@@ -297,7 +299,8 @@ const columns = (nodes, level, link) => {
   return [...cols.entries()].sort((a, b) => a[0] - b[0]).map(([at, col]) => `<ul class="level" data-level="${at}">${col.map((n) => stepCard(n, link)).join('')}</ul>`).join(ARROW);
 };
 
-export function renderGraph(graph, link) {
+// `chips` maps a round number to its result chip ({ text, state }), shown in that round's header.
+export function renderGraph(graph, link, chips = new Map()) {
   const { items, level } = layout(graph.nodes);
   const out = [];
   let run = [];
@@ -308,7 +311,7 @@ export function renderGraph(graph, link) {
     const counts = {};
     for (const n of item.nodes) counts[n.state] = (counts[n.state] ?? 0) + 1;
     const skipped = item.nodes.every((n) => n.state === 'skipped');
-    out.push(`<details class="round${skipped ? ' all-skipped' : ''}"${skipped ? '' : ' open'} data-round="${item.round}"><summary>Round ${item.round} <span class="muted">${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}</span></summary><div class="round-body">${columns(item.nodes, level, link)}</div></details>`);
+    out.push(`<details class="round${skipped ? ' all-skipped' : ''}"${skipped ? '' : ' open'} data-round="${item.round}"><summary>Round ${item.round} ${chips.has(item.round) ? `${chip(chips.get(item.round).text, `chip round-chip v-${chips.get(item.round).state}`)} ` : ''}<span class="muted">${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}</span></summary><div class="round-body">${columns(item.nodes, level, link)}</div></details>`);
   }
   flush();
   return `<div class="graph">${out.join(ARROW)}</div>`;
@@ -411,7 +414,7 @@ function liveNote(ctx, live) {
 function split(table, panel, graph) {
   return `<div class="runs-split"><div class="runs-main">${table}</div>${panel}</div>${graph}`;
 }
-const graphSection = (drawn, summary, ctx, id) => `<section class="graph-section"><h2>Step graph</h2>${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${drawn.events.length || drawn.definition ? renderGraph(summary.graph, { consoleUrl: ctx.consoleUrl, runId: id }) : ''}
+const graphSection = (drawn, summary, ctx, id, chips) => `<section class="graph-section"><h2>Step graph</h2>${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${drawn.events.length || drawn.definition ? renderGraph(summary.graph, { consoleUrl: ctx.consoleUrl, runId: id }, chips) : ''}
 <p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p></section>`;
 
 async function workflowsView(project, ctx) {
@@ -430,6 +433,10 @@ ${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(li
 ${first ? split(table, runPanel(project, { title: row.task ?? first.run.id.slice(0, 8), row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id)) : table}`;
 }
 
+// The result chip of each drawn round, read once from the artifacts folder the run's journal row names (none: no chips).
+const roundChips = (project, row, summary) => (row?.artifacts && summary
+  ? roundResults(path.resolve(project.dir, row.artifacts), summary.graph.nodes.map((n) => n.round).filter((n) => n !== null)) : new Map());
+
 async function runView(project, ctx, id) {
   if (!ID.test(id)) return null;
   const { journal, readRecord, recorded, live, active, cache, drawnById, liveById } = await readRuns(project, ctx);
@@ -447,7 +454,7 @@ async function runView(project, ctx, id) {
   const graph = live.legacy ? `<section class="graph-section"><h2>Step graph</h2><p class="unavailable">The step graph is unavailable: the console is a 0.14.0 console, which this page does not read. ${archonLink(ctx)}</p></section>`
     : !found ? `<section class="graph-section"><h2>Step graph</h2>${live.unavailable.length ? '<p class="unavailable">The step graph is unavailable; see the notes above.</p>'
       : '<p class="unavailable">Archon does not list this run for this checkout, so no step graph is drawn.</p>'}</section>`
-      : graphSection(drawn, summary, ctx, id);
+      : graphSection(drawn, summary, ctx, id, roundChips(project, first, summary));
   const title = row?.task ?? first?.task ?? id.slice(0, 8);
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(id.slice(0, 8))}</p>
 <h1>${esc(first?.workflow ?? found?.workflow_name ?? 'Workflow run')} ${badge(id.slice(0, 8))}</h1>

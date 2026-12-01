@@ -6,6 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { validate } from '../src/manifest.mjs';
 import { buildRelease } from '../src/build.mjs';
+import { failureLine, fingerprintOf, readRecord, recordPath, recoverable, writeRecord } from '../components/workflows/.shared/fingerprints.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -418,4 +419,165 @@ test('a recovered verify check under an afterFix tier is marked as owing the who
   const [record] = s.read('checks.json');
   assert.equal(record.name, 'a'); assert.equal(record.exitCode, 0); assert.equal(record.suiteExitCode, 1); assert.equal(record.wholeSuiteOwed, true);
   assert.deepEqual(record.loadSensitive.map((x) => x.id), ['t1']);
+});
+
+// DH-1245: the project's record of classified failure fingerprints. The suite prints REPORT (a spec-style failure report for ID) and
+// fails with ID; a single run logs h (head) or b (baseline) to SINGLES and fails alone at the head for the ids FAIL_ALONE lists.
+const ID = 'test/a.test.mjs';
+const fpFiles = {
+  'suite.cjs': `console.log(process.env.REPORT); require('fs').writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:process.env.ID,status:'failed'}])); process.exit(1)`,
+  'one.cjs': `const fs=require('fs'),id=process.argv[2],head=fs.existsSync('head'),failing=head&&(process.env.FAIL_ALONE||'').split(',').includes(id); fs.appendFileSync(process.env.SINGLES,head?'h':'b'); fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id,status:failing?'failed':'passed'}])); process.exit(failing?1:0)`,
+  [ID]: "console.log('a');\n", 'other.txt': 'a\n',
+};
+const report = ({ ansi = false, ms = 12, tmp = '/tmp/hb-aaa111', line = 'boom' } = {}) =>
+  `${ansi ? '\u001b[31m' : ''}${ID}:3:1${ansi ? '\u001b[0m' : ''}\n✖ a flaky one (${ms}ms)\n  Error: ${line} after ${ms}ms in ${tmp}/lib.js\n      at foo (${tmp}/lib.js:1:1)\n`;
+const fpOf = (text, id = ID) => fingerprintOf('full', id, failureLine(text, id));
+function fpScratch(t, prefix) {
+  const s = scratch(t, prefix, { full: { full: 'node suite.cjs' } }, fpFiles);
+  const singles = path.join(path.dirname(s.repo), 'singles'), record = path.join(s.repo, '.hornbook/checks/fingerprints.json');
+  const reruns = () => (fs.existsSync(singles) ? fs.readFileSync(singles, 'utf8') : '');
+  const seed = (entries) => { fs.mkdirSync(path.dirname(record), { recursive: true }); fs.writeFileSync(record, JSON.stringify({ version: 1, entries })); };
+  const entry = (text, over = {}) => ({ fingerprint: fpOf(text), check: 'full', id: ID, classification: 'load-sensitive', baseline: null, task: 'DH-1', run: 'r', firstSeen: new Date().toISOString(), lastSeen: new Date().toISOString(), hits: 1, ...over });
+  const go = (text, over = {}) => s.gate('verify', { ID, REPORT: text, SINGLES: singles, ...over });
+  return { ...s, reruns, seed, entry, go, record, entries: () => JSON.parse(fs.readFileSync(record, 'utf8')).entries };
+}
+
+test('failure fingerprints ignore ANSI, durations and temporary paths and change with the error line', () => {
+  const same = [report(), report({ ansi: true, ms: 987, tmp: '/var/folders/zz/other' })].map((x) => fpOf(x));
+  assert.match(same[0], /^[0-9a-f]{64}$/);
+  assert.equal(same[0], same[1]);
+  assert.notEqual(same[0], fpOf(report({ line: 'another failure' })));
+  assert.notEqual(same[0], fingerprintOf('quick', ID, failureLine(report(), ID)));
+  // No readable line: no fingerprint. Markup is never the line, and a name with no line after it has none.
+  assert.equal(failureLine('nothing here\n', ID), null);
+  assert.equal(failureLine(`${ID}\n✖ x\n  at y\n`, ID), null);
+  assert.equal(fingerprintOf('full', ID, null), null);
+  assert.ok(failureLine(report({ line: 'x'.repeat(500) }), ID).length <= 200);
+});
+
+test('the gate records a new failure fingerprint as load-sensitive, once, and never the raw output', (t) => {
+  const s = fpScratch(t, 'hb-fp-new-');
+  assert.equal(fs.existsSync(s.record), false);
+  const result = s.go(report());
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const [item] = s.read('classification/results.json').evidence;
+  assert.equal(item.classification, 'suite-only'); assert.equal(item.record, 'new');
+  assert.equal(item.fingerprint, fpOf(report()));
+  assert.match(result.stdout, new RegExp(`^new failure fingerprint ${item.fingerprint} .*${ID}`, 'm'));
+  const [entry, ...rest] = s.entries();
+  assert.equal(rest.length, 0);
+  assert.deepEqual([entry.check, entry.id, entry.classification, entry.baseline], ['full', ID, 'load-sensitive', null]);
+  assert.equal(entry.hits, 1);
+  assert.ok(!fs.readFileSync(s.record, 'utf8').includes('boom'));
+  // A second log that differs only in ANSI codes, a duration and a temporary path is the same fingerprint and is known; a changed error line is new.
+  assert.equal(s.go(report({ ansi: true, ms: 987, tmp: '/var/q' })).status, 0);
+  assert.equal(s.read('classification/results.json').evidence[0].fingerprint, item.fingerprint);
+  assert.equal(s.go(report({ line: 'another failure' })).status, 0);
+  const next = s.read('classification/results.json').evidence[0];
+  assert.equal(next.record, 'new'); assert.notEqual(next.fingerprint, item.fingerprint);
+  assert.equal(s.entries().length, 2);
+});
+
+test('a failure with no readable line, a regression and an unknown are never recorded', (t) => {
+  const s = fpScratch(t, 'hb-fp-never-');
+  let result = s.go('nothing names the test');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal('fingerprint' in s.read('classification/results.json').evidence[0], false);
+  result = s.go(report(), { FAIL_ALONE: ID });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  const [item] = s.read('classification/results.json').evidence;
+  assert.equal(item.classification, 'flaky'); assert.equal(item.record, 'new');
+  // The change now touches the test: a regression, kept out of the record.
+  fs.rmSync(path.dirname(s.record), { recursive: true });
+  s.commit({ [ID]: "console.log('changed');\n" }, 'touch the test');
+  result = s.go(report(), { FAIL_ALONE: ID });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(s.read('classification/results.json').evidence[0].classification, 'regression');
+  assert.equal(fs.existsSync(s.record), false);
+});
+
+test('a recorded fingerprint is known: no baseline or isolated rerun, and the check counts as passed', (t) => {
+  const s = fpScratch(t, 'hb-fp-known-');
+  s.seed([s.entry(report())]);
+  // The test fails alone at the head, so without the record the gate would fail it as flaky after the reruns.
+  const result = s.go(report({ ansi: true, ms: 3 }), { FAIL_ALONE: ID });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(s.reruns(), '');
+  assert.match(result.stdout, new RegExp(`^1 known \\(already classified by a recorded fingerprint\\): ${ID}`, 'm'));
+  const [item] = s.read('classification/results.json').evidence;
+  assert.deepEqual([item.classification, item.stored, item.record, item.fingerprint], ['known', 'load-sensitive', 'known', fpOf(report())]);
+  assert.match(item.guidance, /recorded fingerprint/);
+  const [record] = s.read('checks.json');
+  assert.equal(record.exitCode, 0); assert.equal(record.suiteExitCode, 1);
+  assert.deepEqual(record.loadSensitive, [{ id: ID, known: true, classification: 'load-sensitive', fingerprint: fpOf(report()) }]);
+  assert.equal(fs.existsSync(path.join(s.out, 'baseline')), false);
+  // A reuse bumps lastSeen and hits.
+  assert.equal(s.entries()[0].hits, 2);
+});
+
+test('a recorded fingerprint is not reused for a touched test, an expired entry or another claim baseline', (t) => {
+  const s = fpScratch(t, 'hb-fp-guards-');
+  const claim = s.read('provenance.json').claimBaseline;
+  const alone = { FAIL_ALONE: ID };
+  // An entry that expired 31 days ago: reclassified, so the reruns run and the flaky test keeps the check failing.
+  const old = new Date(Date.now() - 31 * 86400000).toISOString();
+  s.seed([s.entry(report(), { firstSeen: old, lastSeen: old })]);
+  let result = s.go(report(), alone);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(s.reruns(), 'bh');
+  assert.equal(s.read('classification/results.json').evidence[0].classification, 'flaky');
+  // A baseline entry of another claim baseline is not reused; one of this claim baseline is. The baseline run is kept from the first rerun.
+  s.seed([s.entry(report(), { classification: 'baseline', baseline: 'f'.repeat(40) })]);
+  result = s.go(report(), alone);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(s.reruns(), 'bhh');
+  s.seed([s.entry(report(), { classification: 'baseline', baseline: claim })]);
+  result = s.go(report(), alone);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(s.reruns(), 'bhh');
+  assert.equal(s.read('classification/results.json').evidence[0].stored, 'baseline');
+  // A change that touches the test is never masked.
+  s.seed([s.entry(report())]);
+  s.commit({ [ID]: "console.log('changed');\n" }, 'touch the test');
+  result = s.go(report(), alone);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(s.reruns(), 'bhhh');
+  assert.equal(s.read('classification/results.json').evidence[0].classification, 'regression');
+});
+
+test('a record that cannot be read or written never fails a check and leaves no record value', (t) => {
+  const s = fpScratch(t, 'hb-fp-store-');
+  fs.mkdirSync(path.dirname(s.record), { recursive: true }); fs.writeFileSync(s.record, '{not json');
+  let result = s.go(report());
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /^fingerprint record unreadable, classifying as before/m);
+  assert.equal(s.entries().length, 1);
+  // The store folder is a file: nothing can be written, the check is classified as before and the identity keeps no record value.
+  fs.rmSync(path.dirname(s.record), { recursive: true }); fs.writeFileSync(path.dirname(s.record), 'x');
+  result = s.go(report());
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /^fingerprint record not written, classifying as before/m);
+  const [item] = s.read('classification/results.json').evidence;
+  assert.equal(item.classification, 'suite-only'); assert.equal('record' in item, false);
+});
+
+test('the record drops entries older than 30 days, keeps the newest 200 and is written whole', (t) => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-fp-record-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  assert.deepEqual(readRecord(project), []);
+  const at = (days) => new Date(Date.now() - days * 86400000).toISOString();
+  const make = (n, firstSeen, lastSeen) => ({ fingerprint: n.toString(16).padStart(64, '0'), check: 'full', id: `t${n}`, classification: 'load-sensitive', baseline: null, task: 'DH-1', run: 'r', firstSeen, lastSeen, hits: 1 });
+  const entries = [make(0, at(31), at(0)), ...Array.from({ length: 201 }, (_, i) => make(i + 1, at(1), at(i === 0 ? 5 : 1 + i / 1000)))];
+  const kept = writeRecord(project, entries);
+  assert.equal(kept.length, 200);
+  assert.equal(kept.some((e) => e.id === 't0'), false); assert.equal(kept.some((e) => e.id === 't1'), false);
+  assert.equal(readRecord(project).length, 200);
+  assert.deepEqual(fs.readdirSync(path.dirname(recordPath(project))), ['fingerprints.json']);
+  assert.equal(recoverable(make(1, at(31), at(0)), null), false);
+  assert.equal(recoverable(make(1, at(1), at(0)), null), true);
+  assert.equal(recoverable({ ...make(1, at(1), at(0)), classification: 'baseline', baseline: 'a'.repeat(40) }, null), false);
+});
+
+test('the two fingerprints module copies are byte-identical', () => {
+  assert.equal(fs.readFileSync(path.join(root, 'components/workflows/.shared/fingerprints.mjs'), 'utf8'), fs.readFileSync(path.join(root, 'components/backlog/lib/fingerprints.mjs'), 'utf8'));
 });

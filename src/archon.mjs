@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
-import { runningTasks } from '../components/backlog/lib/groom.mjs';
+import { taskRuns } from '../components/backlog/lib/groom.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
@@ -1751,23 +1751,30 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
 }
 
 // The task branch check for a run cut from that branch. A branch one release behind no longer needs a hand merge: when hb's
-// own run records are readable and show no live run of the task, the project's own `hb task refresh` merges the integration
-// branch into it once, and the strict check runs again on the pushed result. A conflict adds the refresh's file list to the
-// refusal; any other refresh failure keeps the check's refusal. `{ checked }`, plus a warning when the branch moved.
+// own run records are readable and show no live or paused run of the task (runs of other tasks, or with no recorded task,
+// do not count), the project's own `hb task refresh` merges the integration branch into it once, and the strict check runs
+// again on the pushed result. A kept refusal adds one line saying why there was no refresh, or how the refresh failed (a
+// conflict names its files). `{ checked }`, plus a warning when the branch moved.
 function checkTaskBranchForRun(project, task, { integration, actor, route }) {
   try {
     return { checked: checkTaskBranch(project, task, { integration, actor, route }) };
   } catch (err) {
     if (err.refusal !== 'stale-task-branch') throw err;
-    // A run publishes its own branch, so a live run, or records hb cannot read, keeps the stale refusal.
-    const records = runningTasks(project);
-    if (!records || records.running.includes(task)) throw err;
+    // A run publishes its own branch and a paused one resumes on it, so such a run, or records hb cannot read, keeps the
+    // stale refusal.
+    const runs = taskRuns(project, task);
+    const kept = (line) => { err.message = `${err.message}\n${line}`; return err; };
+    if (!runs) throw kept(`No automatic refresh: hb's run records (${stateRel(project, 'runs.jsonl')}) could not be read.`);
+    if (runs.length) {
+      throw kept(`No automatic refresh: ${runs.map(({ run, paused }) => run ? `run ${run} of ${task} is ${paused ? 'paused' : 'live'}`
+        : `a launch of ${task} is starting and not yet named by Archon`).join('; ')}. A paused run goes on with hb run --resume <run>; hb run --check records a run that has stopped.`);
+    }
     let refreshed;
     try { refreshed = taskScript(project, ['refresh', task, '--as', actor, '--json'], { timeout: 5 * 60000 }); }
     catch (e) {
       const files = String(e.message).match(/conflicts in ([^;]+);/)?.[1];
-      if (files) err.message = `${err.message}\nThe automatic refresh conflicts in ${files}. The manual route above resolves it.`;
-      throw err;
+      throw kept(files ? `The automatic refresh conflicts in ${files}. The manual route above resolves it.`
+        : `The automatic refresh failed: ${String(e.message).split('\n')[0]}`);
     }
     return {
       checked: checkTaskBranch(project, task, { integration, actor, route }),

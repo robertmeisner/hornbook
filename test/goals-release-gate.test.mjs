@@ -28,6 +28,8 @@ const GOALS = ['# Goals', '', '1. **G1 Speed.** Fast.', '', '## Goal questions',
   '- Q0.1 Does it ship? (check: `hb metrics`)', '- Q1.1 Is it fast? (check: `hb runs report`)', '- Q2.1 Does it hold? (check: the release notes)', ''].join('\n');
 const answers = (map) => Object.entries(map).flatMap(([id, a]) => ['--answer', `${id}=${a}`]);
 const review = (p, map) => task(p, ['goals', 'review', ...answers(map), '--now', NOW, '--json'], { as: COORD });
+const SKILL = 'mine/skill/SKILL.md';
+const skill = (n) => `---\nname: skill\ndescription: test\n---\nedit ${n}\n`;
 const ALL_YES = { 'Q0.1': 'yes:ships', 'Q1.1': 'yes:fast', 'Q2.1': 'yes:holds' };
 
 // A project with goal questions, a backlog component, its first release active and a ledger.
@@ -39,9 +41,10 @@ async function project() {
   git(p, 'config', 'user.name', 't');
   git(p, 'config', 'user.email', 't@t');
   writeFile(path.join(p, 'docs/goals.md'), GOALS);
+  writeFile(path.join(p, SKILL), skill(0));
   writeJson(manifestPath(p), {
     name: 'fixture', version: '1.0.0', agents: ['claude'], checks: { ok: 'node -e 0' },
-    components: { policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } },
+    components: { mine: { kind: 'skills', source: { type: 'local', path: 'mine' } }, policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: path.join(root, 'components/backlog') } } },
   });
   git(p, 'add', '-A');
@@ -52,12 +55,9 @@ async function project() {
   return p;
 }
 
-// A manifest change that gives the next upgrade something to build.
+// A skill edit that gives the next upgrade something to build.
 let edits = 0;
-const touch = (p) => {
-  const m = JSON.parse(fs.readFileSync(manifestPath(p), 'utf8'));
-  writeJson(manifestPath(p), { ...m, checks: { ...m.checks, [`edit${++edits}`]: 'node -e 0' } });
-};
+const touch = (p) => writeFile(path.join(p, SKILL), skill(++edits));
 const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
 const list = (d) => (fs.existsSync(d) ? fs.readdirSync(d).sort() : []);
 // What a refused upgrade must leave as it was: the manifest, the lock, the active release and every built release.

@@ -2,11 +2,14 @@
 // and the harness (--hb) through PATH, so this file needs no Archon, no model and no Docker (test/bench-fixture.mjs).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
-  TMP, upstream, DATASET, FIXTURE_HB, PROJECT, BIN, NO_SWEBENCH, NO_DOCKER, NO_CLAUDE, prepareProject, calls, argOf, cli,
+  TMP, upstream, DATASET, FIXTURE_HB, PROJECT, BIN, NO_SWEBENCH, NO_DOCKER, NO_CLAUDE, CLAUDE_DIR, prepareProject, calls, argOf, cli,
 } from './bench-fixture.mjs';
+
+const REAL_CLAUDE_JSON = path.join(os.homedir(), '.claude.json');
 
 test('the pre-model refusals name what is missing, print the install or start step, and start nothing', async () => {
   await prepareProject();
@@ -138,4 +141,32 @@ test('a work folder that already holds an instance is refused before any model c
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /already holds instance beta-ok: choose another --work folder or remove it/);
   assert.deepEqual(calls(log).filter((row) => row.prog === 'claude' || row.prog === 'hb'), []);
+});
+
+// DH-1178: Claude loads the workflow plugins only in a trusted folder, so the harness arm trusts its own throwaway project in
+// the Claude config file in force while it runs, and takes the entry back when it ends, also after a failure.
+test('the harness arm trusts its project in the Claude config file in force while it runs, and only then', async () => {
+  await prepareProject();
+  const work = path.join(TMP, 'work-trust');
+  const trustLog = path.join(TMP, 'trust-calls.jsonl');
+  const file = path.join(CLAUDE_DIR, '.claude.json');
+  const result = cli(['bench', '--project', PROJECT, '--dataset-file', DATASET, '--instances', 'alpha-fail,beta-ok', '--work', work, '--hb', FIXTURE_HB], {
+    log: path.join(TMP, 'calls-trust.jsonl'), env: { HB_BENCH_FIXTURE_TRUST_LOG: trustLog },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const report = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
+  assert.match(report, /\| alpha-fail \| harness \| unresolved \|/, 'one arm fails');
+  const runs = fs.readFileSync(trustLog, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(new Set(runs.map((r) => path.basename(path.dirname(r.cwd)))), new Set(['alpha-fail', 'beta-ok']));
+  for (const { cwd, workflow, projects } of runs) {
+    assert.deepEqual(Object.keys(projects ?? {}), [cwd], `${workflow} in ${cwd}`);
+    assert.equal(projects[cwd].hasTrustDialogAccepted, true);
+  }
+  // The file was hb's own, so nothing is left of it once both arms ended; the person's file is untouched.
+  assert.equal(fs.existsSync(file), false);
+  const realAfter = fs.existsSync(REAL_CLAUDE_JSON) ? fs.readFileSync(REAL_CLAUDE_JSON, 'utf8') : null;
+  if (realAfter !== null) {
+    const stray = Object.keys(JSON.parse(realAfter).projects ?? {}).filter((key) => key.startsWith(fs.realpathSync(TMP)) || key.startsWith(TMP));
+    assert.deepEqual(stray, []);
+  }
 });

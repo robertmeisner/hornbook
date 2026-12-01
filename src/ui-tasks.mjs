@@ -1,0 +1,103 @@
+// DH-1262: the read-only Tasks view of hb ui. The selected project's tasks are a compact list grouped by stage, each row
+// with its stable id link, title, stage chip and why it waits, beside one task's detail pane: the task a stable address
+// `/p/<project>/task/<id>` names, else the first task that needs a person. The list is one `list` read; the pane reads the
+// task with `show`, its code-subject findings and its receipt history, all at the page's pinned ledger revision.
+import { escapeHtml as esc, taskRuns } from './ui-workflows.mjs';
+
+const STAGES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
+const REASON_MAX = 100;
+
+export const TASKS_STYLE = `
+.tasks-view{display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px;align-items:start}
+.task-list{position:sticky;top:72px;max-height:calc(100vh - 104px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.stage-group summary{display:flex;align-items:center;gap:8px;padding:4px 8px;cursor:pointer;list-style:none;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.stage-group summary::-webkit-details-marker{display:none}
+.stage-group summary .badge{margin-left:auto;background:var(--panel-2);color:var(--muted)}
+.task-rows{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:2px}
+.task-row{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:7px 10px;border-radius:8px;font-size:13px;line-height:1.35}
+.task-row:hover{background:var(--panel-2)}
+.task-row.selected{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.task-row .task-link{font-weight:650;text-decoration:none}
+.task-row .task-link::after{content:"";position:absolute;inset:0;border-radius:8px}
+.row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row-reason{grid-column:2/-1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.stage-chip{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border-radius:999px;background:var(--panel-2);font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap}
+.stage-chip::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dot)}
+.stage-chip[data-stage=REFINING]{--dot:#d97706}.stage-chip[data-stage=READY]{--dot:#0d9488}.stage-chip[data-stage=IMPLEMENTING]{--dot:#2563eb}.stage-chip[data-stage=REVIEW]{--dot:#7c3aed}.stage-chip[data-stage=VERIFY]{--dot:#0891b2}.stage-chip[data-stage=ACCEPTANCE]{--dot:#c2410c}.stage-chip[data-stage=DONE]{--dot:#16a34a}
+.task-pane{min-width:0}
+.task-pane .detail{max-width:none}
+@media (max-width:1100px){.tasks-view{grid-template-columns:1fr}.task-list{position:static;max-height:none}}
+`;
+
+// The Needs you outcome and result when the task has one, else its condition, else its claimant.
+export function waitingReason(task, needs) {
+  const item = needs.find((n) => n.id === task.id);
+  return item ? `${item.outcome}: ${item.result}` : task.condition || (task.claimant ? `claimed by ${task.claimant}` : '');
+}
+
+// At most `max` characters; a longer text is cut and ends in an ellipsis. The full text is only in the detail pane.
+export const cut = (text, max = REASON_MAX) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+function criterionLine(item) {
+  return `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${esc(item.text)}</li>`;
+}
+
+// One task's detail as cards: description, open questions, notes, criteria, open findings, review and code-review advice,
+// receipt history and workflow runs.
+function taskPane(project, id, read, ctx) {
+  const show = read(['show', id, '--ref', project.ledger, '--no-fetch']);
+  const code = read(['findings', id, '--subject', 'code', '--ref', project.ledger, '--no-fetch']);
+  const history = read(['history', id, '--ref', project.ledger, '--no-fetch']);
+  const open = [...(show.derived?.open?.task ?? []), ...(show.derived?.open?.code ?? []), ...(show.derived?.open?.owed ?? [])];
+  const advice = show.derived?.advice ?? [];
+  const findings = open.length ? open.map((f) => `<li class="finding"><span class="severity">${esc(f.severity ?? 'finding')}</span>${esc(f.receipt ?? '')}#${esc(f.finding ?? '')} ${esc(f.text ?? '')}</li>`).join('')
+    : '<li class="empty">No open findings.</li>';
+  const adviceList = advice.length ? advice.map((f) => `<li class="advice-item"><span class="severity">advice</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('') : '<li class="empty">No review advice.</li>';
+  const codeAdvice = (code.advice ?? []).length ? code.advice.map((f) => `<li class="advice-item"><span class="severity">code</span>${esc(f.receipt ?? '')}#${esc(f.id ?? '')} ${esc(f.text ?? '')}</li>`).join('') : '<li class="empty">No code-review advice.</li>';
+  const rows = (history.history ?? []).length ? history.history.map((r) => `<li class="history-row"><span class="type">${esc(r.type)}</span><span class="who">${esc(r.actor?.id ?? '')}</span> <span class="outcome">${esc(r.outcome ?? '')}</span> <span class="who">${esc(r.at ?? '')}</span></li>`).join('') : '<li class="empty">No receipts.</li>';
+  const criteria = (show.sections?.acceptance ?? []).map(criterionLine).join('');
+  const key = encodeURIComponent(project.key);
+  const taskId = encodeURIComponent(show.id);
+  return `<h1>${esc(show.id)} ${esc(show.meta?.title ?? '')}</h1>
+<p class="lead">${esc(show.derived?.stage ?? '')}${show.derived?.condition ? ` (${esc(show.derived.condition)})` : ''}</p>
+<p class="stable">Stable link: <a class="stable-link" href="/p/${key}/task/${taskId}">/p/${key}/task/${taskId}</a></p>
+<div class="detail">
+<section><h2>Description</h2><p>${esc(show.sections?.description ?? '')}</p></section>
+<section><h2>Open questions</h2><p>${esc(show.sections?.questions || 'No open questions.')}</p></section>
+<section><h2>Implementation notes</h2><p>${esc(show.sections?.notes || 'No notes.')}</p></section>
+<section><h2>Acceptance criteria</h2><ul class="criteria">${criteria || '<li class="empty">No criteria.</li>'}</ul></section>
+<section><h2>Open findings</h2><ul class="findings">${findings}</ul></section>
+<section><h2>Review advice</h2><ul class="advice">${adviceList}</ul></section>
+<section><h2>Code-review advice</h2><ul class="advice">${codeAdvice}</ul></section>
+<section><h2>History</h2><ul class="history">${rows}</ul></section>
+${taskRuns(project, show.id, ctx)}
+</div>`;
+}
+
+// project: { key, name, ledger, needsYou }; read: the page's pinned task read; selected: a task id or null (the first
+// task that needs a person); ctx: the page context the workflow-runs card reads.
+export function tasksView(project, { read, selected, ctx }) {
+  const key = encodeURIComponent(project.key);
+  const needs = project.needsYou ?? [];
+  const tasks = read(['list', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
+  const id = selected ?? needs[0]?.id ?? null;
+  const groups = new Map(STAGES.map((s) => [s, []]));
+  for (const t of tasks) {
+    if (!groups.has(t.stage)) groups.set(t.stage, []);
+    groups.get(t.stage).push(t);
+  }
+  const row = (t) => {
+    const on = t.id === id;
+    const reason = cut(waitingReason(t, needs));
+    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}><a class="task-link" href="/p/${key}/task/${encodeURIComponent(t.id)}">${esc(t.id)}</a><span class="row-title">${esc(t.title ?? '')}</span><span class="stage-chip" data-stage="${esc(t.stage)}">${esc(t.stage)}</span>${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
+  };
+  // Done is folded unless it holds the selected task, so a long history does not push the open work away.
+  const list = [...groups].filter(([, items]) => items.length).map(([stage, items]) =>
+    `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} <span class="badge">${items.length}</span></summary><ul class="task-rows">${items.map(row).join('')}</ul></details>`).join('');
+  const pane = id ? taskPane(project, id, read, ctx)
+    : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
+  return `<div class="tasks-view">
+<nav class="task-list" aria-label="Tasks of ${esc(project.name)}">${list || '<p class="empty">No tasks on the ledger.</p>'}</nav>
+<article class="task-pane">${pane}</article>
+</div>`;
+}

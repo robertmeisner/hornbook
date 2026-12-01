@@ -372,7 +372,7 @@ test('in-run gate passes on an activated project, including CRLF checkouts, and 
 
 test('read-guard denies unbounded reads of large files only', () => {
   const big = path.join(tmp, 'big.txt');
-  fs.writeFileSync(big, 'x\n'.repeat(600));
+  fs.writeFileSync(big, 'x\n'.repeat(2100));
   const small = path.join(tmp, 'small.txt');
   fs.writeFileSync(small, 'x\n');
   const hook = (input) => spawnSync(process.execPath, [path.join(components('hb-read-guard'), 'hooks/guard.mjs')], { input: JSON.stringify({ tool_input: input }), encoding: 'utf8', windowsHide: true });

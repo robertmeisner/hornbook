@@ -164,7 +164,9 @@ test('two projects show one switcher that moves every view to the chosen project
   assert.match(help, /<option value="\/p\/shop-b\/help">shop &amp; &lt;b&gt; \(rel-1\)<\/option>/);
   const task = await readAt(new URL('/p/shop-b/task/DH-1', url).toString());
   assert.equal((task.match(/id="project-switcher"/g) ?? []).length, 1, 'a task detail keeps the switcher');
-  assert.match(task, /<option value="\/p\/shop-b\/backlog" selected>/, 'the switcher names the task detail project');
+  // DH-1262: a task page is part of Tasks, so the switcher moves it to the chosen project's Tasks.
+  assert.match(task, /<option value="\/p\/shop-b\/tasks" selected>/, 'the switcher names the task detail project');
+  assert.match(task, /<option value="\/p\/lab\/tasks">/, 'the switcher keeps Tasks for the other project');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });
@@ -229,14 +231,14 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   assert.equal(await run, 0);
 });
 
-test('the Backlog, task and Help pages stay one self-contained document with no outside asset', async (t) => {
+test('the Backlog, Tasks, task and Help pages stay one self-contained document with no outside asset', async (t) => {
   const box = boxFor('selfcontained');
   const dir = install(backlogFixture(), { name: 'shop' });
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  for (const view of ['backlog', 'task/DH-1', 'decisions', 'workflows', 'help']) {
+  for (const view of ['backlog', 'tasks', 'task/DH-1', 'decisions', 'workflows', 'help']) {
     const body = await readAt(new URL(`/p/shop/${view}`, url).toString());
     assert.ok(!/@import/.test(body), `${view}: no @import`);
     assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);
@@ -705,7 +707,7 @@ test('the navigation names the Improvements view after Board, with Help in the f
 const textOf = (html) => html.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const section = (body, re, what) => { const found = re.exec(body); assert.ok(found, `the page has ${what}`); return found[1]; };
 
-test('the sidebar nav follows the mockup order with the Backlog current after Board, Overview and Tasks inactive, and Help in the footer', async (t) => {
+test('the sidebar nav follows the mockup order with the Backlog current after Board, Overview inactive, and Help in the footer', async (t) => {
   const box = boxFor('nav-order');
   const dir = install(shopFixture(), { name: 'shop' });
   const out = output();
@@ -715,10 +717,11 @@ test('the sidebar nav follows the mockup order with the Backlog current after Bo
   const body = await readAt(new URL('/p/shop/backlog', url).toString());
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
-  // DH-1261: Board is its own view at /board; the Backlog follows it under its own name until DH-1262 makes it Tasks.
+  // DH-1261: Board is its own view at /board; the Backlog follows it under its own name. DH-1262 makes Tasks a link.
   assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Board', 'Backlog', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Improvements'], 'the nav reads in the mockup order');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Backlog'], 'the Backlog is the current entry');
-  assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), ['Overview', 'Tasks'], 'Overview and Tasks are not links yet');
+  assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), ['Overview'], 'Overview is not a link yet');
+  assert.match(nav, /<a class="section-link" href="\/p\/shop\/tasks">/, 'Tasks links its own view');
   assert.match(nav, /<a class="section-link on" href="\/p\/shop\/backlog">/, 'the Backlog keeps its address');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/board">/, 'Board links its own view');
   assert.ok(!nav.includes('Help'), 'Help is not in the nav');

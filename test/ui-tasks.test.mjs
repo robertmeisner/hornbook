@@ -1,0 +1,125 @@
+// DH-1262: the read-only Tasks view of hb ui: the project's tasks as a list grouped by stage, each row with its stable
+// id link, title, stage chip and a waiting reason cut to 100 characters, beside the chosen task's detail pane. Two
+// fixture projects are served once over loopback: shop (a detail task with a long material question, a claimed task, a
+// READY task and one waiting for PO approval) and calm (nothing waits for a person).
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+
+const QUESTION = `Long-Question-Start ${'which of the two layouts should the owner pick for the list and the pane '.repeat(3)}Long-Question-End`;
+
+// Sets one material open question on a task and saves it, so the task waits for a person.
+function ask(project, id, text) {
+  const file = taskPath(project, id);
+  const raw = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  fs.writeFileSync(file, `${raw.trimEnd()}\n\n## Open Questions\n\n<!-- SECTION:HB_QUESTIONS:BEGIN -->\n- [ ] ${text}\n<!-- SECTION:HB_QUESTIONS:END -->\n`);
+  task(project, ['save', id, '--json'], { as: 'claude:coord' });
+}
+
+// DH-1 REFINING with a description, an open finding, receipts and the long material question; DH-2 claimed by
+// codex:w2; DH-3 READY; DH-4 REFINING, waiting for PO approval.
+const shopFixture = () => snapshot('ui-tasks-shop', () => {
+  const p = setup(4);
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'ui-tasks-receipts-'));
+  refine(p.project, 'DH-1', 'claude:coord', { description: 'Detail-Description-Marker' });
+  const grill = path.join(dir, 'g.json');
+  fs.writeFileSync(grill, JSON.stringify({ findings: [{ id: 'F1', severity: 'blocker', text: 'Open-Finding-Marker' }] }));
+  task(p.project, ['record', 'DH-1', 'grill', '--file', grill], { as: 'claude:reviewer' });
+  ask(p.project, 'DH-1', `material: owner: ${QUESTION}`);
+  makeReady(p.project, 'DH-2');
+  task(p.project, ['claim', 'DH-2'], { as: 'codex:w2' });
+  makeReady(p.project, 'DH-3');
+  const clean = path.join(dir, 'g4.json');
+  fs.writeFileSync(clean, JSON.stringify({ findings: [] }));
+  task(p.project, ['record', 'DH-4', 'grill', '--file', clean], { as: 'claude:reviewer' });
+  return p;
+});
+
+// One READY task: nothing waits for a person.
+const calmFixture = () => snapshot('ui-tasks-calm', () => {
+  const p = setup(1);
+  makeReady(p.project, 'DH-1');
+  return p;
+});
+
+const decode = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+const part = (body, re, what) => { const found = re.exec(body); assert.ok(found, `the page has ${what}`); return found[1]; };
+const listOf = (body) => part(body, /<nav class="task-list"[^>]*>([\s\S]*?)<\/nav>/, 'a task list');
+const paneOf = (body) => part(body, /<article class="task-pane">([\s\S]*?)<\/article>/, 'a detail pane');
+const groups = (list) => [...list.matchAll(/<details class="stage-group" data-stage="([^"]+)"[^>]*><summary>([^<]*) <span class="badge">(\d+)<\/span><\/summary><ul class="task-rows">([\s\S]*?)<\/ul><\/details>/g)]
+  .map(([, stage, label, count, rows]) => ({ stage, label, count: Number(count), rows }));
+const rows = (list) => [...list.matchAll(/<li class="task-row( selected)?"[^>]*><a class="task-link" href="([^"]+)">([^<]+)<\/a><span class="row-title">([^<]*)<\/span><span class="stage-chip" data-stage="([^"]+)">([^<]+)<\/span>(?:<span class="row-reason">([^<]*)<\/span>)?<\/li>/g)]
+  .map(([, selected, href, id, title, chipStage, chip, reason]) => ({ selected: Boolean(selected), href, id, title, chipStage, chip, reason: reason === undefined ? null : decode(reason) }));
+const navEntry = (body, label) => part(body, new RegExp(`(<(?:a|span) class="section-link[^"]*"[^>]*>(?:(?!<\\/?(?:a|span) class="section-link)[\\s\\S])*?${label}<\\/(?:a|span)>)`), `a ${label} nav entry`);
+
+test('the Tasks view lists tasks by stage with links, chips and cut waiting reasons, and pairs each task with its detail pane', async (t) => {
+  const box = boxFor('tasks');
+  const shop = install(shopFixture(), { name: 'shop' });
+  const calm = install(calmFixture(), { name: 'calm' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [shop, calm], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const at = (route) => readAt(new URL(route, url).toString());
+
+  // Criterion 1: /p/shop/tasks lists every task in its stage group.
+  const tasks = await at('/p/shop/tasks');
+  const list = listOf(tasks);
+  const stages = groups(list);
+  assert.deepEqual(stages.map((g) => [g.stage, g.label, g.count]), [['REFINING', 'REFINING', 2], ['READY', 'READY', 1], ['IMPLEMENTING', 'IMPLEMENTING', 1]], 'tasks sit in stage groups, in stage order');
+  const all = rows(list);
+  assert.deepEqual(all.map((r) => r.id).sort(), ['DH-1', 'DH-2', 'DH-3', 'DH-4'], 'every task has one row');
+  for (const g of stages) for (const r of rows(g.rows)) {
+    assert.equal(r.href, `/p/shop/task/${r.id}`, `${r.id}: the id links its stable address`);
+    assert.equal(r.chipStage, g.stage, `${r.id}: the stage chip names its group`);
+    assert.equal(r.chip, g.stage);
+    assert.match(r.title, /^Task \d$/, `${r.id}: the row shows the title`);
+  }
+  const byId = Object.fromEntries(all.map((r) => [r.id, r]));
+  const reason = byId['DH-1'].reason;
+  assert.ok(reason, 'the task waiting on a material question shows a reason');
+  assert.ok(reason.length <= 100, `the reason is at most 100 characters (${reason.length})`);
+  assert.ok(reason.endsWith('…'), 'the cut reason ends in an ellipsis');
+  assert.match(reason, /^Decision: Long-Question-Start/, 'the reason is the Needs you outcome and result');
+  assert.ok(!list.includes('Long-Question-End'), "the question's full text is absent from the list");
+  assert.equal(byId['DH-2'].reason, 'claimed by codex:w2', 'a task with no Needs you item names its claimant');
+  assert.equal(byId['DH-3'].reason, null, 'a READY task that waits for nobody shows no reason');
+  assert.equal(byId['DH-4'].reason, 'PO approval: Task 4');
+  // The default pane is the first task that needs a person, marked selected; a project with none shows a note.
+  assert.deepEqual(all.filter((r) => r.selected).map((r) => r.id), ['DH-1'], 'the first Needs you task is selected');
+  assert.match(paneOf(tasks), /<h1>DH-1 Task 1<\/h1>/, 'its pane opens beside the list');
+  const quiet = await at('/p/calm/tasks');
+  assert.equal(rows(listOf(quiet)).filter((r) => r.selected).length, 0, 'nothing is selected when nobody is needed');
+  assert.match(paneOf(quiet), /No task needs a person/, 'the empty pane says so');
+
+  // Criterion 2: /p/shop/task/DH-1 holds the list and the detail pane together.
+  const detail = await at('/p/shop/task/DH-1');
+  const detailRows = rows(listOf(detail));
+  assert.equal(detailRows.length, 4, 'the task page holds the whole list');
+  assert.deepEqual(detailRows.filter((r) => r.selected).map((r) => r.id), ['DH-1'], "DH-1's row is selected");
+  assert.match(detail, /<li class="task-row selected" aria-current="page"><a class="task-link" href="\/p\/shop\/task\/DH-1">/);
+  const pane = paneOf(detail);
+  assert.ok(pane.includes('Detail-Description-Marker'), 'the pane shows the description');
+  assert.ok(pane.includes('It works'), 'the pane shows the criteria');
+  assert.ok(pane.includes('Open-Finding-Marker'), 'the pane shows the open finding');
+  assert.match(pane, /<section><h2>History<\/h2><ul class="history"><li class="history-row"><span class="type">/, 'the pane shows the receipt history');
+  assert.ok(pane.includes('grill'));
+  assert.ok(pane.includes(QUESTION), 'the pane shows the full long question');
+  assert.match(pane, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">\/p\/shop\/task\/DH-1<\/a>/, 'the stable link and its text stay');
+  const other = await at('/p/shop/task/DH-3');
+  assert.deepEqual(rows(listOf(other)).filter((r) => r.selected).map((r) => r.id), ['DH-3'], 'the addressed task is the one selected');
+  assert.ok(!paneOf(other).includes('Long-Question-End'), "another task's pane shows its own data");
+
+  // Criterion 3: the sidebar's Tasks entry is a link marked on for both addresses; Board is not on the task page.
+  for (const body of [tasks, detail]) {
+    assert.match(navEntry(body, 'Tasks'), /^<a class="section-link on" href="\/p\/shop\/tasks">/, 'Tasks is a link marked on');
+    assert.match(navEntry(body, 'Board'), /^<a class="section-link" href=/, 'Board is not marked on');
+  }
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});

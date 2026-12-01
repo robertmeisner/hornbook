@@ -449,8 +449,9 @@ test('SIGTERM ends the running check, releases the slot after its tree stopped, 
 
 // The release waits in its own process without reaping, so each holder is a helper process, and the supervisor it records
 // is a child of this test, which ends and reaps it. The wait is then decided by the variable: the 5000 ms default gives
-// neither a 100 ms release that returns within 2500 ms nor a release that outlasts it and still removes the slot. The
-// release's custody scan reads HB_TEST_PROC_ROOT, so it reads an empty list instead of the machine's churning /proc.
+// neither a 100 ms release that returns in under half the time a default release takes in the same run, nor a release that
+// outlasts it and still removes the slot. The release's custody scan reads HB_TEST_PROC_ROOT, so it reads an empty list
+// instead of the machine's churning /proc.
 test('HB_TEST_HEAVY_CHECK_STOP_WAIT_MS decides how long a release waits for the check tree to stop', async () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-stop-wait-'));
   const procs = path.join(dir, 'proc');
@@ -484,11 +485,12 @@ test('HB_TEST_HEAVY_CHECK_STOP_WAIT_MS decides how long a release waits for the 
     return held;
   };
   try {
+    // No variable: the 5000 ms default, with its supervisor running throughout; it runs beside the others and keeps the slot.
+    const byDefault = start('default', '');
     // 100 ms: the supervisor runs throughout, so the release gives up quickly and keeps the slot.
     const short = start('short', 100);
     const kept = await short.done;
     assert.deepEqual([kept.status, kept.slot, kept.supervised, kept.released], [0, 1, true, false], kept.stderr);
-    assert.ok(kept.ms < 2500, `a release given 100 ms took ${kept.ms} ms`);
     assert.equal(alive(short.supervisor.pid), true);
     assert.deepEqual(fs.readdirSync(lockDir(short.home)), [slotName(1)]);
     // 20000 ms: the supervisor ends 6 s after the release began, so the release outlasts the 5000 ms default and succeeds.
@@ -500,6 +502,11 @@ test('HB_TEST_HEAVY_CHECK_STOP_WAIT_MS decides how long a release waits for the 
     assert.deepEqual([freed.status, freed.slot, freed.supervised, freed.released], [0, 1, true, true], freed.stderr);
     assert.ok(freed.ms > 5000, `a release given 20000 ms took ${freed.ms} ms`);
     assert.deepEqual(fs.readdirSync(lockDir(long.home)), []);
+    const waitedDefault = await byDefault.done;
+    assert.deepEqual([waitedDefault.status, waitedDefault.slot, waitedDefault.supervised, waitedDefault.released], [0, 1, true, false], waitedDefault.stderr);
+    // Still proves the 100 ms release did not wait the 5000 ms default: one that did would take as long as the default
+    // release measured in this run. Both are measured here, so a busy machine stretches the bound too; no fixed ceiling.
+    assert.ok(waitedDefault.ms > 2 * kept.ms, `a release given 100 ms took ${kept.ms} ms, the default one ${waitedDefault.ms} ms`);
   } finally { for (const h of holders) { stop(h.supervisor); stop(h.child); } }
 });
 
@@ -590,7 +597,9 @@ test("the heavy-check wait is outside the check's own time limit", async () => {
       assert.doesNotMatch(rb.stderr, /timed out/);
       const eb = evidence(b.out)[0];
       assert.deepEqual([eb.exitCode, eb.timedOut, eb.step], [0, undefined, 'post-fix']);
-      assert.ok(Number.isInteger(eb.durationMs) && eb.durationMs >= 0 && eb.durationMs < LIMIT_S * 1000, JSON.stringify(eb));
+      // Still proves the slot wait is not counted in the check's recorded duration: one that counted it would be at least
+      // the wait the gate reported in this run (shown rounded to 0.1 s, hence the 0.05 s); no fixed ceiling on elapsed time.
+      assert.ok(Number.isInteger(eb.durationMs) && eb.durationMs >= 0 && (Number(waited[1]) - 0.05) * 1000 > eb.durationMs, `${JSON.stringify(eb)}\n${rb.stderr}`);
       assert.ok(marks(path.join(b.repo, 'b.log')).start >= marks(path.join(a.repo, 'a.log')).end);
       assert.deepEqual(fs.readdirSync(lockDir(home)), [], `${ra.stderr}\n---\n${rb.stderr}`);
     } finally { stop(gb.child); }

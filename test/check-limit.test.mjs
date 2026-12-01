@@ -1439,7 +1439,12 @@ test('the runner takes a slot unless it is named admitted, names its test proces
     return { child, stderr: () => stderr, done: new Promise((resolve) => child.on('exit', (status) => resolve({ status, stderr }))) };
   };
   // Not named admitted: the run waits while the only slot is held, and starts its tests only after the holder lets go.
-  const waiting = launch('waits');
+  // Its release confirms its finished test processes are gone by a custody scan; on the machine's whole /proc another
+  // suite's process churn can interrupt every scan for the release's 5 s and keep the slot, so the scan reads an empty
+  // process list, which is what the runner's custody holds once its tests have exited: no machine load decides it.
+  const procRoot = path.join(dir, 'proc');
+  fs.mkdirSync(procRoot);
+  const waiting = launch('waits', { HB_TEST_PROC_ROOT: procRoot });
   try {
     await waitFor(() => waiting.stderr().includes('waiting for a slot'), 'the runner to wait for the slot');
     assert.deepEqual(probed(probe), [], 'no test started while the slot was held');

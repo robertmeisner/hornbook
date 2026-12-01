@@ -115,6 +115,17 @@ test('admission fixture counts a measured wait only where one was measured, by s
   assert.deepEqual([wait('lane').eligible, wait('lane').measured, wait('lane').totalMs], [1, 1, 300]);
   const row = rows(w, 'timing.wait.ms').find((r) => r.dimensions.source === 'build' && r.cohort === 'unknown');
   assert.deepEqual([row.value, row.sampleSize, row.eligibleCount, row.sourceCoverage], [700, 1, 2, 'partial']);
+  // The lane's measured wait is reported in its row, under the no-model cohort.
+  const lane = rows(w, 'timing.wait.ms').find((r) => r.dimensions.source === 'lane' && !r.dimensions.since);
+  assert.deepEqual([lane.cohort, lane.value, lane.sampleSize, lane.eligibleCount, lane.sourceCoverage], ['none', 300, 1, 1, 'complete']);
+});
+
+test('a window with only a lane check lists its wait source once', () => {
+  const f = fixture('lane-only');
+  f.host('lane-run', 1, { at: '2026-11-02T09:00:00Z', durationMs: 10, wait: { state: 'measured', ms: 300 } });
+  const w = window(f.project);
+  assert.equal(w.timing.waits.filter((x) => x.source === 'lane' && !x.dimensions.since).length, 1);
+  assert.equal(rows(w, 'timing.wait.ms').find((r) => r.dimensions.source === 'lane' && !r.dimensions.since).value, 300);
 });
 
 test('rerun fixture totals each actual named rerun once, the failed solo included', () => {

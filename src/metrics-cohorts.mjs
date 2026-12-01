@@ -150,7 +150,9 @@ export function cohortWindow(sources, window, by) {
     const rest = part({ ...sources, ...noLedger, hostTiming: null,
       runs: sources.runs.filter((r) => mine(r.cohort)),
       reliability: { ...sources.reliability, incidents: sources.reliability.incidents.filter((i) => mine(cohortOfIncident(c, i))) } },
-    (row) => ['run', 'step'].includes(observedKind(row.measureId)), { cohort: key });
+    // A run partition has no host checks: its empty lane and integration wait entries would only shadow the real ones below.
+    (row) => ['run', 'step'].includes(observedKind(row.measureId)) && !(row.measureId === 'timing.wait.ms' && !row.eligibleCount), { cohort: key });
+    if (rest.timing?.waits) rest.timing.waits = rest.timing.waits.filter((w) => w.eligible);
     merge(out, rest, { cohort: key });
   }
   // Tasks: every task the ledger or a build names, in the cohort of its builds and the size class of its text.
@@ -174,8 +176,9 @@ export function cohortWindow(sources, window, by) {
     part({ ...sources, ...noRuns, lane: null, hostTiming: null, ledger: readable ? ledgerOf(ledger, tasks) : ledger },
       (row) => observedKind(row.measureId) === 'task', { cohort, size });
   }
-  // No model work: lane failures, and the checks the lane and integration runs executed themselves.
-  const rest = part({ ...sources, ...noRuns, ledger: null }, (row) => observedKind(row.measureId) === 'none' || row.measureId === 'timing.suite.ms', { cohort: 'none' });
+  // No model work: lane failures, and what the lane and integration runs executed themselves: their check times, slot waits and reruns.
+  const HOST = new Set(['timing.suite.ms', 'timing.wait.ms', 'timing.rerun.ms']);
+  const rest = part({ ...sources, ...noRuns, ledger: null }, (row) => observedKind(row.measureId) === 'none' || HOST.has(row.measureId), { cohort: 'none' });
   merge(out, { timing: rest.timing }, { cohort: 'none' });
   out.cohorts = cohorts;
   return out;

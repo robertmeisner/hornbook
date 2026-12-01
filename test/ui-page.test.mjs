@@ -201,8 +201,9 @@ test('the Help view keeps its named sections, rerun command and checkout command
   assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
   const words = pane.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
   // 550 since DH-1228: each registered view adds one Help sentence (DH-1256), so the budget grows with the views;
-  // 575 since DH-1231 adds the Setup view's sentence (21 words) beside DH-1262's Tasks sentence.
-  assert.ok(words < 575, `the Help pane stays under 575 words (${words})`);
+  // 575 since DH-1231 adds the Setup view's sentence (21 words) beside DH-1262's Tasks sentence; 600 since DH-1234
+  // adds the Connections view's sentence (21 words).
+  assert.ok(words < 600, `the Help pane stays under 600 words (${words})`);
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -719,13 +720,16 @@ test('the sidebar nav follows the mockup order with the Backlog current after Bo
   const body = await readAt(new URL('/p/shop/backlog', url).toString());
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
-  // DH-1261: Board is its own view at /board; the Backlog follows it under its own name. DH-1262 makes Tasks a link.
-  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Board', 'Backlog', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
+  // DH-1261: Board is its own view at /board; the Backlog follows it under its own name. DH-1262 makes Tasks a link, and
+  // DH-1234 adds Connections after it.
+  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Board', 'Backlog', 'Tasks', 'Connections', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Backlog'], 'the Backlog is the current entry');
   assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), ['Overview'], 'Overview is not a link yet');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/tasks">/, 'Tasks links its own view');
   assert.match(nav, /<a class="section-link on" href="\/p\/shop\/backlog">/, 'the Backlog keeps its address');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/board">/, 'Board links its own view');
+  assert.match(nav, /<a class="section-link" href="\/p\/shop\/connections">/, 'Connections links its own view');
+  assert.match(await readAt(new URL('/p/shop/connections', url).toString()), /<svg class="conn-graph"[\s\S]*<a class="node" href="\/p\/shop\/task\//, 'and its route draws the diagram');
   assert.ok(!nav.includes('Help'), 'Help is not in the nav');
   const foot = section(body, /<footer class="side-foot">([\s\S]*?)<\/footer>/, 'a sidebar footer');
   assert.ok(foot.includes(`127.0.0.1:${new URL(url).port}`), 'the footer names the page address');

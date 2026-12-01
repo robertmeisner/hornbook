@@ -105,20 +105,23 @@ function decisionCard(project, data, d) {
   });
 }
 
+// One receipt as a closed row: the kind, task, recorder and time show; the words, source and version show when opened.
+const record = (cls, label, summary, more) => `<li class="record ${cls}"><details class="record-more"><summary><span class="type">${esc(label)}</span>${summary}</summary>${more}</details></li>`;
+
 function rowItem(project, data, row) {
   const task = knownTask(project, data, row.task);
   const at = `<span class="who">${esc(text(row.at))}</span>`;
   const by = `<span class="who">recorded by ${esc(row.actor)}</span>`;
   if (row.kind === 'interpretation') {
     const given = row.done !== undefined ? `<p><strong>Done:</strong> ${esc(text(row.done))}</p>` : `<p><strong>Criterion ${esc(text(row.criterion))}:</strong> ${esc(text(row.answer))}</p>`;
-    return `<li class="record answer"><span class="type">Answer</span>${task} ${by} ${at}<p><strong>Question:</strong> ${esc(text(row.question))}</p>${given}<p class="who">answered task version ${esc(text(row.taskVersion).slice(0, 12))}</p></li>`;
+    return record('answer', 'Answer', `${task} ${by} ${at}`, `<p><strong>Question:</strong> ${esc(text(row.question))}</p>${given}<p class="who">answered task version ${esc(text(row.taskVersion).slice(0, 12))}</p>`);
   }
   const label = row.kind === 'po-decision' ? (LABELS[row.outcome] ?? 'PO decision') : (LABELS[row.outcome] ?? 'Owner decision');
   const decided = row.said
     ? `<p class="said"><strong>${esc(text(row.said.person))}</strong> said: <q>${esc(text(row.said.words))}</q></p><p class="who">source: ${esc(text(row.said.source))}</p>`
     : `<p class="said">Channel: ${esc(text(row.channel))}</p>`;
   const version = row.taskVersion ? `<p class="who">task version ${esc(text(row.taskVersion).slice(0, 12))}</p>` : '';
-  return `<li class="record decision-row"><span class="type">${esc(label)}</span>${task} ${by} ${at}${decided}${version}</li>`;
+  return record('decision-row', label, `${task} ${by} ${at}`, `${decided}${version}`);
 }
 
 function decisionsView(project, data) {
@@ -158,10 +161,25 @@ ${body}
 </div>`;
 }
 
+const DECISIONS_STYLE = `
+.records{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.record+.record{border-top:1px solid var(--line)}
+.record-more summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:8px 12px;cursor:pointer;list-style:none}
+.record-more summary::-webkit-details-marker{display:none}
+.record-more summary::before{content:"";flex:none;width:6px;height:6px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(-45deg);transition:transform .15s}
+.record-more[open] summary::before{transform:rotate(45deg)}
+.record-more summary:hover,.record-more[open]{background:var(--panel-2)}
+.record-more summary .who:last-child{margin-left:auto}
+.record-more>p{margin:0;padding:0 12px 8px 28px;white-space:pre-line}
+.record .type{padding:1px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600}
+.record .who,.decision-card .relation{color:var(--muted);font-size:12px}
+.decision-card .relation{order:5}
+`;
+
 // DH-1228's Decisions view (DH-1256): it reads receipts through the page's verified task script. A missing decision
 // throws `no decision <id>`, which the request handler answers with 404.
 export const DECISIONS_VIEW = {
-  id: 'decisions', label: 'Decisions', on: ['decisions', 'decision'], keepOnSwitch: true,
+  id: 'decisions', label: 'Decisions', on: ['decisions', 'decision'], keepOnSwitch: true, style: DECISIONS_STYLE,
   icon: '<svg class="icon decisions" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="1.75" width="10.5" height="12.5" rx="2.2"/><path d="m5.5 7.6 1.7 1.7 3.3-3.4M5.5 11.5h5"/></svg>',
   help: '<strong>Decisions</strong> reads recorded project decisions and recorded approvals, acceptances, rejections and answers.',
   route: ({ project, parts }) => {

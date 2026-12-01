@@ -9,7 +9,8 @@ import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { badge, bar, chip, escapeHtml as esc, table } from './ui-components.mjs';
+import { badge, bar, chip, escapeHtml as esc, stableLink, table } from './ui-components.mjs';
+import { artifactView, DETAIL_STYLE, runDetail } from './ui-run-detail.mjs';
 
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100 };
@@ -342,13 +343,34 @@ function summarize(drawn, ctx, record = null) {
   };
 }
 
+// The task an Archon run is for: its launch row in the journal, else the task its message names.
+const runTask = (run, journal) => journal.launches.get(run.id)?.task ?? /^Backlog task (\S+)/.exec(run.user_message ?? '')?.[1] ?? null;
+
+// DH-1234: each task's newest active run as `running`, or `waiting` when Archon has paused it at its decision wait, from
+// the journal and console list this view reads. `unavailable` names each failing source; then no state is known. A
+// checkout with no registered codebase has no live runs, so that is not a failure.
+export async function taskRunStates(project, ctx) {
+  const journal = readJournal(project.dir);
+  const live = await liveRuns(project, ctx, journal);
+  const unavailable = live.legacy ? [{ source: 'Archon console', reason: 'it is a 0.14.0 console, which this page does not read' }]
+    : live.unavailable.filter((u) => u.reason !== NO_CODEBASE);
+  const states = new Map();
+  if (unavailable.length) return { states, unavailable };
+  const active = live.runs.filter((x) => ACTIVE.has(x.status)).sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
+  for (const run of active) {
+    const task = runTask(run, journal);
+    if (task && !states.has(task)) states.set(task, run.status === 'paused' ? 'waiting' : 'running');
+  }
+  return { states, unavailable };
+}
+
 // The table rows: active runs first (newest start first), then the journal's verdict rows (newest settled first).
 function activeRows(project, ctx, active, drawnById, journal) {
   return active.map((run) => {
     const drawn = drawnById.get(run.id);
     const started = stamp(run.started_at);
     return {
-      run: run.id, attempt: null, task: journal.launches.get(run.id)?.task ?? /^Backlog task (\S+)/.exec(run.user_message ?? '')?.[1] ?? null,
+      run: run.id, attempt: null, task: runTask(run, journal),
       workflow: run.workflow_name ?? null, roundStep: drawn?.summary.roundStep ?? 'not read', elapsed: started !== null ? duration(ctx.now - started) : null,
       verdict: run.status, tokens: drawn ? drawn.summary.tokens : 'not read', usd: drawn ? drawn.summary.usd : 'not read',
       sub: `started ${run.started_at ?? 'not recorded'} · Archon: ${run.status}`,
@@ -425,12 +447,12 @@ async function workflowsView(project, ctx) {
     journal.verdicts.length > recorded.length ? `Newest ${recorded.length} of ${journal.verdicts.length} recorded runs.` : null].filter(Boolean);
   const table = `${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${runsTable(project, rows, first?.run.id)}`;
   return `<h1>Workflows ${badge(project.name)}</h1>
-<p class="lead">Run progress, verdicts and resource use of this checkout, read when you load the page; reload to refresh. A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon. A value that was never recorded says so. For logs, tools and controls open the run in Archon. ${archonLink(ctx)}</p>
+<p class="lead">Run progress, verdicts and resource use of this checkout, read when you load the page; reload to refresh. A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon. A value that was never recorded says so. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. ${archonLink(ctx)}</p>
 ${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live)}${drawn.slice(1).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
 ${first ? split(table, runPanel(project, { title: row.task ?? first.run.id.slice(0, 8), row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id)) : table}`;
 }
 
-async function runView(project, ctx, id) {
+async function runView(project, ctx, id, q) {
   if (!ID.test(id)) return null;
   const { journal, readRecord, recorded, live, active, cache, drawnById, liveById } = await readRuns(project, ctx);
   const settled = journal.verdicts.filter((v) => v.run === id).map((v) => recordedRow(v, journal, readRecord));
@@ -452,7 +474,22 @@ async function runView(project, ctx, id) {
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(id.slice(0, 8))}</p>
 <h1>${esc(first?.workflow ?? found?.workflow_name ?? 'Workflow run')} ${badge(id.slice(0, 8))}</h1>
 <p class="lead">Run ${esc(id)}. ${first ? `Hornbook verdict ${esc(first.verdict)}, duration ${esc(duration(first.durationMs) ?? 'not recorded')}, ${esc(money(first.usd) ?? 'cost not recorded')}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
-${notes(live)}${split(runsTable(project, rows, id), runPanel(project, { title, row: row ?? { run: id, workflow: found?.workflow_name, verdict: found?.status }, summary }), graph)}`;
+${stableLink(runHref(project, id))}
+${notes(live)}${split(runsTable(project, rows, id), runPanel(project, { title, row: row ?? { run: id, workflow: found?.workflow_name, verdict: found?.status }, summary }), graph)}
+${runDetail(project, id, { row: verdictRow(journal, id), readRecord, q })}`;
+}
+
+// The run's newest verdict row, with the Claude configuration its launch row names when the verdict row has none.
+function verdictRow(journal, id) {
+  const row = journal.verdicts.find((v) => v.run === id);
+  return row && { ...row, claudeConfig: row.claudeConfig ?? journal.launches.get(id)?.claudeConfig };
+}
+
+// One artifact of a run the project's journal records; it reads no console.
+function runArtifact(project, id, rel, q) {
+  if (!ID.test(id)) return null;
+  const journal = readJournal(project.dir);
+  return artifactView(project, id, rel, { row: verdictRow(journal, id), readRecord: runRecordReader(project.dir), q });
 }
 
 // The runs section of a task detail: recorded rows only (the journal), so it never waits on the console.
@@ -527,13 +564,16 @@ details.round.all-skipped{opacity:.55;border-style:dashed}details.round.all-skip
 // DH-1229's Workflows view (DH-1256): it reads the console and the journal through the page context. A run the listing
 // does not hold throws `No such run.`, which the request handler answers with 404.
 export const WORKFLOWS_VIEW = {
-  id: 'workflows', label: 'Workflows', keepOnSwitch: true, style: WORKFLOW_STYLE,
+  id: 'workflows', label: 'Workflows', keepOnSwitch: true, style: WORKFLOW_STYLE + DETAIL_STYLE,
   icon: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
-  help: '<strong>Workflows</strong> shows runs and step graphs.',
-  route: async ({ project, parts, ctx }) => {
-    if (parts[2] !== 'workflows' || !(parts.length === 3 || (parts.length === 5 && parts[3] === 'run'))) return null;
+  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts.',
+  route: async ({ project, parts, query, ctx }) => {
+    const artifact = parts.length >= 7 && parts[3] === 'run' && parts[5] === 'artifact';
+    if (parts[2] !== 'workflows' || !(parts.length === 3 || (parts.length === 5 && parts[3] === 'run') || artifact)) return null;
     if (project.error) return errorView(project, project.error);
-    const body = parts.length === 3 ? await workflowsView(project, ctx) : await runView(project, ctx, parts[4]);
+    const q = String(query?.get('q') ?? '').slice(0, 200);
+    const body = parts.length === 3 ? await workflowsView(project, ctx)
+      : artifact ? runArtifact(project, parts[4], parts.slice(6), q) : await runView(project, ctx, parts[4], q);
     if (body === null) throw new Error('No such run.');
     return body;
   },

@@ -346,13 +346,34 @@ function summarize(drawn, ctx, record = null) {
   };
 }
 
+// The task an Archon run is for: its launch row in the journal, else the task its message names.
+const runTask = (run, journal) => journal.launches.get(run.id)?.task ?? /^Backlog task (\S+)/.exec(run.user_message ?? '')?.[1] ?? null;
+
+// DH-1234: each task's newest active run as `running`, or `waiting` when Archon has paused it at its decision wait, from
+// the journal and console list this view reads. `unavailable` names each failing source; then no state is known. A
+// checkout with no registered codebase has no live runs, so that is not a failure.
+export async function taskRunStates(project, ctx) {
+  const journal = readJournal(project.dir);
+  const live = await liveRuns(project, ctx, journal);
+  const unavailable = live.legacy ? [{ source: 'Archon console', reason: 'it is a 0.14.0 console, which this page does not read' }]
+    : live.unavailable.filter((u) => u.reason !== NO_CODEBASE);
+  const states = new Map();
+  if (unavailable.length) return { states, unavailable };
+  const active = live.runs.filter((x) => ACTIVE.has(x.status)).sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
+  for (const run of active) {
+    const task = runTask(run, journal);
+    if (task && !states.has(task)) states.set(task, run.status === 'paused' ? 'waiting' : 'running');
+  }
+  return { states, unavailable };
+}
+
 // The table rows: active runs first (newest start first), then the journal's verdict rows (newest settled first).
 function activeRows(project, ctx, active, drawnById, journal) {
   return active.map((run) => {
     const drawn = drawnById.get(run.id);
     const started = stamp(run.started_at);
     return {
-      run: run.id, attempt: null, task: journal.launches.get(run.id)?.task ?? /^Backlog task (\S+)/.exec(run.user_message ?? '')?.[1] ?? null,
+      run: run.id, attempt: null, task: runTask(run, journal),
       workflow: run.workflow_name ?? null, roundStep: drawn?.summary.roundStep ?? 'not read', elapsed: started !== null ? duration(ctx.now - started) : null,
       verdict: run.status, tokens: drawn ? drawn.summary.tokens : 'not read', usd: drawn ? drawn.summary.usd : 'not read',
       sub: `started ${run.started_at ?? 'not recorded'} · Archon: ${run.status}`,

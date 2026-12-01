@@ -26,7 +26,6 @@ const TASKS_STYLE = `
 .row-reason{grid-column:2/-1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .stage-chip{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border-radius:999px;background:var(--panel-2);font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap}
 .stage-chip::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dot)}
-.stage-chip[data-stage=REFINING]{--dot:#d97706}.stage-chip[data-stage=READY]{--dot:#0d9488}.stage-chip[data-stage=IMPLEMENTING]{--dot:#2563eb}.stage-chip[data-stage=REVIEW]{--dot:#7c3aed}.stage-chip[data-stage=VERIFY]{--dot:#0891b2}.stage-chip[data-stage=ACCEPTANCE]{--dot:#c2410c}.stage-chip[data-stage=DONE]{--dot:#16a34a}
 .task-pane{min-width:0}
 .task-pane .detail{max-width:none}
 .task-text>:first-child{margin-top:0}.task-text p,.task-text ul,.task-text ol,.task-text pre,.task-text blockquote{margin:8px 0 0}
@@ -72,6 +71,7 @@ function taskPane(project, id, read, ctx) {
   return `<h1>${esc(show.id)} ${esc(show.meta?.title ?? '')}</h1>
 <p class="lead">${esc(show.derived?.stage ?? '')}${show.derived?.condition ? ` (${esc(show.derived.condition)})` : ''}</p>
 ${stableLink(`/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(show.id)}`)}
+<p class="stable"><a class="connections-link" href="/p/${encodeURIComponent(project.key)}/connections?focus=${encodeURIComponent(show.id)}">Connections of ${esc(show.id)}</a></p>
 <div class="detail">
 <section><h2>Description</h2>${text(show.sections?.description ?? '')}</section>
 <section><h2>Open questions</h2>${text(show.sections?.questions || 'No open questions.')}</section>

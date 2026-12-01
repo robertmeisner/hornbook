@@ -378,14 +378,15 @@ for (const [name, opts, reads] of [
   ['a 0.14.0 pin', { pin: '0.14.0', version: '0.14.0' }, 0],
   ['no pin', { pin: null, version: '0.14.0' }, 0],
   ['--legacy-console', { pin: '0.17.1', version: '0.14.0', extra: { legacyConsole: true } }, 0],
-  ['a console that answers 0.14.0 under a newer pin', { pin: '0.17.1', version: '0.14.0' }, 1],
+  // DH-1271: the counter keeps no unread result, so it reads health again beside the view's own read.
+  ['a console that answers 0.14.0 under a newer pin', { pin: '0.17.1', version: '0.14.0' }, 2],
 ]) {
   test(`legacy console (${name}): live data is named unavailable and the recorded rows stay`, async (t) => {
     const { pin = '0.17.1' } = opts;
     const s = await start(t, opts);
     s.add(runObject({ id: ID(30), status: 'running', origin: s.checkout, codebase: s.cb }), eventsFor({ a: { state: 'running' } }));
     writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
-    // DH-1259: the header's running counter reads health once and reuses it; take it first so only the view's reads count.
+    // DH-1259: the header's running counter reads at most health; take it first so its first read is not counted.
     await page(s.url, '/p/shop/backlog');
     assert.deepEqual(s.stub.requests.filter((r) => r.path !== '/api/health'), [], 'the counter reads no live list, codebase or detail');
     s.stub.requests.length = 0;

@@ -57,7 +57,7 @@ test('reuse rejects changes to the manifest, record identity, runtime, baseline 
   const changed = run({ check: unique }, { ref: git('rev-parse', 'HEAD') }); assert.equal(changed.result.reusedFrom, undefined);
 });
 
-test('a failed or absent baseline-check node or a failing check is not reused', () => {
+test('a failed or absent baseline-check node is not reused; a completed red check is reused as red with its log', () => {
   const unique = [...command, 'node-state'];
   const original = run({ check: unique }); assert.equal(original.proc.status, 0, original.proc.stderr); record(original);
   const savedRecord = fs.readFileSync(recordFile(original)), savedManifest = fs.readFileSync(original.file);
@@ -72,11 +72,24 @@ test('a failed or absent baseline-check node or a failing check is not reused', 
   fs.writeFileSync(recordFile(original), savedRecord);
   const manifest = JSON.parse(savedManifest);
   manifest.checks[0].exitCode = 1;
+  manifest.red = ['check'];
   write(original.file, manifest);
   const r = JSON.parse(savedRecord); r.baselineEvidence = hash(original.file); r.outputs['baseline-check'] = `baseline evidence ${hash(original.file)}`; write(recordFile(original), r);
   const before = count();
-  const fresh = run({ check: unique });
-  assert.equal(fresh.result.reusedFrom, undefined);
+  const red = run({ check: unique });
+  assert.equal(red.proc.status, 0, red.proc.stderr);
+  assert.equal(red.result.reusedFrom, original.id); assert.equal(red.result.reusedSource, 'groom');
+  assert.equal(count(), before);
+  assert.deepEqual(red.result.red, ['check']);
+  assert.match(red.proc.stderr, /baseline warning: check at /);
+  const log = red.result.checks[0].log;
+  assert.equal(hash(path.join(red.art, 'groom-baseline', log)), manifest.checks[0].sha256);
+  // A tampered log hash on the red record runs fresh.
+  manifest.checks[0].sha256 = '0'.repeat(64);
+  write(original.file, manifest);
+  const t = JSON.parse(savedRecord); t.baselineEvidence = hash(original.file); t.outputs['baseline-check'] = `baseline evidence ${hash(original.file)}`; write(recordFile(original), t);
+  const tampered = run({ check: unique });
+  assert.equal(tampered.result.reusedFrom, undefined);
   assert.equal(count(), before + 1);
 });
 

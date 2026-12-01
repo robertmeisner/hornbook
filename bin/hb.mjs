@@ -57,7 +57,7 @@ import { report as buildReport, render as renderReport, flowOf, flowText } from 
 import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
 import { exists, run, userHome } from '../src/util.mjs';
 import { formatRelease, release as releaseProject } from '../src/release.mjs';
-import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
+import { formatUpgrade, updateReport, upgrade, upgradeExitCode } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, unroutedCommand, workflowConfig } from '../components/backlog/lib/remotes.mjs';
@@ -87,8 +87,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     new domain harness folder that the project then extends; read only
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
-  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--as host:name]
-    update pins, build, validate, activate; one step
+  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as host:name]
+    update pins, build, validate, replay recent runs, activate; one step; a replay difference stops it unless its fingerprint is accepted with a reason
   release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]
     in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit; --accept-release-commands allows commands that differ from the active release's record
   update [component...]                 re-resolve remote versions and show the diff
@@ -403,7 +403,7 @@ const HELP = {
   extract: 'hb extract <folder>',
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
-  upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--as <host:name>]',
+  upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as <host:name>]',
   release: 'hb release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]',
   update: 'hb update [component...]',
   diff: 'hb diff <release-a> <release-b> [--json]',
@@ -503,7 +503,7 @@ try {
   const options = {
     version: { type: 'boolean' },
     days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, change: { type: 'string' }, 'window-days': { type: 'string' }, view: { type: 'string' }, step: { type: 'string' }, class: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-    locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
+    locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'accept-replay': { type: 'string' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
@@ -987,10 +987,11 @@ const commands = {
   },
   async upgrade() {
     refuseShared(project, 'upgrade', retryArgs());
-    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk, actor: opts.as ?? process.env.HB_ACTOR });
+    const acceptReplay = opts['accept-replay'] !== undefined || opts.reason !== undefined ? { fingerprint: opts['accept-replay'], reason: opts.reason } : null;
+    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk, actor: opts.as ?? process.env.HB_ACTOR, acceptReplay });
     if (opts.json) show(r);
     else console.log(formatUpgrade(r));
-    if (r.activated === false && r.failed?.length) process.exitCode = 1;
+    if (upgradeExitCode(r)) process.exitCode = 1;
     else if (r.activated) afterActivation(opts.json ? toStderr : (line) => console.log(line));
     // A release whose Archon version was never probed re-checks the Archon findings once. The upgrade's result and
     // --no-activate say whether it got that far; a probe error never changes the upgrade's outcome, and under --json
@@ -1003,7 +1004,7 @@ const commands = {
     refuseShared(project, 'release', retryArgs());
     // The shared parser accepts these for other commands; ignored here, --no-activate would still release and push.
     if (args.length) throw new Error('hb release takes no arguments; nothing written');
-    for (const key of ['no-activate', 'locked', 'no-probe', 'force', 'to']) if (opts[key] !== undefined) throw new Error(`--${key} does not apply to hb release; nothing written`);
+    for (const key of ['no-activate', 'locked', 'no-probe', 'force', 'to', 'accept-replay']) if (opts[key] !== undefined) throw new Error(`--${key} does not apply to hb release; nothing written`);
     const steps = await releaseProject(project, { actor: opts.as, bump: opts.bump ?? 'patch', push: !opts['no-push'], acceptReleaseCommands: opts['accept-release-commands'] === true });
     const failed = steps.some((s) => s.status === 'failed');
     if (opts.json) show({ ok: !failed, steps }); else console.log(formatRelease(steps));

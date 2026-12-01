@@ -9,7 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fastLaneSettings } from '../components/backlog/lib/fast-lane.mjs';
 import { PARALLEL_DEFAULTS } from '../components/backlog/lib/groom.mjs';
-import { DEEPSEEK, onDeepseek } from './models.mjs';
+import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
 import { manifestPath } from './names.mjs';
 import { releasePath } from './project.mjs';
 import { addressOf, headingIds, slug } from './ui-documents.mjs';
@@ -184,6 +184,8 @@ function accountsPart(project, { release, manifest, doctor, env }) {
   const keys = new Map();
   const need = (name, why) => { if (ENV_NAME.test(name) && !keys.has(name)) keys.set(name, why); };
   for (const [vendor, name] of Object.entries(obj(obj(obj(manifest.value?.providers).pi).keys))) need(plain(name), `pi (${vendor})`);
+  // The same needs hb run checks before a launch: each pick's `key` and a set's route key.
+  for (const [name, by] of keyNeeds(obj(obj(r.archon).models), obj(r.archon).modelSource)) need(plain(name), `needed by ${plain(by)}`);
   const steps = Object.values(obj(obj(r.archon).models)).flatMap((w) => Object.values(obj(w)));
   if (steps.some((s) => typeof s?.model === 'string' && onDeepseek(s))) need(DEEPSEEK.key, 'the DeepSeek steps');
   for (const p of list(doctor.value?.profiles?.profiles)) for (const route of list(p?.routes)) if (route?.mode === 'api-key') need(plain(route.reference), `profile ${plain(p.id)}`);

@@ -164,7 +164,10 @@ test('release case: each project names only its own release, builder and compone
 });
 
 test('accounts case: each account and key is present or missing by name with the reset, and no response or log holds the key value', async (t) => {
-  const shop = project('shop', { release: RELEASES.shop, manifest: { providers: { pi: { keys: { google: 'GEMINI_API_KEY', mistral: 'MISTRAL_API_KEY' } } } } });
+  const archon = RELEASES.shop.archon;
+  const verify = { provider: 'pi', model: 'openai/gpt-6.2-sol', effort: 'high', key: 'OPENAI_API_KEY' };
+  const release = { ...RELEASES.shop, archon: { ...archon, modelSource: 'set:work-claude', models: { 'hornbook-task': { ...archon.models['hornbook-task'], verify } } } };
+  const shop = project('shop', { release, manifest: { providers: { pi: { keys: { google: 'GEMINI_API_KEY', mistral: 'MISTRAL_API_KEY' } } } } });
   await withPage(t, [shop], async ({ at, out }) => {
     const res = await get(at('/p/shop/setup'));
     const accounts = partOf(main(res.body), 'accounts');
@@ -173,6 +176,8 @@ test('accounts case: each account and key is present or missing by name with the
     assert.match(text(rowOf(accounts, 'pi (google)')), /^pi \(google\) key GEMINI_API_KEY present —$/);
     assert.match(text(rowOf(accounts, 'pi (mistral)')), /^pi \(mistral\) key MISTRAL_API_KEY missing —$/);
     assert.match(text(rowOf(accounts, 'profile thrifty')), /^profile thrifty key DEEPSEEK_API_KEY missing —$/, "a key the release's profiles need is named");
+    assert.match(text(rowOf(accounts, 'OPENAI_API_KEY')), /^needed by hornbook-task\.verify key OPENAI_API_KEY missing —$/, "a key a step's pick carries is named");
+    assert.match(text(rowOf(accounts, 'ANTHROPIC_API_KEY')), /^needed by set:work-claude key ANTHROPIC_API_KEY missing —$/, "a model set's route key is named");
     const head = await fetch(at('/p/shop/setup'), { method: 'HEAD' });
     assert.equal(head.status, 200);
     const bodies = [res.body, (await get(at('/p/shop/help'))).body, (await get(at('/p/shop/backlog'))).body];

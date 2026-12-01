@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "98ef4c8d1e3be62d5a7209080f905947add73c612159b637be566a7b5a1abcfb",
+  "fingerprint": "3f28b600248d4e857d059506033d63129e523f7147b50e129e6aff0f1fa3b6e1",
   "components": {
     "archon": {
       "kind": "tool",
@@ -34,23 +34,23 @@
       "source": {
         "type": "github-release",
         "repo": "rtk-ai/rtk",
-        "constraint": "1.2.1"
+        "constraint": "1.3.0"
       },
-      "version": "1.2.1",
-      "tag": "v1.2.1",
-      "commit": "d0f0399a5ff8cd1d81325a033f0b2d8864d665f6",
+      "version": "1.3.0",
+      "tag": "v1.3.0",
+      "commit": "b3693b49c56ce2bf8d6529600a8a586345a6f226",
       "assets": {
         "win32-x64": {
           "name": "rtk-oss-x86_64-pc-windows-msvc.zip",
-          "sha256": "43124168ec0733b50f7e9e1f1b994ced9b0693b9e92281428f64990c308bf1c8"
+          "sha256": "dafffdafcaf7213a5ce125e5d1ffe17207ce93bbb7b69214199b0bef11dc1341"
         },
         "linux-x64": {
           "name": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
-          "sha256": "44aa460c4827d206d11405c652832c9f7082edccfbc3a9f15a69a851e8a9e8b4"
+          "sha256": "e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a"
         },
         "darwin-arm64": {
           "name": "rtk-oss-aarch64-apple-darwin.tar.gz",
-          "sha256": "5a37e5e8e016b559597024900e7b21cff7a0015aa189ac6ac80d461cbb4be65b"
+          "sha256": "a6c8188d84e0f412418748febb2fe9ae819bf79974d7822384b072a7f9de10fc"
         }
       },
       "license": "Apache-2.0"

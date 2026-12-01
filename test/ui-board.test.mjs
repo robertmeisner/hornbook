@@ -63,7 +63,7 @@ test('GET /p/<key>/board shows the stage columns in order, each task in its stag
   assert.equal(await run, 0);
 });
 
-test('the nav links Board, Help lists it, the Backlog stays the default, and the page style lays the Board out compactly', async (t) => {
+test('the nav links Board, Help lists it, the Backlog keeps its address, and the page style lays the Board out compactly', async (t) => {
   const box = boxFor('board-shell');
   const dir = install(boardFixture(), { name: 'shop' });
   const out = output();
@@ -71,7 +71,7 @@ test('the nav links Board, Help lists it, the Backlog stays the default, and the
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
   const first = await fetch(url, { redirect: 'manual' });
-  assert.equal(first.headers.get('location'), '/p/shop/backlog', 'the page opens on the Backlog');
+  assert.equal(first.headers.get('location'), '/p/shop/overview', 'the page opens on the Overview (DH-1284)');
   const backlog = await readAt(new URL('/p/shop/backlog', url).toString());
   assert.match(backlog, /<div class="board">/, 'the Backlog keeps its stage groups');
   const board = await readAt(new URL('/p/shop/board', url).toString());

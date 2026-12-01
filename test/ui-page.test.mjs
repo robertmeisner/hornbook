@@ -86,7 +86,7 @@ const backlogFixture = () => snapshot('ui-backlog', () => {
   return p;
 });
 
-test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads it without changing anything', async (t) => {
+test('one project opens on its Overview with no switcher, on 127.0.0.1, and reads it without changing anything', async (t) => {
   const box = boxFor('one');
   const p = shopFixture();
   const dir = install(p, { name: 'shop' });
@@ -106,8 +106,11 @@ test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads
   assert.equal(record.host, os.hostname());
   assert.match(record.startedAt, /^\d{4}-\d\d-\d\dT/);
   assert.match(HARNESS_GITIGNORE, /^ui-page\.json$/m, 'a project state folder ignores the page start record');
-  const body = await readPage(url);
-  assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the page opens on the project Backlog');
+  // DH-1284: the page opens on the Overview; the Backlog keeps its own address.
+  const landing = await readPage(url);
+  assert.match(landing, /<h1>Overview<\/h1>/, 'the page opens on the project Overview');
+  const body = await readAt(new URL('/p/shop/backlog', url).toString());
+  assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the project Backlog keeps its address');
   assert.ok(!body.includes('id="project-switcher"'), 'one project has no switcher');
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
   // DH-1259: the nav reads Backlog, Documents and Metrics; Help moved to the sidebar footer. DH-1261 adds Board.
@@ -116,7 +119,7 @@ test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
   assert.match(body, /MIT License/i);
-  for (const found of linkTargets(body)) assert.match(found, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$|#)/, `every link is local or loopback: ${found}`);
+  for (const found of [...linkTargets(landing), ...linkTargets(body)]) assert.match(found, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$|#)/, `every link is local or loopback: ${found}`);
   assert.equal(git(dir, 'status', '--porcelain', '--', 'backlog'), '', 'the page does not change the backlog checkout');
   assert.equal(git(p.remote, 'rev-parse', 'hb/backlog'), remoteBefore, 'the page does not move the remote ledger');
   assert.ok(!fs.existsSync(path.join(dir, 'backlog', 'unrelated-write')), 'nothing is written into the backlog checkout');
@@ -154,11 +157,14 @@ test('two projects show one switcher that moves every view to the chosen project
   const signals = new EventEmitter();
   const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  const first = await readPage(url);
+  // DH-1284: two projects open on the All projects Overview, and the switcher keeps the Overview for each project.
+  const landing = await readPage(url);
+  assert.match(landing, /<option value="\/overview" selected>All projects<\/option><option value="\/p\/shop-b\/overview">shop &amp; &lt;b&gt; \(rel-1\)<\/option><option value="\/p\/lab\/overview">lab \(rel-1\)<\/option>/);
+  const first = await readAt(new URL('/p/shop-b/backlog', url).toString());
   assert.equal((first.match(/id="project-switcher"/g) ?? []).length, 1, 'two projects show exactly one switcher');
   assert.match(first, /<option value="\/p\/shop-b\/backlog" selected>shop &amp; &lt;b&gt; \(rel-1\)<\/option>/);
   assert.ok(first.includes('<option value="/p/lab/backlog">lab (rel-1)</option>'));
-  assert.ok(!first.includes('<b>'), 'a manifest name is escaped');
+  assert.ok(!first.includes('<b>') && !landing.includes('<b>'), 'a manifest name is escaped');
   const help = await readAt(new URL('/p/lab/help', url).toString());
   assert.equal((help.match(/id="project-switcher"/g) ?? []).length, 1, 'the Help view keeps the switcher');
   assert.match(help, /<option value="\/p\/lab\/help" selected>lab \(rel-1\)<\/option>/, 'the switcher moves Help to its project');
@@ -287,7 +293,7 @@ test('projects that share a manifest name get distinct URL-safe keys and read th
   const signals = new EventEmitter();
   const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  const body = await readPage(url);
+  const body = await readAt(new URL('/p/same-em/backlog', url).toString());
   assert.match(body, /<option value="\/p\/same-em\/backlog" selected>/);
   assert.match(body, /<option value="\/p\/same-em-2\/backlog">/);
   const one = await readAt(new URL('/p/same-em/task/DH-1', url).toString());
@@ -305,7 +311,7 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  const body = await readPage(url);
+  const body = await readAt(new URL('/p/shop/backlog', url).toString());
   const needs = body.slice(body.indexOf('<section class="needs-you">'), body.indexOf('</section>', body.indexOf('<section class="needs-you">')));
   assert.ok(needs.includes('DH-2') && needs.includes('Acceptance'), 'the ACCEPTANCE task waits for acceptance');
   assert.ok(needs.includes('DH-3') && needs.includes('PO approval'), 'the refined task waits for PO approval');
@@ -367,8 +373,10 @@ test('the page serves when the console never answers, reports an unreadable ledg
   const signals = new EventEmitter();
   const run = startUi(t, [healthy, broken], optionsFor(box, out, { signals, extra: { health: async () => null } }));
   const url = await pageUrl(out);
-  const body = await readPage(url);
-  assert.ok(body.includes('Archon console unavailable'), 'a console that never answers is named unavailable');
+  const landing = await readPage(url);
+  assert.ok(landing.includes('Archon console unavailable'), 'a console that never answers is named unavailable');
+  assert.ok(landing.includes('lab cannot be read'), 'the All projects Overview names the unreadable project');
+  const body = await readAt(new URL('/p/shop/backlog', url).toString());
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the healthy project is served');
   const unreadable = await readAt(new URL('/p/lab/backlog', url).toString());
   assert.ok(unreadable.includes('lab cannot be read'), 'the unreadable project is named with its reason');
@@ -455,8 +463,10 @@ test('no --project carries the current folder', async (t) => {
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [], optionsFor(box, out, { signals, extra: { cwd: dir } }));
-  const body = await readPage(await pageUrl(out));
-  assert.ok(body.includes('<h1>cwd-project <span class="badge">rel-1</span></h1>'), 'the page opens on the current folder');
+  const url = await pageUrl(out);
+  assert.equal((await fetch(url, { redirect: 'manual' })).headers.get('location'), '/p/cwd-project/overview', 'the page opens on the current folder');
+  const body = await readAt(new URL('/p/cwd-project/backlog', url).toString());
+  assert.ok(body.includes('<h1>cwd-project <span class="badge">rel-1</span></h1>'), 'the current folder is the project');
   assert.ok(body.includes('/p/cwd-project/task/DH-1'));
   assert.equal(JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8')).project, dir, 'the current folder holds the page start record');
   signals.emit('SIGINT');
@@ -655,7 +665,7 @@ test('a newly fetched ledger commit appears on the next page', async (t) => {
     const out = output();
     const signals = new EventEmitter();
     const run = startUi(t, [dir], optionsFor(box, out, { signals, consolePort }));
-    const body = await readPage(await pageUrl(out));
+    const body = await readAt(new URL('/p/fresh/backlog', await pageUrl(out)).toString());
     signals.emit('SIGINT');
     assert.equal(await run, 0);
     return body;
@@ -709,7 +719,7 @@ test('the navigation names the Improvements view after Board, with Help in the f
 const textOf = (html) => html.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const section = (body, re, what) => { const found = re.exec(body); assert.ok(found, `the page has ${what}`); return found[1]; };
 
-test('the sidebar nav follows the mockup order with the Backlog current after Board, Overview inactive, and Help in the footer', async (t) => {
+test('the sidebar nav follows the mockup order with the Backlog current after Board, Overview a link, and Help in the footer', async (t) => {
   const box = boxFor('nav-order');
   const dir = install(shopFixture(), { name: 'shop' });
   const out = output();
@@ -722,7 +732,8 @@ test('the sidebar nav follows the mockup order with the Backlog current after Bo
   // DH-1261: Board is its own view at /board; the Backlog follows it under its own name. DH-1262 makes Tasks a link.
   assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Board', 'Backlog', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Backlog'], 'the Backlog is the current entry');
-  assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), ['Overview'], 'Overview is not a link yet');
+  assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), [], 'every entry is a link');
+  assert.match(nav, /<a class="section-link" href="\/p\/shop\/overview">/, 'Overview links its own view (DH-1284)');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/tasks">/, 'Tasks links its own view');
   assert.match(nav, /<a class="section-link on" href="\/p\/shop\/backlog">/, 'the Backlog keeps its address');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/board">/, 'Board links its own view');
@@ -754,9 +765,10 @@ test('the sidebar brand reads Hornbook with an inline book mark, and the switche
   const two = await readPage(await pageUrl(out2));
   assert.equal((two.match(/<select id="project-switcher"/g) ?? []).length, 1, 'two projects give one switcher');
   const select = section(two, /<select id="project-switcher"[^>]*>([\s\S]*?)<\/select>/, 'a switcher');
-  const options = [...select.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map(([, attrs, label]) => ({ label, inactive: /\sdisabled/.test(attrs) }));
+  const options = [...select.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map(([, attrs, label]) => ({ label, inactive: /\sdisabled/.test(attrs), value: /value="([^"]*)"/.exec(attrs)?.[1] }));
   assert.deepEqual(options.map((o) => o.label), ['All projects', 'shop (rel-1)', 'lab (rel-1)'], 'the switcher lists All projects and each project');
-  assert.deepEqual(options.filter((o) => o.inactive).map((o) => o.label), ['All projects'], 'All projects is inactive');
+  assert.deepEqual(options.filter((o) => o.inactive).map((o) => o.label), [], 'every option is active');
+  assert.equal(options[0].value, '/overview', 'All projects opens the All projects Overview (DH-1284)');
   signals2.emit('SIGINT');
   assert.equal(await run2, 0);
 });

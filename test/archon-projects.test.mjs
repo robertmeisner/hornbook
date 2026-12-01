@@ -244,6 +244,13 @@ test('hb doctor lists the leftover projects in its text and in --json warnings, 
   const selectedBin = path.join(hbHome, '.hornbook/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(selectedBin), { recursive: true });
   fs.copyFileSync(BIN, selectedBin);
+  // DH-1238: the file's four stand-ins are one Node inode wherever the filesystem links (BIN is the probe).
+  const nodeStat = fs.statSync(process.execPath);
+  if (fs.statSync(BIN).ino === nodeStat.ino) {
+    for (const bin of [BIN, selectedBin, path.join(FAKE_BIN, `claude${EXE}`), path.join(FAKE_BIN, `codex${EXE}`)]) {
+      assert.deepEqual([fs.statSync(bin).dev, fs.statSync(bin).ino], [nodeStat.dev, nodeStat.ino], `${bin} links the Node executable`);
+    }
+  }
   // Every root the CLI reads is a folder of this test, so the checkout's own location does not matter: os.tmpdir() is
   // pointed at tmpDir, and the real project is a folder of the test that no root holds.
   const tmpDir = path.join(TEST_TMP, 'os-tmp');

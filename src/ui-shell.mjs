@@ -46,7 +46,6 @@ a{color:var(--accent)}
 .brand-mark{flex:none;width:24px;height:24px;color:var(--accent)}
 .project-switcher{display:flex;flex-direction:column;gap:5px;padding:0 4px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .project-switcher select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:13px;font-weight:500;text-transform:none;letter-spacing:0}
-.project-note{font-size:13px;color:var(--muted);margin:0 4px;padding:7px 9px;background:var(--panel-2);border:1px solid var(--line);border-radius:8px}
 .sections{display:flex;flex-direction:column;gap:2px}
 .section-link{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:500}
 .section-link .icon{flex:none;width:16px;height:16px}
@@ -71,6 +70,7 @@ a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .counter{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
 .counter::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .counter.running{color:var(--accent)}
+.counter.unknown{color:var(--muted)}
 .counter.amber{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
 .main{padding:clamp(20px,3vw,32px);width:100%;min-width:0;overflow-wrap:anywhere}
 h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 4px}
@@ -147,12 +147,13 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 @media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.side-foot{margin:0;border:0;padding:0;flex-direction:row;flex-wrap:wrap;align-items:center}.topbar{position:static;flex-wrap:wrap}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
 `;
 
-// DH-1259: All projects stays inactive until an All projects view exists (DH-1260).
+// DH-1259: All projects stays inactive until an All projects view exists (DH-1260). DH-1271: one project gets the
+// labelled dropdown too, as in the mockups; options carry the name only, the release stays on the Backlog heading.
 function switcher(projects, current, view, views) {
-  if (projects.length < 2) return '';
   const target = (p) => `/p/${encodeURIComponent(p.key)}/${views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'backlog'}`;
-  const options = projects.map((p) => `<option value="${escape(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)} (${escape(p.release)})</option>`).join('');
-  return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)"><option disabled>All projects</option>${options}</select></label>`;
+  const options = projects.map((p) => `<option value="${escape(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)}</option>`).join('');
+  const all = projects.length > 1 ? '<option disabled>All projects</option>' : '';
+  return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${all}${options}</select></label>`;
 }
 
 // DH-1259: the nav reads in the mockup order. An entry whose view is not registered yet is shown inactive, not as a link,
@@ -177,10 +178,9 @@ export function shell(projects, current, view, content, { consoleUrl, views, pag
   const consoleLink = consoleUrl
     ? `<a class="console-link" href="${escape(consoleUrl)}">${ICONS.console} Archon console</a>`
     : `<span class="console-unavailable">${ICONS.console} Archon console unavailable</span>`;
-  const projectLine = projects.length < 2 ? `<p class="project-note">${escape(current.name)} (${escape(current.release)})</p>` : '';
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
   const needYou = projects.reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
-  const counters = `${running === null ? '' : `<span class="counter running">${running} running</span>`}<span class="counter amber">${needYou} need you</span>`;
+  const counters = `${running === null ? '<span class="counter running unknown">running unknown</span>' : `<span class="counter running">${running} running</span>`}<span class="counter amber">${needYou} need you</span>`;
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -193,7 +193,6 @@ ${NOTICE}
 <aside class="sidebar">
 ${BRAND}
 ${switcher(projects, current, view, views)}
-${projectLine}
 <nav class="sections" aria-label="Views">
 ${nav(views, view, key)}
 </nav>

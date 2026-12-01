@@ -135,8 +135,10 @@ export async function deliver(project, id, actor, {
   // Two locks (DH-693). The task's own lock is held for the whole delivery, so one task is never delivered twice at
   // once. The project-wide lock is held only for the steps that cannot run side by side (reading the state, admission,
   // integration into the shared target) and, for a new build, until its run is visible in the inventory; it is released while the
-  // build runs in its own worktree.
+  // build runs in its own worktree. A landing keeps it only until its integration run is named (DH-1289); the landing lock
+  // then keeps a second landing out, whose pinned target would move under it, while builds and grooms launch.
   const taskLock = path.join(common, 'hb', `delivery-${id.replace(/[^\w.-]/g, '_')}.lock`);
+  const landingLock = path.join(common, 'hb', 'delivery-landing.lock');
   const own = acquireDeliveryLock(taskLock, id, actor, lockBody, { current, readProcess: readLockProcess });
   if (own.blocked) return own.blocked;
   // Said here and without a "continuing delivery" claim: the project lock below may still refuse.
@@ -865,6 +867,9 @@ export async function deliver(project, id, actor, {
     if (held) return { ...held, source };
     let integration = null;
     if (state.status.stage !== 'ACCEPTANCE') {
+    const landing = acquireDeliveryLock(landingLock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover });
+    if (landing.blocked) return { ...landing.blocked, source };
+    if (landing.tookOver) tookOver(landing.tookOver);
     const open = openIntegrations();
     if (open.length > 1) return stop(`more than one unfinished integration for ${id}: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; read each journal under ${stateRel(project, 'integration')}/ and finish one with hb run --check <run-id> --as ${actor}`, state, { source });
     if (open.length === 1) {
@@ -878,6 +883,7 @@ export async function deliver(project, id, actor, {
         }
         j = { ...j, run: recovered.run };
       }
+      building();
       integration = await resumeRun(j.run, 'integration');
       state = read();
       if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') {
@@ -891,7 +897,7 @@ export async function deliver(project, id, actor, {
       if (active.length) return stop(`integration run ${active.map((r) => r.id).join(', ')} is running without a readable journal; finish it with hb run --check <run-id> --as ${actor} before another launch`, state, { source });
       const denied = admit('hornbook-integrate', state);
       if (denied) return { ...denied, source };
-      integration = await launch(project, 'hornbook-integrate', '', { task: id, actor });
+      integration = await launch(project, 'hornbook-integrate', '', { task: id, actor, onNamed: building });
       state = read();
       if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') return stop('host integration did not reach acceptance', state, { source, integration });
     }
@@ -949,6 +955,7 @@ export async function deliver(project, id, actor, {
     return { outcome: 'acceptance-required', task: id, source, integration, status: state.status, taskDetails: state.show, packet: result, nextAction: result.nextAction };
   } finally {
     release(lock);
+    release(landingLock);
     release(taskLock);
   }
 }

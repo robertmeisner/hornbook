@@ -25,6 +25,7 @@ import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '
 import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
+import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
 import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
@@ -142,10 +143,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
   pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]  keep build and groom places full
-  run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
+  run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
     pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate and hornbook-recheck
     hornbook-groom also accepts a positional task ID (hb run hornbook-groom APP-3)
+    --profile picks an allowed provider profile on a release that supports runtime selection (default: the first)
   run <workflow> --message-file <path> [same options]  message from a UTF-8 file, not words
   run hornbook-groom --task ID --as host:name --claimed
     groom a claimed task; only its coordinator or PO may, and the result is noted on the task
@@ -204,8 +206,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     ledger then needs for it. The lane ends once no receipt is owed
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
-  metrics [--since <date or timestamp>] [--until <date or timestamp>] [--by day|week|release] [--project <path>]... [--json]
-    compare recorded runs across two adjacent UTC periods
+  metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] [--project <path>]... [--json]
+    compare recorded runs across two adjacent UTC periods, or the periods either side of a named change
   guide                                 print the hb-guide skill for the active release
   ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with the named projects' backlog, stable task links and an Archon console link
   task <command> ...                    backlog commands; hb task help lists them
@@ -380,7 +382,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
 const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
-  metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] [--by day|week|release] [--project <path>]... [--json]',
+  metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
   extract: 'hb extract <folder>',
   apply: 'hb apply [--force] [--as host:name]',
@@ -408,7 +410,7 @@ const HELP = {
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
   promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
-  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --clear-route-hold <route> --as host:name',
+  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
@@ -483,11 +485,11 @@ let opts, positionals;
 try {
   const options = {
     version: { type: 'boolean' },
-    days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+    days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, change: { type: 'string' }, 'window-days': { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
-    preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
+    preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
     'give-up': { type: 'string' }, label: { type: 'string' },
     limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
@@ -501,7 +503,7 @@ try {
     && parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0] === 'bench';
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
-  const metricsOption = ['until', 'by'].find(key => Object.hasOwn(opts, key));
+  const metricsOption = ['until', 'by', 'change', 'window-days'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
 } catch (err) {
   console.error(`hb: ${usageFailure(err)}; run: hb --help`);
@@ -828,8 +830,13 @@ const commands = {
     show({ host: importHost(path.resolve(opts.path ?? builderRoot), builder) });
   },
   metrics: () => withLocalGit(() => {
-    if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
-    const windows = metricWindows(opts, invocationStarted);
+    if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json', 'change', 'window-days'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
+    const named = opts.change !== undefined;
+    if (!named && opts['window-days'] !== undefined) throw new Error('--window-days needs --change');
+    if (named && (opts.since !== undefined || opts.until !== undefined)) throw new Error('--change cannot be combined with --since or --until');
+    if (named && opts.by !== undefined && !['day', 'week', 'release'].includes(opts.by)) throw new Error('--by must be day, week or release');
+    const change = named ? parseChange(opts.change, opts['window-days']) : null;
+    const windows = named ? null : metricWindows(opts, invocationStarted);
     const projects = new Map();
     let me;
     const identity = () => me ??= thisHb({ writeCache: false });
@@ -850,6 +857,12 @@ const commands = {
       localOrientationGate(checkout, cmd, args, opts, process.argv.slice(2), false, { active: activation.active, identity });
       guardStagedWorkflow(checkout, cmd);
       projects.set(checkout, activation);
+    }
+    if (named) {
+      const result = compareReport([...projects].map(([project, activation]) => ({ project, activation })), change, opts.by, invocationStarted);
+      if (opts.json) show(result);
+      else console.log(formatChange(result));
+      return;
     }
     const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation) }));
     const result = metricsReport(sources, windows, opts.by);
@@ -1143,6 +1156,11 @@ const commands = {
   async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
+    // --profile selects the provider profile of a fresh run or its preflight; a continuation keeps the account it was
+    // admitted on, and no other mode selects one (DH-1170).
+    if (opts.profile !== undefined && ['cancel', 'retire', 'answer', 'wait', 'check', 'recover-launch', 'clear-route-hold', 'resume', 'adopt', 'digest', 'reconcile', 'close', 'reverify'].some(given)) {
+      throw new Error('--profile selects the provider profile of a fresh run or its --preflight; it goes with no --check, --wait, --resume, --adopt, --cancel, --retire, --answer or --recover-launch');
+    }
     // Clearing a credits hold writes only the project state folder, so it needs neither an active release nor Archon.
     if (given('clear-route-hold')) {
       if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'reason', 'cancel', 'require-step-boundary'].some(given)) {
@@ -1217,7 +1235,7 @@ const commands = {
       if (!args.length) throw Object.assign(new Error('usage: hb run <workflow> --preflight [--task ID --as host:name]'), { exitCode: 2 });
       await recoverRelease(project);
       const report = preflightReport(project, args[0], {
-        task: opts.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: fileMessage ?? args.slice(1).join(' '), noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary,
+        task: opts.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: fileMessage ?? args.slice(1).join(' '), noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary, profile: opts.profile,
       });
       for (const line of report.lines) console.log(line);
       if (!report.ok) process.exitCode = 1;
@@ -1225,7 +1243,7 @@ const commands = {
     }
     if (!readOnlyResult && !protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
-      const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary });
+      const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, profile: opts.profile });
       if (d.error) { console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return opts.json ? show(d.noWork) : console.log(d.noWork.message);
       const { supervisorPid, ...started } = d.started;

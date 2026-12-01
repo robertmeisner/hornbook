@@ -13,6 +13,7 @@ import { loadManifest } from '../src/manifest.mjs';
 import { applyModels, readModelSet, readModels, resolveModels } from '../src/models.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { commitOnTaskBranch, fixtures, gate, git, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
@@ -126,14 +127,14 @@ function codeAt(p, findings = [], file = 'src/x.txt') {
 let standin;
 const standinAsset = () => (standin ??= { name: path.basename(process.execPath), sha256: sha(fs.readFileSync(process.execPath)) });
 
-// A copied node binary stands in for Archon: it prints the run detail and logs its arguments.
+// A linked node binary stands in for Archon: it prints the run detail and logs its arguments.
 function fakeArchon(p, root, run, prop, subject) {
   const home = path.join(root, 'home');
   const plat = `${process.platform}-${process.arch}`;
   const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(archon), { recursive: true });
   // A hard link is the same executable without copying the whole binary; another filesystem falls back to a copy.
-  try { fs.linkSync(process.execPath, archon); } catch { fs.copyFileSync(process.execPath, archon); }
+  placeStandIn(archon);
   const relDir = path.join(p, '.harness/releases/test');
   fs.mkdirSync(relDir, { recursive: true });
   const gates = { 'hornbook-recheck': ['provenance', 'final-gate'] };

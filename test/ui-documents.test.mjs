@@ -1,0 +1,305 @@
+// DH-1227: the Documents view of hb ui. Fixtures are real harness projects (a Git checkout with its own ledger) whose
+// committed Markdown the page reads from the object store at the commit pinned when it starts. The console is a fake
+// child process; no network, no browser and no real Archon.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import test from 'node:test';
+import { git, refine, setup, snapshot } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+import { stateName, statePath } from '../src/names.mjs';
+import { toolPath } from '../src/tools.mjs';
+import { openUi } from '../src/ui.mjs';
+import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
+
+process.env.HB_HOME = path.join(TEST_TMP, 'home');
+const PLATFORM = `${process.platform}-${process.arch}`;
+const archonTool = (version) => ({ version, bin: { [PLATFORM]: 'archon' } });
+
+const shopFixture = () => snapshot('ui-docs-shop', () => {
+  const p = setup(1);
+  refine(p.project, 'DH-1', 'claude:coord', { description: 'Docs-Shop-Marker' });
+  return p;
+});
+const labFixture = () => snapshot('ui-docs-lab', () => {
+  const p = setup(1);
+  refine(p.project, 'DH-1', 'claude:coord', { description: 'Docs-Lab-Marker' });
+  return p;
+});
+
+// A verified installed script and an active release, as hb apply leaves them, so the page can start on the project.
+function install(project, name) {
+  const dir = project.project ?? project;
+  const state = stateName(dir);
+  writeJson(path.join(dir, 'harness.json'), { name, version: '1.0.0' });
+  writeJson(statePath(dir, 'active.json'), { release: 'rel-1', content: 'rel-1-content', history: [] });
+  writeJson(statePath(dir, 'releases', 'rel-1', 'release.json'), { id: 'rel-1', tools: { archon: archonTool('0.14.0') } });
+  writeFile(toolPath('archon', archonTool('0.14.0')), 'fake archon');
+  const files = {};
+  for (const rel of walk(statePath(dir, 'bin'))) files[`${state}/bin/${rel}`] = hashFile(path.join(statePath(dir, 'bin'), rel));
+  writeJson(statePath(dir, 'ledger.json'), { files, preexisting: {}, reused: {} });
+  return dir;
+}
+
+// Writes files and commits exactly them: the installed harness files in the project stay uncommitted.
+function commit(dir, files, message = 'docs') {
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  git(dir, 'add', '--', ...Object.keys(files));
+  git(dir, 'commit', '-q', '-m', message);
+}
+
+// A symlink or submodule entry staged straight into the index, so the fixture needs no filesystem symlink.
+function stage(dir, mode, object, file) {
+  git(dir, 'update-index', '--add', '--cacheinfo', `${mode},${object},${file}`);
+  git(dir, 'commit', '-q', '-m', `${file} as ${mode}`);
+}
+
+// A blob written into the object store; a symlink entry holds its target as the blob text.
+const blob = (dir, text) => execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: text, encoding: 'utf8', windowsHide: true }).trim();
+
+function fakeConsole() {
+  let n = 0;
+  return (cmd, args, opts) => {
+    const child = new EventEmitter();
+    child.pid = 71000 + n++;
+    setImmediate(() => child.emit('spawn'));
+    return child;
+  };
+}
+
+async function start(t, dirs, box) {
+  const said = [];
+  const signals = new EventEmitter();
+  const promise = openUi(dirs, {
+    port: 0, cwd: box, health: async () => null, consoleSpawn: fakeConsole(), signals, consoleEnv: {},
+    endImpl: (child) => { child.emit('exit', null); child.emit('close', 0); return Promise.resolve(); },
+    archonHome: path.join(box, 'archon-home'), consolePort: async () => 6600,
+    say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5,
+  });
+  promise.catch(() => {});
+  t.after(() => signals.emit('SIGTERM'));
+  const end = Date.now() + 10000;
+  while (!said.some((l) => l.startsWith('hb: ui: '))) {
+    if (Date.now() > end) throw new Error('timed out waiting for the page URL');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const base = said.find((l) => l.startsWith('hb: ui: ')).slice('hb: ui: '.length);
+  const get = async (route) => {
+    const res = await fetch(new URL(route, base));
+    return { status: res.status, body: await res.text() };
+  };
+  return { base, get };
+}
+
+function raw(base, target) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(base);
+    http.get({ hostname: u.hostname, port: u.port, path: target }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, body }));
+    }).on('error', reject);
+  });
+}
+
+const article = (body) => body.slice(body.indexOf('<article class="doc">'), body.indexOf('</article>'));
+const hrefs = (html) => [...html.matchAll(/(?:href|src|action)="([^"]*)"/g)].map((m) => m[1]);
+const docLinks = (body, key = 'shop') => hrefs(body).filter((h) => h.startsWith(`/p/${key}/docs/`)).map((h) => decodeURIComponent(h.slice(`/p/${key}/docs/`.length)));
+const box = () => fs.mkdtempSync(path.join(TEST_TMP, 'ui-docs-'));
+
+const GUIDE = `# Guide Title
+
+A paragraph with **bold**, _emphasis_ and \`inline code\`.
+
+- first item
+- second item
+
+| Name | Meaning |
+| ---- | ------- |
+| alpha | the first |
+
+\`\`\`js
+const answer = 1 < 2;
+\`\`\`
+
+See the [runs topic](guide/runs.md#run-section) and the [readme](../README.md).
+`;
+
+test('the inventory lists exactly the committed in-scope Markdown and each document is its committed text', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  const lab = install(labFixture(), 'lab');
+  commit(dir, {
+    'README.md': '# Readme\n\nCommitted-Readme-Text\n',
+    'CONTRIBUTING.md': '# Contributing\n',
+    'docs/guide.md': GUIDE,
+    'docs/guide/runs.md': '# Runs\n\n## Run section\n\nCommitted-Runs-Text\n',
+    'docs/extra/notes.md': '# Notes\n',
+    'docs/data.txt': 'not markdown\n',
+    'docs/.hidden/secret.md': '# Hidden\n',
+    'src/inside.md': '# Source folder\n',
+    '.github/note.md': '# Dot folder\n',
+  });
+  // The local edits: a modified committed file and an untracked one. Neither is committed, so neither is a document.
+  fs.writeFileSync(path.join(dir, 'README.md'), '# Readme\n\nLocal-Edit-Text\n');
+  fs.writeFileSync(path.join(dir, 'docs/draft.md'), '# Draft\n');
+  // The second project has no commit to read, so only its Documents view is unavailable.
+  git(lab, 'checkout', '-q', '--orphan', 'unborn');
+  git(lab, 'rm', '-rq', '--cached', '.');
+  const page = await start(t, [dir, lab], box());
+
+  const list = await page.get('/p/shop/docs');
+  assert.equal(list.status, 200);
+  assert.deepEqual(docLinks(list.body).sort(), ['CONTRIBUTING.md', 'README.md', 'docs/extra/notes.md', 'docs/guide.md', 'docs/guide/runs.md'], 'the list holds the committed in-scope Markdown and nothing else');
+  assert.match(list.body, /<h2>Start here<\/h2>[\s\S]*README\.md[\s\S]*docs\/guide\.md[\s\S]*<h2>Guide topics<\/h2>/, 'the README and the guide are listed first');
+  assert.ok(!list.body.includes('Local-Edit-Text') && !list.body.includes('draft.md'), 'uncommitted work is not listed');
+  assert.match(list.body, /<a class="section-link on" href="\/p\/shop\/docs">[\s\S]*Documents<\/a>/, 'Documents is in the navigation and marked current');
+
+  const readme = await page.get('/p/shop/docs/README.md');
+  assert.equal(readme.status, 200);
+  assert.ok(article(readme.body).includes('Committed-Readme-Text'), 'the document is the committed text');
+  assert.ok(!readme.body.includes('Local-Edit-Text'), 'the worktree edit is not served');
+  assert.equal((await page.get('/p/shop/docs/docs/draft.md')).status, 404, 'an untracked file is no document');
+
+  const unreadable = await page.get('/p/lab/docs');
+  assert.equal(unreadable.status, 200);
+  assert.match(unreadable.body, /<h2>Documents unavailable<\/h2>[\s\S]*cannot be read/, 'a project with no readable commit says so');
+  assert.match((await page.get('/p/lab/backlog')).body, /<h1>lab /, 'its Backlog stays served');
+
+  // A committed document whose object disappears after the start reads as unavailable, not as another page.
+  const sha = git(dir, 'rev-parse', 'HEAD:docs/guide/runs.md');
+  fs.rmSync(path.join(dir, '.git/objects', sha.slice(0, 2), sha.slice(2)));
+  const gone = await page.get('/p/shop/docs/docs/guide/runs.md');
+  assert.equal(gone.status, 200);
+  assert.match(gone.body, /<h2>Documents unavailable<\/h2>/, 'an unreadable committed blob is a clear unavailable result');
+  assert.ok(!gone.body.includes('Committed-Runs-Text'));
+});
+
+test('a guide page renders its Markdown and links to the other topic in the same project at its own address', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, {
+    'README.md': '# Readme\n',
+    'docs/guide.md': GUIDE,
+    'docs/guide/runs.md': '# Runs\n\n## Run section\n\nCommitted-Runs-Text\n',
+  });
+  const page = await start(t, [dir], box());
+
+  const guide = await page.get('/p/shop/docs/docs/guide.md');
+  assert.equal(guide.status, 200);
+  const doc = article(guide.body);
+  assert.match(doc, /<h1 id="guide-title">Guide Title<\/h1>/, 'a heading');
+  assert.match(doc, /<strong>bold<\/strong>, <em>emphasis<\/em> and <code>inline code<\/code>/, 'inline marks');
+  assert.match(doc, /<ul><li>first item<\/li><li>second item<\/li><\/ul>/, 'a list');
+  assert.match(doc, /<table><thead><tr><th>Name<\/th><th>Meaning<\/th><\/tr><\/thead><tbody><tr><td>alpha<\/td><td>the first<\/td><\/tr><\/tbody><\/table>/, 'a table');
+  assert.match(doc, /<pre><code class="language-js">const answer = 1 &lt; 2;<\/code><\/pre>/, 'fenced code, escaped');
+  assert.ok(doc.includes('<a href="/p/shop/docs/docs/guide/runs.md#run-section">runs topic</a>'), 'the relative link points at the indexed topic in the same project');
+  assert.ok(doc.includes('<a href="/p/shop/docs/README.md">readme</a>'), 'a parent-relative link resolves inside the tree');
+  assert.ok(guide.body.includes('Stable link: <a class="stable-link" href="/p/shop/docs/docs/guide.md">'), 'the page names its own project-local address');
+
+  const linked = await page.get('/p/shop/docs/docs/guide/runs.md#run-section');
+  assert.equal(linked.status, 200);
+  assert.ok(article(linked.body).includes('Committed-Runs-Text') && article(linked.body).includes('id="run-section"'), 'the link opens the linked topic');
+});
+
+test('the search finds a document by body or name in either letter case and says when nothing matches', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  const lab = install(labFixture(), 'lab');
+  commit(dir, {
+    'README.md': '# Readme\n\nNothing special here.\n',
+    'docs/guide/runs.md': '# Runs\n\nThe Zebra Crossing Procedure starts here.\n',
+    'docs/guide/maintainers.md': '# Maintainers\n\nOnly other words.\n',
+  });
+  fs.writeFileSync(path.join(dir, 'README.md'), '# Readme\n\nUncommitted-Search-Phrase\n');
+  commit(lab, { 'docs/other.md': '# Other\n' });
+  const page = await start(t, [dir, lab], box());
+
+  const body = await page.get('/p/shop/docs?q=zebra%20crossing%20procedure');
+  assert.equal(body.status, 200);
+  assert.deepEqual(docLinks(body.body), ['docs/guide/runs.md'], 'a body phrase in the opposite case finds only its document');
+  assert.match(body.body, /<mark>Zebra Crossing Procedure<\/mark>/, 'the match is shown in its text, with the document\'s own case');
+  assert.match(body.body, /1 document matches/);
+  const upper = await page.get('/p/shop/docs?q=ZEBRA');
+  assert.deepEqual(docLinks(upper.body), ['docs/guide/runs.md']);
+  const name = await page.get('/p/shop/docs?q=MAINTAINERS.MD');
+  assert.deepEqual(docLinks(name.body), ['docs/guide/maintainers.md'], 'a name match works in either case');
+  const some = await page.get('/p/shop/docs?q=guide%2F');
+  assert.deepEqual(docLinks(some.body).sort(), ['docs/guide/maintainers.md', 'docs/guide/runs.md'], 'a name part matches several documents');
+
+  const none = await page.get('/p/shop/docs?q=no-such-phrase-%3Cb%3E');
+  assert.equal(none.status, 200);
+  assert.match(none.body, /No document matches &ldquo;no-such-phrase-&lt;b&gt;&rdquo;\./, 'no match is a clear empty result, with the query escaped');
+  assert.deepEqual(docLinks(none.body), []);
+  assert.ok(!(await page.get('/p/shop/docs?q=Uncommitted-Search-Phrase')).body.includes('README.md</a>'), 'the worktree text is not searched');
+  assert.match((await page.get('/p/shop/docs?q=' + 'x'.repeat(201))).body, /limited to 200 characters/, 'the query is bounded');
+  assert.deepEqual(docLinks((await page.get('/p/shop/docs?q=zebra')).body, 'lab'), [], 'a project searches only its own documents');
+  assert.ok((await page.get('/p/lab/docs')).body.includes('<option value="/p/shop/docs">'), 'the switcher moves the Documents view to the chosen project');
+});
+
+test('raw HTML is escaped and no external address becomes a fetched resource or a link', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, {
+    'README.md': [
+      '# Untrusted', '',
+      '<script>alert("xss")</script>', '',
+      '<img src="https://evil.example/pixel.png" onerror="alert(1)">', '',
+      '![remote picture](https://evil.example/picture.png)', '',
+      '![local picture](docs/pic.png)', '',
+      '[external](https://evil.example/page) and [protocol-relative](//evil.example/x) and [script](javascript:alert(1))', '',
+      '<https://evil.example/auto> and <a href="https://evil.example/raw">raw anchor</a>', '',
+      '[indexed](docs/other.md), [missing](docs/missing.md) and [outside](../../etc/passwd)', '',
+      '```html', '<iframe src="https://evil.example/frame"></iframe>', '```', '',
+    ].join('\n'),
+    'docs/other.md': '# Other\n',
+  });
+  const page = await start(t, [dir], box());
+  const res = await page.get('/p/shop/docs/README.md');
+  assert.equal(res.status, 200);
+  const doc = article(res.body);
+  assert.ok(doc.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'), 'raw HTML is shown as text');
+  assert.ok(!/<(?:script|img|iframe)\b/i.test(res.body.replace(/<style>[\s\S]*?<\/style>/, '')), 'no script, image or frame element is emitted');
+  assert.ok(!/<[^>]* on\w+=/.test(doc), 'no event handler attribute is emitted');
+  for (const found of hrefs(res.body)) assert.ok(!/evil\.example|javascript:|^\/\//i.test(found), `no external address in an attribute: ${found}`);
+  assert.deepEqual(hrefs(doc), ['/p/shop/docs/docs/other.md'], 'the only link in the document is the indexed one');
+  assert.ok(doc.includes('<span class="doc-unlinked">(https://evil.example/page)</span>'), 'an external address is inert text');
+  assert.ok(doc.includes('[image: remote picture]') && doc.includes('[image: local picture]'), 'an image is never fetched');
+  for (const found of hrefs(res.body)) assert.match(found, /^(?:\/|#|http:\/\/127\.0\.0\.1:\d+\/$)/, `every link is local or loopback: ${found}`);
+});
+
+test('the index leaves out symlinks and submodules and refuses an address outside it without reading the worktree', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, { 'README.md': '# Readme\n', 'docs/real.md': '# Real\n' });
+  stage(dir, '120000', blob(dir, '../README.md'), 'docs/link.md');
+  stage(dir, '160000', 'a'.repeat(40), 'docs/sub.md');
+  // Files that exist only in the worktree, one of them where a document address could name them.
+  fs.writeFileSync(path.join(dir, 'secret.md'), '# Secret\nWorktree-Only-Text\n');
+  fs.mkdirSync(path.join(dir, 'notes'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'notes/outside.md'), '# Outside\nWorktree-Only-Text\n');
+  const page = await start(t, [dir], box());
+
+  const list = await page.get('/p/shop/docs');
+  assert.deepEqual(docLinks(list.body).sort(), ['README.md', 'docs/real.md'], 'the inventory omits the symlink and the submodule');
+  for (const outside of ['/p/shop/docs/docs/link.md', '/p/shop/docs/docs/sub.md', '/p/shop/docs/secret.md', '/p/shop/docs/notes/outside.md', '/p/shop/docs/package.json', '/p/shop/docs/docs', '/p/shop/docs/docs%2Freal.md', '/p/shop/docs/..%2f..%2fsecret.md', '/p/shop/docs/%2e%2e/secret.md', '/p/shop/docs/docs/..%5c..%5csecret.md']) {
+    const res = await raw(page.base, outside);
+    assert.equal(res.status, 404, `${outside} is refused`);
+    assert.ok(!res.body.includes('Worktree-Only-Text') && !res.body.includes('Secret'), `${outside} reads no worktree path`);
+  }
+  assert.equal((await raw(page.base, '/p/shop/docs/docs/real.md')).status, 200, 'an indexed address still opens');
+  assert.equal((await raw(page.base, '/p/nope/docs')).status, 404);
+});
+
+test('the Documents view keeps serving the commit pinned when the page started', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, { 'README.md': '# Readme\n\nPinned-Start-Text\n' });
+  const page = await start(t, [dir], box());
+  commit(dir, { 'README.md': '# Readme\n\nLater-Commit-Text\n', 'docs/late.md': '# Late\n' });
+  const readme = await page.get('/p/shop/docs/README.md');
+  assert.ok(readme.body.includes('Pinned-Start-Text') && !readme.body.includes('Later-Commit-Text'), 'the start commit is served after a later commit');
+  assert.deepEqual(docLinks((await page.get('/p/shop/docs')).body), ['README.md'], 'a later document is not listed');
+  assert.equal((await page.get('/p/shop/docs/docs/late.md')).status, 404);
+});

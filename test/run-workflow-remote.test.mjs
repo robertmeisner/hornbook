@@ -14,6 +14,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { hashFile, storeDir } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
@@ -58,7 +59,7 @@ function activeRelease(root, p) {
   const plat = `${process.platform}-${process.arch}`;
   const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(bin), { recursive: true });
-  fs.copyFileSync(process.execPath, bin);
+  placeStandIn(bin);
   const relDir = path.join(p, '.harness/releases/test');
   for (const f of git(p, 'ls-files', '.harness/bin').split('\n').filter(Boolean)) {
     const dest = path.join(relDir, 'bin', f.slice('.harness/bin/'.length));

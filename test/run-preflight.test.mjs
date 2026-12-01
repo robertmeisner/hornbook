@@ -10,6 +10,7 @@ import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkTaskBranch, taskRunLimitCheck, preflightRun, prepareRun, readRunInput, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
 import { fixtures, snapshot } from './backlog-helpers.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
 // keep two runs of this file apart, so their folders never meet even if the redirect below were removed.
@@ -25,7 +26,7 @@ after(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10 }));
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const ledger = (dir, release) => fs.writeFileSync(path.join(dir, '.harness/ledger.json'), `${JSON.stringify({ release, files: {} })}\n`);
 
-// A copied node binary under tools/archon/ is the stand-in Archon; a --require shim records the child environment.
+// A linked node binary under tools/archon/ is the stand-in Archon; a --require shim records the child environment.
 const platform = `${process.platform}-${process.arch}`;
 const archonRoot = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-archon-'));
 const home = path.join(archonRoot, 'home');
@@ -33,7 +34,7 @@ const STATE = path.join(archonRoot, 'state');
 const bin = path.join(home, `.dev-harness/tools/archon/test/${path.basename(process.execPath)}`);
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.mkdirSync(STATE);
-fs.copyFileSync(process.execPath, bin);
+placeStandIn(bin);
 // runWorkflow's own queries answer {runs: []}; `workflow run` records HB_INTEGRATION_BRANCH and ends.
 const shim = path.join(archonRoot, 'shim.cjs');
 fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {

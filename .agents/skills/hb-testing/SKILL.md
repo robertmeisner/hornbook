@@ -7,10 +7,12 @@ description: Write and design fast, focused automated tests that prove the chang
 
 - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
 - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
-- Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time.
-- Build costly fixtures once per file and copy them, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+- Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+- Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
+- Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
 - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
 - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them.
+- Wait on an event instead of polling with new processes.
 - Split test files by concern. Share no state between files.
 - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
 - No network, sleeps or wall-clock time. Inject clocks and fakes.

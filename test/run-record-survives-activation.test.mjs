@@ -22,6 +22,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { DEFAULT_LIMITS } from '../src/limits.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 armStallDump(import.meta.url, { folders: [TEST_TMP] });
 
@@ -47,7 +48,7 @@ fs.mkdirSync(path.join(p, '.hornbook/bin'), { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 fs.mkdirSync(CONTROL, { recursive: true });
 fs.mkdirSync(path.dirname(bin), { recursive: true });
-fs.copyFileSync(process.execPath, bin);
+placeStandIn(bin);
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
 const facts = writeWorkflows(RELEASE, { 'hornbook-groom': ['draft', 'final-gate'] });
 installWorkflows(p, RELEASE);

@@ -10,6 +10,7 @@ import test, { after } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, makeProject, refine, task } from './backlog-helpers.mjs';
 import { hashFile, walk } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ID = 'CF-1';
@@ -36,7 +37,7 @@ const origin = git(project, 'remote', 'get-url', 'origin');
 const home = path.join(root, 'hb home');
 const archonBin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 fs.mkdirSync(path.dirname(archonBin), { recursive: true });
-fs.copyFileSync(process.execPath, archonBin);
+placeStandIn(archonBin);
 fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
 fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', history: [] }));
 fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({

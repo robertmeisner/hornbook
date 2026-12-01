@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { groomIdentity, integrityProblems, limitOutcome, limitVerdict, releasedGroomWorkflow, verifyRun } from '../src/archon.mjs';
 import { hashFile, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/groom-6ae7aef1');
@@ -412,10 +413,10 @@ test('verifyRun records a limit reached only when the host\'s own checks pass, a
     const baseline = sh('rev-parse', 'HEAD');
     const wt = path.join(root, 'wt');
     sh('worktree', 'add', '-q', wt, baseline);
-    // A fake Archon: the copied node binary prints the run detail and exits before running anything.
+    // A fake Archon: the linked node binary prints the run detail and exits before running anything.
     const tool = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
     fs.mkdirSync(path.dirname(tool), { recursive: true });
-    fs.copyFileSync(process.execPath, tool);
+    placeStandIn(tool);
     const detailFile = path.join(root, 'detail.json');
     const shim = path.join(root, 'archon-fixture.cjs');
     writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detailFile)}, 'utf8')); process.exit(0);`);

@@ -19,6 +19,7 @@ import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, recordedFolderEnv, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
+import { PROTECTED_PROFILE_REFUSAL, continuationProfile, profileEnv, profileLine, profileRecord, resolveRunProfile, supportsSelection, variantText, writeProfileWorkflowSource } from './provider-profiles.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
@@ -79,18 +80,19 @@ export function archonEnv(engine) {
 // a DeepSeek release is never an applying one, so it keeps its own path below.
 // A key variable a mapped step needs (a pick's `key`), or a set's route key, must reach the run: it is judged in the
 // environment the run gets, after that folder's removals, whichever workflow is launched.
-export function runEnv(release, env) {
+export function runEnv(release, env, archon = release?.archon) {
   // The run's Archon home follows its pinned engine (DH-1152): only another engine or a bound owning route needs an
   // explicit ARCHON_HOME, so the legacy release keeps the environment the caller gave, reference and all.
   const bound = boundHome(env);
   const version = release?.tools?.archon?.version;
   const plain = !bound && isLegacyEngine(version) ? env : { ...env, ARCHON_HOME: bound ?? engineHome(version, env) };
-  const chosen = claudeEnv(claudeConfig(release.archon, plain), plain);
-  for (const name of keyNeeds(release.archon?.models, release.archon?.modelSource).keys()) {
+  // A profiled run passes its own variant's model facts, so its keys and routing are judged for the steps it will run.
+  const chosen = claudeEnv(claudeConfig(archon, plain), plain);
+  for (const name of keyNeeds(archon?.models, archon?.modelSource).keys()) {
     if (!(chosen.env[name] ?? '').trim()) throw new Error(`${name} is not set; this release runs AI steps that need it. Set it in your environment, not in a file${removedNote(name, chosen.removed)}`);
   }
   if (chosen.env !== plain) return chosen.env;
-  if (!deepseekRelease(release.archon?.models)) return plain;
+  if (!deepseekRelease(archon?.models)) return plain;
   const token = (plain[DEEPSEEK.key] ?? '').trim();
   if (!token) throw new Error(`${DEEPSEEK.key} is not set; this release runs every AI step on DeepSeek. Set it in your environment, not in a file`);
   const out = { ...plain, ANTHROPIC_BASE_URL: DEEPSEEK.url, ANTHROPIC_AUTH_TOKEN: token };
@@ -100,17 +102,17 @@ export function runEnv(release, env) {
 }
 
 // The folder a launch records and the one line it prints (only when hb chose the folder) for an applying release.
-function claudeLaunch(release, plain) {
-  const config = claudeConfig(release.archon, plain);
+function claudeLaunch(release, plain, archon = release?.archon) {
+  const config = claudeConfig(archon, plain);
   return { config, line: config?.source === HB_VAR ? claudeConfigLine(config, claudeEnv(config, plain).removed) : null };
 }
 
 // The Archon environment and Claude config folder of a launch. A hornbook-integrate launch of a release that binds no model
 // to it (unbound) starts no Claude step and its host checks may need the variables, so it keeps the plain environment and
 // prints no folder line; it still records the folder in force, like any other launch of an applying release.
-export function launchEnv(release, plain, unbound) {
-  const claude = claudeLaunch(release, plain);
-  return unbound ? { claude: { ...claude, line: null }, env: plain } : { claude, env: runEnv(release, plain) };
+export function launchEnv(release, plain, unbound, archon = release?.archon) {
+  const claude = unbound ? { config: claudeConfig(archon, plain), line: null } : claudeLaunch(release, plain, archon);
+  return { claude, env: unbound ? plain : runEnv(release, plain, archon) };
 }
 
 // The charge mode a run of this release records at launch (DH-1180), from the providers the launched workflow's own
@@ -713,11 +715,46 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     if (hold) return operatorStopResult(project, hold, actor, detail);
   }
   const { release, ledger } = started;
-  const required = release?.gates[workflow] ?? [];
+  // The verified roster of the release the run started on (DH-1170). Whether profile proof is required comes from the
+  // starting release's runtime capability and this workflow's mapped steps, never from the profile fields being checked,
+  // so a run whose proof was removed is still recognised as a profiled launch.
+  let roster = null;
+  const profileProblems = [];
+  if (release?.providerProfiles) {
+    try { roster = providerProfileFacts(release, releasePath(project, started.id), { parseNodes }); }
+    catch (e) { profileProblems.push(`the starting release's provider profile roster cannot be verified: ${e.message}`); }
+  }
+  const eligible = Object.keys(release?.archon?.models?.[workflow] ?? {}).length > 0;
+  const proofRequired = Boolean(roster) && supportsSelection(roster) && eligible;
+  const hostProfile = profileOf(project, runId);
+  const provenanceProfile = provenance?.profile && typeof provenance.profile === 'object' ? provenance.profile : null;
+  let runProfile = null;
+  if (proofRequired) {
+    const recorded = provenanceProfile ?? hostProfile;
+    if (!recorded) {
+      profileProblems.push(`run ${runId} is a fresh ${workflow} run of release ${started.id}, which selects a provider profile at runtime, but neither its provenance nor its host launch evidence records one; the provider profile proof is missing`);
+    } else {
+      const found = (roster.profiles ?? []).find((p) => p.id === recorded.id);
+      if (!found) profileProblems.push(`run ${runId} records provider profile ${JSON.stringify(recorded.id)}, which release ${started.id} does not list`);
+      else {
+        runProfile = found;
+        const variant = found.variants?.[workflow];
+        if (typeof variant !== 'string') profileProblems.push(`run ${runId} records provider profile ${found.id}, but release ${started.id} rendered no ${workflow} variant for it`);
+        for (const [where, rec] of [['provenance', provenanceProfile], ['host launch', hostProfile]]) {
+          if (!rec) profileProblems.push(`run ${runId}'s ${where} evidence records no provider profile, but the other does; the profile proof is incomplete`);
+          else if (typeof rec.variant !== 'string' || rec.variant !== variant) profileProblems.push(`run ${runId}'s ${where} evidence records profile ${rec.id} variant ${String(rec.variant).slice(0, 12)}, but release ${started.id} rendered ${String(variant).slice(0, 12)} for ${workflow}`);
+        }
+      }
+    }
+  } else if (provenanceProfile || hostProfile) {
+    // A recorded profile on a release that does not require one is still checked against its roster where it has one.
+    runProfile = (roster?.profiles ?? []).find((p) => p.id === (provenanceProfile ?? hostProfile).id) ?? null;
+  }
+  const required = runProfile?.gates?.[workflow] ?? release?.gates[workflow] ?? [];
   const states = Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.state]));
   const mismatch = kind === currentWorkflow(expectedWorkflow) && (!provenance?.workflow || provenance.workflow === workflow)
     ? [] : ['run workflow does not match its expected workflow or provenance'];
-  const problems = [...started.problems, ...mismatch, ...required.filter((g) => states[g] !== 'completed').map((g) => `gate ${g} is ${states[g] ?? 'absent'}`)];
+  const problems = [...started.problems, ...mismatch, ...profileProblems, ...required.filter((g) => states[g] !== 'completed').map((g) => `gate ${g} is ${states[g] ?? 'absent'}`)];
   // A file-route run carries a pointer in Archon's recorded message; the artifact it names must still be that message.
   // Only a run whose own release pins the file route is checked: on the command-line route such a line was legal text.
   const recorded = String(detail.user_message ?? '').trimEnd();
@@ -789,8 +826,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   let checks = null;
   try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
   problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt) : null));
-  // Sessions are checked against what the run's own release declared, so a run on an earlier release keeps its rules.
-  problems.push(...sessionProblems(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}));
+  // Sessions are checked against what the run's own release declared, so a run on an earlier release keeps its rules;
+  // a profiled run is checked against the variant it ran.
+  problems.push(...sessionProblems(detail.nodes ?? [], runProfile?.sessions?.[workflow] ?? release?.sessions?.[workflow] ?? {}));
   if (kind === 'hornbook-task' && (detail.nodes ?? []).some((n) => n.nodeId === 'review-r1' && n.state === 'completed')) {
     // The full message lives in message.md on a file-route run; provenance.task is its short pointer there.
     const full = (() => { try { return fs.readFileSync(path.join(artifacts, 'message.md'), 'utf8'); } catch { return String(provenance?.task ?? ''); } })();
@@ -803,7 +841,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
       } catch { problems.push('session mismatch: pinned task context unavailable or changed'); }
     }
   }
-  // A release built with workflow-models.yaml records what Archon bound to each node and checks it against the mapping.
+  // A release built with workflow-models.yaml records what Archon bound to each node and checks it against the mapping;
+  // a profiled run is checked against the selected variant's binding, which is what it was expected to run.
   let bindings;
   if (release?.archon?.models) {
     bindings = Object.fromEntries((detail.nodes ?? []).filter((n) => n.execution?.binding?.provider).map((n) => {
@@ -813,7 +852,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
         effort: b.effort ?? null, tokens: n.execution.spend?.tokens?.value ?? null, sessions: n.sessionIds ?? [],
       }];
     }));
-    const mapped = release.archon.models[workflow] ?? {};
+    const mapped = runProfile?.models?.[workflow] ?? release.archon.models[workflow] ?? {};
     for (const n of (detail.nodes ?? []).filter((x) => x.state === 'completed')) {
       const want = mapped[n.nodeId.replace(/-r\d+$/, '').replace(/-fresh$/, '')];
       if (!want) continue;
@@ -934,6 +973,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     ...(bindings && { bindings }),
     steps,
     ...(deliveredLaunch?.recovery && { recovery: deliveredLaunch.recovery }),
+    // The provider profile this run was admitted on, from its own evidence, carried into the run record (DH-1170).
+    ...(provenanceProfile || hostProfile ? { profile: provenanceProfile ?? hostProfile } : runProfile && { profile: { id: runProfile.id, workflow } }),
     ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
     ...(claudeConfig && { claudeConfig }),
@@ -1006,6 +1047,19 @@ export function deliveryLaunchOf(project, runId) {
     try { const row = JSON.parse(line); if (row.run === runId && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
   }
   return found;
+}
+
+// The provider profile a run's host launch line records, from the first journal line that names one: a resume appends
+// lines of its own, and the original launch decides. Null when the run recorded none.
+export function profileOf(project, runId) {
+  const file = RUNS(project);
+  for (const line of exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : []) {
+    try {
+      const row = JSON.parse(line);
+      if (row?.run === runId && row.profile && typeof row.profile === 'object' && typeof row.profile.id === 'string') return row.profile;
+    } catch { /* a blank or partial line */ }
+  }
+  return null;
 }
 
 // The Claude config folder a run recorded at launch, from the first journal line that names one: a resume appends lines of
@@ -1769,7 +1823,7 @@ function requireRunActor(kind, task, actor) {
   }
 }
 
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false, refreshStale = true } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false, refreshStale = true, profile, profileSelection, profileResolved = false } = {}) {
   const kind = currentWorkflow(workflow);
   requireRunActor(kind, task, actor);
   // recordRun delivers the task a run's message names, so only a --task run may carry that prefix.
@@ -1908,9 +1962,18 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
       if (problem) throw Object.assign(refused(problem.message, 'workflow-plugins'), { workflowPluginName: problem.pluginName });
     }
   }
+  // The provider profile this fresh run selects, resolved once here so launch and preflight share the choice, the
+  // account references and the roster-only/model-free refusals (DH-1170). A model-free workflow is read from the tree.
+  let selected = profileSelection;
+  if (!profileResolved) {
+    let steps = [];
+    try { steps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+    selected = resolveRunProfile(release, release ? releasePath(project, release.id) : null, { workflow, requested: profile, steps, env });
+  }
   return { message, base, integration, sourceFacts, warnings, route, baseTip,
     ...(prepareSteps && preparedPath && { preparedPath, stepRelease: release.id }),
-    ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }) };
+    ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }),
+    ...(selected && { profileSelection: selected }) };
 }
 
 // The line every preflight refusal ends with: where a session reads the state that explains the refusal.
@@ -2006,19 +2069,23 @@ export function rewriteEffort(text, { from, to }) {
   return lines.join('\n');
 }
 
-// A temporary workflow source (the folder `--workflow-source` reads) holding the release's hornbook-task workflow with the
-// task's effort. The installed tree and the release are never edited; the caller removes the folder when the run ends.
-export function writeWorkflowSource(project, release, level) {
+// A temporary workflow source (the folder `--workflow-source` reads) holding one workflow with a run's own changes: the
+// task effort override and/or the selected provider profile's compiled variant. The installed tree and the release are
+// never edited; the caller removes the folder when the run ends. Returns the folder and the digest of the text written.
+export function writeWorkflowSource(project, release, workflow, { level = null, profile = null } = {}) {
   const releaseDir = releasePath(project, release.id);
-  const file = workflowFile(releaseDir, 'hornbook-task');
-  const text = fs.readFileSync(file, 'utf8');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-workflow-source-'));
+  const text = profile ? variantText(releaseDir, profile, workflow) : fs.readFileSync(workflowFile(releaseDir, workflow), 'utf8');
+  const from = parseNodes(text).lines.map((line) => line.match(/^effort:\s*(\S+)/)).find(Boolean)?.[1] ?? release.archon?.effort;
+  const composed = level ? rewriteEffort(text, { from, to: level }) : text;
+  const dir = profile ? writeProfileWorkflowSource(releaseDir, workflow, composed) : fs.mkdtempSync(path.join(os.tmpdir(), 'hb-workflow-source-'));
   try {
-    const target = path.join(dir, workflowLayout(releaseDir).installed, path.basename(file, '.yaml'));
-    fs.mkdirSync(target, { recursive: true });
-    fs.writeFileSync(path.join(target, path.basename(file)), rewriteEffort(text, { from: release.archon?.effort, to: level }));
+    if (!profile) {
+      const target = path.join(dir, workflowLayout(releaseDir).installed, workflow, `${workflow}.yaml`);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, composed);
+    }
   } catch (e) { removeTempDir(dir); throw e; }
-  return dir;
+  return { dir, source: createHash('sha256').update(composed).digest('hex') };
 }
 
 // The AI steps the run would take, as the installed release renders them.
@@ -2031,6 +2098,15 @@ export function workflowSteps(project, workflow, release, root = 'installed') {
   return renderedSteps(fs.readFileSync(file, 'utf8')).map((step) => {
     const key = picks[step.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')]?.key;
     return key ? { ...step, key } : step;
+  });
+}
+
+// The AI steps of a selected profile's compiled variant, which is what a profiled run actually executes.
+function profileSteps(project, release, selection) {
+  const text = variantText(releasePath(project, release.id), selection.id, selection.workflow);
+  return renderedSteps(text).map((step) => {
+    const pick = selection.models?.[step.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')];
+    return pick?.key ? { ...step, key: pick.key } : step;
   });
 }
 
@@ -2092,9 +2168,11 @@ export function preflightReport(project, workflow, options) {
   return withProgress(() => preflightReportBody(project, workflow, options));
 }
 
-function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}), requireStepBoundary } = {}) {
+function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}), requireStepBoundary, profile } = {}) {
   if (requireStepBoundary) {
     const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
+    // A protected recheck keeps its dedicated account: an explicit profile is refused rather than silently ignored.
+    if (profile !== undefined) return { ok: false, lines: [...lines, `unmet: ${PROTECTED_PROFILE_REFUSAL}`] };
     try {
       validateProtectedForm(workflow, { task, subject, head, branch, claimed, message, noWorktree });
       const decision = protectedAdmission(project, env);
@@ -2108,17 +2186,32 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   const kind = currentWorkflow(workflow);
   const release = activeRelease(project);
   refuseObsoleteWorkflow(project, workflow);
-  const steps = workflowSteps(project, workflow, release);
+  const installedSteps = workflowSteps(project, workflow, release);
+  // The provider profile this preflight reports, resolved with the same rules as the launch (DH-1170). A refusal is an
+  // unmet line, so both CLI forms say the same thing and neither starts Archon.
+  let selection;
+  try { selection = resolveRunProfile(release, releasePath(project, release.id), { workflow, requested: profile, steps: installedSteps, env }); }
+  catch (err) { return { ok: false, lines: [`preflight ${workflow}${task ? ` for ${task}` : ''}`, `unmet: ${err.message}`] }; }
+  const steps = selection ? profileSteps(project, release, selection) : installedSteps;
+  const archonForRun = selection ? { ...release.archon, models: selection.profile.models, modelSource: null } : release.archon;
+  const folderEnv = selection?.configDir ? { ...env, [HB_VAR]: selection.configDir } : env;
   // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
   // HB_CLAUDE_CONFIG_DIR is reported as the refusal a run would give, and the default folder is not asked instead.
-  let claude = { env, named: null, removed: [] };
+  let claude = { env: folderEnv, named: null, removed: [] };
   let refusal = null;
   try {
-    const config = claudeConfig(release.archon, env);
-    claude = { ...claudeEnv(config, env), named: namedFolder(config) };
+    const config = claudeConfig(archonForRun, folderEnv);
+    claude = { ...claudeEnv(config, folderEnv), named: namedFolder(config) };
   } catch (err) { refusal = err.message; }
+  if (selection) {
+    try { const profiled = profileEnv(selection, claude.env); claude = { ...claude, env: profiled.env, removed: profiled.removed }; }
+    catch (err) { refusal = refusal ?? err.message; }
+  }
   const authState = (refusal ? auth(env, null) : auth(env, claude.env)) ?? {};
+  // A profile that supplies the Claude API key authenticates its Claude steps with it, not with the folder's login.
+  if (selection?.accounts.some((a) => a.provider === 'claude' && a.mode === 'api-key')) authState.claude = true;
   const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
+  if (selection) lines.push(profileLine({ id: selection.id, variant: selection.variant, accounts: selection.accounts }));
   const needs = new Map();
   for (const step of steps) {
     const need = stepNeed(step, authState, claude.env, claude.named, claude.removed);
@@ -2128,16 +2221,16 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   }
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
   // A launch asks for every key variable of the release, whichever workflow it runs, except a hornbook-integrate that maps no step
-  // (launchEnv skips it), so the variables no step of this workflow names are reported too.
+  // (launchEnv skips it), so the variables no step of this workflow names are reported too. A profiled run asks for its variant's.
   if (kind !== INTEGRATE || Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length) {
-    for (const [name, by] of keyNeeds(release.archon?.models, release.archon?.modelSource)) {
+    for (const [name, by] of keyNeeds(selection ? selection.profile.models : release.archon?.models, selection ? null : release.archon?.modelSource)) {
       if (needs.has(name)) continue;
       const need = stepNeed({ key: name }, authState, claude.env, claude.named, claude.removed);
       needs.set(name, need);
       lines.push(`key ${name}: ${need.present ? 'present' : 'missing'} (needed by ${by})`);
     }
   }
-  const deepseek = steps.some(onDeepseek);
+  const deepseek = selection ? selection.deepseek : steps.some(onDeepseek);
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
   if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
@@ -2171,7 +2264,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     } else {
       // The read-only report changes nothing, so a stale task branch is reported, never refreshed here (DH-1182).
-      const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env, refreshStale: false });
+      const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env, refreshStale: false, profile });
       // The same line the run preparation prints: the effort this task's hornbook-task run would apply and its source.
       if (kind === 'hornbook-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(release, task, checked.effortCard)));
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
@@ -2375,9 +2468,13 @@ export function prepareRun(project, workflow, message, options) {
   return withProgress(() => prepareRunBody(project, workflow, message, options));
 }
 
-function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch } = {}) {
+function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch, profile } = {}) {
   const kind = currentWorkflow(workflow);
   const route = runRoute(project);
+  // A protected recheck keeps its own dedicated account, so an explicit profile is refused before anything starts.
+  if (requireStepBoundary && profile !== undefined) throw new Error(PROTECTED_PROFILE_REFUSAL);
+  // A landing run has no model step a profile selects, so an explicit profile is refused rather than silently ignored.
+  if (kind === INTEGRATE && profile !== undefined) throw new Error(`workflow ${workflow} has no AI step, so it takes no --profile`);
   // The protected recheck still reads origin only; its private route belongs to a later slice. hornbook-integrate lands on
   // the route's remote (DH-1075).
   if (route.key && requireStepBoundary) throw new Error('a protected recheck is unavailable on a private workflow route; nothing launched');
@@ -2405,12 +2502,17 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     message = `${task} ${sel.subject}`;
   }
   let pre, launch, messageFile = null, workflowSourceDir = null, view = null;
-  let plain, release;
+  let plain, release, selection;
   try {
     precheck(personalFiles(process.env));
     release = activeRelease(project);
     // The selected engine's home, so a stale run and its release command are read where the run lives (DH-1152).
     plain = archonEnv(release);
+    // Resolve the provider profile before any Archon read, so a roster-only, model-free, unknown or unavailable
+    // selection refuses without starting anything (DH-1170). The outer catch records the refusal.
+    let profileSteps = [];
+    try { profileSteps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+    selection = resolveRunProfile(release, releasePath(project, release.id), { workflow, requested: profile, steps: profileSteps, env: process.env });
     // Warn about and release stale runs before the launch reads its base: the delivery a warning makes moves the
     // claimed task branch this managed run is cut from, and the review walk must span the delivered commits (DH-1187).
     // A missing Archon is named later, after the preflight refusals that need no Archon. A release whose key or step
@@ -2426,7 +2528,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     }
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
-    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true });
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true, profile, profileSelection: selection, profileResolved: true });
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -2448,13 +2550,22 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   checkStepRelease(release.id);
   // The effort this task's implementation run applies: the card's level, else the release's manifest level.
   const effort = kind === 'hornbook-task' && task ? runEffort(release, task, pre.effortCard) : null;
-  const { env, claude } = launchEnv(release, plain, launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length);
-  const billing = runChargeMode(release, env, workflow);
+  // The provider profile this fresh run selected, and the model facts of its compiled variant: the run's keys, routing,
+  // charge mode and steps are judged for the variant it will actually run, not the conventional render (DH-1170).
+  const archonForRun = selection ? { ...release.archon, models: selection.profile.models, modelSource: null } : release.archon;
+  // A config-folder profile is resolved as this launch's own folder, so runEnv validates and strips it exactly as one.
+  const folderPlain = selection?.configDir ? { ...plain, [HB_VAR]: selection.configDir } : plain;
+  const launchResult = launchEnv(release, folderPlain, launch && !Object.keys(archonForRun?.models?.[INTEGRATE] ?? {}).length, archonForRun);
+  const claude = selection ? { ...launchResult.claude, line: null } : launchResult.claude;
+  const baseEnv = launchResult.env;
+  const profiled = selection ? profileEnv(selection, baseEnv) : { env: baseEnv, removed: [] };
+  const env = profiled.env;
+  const billing = selection ? chargeMode(Object.values(selection.models ?? {}).map((pick) => pick?.provider), env) : runChargeMode(release, env, workflow);
   const bin = archonBinFor(release);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
-  try { aiSteps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
-  const deepseek = aiSteps.some(onDeepseek);
+  try { aiSteps = selection ? profileSteps(project, release, selection) : workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+  const deepseek = selection ? selection.deepseek : aiSteps.some(onDeepseek);
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
   if (kind === 'hornbook-task') {
@@ -2489,8 +2600,25 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const readonly = readOnlyValue(project, route);
   let deliveryLaunch = kind === 'hornbook-task' && task && !branch && !noWorktree
     ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }) } : null;
-  // Keep Run input followed by Claim baseline as the terminal suffix parsed by the provenance gate.
-  const launchMessage = deliveryLaunch ? pre.message.replace('\nRun input:', `\nHost launch branch: ${deliveryLaunch.branch}\nRun input:`) : pre.message;
+  // The per-run workflow source: the selected profile's compiled variant and, for a task run, the card's effort override
+  // composed into it. The installed tree and the release stay byte-identical; removing the folder belongs to the launcher
+  // that owns the run. It is written once every other refusal passed, after the branch and base.
+  let runProfile = null;
+  if (selection || (effort && effort.source !== 'manifest')) {
+    const written = writeWorkflowSource(project, release, workflow, {
+      level: effort && effort.source !== 'manifest' ? effort.level : null, profile: selection?.id ?? null,
+    });
+    workflowSourceDir = written.dir;
+    where.push('--workflow-source', workflowSourceDir);
+    if (selection) runProfile = profileRecord(selection, written.source);
+  }
+  // Keep Run input followed by Claim baseline as the terminal suffix parsed by the provenance gate. The profile line is
+  // echoed into provenance.json by the gate and carried into the run record.
+  let launchMessage = deliveryLaunch ? pre.message.replace('\nRun input:', `\nHost launch branch: ${deliveryLaunch.branch}\nRun input:`) : pre.message;
+  if (runProfile) {
+    const line = `Provider profile: ${runProfile.id} ${runProfile.variant}`;
+    launchMessage = /\nRun input:/.test(launchMessage) ? launchMessage.replace('\nRun input:', `\n${line}\nRun input:`) : `${launchMessage}\n${line}`;
+  }
   // The final message decides the route's limits; the file is written only after every refusal check passed.
   const messageRoute = runMessageRoute(project, workflow);
   checkRunMessage(workflow, messageRoute, launchMessage);
@@ -2504,20 +2632,13 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
       baseline, release: release.id,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
-  // A task whose card names an effort runs the release's hornbook-task workflow from a temporary workflow source carrying
-  // that level; the installed tree and the release stay byte-identical. It is written once every other refusal passed, and
-  // removing it belongs to the launcher that owns the run.
-  if (effort && effort.source !== 'manifest') {
-    workflowSourceDir = writeWorkflowSource(project, release, effort.level);
-    // After the branch and base, so the managed delivery launch keeps reading its branch from where[1].
-    where.push('--workflow-source', workflowSourceDir);
-  }
   // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target) : null;
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
-    route, view, limits, dayBefore, billing, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
-    claudeConfig: claude.config };
+    route, view, limits, dayBefore, billing, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
+    warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
+    ...(runProfile && { profile: runProfile }), claudeConfig: claude.config };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
@@ -2598,7 +2719,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
   const writeFoundRunLine = (id) => {
-    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.deepseek && { deepseek: true }) };
+    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }) };
     if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
     // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
@@ -2910,16 +3031,28 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   }
   const release = current;
   const plain = archonEnv(release);
-  // A resume continues under the folder the run was launched with, and never switches silently.
-  const claude = claudeLaunch(release, plain);
-  const switched = mode === 'resume' ? claudeConfigMismatch(claudeConfigOf(project, runId), claude.config) : null;
+  // A profiled run continues only on the account it was admitted on (DH-1170). Before any authentication the recorded
+  // reference must resolve to the same stable account id; a changed or unestablishable account is a recoverable hold,
+  // and the continuation gets the selected account's environment, so it authenticates as that account.
+  const recordedProfile = proof.profile ?? profileOf(project, runId) ?? (provenance.profile && typeof provenance.profile === 'object' ? provenance.profile : null);
+  let continuation = null;
+  if (recordedProfile) {
+    try { continuation = continuationProfile(release, releasePath(project, release.id), recordedProfile, plain); }
+    catch (e) { throw recoveryRefused(`run ${runId} ${e.message}`); }
+  }
+  const archonForRun = continuation ? { ...release.archon, models: continuation.selection.profile.models, modelSource: null } : release.archon;
+  const folderPlain = continuation?.selection.configDir ? { ...plain, [HB_VAR]: continuation.selection.configDir } : plain;
+  // A resume continues under the folder the run was launched with, and never switches silently. A profiled run's account
+  // check above is stricter and replaces the folder comparison.
+  const claude = claudeLaunch(release, folderPlain, archonForRun);
+  const switched = mode === 'resume' && !continuation ? claudeConfigMismatch(claudeConfigOf(project, runId), claude.config) : null;
   if (switched) throw recoveryRefused(`run ${runId} ${switched}`);
-  const env = runEnv(release, plain);
+  const env = continuation ? continuation.env : runEnv(release, plain);
   const bin = archonBin(project);
   const listings = engineListings(project, { limit: 1000, release });
   const limits = releaseLimits(releasePath(project, current.id));
   const billings = runBillings(project);
-  const billing = billings.get(runId) ?? runChargeMode(current, env, detail.workflow_name);
+  const billing = billings.get(runId) ?? (continuation ? chargeMode(Object.values(continuation.selection.models ?? {}).map((p) => p?.provider), env) : runChargeMode(current, env, detail.workflow_name));
   const deepseek = runModes(project).get(runId) === 'deepseek';
   const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project)));
   const refusal = dayRefusal(dayBefore, limits);
@@ -2951,6 +3084,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, ...(deepseek && { deepseek: true }), claudeConfig: claude.config, claudeLine: claude.line,
+    ...(recordedProfile && { profile: recordedProfile }),
     envForRun: continuedEnv(project, release, env, route, integration, bin), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
@@ -3912,6 +4046,16 @@ function startAnswerProcess(bin, args, opts) {
   return spawn(bin, args, { ...opts, windowsHide: true });
 }
 
+// The environment the answering Archon process gets: the selected account's for a profiled run, else the release's own
+// with the Claude folder the run recorded. A changed or unestablishable account refuses before anything is recorded.
+export function answerAccount(project, runId, release, provenance) {
+  const recorded = profileOf(project, runId) ?? (provenance?.profile && typeof provenance.profile === 'object' ? provenance.profile : null);
+  const base = archonEnv(release);
+  if (!recorded) return { env: runEnv(release, recordedFolderEnv(claudeConfigOf(project, runId), base)) };
+  try { return { env: continuationProfile(release, releasePath(project, release.id), recorded, base).env }; }
+  catch (e) { throw new Error(`run ${runId} ${e.message}; nothing recorded`); }
+}
+
 // hb run --answer: records the answers a hornbook-task run paused for and lets Archon continue the same run. It decides
 // nothing: every exact item must already have a PO interpretation or --done answer for this run and task version. The
 // answers are appended to run-input.json (which the implement-continue step reads), Archon is told the wait's occurrence,
@@ -3952,6 +4096,9 @@ async function answerRunInHome(project, runId, actor, {
   if (provenance.lockFingerprint && current.lockFingerprint && provenance.lockFingerprint !== current.lockFingerprint) {
     throw new Error(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but release ${provenance.release} records ${current.lockFingerprint}; the release changed, so the run cannot be answered; nothing recorded`);
   }
+  // A profiled run is answered only as its selected account (DH-1170): the recorded reference must resolve to the same
+  // stable account id before the answering Archon process starts, or the run is held with nothing recorded.
+  const account = answerAccount(project, runId, current, provenance);
   const items = decisionItems(artifacts);
   if (!items.length) throw new Error(`run ${runId} is paused at the decision wait but implement-stop.json names no items; nothing recorded`);
   const status = taskScript(project, ['show', pinned.id, '--no-fetch', '--json'], { timeout: STATUS_READ_MS });
@@ -3967,8 +4114,7 @@ async function answerRunInHome(project, runId, actor, {
   }
   // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
   // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
-  const plain = recordedFolderEnv(claudeConfigOf(project, runId), archonEnv(current));
-  const env = { ...continuedEnv(project, current, runEnv(current, plain), runRoute(project), status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
+  const env = { ...continuedEnv(project, current, account.env, runRoute(project), status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
   const lineOf = (item) => {
     const a = answerOf(item);
     return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;

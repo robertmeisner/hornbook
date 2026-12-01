@@ -11,6 +11,7 @@ import { releaseFacts, releaseTools } from '../src/host.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { sha256 } from '../src/util.mjs';
 import { PLATFORM, gateWorkflow, releaseContent, writeLock, writeWorkflow, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const parser = { checkGateRules, checkSessionRules, parseNodes };
 const base = process.env.HB_TEST_TMP ?? path.join(os.tmpdir(), 'hb-test-tmp');
@@ -27,7 +28,7 @@ process.env.HB_HOME = testHome;
 test.after(() => { if (savedHome === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = savedHome; });
 const fixtureBin = path.join(testHome, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
 fs.mkdirSync(path.dirname(fixtureBin), { recursive: true });
-fs.copyFileSync(process.execPath, fixtureBin);
+placeStandIn(fixtureBin);
 const tool = (version = '0.14.0') => ({ version, bin: { [PLATFORM]: path.basename(process.execPath) } });
 
 // A release folder whose release.json facts are what its own rendered workflows and pinned lock record.

@@ -1,4 +1,5 @@
 {
   "suiteSeconds": 600,
-  "fileSeconds": 180
+  "fileSeconds": 180,
+  "fileWriteMB": 512
 }

@@ -21,6 +21,7 @@ import { publishStandInState, resetStandInDirectory, standInSource } from './arc
 import { fixture as integrateFixture, integrate, useArchon } from './integrate-helpers.mjs';
 import { fixture as laneFixture } from './lane-fixture.mjs';
 import { releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'lfs-runs-'));
@@ -117,7 +118,7 @@ describe('AC 2: the environment of a new and a resumed run', () => {
   const claimed = task(p, ['status', 'DH-1', '--json']);
   fs.mkdirSync(path.dirname(bin), { recursive: true });
   // Linked, not copied: the stand-in Archon is only executed.
-  try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
+  placeStandIn(bin);
   const builder = builderIdentity();
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const releases = {};

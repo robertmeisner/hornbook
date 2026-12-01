@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { rewriteEffort, preflightReport, prepareRun, runWorkflow } from '../src/archon.mjs';
 import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ACTOR = 'claude:tester';
 const ID = `T-${process.pid}${randomBytes(4).readUInt32BE()}`;
@@ -23,12 +24,12 @@ for (const v of ['TMPDIR', 'TMP', 'TEMP']) process.env[v] = OS_TMP;
 after(() => fs.rmSync(OS_TMP, { recursive: true, force: true, maxRetries: 10 }));
 const leftoverSources = () => fs.readdirSync(OS_TMP).filter((f) => f.startsWith('hb-workflow-source-'));
 
-// A copied node binary under tools/archon/ is the stand-in Archon; a --require shim answers its run list.
+// A linked node binary under tools/archon/ is the stand-in Archon; a --require shim answers its run list.
 const archonRoot = fs.mkdtempSync(path.join(TEST_TMP, 'hb-effort-archon-'));
 const home = path.join(archonRoot, 'home');
 const bin = path.join(home, `.dev-harness/tools/archon/test/${path.basename(process.execPath)}`);
 fs.mkdirSync(path.dirname(bin), { recursive: true });
-fs.copyFileSync(process.execPath, bin);
+placeStandIn(bin);
 const shim = path.join(archonRoot, 'shim.cjs');
 fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const out = (o) => require('fs').writeSync(1, JSON.stringify(o));

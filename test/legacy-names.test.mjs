@@ -5,6 +5,7 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
+import { placeStandIn } from './stand-in-binary.mjs';
 process.env.HB_TEST_TMP ||= path.join(os.tmpdir(), 'hb-test-tmp');
 const { TEST_TMP } = await import('./temp-root.mjs');
 import { verifyRun } from '../src/archon.mjs';
@@ -215,7 +216,7 @@ test('baseline release remains installed, activates, rolls back and verifies run
   const tool = readJson(path.join(newDir, 'release.json')).tools.archon;
   const binary = path.join(storeDir(), 'tools/archon', tool.version, tool.bin[`${process.platform}-${process.arch}`]);
   fs.mkdirSync(path.dirname(binary), { recursive: true });
-  fs.copyFileSync(process.execPath, binary);
+  placeStandIn(binary);
   const previous = process.env.NODE_OPTIONS;
   process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
   try {

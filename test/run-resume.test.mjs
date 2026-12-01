@@ -20,6 +20,7 @@ import { endRecordedPid } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { clearStandInFlags, publishStandInState, resetStandInDirectory, standInAdoptedId, standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -34,7 +35,7 @@ const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(proc
 const plat = `${process.platform}-${process.arch}`;
 
 // A real project with DH-1 claimed by codex:w1, its task branch on origin, and an active test release pinned to the
-// copied node the stand-in loads. Recovery reads this release, claim and task version, so they are the real ones.
+// linked node the stand-in loads. Recovery reads this release, claim and task version, so they are the real ones.
 const { project: p } = setup(1);
 makeReady(p, 'DH-1');
 task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
@@ -42,7 +43,7 @@ const show = task(p, ['show', 'DH-1', '--json']);
 const claimed = task(p, ['status', 'DH-1', '--json']);
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
-fs.copyFileSync(process.execPath, bin);
+placeStandIn(bin);
 const relDir = path.join(p, '.harness/releases/test');
 fs.mkdirSync(relDir, { recursive: true });
 const facts = writeWorkflows(relDir, { 'hornbook-task': ['provenance', 'verify', 'final-gate'] });

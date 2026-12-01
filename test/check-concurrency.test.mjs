@@ -72,9 +72,10 @@ test('checks: a record line with a missing key, an extra key, a wrong type or a 
     { value: 10, runningSuites: 2 },
     { value: 10, runningSuites: 2, cores: 20, extra: 1 },
     { value: '10', runningSuites: 2, cores: 20 },
-    { value: null, runningSuites: 2, cores: 20 },
     { value: 1, runningSuites: 2, cores: 20 },
-    { value: 2, runningSuites: 1, cores: 20 },
+    { value: 1, runningSuites: 1, cores: 20 },
+    { value: 2.5, runningSuites: 1, cores: 20 },
+    { value: true, runningSuites: 1, cores: 20 },
     { value: 10, runningSuites: 0, cores: 20 },
     { value: 10, runningSuites: 2, cores: 0 },
     [1, 2, 3],
@@ -84,6 +85,15 @@ test('checks: a record line with a missing key, an extra key, a wrong type or a 
     const res = r.gate({ text: line(obj) }, 'implement');
     assert.equal(res.status, 0, res.stderr);
     assert.equal(r.entries()[0].testConcurrency, null, JSON.stringify(obj));
+  }
+});
+
+test('checks: a null value or an integer of 2 or more is recorded whatever the count of runs is (DH-1241)', () => {
+  const r = mkRepo();
+  for (const obj of [{ value: null, runningSuites: 1, cores: 20 }, { value: null, runningSuites: 2, cores: 20 }, { value: 2, runningSuites: 1, cores: 20 }, { value: 10, runningSuites: 1, cores: 20 }]) {
+    const res = r.gate({ text: line(obj) }, 'implement');
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(r.entries()[0].testConcurrency, obj, JSON.stringify(obj));
   }
 });
 

@@ -12,6 +12,7 @@ import { writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, makeProject, makeReady, refine, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -312,8 +313,7 @@ test('AC 12: a preflight, including one that reports a missing requirement, star
   const w = world({ yaml: DEEPSEEK, tools: { archon } });
   const installed = path.join(w.home, `.dev-harness/tools/archon/9.9.9/${exe}`);
   fs.mkdirSync(path.dirname(installed), { recursive: true });
-  fs.copyFileSync(process.execPath, installed);
-  fs.chmodSync(installed, 0o755);
+  placeStandIn(installed);
   const shim = path.join(w.root, 'probe.cjs');
   const marker = path.join(w.root, 'archon-started');
   const log = path.join(w.root, 'fetch.log');
@@ -393,7 +393,7 @@ function launchWorld(workflows, layout = WORKFLOW_LAYOUT) {
   git(w.project, 'push', '-q', 'origin', 'main');
   const installed = path.join(w.home, '.dev-harness/tools/archon/test', exe);
   fs.mkdirSync(path.dirname(installed), { recursive: true });
-  fs.copyFileSync(process.execPath, installed);
+  placeStandIn(installed);
   importHost(REPO, builder, { HB_HOME: w.home });
   const shim = path.join(w.root, 'stand-in.cjs');
   writeFile(shim, `
@@ -498,7 +498,7 @@ test('recheck CLI preflight validates subjects and code heads without launching 
   writeJson(path.join(rel, 'release.json'), { id: RELEASE, agents: [], skills: {}, components: {}, tools: { archon } });
   const installed = path.join(w.home, '.dev-harness/tools/archon/9.9.9', exe);
   fs.mkdirSync(path.dirname(installed), { recursive: true });
-  fs.copyFileSync(process.execPath, installed);
+  placeStandIn(installed);
   const shim = path.join(w.root, 'probe.cjs');
   const marker = path.join(w.root, 'archon-started');
   const log = path.join(w.root, 'fetch.log');

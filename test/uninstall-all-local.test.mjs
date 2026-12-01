@@ -16,6 +16,7 @@ import { apply, plan } from '../src/uninstall-all.mjs';
 import { hashFile, storeDir, walk, writeFile, writeJson } from '../src/util.mjs';
 import { task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 // A run of the workflow-run suite has it set; only the refusal case sets it, on purpose.
 delete process.env.HB_READONLY;
@@ -43,7 +44,7 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
 `);
 const ARCHON_BIN = path.join(storeDir(), 'tools/archon/test', EXE);
 fs.mkdirSync(path.dirname(ARCHON_BIN), { recursive: true });
-try { fs.linkSync(process.execPath, ARCHON_BIN); } catch { fs.copyFileSync(process.execPath, ARCHON_BIN); }
+placeStandIn(ARCHON_BIN);
 
 const ARCHON_HOME = process.env.ARCHON_HOME;
 let n = 0;
@@ -259,7 +260,7 @@ for (const mode of ['before-lock', 'while-locked', 'read-error']) test(`symbolic
   assert.ok(realGit, 'git is on PATH');
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
-  try { fs.linkSync(process.execPath, path.join(bin, name)); } catch { fs.copyFileSync(process.execPath, path.join(bin, name)); }
+  placeStandIn(path.join(bin, name));
   const shim = path.join(root, 'git-shim.cjs');
   writeFile(shim, `const path = require('node:path'), fs = require('node:fs'), cp = require('node:child_process');
 if (path.basename(process.execPath).toLowerCase() === ${JSON.stringify(name)}) {

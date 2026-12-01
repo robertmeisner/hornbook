@@ -15,6 +15,15 @@ const warm = deliverProject();
 let warmUsed = false;
 const freshProject = () => (warmUsed ? deliverProject() : ((warmUsed = true), warm));
 
+// DH-1238: deliverProject() throws when the snapshot copy already holds the stand-in, and links it afterwards, so a
+// delivered copy's Archon is the Node executable's own inode wherever the filesystem links (stats only, no 126 MB read).
+test('the stand-in Archon in a delivered copy is the Node executable itself where the filesystem links', () => {
+  const placed = fs.statSync(path.join(warm.home, '.dev-harness/tools/archon/test', path.basename(process.execPath)));
+  const node = fs.statSync(process.execPath);
+  if (placed.dev !== node.dev) return; // another filesystem: placeStandIn copied, and its own test covers that fallback
+  assert.equal(placed.ino, node.ino);
+});
+
 // A project with DH-1 and DH-2 claimed by codex:w1, and a fake Archon that prints one detail fixture.
 function project() {
   const { project: p, root, home, lockFingerprint, builder } = freshProject();

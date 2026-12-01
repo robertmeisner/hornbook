@@ -109,6 +109,10 @@ A change people can see updates `docs/guide.md` and the README in the same chang
 
 In this repository only files named `*.test.mjs` under `test/` run as tests; `npm test` skips every other file, so a fixture or helper takes another name (docs/testing.md, "Which files run"). The source of the shipped workflows is `components/workflows/`: that is where a change to one is made, through a task. The shipped hb-testing skill and hb-delivery playbook stay project-neutral and name neither rule. Tracked by DH-879.
 
+## Generalise harness and test-practice fixes
+
+A harness or test-practice fix found in this repository is made in the shipped components where it applies, so every project using hb gets it and not only this repository's own tests. `human:robert` set this rule in the coordinator session on 2026-11-30. Tracked by DH-1243.
+
 ## Diagnosing blockers
 
 For every project blocker, consider the harness, its instructions, policies and orchestration as possible root causes. Check command, session or run evidence before repeating unchanged work or changing criteria. Record the supported cause or uncertainty in the existing task, preserve work, and fix the responsible layer without weakening quality or authority gates.

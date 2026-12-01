@@ -1,6 +1,6 @@
 // DH-121 / DH-377: Archon projects that probe and scratch runs leave behind. verifyRun never reads the shared project
 // list, so another job's registration cannot block a run or be attributed to it; hb doctor names leftovers by folder.
-// temp-root keeps ARCHON_HOME in the test folder. The stand-in Archon is a copied node binary whose --require shim
+// temp-root keeps ARCHON_HOME in the test folder. The stand-in Archon is a linked node binary whose --require shim
 // answers from STATE.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -13,6 +13,7 @@ import { archonProjects, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { doctor, printDoctor, projectWarnings } from '../src/doctor.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
@@ -59,7 +60,7 @@ before(() => {
   writeFile(SHIM_FILE, SHIM);
   for (const bin of [BIN, path.join(FAKE_BIN, `claude${EXE}`), path.join(FAKE_BIN, `codex${EXE}`)]) {
     fs.mkdirSync(path.dirname(bin), { recursive: true });
-    try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
+    placeStandIn(bin);
   }
   process.env.HB_HOME = HOME;
   process.env.NODE_OPTIONS = `--require="${SHIM_FILE.replaceAll('\\', '/')}"`;
@@ -243,7 +244,14 @@ test('hb doctor lists the leftover projects in its text and in --json warnings, 
   for (const dir of [hbRoot, osRoot, hbSelected, osSelected, envProbe]) fs.mkdirSync(dir, { recursive: true });
   const selectedBin = path.join(hbHome, '.hornbook/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(selectedBin), { recursive: true });
-  fs.copyFileSync(BIN, selectedBin);
+  placeStandIn(selectedBin);
+  // DH-1238: the file's four stand-ins are one Node inode wherever the filesystem links (BIN is the probe).
+  const nodeStat = fs.statSync(process.execPath);
+  if (fs.statSync(BIN).ino === nodeStat.ino) {
+    for (const bin of [BIN, selectedBin, path.join(FAKE_BIN, `claude${EXE}`), path.join(FAKE_BIN, `codex${EXE}`)]) {
+      assert.deepEqual([fs.statSync(bin).dev, fs.statSync(bin).ino], [nodeStat.dev, nodeStat.ino], `${bin} links the Node executable`);
+    }
+  }
   // Every root the CLI reads is a folder of this test, so the checkout's own location does not matter: os.tmpdir() is
   // pointed at tmpDir, and the real project is a folder of the test that no root holds.
   const tmpDir = path.join(TEST_TMP, 'os-tmp');

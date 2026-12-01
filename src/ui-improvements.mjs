@@ -1,17 +1,19 @@
-// DH-1232: the read-only Improvements view of hb ui. It shows the active optimisation log entries, the open improvement
-// and intake tasks, and the suggestions and retrospective each recent run left, all as escaped data. It reads the
-// project's verified task script at the page's pinned ledger revision, and from the project's runs.jsonl only the latest
-// 50 rows and, inside a run's recorded artifacts folder, only suggestions/<node-id>.json, retrospective.json and
-// provenance.json. It writes nothing, sends nothing and runs nothing a suggestion or retrospective names.
+// DH-1232: the read-only Improvements view of hb ui; DH-1265 lays it out as the owner's mockup: the active optimisation log
+// entries as a table, then two cards, the suggestions recent runs left and the newest lesson on each open improvement and
+// intake task, all as escaped data. It reads the project's verified task script at the page's pinned ledger revision
+// (`optimise list`, `list --all` and at most 8 `show` reads, kept per revision), and from the project's runs.jsonl only the
+// latest 50 rows and, inside a run's recorded artifacts folder, only suggestions/<node-id>.json, retrospective.json and
+// provenance.json. It writes nothing, sends nothing and runs nothing a suggestion, lesson or retrospective names.
 import fs from 'node:fs';
 import path from 'node:path';
 import { statePath } from './names.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { badge, card, chip, escapeHtml as esc, problems, stableLink, taskLink } from './ui-components.mjs';
+import { badge, chip, escapeHtml as esc, problems, stableLink, table, taskLink } from './ui-components.mjs';
 import { taskJson, verifyScript } from './ui-project.mjs';
 
 const MAX_ROWS = 50;
 const MAX_FILE = 1 << 20;
+const MAX_ITEMS = 8;
 const LABELS = ['improvement', 'intake'];
 const ENDED = new Set(['DONE', 'CLOSED']);
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
@@ -104,43 +106,118 @@ function context(project, { read }) {
   return { read, key, text, taskHref, link, ref: ['--ref', project.ledger, '--no-fetch'] };
 }
 
-function evidenceLine(ctx, e, known) {
-  const body = ctx.text(e?.text).replace(/\b[A-Za-z][A-Za-z0-9]*-\d+\b/g, (id) => (known.has(id) ? `<a class="task-link" href="${ctx.taskHref(id)}">${id}</a>` : id));
-  return `<li><span class="when">${ctx.text(e?.date)}</span> <span class="who">${ctx.text(e?.actor)}</span> ${body}</li>`;
+function linkIds(ctx, text, known) {
+  return ctx.text(text).replace(/\b[A-Za-z][A-Za-z0-9]*-\d+\b/g, (id) => (known.has(id) ? `<a class="task-link" href="${ctx.taskHref(id)}">${id}</a>` : id));
 }
+
+function evidenceLine(ctx, e, known) {
+  return `<li><span class="when">${ctx.text(e?.date)}</span> <span class="who">${ctx.text(e?.actor)}</span> ${linkIds(ctx, e?.text, known)}</li>`;
+}
+
+// Before → After as recorded text: for each pair, the newest evidence line that states it; nothing is computed.
+const PAIRS = [
+  ['Pass rate', /pass rate (\d+(?:\.\d+)?)\s*%\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*%/i, '%'],
+  ['Median wall time', /median wall time (\d+(?:\.\d+)?)\s*min\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*min/i, ' min'],
+];
+function beforeAfter(evidence) {
+  return PAIRS.map(([name, re, unit]) => {
+    const m = evidence.map((x) => String(x?.text ?? '').match(re)).filter(Boolean).at(-1);
+    const value = m ? `${esc(m[1] + unit)} → <b class="after">${esc(m[2] + unit)}</b>` : '<span class="none">not recorded</span>';
+    return `<span>${name}</span><span>${value}</span>`;
+  }).join('');
+}
+
+const STATUSES = new Set(['works', 'unclear', 'fails']);
 
 function logSection(ctx, log, known) {
   if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${problems([log.problem])}</section>`;
-  const entries = log.value;
-  const cards = entries.map((e) => `<li class="entry" id="${esc(`entry-${e.id}`)}"><div class="entry-head"><strong>${ctx.text(e.id)}</strong> ${chip(e.status)} ${chip(`weight ${typeof e.weight === 'number' ? e.weight.toFixed(3) : e.weight ?? ''}`)}${e.flagged ? ` ${chip('re-test or archive', 'stage-tag flag')}` : ''}</div>
-<p class="entry-option">${ctx.text(e.option)}</p>
-<dl class="facts"><dt>Effect</dt><dd>${ctx.text(e.effect)}</dd><dt>First seen</dt><dd>${ctx.text(e.firstSeen)}</dd><dt>Last confirmed</dt><dd>${ctx.text(e.lastConfirmed)}</dd><dt>Re-test flag</dt><dd>${e.flagged ? 'yes: re-test or archive' : 'no'}</dd></dl>
-<ul class="evidence">${(Array.isArray(e.evidence) ? e.evidence : []).map((x) => evidenceLine(ctx, x, known)).join('')}</ul></li>`).join('');
-  return `<section class="entries"><h2>Optimisation log ${badge(entries.length)}</h2>${cards ? `<ul class="card-list">${cards}</ul>` : '<p class="empty">No active entries.</p>'}</section>`;
+  const rows = log.value.map((e) => {
+    const evidence = Array.isArray(e.evidence) ? e.evidence : [];
+    const status = STATUSES.has(e.status) ? ` ${e.status}` : '';
+    return `<tr class="entry" id="${esc(`entry-${e.id}`)}"><td><strong>${ctx.text(e.id)} · ${ctx.text(e.option)}</strong></td><td>${chip(e.status, `opt-status${status}`)}</td>
+<td class="num">${typeof e.weight === 'number' ? e.weight.toFixed(2) : ctx.text(e.weight)}${e.flagged ? ` ${chip('re-test or archive', 'stage-tag flag')}` : ''}</td><td class="ev">${linkIds(ctx, evidence.at(-1)?.text, known)}</td><td><div class="ba">${beforeAfter(evidence)}</div></td></tr>
+<tr class="entry-more"><td colspan="5"><details><summary>Details</summary><dl class="facts"><dt>Effect</dt><dd>${ctx.text(e.effect)}</dd><dt>First seen</dt><dd>${ctx.text(e.firstSeen)}</dd><dt>Last confirmed</dt><dd>${ctx.text(e.lastConfirmed)}</dd><dt>Re-test flag</dt><dd>${e.flagged ? 'yes: re-test or archive' : 'no'}</dd></dl>
+<ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details></td></tr>`;
+  }).join('');
+  return `<section class="entries"><h2>Optimisation log</h2>${rows ? table('optlog', ['ID · Experiment', 'Status', 'Weight', 'Evidence', 'Before → After'], rows) : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
-function tasksSection(ctx, list) {
-  if (list.problem) return `<section class="entries"><h2>Improvement and intake tasks</h2>${problems([list.problem])}</section>`;
-  const open = list.value.filter((t) => !ENDED.has(t.stage) && (t.labels ?? []).some((l) => LABELS.includes(l)));
-  const cards = open.map((t) => card({ head: ctx.link(t.id), titleHtml: ctx.text(t.title), tail: `${chip(t.stage)}${(t.labels ?? []).filter((l) => LABELS.includes(l)).map((l) => chip(l)).join('')}` })).join('');
-  return `<section class="entries"><h2>Improvement and intake tasks ${badge(open.length)}</h2>${cards ? `<ul class="card-list">${cards}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}
-<p class="chat-note">A lesson is a dated line in a task's Implementation Notes; open the task to read it.</p></section>`;
-}
+// One item of a card: a bold one-line title, a short explanation and its links on the right.
+const item = (titleHtml, whyHtml, refHtml) => `<li class="imp-item"><div><strong class="imp-title">${titleHtml}</strong><p class="imp-why">${whyHtml}</p></div><span class="imp-ref">${refHtml}</span></li>`;
+const runHref = (ctx, id) => `/p/${ctx.key}/improvements/run/${encodeURIComponent(id)}`;
 
-function runsSection(ctx, j, runs) {
-  if (j.problem) return `<section class="entries"><h2>Runs with suggestions or a retrospective</h2>${problems([j.problem])}</section>`;
-  const listed = runs.filter((r) => r.left);
+function suggestionsCard(ctx, j, runs) {
+  if (j.problem) return `<section class="imp-card"><h2>Suggestions from runs</h2>${problems([j.problem])}</section>`;
   const notes = [];
   if (j.unreadable) notes.push(`${j.unreadable} of the latest ${MAX_ROWS} journal rows cannot be read`);
   for (const r of runs.filter((x) => x.problems.length)) notes.push(`run ${r.id}: ${r.problems.join('; ')}`);
-  const plural = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
-  const rows = listed.map((r) => card({
-    head: `<a class="task-link" href="/p/${ctx.key}/improvements/run/${encodeURIComponent(r.id)}">${ctx.text(r.id)}</a>`,
-    titleHtml: `${ctx.text(r.workflow ?? 'unknown workflow')} · ${ctx.text(r.verdict ?? 'no verdict')}${r.task ? ` · ${ctx.link(r.task)}` : ''}`,
-    tail: `${r.problems.length ? chip(`${r.problems.length} unreadable`, 'stage-tag flag') : ''}${chip(plural(r.suggestions.length, 'suggestion'))}${r.retrospective ? chip(plural((r.retrospective.findings ?? []).length, 'finding')) : ''}`,
-  })).join('');
-  return `<section class="entries"><h2>Runs with suggestions or a retrospective ${badge(listed.length)}</h2>${problems(notes)}${rows ? `<ul class="card-list">${rows}</ul>` : '<p class="empty">None of the latest 50 journal rows names a run that left suggestions or a retrospective.</p>'}</section>`;
+  const shown = runs.flatMap((r) => r.suggestions.map((s) => ({ s, r }))).slice(0, MAX_ITEMS);
+  const items = shown.map(({ s, r }) => {
+    const run = `<a class="${r.task ? 'run-ref' : 'task-link'}" href="${runHref(ctx, r.id)}">${ctx.text(r.id)}</a>`;
+    return item(ctx.text(s.change), ctx.text(s.evidence), r.task ? `${ctx.link(r.task)}${run}` : run);
+  }).join('');
+  // Every other run that left something keeps a link to its page, retrospective-only runs included.
+  const linked = new Set(shown.map((x) => x.r.id));
+  const others = runs.filter((r) => r.left && !linked.has(r.id)).map((r) => `<a href="${runHref(ctx, r.id)}">${ctx.text(r.id)}</a>`);
+  return `<section class="imp-card"><h2>Suggestions from runs</h2>${problems(notes)}${items ? `<ul class="imp-items">${items}</ul>` : `<p class="empty">No suggestions in the latest ${MAX_ROWS} journal rows.</p>`}${others.length ? `<p class="muted">Other runs: ${others.join(', ')}</p>` : ''}</section>`;
 }
+
+// The newest dated line of a task's Implementation Notes that is a lesson, not a goal-fit or PO-answer record.
+const DATED = /^- (\d{4}-\d{2}-\d{2}): (.+)$/;
+const RECORD = /^(?:Goal fit \(coordinator\):|PO answer to\b)/i;
+function newestLesson(notes) {
+  let best = null;
+  for (const line of String(notes ?? '').split('\n')) {
+    const m = line.trim().match(DATED);
+    if (m && !RECORD.test(m[2]) && (!best || m[1] >= best[1])) best = m;
+  }
+  return best ? `${best[1]}: ${best[2]}` : null;
+}
+
+// A task's lesson read with `show` at the pinned ledger, kept per project and revision so a reload spawns no new reads.
+const LESSONS = new Map();
+function lessonOf(project, ctx, id) {
+  const key = `${project.dir}\0${project.ledger}\0${id}`;
+  if (!LESSONS.has(key)) {
+    const lesson = newestLesson(ctx.read(['show', id, ...ctx.ref])?.sections?.notes);
+    if (LESSONS.size >= 500) LESSONS.clear();
+    LESSONS.set(key, lesson);
+  }
+  return LESSONS.get(key);
+}
+
+function lessonsCard(project, ctx, list) {
+  if (list.problem) return `<section class="imp-card"><h2>Lessons on tasks</h2>${problems([list.problem])}</section>`;
+  const open = list.value.filter((t) => !ENDED.has(t.stage) && (t.labels ?? []).some((l) => LABELS.includes(l)));
+  const items = open.slice(0, MAX_ITEMS).map((t) => {
+    const read = attempt('the lesson cannot be read', () => lessonOf(project, ctx, t.id));
+    const why = read.problem ? `<span class="source-problem"><strong>Not shown:</strong> ${esc(read.problem)}</span>` : ctx.text(read.value ?? 'No lesson recorded yet');
+    return item(ctx.text(t.title), why, ctx.link(t.id));
+  }).join('');
+  const more = open.length - MAX_ITEMS;
+  return `<section class="imp-card"><h2>Lessons on tasks</h2>${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more > 0 ? `<p class="muted">${more} more open improvement or intake tasks.</p>` : ''}</section>`;
+}
+
+const IMPROVEMENTS_STYLE = `
+table.optlog{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);font-size:14px}
+table.optlog th,table.optlog td{padding:10px 12px;text-align:left;vertical-align:middle}
+table.optlog th{font-size:13px;font-weight:650;color:var(--muted);border-bottom:1px solid var(--line)}
+table.optlog tr.entry td{border-top:1px solid var(--line)}table.optlog tr.entry .ev{color:var(--muted);font-size:13px;max-width:320px}
+table.optlog td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+table.optlog tr.entry-more td{padding:0 12px 8px}table.optlog summary{cursor:pointer;color:var(--muted);font-size:12px}
+.opt-status{display:inline-block;padding:2px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
+.opt-status.works{background:#dcfce7;color:#15803d}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:#fee2e2;color:#b91c1c}
+.ba{display:grid;grid-template-columns:auto auto;gap:2px 18px;padding:6px 10px;background:var(--panel-2);border-radius:8px;font-size:13px;white-space:nowrap}
+.ba .after{color:var(--accent)}.ba .none{color:var(--muted)}
+.imp-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.imp-card{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.imp-items{list-style:none;margin:0;padding:0}
+.imp-item{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.imp-item:last-child{border-bottom:0}
+.imp-title{display:block}.imp-why{margin:2px 0 0;color:var(--muted);font-size:13px}
+.imp-ref{display:flex;flex-direction:column;align-items:flex-end;gap:2px;white-space:nowrap}.imp-ref .run-ref,.imp-card .muted{color:var(--muted);font-size:12px}
+@media (prefers-color-scheme: dark){.opt-status.works{background:#12301e;color:#86efac}.opt-status.fails{background:#3a1616;color:#fca5a5}}
+@media (max-width:900px){.imp-cards{grid-template-columns:1fr}}
+`;
 
 // One read of everything the view and the run detail share.
 function load(project, ctx) {
@@ -159,13 +236,13 @@ function load(project, ctx) {
   return { log, list, j, runs, known: new Set((list.value ?? []).map((t) => t.id)) };
 }
 
-function improvementsView(project, deps) {
+export function improvementsView(project, deps) {
   const ctx = context(project, deps);
   const { log, list, j, runs, known } = load(project, ctx);
   return `<h1>Improvements</h1>
 <p class="lead">What the harness tried, measured and suggested. Everything here is recorded text shown as data; this view changes nothing and runs nothing.</p>
 ${stableLink(`/p/${ctx.key}/improvements`)}
-<div class="detail wide">${logSection(ctx, log, known)}${tasksSection(ctx, list)}${runsSection(ctx, j, runs)}</div>`;
+<div class="detail wide">${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div></div>`;
 }
 
 // null when the run is not among the latest 50 journal rows.
@@ -194,9 +271,9 @@ ${problems(run.problems)}
 
 // DH-1232's Improvements view (DH-1256): it reads the ledger through the page's verified task script.
 export const IMPROVEMENTS_VIEW = {
-  id: 'improvements', label: 'Improvements', keepOnSwitch: true,
+  id: 'improvements', label: 'Improvements', keepOnSwitch: true, style: IMPROVEMENTS_STYLE,
   icon: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
-  help: '<strong>Improvements</strong> shows the optimisation log, open improvement tasks and run suggestions, read-only.',
+  help: '<strong>Improvements</strong> shows the optimisation log, run suggestions and lessons on open improvement tasks, read-only.',
   route: ({ project, parts }) => {
     if (parts[2] !== 'improvements') return null;
     const run = parts.length === 5 && parts[3] === 'run' && RUN_ID.test(parts[4]);

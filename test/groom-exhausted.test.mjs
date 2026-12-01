@@ -29,11 +29,12 @@ function gate(cwd, args, caller = {}, input = '') {
   return spawnSync(process.execPath, [GATE, ...args], { cwd, env, input, encoding: 'utf8', windowsHide: true });
 }
 
-// The round nodes from the expanded workflow, including the resume route and fresh twins from round 2.
-function expectedFor(limit) {
+// The round nodes from the expanded workflow, including the resume route and fresh twins from round 2, and the grill
+// route of a release that has it (DH-1280).
+function expectedFor(limit, grillRoute = false) {
   const ids = ['provenance', 'load'];
   for (let n = 1; n <= limit; n++) {
-    ids.push(`draft-r${n}`, `check-proposal-r${n}`, ...(n > 1 ? [`resume-route-r${n}`] : []), `grill-structure-r${n}`, ...(n > 1 ? [`grill-structure-fresh-r${n}`] : []), `grill-risk-r${n}`, ...(n > 1 ? [`grill-risk-fresh-r${n}`] : []),
+    ids.push(`draft-r${n}`, `check-proposal-r${n}`, ...(n > 1 ? [`resume-route-r${n}`] : []), ...(grillRoute ? [`grill-route-r${n}`] : []), `grill-structure-r${n}`, ...(n > 1 ? [`grill-structure-fresh-r${n}`] : []), `grill-risk-r${n}`, ...(n > 1 ? [`grill-risk-fresh-r${n}`] : []),
       `save-grills-r${n}`, `synthesis-route-r${n}`, `synthesize-r${n}`, ...(n > 1 ? [`synthesize-fresh-r${n}`] : []), `save-synthesis-r${n}`, `${CYCLE}-check-r${n}`);
   }
   ids.push(CYCLE, 'integrity', 'final-gate');
@@ -42,8 +43,8 @@ function expectedFor(limit) {
 
 // Build each fixture once with the real gate. The rounds never settle, so the cycle and final-gate fail.
 const bases = new Map();
-function baseRun(limit = 2) {
-  if (bases.has(limit)) return bases.get(limit);
+function baseRun(limit = 2, combined = false) {
+  if (bases.has(`${limit}:${combined}`)) return bases.get(`${limit}:${combined}`);
   const cwd = tmp('hb-exhausted-');
   fs.mkdirSync(path.join(cwd, '.harness/bin/lib'), { recursive: true });
   fs.copyFileSync(path.join(repoRoot, 'components/backlog/lib/format.mjs'), path.join(cwd, '.harness/bin/lib/format.mjs'));
@@ -65,12 +66,21 @@ function baseRun(limit = 2) {
     add(`check-proposal-r${n}`, 'completed', proposal.stdout.trim());
     // Round 2 resumes its reviewers and synthesis, so the route skips their fresh twins.
     if (n > 1) { add(`resume-route-r${n}`, 'completed', 'resume'); for (const t of ['grill-structure', 'grill-risk', 'synthesize']) add(`${t}-fresh-r${n}`, 'skipped'); }
+    // A combined run's round 1 draft is size class S, so grill-route runs grill-structure alone in every round.
+    if (combined) {
+      const file = path.join(art, 'round/round.json');
+      if (n === 1) writeJson(file, { ...readJson(file), sizes: [{ ...readJson(file).sizes?.[0], class: 'S' }] });
+      const route = gate(cwd, ['grill-route', 'art', String(n)], as(`grill-route-r${n}`));
+      assert.equal(route.stdout, 'combined\n', route.stderr);
+      add(`grill-route-r${n}`, 'completed', 'combined');
+    }
     const saved = [];
     for (const g of ['grill-structure', 'grill-risk']) {
-      const r = gate(cwd, ['save-grill', 'art', g, String(n)], as(`save-grills-r${n}`), JSON.stringify({ findings: [] }));
+      const skip = combined && g === 'grill-risk';
+      const r = gate(cwd, ['save-grill', 'art', g, String(n)], as(`save-grills-r${n}`), skip ? '' : JSON.stringify({ findings: [] }));
       assert.equal(r.status, 0, r.stderr);
       saved.push(r.stdout.trim());
-      add(`${g}-r${n}`, 'completed');
+      add(`${g}-r${n}`, skip ? 'skipped' : 'completed');
     }
     add(`save-grills-r${n}`, 'completed', saved.join('\n'));
     add(`synthesis-route-r${n}`, 'completed', 'merge');
@@ -84,13 +94,13 @@ function baseRun(limit = 2) {
   add('integrity', 'completed');
   add('final-gate', 'failed');
   const run = { art, nodes, limit };
-  bases.set(limit, run);
+  bases.set(`${limit}:${combined}`, run);
   return run;
 }
 
 // A copy a case may damage: its own artifact tree and a deep copy of the node record.
-function copyOf(rounds) {
-  const { art, nodes, limit } = baseRun(rounds);
+function copyOf(rounds, combined) {
+  const { art, nodes, limit } = baseRun(rounds, combined);
   const dir = tmp('hb-exhausted-case-');
   fs.cpSync(art, path.join(dir, 'art'), { recursive: true });
   return { art: path.join(dir, 'art'), nodes: structuredClone(nodes), limit };
@@ -185,6 +195,16 @@ test('a run that used every round and kept every round\'s evidence reports the l
   delete failed.outputPreview;
   failed.error = `Bash node '${CYCLE}' failed [exit 1]: something else`;
   assert.equal(outcomeOf(otherFailure), null);
+});
+
+test('a limit run on the combined grill route accounts for every round with grill-structure alone', () => {
+  const run = copyOf(2, true);
+  const expected = expectedFor(2, true);
+  assert.deepEqual(outcomeOf(run, { expected }), { limit: 2, problems: [] });
+  // The same record with grill-route printing the pair misses the risk reviewer in every round.
+  for (const n of [1, 2]) node(run.nodes, `grill-route-r${n}`).outputPreview = 'pair';
+  const { problems } = outcomeOf(run, { expected });
+  for (const want of ['grill-risk-r1 is skipped, expected completed', 'grill-risk.json is not the file save-grills-r1 saved']) assert.ok(problems.includes(`limit outcome: ${want}`), want);
 });
 
 test('every gap between the run\'s record and its round files names the gap and refuses the proposal', () => {

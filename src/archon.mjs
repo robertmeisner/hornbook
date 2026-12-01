@@ -4587,6 +4587,9 @@ export function reviewProblems(nodes, reviews, events, runId, contract = 'legacy
 }
 
 const GRILLS = ['grill-structure', 'grill-risk'];
+// The reviewers of a groom round: grill-structure alone when its grill-route node printed `combined` (DH-1280), else both,
+// also for a run recorded before the route existed. The node's recorded output decides, not a file any node could write.
+const roundGrills = (route) => (String(route ?? '').trim() === 'combined' ? ['grill-structure'] : GRILLS);
 const ROUND = /^[1-9]\d*$/;
 // Raw bytes, as gate.mjs hashes them; hashFile would normalise line endings.
 const hash32 = (f) => sha256(fs.readFileSync(f)).slice(0, 32);
@@ -4628,7 +4631,7 @@ export function roundProblems(nodes, artifacts, status) {
     }
     const save = `save-grills-r${n}`;
     const printed = new Map(done(save) ? [...output(save).matchAll(new RegExp(`^(${GRILLS.join('|')}) round ${n} sha256 ([0-9a-f]{32})$`, 'gm'))].map((m) => [m[1], m[2]]) : []);
-    for (const g of GRILLS) {
+    for (const g of roundGrills(done(`grill-route-r${n}`) && output(`grill-route-r${n}`))) {
       const file = at(`${g}.json`);
       if (!exists(file)) { if (printed.has(g)) add(n, `${g}.json is missing, but ${save} saved it`); continue; }
       if (!printed.has(g)) { add(n, `${g}.json was not saved by a completed ${save}`); continue; }
@@ -4650,7 +4653,7 @@ export function roundProblems(nodes, artifacts, status) {
   }
   if (status === 'completed' && numbers.length) {
     const last = Math.max(...numbers);
-    for (const g of GRILLS) if (!exists(path.join(dir, String(last), `${g}.json`))) add(last, `${g}.json is missing from the settled round`);
+    for (const g of roundGrills(done(`grill-route-r${last}`) && output(`grill-route-r${last}`))) if (!exists(path.join(dir, String(last), `${g}.json`))) add(last, `${g}.json is missing from the settled round`);
     for (const [id, node] of byId) {
       const n = Number(id.match(/^check-proposal-r(\d+)$/)?.[1]);
       if (n > last && node.state === 'failed') add(n, `${id} failed after the last saved round`);
@@ -4736,8 +4739,8 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
     let want = id === cycle || id === 'final-gate' ? 'failed' : 'completed';
     if (refused.has(Number(round))) {
       if (step === 'check-proposal') want = 'failed';
-      if (/^(?:resume-route|grill-(?:structure|risk)(?:-fresh)?|save-grills|synthesis-route|synthesize(?:-fresh)?|save-synthesis)$/.test(step)) want = 'skipped';
-    }
+      if (/^(?:resume-route|grill-route|grill-(?:structure|risk)(?:-fresh)?|save-grills|synthesis-route|synthesize(?:-fresh)?|save-synthesis)$/.test(step)) want = 'skipped';
+    } else if (/^grill-risk(?:-fresh)?$/.test(step) && !roundGrills(output(`grill-route-r${round}`)).includes('grill-risk')) want = 'skipped';
     // The route runs exactly one of a node and its fresh twin; the other is skipped.
     const twin = id.replace(/^(.+?)(-fresh)?-r(\d+)$/, (_, base, fresh, n) => `${base}${fresh ? '' : '-fresh'}-r${n}`);
     const pair = twin !== id && expected.includes(twin);
@@ -4769,7 +4772,7 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
     else if (line[1] !== version || hash32(at('proposal.md')) !== line[2]) add(`round ${n}'s proposal.md does not match the version or hash ${check} printed`);
     const save = `save-grills-r${n}`;
     const printed = new Map([...output(save).matchAll(new RegExp(`^(${GRILLS.join('|')}) round ${n} sha256 ([0-9a-f]{32})$`, 'gm'))].map((m) => [m[1], m[2]]));
-    for (const g of GRILLS) {
+    for (const g of roundGrills(byId.get(`grill-route-r${n}`)?.state === 'completed' && output(`grill-route-r${n}`))) {
       const grill = jsonOrNull(at(`${g}.json`));
       if (!printed.has(g) || !grill || hash32(at(`${g}.json`)) !== printed.get(g)) add(`${g}.json is not the file ${save} saved`);
       if (grill && (grill.round !== n || grill.version !== version)) add(`${g}.json is not round ${n} at version ${version}`);
@@ -4937,7 +4940,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     const round = readJson(path.join(dir, 'round.json'));
     batch.snapshots.push(fs.readFileSync(path.join(dir, 'proposal.md'), 'utf8'));
     batch.receipts.push({ ...base, type: 'draft', node: `draft-r${n}`, actor: nodeActor(record, `draft-r${n}`), role: 'drafter', taskVersion: round.version });
-    for (const reviewer of GRILLS) {
+    for (const reviewer of roundGrills(record.nodes?.[`grill-route-r${n}`] === 'completed' && record.outputs?.[`grill-route-r${n}`])) {
       const g = readJson(path.join(dir, `${reviewer}.json`), null);
       if (!g) continue;
       const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`, record.nodes?.[`${reviewer}-fresh-r${n}`] === 'completed' ? `${reviewer}-fresh-r${n}` : undefined), role: 'reviewer', taskVersion: g.version, findings: g.findings, ...(g.observations !== undefined && { observations: g.observations }), ...(g.rechecked !== undefined && { rechecked: g.rechecked }), ...(g.sections !== undefined && { sections: g.sections }), round: Number(n) };

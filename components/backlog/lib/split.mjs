@@ -44,19 +44,21 @@ export function splitHash(dir, names) {
 }
 
 // What the gate printed for round n, read back from the run record's 200-character output previews:
-// "round n: proposal version <v> sha256 <h>", "round n: split <m> sha256 <h>" and each grill's hash.
+// "round n: proposal version <v> sha256 <h>", "round n: split <m> sha256 <h>" and each grill's hash. A round whose
+// grill-route node printed `combined` ran grill-structure alone (DH-1280), so only that grill is expected.
 export function roundEvidence(record, n) {
   const check = String(record?.outputs?.[`check-proposal-r${n}`] ?? '');
   const proposal = check.match(new RegExp(`^round ${n}: proposal version ([0-9a-f]{64}) sha256 ([0-9a-f]{32})$`, 'm'));
   const split = check.match(new RegExp(`^round ${n}: split ([1-9][0-9]*) sha256 ([0-9a-f]{32})$`, 'm'));
   const saved = String(record?.outputs?.[`save-grills-r${n}`] ?? '');
   const grill = (node) => saved.match(new RegExp(`^${node} round ${n} sha256 ([0-9a-f]{32})$`, 'm'))?.[1] ?? null;
+  const combined = record?.nodes?.[`grill-route-r${n}`] === 'completed' && String(record?.outputs?.[`grill-route-r${n}`] ?? '').trim() === 'combined';
   return {
     version: proposal?.[1] ?? null,
     proposal: proposal?.[2] ?? null,
     count: split ? Number(split[1]) : null,
     split: split?.[2] ?? null,
-    grills: Object.fromEntries(GRILLS.map((node) => [node, grill(node)])),
+    grills: Object.fromEntries((combined ? ['grill-structure'] : GRILLS).map((node) => [node, grill(node)])),
   };
 }
 
@@ -89,13 +91,13 @@ const nodeActor = (record, node) => ({
   session: `${record.run}:${node}`,
 });
 
-// The last round's draft and both reviewers' grill receipts, bound to the child's final version. `grills` holds each
-// reviewer's findings as the round saved them; a settled round leaves only nits.
+// The last round's draft and each of its reviewers' grill receipts, bound to the child's final version. `grills` holds each
+// reviewer's findings as the round saved them, one reviewer on the combined grill route; a settled round leaves only nits.
 export function childReceipts(record, round, version, grills) {
   const base = { run: record.run, ...(Number.isSafeInteger(record.attempt) && record.attempt > 0 ? { attempt: record.attempt } : {}) };
   const draftNode = `draft-r${round}`;
   const receipts = [{ type: 'draft', role: 'drafter', actor: nodeActor(record, draftNode), fields: { ...base, node: draftNode, taskVersion: version } }];
-  for (const reviewer of GRILLS) {
+  for (const reviewer of Object.keys(grills)) {
     const node = `${reviewer}-r${round}`;
     receipts.push({ type: 'grill', role: 'reviewer', actor: nodeActor(record, node), fields: { ...base, node, taskVersion: version, findings: grills[reviewer], round } });
   }

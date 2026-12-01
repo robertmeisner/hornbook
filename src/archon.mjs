@@ -37,6 +37,7 @@ import { stillWorking, withProgress } from './progress.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { holdRefusal, holdsForWorkflow, recordHolds } from './route-hold.mjs';
+import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -957,6 +958,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // A run on a release that declares checks: none records the declaration from that release, in its own field.
   const notApplicable = release && started.problems.length === 0 ? checksNotApplicable(project, started.id) : null;
   const priorOperatorStop = recordStops ? operatorStops(project).get(runId) : null;
+  // The quota stops observed so far stay in the record this check replaces; the journal holds them (DH-1172).
+  const quotaStops = quotaStopsFor(project, runId);
   const record = {
     run: runId, workflow, status: repaired ? 'completed' : detail.status,
     ...(continuation && { attempt: continuation.attempt, continuation: {
@@ -988,6 +991,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     ...(notApplicable && { checksNotApplicable: notApplicable }),
     tokens, costUsd: tokens.run.costUsd, ...(tokens.run.cliEstimateUsd !== undefined && { cliEstimateUsd: tokens.run.cliEstimateUsd }),
     ...(deepseek && { deepseek: true }),
+    ...(quotaStops.length && { quotaStops }),
     startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing, limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
@@ -1012,7 +1016,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // A credits-exhausted failure, or a limit whose reset is later than the five-minute window, is kept in the project
   // state folder by the check that first records the run: a launch-time read of the journal cannot see either later, and
   // a later re-check of an old run must not re-add a hold the coordinator has cleared.
-  const firstRecord = !exists(path.join(artifacts, 'run-record.json'));
+  const firstRecord = !readJson(path.join(artifacts, 'run-record.json'), null)?.verdict;
   recovery?.verify();
   if (firstRecord) recordHolds(project, { run: runId, at: record.completedAt, nodes: detail.nodes ?? [] });
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
@@ -1174,13 +1178,17 @@ function recordInterrupted(project, runId, detail, actor, { cause, signal }) {
   const provenance = artifacts ? readJson(path.join(artifacts, 'provenance.json'), null) : null;
   let release = null;
   try { release = typeof provenance?.release === 'string' && provenance.release ? provenance.release : activeRelease(project).id; } catch { /* the report groups it as unrecorded */ }
-  // Keep an existing record as evidence; a run with none gets the minimal one the report reads for its day, workflow and release.
+  // Keep an existing verdict record as evidence; a run with none, or only the verdict-less file a live quota pause projected
+  // (DH-1172), gets the minimal one the report reads for its day, workflow and release, keeping the quota history.
   const file = artifacts && path.join(artifacts, 'run-record.json');
-  if (file && !exists(file)) {
+  const prior = file ? readJson(file, null) : null;
+  if (file && !prior?.verdict) {
     try {
       fs.mkdirSync(artifacts, { recursive: true });
-      writeJsonAtomic(file, { run: runId, workflow, status: detail.status, verdict: 'interrupted', cause, ...(signal && { signal }),
-        startedAt: detail.started_at ?? detail.completed_at ?? new Date().toISOString(), completedAt: detail.completed_at ?? null, provenance });
+      const quotaStops = quotaStopsFor(project, runId);
+      writeJsonAtomic(file, { ...prior, run: runId, workflow, status: detail.status, verdict: 'interrupted', cause, ...(signal && { signal }),
+        startedAt: detail.started_at ?? detail.completed_at ?? new Date().toISOString(), completedAt: detail.completed_at ?? null, provenance,
+        ...(quotaStops.length && { quotaStops }) });
     } catch { /* the journal line still records the interrupted verdict */ }
   }
   if (!journalLines(project).some((row) => row.run === runId && row.verdict === 'interrupted')) {
@@ -1248,7 +1256,8 @@ function recordOperatorStop(project, runId, detail, read, started, known) {
   const file = path.join(artifacts, 'run-record.json');
   const saved = repeated ? readJson(file, null)?.operatorStop : null;
   if (saved?.occurrence !== occurrence || saved?.eventId !== row.operatorStop.eventId) {
-    writeJsonAtomic(file, { ...row, provenance });
+    const quotaStops = quotaStopsFor(project, runId);
+    writeJsonAtomic(file, { ...row, provenance, ...(quotaStops.length && { quotaStops }) });
   }
   return row;
 }
@@ -1371,6 +1380,74 @@ export async function checkOperatorStop(project, runId, actor, { read = archonJs
     };
     return resolution ? null : operatorStopResult(project, prior, actor, matches ? detail : undefined);
   }, lock);
+}
+
+// The quota stops (DH-1172) a run's journal rows recorded, each occurrence once; the run record carries the same history.
+export const quotaStopsFor = (project, runId) => quotaStopsOf(journalLines(project), runId);
+
+// The history goes into the run's record as one atomic write, only when the record's copy differs: a retry after a write
+// that stopped between the journal and the artifact restores the copy from the journal. A run with no record yet gets the
+// minimal one the check later replaces (its first full record still files the route holds, as no verdict marks it recorded).
+function projectQuotaStops(artifacts, runId, history, detail) {
+  if (!artifacts || !history.length || !exists(artifacts)) return;
+  const file = path.join(artifacts, 'run-record.json');
+  const record = readJson(file, null);
+  if (record && JSON.stringify(record.quotaStops ?? null) === JSON.stringify(history)) return;
+  writeJsonAtomic(file, { ...(record ?? { run: runId, workflow: detail?.workflow_name ?? null, status: detail?.status ?? null }), quotaStops: history });
+}
+
+// Observe the run's current quota pause or failed pass and record it once. The run's status and typed events come from
+// the home that owns it (the caller's), and the record lock makes concurrent observers record one entry. The journal is
+// written first and the run record projected from it, so an interrupted write is finished by the next observation. A
+// read that fails or proves nothing records nothing and never raises; the history already recorded is returned.
+export const observeQuotaStop = (project, runId, options = {}) => (RUN_UUID.test(runId ?? '')
+  ? withRecordLock(project, runId, () => observeQuotaStopLocked(project, runId, options)) : Promise.resolve([]));
+
+// The same observation for a caller that already holds the run's record lock (the recording pass), so the lock is not taken twice.
+async function observeQuotaStopLocked(project, runId, { read = archonJson, detail, now = () => new Date().toISOString() } = {}) {
+  let probe = detail;
+  if (!probe) { try { probe = read(project, ['workflow', 'get', runId], STATUS_READ_MS); } catch (e) { if (e.recoveryBinding) throw e; } }
+  let artifacts = null;
+  let evidence = null;
+  if (probe?.id === runId && (probe.status === 'failed' || (probe.status === 'paused' && probe.metadata?.wait?.kind === 'quota'))) {
+    try { evidence = read(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS); } catch (e) { if (e.recoveryBinding) throw e; }
+    artifacts = evidence?.id === runId ? runArtifactsOf(evidence, runId) : null;
+  }
+  const rows = journalLines(project);
+  let history = quotaStopsOf(rows, runId);
+  if (evidence && artifacts) {
+    const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
+    const recorded = provenance?.profile && typeof provenance.profile === 'object' ? provenance.profile : null;
+    const entry = quotaObservation({ run: runId, detail: probe, evidence, launch: { host: profileOf(project, runId), recorded }, now: now() });
+    if (entry && !history.some((h) => h.occurrence === entry.occurrence)) {
+      writeDeliveryLine(project, { run: runId, quotaStop: entry, artifacts, at: entry.observedAt });
+      history = [...history, entry];
+    }
+  }
+  artifacts ??= rows.findLast((row) => row?.run === runId && row.quotaStop && typeof row.artifacts === 'string')?.artifacts ?? null;
+  projectQuotaStops(artifacts, runId, history, evidence ?? probe);
+  return history;
+}
+
+// Watches the status reads of a run that is going for a quota pause: each distinct pause is observed once, in the
+// background, so a read loop never waits on the record lock; a failed observation is said and tried again by the next read.
+export function quotaWatcher(project, { read = (pr, args, timeout) => withRunHome(pr, args[2], () => archonJson(pr, args, timeout)), say = (m) => console.error(m) } = {}) {
+  const seen = new Set();
+  const pending = new Set();
+  return {
+    watch(runId, detail, { failed = true } = {}) {
+      // A quota pause is seen once per pause id; a failed end once per run (its journal entry is one per failed pass).
+      const pause = detail?.status === 'paused' && detail.metadata?.wait?.kind === 'quota' ? detail.metadata.wait.pauseId
+        : failed && detail?.status === 'failed' ? 'failed' : null;
+      if (!runId || typeof pause !== 'string' || !pause || seen.has(pause)) return;
+      seen.add(pause);
+      const job = observeQuotaStop(project, runId, { read, detail })
+        .catch((e) => { seen.delete(pause); say(`hb: the quota stop of run ${runId} is not recorded yet: ${String(e?.message ?? e).split('\n')[0]}`); })
+        .finally(() => pending.delete(job));
+      pending.add(job);
+    },
+    done: () => Promise.all([...pending]),
+  };
 }
 
 // The spend the harness recorded for each run a spend limit stopped, as a Map from run id: the last journal line of a run
@@ -2726,6 +2803,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   let visible = false;
   const handlers = {};
   let code;
+  const quota = quotaWatcher(project);
   if (launch) launch.started = true;
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
@@ -2830,6 +2908,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       const poll = () => {
         if (stop || limited || exited() || !runId) return;
         const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], queryTimeout, plain);
+        // A quota pause is recorded while Archon's process waits for the reset, once per pause (DH-1172).
+        quota.watch(runId, detail, { failed: false });
         // A run that has just ended is left to the final check, so a finished run is never cancelled.
         if (!ACTIVE.includes(detail?.status) || stop || exited()) return;
         limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing: prep.billing });
@@ -2880,6 +2960,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (namedError) throw namedError;
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);
+  await quota.done();
   if (launch) {
     const ledgerWrites = ledgerChanges(project, ledgerBefore, prep.route);
     return { ...finishIntegrate(project, id, actor), exitCode: code, ledgerWrites };
@@ -3440,11 +3521,14 @@ async function verifyAndRecord(project, runId, workflow, opts = {}) {
 // The recording pass alone: verify, write the receipts and collect suggestions under the run's record lock. The
 // retrospective is not part of it, so a caller that takes the lock around a status read can release it before the
 // retrospective's filing call, which may take minutes.
-async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery, reverify = false } = {}) {
+async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery, reverify = false, detail } = {}) {
   const kind = currentWorkflow(workflow);
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
-  return withRecordLock(project, runId, () => {
+  return withRecordLock(project, runId, async () => {
     const deferred = {};
+    // A verified quota stop is recorded before the verdict is read, so the run record the verdict writes carries it. A
+    // failure to observe never changes the run's verdict or receipts.
+    await observeQuotaStopLocked(project, runId, { read: recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson, detail }).catch((e) => { if (e.recoveryBinding) throw e; });
     const record = verifyRun(project, runId, workflow, { actor, recovery, recordStops: true, deferVerdict: deferred });
     // The verdict line goes down once the receipts are in: a recording killed before then leaves the run unrecorded, so
     // the next check or pump finishes it. A repeated plain check adds no second line for the same verdict, because the
@@ -3630,7 +3714,7 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify }) };
+    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail }) };
   }, lock);
   return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery) : settled.result;
 }

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { ACTIVE, allRunsJson, answerRun, archonEnv, archonJson, checkRun, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { operatorStopResult, operatorStops, runBillings, storedRunVerdict } from '../src/archon.mjs';
+import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
@@ -818,7 +819,9 @@ function retire(r) {
 
 // DH-897: what the record says beside its verdict, only when it has it: a groom Archon failed for a refused proposal that a later round repaired
 // is recorded passed, and these keys show Archon's own status and the refused rounds.
-const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.archonStatus && { archonStatus: r.archonStatus }), ...(r.refusals && { refusals: r.refusals }) });
+const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.archonStatus && { archonStatus: r.archonStatus }), ...(r.refusals && { refusals: r.refusals }), ...(r.quotaStops?.length && { quotaStops: r.quotaStops }) });
+// The newest provider usage-limit stop the run recorded (DH-1172), as one plain line beside the JSON `quotaStops`.
+const quotaNote = (r) => { if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1))); };
 const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
 const STORED_VERDICT = (run) => `recorded verdict shown as it stands; not reverified or re-recorded (the worktree was given back after the pass); this check may note a pending or changed build record on the task; verify it again with: hb run --check ${run} --reverify --as <you>`;
 // After a groom: the check that shows it again, and where its proposal and split drafts are (the final round's folder in the run's artifacts).
@@ -1294,6 +1297,7 @@ const commands = {
         actionable: { blockers, next_action, references } };
       show(summary);
       taskRecordFailure(r);
+      quotaNote(r);
       if (stopNotice(r)) console.error(stopNotice(r));
       // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
       const caps = capsLine(r.workflow, r.limits?.stepCaps);
@@ -1332,6 +1336,7 @@ const commands = {
       taskRecord: r.taskRecord ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
+    quotaNote(r);
     // A collection failure goes to stderr; a line goes to stdout, unless stdout already carries the proposal bytes.
     const suggestionsTo = (print) => {
       // The sentinel is in the summary only; printing it would put a line after every run's JSON.

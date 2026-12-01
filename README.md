@@ -47,6 +47,8 @@ Most tasks take the **full route**: in REFINING an agent drafts the task, two in
 
 Archon runs the individual workflow steps; Hornbook supplies the releases, task records and gates around those runs. A project keeps using its active release until its coordinator chooses to upgrade. After a release, `hb run` and `hb deliver` bring a claimed task branch to the active release themselves when the merge is clean; a conflict stops with the conflicting files named, and `hb pump`'s failed-start refresh remains the fallback ([Keeping the harness up to date](docs/guide/updating.md#keeping-the-harness-up-to-date)).
 
+When a subscription reaches its provider usage limit and Archon pauses or fails a run for it, Hornbook records one `quotaStop` entry per occurrence in the host journal and in `run-record.json` (`quotaStops`), from Archon's typed events only and apart from the run verdict ([Provider usage-limit stops](docs/guide/runs.md#provider-usage-limit-stops)).
+
 ## Quickstart
 
 You need:

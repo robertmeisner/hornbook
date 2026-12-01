@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, appendAdvice, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, gone, lastAttemptOf, launchLine, liveLimits, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, gone, lastAttemptOf, launchLine, liveLimits, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
@@ -624,6 +624,12 @@ export async function supervise() {
   child.stderr.on('data', onData);
   // A failed status read writes no spend line, so the wait sees the limit as not enforced.
   let reading = false;
+  // The supervisor reads Archon with the launch's own binary and home, a protected boundary run never through this route.
+  const quota = boundary ? null : quotaWatcher(project, { read: (_project, args, timeout) => {
+    const answer = archonTry(bin, project, [...args, '--json'], timeout, plain);
+    if (!answer) throw new Error('Archon did not answer');
+    return answer;
+  }, say: (m) => out(`${m}\n`) });
   const spendTimer = setInterval(async () => {
     if (limited || reading) return;
     reading = true;
@@ -633,6 +639,7 @@ export async function supervise() {
       const detail = boundary ? boundaryStatus(boundary, runId, '--verbose') : await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
       if (!detail) return;
       out(`spend ${token} ${new Date().toISOString()}\n`);
+      quota?.watch(runId, detail, { failed: false });
       if (!ACTIVE.includes(detail.status)) return;
       limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing });
       if (!limited) return;
@@ -696,6 +703,12 @@ export async function supervise() {
       } else if (!detail?.status) {
         out(`hb: final status and failure evidence unavailable for run ${runId}; run ${check}\n`);
       }
+    }
+    // A pause the loop saw, or a failed end the loop never saw, is recorded before the run's own recording below; either
+    // way a quota stop is kept apart from the verdict, which this does not write.
+    if (quota && runId) {
+      quota.watch(runId, detail);
+      await quota.done();
     }
     server.close();
     if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }

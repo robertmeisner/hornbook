@@ -2447,6 +2447,17 @@ export function prepareRun(project, workflow, message, options) {
   return withProgress(() => prepareRunBody(project, workflow, message, options));
 }
 
+// The release selector's refusal for an explicit --profile, raised before a claim or a launch asks for it (DH-1171): the
+// same resolution a launch makes, for each AI workflow the caller may start. Nothing is started or recorded.
+export function checkProfileSelection(project, workflows, requested, env = process.env) {
+  const release = activeRelease(project);
+  for (const workflow of workflows) {
+    let steps = [];
+    try { steps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+    resolveRunProfile(release, releasePath(project, release.id), { workflow, requested, steps, env });
+  }
+}
+
 function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch, profile } = {}) {
   const kind = currentWorkflow(workflow);
   const route = runRoute(project);
@@ -2662,8 +2673,8 @@ export function resolveTaskLaunch(project, task, actor, inventory, options = {})
 
 // namingMs bounds the wait for Archon to name the run (a launch that holds a lock until then); namingTimer is how the bound
 // is set, injected by tests the way signals is. Neither applies to a launch that does not pass namingMs.
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed, namingMs, guardedTaskLaunch, namingTimer = setTimeout } = {}) {
-  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout, namingMs, guardedTaskLaunch });
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed, namingMs, guardedTaskLaunch, namingTimer = setTimeout, profile } = {}) {
+  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout, namingMs, guardedTaskLaunch, profile });
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
   message = prep.message;

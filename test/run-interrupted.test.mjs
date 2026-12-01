@@ -78,10 +78,15 @@ test('a detail with another stop reason is not recorded by the interrupted path'
 test('a process_terminated run hb stopped for spend is not recorded interrupted and keeps its stop row', async () => {
   const { project: p, lines } = project(SPENT, terminated);
   appendRunsLine(p, { run: SPENT, workflow: 'hornbook-groom', stopped: 'run spend $5.00 reached the run limit $5.00', at: '2026-11-29T09:59:00Z' });
+  const stop = 'run spend $5.00 reached the run limit $5.00';
   const result = await checkRun(p, SPENT, ACTOR).catch((e) => e);
   assert.notEqual(result.verdict, 'interrupted', JSON.stringify(result));
   assert.equal(lines().filter((row) => row.verdict === 'interrupted').length, 0, JSON.stringify(lines()));
-  assert.ok(journalLines(p).some((row) => row.run === SPENT && row.stopped === 'run spend $5.00 reached the run limit $5.00'));
+  // It is verified as a build hb stopped: blocked, with the spend stop as a problem and on its verdict line.
+  assert.equal(result.verdict, 'blocked', JSON.stringify(result));
+  assert.ok(result.problems.includes(`spend limit: ${stop}`), JSON.stringify(result.problems));
+  assert.equal(lines().at(-1).stopped, stop, JSON.stringify(lines()));
+  assert.ok(journalLines(p).some((row) => row.run === SPENT && !row.verdict && row.stopped === stop));
 });
 
 // DH-1201 A5: an ownerless source run a later run adopted is history; its continuation is checked instead.

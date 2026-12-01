@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { applySetup, setupLines, stageSetup as runStageSetup } from './apply.mjs';
-import { observeUi, runRoute, uiLine } from './archon.mjs';
+import { observeUi, runRoute, taskScript, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
 import { planLines, projectPlan, releasePlan } from './diff.mjs';
 import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
@@ -13,7 +13,7 @@ import { readyIntegrations } from './integrate.mjs';
 import { ensureIntegrationAllow } from './manifest.mjs';
 import { manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration, statePath } from './names.mjs';
 import { activate, install, needsStateReconciliation, readActive, releasePath } from './project.mjs';
-import { exists, git, readJson } from './util.mjs';
+import { exists, git, readJson, run } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 import { replayRuns, replayText } from './replay.mjs';
 import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
@@ -117,6 +117,27 @@ function pushReadiness(project, setup) {
 
 // What an upgrade leaves ready besides the new release, in one line each: an integration.allow entry for the actor, the
 // activation commit on the project's own bare origin, and the integration journals that would block a launch. The allow
+// The goal questions of docs/goals.md and their reviews, as the active task script's `goals show --json` prints them; null
+// when there is no task script or it is too old to have goals (it prints its usage). An unreadable ledger throws.
+export function readGoals(project) {
+  if (!exists(statePath(project, 'bin/task.mjs'))) return null;
+  let old = false;
+  const exec = (...a) => { const r = run(...a); old = !r.ok && !r.stderr.trim() && String(r.stdout).startsWith('usage: task.mjs'); return r; };
+  try { return taskScript(project, ['goals', 'show', '--json'], { exec }); } catch (e) {
+    if (old) return null;
+    throw new Error(`the goal reviews cannot be read, so a minor or major release is refused: ${e.message}`);
+  }
+}
+
+// DH-1300: a minor or major release waits until the coordinator has reviewed the project's goal questions in the current
+// release cycle (major.minor of the manifest version, which such a release moves). Returns the refusal, or null.
+export function goalReviewRefusal(bump, goals) {
+  if (!['minor', 'major'].includes(bump) || !goals?.questions?.length) return null;
+  const last = goals.lastReview;
+  if (last && last.cycle === goals.cycle) return null;
+  return `a ${bump} release waits for a goal review of release cycle ${goals.cycle ?? 'unknown'}: ${last ? `the last review, ${last.id}, was of cycle ${last.cycle ?? 'unknown'}` : 'no goal review is recorded'}. Answer the goal questions of docs/goals.md with hb task goals review --as <coordinator>, then run this again; nothing was built. A patch release is not gated`;
+}
+
 // write comes before the setup list is computed, so the manifest is listed as a path to save.
 function readiness(project, actor, { stage = false } = {}) {
   const allow = ensureIntegrationAllow(project, actor);
@@ -206,6 +227,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         }
       } finally { fs.rmSync(probeDir, { recursive: true, force: true }); }
     }
+    const refusal = ['minor', 'major'].includes(bump) && goalReviewRefusal(bump, readGoals(project));
+    if (refusal) throw new Error(refusal);
     const built = await build(project, { bump });
     const validation = validate(built.dir);
     const failed = validation.results?.filter((r) => !r.ok) ?? [];

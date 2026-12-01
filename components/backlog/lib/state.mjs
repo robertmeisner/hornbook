@@ -863,27 +863,27 @@ export function taskObservations(model, id) {
     .flatMap((r) => (Array.isArray(r.observations) ? r.observations : []).map((o) => ({ receipt: r.file, criterion: o.criterion, outcome: outcome(o), evidence: o.evidence })));
 }
 
-// Open material findings as selection entries. The last disposition of a finding wins; deferred never resolves it.
-function materialUnresolved(sources, adjudications, evidence = [], implementers = new Set(), includeAdvice = false) {
+// Open blocker findings as selection entries. The last disposition of a finding wins; deferred never resolves it.
+// Should, nit and advice findings never block: they stay on their receipt and hb task findings lists them (DH-1282).
+function materialUnresolved(sources, adjudications, evidence = [], implementers = new Set()) {
   const last = new Map();
   for (const a of adjudications) for (const d of a.dispositions) last.set(`${d.receipt}#${d.finding}`, d.disposition);
   const seen = new Set();
-  return sources.flatMap((r) => [...(r.findings ?? []).filter((f) => MATERIAL.has(f.severity) || (includeAdvice && f.severity === 'nit')), ...(includeAdvice ? (r.advice ?? []).map((f) => ({ ...f, severity: 'advice' })) : [])].map((f) => ({
+  return sources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'blocker').map((f) => ({
     receipt: r.file, hash: r.hash, finding: f.id, severity: f.severity, text: f.text ?? '', head: r.head ?? null, taskVersion: r.taskVersion ?? null,
     deferred: last.get(`${r.file}#${f.id}`) === 'deferred',
   })).filter((e) => {
     const k = `${e.receipt}#${e.finding}`;
-    const resolved = e.severity !== 'advice' && e.severity !== 'nit' && r.policy === 'defects-only-v1' && !last.has(k) && coverageResult(r, e.finding, evidence, implementers)?.result === 'resolved';
+    const resolved = r.policy === 'defects-only-v1' && !last.has(k) && coverageResult(r, e.finding, evidence, implementers)?.result === 'resolved';
     const open = !seen.has(k) && (!last.has(k) || e.deferred) && !resolved;
     seen.add(k);
     return open;
   }));
 }
 
-// A task finding (a grill or task recheck) blocks only as a blocker; its should findings are advice (DH-726). Code
-// receipts keep both severities, so this narrows task sources only.
+// A task finding (a grill or task recheck) blocks only as a blocker; its should findings are advice (DH-726), as a
+// code finding's are (DH-1282).
 const taskSource = (r) => r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task');
-const blockersOf = (r) => (taskSource(r) ? { ...r, findings: (r.findings ?? []).filter((f) => f.severity === 'blocker') } : r);
 
 // Coverage at the finding's own head counts only with record evidence (DH-884): a receipt of the task, by path and
 // sha256, that the counted receipts hold exactly and that was recorded after the finding's accepting adjudication
@@ -931,7 +931,7 @@ const taskFindingDecisions = (valid) => [...valid.filter((r) => r.type === 'adju
 export function directGaps(task, valid, implementers = new Set(), range, settled = () => false) {
   const gaps = [];
   if (!task.sections.description) gaps.push('its Description is empty');
-  const sources = valid.filter((r) => ['grill', 'review', 'recheck'].includes(r.type)).map(blockersOf);
+  const sources = valid.filter((r) => ['grill', 'review', 'recheck'].includes(r.type));
   const taskDecisions = taskFindingDecisions(valid);
   const adjudications = valid.filter((r) => r.type === 'adjudication');
   const code = valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')).sort((a, b) => a.order - b.order);
@@ -940,7 +940,7 @@ export function directGaps(task, valid, implementers = new Set(), range, settled
     return r.head === range.head && (r.base ?? reviewedRange?.base) === range.base;
   }) : [];
   const open = sources.flatMap((r) => taskSource(r)
-    ? materialUnresolved([{ ...r, findings: r.findings.filter((f) => !settled(r, f)) }], taskDecisions)
+    ? materialUnresolved([{ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) }], taskDecisions)
     : materialUnresolved([r], adjudications).filter((e) => e.deferred || coverageResult(r, e.finding, evidence, implementers)?.result !== 'resolved'));
   if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run hornbook-adjudicate --task ${task.id} --as <coordinator>) or resolve code findings with no disposition through independent exact-range coverage`);
   const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers, { held: valid }).filter((r) => !r.repair);
@@ -948,10 +948,10 @@ export function directGaps(task, valid, implementers = new Set(), range, settled
   return gaps;
 }
 
-// An approving review: a review or code recheck with no material finding and only approve (case-insensitive) or no verdict.
+// An approving review: a review or code recheck with no blocker finding and only approve (case-insensitive) or no verdict.
 export const approves = (r) => (r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
   && (r.verdict == null || typeof r.verdict === 'string' && r.verdict.toLowerCase() === 'approve')
-  && !(r.findings ?? []).some((f) => MATERIAL.has(f.severity));
+  && !(r.findings ?? []).some((f) => f.severity === 'blocker');
 
 function gitSha(model, ref) {
   return model.refs?.get(ref) ?? null;
@@ -1088,7 +1088,7 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
     const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
     if (!covering.length) reasons.push(`the integrated change differs from the reviewed one and has no recheck; candidate ${range.head}; run hb task record ${ctx.id} recheck --file <recheck.json> --as <reviewer>`);
     else {
-      open = materialUnresolved(covering, ctx.codeAdjudications, covering, ctx.implementers, ctx.fastSelected);
+      open = materialUnresolved(covering, ctx.codeAdjudications, covering, ctx.implementers);
       if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run hornbook-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
     }
   }
@@ -1206,12 +1206,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const stands = standing?.outcome === 'approve' && holdsRole(delegations, 'po', decider(standing), at(standing), standing.order)
     && standing.order > (last(taskAdjudications)?.order ?? -1);
   const since = stands ? standing.order : -1;
-  const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => blockersOf({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
+  const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
   // Should findings of those sources, still unsettled and undecided, are advice: shown, never a stop (DH-726).
   const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should' && !settled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: 'should', text: f.text ?? '' })))
     .filter((f) => !taskAdjudications.some((a) => a.dispositions.some((d) => d.receipt === f.receipt && d.finding === f.id)));
   // What a groom's reviewers recheck: every finding no adjudication decided, settled or not, as a new draft is a new version.
-  const toRecheck = materialUnresolved(findingSources.map(blockersOf), taskDecisions).map(({ deferred, ...e }) => {
+  const toRecheck = materialUnresolved(findingSources, taskDecisions).map(({ deferred, ...e }) => {
     const r = findingSources.find((x) => x.file === e.receipt);
     return { ...e, ref: `${e.receipt}#${e.finding}`, run: r.run ?? null, node: r.node ?? null };
   });
@@ -1395,7 +1395,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // Offer every finding still owed by either gate; off-branch coverage may resolve allRepairs but not branchRepairs.
   const owed = [...allRepairs, ...branchRepairs].filter((r) => !r.repair);
   open.owed = [...new Map(owed.map(({ repair, ...e }) => [`${e.receipt}#${e.finding}`, { ...e, accepted: true }])).values()];
-  if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers, fastSelected);
+  if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers);
   if (ok) {
     const reasons = [];
     if (!review) reasons.push(batchReviews.length ? `${batchReviews.map((r) => r.file).join(', ')}: review by an implementer` : `no review covering the batch from ${batchBaseline}`);
@@ -1404,7 +1404,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (open.code.length) reasons.push(`unadjudicated material findings: ${openText(open.code)}`);
       if (ledgerOnly) {
         const unknown = independentRechecks.filter((r) => r.branch !== false && !branchRechecks.includes(r));
-        const unresolved = materialUnresolved(unknown, codeAdjudications, [], implementers, fastSelected);
+        const unresolved = materialUnresolved(unknown, codeAdjudications, [], implementers);
         open.code.push(...unresolved);
         const outstanding = allRepairs.filter((r) => !r.repair && unknown.some((s) => s.file === r.receipt));
         if (unresolved.length || outstanding.length) reasons.push(`unassigned recheck findings need adjudication or repair: ${openText([...unresolved, ...outstanding])}`);
@@ -1417,7 +1417,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   // ACCEPTANCE
-  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications, fastSelected, id };
+  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications, id };
   if (ok) {
     const reasons = [];
     // Before the verify receipt, every independent recheck off the task branch is a candidate recheck (range-differs)
@@ -1428,7 +1428,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const integrationRepairs = repairs.filter((r) => [...integrationSources, ...owedOffIntegration].some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
     const applicable = verify ? [...branchSources, ...integrationSources].sort((a, b) => a.order - b.order) : integrationSources;
     const evidence = [...branchEvidence, ...integrationSources.filter((r) => !ledgerOnly || !verify || r.head === verify.range.head || r.head === verify.integrated || verify.repairedIntegrationHeads?.includes(r.head))].sort((a, b) => a.order - b.order);
-    const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers, fastSelected);
+    const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers);
     if (unresolved.length) reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}`);
     const knownOpen = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
     open.code.push(...unresolved.filter((e) => !knownOpen.has(`${e.receipt}#${e.finding}`)));
@@ -1485,7 +1485,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
         (r.head === probe.head || ask().isAncestor(r.head, probe.head) || (r.coverage ?? []).some((c) => c.head === probe.head)));
       const applicable = [...branchSources, ...sources].sort((a, b) => a.order - b.order);
       const evidence = [...branchEvidence, ...sources].sort((a, b) => a.order - b.order);
-      const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers, fastSelected);
+      const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers);
       if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}; run hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`);
       const relevant = repairs.filter((r) => [...sources, ...owedOffIntegration].some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || r.repair?.head === probe.head);
       const outstanding = relevant.filter((r) => !r.repair);

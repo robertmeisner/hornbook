@@ -31,18 +31,22 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 -->`;
 
-// The page style: the base rules, then each view's own `style`.
+// The page style: the base rules, then each view's own `style`. DH-1328: the tokens are the design system in
+// docs/designs/ui-design-system.md, whose token table test/ui-design-tokens.test.mjs keeps equal to these two blocks.
 const BASE_STYLE = `
-:root{color-scheme:light dark;--bg:#f5f6f8;--panel:#fff;--panel-2:#f3f4f6;--line:#e5e7eb;--text:#111827;--muted:#6b7280;--accent:#2563eb;--accent-soft:#eff6ff;--warn:#b45309;--warn-bg:#fef3c7;--radius:10px;--shadow:0 1px 2px rgba(16,24,40,.05);--lift:0 4px 12px rgba(16,24,40,.08);--dot:#64748b}
-@media (prefers-color-scheme: dark){:root{--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--warn:#fbbf6a;--warn-bg:#33270f;--shadow:0 1px 2px rgba(0,0,0,.5);--lift:0 6px 18px rgba(0,0,0,.45);--dot:#8b97a7}}
+:root{color-scheme:light dark;--ink:#1b2a41;--ivory:#f8f1e1;--paper:#efe3c6;--brass:#b08d57;--bronze:#7a4e22;--bg:#f7f2e8;--panel:#fffdf8;--panel-2:#f1e9da;--line:#e3d9c6;--text:#1b2a41;--muted:#5e5a52;--accent:#7a4e22;--accent-soft:#f4e7d3;--warn:#9c3412;--warn-bg:#fbe4d5;--font-head:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;--font-body:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;--text-xs:12px;--text-sm:13px;--text-md:14px;--text-lg:17px;--text-xl:22px;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--radius-sm:6px;--radius:10px;--radius-lg:14px;--radius-pill:999px;--elev-1:0 1px 2px rgba(27,42,65,.06);--elev-2:0 4px 12px rgba(27,42,65,.1);--elev-3:0 12px 32px rgba(27,42,65,.16);--shadow:var(--elev-1);--lift:var(--elev-2);--dot:#64748b}
+@media (prefers-color-scheme: dark){:root{--bg:#101824;--panel:#172234;--panel-2:#1f2c41;--line:#2d3b52;--text:#f4ecdc;--muted:#b3a993;--accent:#b08d57;--accent-soft:#2b2a25;--warn:#f2a26e;--warn-bg:#3a2217;--elev-1:0 1px 2px rgba(0,0,0,.5);--elev-2:0 6px 18px rgba(0,0,0,.45);--elev-3:0 16px 40px rgba(0,0,0,.55);--dot:#8b97a7}}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
-body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+body{background:var(--bg);color:var(--text);font:var(--text-md)/1.5 var(--font-body);-webkit-font-smoothing:antialiased}
 a{color:var(--accent)}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+a:hover{text-decoration-color:var(--brass)}
+button:hover,select:hover{border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius-sm)}
+h1,h2{font-family:var(--font-head)}
 .app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
 .sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
-.brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-size:17px;font-weight:700;letter-spacing:-.01em}
+.brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-family:var(--font-head);font-size:var(--text-lg);font-weight:700;letter-spacing:-.01em}
 .brand-mark{flex:none;width:24px;height:24px;color:var(--accent)}
 .project-switcher{display:flex;flex-direction:column;gap:5px;padding:0 4px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .project-switcher select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:13px;font-weight:500;text-transform:none;letter-spacing:0}
@@ -88,6 +92,10 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .needs-why{color:var(--muted);font-size:14px}
 .chat-note{margin:14px 0 0;font-size:13px;color:var(--muted)}
 .empty{color:var(--muted)}
+.empty-state{margin:0;padding:var(--space-6) var(--space-5);border:1px dashed var(--line);border-radius:var(--radius);background:var(--panel);color:var(--muted);text-align:center}
+.is-loading{cursor:progress;pointer-events:none;opacity:.6}
+@media (prefers-reduced-motion:no-preference){.is-loading{animation:hb-pulse 1.2s ease-in-out infinite alternate}}
+@keyframes hb-pulse{to{opacity:.35}}
 .board{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px;align-items:start}
 .stage{margin:0;padding:12px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius)}
 .stage h2{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.07em}

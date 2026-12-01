@@ -229,9 +229,10 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   const url = await pageUrl(out);
   const body = await readPage(url);
   const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
-  // DH-1259: the Backlog.md-like light tokens: light-grey background, white panel, grey border, blue accent.
-  assert.match(css, /:root\{color-scheme:light dark;--bg:#f5f6f8;--panel:#fff;[^}]*--line:#e5e7eb;[^}]*--text:#111827;[^}]*--accent:#2563eb;/, 'the base palette is light and follows the system setting');
-  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\{[^}]*--bg:#0d1117[^}]*--text:#eef1f5/, 'a dark block overrides the same tokens');
+  // DH-1328: the brand-derived tokens of docs/designs/ui-design-system.md: warm ivory background, warm white panel,
+  // deep ink text and a bronze accent in light; a deep ink background, ivory text and a brass accent in dark.
+  assert.match(css, /:root\{color-scheme:light dark;[^}]*--bg:#f7f2e8;--panel:#fffdf8;[^}]*--line:#e3d9c6;[^}]*--text:#1b2a41;[^}]*--accent:#7a4e22;/, 'the base palette is light and follows the system setting');
+  assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\{[^}]*--bg:#101824[^}]*--text:#f4ecdc[^}]*--accent:#b08d57/, 'a dark block overrides the same tokens');
   assert.match(css, /:focus-visible\{outline:2px solid var\(--accent\)/, 'keyboard focus is visible');
   assert.match(css, /@media \(max-width:760px\)\{\.app\{grid-template-columns:1fr\}/, 'a narrow window lays the shell out as one column');
   assert.match(css, /\.help-inner\{max-width:78ch\}/, 'the Help column is capped near 78 characters');

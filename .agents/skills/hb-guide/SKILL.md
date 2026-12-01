@@ -34,7 +34,7 @@ A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats the
 
 - Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json` and stop on blocked or unknown; this is not a reservation.
 - A separate claimant, or a case `hb deliver` cannot handle, uses hb-delivery's fallback route, under actual actors.
-- Receipts are under `receipts/<id>/` on `hb/backlog`, run artifacts under `artifacts/runs/<run-id>/`. Do not edit them; `hb ui` shows nodes.
+- Receipts are under `receipts/<id>/` on `hb/backlog`, run artifacts under `artifacts/runs/<run-id>/`. Do not edit them; `hb ui` Workflows shows runs and nodes.
 - Never edit generated paths: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/hornbook`, or the active project state folder and lock (normally `.hornbook/` and `hornbook.lock.json`).
 - Work by hand only in an emergency the harness cannot handle (a refusal the task itself must fix, a missing workflow, an outage), after `hb task lesson <text> --task <id> --as <you>` records the block.
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give its person steps to the person.
@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.297`.
-- Lock fingerprint: `214dba2e2a5ce5168926d61e6d397db6fdb3620d76d00d21d0847e64960e5c26`.
-- Builder version: `0.12.297`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.298`.
+- Lock fingerprint: `b79eaeaf92b1997879270b90ab448ca324fdfec29d79468b8e81cf951458438a`.
+- Builder version: `0.12.298`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,7 +90,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-1950fc3a1343, enabled.
 - `backlog`: backlog, version local-571cce3a9f52, enabled.
-- `delivery`: plugin, version local-6a57b93d9040, enabled.
+- `delivery`: plugin, version local-d8c00cc1f13e, enabled.
 - `workflows`: workflows, version local-ac40aa68d87c, enabled.
 - `authoring`: skills, version local-b49c1068d111, enabled.
 

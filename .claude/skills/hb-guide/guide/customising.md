@@ -114,6 +114,7 @@ A domain harness is a repository of your own that builds on this builder for ano
 - `providerProfiles` is inherited whole, or replaced whole by the file's own policy: it never merges key by key, so a project that supplies one must repeat every profile it keeps. Its `accounts` are references only, and each profile's own mapping is checked where it is built. A release built from the policy selects one allowed profile per fresh run with `--profile <id>` (or the first allowed when omitted), and an explicit profile is refused on a release built without the run-time selection capability. See [provider profiles](models.md#provider-profiles).
 - An inherited `archon.workflowPlugins` list, when the file sets none of its own, drops the ids the file removes with `null`.
 - `policy.append` lines are the base's lines followed by yours.
+- `modelClasses` takes the value the extending file sets, and the base's otherwise, in the manifest check; `hb metrics` reads it from the project's own manifest file only, because it runs offline and never fetches a base. See [model classes](models.md#model-classes).
 - Other top-level keys, such as `name`, `version`, `modelSet`, `jev` and `agents`, take the value the extending file sets, and the base's value otherwise.
 
 `hb component add` with an id the base already has writes that id into the extending file, so its fields merge over the inherited component by the first rule.

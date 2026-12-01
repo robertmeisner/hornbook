@@ -216,6 +216,8 @@ function hasProposal(project, row, client) {
 }
 
 const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run hornbook-groom --task <task id>';
+// Not a command for a claimed or READY task, hence "for a task still being refined" (DH-1326).
+export const registerHint = (id) => `Archon does not list this project yet; any first run registers it, for a task still being refined: hb run hornbook-groom --task ${id}`;
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);

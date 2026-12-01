@@ -10,6 +10,7 @@ import { gone, runEnv } from './archon.mjs';
 import { comparePairs, selectTasks } from './bench-stats.mjs';
 import { localRemotePath, NEW_PROJECT_LIMITS } from './edit.mjs';
 import { countStep } from './evidence.mjs';
+import { claudeConfig, folderInForce, trustFolder } from './claude-config.mjs';
 import { builderIdentity, compiled, startEnv } from './identity.mjs';
 import { EFFORTS, MODELS_FILE, parseNodes } from './models.mjs';
 import { manifestPath, statePath, workflowLayout } from './names.mjs';
@@ -332,9 +333,15 @@ function runHarnessArm({ attempt, instance, hb, env, choice, harnessEffort }) {
   const arm = { ok: false, reason: null, patch: null, project: dir, usd: null, input: null, output: null, toolCalls: null, bindings: [], nodes: [] };
   const runIds = [];
   let setup = null;
+  let untrust = null;
   try {
     fs.mkdirSync(path.dirname(dir), { recursive: true });
     git(['clone', '--quiet', repoUrl(instance.repo), dir], { env });
+    // Claude loads the workflow plugins only in a trusted folder, and no one is there to accept the prompt, so the arm
+    // trusts its own throwaway project for as long as it runs (DH-1178).
+    // shortcut: the folder follows the manifest's provider, not the built release's steps, so a DeepSeek arm with
+    // HB_CLAUDE_CONFIG_DIR set trusts in that folder while its runs read the ambient or default one; upgrade if benched.
+    untrust = trustFolder(claudeConfig({ provider: choice.provider }, env) ?? folderInForce(env), env, dir);
     git(['remote', 'remove', 'origin'], { cwd: dir, env });
     git(['switch', '--quiet', '-C', 'main', instance.base_commit], { cwd: dir, env });
     // A local bare that an earlier attempt at this same path left behind still holds its last setup, so hb init's first
@@ -388,6 +395,8 @@ function runHarnessArm({ attempt, instance, hb, env, choice, harnessEffort }) {
     arm.ok = true;
   } catch (e) {
     arm.reason = oneLine(e.message);
+  } finally {
+    untrust?.();
   }
   Object.assign(arm, runEvidence(dir, runIds));
   return arm;
@@ -500,12 +509,16 @@ function throwawayCheck(dir) {
   return null;
 }
 
+// A harness run refused before any model call because Claude did not load the workflow plugins measures the machine,
+// not a solve: it is reported as an infrastructure refusal and leaves the paired counts (DH-1178).
+const infrastructureRefusal = (reason) => String(reason ?? '').includes('Workflow plugins are not ready');
+
 function resultRows(entries) {
   return entries.flatMap((entry) => ARMS.map((arm) => {
     const { ok, reason, usd, toolCalls, input, output } = entry[arm];
     const grade = entry.grades[arm];
     const row = { instance: entry.instance, arm, usd, toolCalls, input, output };
-    if (!ok) return { ...row, result: 'unresolved', patchApply: 'not run', note: reason };
+    if (!ok) return { ...row, result: 'unresolved', patchApply: 'not run', note: infrastructureRefusal(reason) ? `infrastructure refusal: ${reason}` : reason };
     if (grade.error) return { ...row, result: 'unresolved', patchApply: 'unknown', note: `grading failed: ${grade.error}` };
     const note = grade.patchApply === 'failed' ? 'the grader reported an evaluation error (a patch that did not apply or failing tests)'
       : grade.patchApply === 'no patch' ? 'the arm produced no change' : '';
@@ -517,7 +530,7 @@ function pairedLine(entries, seed) {
   const counts = { both: 0, harness: 0, direct: 0, neither: 0 };
   const attempts = Object.fromEntries(entries.map((entry) => {
     const outcome = (arm) => {
-      if (!entry[arm].ok) return { status: 'agent-failure' };
+      if (!entry[arm].ok) return infrastructureRefusal(entry[arm].reason) ? { status: 'infrastructure-failure', reason: entry[arm].reason } : { status: 'agent-failure' };
       const grade = entry.grades[arm];
       if (grade.error) return { status: 'infrastructure-failure', reason: grade.error };
       return { status: 'scored', success: grade.result === 'resolved' };

@@ -26,7 +26,7 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 // `running` is what hb's own run records list as running; null when they cannot be read. `launches` is what they show
 // being launched: { tasks, unnamed }, nothing by default; a test may change it between reads. `stages` is a task's
 // stage as read again just before its groom; REFINING with no condition by default.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {}, classifications } = {}) {
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {}, classifications, quota = null } = {}) {
   const calls = [], lines = [];
   const boundStarts = [];
   let n = 0;
@@ -86,6 +86,7 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
     running: () => running,
     launches: () => ({ tasks: [...(launches.tasks ?? [])], unnamed: [...(launches.unnamed ?? [])] }),
     max: () => 3,
+    ...(quota && { quota: () => quota.value }),
   };
   const memo = { said: new Set(), tried: new Set() };
   const cycle = (builds, grooms, now = NOW) => pumpCycle({ actor: ACTOR, builds, grooms, io, memo, now, say: (line) => lines.push(line) });
@@ -1367,4 +1368,17 @@ test('a failed build with a regression, an unreadable or missing classification,
   const full = failedBuild({ evidence: [evidence('flaky', { record: 'new' })], runs: [run('buildone', 'task', 'DH-90', 'failed', 5), run('other', 'task', 'DH-91', 'running', 5)] });
   await full.cycle(1, 0);
   assert.deepEqual(full.calls.filter((c) => c.startsWith('start')), []);
+});
+
+test('a paced quota keeps the classified retry unused, and it starts once the pacing lifts', async () => {
+  const stop = { readings: [{ account: 'claude', usedPercent: 95, remainingPercent: 5, window: 'seven_day', reset: new Date(NOW + 86400000).toISOString(), observedAt: new Date(NOW - 1000).toISOString() }], workflows: { 'hornbook-task': ['claude'] } };
+  const quota = { value: stop };
+  const p = failedBuild({ evidence: [evidence('flaky', { record: 'new' })], quota });
+  await p.cycle(1, 0);
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), []);
+  assert.deepEqual(p.needs(), [lastBuildLine]);
+  quota.value = null;
+  await p.cycle(1, 0);
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), ['start hornbook-task DH-90']);
+  assert.equal(p.needs().filter((l) => l.includes('was started again')).length, 1);
 });

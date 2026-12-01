@@ -417,7 +417,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (!evidence.every((e) => e?.classification === 'known' || fresh(e))) return false;
     const status = readStatus(n.id)?.claim;
     const receipt = status?.actor?.id === actor && status.at === claim.since ? status.receipt : undefined;
-    if (!receipt || !mine(n.id, 'its build') || live('hornbook-task').length >= builds || held(n.id, 'build') || heldRoutes('hornbook-task').length) return false;
+    if (!receipt || !mine(n.id, 'its build') || live('hornbook-task').length >= builds || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) return false;
     retriedClassified.add(n.id);
     if (await started('build', 'hornbook-task', n.id, undefined, receipt) !== true) return false;
     const added = evidence.filter(fresh);

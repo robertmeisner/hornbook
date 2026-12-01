@@ -108,7 +108,7 @@ test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads
   assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the page opens on the project Backlog');
   assert.ok(!body.includes('id="project-switcher"'), 'one project has no switcher');
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
-  assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Backlog, Documents and Help');
+  assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/metrics">[^<]*<svg[\s\S]*Metrics<\/a>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Backlog, Documents, Metrics and Help');
   assert.ok(body.includes('http://127.0.0.1:6600/'), 'the Archon console is linked');
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
@@ -193,6 +193,7 @@ test('the Help view keeps its named sections, rerun command and checkout command
     assert.ok(pane.includes(`<dt><code>${command}`), `the pane lists ${command} with its line`);
   }
   assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
+  assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
   const words = pane.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
   // 550 since DH-1228: each registered view adds one Help sentence (DH-1256), so the budget grows with the views.
   assert.ok(words < 550, `the Help pane stays under 550 words (${words})`);

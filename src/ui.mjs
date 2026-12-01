@@ -1,6 +1,6 @@
 // One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
 // It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
-// serves the shell, the Backlog, task detail, Documents (committed Markdown at the start commit, DH-1227), Decisions (DH-1228), Workflows (DH-1229), Help and the
+// serves the shell, the Backlog, task detail, Documents (committed Markdown at the start commit, DH-1227), Metrics (DH-1233), Decisions (DH-1228), Workflows (DH-1229), Help and the
 // selected project's ui.menu links. Each view is a descriptor; src/ui-views.mjs lists the registered ones (DH-1256). The page records its own
 // start in each named project's state folder (ui-page.json) and removes it when it stops; Archon's console is a link,
 // not a frame. Every URL stays on 127.0.0.1 (DH-1012, DH-1037).
@@ -17,6 +17,7 @@ import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePath } from './names.mjs';
 import { readActive, verify } from './project.mjs';
 import { buildViews } from './ui-views.mjs';
+import { readMetrics } from './ui-metrics.mjs';
 import { improvementsView, RUN_ID, runView } from './ui-improvements.mjs';
 import { decisionView, decisionsView, readDecisionData } from './ui-decisions.mjs';
 import { pageRecordPath } from './ui-state.mjs';
@@ -592,7 +593,7 @@ function handler(state) {
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/backlog`);
       const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
       for (const view of state.views) {
-        const body = await view.route({ project, parts, query: url.searchParams, ctx });
+        const body = await view.route({ project, parts, query: url.searchParams, ctx, metrics: state.metrics });
         if (typeof body === 'string') return send(res, 200, shell(projects, project, view.id, body, { consoleUrl: state.consoleUrl, views: state.views }), method);
       }
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
@@ -612,7 +613,7 @@ export async function openUi(named = [], options = {}) {
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     consoleWaitMs = 5000, pollMs = 50,
-    consolePort = () => freeAnyPort(), views: extraViews = [],
+    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
   // A bad or repeated view is refused before anything else starts.
@@ -628,7 +629,7 @@ export async function openUi(named = [], options = {}) {
   }
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics };
   state.views = [BACKLOG_VIEW, TASK_VIEW, WORKFLOWS_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, helpView(state)];
   const started = [];
   const pageRecords = [];

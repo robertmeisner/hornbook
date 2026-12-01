@@ -7,12 +7,14 @@
 //   load      optional `(project)` run once per project at page start, outside the ledger read's failure handling; it
 //             records what it read on the project
 //   keepOnSwitch  optional: the project switcher stays on this view
-//   route     `({ project, parts, query })` -> the view's HTML body, or null when it does not own the path; `parts` is
-//             the decoded path (`['p', key, id, ...]`) and `query` the URLSearchParams
+//   route     `({ project, parts, query, metrics })` -> the view's HTML body (or a promise of it), or null when it does not
+//             own the path; `parts` is the decoded path (`['p', key, id, ...]`), `query` the URLSearchParams and `metrics`
+//             the page's `hb metrics --json` reader (a test injects its own)
 // To add a view: export its descriptor from its own module and add it to REGISTERED below.
 import { DOCUMENTS_VIEW } from './ui-documents.mjs';
+import { METRICS_VIEW } from './ui-metrics.mjs';
 
-export const REGISTERED = [DOCUMENTS_VIEW];
+export const REGISTERED = [DOCUMENTS_VIEW, METRICS_VIEW];
 
 // Returns the registered views followed by `extra` (a caller's own, as a test passes), refusing a bad or repeated
 // descriptor by id before any server starts. `reserved` holds the ids the page itself uses.

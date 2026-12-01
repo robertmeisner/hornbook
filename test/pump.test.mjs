@@ -26,7 +26,7 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 // `running` is what hb's own run records list as running; null when they cannot be read. `launches` is what they show
 // being launched: { tasks, unnamed }, nothing by default; a test may change it between reads. `stages` is a task's
 // stage as read again just before its groom; REFINING with no condition by default.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {}, classifications, quota = null, profile, checkProfile } = {}) {
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {}, classifications, handoffs = null, handoffResults = {}, quota = null, profile, checkProfile } = {}) {
   const calls = [], lines = [], profiles = [];
   const boundStarts = [];
   let n = 0;
@@ -88,6 +88,13 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
     launches: () => ({ tasks: [...(launches.tasks ?? [])], unnamed: [...(launches.unnamed ?? [])] }),
     max: () => 3,
     ...(quota && { quota: () => quota.value }),
+    // The quota-stopped runs held in custody, and what the handoff of each answers (a run id the pump asks for once).
+    ...(handoffs && { handoffs: () => handoffs, handoff(id) {
+      calls.push(`handoff ${id}`);
+      const out = handoffResults[id] ?? { state: 'held', reason: 'no later allowed profile can continue it' };
+      if (out instanceof Error) throw out;
+      return out;
+    } }),
     ...(checkProfile && { checkProfile: (id) => { calls.push(`check-profile ${id}`); return checkProfile(id); } }),
   };
   const memo = { said: new Set(), tried: new Set() };
@@ -194,6 +201,55 @@ test('a run that cannot be recorded, a paused run and a stale run each need the 
   assert.match(p.needs().join('\n'), /run broken of DH-1 ended but could not be recorded: run broken has no readable provenance/);
   assert.match(p.needs().join('\n'), /run paused of DH-2 is paused/);
   assert.match(p.needs().join('\n'), /run stale of DH-3 is shown as running but its process is gone/);
+});
+
+// DH-1173: a typed quota pause that is still resumable keeps its own recovery. Nothing hb holds in custody is a pause, so
+// the pump's handoff source list is empty for it, it is named once, and no launch or handoff is requested for it.
+test('a typed resumable quota pause is named once and gets no new launch or handoff', async () => {
+  const p = fake({ runs: [run('quota-paused', 'task', 'DH-4', 'paused')], handoffs: [] });
+  await p.cycle(1, 0);
+  await p.cycle(1, 0);
+  assert.deepEqual(p.calls, []);
+  assert.equal(p.needs().length, 1);
+  assert.match(p.needs()[0], /run quota-paused of DH-4 is paused/);
+});
+
+const SOURCE = { run: 'stopped-run', task: 'DH-1', workflow: 'hornbook-task', occurrence: 'failed:ev-1' };
+
+test('a quota-stopped source is handed off once per pump, and only when a build slot is free now', async () => {
+  // No free build slot (the pump was asked for none, or the slot is taken): zero requests, however many cycles.
+  const none = fake({ handoffs: [SOURCE], handoffResults: { 'stopped-run': { state: 'started', successor: 'next-run' } } });
+  await none.cycle(0, 0);
+  await none.cycle(0, 0);
+  assert.deepEqual(none.calls, [], 'zero build slots start nothing');
+  const full = fake({ runs: [run('other', 'task', 'DH-9')], handoffs: [SOURCE], handoffResults: { 'stopped-run': { state: 'started', successor: 'next-run' } } });
+  await full.cycle(1, 0);
+  assert.ok(!full.calls.includes('handoff stopped-run'), 'a taken slot starts nothing');
+  // A free slot asks once; the successor counts as running, so a second cycle starts no other build.
+  const free = fake({ handoffs: [SOURCE], handoffResults: { 'stopped-run': { state: 'started', successor: 'next-run' } } });
+  await free.cycle(1, 0);
+  await free.cycle(1, 0);
+  assert.deepEqual(free.calls.filter((c) => c.startsWith('handoff')), ['handoff stopped-run']);
+  assert.ok(free.lines.some((l) => /run stopped-run of DH-1 stopped on a usage limit and was continued as run next-run/.test(l)), free.lines.join('\n'));
+});
+
+test('a held handoff is one coordinator item naming its reason and starts nothing; a handoff that throws is one too', async () => {
+  const held = fake({ handoffs: [SOURCE], handoffResults: { 'stopped-run': { state: 'held', reason: 'no later allowed profile can continue hornbook-task (b: uses an exhausted claude quota pool)' } } });
+  await held.cycle(1, 0);
+  await held.cycle(1, 0);
+  assert.deepEqual(held.calls.filter((c) => c.startsWith('handoff')), ['handoff stopped-run']);
+  assert.equal(held.needs().length, 1);
+  assert.match(held.needs()[0], /stopped on a usage limit and was not continued: no later allowed profile.*nothing was started/);
+  assert.ok(!held.calls.some((c) => c.startsWith('start')));
+  const broken = fake({ handoffs: [SOURCE], handoffResults: { 'stopped-run': new Error('lock busy') } });
+  await broken.cycle(1, 0);
+  assert.match(broken.needs().join('\n'), /its handoff failed: lock busy/);
+});
+
+test('a source of a task another actor coordinates is left to that actor', async () => {
+  const p = fake({ handoffs: [SOURCE], roles: { 'DH-1': { coordinator: 'claude:other', po: 'human:po' } } });
+  await p.cycle(1, 0);
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('handoff')), []);
 });
 
 // A check whose verdict line reached runs.jsonl (the fake's recorded runs list it) while its receipts did not reach the ledger.

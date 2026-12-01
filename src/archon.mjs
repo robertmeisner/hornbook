@@ -3750,16 +3750,16 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     if (close) return { result: await closeIntegrate(project, runId, actor) };
     const operator = await checkOperatorStop(project, runId, actor, { read: query, detail, lock, recovery });
     if (operator) return { result: operator };
+    // An ownerless source run that a later run adopted is history: its continuation is checked, not recorded again.
+    const continuedAs = currentWorkflow(detail.workflow_name) === 'hornbook-task' ? adoptionOf(project, runId) : null;
     // Only the workflows whose stops the harness records keep their interrupted runs apart; a landing or review run keeps
-    // its own recovery.
+    // its own recovery. A run hb's spend guard stopped keeps that stop, and an adopted one is continued (DH-1201).
     const interrupted = OPERATOR_STOP_WORKFLOWS.includes(currentWorkflow(detail.workflow_name)) ? interruptedOf(detail) : null;
-    if (interrupted) return { result: recordInterrupted(project, runId, detail, actor, interrupted) };
+    if (interrupted && !continuedAs && !recordedStop(project, runId)) return { result: recordInterrupted(project, runId, detail, actor, interrupted) };
     if (ACTIVE.includes(detail.status)) {
       const claudeConfig = claudeConfigOf(project, runId);
       return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null, ...(claudeConfig && { claudeConfig }) } };
     }
-    // An ownerless source run that a later run adopted is history: its continuation is checked, not recorded again.
-    const continuedAs = currentWorkflow(detail.workflow_name) === 'hornbook-task' ? adoptionOf(project, runId) : null;
     if (continuedAs) {
       return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'continued', continuedBy: continuedAs,
         problems: [], recorded: null,

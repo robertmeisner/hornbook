@@ -3898,12 +3898,12 @@ function cachedRead(name, read, opts) {
   const options = Object.entries(opts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const key = sha256(JSON.stringify([ownHash(), ledger, call.project, call.route.key ?? null, name, options, sha256(listed), checksNoneSources()]));
   const store = cache();
-  const hit = store.result(key, Date.now());
-  if (hit !== null) {
-    // A status --json from the store shows the time of this read; the lease limit keeps its expired flag true to it.
-    out('stdout', name === 'status' && opts.json ? `${JSON.stringify({ ...JSON.parse(hit), now: new Date().toISOString() }, null, 2)}\n` : hit);
-    return;
+  let hit = store.result(key, Date.now());
+  // A status --json from the store shows the time of this read; the lease limit keeps its expired flag true to it.
+  if (hit !== null && name === 'status' && opts.json) {
+    try { hit = `${JSON.stringify({ ...JSON.parse(hit), now: new Date().toISOString() }, null, 2)}\n`; } catch { hit = null; }
   }
+  if (hit !== null) { out('stdout', hit); return; }
   const [from, errors] = [call.stdout.length, call.stderr.length];
   const validUntil = read({ ...opts, [LEDGER_COMMIT]: ledger });
   if (call.stderr.length === errors) store.putResult(key, call.stdout.slice(from).join(''), validUntil ?? null);

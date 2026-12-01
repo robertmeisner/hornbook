@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { advance, git, makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { runObject, stubArchon } from './ui-workflow-helpers.mjs';
 import { boxFor, fakeConsole, fakeEnd, install, optionsFor, output, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -108,7 +109,8 @@ test('one project opens on its Backlog with no switcher, on 127.0.0.1, and reads
   assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the page opens on the project Backlog');
   assert.ok(!body.includes('id="project-switcher"'), 'one project has no switcher');
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
-  assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/metrics">[^<]*<svg[\s\S]*Metrics<\/a>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Backlog, Documents, Metrics and Help');
+  // DH-1259: the nav reads Board (the Backlog address), Documents and Metrics; Help moved to the sidebar footer.
+  assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/metrics">[^<]*<svg[\s\S]*Metrics<\/a>[\s\S]*<\/nav>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Board, Documents and Metrics, and Help follows it');
   assert.ok(body.includes('http://127.0.0.1:6600/'), 'the Archon console is linked');
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
@@ -211,7 +213,8 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   const url = await pageUrl(out);
   const body = await readPage(url);
   const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
-  assert.match(css, /:root\{color-scheme:light dark;--bg:#f3f6fb[^}]*--text:#111827/, 'the base palette is light and follows the system setting');
+  // DH-1259: the Backlog.md-like light tokens: light-grey background, white panel, grey border, blue accent.
+  assert.match(css, /:root\{color-scheme:light dark;--bg:#f5f6f8;--panel:#fff;[^}]*--line:#e5e7eb;[^}]*--text:#111827;[^}]*--accent:#2563eb;/, 'the base palette is light and follows the system setting');
   assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\{[^}]*--bg:#0d1117[^}]*--text:#eef1f5/, 'a dark block overrides the same tokens');
   assert.match(css, /:focus-visible\{outline:2px solid var\(--accent\)/, 'keyboard focus is visible');
   assert.match(css, /@media \(max-width:760px\)\{\.app\{grid-template-columns:1fr\}/, 'a narrow window lays the shell out as one column');
@@ -233,7 +236,7 @@ test('the Backlog, task and Help pages stay one self-contained document with no 
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  for (const view of ['backlog', 'task/DH-1', 'decisions', 'help']) {
+  for (const view of ['backlog', 'task/DH-1', 'decisions', 'workflows', 'help']) {
     const body = await readAt(new URL(`/p/shop/${view}`, url).toString());
     assert.ok(!/@import/.test(body), `${view}: no @import`);
     assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);
@@ -681,7 +684,7 @@ test('hb help ui prints the repeated --project usage', () => {
   assert.match(result.stdout, /example: hb ui --project \S+ --project \S+/);
 });
 
-test('the navigation names the Improvements view beside Backlog and Help, for every project', async (t) => {
+test('the navigation names the Improvements view after Board, with Help in the footer, for every project', async (t) => {
   const box = boxFor('nav-improvements');
   const a = install(shopFixture(), { name: 'shop' });
   const b = install(labFixture(), { name: 'lab' });
@@ -690,9 +693,105 @@ test('the navigation names the Improvements view beside Backlog and Help, for ev
   const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
   const page = await readAt(new URL('/p/lab/improvements', url).toString());
-  assert.match(page, /<a class="section-link on" href="\/p\/lab\/improvements">[\s\S]*?Improvements<\/a>\s*<a class="section-link" href="\/p\/lab\/help">/, 'Improvements sits before Help and is current');
+  // DH-1259: Improvements is the last nav entry; Help is linked from the sidebar footer.
+  assert.match(page, /<a class="section-link on" href="\/p\/lab\/improvements">[\s\S]*?Improvements<\/a>\s*<\/nav>[\s\S]*<a class="foot-link" href="\/p\/lab\/help">/, 'Improvements closes the nav, is current, and Help sits in the footer');
   assert.match(page, /<option value="\/p\/lab\/improvements" selected>/, 'the switcher keeps the Improvements view');
   assert.equal((await fetch(new URL('/p/lab/improvements/run/..%2Fx', url))).status, 404, 'a run id is one plain segment');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
+});
+
+// DH-1259: the shell follows the owner's mockups: brand, project switcher, nav order, footer and the top bar with counters.
+const textOf = (html) => html.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const section = (body, re, what) => { const found = re.exec(body); assert.ok(found, `the page has ${what}`); return found[1]; };
+
+test('the sidebar nav follows the mockup order with Board current, Overview and Tasks inactive, and Help in the footer', async (t) => {
+  const box = boxFor('nav-order');
+  const dir = install(shopFixture(), { name: 'shop' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const body = await readAt(new URL('/p/shop/backlog', url).toString());
+  const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
+  const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
+  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Board', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Improvements'], 'the nav reads in the mockup order');
+  assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Board'], 'Board is the current entry');
+  assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), ['Overview', 'Tasks'], 'Overview and Tasks are not links yet');
+  assert.match(nav, /<a class="section-link on" href="\/p\/shop\/backlog">/, 'Board keeps the Backlog address');
+  assert.ok(!nav.includes('Help'), 'Help is not in the nav');
+  const foot = section(body, /<footer class="side-foot">([\s\S]*?)<\/footer>/, 'a sidebar footer');
+  assert.ok(foot.includes(`127.0.0.1:${new URL(url).port}`), 'the footer names the page address');
+  assert.match(foot, /<a class="foot-link" href="\/p\/shop\/help">[\s\S]*?Help<\/a>/, 'Help is linked in the footer');
+  assert.match(foot, /Archon console/, 'the console link is in the footer');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test('the sidebar brand reads Hornbook with an inline book mark, and the switcher offers All projects only with several projects', async (t) => {
+  const box = boxFor('brand');
+  const a = install(shopFixture(), { name: 'shop' });
+  const b = install(labFixture(), { name: 'lab' });
+  const out1 = output();
+  const signals1 = new EventEmitter();
+  const run1 = startUi(t, [a], optionsFor(box, out1, { signals: signals1 }));
+  const one = await readPage(await pageUrl(out1));
+  assert.match(one, /<span class="brand"><svg class="brand-mark"[^>]*>[\s\S]*?<\/svg>Hornbook<\/span>/, 'the brand reads Hornbook beside its inline mark');
+  assert.ok(!/<img[\s>]/i.test(one) && !/\ssrc=/i.test(one), 'the mark is no outside asset');
+  assert.ok(!one.includes('id="project-switcher"') && !one.includes('All projects'), 'one project gives no switcher');
+  signals1.emit('SIGINT');
+  assert.equal(await run1, 0);
+  const out2 = output();
+  const signals2 = new EventEmitter();
+  const run2 = startUi(t, [a, b], optionsFor(box, out2, { signals: signals2 }));
+  const two = await readPage(await pageUrl(out2));
+  assert.equal((two.match(/<select id="project-switcher"/g) ?? []).length, 1, 'two projects give one switcher');
+  const select = section(two, /<select id="project-switcher"[^>]*>([\s\S]*?)<\/select>/, 'a switcher');
+  const options = [...select.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map(([, attrs, label]) => ({ label, inactive: /\sdisabled/.test(attrs) }));
+  assert.deepEqual(options.map((o) => o.label), ['All projects', 'shop (rel-1)', 'lab (rel-1)'], 'the switcher lists All projects and each project');
+  assert.deepEqual(options.filter((o) => o.inactive).map((o) => o.label), ['All projects'], 'All projects is inactive');
+  signals2.emit('SIGINT');
+  assert.equal(await run2, 0);
+});
+
+test('the top bar shows the breadcrumb and the need-you and running counters summed over the named projects', async (t) => {
+  const box = boxFor('topbar');
+  const a = install(backlogFixture(), { name: 'shop', pin: '0.17.1' });
+  const b = install(labFixture(), { name: 'lab', pin: '0.17.1' });
+  const [ra, rb] = [fs.realpathSync(a), fs.realpathSync(b)];
+  const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: ra }, { id: 'cb2', name: 'o/lab', default_cwd: rb }] });
+  t.after(() => stub.close());
+  const [cb1, cb2] = stub.codebases;
+  for (const [id, status, origin, codebase] of [['run-0001-shop', 'running', ra, cb1], ['run-0002-shop', 'completed', ra, cb1], ['run-0003-lab', 'queued', rb, cb2]]) {
+    stub.runs.set(id, { run: runObject({ id, status, origin, codebase }), events: [] });
+  }
+  const needYou = readProject(a).needsYou.length + readProject(b).needsYou.length;
+  assert.ok(needYou > 0, 'the fixtures hold Needs you items');
+  const out = output();
+  const signals = new EventEmitter();
+  const live = async (port) => (port === stub.port ? { version: '0.17.1' } : null);
+  const run = startUi(t, [a, b], optionsFor(box, out, { signals, consolePort: async () => stub.port, extra: { health: live, countMs: 30000 } }));
+  const url = await pageUrl(out);
+  const board = await readAt(new URL('/p/shop/backlog', url).toString());
+  const bar = section(board, /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');
+  assert.equal(textOf(section(bar, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop / Board');
+  assert.ok(bar.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you counts every named project, in amber');
+  assert.ok(bar.includes('<span class="counter running">2 running</span>'), 'running counts the active runs of every named project');
+  const seen = stub.requests.length;
+  await readAt(new URL('/p/lab/backlog', url).toString());
+  assert.equal(stub.requests.length, seen, 'the counter read is reused by the next page load');
+  const workflows = await readAt(new URL('/p/lab/workflows', url).toString());
+  assert.equal(textOf(section(workflows, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'lab / Workflows');
+  assert.ok(workflows.includes('<span class="counter running">2 running</span>'), 'the counter is the same on every view');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+  const outDown = output();
+  const signalsDown = new EventEmitter();
+  const runDown = startUi(t, [a, b], optionsFor(box, outDown, { signals: signalsDown, consolePort: async () => stub.port, extra: { health: async () => null } }));
+  const down = await readPage(await pageUrl(outDown));
+  assert.match(down, /<header class="topbar">/, 'the page still serves');
+  assert.ok(!down.includes('class="counter running"'), 'a console that does not answer gives no running counter');
+  assert.ok(down.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you stays');
+  signalsDown.emit('SIGINT');
+  assert.equal(await runDown, 0);
 });

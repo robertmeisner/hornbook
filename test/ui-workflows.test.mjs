@@ -238,6 +238,9 @@ test('bounds: an oversize console answer is refused and the request count stays 
   assert.match(body, /Archon run list is unavailable: answered more than 4096 bytes/);
   const capped = await start(t, { extra: { limits: { recent: 25, drawn: 5, list: 100, requests: 3, redirects: 3, timeoutMs: 4000, bytes: 1 << 20 } } });
   capped.add(runObject({ id: ID(2), status: 'running', origin: capped.checkout, codebase: capped.cb }), eventsFor({ a: { state: 'running' } }), definition('hornbook-task', [['a']]));
+  // DH-1259: the header's running counter makes its own bounded read and reuses it; take it first so only the view's reads count.
+  await page(capped.url, '/p/shop/backlog');
+  capped.stub.requests.length = 0;
   const limited = await page(capped.url, '/p/shop/workflows');
   assert.ok(capped.stub.requests.length <= 3, 'no more requests than the cap are made');
   assert.match(limited, /the page request limit was reached/);
@@ -276,6 +279,10 @@ for (const [name, opts, reads] of [
     const s = await start(t, opts);
     s.add(runObject({ id: ID(30), status: 'running', origin: s.checkout, codebase: s.cb }), eventsFor({ a: { state: 'running' } }));
     writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
+    // DH-1259: the header's running counter reads health once and reuses it; take it first so only the view's reads count.
+    await page(s.url, '/p/shop/backlog');
+    assert.deepEqual(s.stub.requests.filter((r) => r.path !== '/api/health'), [], 'the counter reads no live list, codebase or detail');
+    s.stub.requests.length = 0;
     const body = await page(s.url, '/p/shop/workflows');
     assert.match(body, /Live runs and step graphs are unavailable: the console is a 0\.14\.0 console/);
     if (pin !== null) assert.ok(body.includes(`href="${s.stub.url}">Open Archon</a>`), 'the page links to Archon');

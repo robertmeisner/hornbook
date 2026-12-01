@@ -85,8 +85,10 @@ test('a view passed to openUi gets its nav link, its route inside the shell and 
   const home = await page.get('/p/shop/backlog');
   const nav = /<nav class="sections"[\s\S]*?<\/nav>/.exec(home.body)[0];
   assert.ok(nav.includes(`href="/p/shop/fixture">${ICON} Fixture View</a>`), 'the nav link carries the view icon and label');
-  const order = ['Documents</a>', 'Fixture View</a>', 'Help</a>'].map((x) => nav.indexOf(x));
-  assert.ok(order[0] > 0 && order[0] < order[1] && order[1] < order[2], 'the link sits after Documents and before Help');
+  // DH-1259: the nav keeps the mockup order and lists any other view after it; Help is in the sidebar footer.
+  const order = ['Documents</a>', 'Improvements</a>', 'Fixture View</a>'].map((x) => nav.indexOf(x));
+  assert.ok(order[0] > 0 && order[0] < order[1] && order[1] < order[2], 'the link follows the fixed entries');
+  assert.ok(!nav.includes('Help</a>'), 'Help is not in the nav');
   assert.ok(home.body.includes('.fixture-mark{color:red}'), 'the view style joins the page style');
   const own = await page.get('/p/shop/fixture');
   assert.equal(own.status, 200);

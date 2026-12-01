@@ -3,8 +3,7 @@
 // worktree. Markdown is data: raw HTML is escaped, and an external address is never a link or a fetched resource.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-
-const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+import { badge, escapeHtml as escape } from './ui-components.mjs';
 
 // The bounds: the page never indexes or reads more than this, and says so when it leaves documents out.
 export const LIMITS = { documents: 1000, blobBytes: 256 * 1024, totalBytes: 32 * 1024 * 1024, results: 50, query: 200, paragraph: 20000, depth: 16 };
@@ -309,7 +308,7 @@ export function documentsView(project, query = '') {
   const docs = project.docs;
   if (!docs || docs.error) return unavailable(project, docs ?? { error: 'the page has no committed read for this project' });
   const q = query.trim();
-  const head = `<h1>Documents <span class="badge">${docs.files.size}</span></h1>\n${notice(docs)}\n${searchForm(project, q)}`;
+  const head = `<h1>Documents ${badge(docs.files.size)}</h1>\n${notice(docs)}\n${searchForm(project, q)}`;
   if (q) {
     if (q.length > LIMITS.query) return `${head}<p class="empty">The search is limited to ${LIMITS.query} characters.</p>`;
     let found;

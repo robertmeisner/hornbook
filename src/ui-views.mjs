@@ -1,4 +1,4 @@
-// DH-1256: the views `hb ui` registers, in nav order. A view is a descriptor its own module exports:
+// DH-1256: the views `hb ui` registers. A view is a descriptor its own module exports:
 //   id        the path segment `/p/<project>/<id>` and the nav marker (letters, digits, `.`, `_`, `-`)
 //   label     the nav text (plain; the page escapes it)
 //   icon      inline SVG for the nav link (trusted markup)
@@ -7,21 +7,33 @@
 //   load      optional `(project)` run once per project at page start, outside the ledger read's failure handling; it
 //             records what it read on the project
 //   keepOnSwitch  optional: the project switcher stays on this view
-//   route     `({ project, parts, query, metrics })` -> the view's HTML body (or a promise of it), or null when it does not
-//             own the path; `parts` is the decoded path (`['p', key, id, ...]`), `query` the URLSearchParams and `metrics`
-//             the page's `hb metrics --json` reader (a test injects its own)
+//   on        optional: the path ids that mark this view's nav link (default `[id]`)
+//   route     `({ project, parts, query, ctx, metrics, setup, named, views })` -> the view's HTML body (or a promise of
+//             it), or null when it does not own the path; `parts` is the decoded path (`['p', key, id, ...]`), `query`
+//             the URLSearchParams, `ctx` the page's console, clock and limits, `metrics` the page's `hb metrics --json`
+//             reader and `setup` its Setup readers (a test injects its own), `named` the --project values and `views`
+//             every view in order
 // To add a view: export its descriptor from its own module and add it to REGISTERED below.
+import { BACKLOG_VIEW } from './ui-backlog.mjs';
+import { BOARD_VIEW } from './ui-board.mjs';
+import { DECISIONS_VIEW } from './ui-decisions.mjs';
 import { DOCUMENTS_VIEW } from './ui-documents.mjs';
+import { HELP_VIEW } from './ui-help.mjs';
+import { IMPROVEMENTS_VIEW } from './ui-improvements.mjs';
 import { METRICS_VIEW } from './ui-metrics.mjs';
+import { SETUP_VIEW } from './ui-setup.mjs';
+import { TASKS_VIEW } from './ui-tasks.mjs';
+import { WORKFLOWS_VIEW } from './ui-workflows.mjs';
 
-export const REGISTERED = [DOCUMENTS_VIEW, METRICS_VIEW];
+// The order Help lists their sentences and the page joins their styles; the nav has its own order (src/ui-shell.mjs).
+export const REGISTERED = [BACKLOG_VIEW, BOARD_VIEW, TASKS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, HELP_VIEW];
 
-// Returns the registered views followed by `extra` (a caller's own, as a test passes), refusing a bad or repeated
-// descriptor by id before any server starts. `reserved` holds the ids the page itself uses.
+// Returns the registered views with `extra` (a caller's own, as a test passes) before Help, which stays last, refusing
+// a bad or repeated descriptor by id before any server starts. `reserved` holds the other path ids the page answers.
 export function buildViews(extra = [], reserved = []) {
   if (!Array.isArray(extra)) throw new Error('hb ui: views must be a list of view descriptors');
   const seen = new Set(reserved);
-  const views = [...REGISTERED, ...extra];
+  const views = [...REGISTERED.slice(0, -1), ...extra, REGISTERED.at(-1)];
   views.forEach((view, n) => {
     const at = `hb ui: view ${n + 1}`;
     if (!view || typeof view !== 'object') throw new Error(`${at} is not a view descriptor`);

@@ -265,7 +265,8 @@ export function readArchonLog(artifactsDir, runId, workflow, workingPath) {
   return { status: skipped > 0 ? 'partial' : 'complete', rows, skipped };
 }
 
-function normalizeArchonStep(rawStep, record) {
+// The step an Archon log row belongs to: its own, or the looped step an `-iteration-N` row repeats.
+export function normalizeArchonStep(rawStep, record) {
   const step = label(rawStep);
   if (!step) return null;
   if (record?.steps?.[step] || record?.bindings?.[step]) return step;
@@ -429,6 +430,22 @@ function identifyHook(a, call, hso) {
 }
 
 // Parse owned Claude transcript rows into tool calls, hook/skill/plugin events and component load coverage.
+// The skills and plugins one Claude transcript row lists as loaded (a skill or plugin listing, or the session's init
+// record), named as `hb metrics` names them. The run detail of hb ui shows the same.
+export function claudeLoads(row) {
+  const out = { skills: [], plugins: [], skillsListed: false, pluginsListed: false };
+  const plugin = (e) => safePluginName(typeof e === 'string' ? e : (e?.name ?? e?.source));
+  const addSkills = (list, pick) => { out.skillsListed = true; for (const e of list) { const n = pick(e); if (typeof n === 'string') out.skills.push(safeSkillName(n)); } };
+  const addPlugins = (list) => { out.pluginsListed = true; for (const e of list) { const p = plugin(e); if (p) out.plugins.push(p); } };
+  if (row?.attachment?.type === 'skill_listing' && Array.isArray(row.attachment.names)) addSkills(row.attachment.names, (n) => n);
+  if (row?.attachment?.type === 'plugin_listing' && Array.isArray(row.attachment.plugins)) addPlugins(row.attachment.plugins);
+  if (row?.type === 'system' && row.subtype === 'init') {
+    if (Array.isArray(row.skills)) addSkills(row.skills, (e) => (typeof e === 'string' ? e : e?.name));
+    if (Array.isArray(row.plugins)) addPlugins(row.plugins);
+  }
+  return out;
+}
+
 export function parseClaudeEvents(rows) {
   const calls = new Map();
   let skillLoadsCovered = false;
@@ -439,35 +456,11 @@ export function parseClaudeEvents(rows) {
 
   for (const row of rows) {
     if (!object(row)) continue;
-    if (row.attachment?.type === 'skill_listing' && Array.isArray(row.attachment.names)) {
-      skillLoadsCovered = true;
-      for (const n of row.attachment.names) {
-        if (typeof n === 'string') loadedSkills.add(safeSkillName(n));
-      }
-    }
-    if (row.attachment?.type === 'plugin_listing' && Array.isArray(row.attachment.plugins)) {
-      pluginLoadsCovered = true;
-      for (const entry of row.attachment.plugins) {
-        const p = safePluginName(typeof entry === 'string' ? entry : (entry?.name ?? entry?.source));
-        if (p) loadedPlugins.add(p);
-      }
-    }
-    if (row.type === 'system' && row.subtype === 'init') {
-      if (Array.isArray(row.skills)) {
-        skillLoadsCovered = true;
-        for (const entry of row.skills) {
-          const n = typeof entry === 'string' ? entry : entry?.name;
-          if (typeof n === 'string') loadedSkills.add(safeSkillName(n));
-        }
-      }
-      if (Array.isArray(row.plugins)) {
-        pluginLoadsCovered = true;
-        for (const entry of row.plugins) {
-          const p = safePluginName(typeof entry === 'string' ? entry : (entry?.name ?? entry?.source));
-          if (p) loadedPlugins.add(p);
-        }
-      }
-    }
+    const loads = claudeLoads(row);
+    if (loads.skillsListed) skillLoadsCovered = true;
+    if (loads.pluginsListed) pluginLoadsCovered = true;
+    for (const n of loads.skills) loadedSkills.add(n);
+    for (const p of loads.plugins) loadedPlugins.add(p);
     const ts = parseTimestampMs(row.timestamp);
     for (const b of blocksOf(row)) {
       if (b?.type !== 'tool_use' || typeof b.id !== 'string' || !b.id || calls.has(b.id)) continue;

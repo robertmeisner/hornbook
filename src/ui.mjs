@@ -1,6 +1,6 @@
 // One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
 // It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
-// serves the shell, the Backlog, the Board (DH-1261), Tasks with each task's detail (DH-1262), Documents (committed Markdown at the start commit, DH-1227), Metrics (DH-1233), Decisions (DH-1228), Workflows (DH-1229), Help and the
+// serves the shell, the Backlog, the Board (DH-1261), Tasks with each task's detail (DH-1262), Documents (committed Markdown at the start commit, DH-1227), Metrics (DH-1233), Decisions (DH-1228), Workflows (DH-1229), Setup (DH-1231), Help and the
 // selected project's ui.menu links. Each view is a descriptor; src/ui-views.mjs lists the registered ones (DH-1256). The shell
 // follows the owner's mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page
 // address, Help and the console link, and a top bar with the breadcrumb and live counters. The page records its own
@@ -25,6 +25,7 @@ import { readMetrics } from './ui-metrics.mjs';
 import { improvementsView, RUN_ID, runView } from './ui-improvements.mjs';
 import { decisionView, decisionsView, readDecisionData } from './ui-decisions.mjs';
 import { pageRecordPath } from './ui-state.mjs';
+import { SETUP_READERS, SETUP_STYLE, setupView } from './ui-setup.mjs';
 import { ACTIVE, LIMITS, NO_CODEBASE, WORKFLOW_STYLE, escapeHtml, liveRuns, readJournal, runView as workflowRunView, workflowsView } from './ui-workflows.mjs';
 import { readJson, userHome, writeJson } from './util.mjs';
 
@@ -41,6 +42,7 @@ const ICONS = {
   workflows: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
   overview: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
   tasks: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
+  setup: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>Hornbook</span>';
@@ -311,7 +313,7 @@ function switcher(projects, current, view, views) {
 // DH-1259: the nav reads in the mockup order. An entry whose view is not registered yet is shown inactive, not as a link,
 // until its task registers it (Overview DH-1260); any other labelled view follows. Help sits in the footer.
 // DH-1261: Board is its own view; the Backlog follows it under its own name. DH-1262 registers Tasks.
-const NAV_ORDER = ['overview', 'board', 'backlog', 'tasks', 'docs', 'decisions', 'workflows', 'metrics', 'improvements'];
+const NAV_ORDER = ['overview', 'board', 'backlog', 'tasks', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements'];
 const PENDING_NAV = { overview: { label: 'Overview', icon: ICONS.overview } };
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
@@ -602,7 +604,18 @@ const WORKFLOWS_VIEW = {
     return body;
   },
 };
-const PAGE_IDS = ['backlog', 'board', 'tasks', 'task', 'workflows', 'improvements', 'decisions', 'decision', 'help'];
+// DH-1231's Setup view: it reads the ledger through this page's verified task script, so it is defined here. Its readers
+// are the page's `setup` option over SETUP_READERS, so a test supplies fixtures.
+const setupDescriptor = (state) => ({
+  id: 'setup', label: 'Setup', icon: ICONS.setup, keepOnSwitch: true, style: SETUP_STYLE,
+  help: "<strong>Setup</strong> shows the release, components, accounts, models, settings and roles, read-only; keys show only as present or missing.",
+  route: ({ project, parts }) => {
+    if (parts[2] !== 'setup' || parts.length !== 3) return null;
+    if (project.error) return errorView(project, project.error);
+    return setupView(project, state.setup);
+  },
+});
+const PAGE_IDS = ['backlog', 'board', 'tasks', 'task', 'workflows', 'improvements', 'decisions', 'decision', 'setup', 'help'];
 
 // DH-1259: the top bar's running counter: the active runs of every named project from one console read, bounded by
 // `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter absent, when the console
@@ -664,7 +677,7 @@ export async function openUi(named = [], options = {}) {
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     consoleWaitMs = 5000, pollMs = 50, countMs = 500,
-    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics,
+    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {},
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
   // A bad or repeated view is refused before anything else starts.
@@ -680,8 +693,9 @@ export async function openUi(named = [], options = {}) {
   }
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null };
-  state.views = [BACKLOG_VIEW, BOARD_VIEW, TASKS_VIEW, WORKFLOWS_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, helpView(state)];
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null,
+    setup: { ...SETUP_READERS, task: (project, args) => { verifyScript(project); return taskJson(project, args); }, ...setup } };
+  state.views = [BACKLOG_VIEW, BOARD_VIEW, TASKS_VIEW, WORKFLOWS_VIEW, ...registered, DECISIONS_VIEW, IMPROVEMENTS_VIEW, setupDescriptor(state), helpView(state)];
   const started = [];
   const pageRecords = [];
   let page = null;

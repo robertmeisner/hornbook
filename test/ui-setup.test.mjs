@@ -1,0 +1,256 @@
+// DH-1231: the read-only Setup view of hb ui. The page is a real one over real harness project fixtures: the release
+// record, the manifest, the ledger's hb.json and the task script's start and brief are read as the page reads them. The
+// doctor reader and the environment are injected, so no provider CLI, network or real Archon is used; the console is a
+// fake child process.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { setup, snapshot, task } from './backlog-helpers.mjs';
+import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
+import { statePath } from '../src/names.mjs';
+import { readJson, writeJson } from '../src/util.mjs';
+
+const SENTINEL = 'sk-SENTINEL-5f2c9e1a7d';
+const ROBERT = { as: 'human:robert' };
+const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+
+// The guide holds three of the five linked files; getting-started.md lacks its heading and models.md is absent.
+const GUIDE = {
+  'docs/guide/updating.md': '# Updating\n\n### Keeping the harness up to date\n\nText.\n',
+  'docs/guide/customising.md': '# Customising\n\n### Guards in workflow steps\n\nText.\n',
+  'docs/guide/roles.md': '# Roles\n\n### Roles and the skill of each role\n\nText.\n',
+  'docs/guide/getting-started.md': '# Getting started\n\n### Checks\n\nText.\n',
+};
+
+const fixture = () => snapshot('ui-setup', () => {
+  const p = setup(1);
+  task(p.project, ['role-default', 'implementer=pool:builders', '--channel', 'chat: builders build'], ROBERT);
+  task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'claude:deputy', '--channel', 'chat: deputy accepts DH-1'], ROBERT);
+  task(p.project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:po', '--channel', 'chat: po approves'], ROBERT);
+  task(p.project, ['set', 'fastLane', '{"enabled":true,"maxFiles":2,"maxLines":120}'], ROBERT);
+  task(p.project, ['set', 'admission', 'declared'], ROBERT);
+  task(p.project, ['set', 'pumpConfirm', 'false'], ROBERT);
+  task(p.project, ['set', 'parallel.max', '5'], ROBERT);
+  for (const [file, text] of Object.entries(GUIDE)) {
+    fs.mkdirSync(path.join(p.project, path.dirname(file)), { recursive: true });
+    fs.writeFileSync(path.join(p.project, file), text);
+  }
+  git(p.project, 'add', 'docs');
+  git(p.project, 'commit', '-qm', 'guide');
+  return p;
+});
+
+// A project with its own release record and manifest fields over the fixture.
+function project(name, { release, manifest = {} }) {
+  const dir = install(fixture(), { name, release: release.id });
+  const file = statePath(dir, 'releases', release.id, 'release.json');
+  const installed = readJson(file);
+  writeJson(file, { ...installed, ...release, tools: { ...installed.tools, ...release.tools } });
+  writeJson(path.join(dir, 'harness.json'), { name, version: '1.0.0', ...manifest });
+  return dir;
+}
+
+const component = (kind, version, enabled = true) => ({ kind, enabled, version });
+const RELEASES = {
+  shop: {
+    id: 'rel-shop-7', version: '1.4.0', builder: { version: '0.12.300' }, agents: ['claude', 'codex', 'pi'],
+    tools: { rtk: { version: '1.3.0' } },
+    components: { archon: component('tool', '0.14.0'), rtk: component('tool', '1.3.0'), ponytail: component('plugin', '5.3.3'), egm: component('plugin', '0.1.1'),
+      'read-guard': component('plugin', 'local-aa11'), policy: component('policy', 'local-po11'), authoring: component('skills', 'local-sk11') },
+    archon: { provider: 'claude', model: 'opus', effort: 'high', modelSource: 'set:mixed', models: {
+      'hornbook-task': { implement: { provider: 'claude', model: 'opus', effort: 'high' }, review: { provider: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } },
+    } },
+  },
+  lab: {
+    id: 'rel-lab-2', version: '0.9.0', builder: { version: '0.11.5' }, agents: ['claude'],
+    tools: { rtk: { version: '1.2.0' } },
+    components: { archon: component('tool', '0.14.0'), rtk: component('tool', '1.2.0'), egm: component('plugin', '0.1.0'), 'shell-guard': component('plugin', 'local-sg22', false) },
+    archon: { provider: 'claude', model: 'sonnet', effort: 'low', models: { 'hornbook-groom': { draft: { provider: 'claude', model: 'deepseek-flash', effort: 'low' } } } },
+  },
+};
+
+// A doctor report with the rows the view reads, and a sentinel in fields it must never show.
+function doctorOf(name) {
+  const shop = name === 'shop';
+  return {
+    project: `/x/${name}`, active: RELEASES[name].id, previous: shop ? 'rel-shop-6' : null, versions: { hb: shop ? '0.12.301' : '0.11.9' },
+    components: shop ? [
+      { id: 'archon', installed: true, authenticated: 'codex false, claude true (/home/x/.claude)', active: 'n/a' },
+      { id: 'rtk', installed: true, authenticated: 'n/a', active: 'claude: hook current 1.3.0, codex: hook installed' },
+      { id: 'read-guard', installed: true, authenticated: 'n/a', active: 'claude: loaded' },
+      { id: 'policy', installed: 'n/a', authenticated: 'n/a', active: 'claude: session hook, codex: instructions file' },
+    ] : [
+      { id: 'archon', installed: true, authenticated: 'codex false, claude false', active: 'n/a' },
+      { id: 'rtk', installed: false, authenticated: 'n/a', active: 'claude: hook missing, codex: hook not installed' },
+    ],
+    quota: { rows: [{ account: 'codex', unknown: true }, { account: 'claude', window: 'five_hour', reset: '2026-12-01T18:00:00.000Z', atLimit: true, usedPercent: null, remainingPercent: 0, observedAt: '2026-12-01T13:00:00.000Z' }] },
+    ...(shop && { profiles: { status: 'ok', release: 'rel-shop-7', selectable: true, default: 'steady', allowed: ['steady', 'thrifty'],
+      profiles: [{ id: 'thrifty', routes: [{ provider: 'deepseek', mode: 'api-key', reference: 'DEEPSEEK_API_KEY', state: 'unavailable', detail: 'DEEPSEEK_API_KEY is not set', reset: null }] }] } }),
+    warnings: [`a value that must stay hidden: ${SENTINEL}`], env: { GEMINI_API_KEY: SENTINEL },
+  };
+}
+
+// Starts the page over the named projects with counting readers; `extra` replaces any reader.
+async function withPage(t, dirs, body, extra = {}) {
+  const out = output();
+  const signals = new EventEmitter();
+  const calls = { doctor: 0 };
+  const setupReaders = {
+    doctor: async (p) => { calls.doctor += 1; return doctorOf(p.name); },
+    env: { GEMINI_API_KEY: SENTINEL, PATH: '/usr/bin' },
+    ...extra,
+  };
+  const done = startUi(t, dirs, optionsFor(boxFor('setup'), out, { signals, extra: { setup: setupReaders } }));
+  const url = await pageUrl(out);
+  try { await body({ at: (rest) => new URL(rest, url).toString(), out, calls }); } finally { signals.emit('SIGINT'); await done; }
+}
+
+const get = async (url, init) => { const res = await fetch(url, init); return { status: res.status, body: await res.text() }; };
+const main = (body) => /<main class="main">([\s\S]*)<\/main>/.exec(body)[1];
+const partOf = (body, id) => {
+  const m = new RegExp(`<section class="setup-part[^"]*" id="${id}"[\\s\\S]*?</section>`).exec(body);
+  assert.ok(m, `the view has the ${id} part`);
+  return m[0];
+};
+const rowOf = (html, name) => {
+  const at = html.indexOf(name);
+  assert.ok(at >= 0, `a row names ${name}`);
+  return html.slice(html.lastIndexOf('<tr>', at), html.indexOf('</tr>', at));
+};
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", mdash: '—', ldquo: '“', rdquo: '”', middot: '·' };
+const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&(#?\w+);/g, (m, e) => ENTITIES[e] ?? m).replace(/\s+/g, ' ').trim();
+
+test('release case: each project names only its own release, builder and component rows with pinned versions and doctor states; an unreadable release record is named', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  const lab = project('lab', { release: RELEASES.lab });
+  const broken = project('broken', { release: { id: 'rel-broken-1' } });
+  fs.writeFileSync(statePath(broken, 'releases', 'rel-broken-1', 'release.json'), '{"id": "rel-broken-1",');
+  await withPage(t, [shop, lab, broken], async ({ at, calls }) => {
+    await get(at('/p/shop/backlog'));
+    assert.equal(calls.doctor, 0, 'nothing is read before the view is requested');
+    const first = await get(at('/p/shop/setup'));
+    assert.equal(first.status, 200);
+    const shopPage = main(first.body);
+    const release = text(partOf(shopPage, 'release'));
+    assert.match(release, /Active release rel-shop-7/);
+    assert.match(release, /Release version 1\.4\.0/);
+    assert.match(release, /Built by hb 0\.12\.300/);
+    assert.match(release, /Previous release rel-shop-6/);
+    const comps = partOf(shopPage, 'components');
+    assert.deepEqual(text(rowOf(comps, '>rtk<')).split(' '), ['rtk', 'tool', '1.3.0', 'true', 'claude:', 'hook', 'current', '1.3.0,', 'codex:', 'hook', 'installed', '—'], 'the Claude and Codex hook states sit on the rtk row');
+    assert.match(text(rowOf(comps, '>policy<')), /^policy policy local-po11 — claude: session hook, codex: instructions file —$/);
+    assert.match(text(rowOf(comps, '>archon<')), /^archon tool 0\.14\.0 true — codex false, claude true \(\/home\/x\/\.claude\)$/);
+    for (const name of ['ponytail', 'egm', 'read-guard', 'authoring']) rowOf(comps, `>${name}<`);
+    assert.match(text(rowOf(comps, '>egm<')), /^egm plugin 0\.1\.1 /);
+    for (const other of ['rel-lab-2', '0.11.5', 'local-sg22', 'shell-guard', 'rel-broken-1']) assert.ok(!shopPage.includes(other), `shop's Setup names nothing of another project (${other})`);
+
+    const labPage = main((await get(at('/p/lab/setup'))).body);
+    assert.match(text(partOf(labPage, 'release')), /Active release rel-lab-2 Release version 0\.9\.0 Built by hb 0\.11\.5/);
+    const labComps = partOf(labPage, 'components');
+    assert.match(text(rowOf(labComps, '>rtk<')), /^rtk tool 1\.2\.0 false claude: hook missing, codex: hook not installed —$/);
+    assert.match(text(rowOf(labComps, '>shell-guard<')), /^shell-guard disabled plugin local-sg22 — — —$/, 'a disabled component doctor does not list has no doctor state');
+    for (const other of ['rel-shop-7', '0.12.300', 'local-aa11', 'ponytail']) assert.ok(!labPage.includes(other), `lab's Setup names nothing of shop (${other})`);
+
+    const brokenPage = main((await get(at('/p/broken/setup'))).body);
+    assert.match(text(partOf(brokenPage, 'release')), /the release record of rel-broken-1 cannot be read: .*JSON/, 'the unreadable record is named, not shown as absent');
+    assert.match(text(partOf(brokenPage, 'components')), /the release record of rel-broken-1 cannot be read/);
+
+    await get(at('/p/shop/setup'));
+    assert.equal(calls.doctor, 3, 'each project is read once, the first time its view is requested, and kept');
+  });
+});
+
+test('accounts case: each account and key is present or missing by name with the reset, and no response or log holds the key value', async (t) => {
+  const archon = RELEASES.shop.archon;
+  const verify = { provider: 'pi', model: 'openai/gpt-6.2-sol', effort: 'high', key: 'OPENAI_API_KEY' };
+  const release = { ...RELEASES.shop, archon: { ...archon, modelSource: 'set:work-claude', models: { 'hornbook-task': { ...archon.models['hornbook-task'], verify } } } };
+  const shop = project('shop', { release, manifest: { providers: { pi: { keys: { google: 'GEMINI_API_KEY', mistral: 'MISTRAL_API_KEY' } } } } });
+  await withPage(t, [shop], async ({ at, out }) => {
+    const res = await get(at('/p/shop/setup'));
+    const accounts = partOf(main(res.body), 'accounts');
+    assert.match(text(rowOf(accounts, '<strong>claude</strong>')), /^claude account signed in at its limit; resets 2026-12-01T18:00:00\.000Z$/);
+    assert.match(text(rowOf(accounts, '<strong>codex</strong>')), /^codex account signed out no recent limit reading$/);
+    assert.match(text(rowOf(accounts, 'pi (google)')), /^pi \(google\) key GEMINI_API_KEY present —$/);
+    assert.match(text(rowOf(accounts, 'pi (mistral)')), /^pi \(mistral\) key MISTRAL_API_KEY missing —$/);
+    assert.match(text(rowOf(accounts, 'profile thrifty')), /^profile thrifty key DEEPSEEK_API_KEY missing —$/, "a key the release's profiles need is named");
+    assert.match(text(rowOf(accounts, 'OPENAI_API_KEY')), /^needed by hornbook-task\.verify key OPENAI_API_KEY missing —$/, "a key a step's pick carries is named");
+    assert.match(text(rowOf(accounts, 'ANTHROPIC_API_KEY')), /^needed by set:work-claude key ANTHROPIC_API_KEY missing —$/, "a model set's route key is named");
+    const head = await fetch(at('/p/shop/setup'), { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    const bodies = [res.body, (await get(at('/p/shop/help'))).body, (await get(at('/p/shop/backlog'))).body];
+    for (const body of bodies) assert.ok(!body.includes(SENTINEL), 'no response body holds the key value');
+    assert.ok(![...out.said, ...out.noted].some((line) => line.includes(SENTINEL)), 'no captured log line holds the key value');
+    const posted = await get(at('/p/shop/setup'), { method: 'POST', body: 'jev=false' });
+    assert.equal(posted.status, 405, 'a POST to the Setup address is refused');
+    assert.ok(!/<(form|input|button|select|textarea)\b/.test(main(res.body)), 'the view has no form or control');
+  });
+});
+
+test('settings case: the step mapping, efforts, profiles and each setting match the fixture and name their source', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop, manifest: { jev: true, modelSet: 'mixed', limits: { stepUsd: 4, dayUsd: 40 }, checks: { test: 'npm test' }, lfs: { runs: 'pointers' } } });
+  await withPage(t, [shop], async ({ at }) => {
+    const models = partOf(main((await get(at('/p/shop/setup'))).body), 'models');
+    assert.match(text(rowOf(models, '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
+    assert.match(text(rowOf(models, '<strong>review</strong>')), /^hornbook-task review codex gpt-6\.2-sol medium$/);
+    assert.match(text(models), /Model source set:mixed/);
+    assert.match(text(models), /Allowed: steady \(default\) thrifty ; a run may select one\./);
+    const manifest = 'harness.json';
+    const ledger = /the ledger's hb\.json at [0-9a-f]{12}/;
+    const setting = (name) => text(rowOf(models, `<strong>${name}</strong>`));
+    assert.equal(setting('Jev mode'), `Jev mode on ${manifest}`);
+    assert.equal(setting('Model set'), `Model set mixed ${manifest}`);
+    assert.equal(setting('Spend limit stepUsd'), `Spend limit stepUsd 4 ${manifest}`);
+    assert.equal(setting('Spend limit dayUsd'), `Spend limit dayUsd 40 ${manifest}`);
+    assert.equal(setting('Checks'), `Checks test: npm test ${manifest}`);
+    assert.equal(setting('LFS in runs'), `LFS in runs pointers ${manifest}`);
+    assert.match(setting('Fast lane'), /^Fast lane on; maxFiles 2, maxLines 120, maxSupportFiles 6, maxSupportLines 600; auto selection off /);
+    assert.match(setting('Fast lane'), ledger);
+    assert.match(setting('Parallel places'), /^Parallel places 5 /);
+    assert.match(setting('Parallel places'), ledger);
+    assert.equal(setting('Admission'), 'Admission declared (stored) the task script brief --json');
+    assert.equal(setting('Pump confirmation'), 'Pump confirmation off (stored) the task script brief --json');
+  });
+});
+
+test('roles case: every role holder and delegation matches the ledger with its role, delegate, delegator and scope', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at }) => {
+    const roles = partOf(main((await get(at('/p/shop/setup'))).body), 'roles');
+    const holders = (role) => text(rowOf(roles, `<strong>${role}</strong></td><td>`));
+    assert.equal(holders('owner'), 'owner human:robert');
+    assert.equal(holders('po'), 'po human:robert');
+    assert.equal(holders('coordinator'), 'coordinator claude:coord');
+    assert.equal(holders('implementer'), 'implementer pool:agents pool:builders', "the task's field and the ledger's role default");
+    const delegations = roles.slice(roles.indexOf('Delegations'));
+    assert.match(text(delegations), /^Delegations 2 /);
+    assert.match(text(rowOf(delegations, 'claude:deputy')), /^owner claude:deputy human:robert DH-1 \d{4}-/);
+    assert.match(text(rowOf(delegations, 'claude:po')), /^po claude:po human:robert \* \d{4}-/);
+    assert.ok(delegations.indexOf('claude:po') < delegations.indexOf('claude:deputy'), 'the newest delegation comes first');
+  });
+});
+
+test('links case: each part links to a guide heading under /p/<project>/ that exists at the pinned commit, and a missing file or heading is named', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  await withPage(t, [shop], async ({ at }) => {
+    const body = main((await get(at('/p/shop/setup'))).body);
+    const linked = { release: 'docs/guide/updating.md#keeping-the-harness-up-to-date', components: 'docs/guide/customising.md#guards-in-workflow-steps', roles: 'docs/guide/roles.md#roles-and-the-skill-of-each-role' };
+    for (const [id, target] of Object.entries(linked)) {
+      const head = /<div class="part-head">[\s\S]*?<\/div><\/div>/.exec(partOf(body, id))[0];
+      const href = /<a class="guide-link" href="([^"]+)"/.exec(head)?.[1];
+      assert.equal(href, `/p/shop/docs/${target}`, `${id} links its guide section`);
+      const [file, anchor] = href.split('#');
+      const doc = await get(at(file));
+      assert.equal(doc.status, 200, `${file} is served at the pinned commit`);
+      assert.ok(doc.body.includes(`id="${anchor}"`), `${file} has the heading ${anchor}`);
+    }
+    const accounts = partOf(body, 'accounts');
+    assert.ok(!accounts.includes('class="guide-link"'));
+    assert.match(text(accounts), /Guide “Reading hb doctor”: docs\/guide\/getting-started\.md has no such heading/);
+    const models = partOf(body, 'models');
+    assert.ok(!models.includes('class="guide-link"'), 'a guide file the project lacks is never linked');
+    assert.match(text(models), /Guide “Choosing the model for each step”: docs\/guide\/models\.md is not in this project's committed documents/);
+  });
+});

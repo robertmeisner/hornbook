@@ -757,7 +757,7 @@ function giveUpTask(project, lane, task, actor, lines) {
   return { ok: true, lane: lane.id, lines: [...lines, `lane ${lane.id} ends landed in part; its record stays in ${folder(project, lane)}`] };
 }
 
-// Rebuilds a lane that was not pushed without the named tasks, or, with none named, with the first half of its tasks
+// Rebuilds a lane that was not pushed without the named tasks (naming every task drops it), or, with none named, with the first half of its tasks
 // (for a batch whose checks failed). The tasks left out wait for the next lane. The merges before the first task left out
 // are kept, so the rechecks recorded for them still count; the merges after it have a new first parent and are made again.
 export function laneSplit(project, without) {
@@ -770,6 +770,10 @@ export function laneSplit(project, without) {
     const unknown = without.filter((t) => !ids.includes(t));
     if (unknown.length) throw new Error(`${unknown.join(' ')} ${unknown.length === 1 ? 'is' : 'are'} not on the lane (${ids.join(' ') || 'no task'})`);
     const keep = without.length ? ids.filter((t) => !without.includes(t)) : ids.slice(0, Math.ceil(ids.length / 2));
+    if (!keep.length && ids.length) {
+      const dropped = drop(project, lane);
+      return { steps: [], left: ids, lines: [...pre, ...dropped.lines, `${ids.join(' ')} wait${ids.length === 1 ? 's' : ''} for the next lane: hb lane prep ${ids.join(' ')} once each is ready`] };
+    }
     if (!keep.length || keep.length === ids.length) throw new Error(`a split of ${ids.join(' ') || 'no task'} without ${without.join(' ') || 'a named task'} leaves ${keep.length ? 'every task' : 'no task'}; name other tasks, or remove the lane with hb lane drop`);
     const rest = ids.filter((t) => !keep.includes(t));
     const dropped = drop(project, lane);

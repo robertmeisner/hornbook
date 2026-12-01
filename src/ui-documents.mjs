@@ -333,3 +333,20 @@ export function documentView(project, file) {
 <p class="stable">Stable link: <a class="stable-link" href="${escape(addressOf(project.key, file))}">${escape(addressOf(project.key, file))}</a> &middot; committed at ${escape(docs.commit.slice(0, 12))}</p>
 <article class="doc">${renderMarkdown(text, { docs, key: project.key, file })}</article>`;
 }
+
+// DH-1256: the Documents view's descriptor, which src/ui-views.mjs registers.
+// A document address is an indexed project-relative path; it is looked up in the pinned index only, never on disk.
+export const DOCUMENTS_VIEW = {
+  id: 'docs',
+  label: 'Documents',
+  icon: '<svg class="icon docs" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.75 1.75h5.5l3 3v9.5h-8.5z"/><path d="M9.25 1.75v3h3M6 8h4M6 10.6h4"/></svg>',
+  help: "<strong>Documents</strong> lists and searches the project's committed Markdown, read-only.",
+  style: DOCS_STYLE,
+  keepOnSwitch: true,
+  load: (project) => { project.docs = loadDocuments(project.dir); },
+  route({ project, parts, query }) {
+    if (parts[2] !== 'docs') return null;
+    if (parts.length === 3) return documentsView(project, query.get('q') ?? '');
+    return parts.slice(3).some((p) => p.includes('/') || p.includes('\0')) ? null : documentView(project, parts.slice(3).join('/'));
+  },
+};

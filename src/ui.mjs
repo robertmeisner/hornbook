@@ -1,6 +1,6 @@
 // One read-only local page with a shared shell, project selection, stable project-local links and the Backlog (DH-1226).
 // It reads each named project's ledger through that project's verified task script, pinned to one ledger revision, and
-// serves the shell, the Backlog, task detail, Help and the selected project's ui.menu links. The page records its own
+// serves the shell, the Backlog, task detail, Workflows (DH-1229), Help and the selected project's ui.menu links. The page records its own
 // start in each named project's state folder (ui-page.json) and removes it when it stops; Archon's console is a link,
 // not a frame. Every URL stays on 127.0.0.1 (DH-1012, DH-1037).
 import { spawnSync } from 'node:child_process';
@@ -11,20 +11,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, runRoute, uiLine } from './archon.mjs';
-import { LEGACY_ENGINE, archonBase, engineHome } from './archon-home.mjs';
+import { LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePath } from './names.mjs';
 import { readActive, verify } from './project.mjs';
 import { pageRecordPath } from './ui-state.mjs';
+import { WORKFLOW_STYLE, escapeHtml, runView, taskRuns, workflowsView } from './ui-workflows.mjs';
 import { readJson, userHome, writeJson } from './util.mjs';
 
 // Every value the page takes from a ledger, a manifest or a project is HTML-escaped.
-const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const escape = escapeHtml;
 
 // DH-1017: the page's glyphs are drawn inline in code, so it fetches no asset and names no URL of its own.
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   backlog: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
+  workflows: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
@@ -150,6 +152,7 @@ function helpPane(named) {
 <h1>Help</h1>
 <h2>What each view shows</h2>
 <p><strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top. A <strong>task</strong> page shows one task's description, criteria, open findings, review advice and receipt history. <strong>Help</strong> is this view. The <strong>Archon console</strong> link in the sidebar opens the harness console for run inspection; it is never embedded.</p>
+<p><strong>Workflows</strong> shows runs and step graphs.</p>
 <h2>Project selection and links</h2>
 <p>With one named project the page opens on that project's Backlog and shows no switcher. With several, one switcher moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
 <h2>How to read the backlog</h2>
@@ -222,7 +225,7 @@ function criterionLine(item) {
 
 // A task detail reads one pinned ledger revision with three reads: show (description, criteria, open findings, task
 // advice), the code-subject findings (code-review advice) and the receipt history.
-function taskView(project, id) {
+function taskView(project, id, ctx) {
   if (project.error) return errorView(project, project.error);
   verifyScript(project);
   const show = taskJson(project, ['show', id, '--ref', project.ledger, '--no-fetch']);
@@ -249,12 +252,13 @@ function taskView(project, id) {
 <section><h2>Review advice</h2><ul class="advice">${adviceList}</ul></section>
 <section><h2>Code-review advice</h2><ul class="advice">${codeAdvice}</ul></section>
 <section><h2>History</h2><ul class="history">${rows}</ul></section>
+${taskRuns(project, show.id, ctx)}
 </div>`;
 }
 
 function switcher(projects, current, view) {
   if (projects.length < 2) return '';
-  const target = (p) => `/p/${encodeURIComponent(p.key)}/${view === 'help' ? 'help' : 'backlog'}`;
+  const target = (p) => `/p/${encodeURIComponent(p.key)}/${view === 'help' || view === 'workflows' ? view : 'backlog'}`;
   const options = projects.map((p) => `<option value="${escape(target(p))}"${p === current ? ' selected' : ''}>${escape(p.name)} (${escape(p.release)})</option>`).join('');
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${options}</select></label>`;
 }
@@ -272,7 +276,7 @@ function shell(projects, current, view, content, { consoleUrl }) {
 <meta name="referrer" content="no-referrer">
 <title>hb ui — ${escape(current.name)}</title>
 ${NOTICE}
-<style>${STYLE}</style></head>
+<style>${STYLE}${WORKFLOW_STYLE}</style></head>
 <body>
 <div class="app">
 <aside class="sidebar">
@@ -281,6 +285,7 @@ ${switcher(projects, current, view)}
 ${projectLine}
 <nav class="sections" aria-label="Views">
 <a class="section-link${view === 'backlog' || view === 'task' ? ' on' : ''}" href="/p/${key}/backlog">${ICONS.backlog} Backlog</a>
+<a class="section-link${view === 'workflows' ? ' on' : ''}" href="/p/${key}/workflows">${ICONS.workflows} Workflows</a>
 <a class="section-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${ICONS.help} Help</a>
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
@@ -465,10 +470,10 @@ const send = (res, status, body, method) => {
 };
 
 // The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/backlog`,
-// `/p/<key>/task/<id>` and `/p/<key>/help` serve the views. No path is read from disk.
+// `/p/<key>/task/<id>`, `/p/<key>/workflows[/run/<id>]` and `/p/<key>/help` serve the views. No path is read from disk.
 function handler(state) {
   const { projects, byKey } = state;
-  return (req, res) => {
+  return async (req, res) => {
     try {
       const method = req.method ?? 'GET';
       if (method !== 'GET' && method !== 'HEAD') return send(res, 405, '<!doctype html><p>Method not allowed.</p>', method);
@@ -486,8 +491,15 @@ function handler(state) {
       const view = parts[2];
       if (view === 'backlog' && parts.length === 3) return send(res, 200, shell(projects, project, 'backlog', backlogView(project), { consoleUrl: state.consoleUrl }), method);
       if (view === 'help' && parts.length === 3) return send(res, 200, shell(projects, project, 'help', helpPane(state.named), { consoleUrl: state.consoleUrl }), method);
+      const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
+      if (view === 'workflows' && (parts.length === 3 || (parts.length === 5 && parts[3] === 'run'))) {
+        if (project.error) return send(res, 200, shell(projects, project, 'workflows', errorView(project, project.error), { consoleUrl: state.consoleUrl }), method);
+        const body = parts.length === 3 ? await workflowsView(project, ctx) : await runView(project, ctx, parts[4]);
+        if (body === null) return send(res, 404, '<!doctype html><p>No such run.</p>', method);
+        return send(res, 200, shell(projects, project, 'workflows', body, { consoleUrl: state.consoleUrl }), method);
+      }
       // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
-      if (view === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3])) return send(res, 200, shell(projects, project, 'task', taskView(project, parts[3]), { consoleUrl: state.consoleUrl }), method);
+      if (view === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3])) return send(res, 200, shell(projects, project, 'task', taskView(project, parts[3], ctx), { consoleUrl: state.consoleUrl }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
       const status = /task: no task|no task /.test(String(e.message)) ? 404 : 500;
@@ -518,7 +530,7 @@ export async function openUi(named = [], options = {}) {
   }
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits };
   const started = [];
   const pageRecords = [];
   let page = null;
@@ -567,6 +579,8 @@ export async function openUi(named = [], options = {}) {
     if (consoleHome !== base) note(`hb: the legacy console for ${base} is opened with: hb ui --legacy-console`);
     const consolePortUsed = reused ? reused.port : await consolePort();
     const consoleUrl = `http://127.0.0.1:${consolePortUsed}/`;
+    // A 0.14.0 console, however it was selected, is never read for live data; its health version is checked again per read.
+    state.consoleLegacy = legacyConsole || isLegacyEngine(pin);
     if (reused?.observation.restartRequired) note(uiLine(reused.observation));
     let startedConsole = false;
     if (!reused) {

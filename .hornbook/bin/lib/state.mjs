@@ -957,13 +957,20 @@ function gitSha(model, ref) {
   return model.refs?.get(ref) ?? null;
 }
 
+// The branch a stored task target names now: the retired legacy branch (legacyIntegration once legacyRetiredHead is
+// recorded) reads as the project's integration branch; every other name is returned unchanged (DH-1301).
+export function liveBranch(hb, branch) {
+  const s = hb ?? {};
+  return typeof s.legacyRetiredHead === 'string' && s.legacyIntegration === branch && typeof s.integration === 'string' && s.integration ? s.integration : branch;
+}
+
 // A task's integration branch tip as the gates compare commits against it. Once the legacy branch's frozen head is
 // recorded, its name reads as the integration branch's tip while the frozen head is an ancestor of it, so finished work
 // that named the old branch keeps its stage without rewriting its receipts; every other name reads as before (DH-890).
 function integrationSha(model, ask, branch) {
   const hb = model.hb ?? {};
   const retired = typeof hb.legacyRetiredHead === 'string' ? hb.legacyRetiredHead : null;
-  const mapped = retired && hb.legacyIntegration === branch && typeof hb.integration === 'string' && hb.integration ? hb.integration : branch;
+  const mapped = liveBranch(hb, branch);
   const tip = gitSha(model, workflowRef(model, mapped)) ?? (model.route?.key ? null : gitSha(model, `refs/heads/${mapped}`));
   return mapped !== branch && !(tip && ask().isAncestor(retired, tip)) ? null : tip;
 }

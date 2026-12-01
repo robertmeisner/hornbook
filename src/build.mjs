@@ -308,7 +308,8 @@ export function checkGateRules(name, yaml) {
 // A resuming node may also carry `hb_fresh_twin: <route node> <resume value> <fresh value>` (DH-744). Archon's context.resume is
 // static, so from round 2 on the node is emitted twice: the resuming one runs when the route node's output is the resume value,
 // and a fresh twin <id>-fresh-rN when it is the fresh value. A node that depends on it waits on both (a skipped node's output is
-// empty), and $<id>.output reads both. `hb_from_round: <n>` keeps a node out of the rounds before n, such as that route node.
+// empty), and $<id>.output reads both. The node's own when, unless it reads that route node, joins the route's with &&.
+// `hb_from_round: <n>` keeps a node out of the rounds before n, such as that route node.
 // {{round}} in an inner node becomes its round number, so gate calls name their round instead of counting folders;
 // {{rounds}} becomes the cycle's max, so a gate call can tell the last allowed round without a second copy of the limit.
 export function expandRounds(text, name) {
@@ -402,7 +403,10 @@ export function expandRounds(text, name) {
           out.push(`  - id: ${id}`);
           if (deps) out.push(`    depends_on: [${deps}]`);
           if (n.root && r > 1) out.push(`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`);
-          if (when) out.push(`    when: "$${n.twin.route}-r${r}.output == '${when}'"`);
+          // A node's own when that reads another node, such as the grill route (DH-1280), still holds beside the twin's route.
+          const own = when && lines.find((l) => /^    when:/.test(l))?.match(/^    when: "(.*)"\s*$/)?.[1];
+          const keep = own && !own.includes(`$${n.twin.route}.output`) ? `${ref(own, r)} && ` : '';
+          if (when) out.push(`    when: "${keep}$${n.twin.route}-r${r}.output == '${when}'"`);
           // A node after a twinned one runs when either variant did.
           if (waits && !body2.some((l) => /^    trigger_rule:/.test(l))) out.push('    trigger_rule: none_failed_min_one_success');
           out.push(...body2);

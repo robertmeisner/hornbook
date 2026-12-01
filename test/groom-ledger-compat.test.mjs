@@ -53,8 +53,9 @@ function docRow(text, name) {
 const CASE = 'a task that adds or changes a ledger receipt, a field or a record shape';
 const SEVERITY = 'a statement the reader contradicts is a blocker';
 
-test('the grill-risk prompt requires the previous release reader check for a ledger change', () => {
-  const prompt = everyRoundPrompt(read('components/workflows/hornbook-groom/hornbook-groom.yaml'), 'grill-risk');
+// grill-structure carries the same duty for a small task's one combined grill, where grill-risk does not run (DH-1280).
+for (const node of ['grill-risk', 'grill-structure']) test(`the ${node} prompt requires the previous release reader check for a ledger change`, () => {
+  const prompt = everyRoundPrompt(read('components/workflows/hornbook-groom/hornbook-groom.yaml'), node);
   for (const phrase of [
     CASE,
     'previous release',
@@ -67,7 +68,7 @@ test('the grill-risk prompt requires the previous release reader check for a led
     SEVERITY,
     'a missing statement or check is a should finding',
   ]) {
-    assert.ok(has(prompt, phrase), `grill-risk prompt does not name: ${phrase}`);
+    assert.ok(has(prompt, phrase), `${node} prompt does not name: ${phrase}`);
   }
 });
 

@@ -13,7 +13,7 @@ import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STA
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
-import { GRILLS, childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
+import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
@@ -1812,7 +1812,7 @@ const commands = {
           throw refuse(`round ${n} holds split/${name}; drafts are files named 1.md, 2.md, ... without gaps; nothing written`);
         }
       }
-      // The evidence the host recorded must still describe these bytes: the proposal, the split and both grills.
+      // The evidence the host recorded must still describe these bytes: the proposal, the split and the round's grills.
       const evidence = roundEvidence(record, n);
       if (!evidence.version || !evidence.proposal || evidence.count === null || !evidence.split) {
         throw refuse(`run-record.json holds no proposal and split evidence for round ${n}; nothing written`);
@@ -1827,7 +1827,7 @@ const commands = {
         throw refuse(`round ${n}'s split drafts changed since the run recorded them; nothing written`);
       }
       const grills = {};
-      for (const reviewer of GRILLS) {
+      for (const reviewer of Object.keys(evidence.grills)) {
         let raw, saved;
         try { raw = fs.readFileSync(path.join(dir, `${reviewer}.json`)); saved = JSON.parse(raw); } catch { throw refuse(`round ${n} has no readable ${reviewer}.json; nothing written`); }
         if (evidence.grills[reviewer] !== hash32(raw)) throw refuse(`round ${n}'s ${reviewer} evidence changed since the run recorded it; nothing written`);

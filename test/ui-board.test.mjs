@@ -1,0 +1,161 @@
+// DH-1261: the read-only Board view of hb ui. One fixture project is served over loopback for the route, the column order,
+// the real creation-date read, the Needs you column, the nav, Help and the style; card content, escaping, the Done cap and
+// the bounded reads are asserted on the pure boardView with a fake task read and a fixed clock.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import test from 'node:test';
+import { makeReady, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
+import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { BOARD_STYLE, age, boardView } from '../src/ui-board.mjs';
+import { escapeHtml } from '../src/ui-workflows.mjs';
+
+const DAY = 86400000;
+const ORDER = ['needs-you', 'IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
+
+// Sets one material open question on a task and saves it, so the task waits for a person.
+function ask(project, id, text) {
+  const file = taskPath(project, id);
+  const raw = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  fs.writeFileSync(file, `${raw.trimEnd()}\n\n## Open Questions\n\n<!-- SECTION:HB_QUESTIONS:BEGIN -->\n- [ ] ${text}\n<!-- SECTION:HB_QUESTIONS:END -->\n`);
+  task(project, ['save', id, '--json'], { as: 'claude:coord' });
+}
+
+// DH-1 and DH-3 REFINING (DH-3 waiting on a decision), DH-2 READY, DH-4 an IDEA.
+const boardFixture = () => snapshot('ui-board', () => {
+  const p = setup(3);
+  makeReady(p.project, 'DH-2');
+  ask(p.project, 'DH-3', 'material: owner: Pick <b>one</b>?');
+  task(p.project, ['new', 'Idea task'], { as: 'claude:coord' });
+  return p;
+});
+
+// Each column of a Board body: its data-stage, heading, count badge and the inner HTML of its card list.
+const columns = (body) => [...body.matchAll(/<section class="stage-col" data-stage="([^"]+)"><h2>([^<]*) <span class="badge">(\d+)<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
+  .map(([, stage, label, count, cards]) => ({ stage, label, count: Number(count), cards, ids: [...cards.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]) }));
+
+test('GET /p/<key>/board shows the stage columns in order, each task in its stage, Needs you first, ages from the pinned ledger', async (t) => {
+  const box = boxFor('board');
+  const p = boardFixture();
+  const dir = install(p, { name: 'shop' });
+  const created = task(p.project, ['show', 'DH-1', '--json']).meta.created_date;
+  // Three days and half an hour after DH-1 was created, so its card reads 3d.
+  const now = Date.parse(`${created.replace(' ', 'T')}:00Z`) + 3 * DAY + 1800000;
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { now: () => new Date(now) } }));
+  const url = await pageUrl(out);
+  const body = await readAt(new URL('/p/shop/board', url).toString());
+  const cols = columns(body);
+  assert.deepEqual(cols.map((c) => c.stage), ORDER, 'one column per stage, Needs you first');
+  assert.deepEqual(cols.map((c) => c.label), ['Needs you', ...ORDER.slice(1)]);
+  const at = Object.fromEntries(cols.map((c) => [c.stage, c]));
+  assert.deepEqual(at.IDEA.ids, ['DH-4']);
+  assert.deepEqual(at.REFINING.ids, ['DH-1', 'DH-3']);
+  assert.deepEqual(at.READY.ids, ['DH-2']);
+  for (const c of cols) assert.equal(c.count, c.stage === 'needs-you' ? c.cards.split('<li').length - 1 : c.ids.length, `the ${c.stage} count`);
+  assert.deepEqual(at['needs-you'].ids, ['DH-3'], 'the waiting task is in Needs you');
+  assert.ok(at['needs-you'].cards.includes('href="/p/shop/task/DH-3"'), 'with its id link');
+  assert.match(at['needs-you'].cards, /<strong>Decision<\/strong> Pick &lt;b&gt;one&lt;\/b&gt;\?/, 'and its reason, escaped');
+  assert.match(at.REFINING.cards, /href="\/p\/shop\/task\/DH-1">DH-1<\/a><span class="age">3d<\/span>/, 'the age comes from the ledger creation date');
+  assert.ok(!body.includes('Ages not shown'), 'the date read succeeded');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test('the nav links Board, Help lists it, the Backlog stays the default, and the page style lays the Board out compactly', async (t) => {
+  const box = boxFor('board-shell');
+  const dir = install(boardFixture(), { name: 'shop' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals }));
+  const url = await pageUrl(out);
+  const first = await fetch(url, { redirect: 'manual' });
+  assert.equal(first.headers.get('location'), '/p/shop/backlog', 'the page opens on the Backlog');
+  const backlog = await readAt(new URL('/p/shop/backlog', url).toString());
+  assert.match(backlog, /<div class="board">/, 'the Backlog keeps its stage groups');
+  const board = await readAt(new URL('/p/shop/board', url).toString());
+  const nav = /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/.exec(board)[1];
+  assert.match(nav, /<a class="section-link on" href="\/p\/shop\/board"><svg[\s\S]*?<\/svg> Board<\/a>/, 'the nav links Board, current');
+  assert.match(nav, /href="\/p\/shop\/backlog"><svg[\s\S]*?<\/svg> Backlog<\/a>/, 'the Backlog keeps its link');
+  const help = await readAt(new URL('/p/shop/help', url).toString());
+  assert.match(help, /<strong>Board<\/strong> shows every task as a compact card in a column for its stage/, 'Help lists the Board');
+  // One self-contained document: every address is local, and nothing is loaded from outside.
+  for (const page of [board, help]) {
+    assert.equal((page.match(/<html/g) ?? []).length, 1);
+    assert.ok(!/<link\b|<script\b[^>]*\ssrc=|<img\b|@import|url\(/i.test(page), 'no outside asset');
+    for (const [, href] of page.matchAll(/(?:href|src)="([^"]*)"/g)) assert.match(href, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$)/, href);
+  }
+  const css = board.slice(board.indexOf('<style>'), board.indexOf('</style>'));
+  assert.match(css, /\.stage-board\{display:flex;flex-wrap:nowrap;[^}]*overflow-x:auto/, 'the columns sit in one horizontally scrolling row');
+  assert.match(css, /\.stage-col\{flex:0 0 250px;width:250px;/, 'each column is 250 pixels wide');
+  assert.match(css, /\.stage-card \.card-title\{[^}]*-webkit-line-clamp:2;line-clamp:2;overflow:hidden\}/, 'a card title shows at most two lines');
+  assert.match(css, /\.board\{display:grid;grid-template-columns:repeat\(auto-fill,minmax\(290px,1fr\)\);gap:16px;align-items:start\}/, 'the Backlog rule is unchanged');
+  assert.ok(!/\.(?:board|stage|card)\{/.test(BOARD_STYLE), 'the Board style does not restyle the Backlog classes');
+  const cards = columns(board).flatMap((c) => c.cards.split('</li>')).join('');
+  assert.ok(!cards.includes('Do DH-1.'), 'a card carries no description text');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+// A fake pinned task read that counts its calls, and a fixed clock.
+const NOW = Date.parse('2026-12-01T12:00:00Z');
+function fake(tasks, created = new Map(), needsYou = []) {
+  const calls = { read: [], dates: 0 };
+  const deps = {
+    esc: escapeHtml, now: NOW,
+    read: (args) => { calls.read.push(args); return { tasks }; },
+    dates: () => { calls.dates += 1; if (created instanceof Error) throw created; return created; },
+  };
+  const project = { key: 'shop', name: 'shop', ledger: 'abc123', needsYou };
+  return { calls, body: () => boardView(project, deps) };
+}
+
+test('a card shows the id link, the escaped title, its age and tag, and no cost', () => {
+  const tasks = [{ id: 'DH-7', title: 'Fix <script>alert(1)</script> & co', stage: 'IMPLEMENTING', claimant: 'codex:<w1>', ordinal: 7 }];
+  const { body } = fake(tasks, new Map([['DH-7', '2026-11-28 09:00']]));
+  const card = columns(body()).find((c) => c.stage === 'IMPLEMENTING').cards;
+  assert.equal(card, '<li class="stage-card"><div class="stage-card-head"><a class="task-link" href="/p/shop/task/DH-7">DH-7</a><span class="age">3d</span></div><span class="card-title">Fix &lt;script&gt;alert(1)&lt;/script&gt; &amp; co</span><span class="card-tag">claimed by codex:&lt;w1&gt;</span></li>');
+  assert.ok(!/cost|\$\d|USD/i.test(body()), 'no cost element');
+});
+
+test('the age reads days, hours or minutes from the ledger date forms, and none for a missing or later date', () => {
+  assert.equal(age('2026-11-28', NOW), '3d', 'a date-only value counts from UTC midnight');
+  assert.equal(age('2026-12-01 09:30', NOW), '2h');
+  assert.equal(age('2026-12-01 11:55', NOW), '5m');
+  for (const v of [undefined, '', 'soon', '2026-12-02 00:00']) assert.equal(age(v, NOW), null, String(v));
+});
+
+test('Needs you comes first with one card per waiting item, its id link and reason, and the task stays in its stage', () => {
+  const tasks = [{ id: 'DH-1', title: 'One', stage: 'ACCEPTANCE', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'REFINING', ordinal: 2 }];
+  const needs = [{ id: 'DH-2', outcome: 'Decision', result: 'Pick <i>a</i> — settle it' }, { id: 'DH-1', outcome: 'Acceptance', result: 'One' }];
+  const cols = columns(fake(tasks, new Map(), needs).body());
+  assert.equal(cols[0].stage, 'needs-you');
+  assert.equal(cols[0].count, 2);
+  assert.deepEqual(cols[0].ids, ['DH-2', 'DH-1']);
+  assert.ok(cols[0].cards.includes('<strong>Decision</strong> Pick &lt;i&gt;a&lt;/i&gt; — settle it'));
+  assert.deepEqual(cols.find((c) => c.stage === 'ACCEPTANCE').ids, ['DH-1'], 'a waiting task stays in its stage column');
+});
+
+test('Done shows the 10 highest ordinals, newest first, with the total count and an "N more" line', () => {
+  const done = Array.from({ length: 13 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Done ${i + 1}`, stage: 'DONE', ordinal: i + 1 }));
+  done.push({ id: 'DH-99', title: 'No ordinal', stage: 'DONE', ordinal: null });
+  const col = columns(fake(done).body()).find((c) => c.stage === 'DONE');
+  assert.deepEqual(col.ids, ['DH-13', 'DH-12', 'DH-11', 'DH-10', 'DH-9', 'DH-8', 'DH-7', 'DH-6', 'DH-5', 'DH-4']);
+  assert.equal(col.count, 14, 'the badge counts every DONE task');
+  assert.match(col.cards, /<li class="stage-more">4 more<\/li>$/);
+});
+
+test('the board makes one task read and one date read for 3 or 30 tasks, and a failed date read leaves cards without ages', () => {
+  for (const n of [3, 30]) {
+    const tasks = Array.from({ length: n }, (_, i) => ({ id: `DH-${i + 1}`, title: `T${i}`, stage: 'READY', ordinal: i + 1 }));
+    const { calls, body } = fake(tasks, new Map(tasks.map((x) => [x.id, '2026-11-30 12:00'])));
+    assert.equal((body().match(/class="age">1d</g) ?? []).length, n);
+    assert.deepEqual(calls.read, [['list', '--ref', 'abc123', '--no-fetch']], `one pinned task read for ${n} tasks`);
+    assert.equal(calls.dates, 1, `one date read for ${n} tasks`);
+  }
+  const { body } = fake([{ id: 'DH-1', title: 'T', stage: 'IDEA', ordinal: 1 }], new Error('git grep: bad <rev>'));
+  assert.ok(!body().includes('class="age"'), 'no card shows an age');
+  assert.match(body(), /Ages not shown:<\/strong> the creation dates cannot be read: git grep: bad &lt;rev&gt;/);
+  assert.deepEqual(columns(body()).find((c) => c.stage === 'IDEA').ids, ['DH-1'], 'the cards still show');
+});

@@ -7,13 +7,13 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.299 aff3c508ef13ee4c5ce6d7bbdeb55e86e2ebbe7b1b0528250165abf623ae16e7
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.300 54a4a323300bfeeff4ad51f0934745c3a662fd7ebb6c45d29e3765d58a19d7a3
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: implement
     provider: claude
-    model: "sonnet"
+    model: "opus"
     depends_on: [provenance]
     loop:
       fresh_context: false
@@ -185,7 +185,7 @@ nodes:
   # pinned into run-input.json, then reports like any implement try; the stop check below judges that report.
   - id: implement-continue
     provider: claude
-    model: "sonnet"
+    model: "opus"
     effort: high
     depends_on: [implement-decision-wait]
     when: "$implement-decision.output != 'none'"
@@ -520,7 +520,7 @@ nodes:
   - id: fix-r1
     depends_on: [save-review-r1]
     provider: claude
-    model: "sonnet"
+    model: "opus"
     effort: high
     when: "$save-review-r1.output == 'fix'"
     context: { resume: implement }
@@ -861,7 +861,7 @@ nodes:
   - id: fix-r2
     depends_on: [save-review-r2]
     provider: claude
-    model: "sonnet"
+    model: "opus"
     effort: high
     when: "$save-review-r2.output == 'fix'"
     context: { resume: implement }
@@ -1203,7 +1203,7 @@ nodes:
   - id: fix-r3
     depends_on: [save-review-r3]
     provider: claude
-    model: "sonnet"
+    model: "opus"
     effort: high
     when: "$save-review-r3.output == 'fix'"
     context: { resume: implement }
@@ -1377,7 +1377,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.299 aff3c508ef13ee4c5ce6d7bbdeb55e86e2ebbe7b1b0528250165abf623ae16e7
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.300 54a4a323300bfeeff4ad51f0934745c3a662fd7ebb6c45d29e3765d58a19d7a3
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

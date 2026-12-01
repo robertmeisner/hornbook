@@ -34,7 +34,7 @@ A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats the
 
 - Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json` and stop on blocked or unknown; this is not a reservation.
 - A separate claimant, or a case `hb deliver` cannot handle, uses hb-delivery's fallback route, under actual actors.
-- Receipts are under `receipts/<id>/` on `hb/backlog`, run artifacts under `artifacts/runs/<run-id>/`. Do not edit them; `hb ui` shows nodes.
+- Receipts are under `receipts/<id>/` on `hb/backlog`, run artifacts under `artifacts/runs/<run-id>/`. Do not edit them; `hb ui` Workflows shows runs and nodes.
 - Never edit generated paths: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/hornbook`, or the active project state folder and lock (normally `.hornbook/` and `hornbook.lock.json`).
 - Work by hand only in an emergency the harness cannot handle (a refusal the task itself must fix, a missing workflow, an outage), after `hb task lesson <text> --task <id> --as <you>` records the block.
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give its person steps to the person.

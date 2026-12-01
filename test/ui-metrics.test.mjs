@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
+import { readMetrics } from '../src/ui-metrics.mjs';
 
 const fixture = () => snapshot('ui-metrics', () => setup(1));
 
@@ -161,7 +162,7 @@ test('ladder case: the effort, class and provider views are separate and labelle
       for (const head of ['First-pass build rate', 'Median review rounds', 'Blocker findings', 'Rework', 'Step USD', 'Run USD', 'Step tokens', 'Run tokens', 'Median run wall time']) assert.ok(body.includes(`<th>${head}</th>`), `${tail} shows ${head}`);
       assert.match(body, /<strong>0\.5<\/strong> <span class="unit">rate<\/span>/);
       assert.match(body, /<strong>1\.75<\/strong> <span class="unit">USD<\/span>/, 'step USD is as the report gives it');
-      assert.match(body, /input <strong>1000<\/strong> <span class="unit">tokens<\/span>/);
+      assert.match(body, /input <strong>1000<\/strong> <span class="unit"><\/span> <span class="meta">sample 5<\/span>/);
       assert.match(body, /<strong>120500<\/strong> <span class="unit">ms<\/span>/);
       assert.match(body, /<span class="gap">missing<\/span> <span class="meta">sample 2<\/span>/, 'a value the report leaves null is named missing');
       assert.match(body, /1 unknown runs, 0 unknown tasks, 3 mixed tasks and 2 runs outside the selection/);
@@ -227,4 +228,13 @@ test('the Metrics address renders for the selected project, escapes the report, 
     assert.equal((await fetchPage(at('/p/shop/metrics/nonsense'))).status, 404);
     assert.equal((await fetch(at('/p/shop/metrics'), { method: 'POST' })).status, 405, 'the page offers no action');
   });
+});
+
+test('the default reader runs hb metrics --json for the project checkout and names a refusal', async () => {
+  const dir = install(fixture(), { name: 'shop' });
+  const report = await readMetrics({ dir }, ['--since', '2026-11-24', '--until', '2026-12-01']);
+  assert.equal(report.schemaVersion, 2);
+  assert.equal(report.projects[0].current.since, '2026-11-24T00:00:00.000Z');
+  assert.ok(report.projects[0].previous.rows.every((r) => r.cohort !== undefined), 'rows come tagged by cohort');
+  await assert.rejects(readMetrics({ dir }, ['--since', '2026-02-31']), /--since must be a UTC date/);
 });

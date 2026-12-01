@@ -111,7 +111,8 @@ function cohortLabel(key, entry) {
   if (key === 'unknown') return { title: 'Unknown setup', note: 'Runs whose release no longer records the model setup. Kept apart; it is not a total.' };
   if (key === 'mixed') return { title: 'Mixed setups', note: 'Tasks built under more than one model setup. Kept apart; it is not a total.' };
   const steps = (entry?.steps ?? []).map((s) => `<li><code>${esc(entry.workflow ?? '')}.${esc(s.step)}</code> ${esc(s.provider)}/${esc(s.model)} <span class="stage-tag">${esc(s.class)}</span> <span class="stage-tag">effort ${esc(s.effort ?? 'unset')}</span></li>`).join('');
-  return { title: key, steps };
+  const setups = [...new Set((entry?.steps ?? []).map((s) => `${s.provider}/${s.model} · effort ${s.effort ?? 'unset'}`))];
+  return { title: setups.join(' + ') || key, key, steps };
 }
 
 function cohortSection(report, project, key) {
@@ -128,9 +129,9 @@ function cohortSection(report, project, key) {
       const m = report.measures[row.measureId];
       return `<tr><th scope="row"><span title="${esc(m.definition)}">${esc(m.name)}</span> <code>${esc(row.measureId)}</code></th><td>${esc(scopeOf(row))}</td><td>${cellOf(now.get(k), m.unit)}</td><td>${cellOf(before.get(k), m.unit)}</td><td class="source">${esc(m.source)}</td></tr>`;
     }).join('');
-    return `<h3>${name}</h3><div class="table-wrap"><table class="metrics"><thead><tr><th>Measure</th><th>Scope</th><th>Current</th><th>Previous</th><th>Source</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    return `<h3>${name}</h3><div class="table-wrap"><table class="metrics"><colgroup><col style="width:26%"><col style="width:13%"><col style="width:22%"><col style="width:22%"><col style="width:17%"></colgroup><thead><tr><th>Measure</th><th>Scope</th><th>Current</th><th>Previous</th><th>Source</th></tr></thead><tbody>${body}</tbody></table></div>`;
   }).join('');
-  return `<section class="cohort" data-cohort="${esc(key)}"><h2>${esc(label.title)}</h2>${label.steps ? `<ul class="cohort-steps">${label.steps}</ul>` : `<p class="cohort-note">${esc(label.note)}</p>`}${tables || '<p class="empty">The report holds no measures for this cohort.</p>'}</section>`;
+  return `<section class="cohort" data-cohort="${esc(key)}"><h2>${esc(label.title)}</h2>${label.key ? `<p class="cohort-key"><code>${esc(label.key)}</code></p>` : ''}${label.steps ? `<ul class="cohort-steps">${label.steps}</ul>` : `<p class="cohort-note">${esc(label.note)}</p>`}${tables || '<p class="empty">The report holds no measures for this cohort.</p>'}</section>`;
 }
 
 const sourcesLine = (coverage) => {
@@ -171,7 +172,7 @@ function choices(p) {
 const stat = ({ value, sampleSize } = {}, unit) => (value === null || value === undefined
   ? `<span class="gap">missing</span> <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`
   : `<strong>${esc(value)}</strong> <span class="unit">${esc(unit)}</span> <span class="meta">sample ${esc(sampleSize ?? 0)}</span>`);
-const tokens = (t = {}) => ['input', 'cacheRead', 'output'].map((f) => `<span class="tok">${f} ${stat(t[f], 'tokens')}</span>`).join('');
+const tokens = (t = {}) => ['input', 'cacheRead', 'output'].map((f) => `<span class="tok">${f} ${stat(t[f], '')}</span>`).join('');
 
 function ladderTable(p) {
   const rows = p.columns.map((c) => `<tr><th scope="row">${esc(c.column)}<span class="meta">${c.cohorts.map(esc).join(' / ')}; ${esc(c.runs)} runs, ${esc(c.tasks.length)} tasks</span></th>
@@ -245,7 +246,10 @@ const STYLE = `
 .cohort-steps{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:4px;font-size:14px}
 .cohort-note{margin:0 0 6px;color:var(--muted);font-size:14px}
 .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
-table.metrics{width:100%;border-collapse:collapse;font-size:14px}
+table.metrics{width:100%;min-width:760px;table-layout:fixed;border-collapse:collapse;font-size:14px}
+table.metrics.ladder{table-layout:auto;min-width:1500px}
+.cohort-key{margin:0 0 8px;font-size:12px;color:var(--muted)}
+.cohort-key code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 table.metrics th,table.metrics td{padding:9px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
 table.metrics thead th{background:var(--panel-2);font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
 table.metrics tbody tr:last-child>*{border-bottom:0}
@@ -254,8 +258,9 @@ table.metrics code{font-size:12px;color:var(--muted);font-family:ui-monospace,SF
 table.metrics .source{color:var(--muted);font-size:12px}
 .metrics .meta{display:block;font-size:12px;color:var(--muted)}
 .metrics .unit{color:var(--muted);font-size:12px}
-.metrics .tok{display:block}
-.gap{display:inline-block;padding:0 8px;border-radius:999px;background:var(--warn-bg);color:var(--warn);font-size:12px;font-weight:650}
+.metrics .tok{display:block;white-space:nowrap}
+.metrics .tok .meta{display:inline;margin-left:6px}
+.gap{display:inline-block;white-space:nowrap;padding:0 8px;border-radius:999px;background:var(--warn-bg);color:var(--warn);font-size:12px;font-weight:650}
 .cross-banner{margin:0 0 14px;padding:12px 16px;background:var(--accent-soft);color:var(--text);border-radius:12px}
 p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 `;

@@ -1,6 +1,6 @@
 // DH-1221: a workflow step compacts its context at about 200,000 tokens instead of growing to 300,000-480,000.
 // stepEnv sets CLAUDE_AUTOCOMPACT_PCT_OVERRIDE to 20 unless the run's environment already holds a non-blank value.
-// The real-engine case shows the pinned Archon 0.17.1 hands the percentage to a step while dropping the
+// The real-engine case shows the pinned Archon hands the percentage to a step while dropping the
 // CLAUDE_CODE_* window controls at startup; it is opt-in, model-free and uses a fresh home under TEST_TMP.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -11,6 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { stepEnv } from '../src/node-env.mjs';
 import { storeDir } from '../src/util.mjs';
+import { pinnedEngine } from './archon-fixtures.mjs';
 
 const home = path.join(TEST_TMP, 'home');
 const BASE = { HB_HOME: home, PATH: '/bin' };
@@ -34,11 +35,12 @@ test('a blank ambient percentage is replaced by the default', () => {
 const PLATFORM = `${process.platform}-${process.arch}`;
 const ASSET = { 'linux-x64': 'archon-linux-x64', 'darwin-arm64': 'archon-darwin-arm64', 'win32-x64': 'archon-windows-x64.exe' }[PLATFORM];
 const SOURCE = process.env.HB_TEST_SOURCE_STORE ?? storeDir();
-const BIN = ASSET ? path.join(SOURCE, 'tools/archon/0.17.1', ASSET) : null;
-const RECEIPT = path.join(SOURCE, 'tools/archon/0.17.1/plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
+const PIN = pinnedEngine().version;
+const BIN = ASSET ? path.join(SOURCE, 'tools/archon', PIN, ASSET) : null;
+const RECEIPT = path.join(SOURCE, 'tools/archon', PIN, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
 const HAVE = Boolean(BIN && fs.existsSync(BIN) && fs.statSync(BIN).size > 0 && fs.existsSync(RECEIPT));
 
-test('the pinned Archon 0.17.1 hands the percentage to a step and drops the CLAUDE_CODE_* window', {
+test('the pinned Archon hands the percentage to a step and drops the CLAUDE_CODE_* window', {
   skip: process.env.HB_DH1131_REAL_ARCHON_TEST !== '1' || !HAVE,
 }, () => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'dh-1221-real-'));

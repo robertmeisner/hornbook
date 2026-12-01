@@ -13,7 +13,7 @@ export const ENGINE_DIR = 'hornbook-engines';
 export const LEGACY_ENGINE = '0.14.0';
 // The providers maintained for this transition. A receipt of one of these, for the selected tag, is reused.
 export const MAINTAINED_PROVIDERS = ['claude', 'codex', 'pi'];
-// Where Archon 0.17.1 records an installed provider receipt inside a home.
+// Where Archon 0.17.2 records an installed provider receipt inside a home.
 export const PROVIDER_RECEIPTS = ['plugins', 'installed', 'coleam00', 'Archon', 'plugins'];
 
 const route = new AsyncLocalStorage();

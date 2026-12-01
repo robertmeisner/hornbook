@@ -1,5 +1,5 @@
 // DH-1152: Archon engines and their compatible providers side by side. The 0.14.0 legacy engine keeps the effective
-// ARCHON_HOME; another pinned engine (0.17.1) gets its own versioned home under it, with its own receipts, executables
+// ARCHON_HOME; another pinned engine (the lock's, 0.17.2 now) gets its own versioned home under it, with its own receipts, executables
 // and run state. Reads of today's spend, project inventories and a run's own route use both known homes.
 //
 // The ordinary cases below drive fake engines in-process. The rehearsal cases run the real checksum-verified engines and
@@ -19,6 +19,7 @@ import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflow
 import { archonBase, engineHome, engineHomes, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { dayRefusal, daySpend } from '../src/limits.mjs';
 import { storeDir, writeFile, writeJson } from '../src/util.mjs';
+import { pinnedEngine } from './archon-fixtures.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const PLATFORM = `${process.platform}-${process.arch}`;
@@ -339,18 +340,19 @@ test('hb run --wait settles a pre-cutover run found in the legacy home after a s
 // The real rehearsal. Both engines come from the read-only source store and are verified by digest; every Archon home is
 // a fresh folder under TEST_TMP, and no model or credential is used.
 const REAL = process.env.HB_DH1131_REAL_ARCHON_TEST === '1';
+const PIN = pinnedEngine().version; // the lock's engine; no real 0.17.1 bytes are retained
 const ASSET = { 'linux-x64': 'archon-linux-x64', 'darwin-arm64': 'archon-darwin-arm64', 'win32-x64': 'archon-windows-x64.exe' }[PLATFORM];
 const SOURCE = process.env.HB_TEST_SOURCE_STORE ?? storeDir();
 const sourceBin = (version) => (ASSET ? path.join(SOURCE, 'tools/archon', version, ASSET) : null);
 const have = (version) => Boolean(sourceBin(version) && fs.existsSync(sourceBin(version)) && fs.statSync(sourceBin(version)).size > 0);
 
-// The prepared protocol-4 provider receipts Archon 0.17.1 ships beside its binary, and a protocol-3 0.14.0 receipt built
+// The prepared protocol-4 provider receipts the pinned Archon ships beside its binary, and a protocol-3 0.14.0 receipt built
 // from the repository's offline fixture. No executable or credential is needed: validation reads the receipt.
 function installProviders(home, version) {
   const dir = path.join(home, ...PROVIDER_RECEIPTS, 'provider-claude');
   fs.mkdirSync(dir, { recursive: true });
-  if (version === '0.17.1') {
-    const bundled = path.join(SOURCE, 'tools/archon/0.17.1/plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
+  if (version === PIN) {
+    const bundled = path.join(SOURCE, `tools/archon/${PIN}/plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json`);
     fs.copyFileSync(bundled, path.join(dir, 'receipt.json'));
     return JSON.parse(fs.readFileSync(path.join(dir, 'receipt.json'), 'utf8'));
   }
@@ -384,40 +386,40 @@ function validate(bin, home, project) {
   return { ok: res.status === 0, output: `${res.stdout ?? ''}${res.stderr ?? ''}` };
 }
 
-test('real engines: a shared home fails workflow validation on the provider protocol; each matching home passes across rollback', { skip: !REAL || !have('0.14.0') || !have('0.17.1') }, () => {
+test('real engines: a shared home fails workflow validation on the provider protocol; each matching home passes across rollback', { skip: !REAL || !have('0.14.0') || !have(PIN) }, () => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'provider-move-real-'));
   const base = path.join(root, 'archon-base');
-  const newHome = engineHome('0.17.1', { ARCHON_HOME: base });
+  const newHome = engineHome(PIN, { ARCHON_HOME: base });
   fs.mkdirSync(newHome, { recursive: true });
   const project = realProject(root);
   const legacy = installProviders(base, '0.14.0');
-  const candidate = installProviders(newHome, '0.17.1');
+  const candidate = installProviders(newHome, PIN);
   assert.deepEqual([legacy.tag, legacy.descriptor.protocol], ['v0.14.0', 3]);
-  assert.deepEqual([candidate.tag, candidate.descriptor.protocol], ['v0.17.1', 4]);
-  const before = [sha256(sourceBin('0.14.0')), sha256(sourceBin('0.17.1'))];
+  assert.deepEqual([candidate.tag, candidate.descriptor.protocol], [`v${PIN}`, 4]);
+  const before = [sha256(sourceBin('0.14.0')), sha256(sourceBin(PIN))];
   // Each engine validates against its own home.
   const legacyOk = validate(sourceBin('0.14.0'), base, project);
   assert.ok(legacyOk.ok, legacyOk.output);
-  const separate = validate(sourceBin('0.17.1'), newHome, project);
+  const separate = validate(sourceBin(PIN), newHome, project);
   assert.ok(separate.ok, separate.output);
-  // On the shared (legacy) home the protocol-3 receipt is not compatible with the 0.17.1 engine: the red case.
-  const shared = validate(sourceBin('0.17.1'), base, project);
+  // On the shared (legacy) home the protocol-3 receipt is not compatible with the pinned engine: the red case.
+  const shared = validate(sourceBin(PIN), base, project);
   assert.equal(shared.ok, false, shared.output);
   assert.match(shared.output, /protocol 3|protocol 4|not installed/i);
   // Rollback selects 0.14.0 again; both stores keep their verified receipt and neither binary changed.
   const rolledBack = validate(sourceBin('0.14.0'), base, project);
   assert.ok(rolledBack.ok, rolledBack.output);
-  assert.ok(validate(sourceBin('0.17.1'), newHome, project).ok);
+  assert.ok(validate(sourceBin(PIN), newHome, project).ok);
   assert.equal(JSON.parse(fs.readFileSync(path.join(newHome, ...PROVIDER_RECEIPTS, 'provider-claude/receipt.json'), 'utf8')).descriptor.protocol, 4);
-  assert.deepEqual(before, [sha256(sourceBin('0.14.0')), sha256(sourceBin('0.17.1'))]);
+  assert.deepEqual(before, [sha256(sourceBin('0.14.0')), sha256(sourceBin(PIN))]);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('real engines: a pre-routing 0.14.0 run stays in the legacy home, and a post-cutover read finds it there by id', { skip: !REAL || !have('0.14.0') || !have('0.17.1') }, () => {
+test('real engines: a pre-routing 0.14.0 run stays in the legacy home, and a post-cutover read finds it there by id', { skip: !REAL || !have('0.14.0') || !have(PIN) }, () => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'provider-move-legacy-'));
   const home = path.join(root, 'hb-home');
   const base = path.join(root, 'archon-base');
-  const newHome = engineHome('0.17.1', { ARCHON_HOME: base });
+  const newHome = engineHome(PIN, { ARCHON_HOME: base });
   fs.mkdirSync(newHome, { recursive: true });
   const project = realProject(root);
   // The pre-routing host's legacy home carries its own protocol-3 receipt; the candidate home stays untouched.
@@ -426,7 +428,7 @@ test('real engines: a pre-routing 0.14.0 run stays in the legacy home, and a pos
   try {
     process.env.HB_HOME = home;
     process.env.ARCHON_HOME = base;
-    for (const version of ['0.14.0', '0.17.1']) {
+    for (const version of ['0.14.0', PIN]) {
       const bin = path.join(home, '.dev-harness/tools/archon', version, ASSET);
       fs.mkdirSync(path.dirname(bin), { recursive: true });
       fs.copyFileSync(sourceBin(version), bin);
@@ -440,10 +442,10 @@ test('real engines: a pre-routing 0.14.0 run stays in the legacy home, and a pos
     const original = listing.runs.find((r) => r.workflow_name === 'pm');
     assert.ok(original, 'the legacy run is recorded');
     assert.equal(original.status, 'completed');
-    // The project now pins 0.17.1. A read of the new home alone cannot see the original; the owning route finds it in
+    // The project now pins the lock's engine. A read of the new home alone cannot see the original; the owning route finds it in
     // the legacy home, with its original run id and workflow.
     writeJson(path.join(project, '.harness/active.json'), { release: 'project-1.0.0', history: [] });
-    const tool = { version: '0.17.1', bin: { [PLATFORM]: ASSET }, assets: { [PLATFORM]: { name: ASSET, sha256: sha256(sourceBin('0.17.1')) } } };
+    const tool = { version: PIN, bin: { [PLATFORM]: ASSET }, assets: { [PLATFORM]: { name: ASSET, sha256: sha256(sourceBin(PIN)) } } };
     writeJson(path.join(project, '.harness/releases/project-1.0.0/release.json'), { id: 'project-1.0.0', gates: {}, tools: { archon: tool }, archon: { provider: 'claude' } });
     writeJson(path.join(project, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
     const found = runHomeFor(project, original.id);
@@ -451,7 +453,7 @@ test('real engines: a pre-routing 0.14.0 run stays in the legacy home, and a pos
     assert.equal(found.version, '0.14.0');
     assert.equal(found.home, base);
     assert.deepEqual([found.detail.id, found.detail.workflow_name, found.detail.status], [original.id, 'pm', 'completed']);
-    const newListing = JSON.parse(spawnSync(path.join(home, '.dev-harness/tools/archon/0.17.1', ASSET), ['workflow', 'runs', '--json'], { env: { ...env, ARCHON_HOME: newHome }, cwd: project, encoding: 'utf8', windowsHide: true }).stdout);
+    const newListing = JSON.parse(spawnSync(path.join(home, `.dev-harness/tools/archon/${PIN}`, ASSET), ['workflow', 'runs', '--json'], { env: { ...env, ARCHON_HOME: newHome }, cwd: project, encoding: 'utf8', windowsHide: true }).stdout);
     assert.ok(!newListing.runs.some((r) => r.id === original.id), 'the post-cutover home does not hold the legacy run');
     // Recorded evidence for the build record: original run id, launch baseline and verdict.
     const evidence = { run: original.id, workflow: original.workflow_name, status: original.status, baseline: original.checkout_baseline?.commit ?? null, legacyHome: base };

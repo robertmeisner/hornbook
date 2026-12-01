@@ -154,8 +154,10 @@ test('catalogue parity fixture matches the ordinary report for the same two wind
     const [p] = compareReport([{ project: f.project, activation: readMetricActivations(f.project) }], change, by, NOW).projects;
     const ordinary = metricsReport([{ project: f.project, sources: readMetricSources(f.project) }],
       { current: [ns('2026-11-15'), ns('2026-11-22')], previous: [ns('2026-11-08'), ns('2026-11-15')] }, by).projects[0];
-    assert.deepEqual(p.before, ordinary.previous);
-    assert.deepEqual(p.after, ordinary.current);
+    // The dashboard's headline (DH-1264) is a member of the ordinary report only; every other member matches.
+    const plain = ({ headline, ...window }) => window; // eslint-disable-line no-unused-vars
+    assert.deepEqual(p.before, plain(ordinary.previous));
+    assert.deepEqual(p.after, plain(ordinary.current));
   }
   const [p] = compare([f.project], 'date:2026-11-15').projects;
   const families = new Set(p.before.rows.map((r) => r.measureId.split('.')[0]));

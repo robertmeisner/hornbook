@@ -138,3 +138,15 @@ test('a seeded sample selects as DH-38 does and grows on resume', async () => {
   assert.deepEqual(armStarts(batch.log(2)), startsFor(expected.slice(2)));
   assert.ok(batch.report().includes(`- Instances: ${expected.join(', ')}`));
 });
+
+// DH-1178: a harness run refused before any model call because Claude did not load the workflow plugins measures the
+// machine, not a solve: the row says so and the pair leaves the paired counts, as a grading infrastructure failure does.
+test('a workflow-plugins refusal of the harness arm is an infrastructure refusal, excluded from the paired counts', async () => {
+  await prepareProject();
+  const batch = batchFixture('plugins-refused');
+  const result = batch.run(['--dataset-file', DATASET, '--instances', 'gamma-unresolved'], batch.log(1), { HB_BENCH_FIXTURE_PLUGINS_REFUSED: '1' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(batch.report(), /^\| gamma-unresolved \| harness \| unresolved \| not run \|.*infrastructure refusal: hb run exited 1: .*Workflow plugins are not ready: read-guard/m);
+  assert.match(batch.report(), /^\| gamma-unresolved \| direct \| unresolved \| applied \|/m);
+  assert.match(batch.report(), /both 0, harness only 0, direct only 0, neither 0, excluded 1/);
+});

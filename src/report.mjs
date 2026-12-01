@@ -198,7 +198,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const windowRuns = lines.filter((l) => Date.parse(l.at) >= sinceMs);
   const verdict = (v) => windowRuns.filter((l) => l.verdict === v).length;
   numbers.push(logError ? unavailable('Runs', logError)
-    : { id: 'Runs', outcome: String(windowRuns.length), result: `${verdict('passed')} passed, ${verdict('blocked')} blocked, ${verdict('paused')} paused` });
+    : { id: 'Runs', outcome: String(windowRuns.length), result: `${verdict('passed')} passed, ${verdict('blocked')} blocked, ${verdict('paused')} paused, ${verdict('interrupted')} interrupted` });
 
   const list = listed?.error ? [] : (listed?.runs ?? []);
   const byId = new Map(list.map((x) => [x.id, x]));

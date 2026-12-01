@@ -164,6 +164,8 @@ Every run has spend limits, set under `limits` in `hornbook.json` and described 
 
 `hb run --check <run-id>` reports the same reason: it reads the `stopped` line `hb run` wrote to `.hornbook/runs.jsonl`, or, without that file, Archon's node error and the run's final spend.
 
+A run paused on, or failed by, a provider usage limit also gets a `quotaStop` journal row and a `quotaStops` entry in `run-record.json` (and `quotaStops` in the `--check` JSON), recorded once per pause or failed pass from Archon's typed `quota_exhausted` events only; it is not a verdict. An untyped stop, a rate limit, an auth, spend or operator stop and a generic pause record none. See [Provider usage-limit stops](guide/runs.md#provider-usage-limit-stops).
+
 For an [operator stop](guide/runs.md#operator-stops), Archon reports `failed` and `metadata.stop_reason.reason: outcome_unknown`. Wait and check record the blocked result once per occurrence and print the exact run’s recovery. They leave uncommitted edits in the checkout. Copy them out before abandoning the run. Inspect the step’s effects before explicitly resuming the same run if eligible or preserving the checkout before explicit abandonment. Delivery and the brief show the hold, and automatic retirement and bulk cleanup keep the recorded checkout and branch until resolution is verified.
 
 ### Continuing a stopped `hornbook-task` run

@@ -97,8 +97,8 @@ h2{font-size:17px;letter-spacing:-.01em;margin:0 0 12px}
 .crumb a{text-decoration:none;font-weight:550}
 .needs-you{margin:0 0 28px;padding:18px 20px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .needs-you h2{font-size:22px;color:var(--text);margin-bottom:14px}
-.needs-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:14px}
-.needs-list li{display:flex;flex-direction:column;gap:3px;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:12px;box-shadow:var(--shadow)}
+.needs-list{list-style:none;margin:0;padding:0;column-width:340px;column-gap:14px}
+.needs-list li{display:flex;flex-direction:column;gap:3px;margin:0 0 14px;break-inside:avoid;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:12px;box-shadow:var(--shadow)}
 .needs-task{font-weight:700;text-decoration:none}
 .needs-outcome{font-weight:650}
 .needs-why{color:var(--muted);font-size:14px}
@@ -115,7 +115,7 @@ h2{font-size:17px;letter-spacing:-.01em;margin:0 0 12px}
 .card:hover{box-shadow:var(--lift);border-color:var(--accent)}
 .card .task-link{order:1;font-size:13px;font-weight:650;text-decoration:none}
 .card .claimant{order:2;margin-left:auto;min-width:0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
-.card .task-title{order:3;flex:1 1 100%;font-weight:550;line-height:1.4}
+.card .task-title{order:3;flex:1 1 100%;font-weight:500;line-height:1.4}
 .card .stage-tag{order:4;padding:1px 8px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted)}
 .detail{max-width:960px;display:flex;flex-direction:column;gap:16px}
 .detail section{margin:0;padding:16px 20px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
@@ -130,14 +130,15 @@ h2{font-size:17px;letter-spacing:-.01em;margin:0 0 12px}
 .history .who,.history .outcome{color:var(--muted);font-size:13px}
 .stable{margin:0 0 20px;font-size:13px;color:var(--muted)}
 .help-inner{max-width:78ch}
-.help{padding:22px 26px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.help-inner{padding:22px 26px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+
 .help h2{margin:22px 0 6px;font-size:16px}
 .help p{margin:0 0 10px;color:var(--muted)}
 .help ul,.help ol{padding-left:20px;color:var(--muted)}
 .help dt{margin:12px 0 2px}
 .help dd{margin:0;color:var(--muted)}
 .help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.console{margin:0;border:0;padding:0}.main{padding:18px}.board{grid-template-columns:1fr}.help{padding:16px}}
+@media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.console{margin:0;border:0;padding:0}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}}
 `;
 
 // DH-1018: Help answers the person already using the page and describes the native page: its views, project selection,

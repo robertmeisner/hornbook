@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, gone, lastAttemptOf, launchLine, liveLimits, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, gone, lastAttemptOf, launchLine, liveLimits, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
@@ -165,7 +165,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, actor: opts.actor,
     ...(prep.boundary ? { boundary: prep.boundary } : { args: [...prep.where, prep.message] }),
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, billing: prep.billing, ...(opts.quotaSource && { quotaSource: opts.quotaSource }),
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, sessions: prep.sessions, billing: prep.billing, ...(opts.quotaSource && { quotaSource: opts.quotaSource }),
     // The profile selection is non-secret evidence: id, variant digest, source digest and account references only.
     ...(prep.profile && { profile: prep.profile }),
     ...(prep.deepseek && { deepseek: true }), log, timing,
@@ -359,7 +359,9 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     // reads its id from Archon's output.
     argv: adopt ? ['workflow', 'run', workflow, argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
     expectedRun: adopt ? null : prep.runId,
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, billing: prep.billing, ...(prep.deepseek && { deepseek: true }),
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, billing: prep.billing, ...(prep.deepseek && { deepseek: true }), sessions: prep.sessions,
+    // A resumed run's spend check reads the folder its original launch recorded, else the default; an adopted run uses this launch's.
+    spendConfig: prep.mode === 'resume' ? claudeConfigOf(project, prep.runId) : prep.claudeConfig,
     deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing, ...(prep.profile && { profile: prep.profile }),
     // An adopted run is a new run and records its folder; a resumed one keeps the line of its original launch.
     ...(adopt && prep.claudeConfig && { claudeConfig: prep.claudeConfig }),
@@ -514,7 +516,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // diagnostics.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, billing, deepseek, profile, quotaSource, messageDir, workflowSourceDir, timing, boundary, view, attempt, actor } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, spendConfig, sessions, billing, deepseek, profile, quotaSource, messageDir, workflowSourceDir, timing, boundary, view, attempt, actor } = spec;
   // The detached launcher created the run message folder and the per-run workflow source and hands them to this supervisor,
   // which removes them after Archon has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -642,7 +644,7 @@ export async function supervise() {
       out(`spend ${token} ${new Date().toISOString()}\n`);
       quota?.watch(runId, detail, { failed: false });
       if (!ACTIVE.includes(detail.status)) return;
-      limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing });
+      limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing, sessions, claudeConfig: spendConfig ?? claudeConfig });
       if (!limited) return;
       out(`hb: stopped: ${limited}\n`);
       ending ??= end();

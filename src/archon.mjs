@@ -17,6 +17,7 @@ import { capsLine, capStop, chargeMode, dayRefusal, daySpend, releaseLimits, run
 import { accounting, checkRunList, renderCosts, renderProfileCosts } from './costs.mjs';
 import { runAttribution } from './runs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
+import { fillResumedSteps, transcriptFolderOf } from './transcript-usage.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, recordedFolderEnv, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
@@ -876,10 +877,14 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // The run log's marker alone decides a run's DeepSeek route (`runModes` reads it from any of the run's lines): a record
   // an earlier check already marked stays priced, while DeepSeek bindings alone never re-price an older record.
   const deepseek = runModes(project).get(runId) === 'deepseek';
-  const spend = runSpend(detail, billing, { priceDeepseek: deepseek });
+  // A resumed Claude step Archon reports incomplete takes its own use from its session transcript, before any spend
+  // computation below reads the run. The folder is the launch's own, not this check's environment.
+  const claudeConfig = claudeConfigOf(project, runId);
+  const filled = fillResumedSteps(detail, { folder: transcriptFolderOf(wt, claudeConfig), sessions: release?.sessions?.[workflow] ?? {} });
+  const spend = runSpend(filled, billing, { priceDeepseek: deepseek });
   const launchLimits = release ? releaseLimits(releasePath(project, started.id)) : null;
   const limits = launchLimits && liveLimits(project, runId, launchLimits);
-  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && spendStop({ workflow, detail, limits, billing, final: true, priceDeepseek: deepseek }));
+  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && spendStop({ workflow, detail: filled, limits, billing, final: true, priceDeepseek: deepseek }));
   if (stopped) problems.push(`spend limit: ${stopped}`);
   // A groom run that stopped at its round limit keeps its final round, but only when Archon's record and the artifacts
   // show a clean, complete run; the host re-checks the worktree because a run node's evidence is not enough.
@@ -943,10 +948,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   }
   // Archon's shared project list is not read here: a project registered while the run went may belong to another job, so
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
-  const tokens = accounting(detail, { priceDeepseek: deepseek });
+  const tokens = accounting(filled, { priceDeepseek: deepseek });
   const modelSource = release?.archon?.modelSource;
-  // The folder is the launch's own, not this check's environment.
-  const claudeConfig = claudeConfigOf(project, runId);
   // The delivery launch the run started with carries the rerun recovery decision, so the record keeps it with the run.
   const deliveredLaunch = kind === 'hornbook-task' ? deliveryLaunchOf(project, runId) : null;
   // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero. A run whose latest
@@ -1002,13 +1005,13 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing, limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
-    weighedTokens: weighedRunTokens(detail),
+    weighedTokens: weighedRunTokens(filled),
     // The retrospective follows the setting of the release the run started on. Without a starting release that provenance
     // names and the baseline confirms, the setting is null and the retrospective writes nothing for the run.
     settings: release && typeof provenance?.release === 'string' && started.problems.length === 0
       ? { improvement: improvementConfig(release), jev: releaseJev(releasePath(project, started.id), release) } : null,
     stepTimings: stepTimings(detail.nodes ?? [], readJson(path.join(artifacts, 'run-record.json'), null)?.stepTimings),
-    stepUsage: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'completed').map((n) => {
+    stepUsage: Object.fromEntries((filled.nodes ?? []).filter((n) => n.state === 'completed').map((n) => {
       const input = n.execution?.spend?.tokens?.value?.input;
       const entry = { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null };
       // A groom's model step carries its tool-call count and, where its release declares one, its budget (DH-1053). A
@@ -2770,7 +2773,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: { ...stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath), ...lfsEnv(project, release.id) }, gitConfig,
     route, view, limits, dayBefore, billing, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
     warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
-    ...(runProfile && { profile: runProfile }), claudeConfig: claude.config };
+    ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
@@ -2956,7 +2959,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         quota.watch(runId, detail, { failed: false });
         // A run that has just ended is left to the final check, so a finished run is never cancelled.
         if (!ACTIVE.includes(detail?.status) || stop || exited()) return;
-        limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing: prep.billing });
+        limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing: prep.billing, sessions: prep.sessions, claudeConfig: prep.claudeConfig });
         if (!limited) return;
         console.error(`hb: stopped: ${limited}`);
         // Archon stops a foreground run only from its own process, which cannot be interrupted from here on Windows,
@@ -3221,6 +3224,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, ...(deepseek && { deepseek: true }), claudeConfig: claude.config, claudeLine: claude.line,
+    sessions: release?.sessions?.[detail.workflow_name] ?? {},
     ...(recordedProfile && { profile: recordedProfile }),
     envForRun: continuedEnv(project, release, env, route, integration, bin), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
@@ -3499,13 +3503,16 @@ export function liveLimits(project, runId, launch, { active = false } = {}) {
 
 // The spend check both launch paths share: the reason a run has reached a limit, or null. The effective limits go to
 // runs.jsonl when they change, then the reason, so the verdict (and hb run --check) reads them from there.
-export function checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing }) {
+export function checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing, sessions, claudeConfig }) {
   const live = liveLimits(project, runId, limits, { active: true });
   const last = liveRows(project, runId).at(-1)?.limitsLive ?? { runUsd: limits.runUsd, dayUsd: limits.dayUsd };
   if (live.runUsd !== last.runUsd || live.dayUsd !== last.dayUsd) {
     appendRunsLine(project, { run: runId, limitsLive: { runUsd: live.runUsd, dayUsd: live.dayUsd }, at: new Date().toISOString() });
   }
-  const reason = spendStop({ workflow, detail, dayBefore, limits: live, billing });
+  // A resumed Claude step Archon reports incomplete takes its own use from its session transcript, so the live limits
+  // count it as soon as the step is finished.
+  const filled = fillResumedSteps(detail, { folder: transcriptFolderOf(detail?.working_path, claudeConfig), sessions });
+  const reason = spendStop({ workflow, detail: filled, dayBefore, limits: live, billing });
   if (reason) appendRunsLine(project, { run: runId, workflow, stopped: reason, at: new Date().toISOString() });
   return reason;
 }

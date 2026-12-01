@@ -110,6 +110,8 @@ describe('accounting', () => {
     assert.deepEqual(run({ total_tokens_in: 1.5, total_cache_read_tokens: -1, total_tokens_out: '3', total_cost_usd: -2 }), { input: null, cacheRead: null, output: null, costUsd: null });
     assert.deepEqual(run({ total_tokens_in: 5, total_cache_read_tokens: 10, total_tokens_out: 3, total_cost_usd: 0.5 }), { input: null, cacheRead: null, output: null, costUsd: 0.5 });
     assert.deepEqual(run({ total_tokens_in: 0, total_tokens_out: 0 }), { input: 0, cacheRead: null, output: 0, costUsd: null });
+    // DH-1277: Archon's own token-unknown mark is kept, so the reports can fall back to the complete step sum.
+    assert.deepEqual(run({ total_tokens_in: 5, total_tokens_out: 3, total_tokens_unknown: true }), { input: 5, cacheRead: null, output: 3, costUsd: null, unknown: true });
   });
 
   test('a malformed detail gives an empty snapshot instead of throwing', () => {

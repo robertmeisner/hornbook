@@ -196,6 +196,36 @@ test('a DeepSeek record gives the task, step and model views its priced USD, and
   assert.match(costMeasures['task.usd'].definition, /DeepSeek.*table price/);
 });
 
+// DH-1277: a resumed step filled from its transcript makes the step sum complete where Archon's run total is token-unknown.
+test('a run Archon marks token-unknown takes its complete step sum, USD only when that sum has a number', () => {
+  const f = fixture('unknown-total');
+  const total = (input, costUsd) => ({ input, cacheRead: 10, nonCached: input - 10, output: 5, costUsd, steps: { reported: 1, unknown: 0 } });
+  const unknownRun = (costUsd) => ({ input: null, cacheRead: null, output: null, costUsd, unknown: true });
+  // The resumed node was filled from its transcript, so the complete sum stands for the run's tokens and USD.
+  f.run('sum', '2026-11-02T00:00:00Z', {
+    provenance: { task: 'APP-8' },
+    tokens: { run: unknownRun(99), total: total(50, 2.5), nodes: [node('implement', { input: 50, cacheRead: 10, nonCached: 40, output: 5, costUsd: 2.5, via: 'transcript' })] },
+    costUsd: 99,
+  });
+  // A complete sum with no USD keeps Archon's run USD.
+  f.run('no-usd', '2026-11-02T01:00:00Z', {
+    provenance: { task: 'APP-9' },
+    tokens: { run: unknownRun(7), total: total(60, null), nodes: [node('implement', { input: 60, cacheRead: 10, nonCached: 50, output: 5 })] },
+    costUsd: 7,
+  });
+  // A run without the unknown flag keeps Archon's own figures, even when its step sum differs.
+  f.run('known', '2026-11-02T02:00:00Z', {
+    provenance: { task: 'APP-10' },
+    tokens: { run: { input: 7, cacheRead: 0, output: 2, costUsd: 3 }, total: total(999, 9), nodes: [node('implement', { input: 999, cacheRead: 10, nonCached: 989, output: 5 })] },
+    costUsd: 3,
+  });
+  const { current } = report(f.project).projects[0];
+  const byTask = (measure) => pick(current, measure).slice(1).map(([dims, value]) => [dims.task, value]);
+  assert.deepEqual(byTask('task.input'), [['APP-8', 50], ['APP-9', 60], ['APP-10', 7]]);
+  assert.deepEqual(byTask('task.output'), [['APP-8', 5], ['APP-9', 5], ['APP-10', 2]]);
+  assert.deepEqual(byTask('task.usd'), [['APP-8', 2.5], ['APP-9', 7], ['APP-10', 3]]);
+});
+
 test('stopped-spend fixture adds a deduplicated outermost lower bound as a partial USD sample', () => {
   const f = fixture('stopped');
   const task = { provenance: { task: 'APP-4' } };

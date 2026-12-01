@@ -7,10 +7,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { preflightReport, prepareRun, verifyRun } from '../src/archon.mjs';
+import { answerAccount, answerRun, preflightReport, prepareRun, verifyRun } from '../src/archon.mjs';
 import { continuationProfile, profileRecord, resolveAccounts, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
-import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
+import { hashFile, readJson, treeHash, writeFile, writeJson } from '../src/util.mjs';
 
 const RUN = 'run-profile';
 const START = '0123456789abcdef0123456789abcdef01234567';
@@ -263,4 +263,35 @@ test('profile recovery: a continuation holds before authentication when its refe
   writeFile(path.join(subFolder, '.claude.json'), JSON.stringify({ numStartups: 10, oauthAccount: { accountUuid: 'uuid-someone-else' } }));
   assert.throws(() => continuationProfile(release, rel, folder, env()),
     /run is held: the claude reference .* now resolves to a different account/);
+});
+
+// --answer runs every node after the decision wait in its own Archon process, so a profiled run answered there gets
+// the selected account's environment, or holds with nothing recorded when that account changed (DH-1170).
+test('profile recovery: --answer continues a profiled run as its selected account or holds before starting Archon', async () => {
+  const { root, p, rel } = project();
+  const stand = standIn(root);
+  withEnv({ WORK_CLAUDE_KEY: 'synthetic-work-key', HB_HOME: stand.home, ARCHON_HOME: process.env.ARCHON_HOME });
+  const release = readJson(path.join(rel, 'release.json'));
+  fs.rmSync(path.join(rel, 'release.json'));
+  writeJson(path.join(rel, 'release.json'), { ...release, improvement: null, content: treeHash(rel) });
+  const uuid = '01234567-89ab-4def-8123-456789abcdef';
+  const art = path.join(root, 'artifacts/runs', uuid);
+  fs.mkdirSync(art, { recursive: true });
+  writeJson(path.join(art, 'provenance.json'), { run: uuid, workflow: 'hornbook-task', release: 'test', criteriaSnapshot: { id: 'DH-1', version: 'abcdef012345' } });
+  writeJson(path.join(art, 'implement-stop.json'), { coordinatorItems: ['coordinator: pick'] });
+  const admitted = profileRecord(resolveRunProfile(readJson(path.join(rel, 'release.json')), rel, { workflow: 'demo', requested: 'work', steps: [{ node: 'plan' }], env: env() }), 'sha256-source');
+  writeFile(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: uuid, workflow: 'hornbook-task', profile: admitted })}\n`);
+  // The launcher-wide key is another account than the selected profile's.
+  const launcher = { ANTHROPIC_API_KEY: 'launcher-wide-key', WORK_CLAUDE_KEY: 'synthetic-work-key' };
+  withEnv(launcher);
+  const account = answerAccount(p, uuid, readJson(path.join(rel, 'release.json')), {});
+  assert.equal(account.env.ANTHROPIC_API_KEY, 'synthetic-work-key');
+  // The same reference resolving another account holds the answer before Archon starts and before anything is written.
+  withEnv({ WORK_CLAUDE_KEY: 'another-key' });
+  const started = [];
+  const detail = { id: uuid, workflow_name: 'hornbook-task', status: 'paused', transcript_path: path.join(root, 'logs', `${uuid}.jsonl`), metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1' } } };
+  await assert.rejects(answerRun(p, uuid, 'claude:coord', { read: () => detail, exec: (...a) => { started.push(a); }, bin: 'fake-archon', sleep: async () => {} }),
+    (e) => /run is held: the claude reference WORK_CLAUDE_KEY now resolves to a different account/.test(e.message) && /nothing recorded/.test(e.message) && !/another-key|synthetic-work-key/.test(e.message));
+  assert.deepEqual(started, []);
+  assert.equal(fs.existsSync(path.join(art, 'run-input.json')), false);
 });

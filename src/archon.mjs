@@ -4025,6 +4025,16 @@ function startAnswerProcess(bin, args, opts) {
   return spawn(bin, args, { ...opts, windowsHide: true });
 }
 
+// The environment the answering Archon process gets: the selected account's for a profiled run, else the release's own
+// with the Claude folder the run recorded. A changed or unestablishable account refuses before anything is recorded.
+export function answerAccount(project, runId, release, provenance) {
+  const recorded = profileOf(project, runId) ?? (provenance?.profile && typeof provenance.profile === 'object' ? provenance.profile : null);
+  const base = archonEnv(release);
+  if (!recorded) return { env: runEnv(release, recordedFolderEnv(claudeConfigOf(project, runId), base)) };
+  try { return { env: continuationProfile(release, releasePath(project, release.id), recorded, base).env }; }
+  catch (e) { throw new Error(`run ${runId} ${e.message}; nothing recorded`); }
+}
+
 // hb run --answer: records the answers a hornbook-task run paused for and lets Archon continue the same run. It decides
 // nothing: every exact item must already have a PO interpretation or --done answer for this run and task version. The
 // answers are appended to run-input.json (which the implement-continue step reads), Archon is told the wait's occurrence,
@@ -4065,6 +4075,9 @@ async function answerRunInHome(project, runId, actor, {
   if (provenance.lockFingerprint && current.lockFingerprint && provenance.lockFingerprint !== current.lockFingerprint) {
     throw new Error(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but release ${provenance.release} records ${current.lockFingerprint}; the release changed, so the run cannot be answered; nothing recorded`);
   }
+  // A profiled run is answered only as its selected account (DH-1170): the recorded reference must resolve to the same
+  // stable account id before the answering Archon process starts, or the run is held with nothing recorded.
+  const account = answerAccount(project, runId, current, provenance);
   const items = decisionItems(artifacts);
   if (!items.length) throw new Error(`run ${runId} is paused at the decision wait but implement-stop.json names no items; nothing recorded`);
   const status = taskScript(project, ['show', pinned.id, '--no-fetch', '--json'], { timeout: STATUS_READ_MS });
@@ -4080,8 +4093,7 @@ async function answerRunInHome(project, runId, actor, {
   }
   // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
   // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
-  const plain = recordedFolderEnv(claudeConfigOf(project, runId), archonEnv(current));
-  const env = { ...continuedEnv(project, current, runEnv(current, plain), runRoute(project), status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
+  const env = { ...continuedEnv(project, current, account.env, runRoute(project), status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
   const lineOf = (item) => {
     const a = answerOf(item);
     return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;

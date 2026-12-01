@@ -1409,10 +1409,10 @@ export function quotaWatcher(project, { read = (pr, args, timeout) => withRunHom
   const seen = new Set();
   const pending = new Set();
   return {
-    watch(runId, detail) {
+    watch(runId, detail, { failed = true } = {}) {
       // A quota pause is seen once per pause id; a failed end once per run (its journal entry is one per failed pass).
       const pause = detail?.status === 'paused' && detail.metadata?.wait?.kind === 'quota' ? detail.metadata.wait.pauseId
-        : detail?.status === 'failed' ? 'failed' : null;
+        : failed && detail?.status === 'failed' ? 'failed' : null;
       if (!runId || typeof pause !== 'string' || !pause || seen.has(pause)) return;
       seen.add(pause);
       const job = observeQuotaStop(project, runId, { read, detail })
@@ -2872,7 +2872,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         if (stop || limited || exited() || !runId) return;
         const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], queryTimeout, plain);
         // A quota pause is recorded while Archon's process waits for the reset, once per pause (DH-1172).
-        quota.watch(runId, detail);
+        quota.watch(runId, detail, { failed: false });
         // A run that has just ended is left to the final check, so a finished run is never cancelled.
         if (!ACTIVE.includes(detail?.status) || stop || exited()) return;
         limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing: prep.billing });

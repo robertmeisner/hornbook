@@ -639,7 +639,7 @@ export async function supervise() {
       const detail = boundary ? boundaryStatus(boundary, runId, '--verbose') : await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
       if (!detail) return;
       out(`spend ${token} ${new Date().toISOString()}\n`);
-      quota?.watch(runId, detail);
+      quota?.watch(runId, detail, { failed: false });
       if (!ACTIVE.includes(detail.status)) return;
       limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing });
       if (!limited) return;

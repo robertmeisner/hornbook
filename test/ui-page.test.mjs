@@ -716,7 +716,7 @@ test('the sidebar nav follows the mockup order with the Backlog current after Bo
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
   // DH-1261: Board is its own view at /board; the Backlog follows it under its own name until DH-1262 makes it Tasks.
-  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Board', 'Backlog', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Improvements'], 'the nav reads in the mockup order');
+  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Board', 'Backlog', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Backlog'], 'the Backlog is the current entry');
   assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), ['Overview', 'Tasks'], 'Overview and Tasks are not links yet');
   assert.match(nav, /<a class="section-link on" href="\/p\/shop\/backlog">/, 'the Backlog keeps its address');

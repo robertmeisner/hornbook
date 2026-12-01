@@ -63,11 +63,11 @@ function readBlobs(docs, shas) {
   return texts;
 }
 
-const addressOf = (key, file) => `/p/${encodeURIComponent(key)}/docs/${file.split('/').map(encodeURIComponent).join('/')}`;
+export const addressOf = (key, file) => `/p/${encodeURIComponent(key)}/docs/${file.split('/').map(encodeURIComponent).join('/')}`;
 
 // ---- Markdown ----------------------------------------------------------------------------------------------------
 
-const slug = (text) => text.toLowerCase().replace(/<[^>]*>/g, '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().replace(/ +/g, '-');
+export const slug = (text) => text.toLowerCase().replace(/<[^>]*>/g, '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().replace(/ +/g, '-');
 
 // A link target resolved against the indexed tree: a path inside it, or null (external, outside, or not indexed).
 function resolveTarget(target, ctx) {
@@ -222,6 +222,15 @@ function blocks(lines, ctx, depth = 0) {
 
 export function renderMarkdown(text, ctx) {
   return blocks(text.replace(/\r\n?/g, '\n').split('\n'), { ...ctx, ids: new Map() });
+}
+
+// The heading ids one indexed document renders with, or null when the pinned index lacks it, so another view links only
+// to a heading that exists at the pinned commit (DH-1231).
+export function headingIds(docs, file) {
+  const entry = docs.files.get(file);
+  if (!entry) return null;
+  const [text] = readBlobs(docs, [entry.sha]);
+  return new Set([...renderMarkdown(text, { docs, key: '', file }).matchAll(/<h[1-6] id="([^"]*)"/g)].map((m) => m[1]));
 }
 
 // ---- Views -------------------------------------------------------------------------------------------------------

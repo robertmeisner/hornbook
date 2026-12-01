@@ -121,7 +121,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Unsafe commands](guide/parallel.md#unsafe-commands)
   - [Working in parallel](guide/parallel.md#working-in-parallel)
   - [Integrating several tasks in one batch](guide/parallel.md#integrating-several-tasks-in-one-batch) covers solo reruns of failed tests and the owning tests for direct-child process leaks reported in the suite's failure summary, and explains when the lane stays failed.
-  - [Keeping the places full](guide/parallel.md#keeping-the-places-full) covers how the pump defers competing builds and grooms, retries eligible tasks, and skips grooms of a selected fast-lane task that waits only for PO approval.
+  - [Keeping the places full](guide/parallel.md#keeping-the-places-full) covers how the pump defers competing builds and grooms, retries eligible tasks, and skips grooms of a selected fast-lane task that waits only for PO approval or of a task whose declared dependency is not yet delivered.
 - [`guide/roles.md`](guide/roles.md): guards, the coordinator and the role skills, goals and the optimisation log.
   - [Claude Code guard](guide/roles.md#claude-code-guard)
   - [Instructions planted in content](guide/roles.md#instructions-planted-in-content)

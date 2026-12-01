@@ -1438,6 +1438,16 @@ const notReady = (id, reasons) => hasHints(reasons)
   ? `${id} is not READY:\n${reasons.map((r) => `  - ${withHint(r)}`).join('\n')}\n  fix them in the task file, then run hb task save ${id} --as <actor>`
   : `${id} is not READY: ${reasons.join('; ')}`;
 // The empty fields and sections of the gate's reasons, as lines for a refusal that stops before the gate is read.
+// The declared dependencies an automatic groom waits for, in the IMPLEMENTING gate's words (DH-1307): not DONE and not
+// overridden. A parent's own dependencies are ignored; missing, CLOSED and cyclic ones are the groom's own checks to report.
+function dependencyWaits(model, id) {
+  if (model.children.has(id)) return [];
+  const overridden = new Set(countedReceipts(model, id).valid.filter((r) => r.type === 'dependency-override').map((r) => r.dependency));
+  const reaches = (from, seen = new Set()) => from === id || (!seen.has(from) && seen.add(from) && (model.tasks.get(from)?.meta.dependencies ?? []).some((d) => reaches(d, seen)));
+  return (model.tasks.get(id).meta.dependencies ?? []).filter((dep) => model.tasks.has(dep) && !overridden.has(dep) && !reaches(dep) && !(model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)))
+    .map((dep) => [dep, model.derived(dep).stage]).filter(([, stage]) => !ended(stage)).map(([dep, stage]) => `dependency ${dep} is ${stage}`);
+}
+
 const emptyLines = (model, id) => model.derived(id).gates.find((g) => g.into === 'READY').reasons.filter((r) => hasHints([r])).map((r) => `\n  - ${withHint(r)}`).join('');
 
 // The role table, the default and the naming and recording rules: one text (lib/next-step.mjs), the same everywhere.
@@ -3845,7 +3855,7 @@ const commands = {
     try { admission = admissionSetting(model).value; } catch (e) { admissionError = e.message; }
     try { parallelMax = parallelSettings(model.hb).max; } catch (e) { parallelError = e.message; }
     const lease = model.lease(d.id);
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, lease, actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, fastLaneProposal: proposal, dependencyWaits: dependencyWaits(model, d.id), lease, actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
     // The one clock the output reads: a stored result is stale once the lease could expire (DH-1272).
     return lease && !lease.expired ? lease.expires : null;
   },

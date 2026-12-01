@@ -38,6 +38,7 @@ import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundary
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { holdRefusal, holdsForWorkflow, recordHolds } from './route-hold.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
+import { custodyHold, custodyOf, resumableFailure, settlementHold } from './quota-failover.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -1385,6 +1386,24 @@ export async function checkOperatorStop(project, runId, actor, { read = archonJs
 // The quota stops (DH-1172) a run's journal rows recorded, each occurrence once; the run record carries the same history.
 export const quotaStopsFor = (project, runId) => quotaStopsOf(journalLines(project), runId);
 
+// Whether the active release's roster opts in to quota failover (DH-1173): true or false from a verified roster, undefined
+// for a release with none, and true (hold, never guess) when the roster is there but cannot be verified now.
+export function failoverOpted(project) {
+  try {
+    const release = activeRelease(project);
+    if (!release?.providerProfiles) return undefined;
+    return providerProfileFacts(release, releasePath(project, release.id), { parseNodes }).failover === true;
+  } catch { return true; }
+}
+
+// hb's custody of a quota-stopped run: the reason no hb entry point may continue, adopt, answer or settle it, or null. Read
+// from the journal each time, so a restart or a second process sees the same claim. Nothing is held without the opt-in.
+export const quotaCustodyRefusal = (project, runId, { settlement = false } = {}) => {
+  const rows = journalLines(project);
+  if (!custodyOf(rows, runId)) return null;
+  return (settlement ? settlementHold : custodyHold)(rows, runId, { failover: failoverOpted(project) });
+};
+
 // The history goes into the run's record as one atomic write, only when the record's copy differs: a retry after a write
 // that stopped between the journal and the artifact restores the copy from the journal. A run with no record yet gets the
 // minimal one the check later replaces (its first full record still files the route holds, as no verdict marks it recorded).
@@ -1426,6 +1445,12 @@ async function observeQuotaStopLocked(project, runId, { read = archonJson, detai
   }
   artifacts ??= rows.findLast((row) => row?.run === runId && row.quotaStop && typeof row.artifacts === 'string')?.artifacts ?? null;
   projectQuotaStops(artifacts, runId, history, evidence ?? probe);
+  // A run that ended on a verified quota stop of a team that opted in to failover is claimed before anything settles it
+  // (DH-1173). A run that is paused, or that the engine still reports as resumable, keeps its own recovery.
+  const ended = history.findLast((h) => h.complete && String(h.occurrence).startsWith('failed:'));
+  if (ended && probe?.id === runId && probe.status === 'failed' && !resumableFailure(probe) && custodyOf(journalLines(project), runId)?.occurrence !== ended.occurrence && failoverOpted(project) === true) {
+    writeDeliveryLine(project, { run: runId, quotaCustody: { occurrence: ended.occurrence, state: 'held' }, at: now() });
+  }
   return history;
 }
 
@@ -2556,7 +2581,7 @@ export function checkProfileSelection(project, workflows, requested, env = proce
   }
 }
 
-function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch, profile } = {}) {
+function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch, quotaSource, profile } = {}) {
   const kind = currentWorkflow(workflow);
   const route = runRoute(project);
   // A protected recheck keeps its own dedicated account, so an explicit profile is refused before anything starts.
@@ -2687,7 +2712,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? (kind === 'hornbook-task' && task ? `${branchName(workflow)}${randomBytes(8).readBigUInt64BE()}` : branchName(workflow)), '--base', pre.base, ...(pre.baseTip ? ['--from', pre.baseTip] : [])];
   const readonly = readOnlyValue(project, route);
   let deliveryLaunch = kind === 'hornbook-task' && task && !branch && !noWorktree
-    ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }) } : null;
+    ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }), ...(quotaSource && { quotaSource }) } : null;
   // The per-run workflow source: the selected profile's compiled variant and, for a task run, the card's effort override
   // composed into it. The installed tree and the release stay byte-identical; removing the folder belongs to the launcher
   // that owns the run. It is written once every other refusal passed, after the branch and base.
@@ -2771,8 +2796,8 @@ export function resolveTaskLaunch(project, task, actor, inventory, options = {})
 
 // namingMs bounds the wait for Archon to name the run (a launch that holds a lock until then); namingTimer is how the bound
 // is set, injected by tests the way signals is. Neither applies to a launch that does not pass namingMs.
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed, namingMs, guardedTaskLaunch, namingTimer = setTimeout, profile } = {}) {
-  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout, namingMs, guardedTaskLaunch, profile });
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed, namingMs, guardedTaskLaunch, namingTimer = setTimeout, profile, quotaSource } = {}) {
+  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout, namingMs, guardedTaskLaunch, profile, quotaSource });
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
   message = prep.message;
@@ -2808,7 +2833,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
   const writeFoundRunLine = (id) => {
-    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }) };
+    const folder = { ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }), ...(quotaSource && { quotaSource }) };
     if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
     // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
@@ -2988,6 +3013,7 @@ function continuedEnv(project, release, env, route, integration, bin) {
 export function prepareRecovery(project, { mode, runId, actor } = {}) {
   if (protectedLaunchOf(project, runId)) throw recoveryRefused('protected rechecks cannot be resumed or adopted; start a fresh recheck with --require-step-boundary');
   if (!RECOVERY_MODES.includes(mode)) throw new Error(`recovery mode must be resume or adopt, not ${mode}`);
+  { const held = RUN_UUID.test(String(runId ?? '')) ? quotaCustodyRefusal(project, runId) : null; if (held) throw recoveryRefused(held); }
   if (!RUN_UUID.test(String(runId ?? ''))) throw recoveryRefused(`recovery needs the full run id (8-4-4-4-12 hex digits), not ${JSON.stringify(runId ?? '')}`);
   if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw recoveryRefused(`recovery records its actor; pass --as <host>:<name> (or set HB_ACTOR), not ${JSON.stringify(actor ?? '')}`);
   let detail;
@@ -3553,8 +3579,13 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     const unfinished = (why) => { if (record.artifacts && exists(record.artifacts)) writeJsonAtomic(path.join(record.artifacts, 'run-record.json'), { ...record, unfinished: why }); };
     let recorded = null;
     recovery?.verify();
-    try { recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message, recovery); } catch (e) { if (e.recoveryBinding) throw e; unfinished('receipts not recorded'); throw e; }
-    writeVerdict();
+    // An outstanding quota custody hold defers settlement before any checkout, index or ref write: the run is reported with
+    // its evidence and the hold, and its delivery stays pending (DH-1173).
+    const custody = !records || record.status === 'paused' ? null : quotaCustodyRefusal(project, runId, { settlement: true });
+    if (custody) recorded = { held: custody, custody: true, delivery: { outcome: 'pending', reason: custody } };
+    else try { recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message, recovery); } catch (e) { if (e.recoveryBinding) throw e; unfinished('receipts not recorded'); throw e; }
+    // A held run is not settled: its verdict line waits for the recording that preserves its work.
+    if (!custody) writeVerdict();
     if (recorded?.delivery?.outcome === 'refused' || recorded?.refused) unfinished('delivery or receipts refused');
     recovery?.verify();
     const stepsError = stepRows(project, record);
@@ -4167,6 +4198,7 @@ async function answerRunInHome(project, runId, actor, {
   read = archonJson, exec = startAnswerProcess, bin, now = () => new Date().toISOString(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), answerMs = 5 * 60 * 1000, pollMs = 500,
 } = {}) {
+  { const held = quotaCustodyRefusal(project, runId); if (held) throw new Error(`${held}; nothing recorded`); }
   const detail = read(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   if (detail?.id !== runId) throw new Error(`run ${runId} was not found in this project; nothing recorded`);
   if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') throw new Error(`run ${runId} is ${detail.workflow_name}, not hornbook-task; --answer applies only to a hornbook-task decision pause; nothing recorded`);

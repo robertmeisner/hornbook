@@ -79,7 +79,9 @@ const QUICK_NAMES = [
   'sessions', 'shipped-text',
   'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps',
   // DH-906's stall-dump test ran in 2.4 to 2.7 s wall (2.1 s in node --test) through npm test, solo, on 2026-11-17.
-  'stall-dump', 'suggestions-split',
+  'stall-dump',
+  // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.
+  'stand-in-binary', 'suggestions-split',
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
   'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
   // DH-1012's ui-page test uses fake children, injected health and readiness answers and local remotes; it ran in 1.1 s solo on 2026-11-19.

@@ -200,6 +200,32 @@ Build rows are grouped by the run's recorded starting release and, with `--by da
 
 A finding's disposition comes only from adjudications the ledger counts for that task, so a later reset can leave an earlier finding with `none`. A decision recorded at the exclusive window end does not count. Owner rejections count a task once however often it was rejected in the window. A return needs an evidenced owner-accepted DONE before it: a task rejected before acceptance, or a closed task reopened without ever being accepted, is not a return. Rechecks and findings count only receipts the retained ledger still holds, and a receipt without a usable date, missing or unreadable history, missing objects and unreadable files are coverage gaps. A lane failure whose time cannot be established, or whose retained host record no longer matches it, is a coverage gap rather than a guessed time. An earlier failed execution that a later lane result overwrote survives only as its host record under `integration/host-checks/<lane id>`; it is counted once there as an undated failure, so it shows as a gap, not as a time. The `Sources` line adds the lane state's undated and unmatched failure counts; a gap makes a row partial, or unavailable when nothing was observed. Metrics still never fetches, backfills or writes project state.
 
+### Comparing before and after a recorded change
+
+`hb metrics --change` shows the same measures for the days before and after a named change, so a maintainer can see how work looked once an improvement went into use. It reads the project's retained records only, like the ordinary report, and accepts the same `--project`, `--by` and `--json` options.
+
+```bash
+hb metrics --change release:hornbook-0.12.290
+hb metrics --change optimisation:O12 --window-days 14 --by day --project . --project ../other
+hb metrics --change date:2026-11-15T09:30:00+01:00 --json
+```
+
+The selector names the anchor:
+
+- `release:<ID>` uses the time the release was recorded as activated in `.hornbook/active.json`. A rollback is another activation, so a release that was activated, replaced and rolled back to appears twice and has no anchor.
+- `optimisation:O<n>` uses the date of the entry's original `add` event in the project's `optimisation.jsonl`, at UTC midnight. That date is the day logged unless `--date` backdated it, and later confirmations and archiving do not move it. The log is read from the local tip of the backlog ledger on the project's configured route, archived entries included, with no fetch or write; a missing, unreadable or locally unavailable ledger or log leaves the anchor unavailable.
+- `date:<date or timestamp>` uses a UTC date at midnight, or a timestamp with a zone normalised to UTC.
+
+Each selected project resolves its own anchor. A project whose anchor is missing, repeated, without a usable timestamp or unreadable shows that reason in place of its rows, and the other projects still report. `--window-days <n>` (default 7) sets the length of each side as a positive whole number of 24-hour UTC days. The before window is `[anchor - n days, anchor)` and the after window is `[anchor, anchor + n days)`, start inclusive and end exclusive. A window outside the representable date range is refused for an explicit date and leaves the anchor of a recorded change unavailable. `--change` cannot be combined with `--since` or `--until`, and `--window-days` needs `--change`.
+
+Both formats show each project's anchor and its source, the two windows, and the observed bounds. Every row of the ordinary report for each window follows: the same measures, dimensions, units, sample sizes and source coverage on the before and after side, paired by measure and dimensions. `--by release` pairs groups with the same release. `--by day` or `--by week` pairs a bucket key only when it appears on both sides; a bucket that the anchor splits keeps its two clipped spans, and the difference is withheld when they are not equally long. A row with no counterpart shows its own side and no difference. JSON adds a `comparisons` list with the `before` and `after` values, `difference`, and the `reason` when it is unavailable.
+
+The difference is after minus before, in the catalogue unit, and appears only when both sides have a value and complete evidence. A side is incomplete for a measure when its source coverage is partial or unavailable, or when part of its window lies outside the observed bounds: before the first observation of the source (the run journal, or the backlog ledger for `flow.*` and ledger-based quality rows) or after the time the report ran. A quiet period and missing history cannot be told apart, so a window that starts before the first observation is incomplete. An incomplete side keeps its value and sample size, marked incomplete, with the difference unavailable.
+
+Model rows follow the rule to compare only models of the same class at the same thinking effort. Runs record the provider, requested model and effort of each node but no model class and no equivalence between efforts of different providers, so only a cohort with the identical provider, model and effort on both sides is paired, and its difference carries the model as its class and both efforts. Distinct models appear as separate cohorts with no difference.
+
+The comparison is observational. A difference says what the records show between two periods, not what caused it: other work, load and provider changes fall into the same windows, and the sample sizes can be small.
+
 ### Tool and harness component use
 
 Each window also counts the tools and harness components that recorded workflow steps used, from the same project and run cohort as `runs.count`. The tables are a per-tool summary, then rollups by run, task, workflow step and provider/model binding, with the step rows broken down by binding; `--by` adds the same UTC day, week or release groups. A row whose step, task or binding the records do not reliably name appears as `unattributed`. The rollups cover tool calls; hook, skill and plugin counts are reported once per component for the whole window in the Harness components table.

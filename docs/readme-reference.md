@@ -834,6 +834,8 @@ The [guide](guide.md) is an index: its text sits in topic files under `docs/guid
 
 Use `hb metrics --since 2026-11-01 --until 2026-11-08 --by day` to compare recorded runs with the preceding week. Add `--json` for machine-readable rows or repeat `--project <path>` to report on more local checkouts. [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
 
+Use `hb metrics --change release:<ID>`, `optimisation:O<n>` or `date:<UTC date or timestamp>` with optional `--window-days <n>` (default 7) to compare the same measures in the equal windows before and after a recorded release activation, an optimisation entry's first recorded date or an instant. Each side shows its sample size and coverage, and a difference (after minus before) appears only when both sides are complete. The report is observational. [Comparing before and after a recorded change](guide/runs.md#comparing-before-and-after-a-recorded-change)
+
 Each period also counts run failures, pauses and stops by outcome and recorded cause, and sums the elapsed milliseconds they account for with the number of measured intervals as the sample size. Interruptions without a recorded start, end or time are counted apart, never estimated. [Run interruptions and time lost](guide/runs.md#run-interruptions-and-time-lost)
 
 The same windows count the tools each step used, with calls, confirmed failures and elapsed time by tool, workflow step, task and provider/model, and the harness hooks, skills and plugins the steps evidenced, with their outcomes and coverage. [Tool and harness component use](guide/runs.md#tool-and-harness-component-use)

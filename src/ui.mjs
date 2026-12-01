@@ -131,10 +131,13 @@ h2{font-size:17px;letter-spacing:-.01em;margin:0 0 12px}
 .history .type{font-weight:650;margin-right:8px}
 .history .who,.history .outcome{color:var(--muted);font-size:13px}
 .detail.wide{max-width:1100px}
+.stage-tag{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted)}
+.entries .card-list{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.entries .card-list:has(.entry){grid-template-columns:repeat(auto-fill,minmax(440px,1fr));align-items:start}
 .entries h2 .badge{margin-left:8px}
 .entry{padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
-.entry-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.entry-option{margin:8px 0 10px;font-weight:550}
+.entry-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:15px}
+.entry-option{margin:10px 0 12px;font-size:16px;font-weight:650;white-space:normal}
 .facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:0 0 10px;font-size:14px}
 .facts dt{color:var(--muted)}.facts dd{margin:0}
 .evidence{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px}

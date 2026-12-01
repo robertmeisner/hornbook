@@ -102,8 +102,9 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
   + '<p class="conn-selection" aria-live="polite" hidden><span class="conn-name"></span> <a class="conn-open"></a></p></div>';
 
 // DH-1310: the page's one inline script. A drag (mouse, pen, one finger) pans and the wheel, a pinch and the buttons zoom
-// by rewriting the SVG viewBox, whose aspect stays the fitted one; a click on a task without a drag selects it and fades
-// what is not tied to it. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
+// by rewriting the SVG viewBox, whose aspect stays the first one; the SVG keeps its own pixel size, clipped by the scroll
+// box, so the first view (m = 1) is full size however large the project. A click on a task without a drag selects it and
+// fades what is not tied to it. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
 const SCRIPT = `
 function tied(edges, id) {
   const own = edges.filter((e) => e.from === id || e.to === id);
@@ -172,9 +173,9 @@ function pan(box, dx, dy, scale) {
   }, { passive: false });
   for (const b of bar.querySelectorAll('.conn-zoom')) {
     b.addEventListener('click', () => {
-      const v = b.getAttribute('data-zoom'), c = box();
+      const v = b.getAttribute('data-zoom'), r = scroll.getBoundingClientRect();
       if (v === 'fit') svg.setAttribute('viewBox', first);
-      else set(zoomAbout(c, v === 'in' ? 1.2 : 1 / 1.2, c[0] + c[2] / 2, c[1] + c[3] / 2, base));
+      else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
   // Selecting the chosen task again, or nothing, clears the highlight.
@@ -244,9 +245,9 @@ const CONNECTIONS_STYLE = `
 .conn-graph .node,.conn-graph .edge{transition:opacity .15s}
 .conn-graph.has-selection .faded{opacity:.12}
 .node.selected .node-box{stroke:var(--accent);stroke-width:3}
-.conn-scroll.pannable{overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;height:70vh;min-height:320px}
+.conn-scroll.pannable{overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;max-height:70vh}
 .conn-scroll.pannable:active{cursor:grabbing}
-.conn-scroll.pannable .conn-graph{width:100%;height:100%}
+.conn-scroll.pannable .conn-graph{overflow:visible}
 .conn-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
 .conn-bar[hidden],.conn-selection[hidden]{display:none}
 .conn-zoom{padding:3px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);font:inherit;font-size:13px;font-weight:550;cursor:pointer}

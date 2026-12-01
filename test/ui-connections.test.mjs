@@ -197,7 +197,8 @@ test('every node links its task detail, the detail links the focused diagram, an
 
 // DH-1310: the page's one inline script, run under node:vm against a stubbed document parsed from the rendered body.
 // The stub knows only single-class selectors, so the script stays within what it can answer; `fire` bubbles an event
-// from its target and returns whether the default was prevented.
+// from its target and returns whether the default was prevented. RECT is the scroll box on screen; the diagram's SVG
+// keeps its own pixel size (its width and height) inside the box's 16-pixel padding, as the page's style leaves it.
 const RECT = { left: 10, top: 20, width: 500, height: 400 };
 
 function parse(html) {
@@ -214,7 +215,7 @@ function parse(html) {
       closest: (sel) => { const c = only(sel); for (let x = e; x; x = x.parent) if (x.classList.contains(c)) return x; return null; },
       querySelectorAll: (sel) => { const c = only(sel), out = []; const walk = (x) => { for (const k of x.children) { if (k.classList.contains(c)) out.push(k); walk(k); } }; walk(e); return out; },
       querySelector: (sel) => e.querySelectorAll(sel)[0] ?? null,
-      getBoundingClientRect: () => ({ ...RECT }),
+      getBoundingClientRect: () => (tag === 'svg' && 'width' in attrs ? { left: RECT.left + 16, top: RECT.top + 16, width: Number(attrs.width), height: Number(attrs.height) } : { ...RECT }),
       setPointerCapture: () => {},
     };
     parent?.children.push(e);
@@ -254,10 +255,10 @@ function live(tasks = FOCUS_TASKS) {
   return { body, doc, scroll: q('.conn-scroll'), svg, bar: q('.conn-bar'), selection: q('.conn-selection'), open: q('.conn-open'), node, edge, button, box, first: svg.getAttribute('viewBox') };
 }
 
-// The diagram point under a client point, as an SVG viewBox with the default xMidYMid meet maps it into RECT.
-function at(box, x, y) {
-  const s = Math.max(box[2] / RECT.width, box[3] / RECT.height);
-  return [box[0] + box[2] / 2 + (x - RECT.left - RECT.width / 2) * s, box[1] + box[3] / 2 + (y - RECT.top - RECT.height / 2) * s];
+// The diagram point under a client point, as an SVG viewBox with the default xMidYMid meet maps it into the SVG's rect r.
+function at(box, x, y, r) {
+  const s = Math.max(box[2] / r.width, box[3] / r.height);
+  return [box[0] + box[2] / 2 + (x - r.left - r.width / 2) * s, box[1] + box[3] / 2 + (y - r.top - r.height / 2) * s];
 }
 const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) <= 1e-9 * Math.max(1, Math.abs(expected)), `${what}: ${actual} is not ${expected}`);
 const nearAll = (actual, expected, what) => expected.forEach((v, i) => near(actual[i], v, `${what}[${i}]`));
@@ -279,7 +280,8 @@ test('the Connections body carries one inline script, keyboard buttons for Zoom 
 test('a drag of more than 4 pixels pans the viewBox by the distance in diagram units; a press without it does not', () => {
   const { scroll, svg, node, box, first } = live();
   const b0 = box();
-  const s = Math.max(b0[2] / RECT.width, b0[3] / RECT.height);
+  const r = svg.getBoundingClientRect(), s = Math.max(b0[2] / r.width, b0[3] / r.height);
+  assert.equal(s, 1, 'the first view is full size: one diagram unit per pixel');
   fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
   fire(scroll, 'pointermove', { clientX: 102, clientY: 103 });
   fire(scroll, 'pointerup', { clientX: 102, clientY: 103 });
@@ -295,13 +297,13 @@ test('wheel, Zoom in, Zoom out and a pinch zoom about their anchor, between 0.25
   const base = box();
   const m = () => base[2] / box()[2];
   const zooms = (act, factor, x, y, what) => {
-    const before = box(), m0 = m(), point = at(before, x, y);
+    const before = box(), m0 = m(), point = at(before, x, y, svg.getBoundingClientRect());
     act();
     near(m(), m0 * factor, `${what}: magnification`);
-    nearAll(at(box(), x, y), point, `${what}: the diagram point under the anchor`);
+    nearAll(at(box(), x, y, svg.getBoundingClientRect()), point, `${what}: the diagram point under the anchor`);
     near(box()[2] / box()[3], base[2] / base[3], `${what}: the aspect stays`);
   };
-  const centre = [RECT.left + RECT.width / 2, RECT.top + RECT.height / 2];
+  const centre = [RECT.left + RECT.width / 2, RECT.top + RECT.height / 2]; // the visible scroll box's centre
   let prevented = null;
   zooms(() => { prevented = fire(scroll, 'wheel', { deltaY: -100, clientX: 120, clientY: 300 }); }, 1.2, 120, 300, 'wheel up');
   assert.equal(prevented, true, 'the wheel zooms instead of scrolling the page');
@@ -320,6 +322,20 @@ test('wheel, Zoom in, Zoom out and a pinch zoom about their anchor, between 0.25
   near(m(), 0.25, 'zoom out stops at 0.25');
   fire(button('fit'), 'click');
   assert.equal(svg.getAttribute('viewBox'), first, 'Fit restores the first viewBox exactly');
+});
+
+test('a large project starts at full size and zooms to 4 times it: the SVG keeps its pixel size and the box clips it', () => {
+  const tasks = Array.from({ length: 800 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Shipped ${i + 1}`, stage: 'DONE' }));
+  const { svg, button, box, first } = live(tasks);
+  const [, , w, h] = first.split(' ').map(Number);
+  assert.ok(h > 80000, `a column of 800 tasks is ${h} units tall`);
+  assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('height')], [String(w), String(h)], 'the SVG keeps its own size, one unit per pixel');
+  assert.doesNotMatch(CONNECTIONS_VIEW.style, /\.conn-graph\{[^}]*(?:width|height):/, 'no style stretches or shrinks the SVG to the box');
+  assert.match(CONNECTIONS_VIEW.style, /\.conn-scroll\.pannable\{[^}]*max-height:70vh/, 'the box clips it');
+  const pixelsPerUnit = () => svg.getBoundingClientRect().width / box()[2];
+  assert.equal(pixelsPerUnit(), 1, 'the first view draws every node at full size');
+  for (let i = 0; i < 20; i++) fire(button('in'), 'click');
+  near(pixelsPerUnit(), 4, 'the largest zoom draws a node at 4 times full size');
 });
 
 test('clicking a task highlights it, its own links and their other ends and fades the rest; again or the background clears it', () => {

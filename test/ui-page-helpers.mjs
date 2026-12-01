@@ -102,6 +102,17 @@ export async function readAt(url) {
   return readPage(new URL(url).toString());
 }
 
+// The markup outside every details element, nested ones included: what a person sees before opening a toggle.
+export function outsideDetails(html) {
+  let depth = 0, out = '';
+  for (const piece of html.split(/(<details\b[^>]*>|<\/details>)/)) {
+    if (piece.startsWith('<details')) depth += 1;
+    else if (piece === '</details>') depth -= 1;
+    else if (!depth) out += piece;
+  }
+  return out;
+}
+
 
 // Words of Help markup, counted as the reader sees them: tags dropped, the three escaped characters decoded.
 const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;

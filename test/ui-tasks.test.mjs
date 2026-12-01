@@ -85,11 +85,11 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   assert.ok(reason, 'the task waiting on a material question shows a reason');
   assert.ok(reason.length <= 100, `the reason is at most 100 characters (${reason.length})`);
   assert.ok(reason.endsWith('…'), 'the cut reason ends in an ellipsis');
-  assert.match(reason, /^Decision: Long-Question-Start/, 'the reason is the Needs you outcome and result');
+  assert.match(reason, /^waits for a decision from the owner or PO: Long-Question-Start/, 'the reason is the Needs you item as one sentence');
   assert.ok(!list.includes('Long-Question-End'), "the question's full text is absent from the list");
   assert.equal(byId['DH-2'].reason, 'claimed by codex:w2', 'a task with no Needs you item names its claimant');
   assert.equal(byId['DH-3'].reason, null, 'a READY task that waits for nobody shows no reason');
-  assert.equal(byId['DH-4'].reason, 'PO approval: Task 4');
+  assert.equal(byId['DH-4'].reason, 'waits for PO approval: Task 4');
   // The default pane is the first task that needs a person, marked selected; a project with none shows a note.
   assert.deepEqual(all.filter((r) => r.selected).map((r) => r.id), ['DH-1'], 'the first Needs you task is selected');
   assert.match(paneOf(tasks), /<h1>DH-1 Task 1<\/h1>/, 'its pane opens beside the list');
@@ -111,6 +111,8 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   assert.ok(pane.includes('grill'));
   assert.ok(pane.includes(QUESTION), 'the pane shows the full long question');
   assert.match(pane, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">\/p\/shop\/task\/DH-1<\/a>/, 'the stable link and its text stay');
+  // DH-1320: the instruction meant for agents is on neither Tasks page.
+  for (const page of [tasks, detail]) for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!page.includes(agentText), `no "${agentText}"`);
   const other = await at('/p/shop/task/DH-3');
   assert.deepEqual(rows(listOf(other)).filter((r) => r.selected).map((r) => r.id), ['DH-3'], 'the addressed task is the one selected');
   assert.ok(!paneOf(other).includes('Long-Question-End'), "another task's pane shows its own data");

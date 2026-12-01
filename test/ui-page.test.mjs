@@ -12,7 +12,7 @@ import test from 'node:test';
 import { advance, git, makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { runObject, stubArchon } from './ui-workflow-helpers.mjs';
-import { boxFor, fakeConsole, fakeEnd, helpWordProblems, install, optionsFor, output, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
+import { boxFor, fakeConsole, fakeEnd, helpWordProblems, install, optionsFor, output, outsideDetails, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -319,10 +319,18 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   const url = await pageUrl(out);
   const body = await readPage(url);
   const needs = body.slice(body.indexOf('<section class="needs-you">'), body.indexOf('</section>', body.indexOf('<section class="needs-you">')));
-  assert.ok(needs.includes('DH-2') && needs.includes('Acceptance'), 'the ACCEPTANCE task waits for acceptance');
-  assert.ok(needs.includes('DH-3') && needs.includes('PO approval'), 'the refined task waits for PO approval');
-  assert.ok(needs.includes('DH-4') && needs.includes('Decision') && needs.includes('Material-Question-Marker'), 'the material question names why it waits');
+  assert.match(needs, /DH-2<\/a> waits for acceptance by the owner: Task 2</, 'the ACCEPTANCE task waits for acceptance');
+  assert.match(needs, /DH-3<\/a> waits for PO approval: Task 3</, 'the refined task waits for PO approval');
+  // DH-1320: a decision item is one sentence naming the task, the question and who answers it.
+  const decision = /<li>(<a class="needs-task"[^>]*>DH-4<\/a>[\s\S]*?)<\/li>/.exec(needs)?.[1] ?? '';
+  assert.equal(decision.replace(/<[^>]+>/g, ''), 'DH-4 waits for a decision from the owner or PO: Material-Question-Marker', 'the decision card is one plain sentence');
   assert.match(needs, /Decisions are made in chat/, 'the page says decisions happen in chat');
+  // DH-1320: the instruction meant for agents is not on the Backlog, Board or Tasks page.
+  for (const route of ['/p/shop/backlog', '/p/shop/board', '/p/shop/tasks', '/p/shop/task/DH-4']) {
+    const page = await readAt(new URL(route, url).toString());
+    assert.ok(page.includes('Material-Question-Marker'), `${route} shows the question`);
+    for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!page.includes(agentText), `${route} has no "${agentText}"`);
+  }
   const detail = await readAt(new URL('/p/shop/task/DH-1', url).toString());
   assert.ok(detail.includes('Detail-Description-Marker &lt;b&gt;bold&lt;/b&gt;'), 'the description is escaped');
   assert.ok(detail.includes('It works'), 'the acceptance criteria render');
@@ -330,6 +338,34 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   assert.ok(detail.includes('Code-Advice-Marker'), 'the code-review advice renders');
   assert.ok(detail.includes('grill') && detail.includes('review'), 'the receipt history renders');
   assert.match(detail, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">\/p\/shop\/task\/DH-1<\/a>/, 'the detail links its stable address');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+// DH-1320: 40 tasks in one stage (IDEA), for the fold of the Backlog's stage groups.
+const ideasFixture = () => snapshot('ui-ideas', () => {
+  const p = setup(0);
+  for (let i = 1; i <= 40; i++) task(p.project, ['new', `Idea ${i}`], { as: 'claude:coord' });
+  return p;
+});
+
+test('a Backlog stage of 40 tasks shows 8 cards and folds 32 behind a toggle, and the ledger hash sits in a toggle', async (t) => {
+  const box = boxFor('fold');
+  const dir = install(ideasFixture(), { name: 'shop' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals }));
+  const body = await readPage(await pageUrl(out));
+  const group = /<section class="stage" data-stage="IDEA">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
+  const cards = (html) => (html.match(/<li class="card"/g) ?? []).length;
+  assert.equal(cards(group), 40, 'every task is still on the page');
+  assert.equal(cards(outsideDetails(group)), 8, 'at most 8 task cards show before a toggle');
+  assert.match(group, /<details[^>]*><summary>Show 32 more<\/summary>/, 'the rest fold behind "Show 32 more"');
+  const ledger = readProject(dir).ledger.slice(0, 12);
+  const visible = outsideDetails(body);
+  assert.ok(!visible.includes('Backlog at ledger'), 'the lead does not open with the ledger');
+  assert.ok(!visible.includes(ledger), 'the 12-character ledger hash is not shown outside a toggle');
+  assert.ok(body.includes(ledger), 'the ledger hash is still on the page, inside a toggle');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });

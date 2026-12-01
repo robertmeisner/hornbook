@@ -47,11 +47,13 @@ export function recordedRow(row, journal, readRecord) {
   const record = found.record;
   const start = stamp(record?.startedAt), end = stamp(record?.completedAt);
   const cost = [row.usd, record?.costUsd].find((v) => typeof v === 'number' && v > 0);
+  const run = record?.tokens?.run;
+  const tokens = [(Number(run?.input) || 0) + (Number(run?.output) || 0), row.tokens].find((v) => typeof v === 'number' && v > 0);
   return {
     run: row.run, attempt: row.attempt ?? null, workflow: record?.workflow ?? row.workflow ?? null, verdict: row.verdict, at: row.at ?? null,
     task: journal.launches.get(row.run)?.task ?? record?.provenance?.criteriaSnapshot?.id ?? null,
     durationMs: start !== null && end !== null && end >= start ? end - start : null,
-    usd: cost ?? null, record, recordStatus: found.status,
+    usd: cost ?? null, tokens: tokens ?? null, record, recordStatus: found.status,
   };
 }
 
@@ -223,7 +225,7 @@ export function buildGraph({ definition, events, run, record, now }) {
       round: ROUND.test(id) ? Number(id.match(ROUND)[2]) : null,
       deps: (Array.isArray(def.depends_on) ? def.depends_on : []).filter((x) => typeof x === 'string'),
       trigger: def.trigger_rule ?? null, when: def.when ?? null, kind: d.node?.kind ?? def.kind ?? null,
-      gate: gates.has(id) || def.kind === 'approval', pass: s.pass ?? null, max: s.max ?? def.loop?.max_iterations ?? null,
+      gate: gates.has(id) || def.kind === 'approval', pass: s.pass ?? null, passDone: s.passDone ?? null, max: s.max ?? def.loop?.max_iterations ?? null,
       provider: d.binding?.provider ?? d.provider ?? null,
       model: unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? null,
       effort: d.binding?.effort ?? d.effort ?? null, tokens: isObject(tokens) ? tokens : null,
@@ -267,45 +269,54 @@ export function duration(ms) {
 }
 const money = (usd) => (typeof usd === 'number' ? `$${usd.toFixed(usd < 1 ? 4 : 2)}` : null);
 
+const ICON = { completed: '✓', running: '◌', waiting: '⏸', failed: '✕', stopped: '■', skipped: '⊘', pending: '○' };
+const SHIELD = '<svg class="shield" viewBox="0 0 16 16" width="13" height="13" aria-label="gate" role="img" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.75 2.75 3.6v3.9c0 3.1 2.2 5.4 5.25 6.75 3.05-1.35 5.25-3.65 5.25-6.75V3.6z"/></svg>';
+const stateIcon = (state) => `<span class="s-icon i-${state}" title="${state}">${ICON[state] ?? '○'}</span>`;
+
+// One node card: status icon, name, duration and cost up front; the rest of the step's facts under `details`.
 function stepCard(n, { consoleUrl, runId }) {
-  const tok = n.tokens ? `in ${number(n.tokens.input ?? 0)}, out ${number(n.tokens.output ?? 0)}${n.tokens.cacheRead ? `, cache read ${number(n.tokens.cacheRead)}` : ''}` : 'not reported';
-  const facts = [
-    ['time', duration(n.durationMs) ?? 'not recorded'], ['provider', n.provider ?? 'none'], ['model', n.model ?? 'none'],
-    ['effort', n.effort ?? 'none'], ['tokens', tok], ['cost', money(n.cost) ?? 'not reported'],
-  ].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
+  const tok = n.tokens ? `in ${number(n.tokens.input ?? 0)}, out ${number(n.tokens.output ?? 0)}${n.tokens.cacheRead ? `, cache read ${number(n.tokens.cacheRead)}` : ''}` : 'not recorded';
+  const facts = [['provider', n.provider ?? 'none'], ['model', n.model ?? 'none'], ['effort', n.effort ?? 'none'], ['tokens', tok]]
+    .map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
   const flow = [n.deps.length ? `after ${n.deps.join(', ')}` : null, n.trigger ? `trigger ${n.trigger}` : null, n.when ? `when ${n.when}` : null].filter(Boolean).join(' · ');
   const transcript = consoleUrl ? `<a class="transcript" href="${esc(new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl))}">transcript</a>` : '';
-  const tags = [n.gate ? '<span class="tag gate">gate</span>' : '', n.kind === 'loop' || n.pass ? `<span class="tag loop">loop${n.pass ? ` pass ${n.pass}${n.max ? ` of ${n.max}` : ''}` : ''}</span>` : '',
-    n.state === 'skipped' ? '<span class="tag skipped">skipped</span>' : ''].join('');
-  return `<li class="step st-${n.state}${n.hot ? ' hot' : ''}" data-node="${esc(n.id)}" data-state="${n.state}"><div class="step-head"><span class="step-name">${esc(n.id)}</span><span class="step-state">${n.state}</span>${tags}</div>
-<dl class="facts">${facts}</dl>${n.reason ? `<p class="reason">${esc(n.reason)}</p>` : ''}${flow ? `<p class="flow">${esc(flow)}</p>` : ''}${transcript}</li>`;
+  const passes = n.pass ? `<p class="pass">pass ${n.pass}${n.max ? ` of ${n.max}` : ''}</p><div class="passes">${Array.from({ length: n.pass }, (_, i) => {
+    const state = i + 1 <= (n.passDone ?? 0) ? 'completed' : n.state === 'running' ? 'running' : n.state;
+    return `<span class="pass-row st-${state}">${stateIcon(state)} Pass ${i + 1}</span>`;
+  }).join('')}</div>` : n.kind === 'loop' ? '<p class="pass">loop</p>' : '';
+  return `<li class="step st-${n.state}${n.hot ? ' hot' : ''}" data-node="${esc(n.id)}" data-state="${n.state}"><div class="step-head">${stateIcon(n.state)}<span class="step-name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}</div>
+<p class="step-meta"><span class="dur" title="duration">${esc(duration(n.durationMs) ?? 'not recorded')}</span><span class="cost" title="cost">${esc(money(n.cost) ?? 'not recorded')}</span></p>${passes}${n.reason ? `<p class="reason">${esc(n.reason)}</p>` : ''}
+<details class="more"><summary>${esc(n.state)}</summary><dl class="facts">${facts}</dl>${flow ? `<p class="flow">${esc(flow)}</p>` : ''}${transcript}</details></li>`;
 }
 
-const lanes = (nodes, level, link) => {
-  const rows = new Map();
-  for (const n of nodes) rows.set(level.get(n.id), [...(rows.get(level.get(n.id)) ?? []), n]);
-  return [...rows.entries()].sort((a, b) => a[0] - b[0]).map(([, row]) => `<ul class="lane">${row.map((n) => stepCard(n, link)).join('')}</ul>`).join('');
+// Steps of one dependency level are one column; columns read left to right with an arrow between them.
+const ARROW = '<span class="arrow" aria-hidden="true">→</span>';
+const columns = (nodes, level, link) => {
+  const cols = new Map();
+  for (const n of nodes) cols.set(level.get(n.id), [...(cols.get(level.get(n.id)) ?? []), n]);
+  return [...cols.entries()].sort((a, b) => a[0] - b[0]).map(([at, col]) => `<ul class="level" data-level="${at}">${col.map((n) => stepCard(n, link)).join('')}</ul>`).join(ARROW);
 };
 
 export function renderGraph(graph, link) {
   const { items, level } = layout(graph.nodes);
   const out = [];
   let run = [];
-  const flush = () => { if (run.length) out.push(lanes(run, level, link)); run = []; };
+  const flush = () => { if (run.length) out.push(columns(run, level, link)); run = []; };
   for (const item of items) {
     if (item.round === undefined) { run.push(...item.nodes); continue; }
     flush();
     const counts = {};
     for (const n of item.nodes) counts[n.state] = (counts[n.state] ?? 0) + 1;
-    const open = item.nodes.some((n) => !['completed', 'skipped'].includes(n.state)) || item.round === Math.max(...graph.nodes.map((n) => n.round ?? 0));
-    out.push(`<details class="round"${open ? ' open' : ''} data-round="${item.round}"><summary>Round ${item.round} <span class="muted">${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}</span></summary>${lanes(item.nodes, level, link)}</details>`);
+    const skipped = item.nodes.every((n) => n.state === 'skipped');
+    out.push(`<details class="round${skipped ? ' all-skipped' : ''}"${skipped ? '' : ' open'} data-round="${item.round}"><summary>Round ${item.round} <span class="muted">${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}</span></summary><div class="round-body">${columns(item.nodes, level, link)}</div></details>`);
   }
   flush();
-  return `<div class="graph">${out.join('')}</div>`;
+  return `<div class="graph">${out.join(ARROW)}</div>`;
 }
 
 const taskLink = (project, id) => (typeof id === 'string' && TASK.test(id) ? `<a href="/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(id)}">${esc(id)}</a>` : '<span class="muted">no task recorded</span>');
-const runLink = (project, id, text = id.slice(0, 8)) => `<a class="run-link" href="/p/${encodeURIComponent(project.key)}/workflows/run/${encodeURIComponent(id)}">${esc(text)}</a>`;
+const runHref = (project, id) => `/p/${encodeURIComponent(project.key)}/workflows/run/${encodeURIComponent(id)}`;
+const runLink = (project, id, text = id.slice(0, 8)) => `<a class="run-link" href="${runHref(project, id)}">${esc(text)}</a>`;
 
 function notes(live) {
   const items = live.unavailable.map((u) => `<li class="unavailable">${esc(u.source)} is unavailable: ${esc(u.reason)}. Recorded history is shown.</li>`);
@@ -314,76 +325,134 @@ function notes(live) {
 }
 
 const archonLink = (ctx, text = 'Open Archon') => (ctx.consoleUrl ? `<a href="${esc(ctx.consoleUrl)}">${text}</a>` : '');
+const chip = (status) => `<span class="chip v-${esc(status)}">${esc(status)}</span>`;
+const sum = (values) => { const v = values.filter((x) => typeof x === 'number' && x > 0); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
 
-function activeCard(project, ctx, drawn, journal) {
-  const { run } = drawn;
-  const graph = buildGraph({ ...drawn, record: null, now: ctx.now });
-  const running = graph.nodes.filter((n) => ['running', 'waiting'].includes(n.state));
+// What a drawn run's events say: its round, the steps it is on, and token and cost totals over its steps.
+function summarize(drawn, ctx, record = null) {
+  const graph = buildGraph({ ...drawn, record, now: ctx.now });
+  const busy = graph.nodes.filter((n) => ['running', 'waiting'].includes(n.state));
+  const current = busy.length ? busy : graph.nodes.filter((n) => ['failed', 'stopped'].includes(n.state));
   const round = Math.max(0, ...graph.nodes.filter((n) => n.round !== null && n.state !== 'pending').map((n) => n.round));
-  const started = stamp(run.started_at);
-  const task = journal.launches.get(run.id)?.task ?? /^Backlog task (\S+)/.exec(run.user_message ?? '')?.[1] ?? null;
-  const link = { consoleUrl: ctx.consoleUrl, runId: run.id };
-  return `<article class="run active" data-run="${esc(run.id)}"><h3>${esc(run.workflow_name)} ${runLink(project, run.id)} <span class="badge">Archon: ${esc(run.status)}</span></h3>
-<p class="run-facts">Task ${taskLink(project, task)} · started ${esc(run.started_at ?? 'unknown')} · elapsed ${esc(started !== null ? duration(ctx.now - started) : 'not recorded')} · ${round ? `round ${round}` : 'no round yet'} · current step ${running.length ? esc(running.map((n) => n.id).join(', ')) : 'none running'}</p>
-${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${drawn.events.length || drawn.definition ? renderGraph(graph, link) : ''}</article>`;
+  const unread = drawn.errors.some((e) => e.source.startsWith('Archon run detail'));
+  const step = unread ? 'not read' : current.length ? current.map((n) => n.id).join(', ') : 'none running';
+  return {
+    graph, step, roundStep: round && !unread ? `Round ${round} · ${step}` : step,
+    tokens: sum(graph.nodes.map((n) => (n.tokens ? (n.tokens.input ?? 0) + (n.tokens.output ?? 0) : null))), usd: sum(graph.nodes.map((n) => n.cost)),
+  };
 }
 
-function recentTable(project, ctx, rows, liveById) {
-  if (!rows.length) return '<p class="empty">No recorded runs.</p>';
+// The table rows: active runs first (newest start first), then the journal's verdict rows (newest settled first).
+function activeRows(project, ctx, active, drawnById, journal) {
+  return active.map((run) => {
+    const drawn = drawnById.get(run.id);
+    const started = stamp(run.started_at);
+    return {
+      run: run.id, attempt: null, task: journal.launches.get(run.id)?.task ?? /^Backlog task (\S+)/.exec(run.user_message ?? '')?.[1] ?? null,
+      workflow: run.workflow_name ?? null, roundStep: drawn?.summary.roundStep ?? 'not read', elapsed: started !== null ? duration(ctx.now - started) : null,
+      verdict: run.status, tokens: drawn ? drawn.summary.tokens : 'not read', usd: drawn ? drawn.summary.usd : 'not read',
+      sub: `started ${run.started_at ?? 'not recorded'} · Archon: ${run.status}`,
+    };
+  });
+}
+const settledRows = (rows, liveById) => rows.map((r) => ({
+  run: r.run, attempt: r.attempt, task: r.task, workflow: r.workflow, roundStep: 'not read',
+  elapsed: duration(r.durationMs) ?? (r.recordStatus === 'readable' ? null : `no run record (${r.recordStatus})`), verdict: r.verdict, tokens: r.tokens, usd: r.usd,
+  sub: `settled ${r.at ?? 'not recorded'} · Archon: ${liveById.get(r.run)?.status ?? 'not listed'}`,
+}));
+
+function runsTable(project, rows, selected) {
+  if (!rows.length) return '<p class="empty">No recorded runs and no active runs.</p>';
+  const cell = (v, show = (x) => x) => (v === null || v === undefined ? 'not recorded' : v === 'not read' ? v : show(v));
   const body = rows.map((r) => {
-    const live = liveById.get(r.run);
-    return `<tr data-run="${esc(r.run)}"><td>${esc(r.at ?? 'not recorded')}</td><td>${esc(r.workflow ?? 'not recorded')}</td><td>${taskLink(project, r.task)}</td>
-<td class="verdict v-${esc(r.verdict)}">${esc(r.verdict)}</td><td>${esc(duration(r.durationMs) ?? (r.recordStatus === 'readable' ? 'not recorded' : `no run record (${r.recordStatus})`))}</td>
-<td>${esc(money(r.usd) ?? 'cost not reported')}</td><td>${live ? esc(live.status) : '<span class="muted">not listed</span>'}</td><td>${runLink(project, r.run, `${r.run.slice(0, 8)}${r.attempt ? ` attempt ${r.attempt}` : ''}`)}</td></tr>`;
+    const on = r.run === selected;
+    return `<tr data-run="${esc(r.run)}"${on ? ' class="selected" aria-selected="true"' : ''}><td>${taskLink(project, r.task)}</td>
+<td><a class="run-link" href="${runHref(project, r.run)}">${esc(r.workflow ?? 'not recorded')}</a><div class="sub">${esc(r.sub)} · ${esc(r.run.slice(0, 8))}${r.attempt ? ` attempt ${r.attempt}` : ''}</div></td>
+<td>${esc(r.roundStep)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td><td>${chip(r.verdict ?? 'not recorded')}</td>
+<td class="num">${esc(cell(r.tokens, number))}</td><td class="num">${esc(cell(r.usd, money))}</td></tr>`;
   }).join('');
-  return `<table class="runs"><thead><tr><th>Settled</th><th>Workflow</th><th>Task</th><th>Hornbook verdict</th><th>Duration</th><th>Reported USD</th><th>Archon status</th><th>Run</th></tr></thead><tbody>${body}</tbody></table>`;
+  return `<table class="runs"><thead><tr><th>Task</th><th>Workflow</th><th>Round / step</th><th>Elapsed</th><th>Verdict</th><th>Tokens</th><th>Cost</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
-export async function workflowsView(project, ctx) {
+// The panel beside the table for the selected run, with one timing bar per step (width proportional to its duration).
+function runPanel(project, { title, row, summary }) {
+  const nodes = summary?.graph.nodes ?? [];
+  const most = Math.max(0, ...nodes.map((n) => n.durationMs ?? 0));
+  const bars = nodes.map((n) => {
+    const width = most > 0 && n.durationMs !== null ? (100 * n.durationMs) / most : 0;
+    return `<li data-step="${esc(n.id)}"><span class="t-name">${esc(n.id)}</span><span class="bar"><span class="fill st-${n.state}" style="width:${width.toFixed(1)}%"></span></span><span class="t-time">${esc(n.state === 'skipped' ? 'skipped' : duration(n.durationMs) ?? 'not recorded')}</span></li>`;
+  }).join('');
+  const facts = [['Workflow', esc(row?.workflow ?? 'not recorded')], ['Current step', esc(summary ? summary.step : 'not read')], ['Elapsed', esc(row?.elapsed ?? 'not recorded')],
+    ['Verdict', chip(row?.verdict ?? 'not recorded')], ['Task', taskLink(project, row?.task)]];
+  return `<aside class="run-panel" data-panel="${esc(row?.run ?? '')}"><h2>${esc(title)}</h2><dl class="panel-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+<h3>Step timings</h3>${bars ? `<ul class="timings">${bars}</ul>` : '<p class="muted">No step timings: the step graph was not read.</p>'}</aside>`;
+}
+
+// The live reads both pages share: the journal rows, the console list, and the newest active runs drawn.
+async function readRuns(project, ctx) {
   const journal = readJournal(project.dir);
   const readRecord = runRecordReader(project.dir);
-  const rows = journal.verdicts.slice(0, limits(ctx).recent).map((v) => recordedRow(v, journal, readRecord));
+  const recorded = journal.verdicts.slice(0, limits(ctx).recent).map((v) => recordedRow(v, journal, readRecord));
   const live = await liveRuns(project, ctx, journal);
   const active = live.runs.filter((x) => ACTIVE.has(x.status)).sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
   const cache = new Map();
   const drawn = live.reader ? await Promise.all(active.slice(0, limits(ctx).drawn).map((x) => drawRun(live, x, cache))) : [];
+  const drawnById = new Map(drawn.map((d) => [d.run.id, { ...d, summary: summarize(d, ctx) }]));
   const liveById = new Map(live.runs.map((x) => [x.id, x]));
+  return { journal, readRecord, recorded, live, active, cache, drawn, drawnById, liveById };
+}
+
+function liveNote(ctx, live) {
+  if (live.legacy) return `<p class="unavailable">Live runs and step graphs are unavailable: the console is a 0.14.0 console, which this page does not read. ${archonLink(ctx)}</p>`;
+  return live.unavailable.length && !live.runs.length ? '<p class="unavailable">Live runs are unavailable; see the notes above.</p>' : '';
+}
+
+// The table with one run selected, the panel beside it and the run's step graph under both.
+function split(table, panel, graph) {
+  return `<div class="runs-split"><div class="runs-main">${table}</div>${panel}</div>${graph}`;
+}
+const graphSection = (drawn, summary, ctx, id) => `<section class="graph-section"><h2>Step graph</h2>${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${drawn.events.length || drawn.definition ? renderGraph(summary.graph, { consoleUrl: ctx.consoleUrl, runId: id }) : ''}
+<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p></section>`;
+
+export async function workflowsView(project, ctx) {
+  const { journal, recorded, live, active, drawn, drawnById, liveById } = await readRuns(project, ctx);
+  const rows = [...activeRows(project, ctx, active, drawnById, journal), ...settledRows(recorded, liveById)];
   const sources = [journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null,
     journal.unreadable ? `${journal.unreadable} unreadable journal line${journal.unreadable === 1 ? ' was' : 's were'} skipped.` : null].filter(Boolean);
-  const activeBody = live.legacy ? `<p class="unavailable">Live runs and step graphs are unavailable: the console is a 0.14.0 console, which this page does not read. ${archonLink(ctx)}</p>`
-    : live.unavailable.length && !live.runs.length ? '<p class="unavailable">Live runs are unavailable; see the notes above.</p>'
-      : active.length ? `${drawn.map((d) => activeCard(project, ctx, d, journal)).join('')}${active.length > drawn.length ? `<p class="muted">${active.length - drawn.length} more active runs are not drawn; open them in Archon.</p>` : ''}`
-        : '<p class="empty">No active runs.</p>';
+  const first = drawn[0] && drawnById.get(drawn[0].run.id);
+  const row = first && rows.find((r) => r.run === first.run.id);
+  const counts = [active.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${active.length - drawn.length} say not read, open them in Archon.` : null,
+    journal.verdicts.length > recorded.length ? `Newest ${recorded.length} of ${journal.verdicts.length} recorded runs.` : null].filter(Boolean);
+  const table = `${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${runsTable(project, rows, first?.run.id)}`;
   return `<h1>Workflows <span class="badge">${esc(project.name)}</span></h1>
-<p class="lead">Runs of this checkout, read when you load the page; reload to refresh. Hornbook's verdict, duration and cost come from the project's run journal and run records; Archon's lifecycle status is shown apart. A value that was never recorded says so. For logs, tools and controls open the run in Archon. ${archonLink(ctx)}</p>
-${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}
-<section><h2>Active runs</h2>${activeBody}</section>
-<section><h2>Recent runs <span class="badge">${rows.length}</span></h2>${journal.verdicts.length > rows.length ? `<p class="muted">Newest ${rows.length} of ${journal.verdicts.length} recorded runs.</p>` : ''}${recentTable(project, ctx, rows, liveById)}</section>`;
+<p class="lead">Run progress, verdicts and resource use of this checkout, read when you load the page; reload to refresh. A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon. A value that was never recorded says so. For logs, tools and controls open the run in Archon. ${archonLink(ctx)}</p>
+${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live)}${drawn.slice(1).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
+${first ? split(table, runPanel(project, { title: row.task ?? first.run.id.slice(0, 8), row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id)) : table}`;
 }
 
 export async function runView(project, ctx, id) {
   if (!ID.test(id)) return null;
-  const journal = readJournal(project.dir);
-  const readRecord = runRecordReader(project.dir);
+  const { journal, readRecord, recorded, live, active, cache, drawnById, liveById } = await readRuns(project, ctx);
   const settled = journal.verdicts.filter((v) => v.run === id).map((v) => recordedRow(v, journal, readRecord));
-  const live = await liveRuns(project, ctx, journal);
   const found = live.runs.find((x) => x.id === id);
-  let body;
-  if (live.legacy) body = `<p class="unavailable">The step graph is unavailable: the console is a 0.14.0 console, which this page does not read. ${archonLink(ctx)}</p>`;
-  else if (!found) body = live.unavailable.length ? '<p class="unavailable">The step graph is unavailable; see the notes above.</p>'
-    : '<p class="unavailable">Archon does not list this run for this checkout, so no step graph is drawn.</p>';
-  else {
-    const drawn = await drawRun(live, found, new Map());
-    const record = settled[0]?.record ?? null;
-    body = `${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${drawn.events.length || drawn.definition ? renderGraph(buildGraph({ ...drawn, record, now: ctx.now }), { consoleUrl: ctx.consoleUrl, runId: id }) : ''}
-<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>`;
-  }
   if (!settled.length && !found && !journal.launched.has(id)) return null;
+  const record = settled[0]?.record ?? null;
+  const drawn = drawnById.get(id) ?? (found && !live.legacy ? await drawRun(live, found, cache) : null);
+  const summary = drawn ? summarize(drawn, ctx, record) : null;
+  const rows = [...activeRows(project, ctx, active, drawnById, journal), ...settledRows(recorded, liveById)];
+  if (!rows.some((r) => r.run === id)) rows.push(...settledRows(settled, liveById));
+  const row = rows.find((r) => r.run === id);
+  if (row && summary && row.roundStep === 'not read' && ACTIVE.has(found?.status)) Object.assign(row, { roundStep: summary.roundStep, tokens: summary.tokens, usd: summary.usd });
   const first = settled[0];
+  const graph = live.legacy ? `<section class="graph-section"><h2>Step graph</h2><p class="unavailable">The step graph is unavailable: the console is a 0.14.0 console, which this page does not read. ${archonLink(ctx)}</p></section>`
+    : !found ? `<section class="graph-section"><h2>Step graph</h2>${live.unavailable.length ? '<p class="unavailable">The step graph is unavailable; see the notes above.</p>'
+      : '<p class="unavailable">Archon does not list this run for this checkout, so no step graph is drawn.</p>'}</section>`
+      : graphSection(drawn, summary, ctx, id);
+  const title = row?.task ?? first?.task ?? id.slice(0, 8);
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(id.slice(0, 8))}</p>
 <h1>${esc(first?.workflow ?? found?.workflow_name ?? 'Workflow run')} <span class="badge">${esc(id.slice(0, 8))}</span></h1>
-<p class="lead">Run ${esc(id)}. ${first ? `Hornbook verdict ${esc(first.verdict)}, duration ${esc(duration(first.durationMs) ?? 'not recorded')}, ${esc(money(first.usd) ?? 'cost not reported')}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
-${notes(live)}<section><h2>Step graph</h2>${body}</section>`;
+<p class="lead">Run ${esc(id)}. ${first ? `Hornbook verdict ${esc(first.verdict)}, duration ${esc(duration(first.durationMs) ?? 'not recorded')}, ${esc(money(first.usd) ?? 'cost not recorded')}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
+${notes(live)}${split(runsTable(project, rows, id), runPanel(project, { title, row: row ?? { run: id, workflow: found?.workflow_name, verdict: found?.status }, summary }), graph)}`;
 }
 
 // The runs section of a task detail: recorded rows only (the journal), so it never waits on the console.
@@ -408,25 +477,49 @@ export const WORKFLOW_STYLE = `
 .notes{margin:0 0 16px;padding:0;list-style:none}
 .unavailable{margin:6px 0;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:10px;font-size:14px}
 .muted{color:var(--muted);font-size:13px;font-weight:500}
-table.runs{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);font-size:14px}
-table.runs th,table.runs td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line)}
-.verdict{font-weight:650}.v-passed{color:#15803d}.v-blocked,.v-failed{color:#b91c1c}.v-paused,.v-interrupted{color:var(--warn)}
-.run{margin:0 0 22px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
-.run h3{margin:0 0 6px;font-size:16px}.run-facts{margin:0 0 12px;color:var(--muted);font-size:14px}
-.graph{display:flex;flex-direction:column;gap:10px}
-.lane{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}
-.lane+.lane::before{content:"\\2193";flex-basis:100%;color:var(--muted);line-height:1}
+.runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 18px}
+.runs-main{flex:3 1 560px;min-width:0}
+table.runs{width:100%;border-collapse:separate;border-spacing:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);font-size:14px;box-shadow:var(--shadow)}
+table.runs th,table.runs td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+table.runs th{font-size:13px;font-weight:650;color:var(--muted);white-space:nowrap}table.runs td{white-space:nowrap}table.runs td:nth-child(2){white-space:normal;min-width:220px}
+table.runs tr:last-child td{border-bottom:0}
+table.runs td.num{font-variant-numeric:tabular-nums}
+table.runs tr.selected td{background:var(--accent-soft);border-top:1px solid var(--accent);border-bottom:1px solid var(--accent)}
+table.runs tr.selected td:first-child{border-left:1px solid var(--accent);border-radius:8px 0 0 8px}table.runs tr.selected td:last-child{border-right:1px solid var(--accent);border-radius:0 8px 8px 0}
+.run-link{font-weight:600}.sub{margin-top:2px;color:var(--muted);font-size:12px}
+.chip{display:inline-block;padding:1px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted);white-space:nowrap}
+.v-passed,.v-completed{background:#dcfce7;color:#15803d}.v-running,.v-pending,.v-queued{background:var(--accent-soft);color:var(--accent)}
+.v-blocked,.v-failed{background:#fee2e2;color:#b91c1c}.v-paused,.v-interrupted{background:var(--warn-bg);color:var(--warn)}
+.verdict{font-weight:650}
+.run-panel{flex:1 1 260px;max-width:380px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.run-panel h2{margin:0 0 10px;font-size:20px}.run-panel h3{margin:16px 0 8px;padding-top:12px;border-top:1px solid var(--line);font-size:15px}
+.panel-facts{display:grid;gap:4px;margin:0;font-size:14px}.panel-facts div{display:grid;grid-template-columns:110px 1fr}.panel-facts dt{color:var(--muted)}.panel-facts dd{margin:0}
+.timings{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:13px}
+.timings li{display:grid;grid-template-columns:1fr auto;gap:0 10px}.t-name{grid-column:1/-1}.t-time{color:var(--muted);font-size:12px}
+.bar{height:8px;border-radius:999px;background:var(--panel-2);overflow:hidden;align-self:center}.bar .fill{display:block;height:100%;border-radius:999px;background:var(--accent)}
+.bar .fill.st-completed{background:#60a5fa}.bar .fill.st-failed{background:#ef4444}
+.graph-section{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.graph-section h2{margin:0 0 12px;font-size:17px}
+.graph,.round-body{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.arrow{color:var(--muted);font-size:18px}
+.level{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 details.round{border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--panel-2)}
-details.round summary{cursor:pointer;font-weight:650}
-details.round .lane{margin-top:10px}
-.step{flex:1 1 230px;max-width:360px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:10px;font-size:13px}
-.step-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.step-name{font-weight:700}.step-state{color:var(--muted)}
-.tag{padding:0 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:650}
-.tag.gate{background:var(--warn-bg);color:var(--warn)}
-.st-completed{border-left-color:#15803d}.st-running{border-left-color:var(--accent)}.st-skipped{opacity:.65;border-left-style:dashed}
-.step.hot{border-color:#b91c1c;border-left-color:#b91c1c;box-shadow:0 0 0 2px rgba(185,28,28,.18)}
-.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px;margin:8px 0 0}.facts div{min-width:0}
-.facts dt{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}
-.reason{margin:8px 0 0;font-weight:600}.flow{margin:6px 0 0;color:var(--muted);font-size:12px}
+details.round>summary{cursor:pointer;font-weight:650;margin-bottom:6px}
+details.round.all-skipped{opacity:.55;border-style:dashed}details.round.all-skipped>summary{margin:0;font-weight:500}
+.step{width:200px;padding:7px 10px;background:var(--panel);border:1px solid var(--line);border-radius:9px;font-size:12px}
+.step-head{display:flex;gap:6px;align-items:center}.step-name{font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;overflow-wrap:anywhere}
+.s-icon{flex:none;width:14px;text-align:center;font-weight:700}.gate{margin-left:auto;display:inline-flex;color:var(--muted)}
+.step-meta{display:flex;gap:12px;margin:3px 0 0 20px;color:var(--muted);white-space:nowrap}
+.st-completed.step{background:#f0fdf4;border-color:#bbf7d0}.st-completed>.s-icon,.i-completed{color:#15803d}
+.st-running.step,.st-waiting.step{background:var(--accent-soft);border-color:var(--accent)}.i-running,.i-waiting{color:var(--accent)}
+.st-skipped.step,.st-pending.step{opacity:.7}.i-failed,.i-stopped{color:#b91c1c}
+.step.hot{background:#fef2f2;border-color:#b91c1c;box-shadow:0 0 0 2px rgba(185,28,28,.18)}
+.pass{margin:4px 0 2px 20px;color:var(--accent);font-weight:650}
+.passes{display:flex;flex-direction:column;gap:2px;margin:0 0 0 20px;padding:4px;border-radius:7px;background:var(--panel)}.pass-row{display:flex;gap:6px;padding:1px 4px;border-radius:5px}.pass-row.st-running{background:var(--accent-soft)}
+.more{margin:4px 0 0 20px}.more summary{cursor:pointer;color:var(--muted)}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px;margin:6px 0 0}.facts div{min-width:0}
+.facts dt{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}
+.reason{margin:5px 0 0;font-weight:600;overflow-wrap:anywhere}.flow{margin:6px 0 0;color:var(--muted);font-size:11px}
+@media (prefers-color-scheme: dark){.v-passed,.v-completed{background:#12301e;color:#86efac}.v-blocked,.v-failed{background:#3a1616;color:#fca5a5}.st-completed.step{background:#11251a;border-color:#1f5133}.step.hot{background:#2a1414}}
 .task-runs{list-style:none;margin:0 0 8px;padding:0}.task-runs li{padding:4px 0}
 `;

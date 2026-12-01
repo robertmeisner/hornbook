@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseTask, setField, sha256, taskFileName, taskVersion } from './format.mjs';
+import { currentWorkflow } from './names.mjs';
 
 export const GRILLS = ['grill-structure', 'grill-risk'];
 
@@ -14,6 +15,27 @@ const byNumber = (a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1)
 // The files of a round's split/ folder, named and ordered as the gate named them.
 export function draftNames(dir) {
   return fs.existsSync(dir) ? fs.readdirSync(dir).sort(byNumber) : [];
+}
+
+// The split drafts a task's last groom left at its current version, as { run, count }, or null when there are none or a
+// record cannot be read: the latest node draft receipt at that version names the run, whose settled runs.jsonl line
+// (found as hb task split finds it) gives the artifacts; the run must have groomed this task, not the parent of a child
+// split from it, and its last saved round must have settled at that version.
+export function lastGroomSplit(receipts, id, version, runsFile) {
+  const run = receipts.filter((r) => r.type === 'draft' && r.run && r.actor?.kind === 'workflow-node' && r.taskVersion === version).at(-1)?.run;
+  if (!run) return null;
+  try {
+    const line = fs.readFileSync(runsFile, 'utf8').split('\n').filter((l) => l.includes(run)).map(JSON.parse)
+      .filter((r) => r.run === run && currentWorkflow(r.workflow) === 'hornbook-groom' && r.artifacts).at(-1);
+    if (JSON.parse(fs.readFileSync(path.join(line.artifacts, 'task.json'), 'utf8')).id !== id) return null;
+    const roundsDir = path.join(line.artifacts, 'rounds');
+    const n = Math.max(...fs.readdirSync(roundsDir).filter((d) => /^[1-9]\d*$/.test(d) && fs.existsSync(path.join(roundsDir, d, 'round.json'))).map(Number));
+    const round = JSON.parse(fs.readFileSync(path.join(roundsDir, String(n), 'round.json'), 'utf8'));
+    const count = round.version === version ? draftNames(path.join(roundsDir, String(n), 'split')).length : 0;
+    return count ? { run, count } : null;
+  } catch {
+    return null; // an unreadable record never blocks the approval
+  }
 }
 
 // The gate's split hash over rounds/<n>/split/: each name and its raw-byte hash, in order.

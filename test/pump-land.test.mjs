@@ -10,8 +10,8 @@ const PO = 'claude:po';
 const V = 'a'.repeat(64);
 const ONLY = 'no PO approval for the current version';
 
-function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [] } = {}) {
-  const calls = [], lines = [];
+function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [] } = {}) {
+  const calls = [], lines = [], rechecks = [];
   const heads = Object.fromEntries(verify.map((id) => [id, `${id}-head`]));
   let current = lane, readied = false;
   const status = (id) => (approval && id === approval.id
@@ -34,11 +34,17 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
     lane(sub, tasks = []) {
       calls.push(['lane', sub, ...tasks].join(' '));
       if (sub === 'status') return { lane: current?.id ?? null, steps: current?.steps ?? [] };
-      if (sub === 'prep') { current = { id: 'lane-1', steps: tasks.map((task) => ({ task, reviewedHead: heads[task] })) }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
-      if (sub === 'check') return checks.shift() ?? { ok: true, lines: [] };
+      if (sub === 'prep') { current = { id: 'lane-1', steps: tasks.map((task) => ({ task, reviewedHead: heads[task], ...(differs.length && { samePatch: !differs.includes(task) }) })) }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
+      // A recheck started beside the check settles only once the check has been called.
+      if (sub === 'check') { for (const settle of rechecks.splice(0)) settle(); return checks.shift() ?? { ok: true, lines: [] }; }
       if (sub === 'land') { const ids = current.steps.map((s) => s.task); current = null; return { ok: true, tasks: ids, integration: 'main', integrated: 'f'.repeat(40), lines: [] }; }
       if (sub === 'drop') { if (drop) throw drop; current = null; return { ok: true, lines: ['lane lane-1 removed'] }; }
       throw new Error(`unknown lane command ${sub}`);
+    },
+    laneAsync(sub) {
+      calls.push(`laneAsync ${sub}`);
+      const ids = differs.filter((id) => current?.steps.some((s) => s.task === id));
+      return new Promise((resolve) => rechecks.push(() => resolve({ ok: true, lines: ids.map((id) => `${id}: the recheck of its merge ran as run-${id}`) })));
     },
   };
   const memo = { said: new Set(), tried: new Set() };
@@ -134,4 +140,18 @@ test('a pump that re-executes on a new hb keeps --land, and a plain pump does no
   reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true }, spawn);
   reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2 }, spawn);
   assert.deepEqual(argv.map((a) => a.includes('--land')), [true, false]);
+});
+
+test('the pump rechecks while the lane is checked', async () => {
+  const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'] });
+  await p.cycle(true);
+  // The recheck starts before the check and is still pending when the check runs; land comes after both.
+  assert.deepEqual(p.calls.filter((c) => /^lane/.test(c) && c !== 'lane status'), ['lane prep DH-1 DH-2', 'laneAsync recheck', 'lane check', 'lane land']);
+  assert.ok(p.lines.indexOf('DH-2: the recheck of its merge ran as run-DH-2') < p.lines.findIndex((l) => l.startsWith('landed')), p.lines.join('\n'));
+  assert.equal(p.lines.filter((l) => l.startsWith('landed')).length, 1, p.lines.join('\n'));
+  assert.deepEqual(p.needs(), []);
+  // A lane whose merges all carry the reviewed patch starts no recheck.
+  const same = project({ verify: ['DH-1'], differs: ['DH-9'] });
+  await same.cycle(true);
+  assert.deepEqual(same.calls.filter((c) => c.startsWith('laneAsync')), []);
 });

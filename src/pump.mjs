@@ -18,7 +18,7 @@ import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
 import { ACTIVE, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, gone, journalLines, resolveTaskLaunch, runArtifactsOf, taskScript, workflowSteps } from './archon.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
-import { git, readJson, run } from './util.mjs';
+import { git, readJson, run, runAsync } from './util.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
@@ -130,7 +130,8 @@ export function launchOutcomes(project) {
 //   saveQuota(readings) -> records the readings in the project state folder
 //   outcomes() -> Map(task -> its latest deferred or launchRefused row); recordOutcome(row) appends one such row
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id }] at VERIFY in the ledger's
-//   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land or drop), or throws its refusal
+//   order; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land or drop), or throws its refusal;
+//   laneAsync(sub) -> a promise of the JSON of hb lane <sub> run as a process of its own beside the blocking lane() (recheck)
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing.
 export async function pumpCycle({ actor, builds, grooms, land = false, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
@@ -671,6 +672,18 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
 
   async function landing() {
     const quote = (e) => String(e.message).slice(0, 400);
+    // A merge whose patch differs from the reviewed one needs its independent recheck before land: after a prep (or a
+    // refresh) that made one, hb lane recheck runs as a process of its own while the blocking check runs, and land
+    // waits for both. Its lines say each task's recheck run; a recheck that failed leaves land to name what is missing.
+    const checked = async (result) => {
+      const recheck = (result.steps ?? []).some((s) => s.samePatch === false)
+        ? io.laneAsync('recheck').catch((e) => ({ ok: false, lines: [`hb lane recheck was refused: ${quote(e)}`] })) : null;
+      let check, error = null;
+      try { check = io.lane('check'); } catch (e) { error = e; }
+      for (const l of (await recheck)?.lines ?? []) say(l);
+      if (error) throw error;
+      return check;
+    };
     let lane, verifying;
     try { lane = io.lane('status'); verifying = io.verifying(); } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
     if (lane?.lane) {
@@ -705,7 +718,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     };
     if (!ids.length) { drop('no task joined the lane'); return; }
     let check;
-    try { check = io.lane('check'); } catch (e) { need(`land:check:${e.message}`, `hb lane check of ${ids.join(' ')} was refused: ${quote(e)}; the lane stays for you`); return; }
+    try { check = await checked(prep); } catch (e) { need(`land:check:${e.message}`, `hb lane check of ${ids.join(' ')} was refused: ${quote(e)}; the lane stays for you`); return; }
     if (!check.ok) {
       for (const l of check.lines ?? []) say(l);
       const suspects = (check.suspects ?? []).filter((id) => heads.has(id));
@@ -905,6 +918,10 @@ function projectIo(project, actor) {
     // hb lane itself, so each command takes the host, gates and lock a coordinator's would; a refusal throws its reason.
     lane(sub, tasks = []) {
       const r = hb(['lane', sub, ...tasks, '--json', ...(sub === 'land' ? ['--as', actor] : [])], sub === 'check' ? undefined : 30 * 60000);
+      try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+    },
+    async laneAsync(sub) {
+      const r = await runAsync(process.execPath, [HB, 'lane', sub, '--as', actor, '--json', '--project', project], { cwd: project, ...startEnv(process.env) });
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // Confirms an adjudication by the digest of the proposal just read, through hb run --check as a coordinator would.

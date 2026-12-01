@@ -97,6 +97,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
   - [Replaying recent runs under a release](guide/runs.md#replaying-recent-runs-under-a-release): `hb replay` re-derives recent runs' verdicts under a release's gates and fingerprints the differences
   - [The Workflows view in hb ui](guide/runs.md#the-workflows-view-in-hb-ui)
+  - [The run detail in hb ui](guide/runs.md#the-run-detail-in-hb-ui)
   - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
   - [Measuring task flow from ledger history](guide/runs.md#measuring-task-flow-from-ledger-history): lead and cycle time (median milliseconds), time by stage, human decision wait, work in progress and throughput, grouped by UTC day, Monday week or release, with coverage gaps
   - [Comparing token and USD usage](guide/runs.md#comparing-token-and-usd-usage)

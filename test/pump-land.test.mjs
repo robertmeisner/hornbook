@@ -1,0 +1,137 @@
+// hb pump --land (DH-1291): with the option on, a cycle records READY for a clean groom whose only missing gate is the
+// PO approval, under the PO actor test and the ledger setting pumpConfirm, and takes the tasks at VERIFY through hb lane
+// prep, check and land. The facts and the lane commands are fakes, so only the pump's decisions are under test.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { pumpCycle, reexecPump } from '../src/pump.mjs';
+
+const NOW = Date.parse('2026-12-01T12:00:00Z');
+const PO = 'claude:po';
+const V = 'a'.repeat(64);
+const ONLY = 'no PO approval for the current version';
+
+function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [] } = {}) {
+  const calls = [], lines = [];
+  const heads = Object.fromEntries(verify.map((id) => [id, `${id}-head`]));
+  let current = lane, readied = false;
+  const status = (id) => (approval && id === approval.id
+    ? { stage: 'REFINING', condition: null, gates: [{ into: 'READY', ok: false, reasons: approval.reasons ?? [ONLY] }], open: { task: approval.findings ?? [], code: [], owed: [] }, fastLane: approval.fastLane ?? null }
+    : { stage: 'VERIFY', condition: null, reviewedHead: heads[id], gates: [], open: { task: [], code: [], owed: [] }, fastLane: null });
+  const io = {
+    runs: () => runs,
+    recorded: () => new Map(),
+    brief: () => ({ claims: [], next: [], delegations, settings: { pumpConfirm: { value: pumpConfirm, source: 'default' } },
+      decisions: approval && !readied ? [{ task: approval.id, kind: 'po-approval', text: ONLY }] : [] }),
+    refining: () => [],
+    propose: () => ({ ids: [], free: 0 }),
+    claim() { throw new Error('nothing is claimed here'); },
+    start() { throw new Error('nothing starts here'); },
+    roles: (id) => ({ coordinator: PO, po: PO, version: V, material: 0, ...roles[id] }),
+    status,
+    splitDrafts: (id) => (approval?.id === id ? approval.drafts ?? null : null),
+    ready(id, version) { calls.push(`ready ${id} ${version.slice(0, 4)}`); readied = true; },
+    verifying: () => verify.map((id) => ({ id })),
+    lane(sub, tasks = []) {
+      calls.push(['lane', sub, ...tasks].join(' '));
+      if (sub === 'status') return { lane: current?.id ?? null, steps: current?.steps ?? [] };
+      if (sub === 'prep') { current = { id: 'lane-1', steps: tasks.map((task) => ({ task, reviewedHead: heads[task] })) }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
+      if (sub === 'check') return checks.shift() ?? { ok: true, lines: [] };
+      if (sub === 'land') { const ids = current.steps.map((s) => s.task); current = null; return { ok: true, tasks: ids, integration: 'main', integrated: 'f'.repeat(40), lines: [] }; }
+      if (sub === 'drop') { if (drop) throw drop; current = null; return { ok: true, lines: ['lane lane-1 removed'] }; }
+      throw new Error(`unknown lane command ${sub}`);
+    },
+  };
+  const memo = { said: new Set(), tried: new Set() };
+  const cycle = (land, actor = PO) => pumpCycle({ actor, builds: 0, grooms: 0, io, memo, now: NOW, say: (l) => lines.push(l), ...(land === undefined ? {} : { land }) });
+  return { calls, lines, cycle, lanes: () => calls.filter((c) => c.startsWith('lane ') && c !== 'lane status'), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
+}
+
+test('landing: without land no lane command runs; with land: true the task at VERIFY is prepped, checked and landed in that order', async () => {
+  const off = project();
+  await off.cycle();
+  await off.cycle(false);
+  assert.deepEqual(off.calls.filter((c) => c.startsWith('lane')), []);
+  const on = project();
+  await on.cycle(true);
+  assert.deepEqual(on.lanes(), ['lane prep DH-1', 'lane check', 'lane land']);
+  assert.equal(on.lines.filter((l) => l.startsWith('landed')).length, 1, on.lines.join('\n'));
+  assert.deepEqual(on.needs(), []);
+});
+
+test('failed check: no land, the lane is dropped, one NEEDS COORDINATOR line, and the next cycle preps only the task not held', async () => {
+  const failing = { ok: false, suspects: ['DH-2'], lines: ['test: exit 1 in 3 s; output x.log', '  not ok 1 - src/dh-2/DH-2.txt', 'repair: DH-2: its claimant codex:w2 repairs it with hb run hornbook-task --task DH-2 (printed only; nothing is started)'] };
+  const p = project({ verify: ['DH-1', 'DH-2'], checks: [failing] });
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane drop']);
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.match(p.needs()[0], /DH-2/);
+  assert.ok(p.lines.some((l) => l.includes('hb run hornbook-task --task DH-2')), p.lines.join('\n'));
+  p.calls.length = 0;
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane land']);
+  assert.equal(p.needs().length, 1);
+  // A drop that origin refuses is printed once, and the lane is never touched again by the pump.
+  const refused = project({ checks: [{ ok: false, suspects: [], lines: [] }], drop: new Error('origin holds the merge of DH-1') });
+  await refused.cycle(true);
+  await refused.cycle(true);
+  assert.deepEqual(refused.lanes(), ['lane prep DH-1', 'lane check', 'lane drop']);
+  assert.equal(refused.needs().filter((l) => l.includes('origin holds the merge of DH-1')).length, 1, refused.lines.join('\n'));
+});
+
+test('refused before the suite: an existing lane, or a task whose PO and coordinator the actor is not, gets no prep or check and one line', async () => {
+  const existing = project({ lane: { id: 'lane-old', steps: [{ task: 'DH-1' }] } });
+  await existing.cycle(true);
+  await existing.cycle(true);
+  assert.deepEqual(existing.lanes(), []);
+  assert.equal(existing.needs().length, 1, existing.lines.join('\n'));
+  assert.match(existing.needs()[0], /lane-old/);
+  const foreign = project({ verify: ['DH-1', 'DH-2'], roles: { 'DH-1': { coordinator: 'claude:other', po: 'human:robert' } } });
+  await foreign.cycle(true);
+  assert.deepEqual(foreign.lanes(), ['lane prep DH-2', 'lane check', 'lane land']);
+  const alone = project({ roles: { 'DH-1': { coordinator: 'claude:other', po: 'human:robert' } } });
+  await alone.cycle(true);
+  await alone.cycle(true);
+  assert.deepEqual(alone.lanes(), []);
+  for (const p of [foreign, alone]) {
+    assert.equal(p.needs().length, 1, p.lines.join('\n'));
+    assert.match(p.needs()[0], /DH-1 has coordinator claude:other and PO human:robert/);
+  }
+});
+
+test('approval: READY is recorded only for a clean groom whose one missing gate is the PO approval, by the PO, under pumpConfirm and land', async () => {
+  const yes = project({ verify: [], approval: { id: 'DH-5' } });
+  await yes.cycle(true);
+  await yes.cycle(true);
+  assert.deepEqual(yes.calls.filter((c) => c.startsWith('ready')), [`ready DH-5 ${V.slice(0, 4)}`]);
+  assert.deepEqual(yes.needs(), []);
+  const running = [{ id: 'r1', workflow: 'hornbook-groom', task: 'DH-5', status: 'running', stale: false, live: true, started: NOW, ended: NOW }];
+  const cases = [
+    ['another reason', { approval: { id: 'DH-5', reasons: [ONLY, 'field paths is empty'] } }],
+    ['an open material question', { approval: { id: 'DH-5' }, roles: { 'DH-5': { material: 1 } } }],
+    ['an open task finding', { approval: { id: 'DH-5', findings: [{ receipt: 'g', finding: 'F1' }] } }],
+    ['split drafts', { approval: { id: 'DH-5', drafts: { run: 'groom-run', count: 2 } } }],
+    ['a fast-lane task', { approval: { id: 'DH-5', fastLane: { selected: true } } }],
+    ['a running run', { approval: { id: 'DH-5' }, runs: running }],
+    ['a non-PO actor', { approval: { id: 'DH-5' }, roles: { 'DH-5': { po: 'human:robert' } } }],
+    ['pumpConfirm off', { approval: { id: 'DH-5' }, pumpConfirm: false }],
+    ['land off', { approval: { id: 'DH-5' } }, false],
+  ];
+  for (const [name, options, land = true] of cases) {
+    const p = project({ verify: [], ...options });
+    await p.cycle(land);
+    assert.deepEqual(p.calls.filter((c) => c.startsWith('ready')), [], name);
+    assert.equal(p.needs().filter((l) => l.includes('approve READY for DH-5')).length, 1, `${name}\n${p.lines.join('\n')}`);
+  }
+  // A PO delegate the human PO recorded approves as the PO does.
+  const delegate = project({ verify: [], approval: { id: 'DH-5' }, roles: { 'DH-5': { po: 'human:robert' } }, delegations: [{ role: 'po', delegate: PO, scope: '*', actor: 'human:robert' }] });
+  await delegate.cycle(true);
+  assert.deepEqual(delegate.calls.filter((c) => c.startsWith('ready')), [`ready DH-5 ${V.slice(0, 4)}`]);
+});
+
+test('a pump that re-executes on a new hb keeps --land, and a plain pump does not gain it', () => {
+  const argv = [];
+  const spawn = (cmd, args) => { argv.push(args); return { status: 0 }; };
+  reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true }, spawn);
+  reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2 }, spawn);
+  assert.deepEqual(argv.map((a) => a.includes('--land')), [true, false]);
+});

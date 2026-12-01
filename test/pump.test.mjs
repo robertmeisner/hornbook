@@ -7,7 +7,7 @@ import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
-import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, taskOf } from '../src/pump.mjs';
+import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, startArgs, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -26,8 +26,8 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 // `running` is what hb's own run records list as running; null when they cannot be read. `launches` is what they show
 // being launched: { tasks, unnamed }, nothing by default; a test may change it between reads. `stages` is a task's
 // stage as read again just before its groom; REFINING with no condition by default.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {}, classifications, quota = null } = {}) {
-  const calls = [], lines = [];
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {}, running = [], launches = {}, stages = {}, claimReceipts = {}, decisions = {}, classifications, quota = null, profile, checkProfile } = {}) {
+  const calls = [], lines = [], profiles = [];
   const boundStarts = [];
   let n = 0;
   const io = {
@@ -57,8 +57,9 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
       if (out.verdict !== 'running') recorded[id] = out.verdict;
       return out;
     },
-    start(workflow, task, receipt) {
+    start(workflow, task, receipt, selected) {
       calls.push(`start ${workflow} ${task}`);
+      profiles.push([workflow, task, selected]);
       if (receipt) boundStarts.push({ task, receipt });
       // An array answers the starts of that task in turn; the last answer stays.
       const given = starts[`${workflow} ${task}`];
@@ -87,10 +88,11 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
     launches: () => ({ tasks: [...(launches.tasks ?? [])], unnamed: [...(launches.unnamed ?? [])] }),
     max: () => 3,
     ...(quota && { quota: () => quota.value }),
+    ...(checkProfile && { checkProfile: (id) => { calls.push(`check-profile ${id}`); return checkProfile(id); } }),
   };
   const memo = { said: new Set(), tried: new Set() };
-  const cycle = (builds, grooms, now = NOW) => pumpCycle({ actor: ACTOR, builds, grooms, io, memo, now, say: (line) => lines.push(line) });
-  return { io, calls, lines, cycle, launches, boundStarts, needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
+  const cycle = (builds, grooms, now = NOW) => pumpCycle({ actor: ACTOR, builds, grooms, io, memo, now, profile, say: (line) => lines.push(line) });
+  return { io, calls, lines, cycle, launches, boundStarts, profiles, needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
 }
 
 test('a run message names its task in both forms hb writes, and nothing else does', () => {
@@ -1189,7 +1191,7 @@ test('a second pump for the same project is refused while the first runs, and ad
 test('hb pump names its usage, and refuses a count that is not a whole number', () => {
   const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
   const hb = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
-  assert.match(hb('pump', '--help').stdout, /^usage: hb pump --as host:name \[--builds N\] \[--grooms M\] \[--once\] \[--cycles K\]/);
+  assert.match(hb('pump', '--help').stdout, /^usage: hb pump --as host:name \[--builds N\] \[--grooms M\] \[--once\] \[--cycles K\] \[--profile <id>\]/);
   assert.match(hb('--help').stdout, /^\s+pump --as host:name/m);
   const bad = hb('pump', '--as', ACTOR, '--builds', 'many');
   assert.equal(bad.status, 1);
@@ -1381,4 +1383,79 @@ test('a paced quota keeps the classified retry unused, and it starts once the pa
   await p.cycle(1, 0);
   assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), ['start hornbook-task DH-90']);
   assert.equal(p.needs().filter((l) => l.includes('was started again')).length, 1);
+});
+
+// DH-1171: an explicit --profile reaches every fresh run the pump starts, including a build deferred to a later cycle, and is
+// refused before any claim or start once the active release stops allowing it. Existing runs are only checked or recorded.
+test('pump profile forwarding: build, groom, adjudication and a deferred build carry the one chosen profile and the original claim receipt', async () => {
+  const id = 'DH-10', actor = { id: ACTOR };
+  const brief = { claims: [], next: [] };
+  const deferred = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: 'hb: launch deferred: delivery lock held by process 10 on host for task DH-10\n' });
+  const p = fake({
+    profile: 'work', brief, ready: [id], refining: ['DH-50', 'DH-51'], free: 1, claimReceipts: { [id]: 'original' },
+    runs: [run('groom', 'groom', 'DH-50', 'completed')],
+    stages: { [id]: { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } } },
+    starts: { [`hornbook-task ${id}`]: [deferred, { run: 'run-10' }] },
+    checkProfile: () => {},
+  });
+  await p.cycle(1, 1);
+  brief.claims.push({ task: id, actor, since: at(1) });
+  brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
+  await p.cycle(1, 1);
+  assert.deepEqual(p.profiles, [
+    ['hornbook-adjudicate', 'DH-50', 'work'], ['hornbook-task', id, 'work'], ['hornbook-task', id, 'work'], ['hornbook-groom', 'DH-51', 'work'],
+  ]);
+  assert.deepEqual(p.boundStarts, [{ task: id, receipt: 'original' }], 'the deferred launch is bound to its original claim receipt');
+});
+
+test('pump profile default: without the option no profile reaches a start, so hb run selects its own default', async () => {
+  const p = fake({ ready: ['DH-10'], refining: ['DH-51'], free: 1 });
+  await p.cycle(1, 1);
+  assert.deepEqual(p.profiles.map(([workflow, task]) => `${workflow} ${task}`), ['hornbook-task DH-10', 'hornbook-groom DH-51']);
+  assert.ok(p.profiles.every(([, , selected]) => selected === undefined), JSON.stringify(p.profiles));
+  assert.equal(p.calls.some((c) => c.startsWith('check-profile')), false);
+});
+
+test('pump profile selection refusal: a profile the release stops allowing claims and starts nothing, and leaves an existing claim as it is', async () => {
+  const id = 'DH-10', actor = { id: ACTOR };
+  let allowed = true;
+  const brief = { claims: [], next: [] };
+  const deferred = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: 'hb: launch deferred: launch attempt for DH-10 may still register\n' });
+  const p = fake({
+    profile: 'work', brief, ready: [id, 'DH-11'], refining: ['DH-51'], free: 2, claimReceipts: { [id]: 'original' },
+    stages: { [id]: { stage: 'IMPLEMENTING', claim: { receipt: 'original', actor } } },
+    starts: { [`hornbook-task ${id}`]: [deferred, { run: 'run-10' }] },
+    checkProfile: (selected) => { if (!allowed) throw new Error(`provider profile "${selected}" is not allowed by release r2; allowed profiles: sub`); },
+  });
+  await p.cycle(1, 0);
+  brief.claims.push({ task: id, actor, since: at(1) });
+  brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
+  allowed = false;
+  const before = p.calls.length;
+  await p.cycle(2, 1);
+  assert.deepEqual(p.calls.slice(before), ['check-profile work'], 'one check, then no claim, no start and no fallback profile');
+  assert.deepEqual(p.profiles, [['hornbook-task', id, 'work']]);
+  assert.match(p.needs().at(-1), /this pump starts no claim or run: provider profile "work" is not allowed by release r2/);
+});
+
+test('pump profile selection refusal: hb pump refuses an unlisted profile before it takes the lock or claims', async () => {
+  const p = fake({ ready: ['DH-10'], checkProfile: (selected) => { throw new Error(`provider profile "${selected}" is not allowed by release r1; allowed profiles: sub`); } });
+  let locked = false;
+  await assert.rejects(pump(TEST_TMP, ACTOR, { profile: 'nope', builds: 1, once: true, env: {}, io: p.io, lock: async () => { locked = true; return async () => {}; }, say: () => {}, sleep: async () => {} }), /provider profile "nope" is not allowed by release r1/);
+  assert.deepEqual([locked, p.calls], [false, ['check-profile nope']]);
+});
+
+test('pump profile routing isolation: recording, answering and checking an existing run never take a profile', async () => {
+  const p = fake({ profile: 'work', runs: [run('ended-build', 'task', 'DH-80', 'completed')], checkProfile: () => {} });
+  await p.cycle(0, 0);
+  assert.deepEqual(p.calls, ['check ended-build']);
+  assert.deepEqual(p.profiles, []);
+});
+
+test('pump profile forwarding: the nested hb run of each fresh start names the chosen profile and nothing else changes', () => {
+  assert.deepEqual(startArgs('hornbook-task', 'DH-10', ACTOR, 'work'), ['run', 'hornbook-task', '--task', 'DH-10', '--as', ACTOR, '--profile', 'work']);
+  assert.deepEqual(startArgs('hornbook-groom', 'DH-10', ACTOR, 'work'), ['run', 'hornbook-groom', '--task', 'DH-10', '--as', ACTOR, '--profile', 'work']);
+  assert.deepEqual(startArgs('hornbook-adjudicate', 'DH-10', ACTOR, 'work'), ['run', 'hornbook-adjudicate', '--task', 'DH-10', '--as', ACTOR, '--subject', 'task', '--profile', 'work']);
+  // Without the option the request is the one the pump always made.
+  assert.deepEqual(startArgs('hornbook-task', 'DH-10', ACTOR), ['run', 'hornbook-task', '--task', 'DH-10', '--as', ACTOR]);
 });

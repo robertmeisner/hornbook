@@ -62,6 +62,9 @@ import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs'
 // The verified host snapshot binds this capability to its CLI and push implementation. 2: hb run routes its launch,
 // continuation and delivery to the private workflow route (DH-1074); a host with an older marker is refused for writes.
 const WORKFLOW_PUSH_GUARD = 2;
+// 1: this CLI's hb deliver forwards an explicit --profile to its fresh AI launches (DH-1171). A retained host without the
+// marker may read --profile for hb run only and would drop it here, so hb deliver refuses before handing it over.
+const DELIVER_PROFILE = 1;
 // On a private workflow route every command runs except the ones that cannot tell the two remotes apart (unroutedCommand
 // in components/backlog/lib/remotes.mjs, DH-1076). The commands that only replace or inspect the installed release
 // still run when that release is older than the split-routing marker, so a project can be moved onto a current one.
@@ -135,14 +138,16 @@ const USAGE = `hb <command> [--project dir] [--help]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
-  deliver <task> --as host:name [--admission text] [--digest sha256]  propose the fast lane or groom an unclaimed task,
+  deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>]  propose the fast lane or groom an unclaimed task,
     or resume or start delivery; confirms a weighing. Admission defaults to auto below parallel.max; the owner can
-    require typed declarations with hb task set admission declared
+    require typed declarations with hb task set admission declared. --profile picks the allowed provider profile of the
+    fresh runs this call starts (default: the first); existing runs keep theirs
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
-  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]  keep build and groom places full
+  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>]  keep build and groom places full;
+    --profile picks the allowed provider profile of every fresh run this pump starts (default: the first)
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
     pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate and hornbook-recheck
@@ -406,10 +411,10 @@ const HELP = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
-  deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256]',
+  deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
   promote: 'hb promote <task>... --to <branch>',
-  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
+  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
@@ -739,6 +744,10 @@ async function selectedHost(runId) {
 function hasWorkflowPushGuard(snapshot) {
   return fs.readFileSync(path.join(snapshot, 'bin/hb.mjs'), 'utf8').split(/\r?\n/).includes(`const WORKFLOW_PUSH_GUARD = ${WORKFLOW_PUSH_GUARD};`)
     && !splitRoutingRefusal(path.join(snapshot, 'components/backlog/lib/remotes.mjs'), 'the retained host');
+}
+
+function hostForwardsProfile(snapshot) {
+  return fs.readFileSync(path.join(snapshot, 'bin/hb.mjs'), 'utf8').split(/\r?\n/).includes(`const DELIVER_PROFILE = ${DELIVER_PROFILE};`);
 }
 
 // Only a private route needs the guard; a default-origin project hands off to its recorded host as before DH-1073.
@@ -1110,7 +1119,7 @@ const commands = {
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest });
+    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, profile: opts.profile });
     show(result);
     if (result.outcome === 'blocked') {
       process.exitCode = 1;
@@ -1151,7 +1160,7 @@ const commands = {
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    await pump(project, opts.as ?? process.env.HB_ACTOR, limits);
+    await pump(project, opts.as ?? process.env.HB_ACTOR, { ...limits, profile: opts.profile });
   },
   async run(readOnlyResult) {
     const actor = opts.as ?? process.env.HB_ACTOR;
@@ -1501,6 +1510,7 @@ if (asked) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
+    if (opts.profile !== undefined && !['run', 'deliver', 'pump'].includes(cmd)) throw new Error('--profile applies only to hb run, hb deliver and hb pump');
     if (opts.answer !== undefined && cmd !== 'run') throw new Error('--answer applies only to hb run');
     if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
     if (opts['require-step-boundary'] && cmd !== 'run') throw new Error('--require-step-boundary applies only to hb run');
@@ -1643,6 +1653,7 @@ if (asked) {
         if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');
         if (retainedDetail) await runRetainedCheck(snapshot, retainedDetail);
         else {
+          if (cmd === 'deliver' && opts.profile !== undefined && !hostForwardsProfile(snapshot)) throw new Error('the active release host cannot forward --profile to its deliveries; build and activate a release with a current builder (hb upgrade), or run hb deliver without --profile. Nothing was claimed or launched');
           if (cmd !== 'lane' || args[0] === 'land') requireWorkflowPushGuard(snapshot);
           else requireSplitHost(snapshot);
           process.exitCode = await runHost(snapshot);

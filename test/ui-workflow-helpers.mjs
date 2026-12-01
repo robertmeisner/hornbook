@@ -75,15 +75,18 @@ export const page = async (url, rel) => { const r = await get(new URL(rel, url))
 // ---- the stub Archon console ----
 
 // Serves what `state` holds. `state.requests` records every request; `state.failing` maps a path prefix to a status; `state.redirects`
-// maps a path prefix to a Location; `state.big` makes the run list longer than any cap.
+// maps a path prefix to a Location; `state.big` makes the run list longer than any cap; `state.delayMs` answers each request
+// that much later; `state.silent` drops each connection without an answer.
 export async function stubArchon(state = {}) {
   state.requests = [];
   state.codebases ??= [];
   state.runs ??= new Map();
   state.definitions ??= [];
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     state.requests.push({ method: req.method, path: url.pathname, query: url.search });
+    if (state.silent) return req.socket.destroy();
+    if (state.delayMs) await new Promise((resolve) => setTimeout(resolve, state.delayMs));
     const reply = (status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     const hit = (table) => Object.entries(table ?? {}).find(([prefix]) => url.pathname.startsWith(prefix));
     if (hit(state.redirects) && !url.searchParams.has('via')) return reply(302, '', { location: hit(state.redirects)[1] });

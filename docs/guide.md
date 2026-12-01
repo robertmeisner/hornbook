@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.305.
+Applies to builder 0.12.306.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) and [hero](assets/hero.png) together at the top, and the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg), which `node scripts/readme-graphics.mjs` generates; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -97,6 +97,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
   - [Replaying recent runs under a release](guide/runs.md#replaying-recent-runs-under-a-release): `hb replay` re-derives recent runs' verdicts under a release's gates and fingerprints the differences
   - [The Workflows view in hb ui](guide/runs.md#the-workflows-view-in-hb-ui)
+  - [The run detail in hb ui](guide/runs.md#the-run-detail-in-hb-ui)
   - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
   - [Measuring task flow from ledger history](guide/runs.md#measuring-task-flow-from-ledger-history): lead and cycle time (median milliseconds), time by stage, human decision wait, work in progress and throughput, grouped by UTC day, Monday week or release, with coverage gaps
   - [Comparing token and USD usage](guide/runs.md#comparing-token-and-usd-usage)
@@ -128,7 +129,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Roles and the skill of each role](guide/roles.md#roles-and-the-skill-of-each-role)
   - [Skills by situation](guide/roles.md#skills-by-situation)
   - [Goals and goal fit](guide/roles.md#goals-and-goal-fit)
-  - [The optimisation log](guide/roles.md#the-optimisation-log): the `hb ui` Improvements view shows it read-only beside open improvement tasks and run suggestions
+  - [The optimisation log](guide/roles.md#the-optimisation-log): the `hb ui` Improvements view shows it read-only as a table, beside run suggestions and lessons on open improvement tasks
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
 - [`guide/updating.md`](guide/updating.md): shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date) covers source releases, including the post-push command order and its approval.

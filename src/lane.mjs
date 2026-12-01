@@ -471,6 +471,13 @@ export function laneCheck(project) {
       // shortcut: matches the repository-relative path as written in the output; a reporter that prints only base names
       // finds no suspect, and the batch is halved instead.
       const suspects = failure === null ? [] : steps.filter((s) => out(project, 'diff', '--name-only', s.base, s.merge).split('\n').some((f) => f && failure.includes(f))).map((s) => s.task);
+      // Each suspect's claimant and the build that repairs it, printed and never started (DH-1291).
+      for (const id of suspects) {
+        let claimant = null;
+        // The status carries no meta: the implementer role's holder is the task's implementer field.
+        try { const s = fresh(project, ['status', id, '--json']); claimant = s.claim?.actor?.id || s.roles?.implementer?.holder || null; } catch { /* named as unrecorded */ }
+        lines.push(`repair: ${id}: ${claimant ? `its claimant ${claimant}` : 'no claimant is recorded; its coordinator'} repairs it with hb run hornbook-task --task ${id} (printed only; nothing is started)`);
+      }
       lines.push(ok ? `the checks passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`
         : k ? `the checks failed on ${short(candidate)}, which ${on(lane)} already holds, so the lane cannot be split; fix the cause and run hb lane check again, or give each task's receipt up with hb lane drop --give-up <task> --as <coordinator>`
         : lane.steps.length === 1 ? 'the checks failed on the lane head ' + short(candidate) + '; nothing is pushed. ' + singletonFailureAdvice(lane.steps[0].task)

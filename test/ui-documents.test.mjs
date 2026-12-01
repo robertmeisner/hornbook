@@ -304,3 +304,46 @@ test('the Documents view keeps serving the commit pinned when the page started',
   assert.deepEqual(docLinks((await page.get('/p/shop/docs')).body), ['README.md'], 'a later document is not listed');
   assert.equal((await page.get('/p/shop/docs/docs/late.md')).status, 404);
 });
+
+// DH-1266: the index is a list of document rows under the group headings, and a document opens in a reader beside a
+// list of its own group's documents.
+test('the index lists each document as one row under its group heading', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, { 'README.md': '# Readme\n', 'docs/guide.md': GUIDE, 'docs/guide/runs.md': '# Runs\n', 'docs/guide/maintainers.md': '# Maintainers\n' });
+  const page = await start(t, [dir], box());
+  const list = (await page.get('/p/shop/docs')).body;
+  const first = list.indexOf('<h2>Start here</h2>');
+  const topics = list.indexOf('<h2>Guide topics</h2>');
+  assert.ok(first >= 0 && topics > first, 'the groups keep their headings and order');
+  const rows = (html) => [...html.matchAll(/<li class="doc-row"><a href="([^"]*)">[^<]*<\/a><\/li>/g)].map((m) => decodeURIComponent(m[1].slice('/p/shop/docs/'.length)));
+  assert.deepEqual(rows(list.slice(first, topics)), ['README.md', 'docs/guide.md'], 'each start document is one row under Start here');
+  assert.deepEqual(rows(list.slice(topics)), ['docs/guide/maintainers.md', 'docs/guide/runs.md'], 'each topic is one row under Guide topics');
+});
+
+test('a document opens in a reader beside the list of its own group', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, { 'README.md': '# Readme\n', 'docs/guide.md': GUIDE, 'docs/guide/runs.md': '# Runs\n' });
+  const page = await start(t, [dir], box());
+  const body = (await page.get('/p/shop/docs/docs/guide.md')).body;
+  const reader = body.match(/<div class="reader">(<nav class="doc-nav" aria-label="Documents">[\s\S]*?<\/nav>)\s*<article class="doc">[\s\S]*?<\/article><\/div>/);
+  assert.ok(reader, 'the reader holds the document list and then the article');
+  const nav = reader[1];
+  assert.ok(hrefs(nav).includes('/p/shop/docs'), 'the list links back to all documents');
+  assert.deepEqual(docLinks(nav), ['README.md', 'docs/guide.md'], 'the list holds the documents of the same group only');
+  assert.match(nav, /<a href="\/p\/shop\/docs\/docs\/guide\.md" aria-current="page">/, 'the open document is marked');
+  assert.equal((nav.match(/aria-current/g) ?? []).length, 1);
+  assert.match(article(body), /<h1 id="guide-title">Guide Title<\/h1>/, 'the article is the rendered document');
+});
+
+test('the new view rules take their colours from the shell variables only', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, { 'README.md': '# Readme\n' });
+  const page = await start(t, [dir], box());
+  const style = (await page.get('/p/shop/docs')).body.match(/<style>([\s\S]*?)<\/style>/)[1];
+  const rules = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  for (const cls of ['doc-row', 'doc-nav', 'reader', 'record-more']) {
+    const own = rules.filter((m) => new RegExp(`\\.${cls}(?![\\w-])`).test(m[1])).map((m) => m[2]).join(';');
+    assert.match(own, /var\(--/, `.${cls} rules use the shell's colour variables`);
+    assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgba?\(/i, `.${cls} rules hold no colour literal`);
+  }
+});

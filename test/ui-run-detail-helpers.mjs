@@ -122,8 +122,9 @@ export async function detailFixture() {
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }], version: '0.17.1' });
   const out = output();
   const signals = new EventEmitter();
-  openUi([dir], optionsFor(b, out, { signals, port: stub.port, extra: { now: () => new Date(T0 + 900000) } })).catch(() => {});
+  // The page ends its start reads when it stops (DH-1285), so close waits for that end before the stub goes.
+  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, extra: { now: () => new Date(T0 + 900000) } })).catch(() => {});
   f.url = await pageUrl(out);
-  f.close = () => { signals.emit('SIGTERM'); return stub.close(); };
+  f.close = async () => { signals.emit('SIGTERM'); await ran; return stub.close(); };
   return f;
 }

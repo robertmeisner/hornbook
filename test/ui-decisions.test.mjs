@@ -180,7 +180,7 @@ test('channel-only decisions and answers to an earlier task version show from th
     const html = await read('/p/shop/decisions');
     assert.equal(html, before, 'the page keeps its pinned revision');
     assert.ok(!html.includes('after-the-pin'));
-    const declined = html.match(/<li class="record decision-row"><span class="type">PO decline<\/span>[\s\S]*?<\/li>/)[0];
+    const declined = html.match(/<li class="record decision-row"><details class="record-more"><summary><span class="type">PO decline<\/span>[\s\S]*?<\/li>/)[0];
     assert.ok(declined.includes('Channel: chat: alpha not yet &lt;b&gt;please&lt;/b&gt;'), 'a decision with no said person shows its stored channel text, escaped');
     assert.ok(declined.includes('recorded by human:ann') && !declined.includes('said:'));
     const answer = html.match(/<li class="record answer">(?:(?!<\/li>)[\s\S])*which option\?[\s\S]*?<\/li>/)[0];
@@ -252,5 +252,32 @@ test('DH-1285: the Decisions list shows 100 receipt rows a page, newest first, w
     const third = await read('/p/shop/decisions?page=3');
     assert.deepEqual(channels(third), Array.from({ length: 50 }, (_, i) => 49 - i), 'the last page holds the last 50 rows');
     assert.ok(!hrefs(third).some((h) => h.includes('?page=')), 'the last page links no further page');
+  });
+});
+
+test('each receipt row is one summary line that opens to the words, source and task version', async () => {
+  const p = ledgerFixture('alpha');
+  await withPage([install(p, 'shop')], async (read) => {
+    const rows = [...section(await read('/p/shop/decisions'), 'Approvals, acceptances, rejections and answers').matchAll(/<li class="record [^"]*">([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+    assert.equal(rows.length, 6, 'every approval, acceptance, rejection, decline and answer is a row');
+    const hidden = {
+      'alpha approve &lt;i&gt;now&lt;/i&gt; &amp; go': 1, 'alpha accepted, thank you': 1, 'alpha not like this': 1, 'chat 2026-11-27 (synthetic)': 2,
+      'chat 2026-11-27 (synthetic, bob)': 1, 'alpha not yet &lt;b&gt;please&lt;/b&gt;': 1, 'alpha which option?': 1, 'alpha nothing more to do': 1, 'task version ': 5,
+    };
+    const seen = Object.fromEntries(Object.keys(hidden).map((k) => [k, 0]));
+    for (const row of rows) {
+      const m = /^<details class="record-more"><summary>([\s\S]*?)<\/summary>([\s\S]*)<\/details>$/.exec(row);
+      assert.ok(m, `the row is a closed details element: ${row}`);
+      const [, summary, more] = m;
+      assert.match(summary, /<span class="type">[^<]+<\/span>/, 'the summary names the kind');
+      assert.match(summary, /href="\/p\/shop\/task\/DH-\d"/, 'the summary links the task');
+      assert.match(summary, /<span class="who">20\d\d-\d\d-\d\dT[\d:.]+Z<\/span>/, 'the summary shows the time');
+      assert.match(summary, /recorded by /, 'the summary names who recorded it');
+      for (const text of Object.keys(hidden)) {
+        assert.ok(!summary.includes(text), `the summary does not show ${text}`);
+        if (more.includes(text)) seen[text] += 1;
+      }
+    }
+    for (const [text, n] of Object.entries(hidden)) assert.ok(seen[text] >= n, `${text} shows in ${n} opened row(s), got ${seen[text]}`);
   });
 });

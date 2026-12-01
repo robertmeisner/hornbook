@@ -99,8 +99,8 @@ const send = (res, status, body, method) => {
 const PAGE_IDS = ['task', 'decision'];
 
 // DH-1259: the top bar's running counter: the active runs of every named project from one console read, bounded by
-// `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter absent, when the console
-// cannot be read; a project with no registered codebase counts none.
+// `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter reads `running unknown`, when
+// the console cannot be read, and that null is never reused (DH-1271); a project with no registered codebase counts none.
 const COUNT_REUSE_MS = 15000;
 function runningCount(state) {
   const now = state.now().getTime();
@@ -112,7 +112,9 @@ function runningCount(state) {
     .catch(() => null);
   const late = new Promise((resolve) => { setTimeout(resolve, state.countMs, null).unref(); });
   const value = Promise.race([count, late]);
-  state.running = { at: now, value };
+  const entry = { at: now, value };
+  state.running = entry;
+  value.then((n) => { if (n === null && state.running === entry) state.running = null; });
   return value;
 }
 
@@ -167,7 +169,7 @@ export async function openUi(named = [], options = {}) {
     consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
-    consoleWaitMs = 5000, pollMs = 50, countMs = 500,
+    consoleWaitMs = 5000, pollMs = 50, countMs = 3000,
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');

@@ -2,9 +2,11 @@
 // check is a trivial command. Fixture evidence only. This file holds the prepare and split cases.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { git, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
 import { targetLock, withLock } from '../src/integrate.mjs';
 
@@ -82,6 +84,7 @@ test('a lane head with no proof of its own runs the full tier, never the afterFi
   // Only the lane's own passing result for this head is proof: it is kept, and nothing else is run again.
   assert.equal(laneCheck(p.project).reused, true);
   assert.deepEqual([checksRun(p), fs.existsSync(marker)], [1, false]);
+  assert.equal(laneDrop(p.project).ok, true);
 });
 
 test('different words of one long line are merged word by word; the batch lands only once the reviewer has recorded a recheck of that merge', () => {
@@ -133,7 +136,10 @@ test('a conflict in a code file is never merged word by word: the task is left o
   const status = laneStatus(p.project);
   assert.deepEqual([status.steps.map((s) => s.task), git(status.worktree, 'status', '--porcelain')], [['DH-1'], '']);
   assert.ok(status.lines.join('\n').includes(`DH-2: left out, app.mjs conflict; hand-off for its claimant: ${record}`));
+  // DH-1254: the lane worktree lies in the test's own folder, and a dropped lane leaves nothing in the temporary folder.
+  assert.ok(status.worktree.startsWith(TEST_TMP + path.sep), status.worktree);
   assert.equal(laneDrop(p.project).ok, true);
+  assert.deepEqual(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('hb-lane')), []);
   untouched(p, before);
 });
 

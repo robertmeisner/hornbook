@@ -38,6 +38,14 @@ test('isolatedEnv puts the home, XDG and hb folders and an empty global Git conf
   assert.ok(isolatedEnv({}, dir).HB_TEST_REAL_HOME, 'the account profile is used when nothing is set');
 });
 
+test('isolatedEnv points TMPDIR, TMP and TEMP at a folder under the folder it is given, so os.tmpdir() goes with it (DH-1254)', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-tmp-'));
+  const env = isolatedEnv({ TMPDIR: '/tmp', TMP: '/tmp', TEMP: '/tmp' }, dir);
+  const tmp = path.join(dir, 'iso-tmp');
+  assert.deepEqual([env.TMPDIR, env.TMP, env.TEMP], [tmp, tmp, tmp]);
+  assert.ok(fs.statSync(tmp).isDirectory());
+});
+
 test('isolatedEnv gives a new repository the hooks and info folders and none of the sample hooks', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-template-'));
   const env = isolatedEnv({ PATH: process.env.PATH }, dir);

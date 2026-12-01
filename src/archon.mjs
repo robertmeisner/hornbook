@@ -32,7 +32,7 @@ import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAto
 import { archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, planProviderRegistration, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
-import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon } from './task-launch.mjs';
+import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
@@ -1067,6 +1067,19 @@ export function profileOf(project, runId) {
   return null;
 }
 
+// What a stopped run needs before a quota handoff may hold or continue it (DH-1173): a managed task workflow launched with a
+// provider profile, bound to a task, not protected or integration, and for a build with its host launch proof. `eligible`
+// false leaves the run its ordinary recovery. Shared by the custody claim and the handoff, so they cannot disagree.
+export const HANDOFF_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck'];
+export function handoffBase(project, runId, detail) {
+  const workflow = currentWorkflow(detail?.workflow_name);
+  const proof = deliveryLaunchOf(project, runId);
+  const protectedRun = /--hb-protected-recheck/.test(detail?.user_message ?? '') || workflow === 'hornbook-integrate';
+  const profile = profileOf(project, runId)?.id ?? null;
+  const task = proof?.task ?? taskIdInRun(detail?.user_message);
+  return { workflow, proof, protectedRun, profile, task, eligible: HANDOFF_WORKFLOWS.includes(workflow) && !protectedRun && !!profile && !!task && (workflow !== 'hornbook-task' || !!proof) };
+}
+
 // The Claude config folder a run recorded at launch, from the first journal line that names one: a resume appends lines of
 // its own, and the original launch decides. Null for a run of a release that does not apply, or recorded before this existed.
 export function claudeConfigOf(project, runId) {
@@ -1448,7 +1461,7 @@ async function observeQuotaStopLocked(project, runId, { read = archonJson, detai
   // A run that ended on a verified quota stop of a team that opted in to failover is claimed before anything settles it
   // (DH-1173). A run that is paused, or that the engine still reports as resumable, keeps its own recovery.
   const ended = history.findLast((h) => h.complete && String(h.occurrence).startsWith('failed:'));
-  if (ended && probe?.id === runId && probe.status === 'failed' && !resumableFailure(probe) && custodyOf(journalLines(project), runId)?.occurrence !== ended.occurrence && failoverOpted(project) === true) {
+  if (ended && probe?.id === runId && probe.status === 'failed' && !resumableFailure(probe) && custodyOf(journalLines(project), runId)?.occurrence !== ended.occurrence && failoverOpted(project) === true && handoffBase(project, runId, probe).eligible) {
     writeDeliveryLine(project, { run: runId, quotaCustody: { occurrence: ended.occurrence, state: 'held' }, at: now() });
   }
   return history;

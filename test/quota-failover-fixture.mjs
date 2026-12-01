@@ -54,14 +54,14 @@ export function quotaProject({ failover = true, warm = null } = {}) {
   const origin = (id = 'DH-1') => git(p, 'ls-remote', 'origin', `refs/heads/hb/task/${id}`).split(/\s/)[0];
   // A failed build whose last pass ended on one typed provider usage-limit failure, with uncommitted edits in its checkout.
   let n = 0;
-  const failedBuild = ({ dirty = true } = {}) => {
+  const failedBuild = ({ dirty = true, profile = true, workflow = 'hornbook-task' } = {}) => {
     n += 1;
     const run = `00000000-0000-4000-8000-${String(n + 500).padStart(12, '0')}`;
     const wt = path.join(root, `wt-${n}`);
     git(p, 'fetch', '-q', 'origin');
     git(p, 'worktree', 'add', '-q', '--detach', wt, 'origin/hb/task/DH-1');
     fs.mkdirSync(path.join(wt, 'src/dh-1'), { recursive: true });
-    fs.writeFileSync(path.join(wt, 'src/dh-1/first.txt'), 'committed\n');
+    fs.writeFileSync(path.join(wt, 'src/dh-1/first.txt'), `committed ${n}\n`);
     git(wt, 'add', '-A', 'src');
     git(wt, 'commit', '-qm', 'run commit');
     const head = git(wt, 'rev-parse', 'HEAD');
@@ -69,19 +69,21 @@ export function quotaProject({ failover = true, warm = null } = {}) {
     const branch = `hb/hornbook-task-${n}`;
     git(p, 'branch', branch, head);
     const baseline = git(p, 'rev-parse', 'origin/hb/task/DH-1');
-    fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run, workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch } })}\n`);
+    // The launch profile, as the host journal line and provenance.json both record it: the proof a quota stop needs to be complete.
+    const launched = { id: 'first', variant: 'v1', accounts: [{ provider: 'claude', mode: 'config-dir', reference: path.join(root, 'acct-first'), accountId: 'acct-1' }] };
+    fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run, workflow, ...(workflow === 'hornbook-task' && { deliveryLaunch: { task: 'DH-1', branch } }), ...(profile && { profile: launched }) })}\n`);
     const art = path.join(root, 'arch/artifacts/runs', run);
     fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
-    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ branch, task: 'Backlog task DH-1 (version x): Task', release: 'test', lockFingerprint, builder, baseline }));
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ branch, task: 'Backlog task DH-1 (version x): Task', release: 'test', lockFingerprint, builder, baseline, ...(profile && { profile: launched }) }));
     const event = (id, type, step, data = {}) => ({ id, workflow_run_id: run, event_type: type, step_name: step, data, created_at: '2026-12-01T09:00:00.000Z' });
     const detail = {
-      id: run, workflow_name: 'hornbook-task', status: 'failed', user_message: 'Backlog task DH-1 (version x): Task', working_path: wt, checkout_baseline: { commit: baseline },
+      id: run, workflow_name: workflow, status: 'failed', user_message: 'Backlog task DH-1 (version x): Task', working_path: wt, checkout_baseline: { commit: baseline },
       transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [], metadata: {},
       events: [event('ev-q1', 'node_failed', 'implement', { provider_failure: { class: 'quota_exhausted', evidence: 'synthetic usage limit' } }), event('ev-q2', 'workflow_failed', null, { exit_reason: 'failed' })],
       nodes: [{ nodeId: 'implement', state: 'failed', execution: { path: 'implement', runId: run, binding: { provider: 'claude' } } }],
     };
     fs.writeFileSync(fixture, JSON.stringify(detail));
-    fs.writeFileSync(`${fixture}.run`, JSON.stringify({ id: run, workflow_name: 'hornbook-task', status: 'failed', user_message: detail.user_message, metadata: { execution_owner: { host: os.hostname(), pid: process.pid }, workflow_source: { origin: p } } }));
+    fs.writeFileSync(`${fixture}.run`, JSON.stringify({ id: run, workflow_name: workflow, status: 'failed', user_message: detail.user_message, metadata: { execution_owner: { host: os.hostname(), pid: process.pid }, workflow_source: { origin: p } } }));
     return { run, wt, branch, head, detail };
   };
   // The four things the settlement must not move while custody is unproved: the checkout (files, index and HEAD), the run
@@ -94,5 +96,5 @@ export function quotaProject({ failover = true, warm = null } = {}) {
     runBranch: git(p, 'rev-parse', r.branch),
     origin: origin(),
   });
-  return { p, root, home, hb, journal, origin, failedBuild, snapshot, fixture };
+  return { p, root, home, env, hb, journal, origin, failedBuild, snapshot, fixture };
 }

@@ -1,9 +1,10 @@
 // The production side of the quota handoff (DH-1173): the facts, locks, settlement and launch that handoffQuota (the
 // orchestrator in quota-failover.mjs) is given. It imports Archon and the detached launcher, so the callers that start a
 // run (hb run --handoff, hb deliver, hb pump) use it and archon.mjs itself never does.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { activeRelease, archonJson, checkRun, deliveryLaunchOf, failoverOpted, journalLines, profileOf, quotaStopsFor, STATUS_READ_MS, taskScript, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
+import { activeRelease, archonJson, checkRun, deliveryLaunchOf, failoverOpted, handoffBase, journalLines, messagePointer, quotaStopsFor, readRunInput, recordedFullMessage, runArtifactsOf, STATUS_READ_MS, taskScript, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
 import { launchDetached } from './detach.mjs';
 import { currentWorkflow } from './names.mjs';
 import { parseNodes, providerProfileFacts } from './models.mjs';
@@ -29,6 +30,22 @@ const inputsOf = (workflow, detail) => {
   const [task, subject, target] = words(detail.user_message);
   return { task: taskIdInRun(detail.user_message) ?? task ?? null, subject: workflow === 'hornbook-groom' || workflow === 'hornbook-task' ? undefined : subject, target: workflow === 'hornbook-recheck' ? target : undefined };
 };
+
+// The whole message of a run: a file-route run's recorded message is only a pointer (its path differs per run), so the copy the
+// provenance gate kept in the run's artifacts, or the file itself while its bytes still match the pointer, stands in for it.
+function fullMessage(detail, runId) {
+  const text = String(detail?.user_message ?? '');
+  const pointer = messagePointer(text);
+  if (!pointer) return text;
+  const artifacts = runArtifactsOf(detail, runId);
+  const copy = artifacts ? recordedFullMessage(artifacts, text) : null;
+  if (copy !== null) return copy;
+  try {
+    const bytes = fs.readFileSync(pointer.file);
+    if (createHash('sha256').update(bytes).digest('hex') === pointer.sha256) return bytes.toString('utf8');
+  } catch { /* the file is gone: the pointer alone is all there is */ }
+  return text;
+}
 
 const readDetail = (project, runId) => withRunHome(project, runId, () => archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS));
 
@@ -56,18 +73,17 @@ export function handoffIo(project, runId, { actor, admit = () => null, launch = 
     if (detail?.id !== runId) throw new Error(`run ${runId} cannot be read from its engine home`);
     const workflow = currentWorkflow(detail.workflow_name);
     const { release, roster } = rosterOf(project);
-    const proof = deliveryLaunchOf(project, runId);
+    const base = handoffBase(project, runId, detail);
+    const { proof, protectedRun, profile } = base;
     const inputs = inputsOf(workflow, detail);
-    task = proof?.task ?? inputs.task;
-    const protectedRun = /--hb-protected-recheck/.test(detail.user_message ?? '') || workflow === 'hornbook-integrate';
-    const profile = profileOf(project, runId)?.id ?? null;
+    task = base.task ?? inputs.task;
     return {
       status: detail.status, workflow, task, profile, roster, release, proof,
       pause: detail.status === 'paused' && detail.metadata?.wait ? detail.metadata.wait : null,
       resumable: detail.metadata?.resumable === true || (detail.status !== 'paused' && detail.metadata?.wait != null && typeof detail.metadata.wait === 'object'),
       other: otherCauses(rows(), runId, detail, entryOf()),
       inputs,
-      binding: protectedRun || !profile || !task ? null : bindingOf({ workflow, task, message: inputMessage(detail.user_message), proof, ...inputs }),
+      binding: base.eligible ? bindingOf({ workflow, task, message: inputMessage(fullMessage(detail, runId)), proof, ...inputs }) : null,
     };
   };
   return {
@@ -125,7 +141,9 @@ export function handoffIo(project, runId, { actor, admit = () => null, launch = 
     async launch({ profile, source }) {
       const facts = detail && { workflow: currentWorkflow(detail.workflow_name), ...inputsOf(currentWorkflow(detail.workflow_name), detail) };
       if (!facts) throw Object.assign(new Error('the source run was not read'), { noStart: true });
-      const out = await launch(project, facts.workflow, '', { task: facts.task, actor, subject: facts.subject, head: facts.target, profile, quotaSource: source, reserved: true });
+      // A groom's own notes are its input: the successor is launched with them, as the source's first Run input note.
+      const notes = facts.workflow === 'hornbook-groom' ? readRunInput(fullMessage(detail, runId)) : null;
+      const out = await launch(project, facts.workflow, notes?.[0] ?? '', { task: facts.task, actor, subject: facts.subject, head: facts.target, profile, quotaSource: source, reserved: true });
       if (out?.error) throw Object.assign(new Error(out.error), { noStart: out.deferred === true });
       if (out?.noWork) throw Object.assign(new Error(out.noWork.message ?? 'nothing to launch'), { noStart: true });
       return { run: out?.started?.run ?? null };
@@ -137,7 +155,7 @@ export function handoffIo(project, runId, { actor, admit = () => null, launch = 
       const proof = deliveryLaunchOf(project, run);
       const inputs = inputsOf(workflow, now);
       const task = proof?.task ?? inputs.task;
-      return { ...bindingOf({ workflow, task, message: inputMessage(now.user_message), proof, ...inputs }) };
+      return { ...bindingOf({ workflow, task, message: inputMessage(fullMessage(now, run)), proof, ...inputs }) };
     },
   };
 }

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { selectSuccessor, bindingOf, handoffQuota, handoffsOf, launchesOf, verifyStart } from '../src/quota-failover.mjs';
@@ -8,6 +9,8 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import { TEST_TMP } from './temp-root.mjs';
 import { quotaProject } from './quota-failover-fixture.mjs';
+import { handoffIo } from '../src/quota-handoff.mjs';
+import { runInputLine } from '../src/archon.mjs';
 
 // A roster of four profiles in allowed order. `b` shares a's Claude pool under another reference, `c` is another class,
 // `d` is the first that is genuinely free. Accounts are the non-secret routes resolveAccounts returns.
@@ -169,6 +172,53 @@ function world(s, { workflow = 'hornbook-task', roster = rosterFor(workflow), pr
   };
 }
 const seed = (s, ...rows) => s.rows.push(...rows);
+
+test('quota custody hold: a run the handoff could not continue is not held; integration or a run with no launch profile keeps ordinary settlement', () => {
+  const t = quotaProject({ failover: true });
+  for (const variant of [{ profile: false }, { workflow: 'hornbook-integrate' }]) {
+    const run = t.failedBuild(variant);
+    const done = t.hb('run', '--check', run.run, '--as', 'claude:coord', '--json');
+    assert.ok(!t.journal().some((r) => r.run === run.run && r.quotaCustody), `${JSON.stringify(variant)}: no custody claim is written`);
+    assert.ok(!done.out?.recorded?.custody, `${JSON.stringify(variant)}: settlement is not deferred`);
+  }
+  // The unprofiled build settles as it always did: its verdict is recorded and its work delivered.
+  const plain = t.failedBuild({ profile: false });
+  const settled = t.hb('run', '--check', plain.run, '--as', 'claude:coord', '--json');
+  assert.equal(settled.out.recorded.delivery.outcome, 'pushed');
+  assert.ok(t.journal().some((r) => r.run === plain.run && r.verdict));
+});
+
+// The production launch of a groom: the source's own notes go to the successor, whichever route recorded the message.
+for (const route of ['command-line', 'file']) {
+  test(`quota handoff: a groom successor is launched with the source's notes (${route} route)`, async () => {
+    const t = quotaProject({ failover: true });
+    const run = t.failedBuild({ workflow: 'hornbook-groom' });
+    const message = `DH-1\n${runInputLine(['focus on the public API'])}`;
+    const detail = JSON.parse(fs.readFileSync(t.fixture, 'utf8'));
+    if (route === 'file') {
+      const sha = createHash('sha256').update(message).digest('hex');
+      fs.writeFileSync(path.join(t.root, 'arch/artifacts/runs', run.run, 'message.md'), message);
+      detail.user_message = `DH-1\nRun message: sha256 ${sha} at ${path.join(t.root, 'gone/hb-run-message-x/message.md')}`;
+    } else detail.user_message = message;
+    fs.writeFileSync(t.fixture, JSON.stringify(detail));
+    const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+    Object.assign(process.env, { HB_HOME: t.env.HB_HOME, NODE_OPTIONS: t.env.NODE_OPTIONS });
+    try {
+      const calls = [];
+      const io = handoffIo(t.p, run.run, { actor: 'claude:coord', launch: async (...args) => { calls.push(args); return { started: { run: 'x' } }; } });
+      const facts = io.facts();
+      assert.equal(facts.binding.kind, 'groom');
+      await io.launch({ profile: 'second', source: { run: run.run } });
+      assert.equal(calls[0][1], 'hornbook-groom');
+      assert.equal(calls[0][2], 'focus on the public API', 'the successor gets the source notes, not an empty message');
+      assert.equal(calls[0][3].task, 'DH-1');
+      // The message hb builds for that launch is the source's own input line, so the binding digest agrees.
+      assert.equal(`DH-1\n${runInputLine([calls[0][2]])}`, message);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+  });
+}
 
 test('quota handoff: each managed workflow starts one successor whose start matches the verified source binding', async () => {
   for (const workflow of WORKFLOWS) {

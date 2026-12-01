@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { guardActivation } from './activation.mjs';
+import { takeActivationLock } from './task-launch.mjs';
 import { claudeConfig, namedFolder } from './claude-config.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
@@ -505,6 +506,9 @@ export function activate(project, id, { force = false, action = 'activate', igno
     throw new Error(`release ${id} was built by hb ${hbId(found.release.builder)}, which is newer than this hb ${hbId(by)}; nothing was written. Update hb itself first (${how}${clone ? '' : '; hb --version checks it'}), then run this again`);
   }
   guardPayloadRouting(project, found.dir, id);
+  // The project launch reservation, from before the run scan until the switch and the pending cleanup are done (DH-1173).
+  const releaseLaunch = takeActivationLock(project);
+  try {
   const unreadRuns = guardActivation(project, { ignoreUnreadableRuns });
   const { release, dir } = found;
   const state = stateName(project);
@@ -565,6 +569,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
   fs.rmSync(pendingFile(project));
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),
     forced: kept ? { kept: path.relative(project, kept).replaceAll('\\', '/'), ...forced } : null };
+  } finally { releaseLaunch(); }
 }
 
 // What --force did to edited harness files, for the person: each path replaced or removed, and where the edits are kept.

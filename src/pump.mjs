@@ -19,6 +19,7 @@ import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, task
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
+import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
@@ -435,6 +436,26 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (!added.length) say(`${n.id}: its last build failed only on failures already classified by a recorded fingerprint; started it again`);
     return true;
   };
+  // A run that ended on a verified quota stop of a team that opted in to failover is continued on the next allowed same-class
+  // profile (DH-1173): asked once per source and pump, and only where an ordinary launch of its workflow has a free slot
+  // now, with the same route, quota and profile holds. A hold is one coordinator item naming its reason; it starts nothing.
+  if (io.handoffs && io.handoff) {
+    let sources = [];
+    try { sources = io.handoffs() ?? []; } catch (e) { tell('handoff:read', `the quota-stopped runs could not be read (${String(e.message).slice(0, 200)}); this pump continues none of them now`); }
+    for (const src of sources) {
+      const wf = src.workflow;
+      if (!['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate'].includes(wf) || memo.tried.has(`handoff:${src.run}`)) continue;
+      if (src.task && !mine(src.task, `the handoff of run ${src.run}`)) continue;
+      if (live(wf).length >= (wf === 'hornbook-task' ? builds : grooms) || heldRoutes(wf).length || quotaBlocked(wf)) continue;
+      memo.tried.add(`handoff:${src.run}`);
+      let out;
+      try { out = await io.handoff(src.run); } catch (e) { need(`handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
+      if (out?.state === 'started' && out.successor) {
+        say(`run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was continued as run ${out.successor}${out.reason ? ` (${out.reason})` : ''}`);
+        runs.push({ id: out.successor, workflow: wf, task: src.task ?? null, status: 'running', live: true, stale: false, started: now, ended: now });
+      } else need(`handoff:${src.run}:${createHash('sha256').update(String(out?.reason ?? '')).digest('hex').slice(0, 12)}`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was not continued: ${String(out?.reason ?? 'no reason given').slice(0, 400)}; nothing was started for it`);
+    }
+  }
   for (const n of brief.next ?? []) {
     if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
     // Another actor's claimed work is that actor's to run.
@@ -715,6 +736,11 @@ function projectIo(project, actor) {
     runs: () => inventoryRuns(project),
     // Read afresh each cycle, and recorded in the project's state folder each cycle.
     quota: () => ({ readings: readQuota({ env: process.env }).rows, workflows: releaseWorkflowAccounts(project) }),
+    handoffs: () => handoffSources(project),
+    handoff(run) {
+      const r = hb(['run', '--handoff', run, '--as', actor, '--json'], 30 * 60000);
+      try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+    },
     saveQuota: (rows) => writeQuota(project, rows),
     recorded() {
       const out = new Map();

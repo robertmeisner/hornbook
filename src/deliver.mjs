@@ -4,9 +4,10 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
+import { handoffRun } from './quota-handoff.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive, shellArg } from './project.mjs';
@@ -107,7 +108,7 @@ export async function deliver(project, id, actor, {
   profile, checkProfile = (requested) => checkProfileSelection(project, PROFILED_WORKFLOWS, requested),
   task = taskScript, runs = runsReader, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, journal = journalLines, active = readActive,
-  continuation = stoppedContinuation, continueRun = recoverRun,
+  continuation = stoppedContinuation, continueRun = recoverRun, handoff = handoffRun, quotaHeld = quotaCustodyRefusal,
   admission, digest, confirm = checkRun, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
   // The task script's ledger fetch must see the old tip to audit rewrites. A private workflow route fetches from its
   // verified remote into its own tracking refs (DH-1075).
@@ -731,6 +732,20 @@ export async function deliver(project, id, actor, {
         if (refused) return refused;
         if (attempt?.run && attempt.run !== continued.run) return stop(`unsettled source run ${attempt.run} differs from answered coordinator run ${continued.run}; resolve both before continuation`, state,
           { runs: [attempt.run, continued.run], nextAction: `hb run --check ${attempt.run} --as ${actor}; hb run --check ${continued.run} --as ${actor}` });
+        // A source that ended on a verified usage-limit stop and is held in hb custody is continued on the next allowed profile
+        // instead (DH-1173). This call's one admission covers that one launch: with none left nothing is started.
+        if (quotaHeld(project, continued.run)) {
+          const rows = await launchRows('hornbook-task');
+          if (rows.stop) return rows.stop;
+          const denied = admit('hornbook-task', state, rows.inventory);
+          if (denied) return denied;
+          building();
+          let out;
+          try { out = await handoff(project, continued.run, { actor }); } catch (e) { return stop(`source run ${continued.run} stopped on a usage limit and its handoff failed: ${e.message}`, state, { nextAction: `hb run --handoff ${continued.run} --as ${actor}` }); }
+          return stop(out.state === 'started'
+            ? `source run ${continued.run} stopped on a usage limit and continues as run ${out.successor}; finish it with hb run --wait ${out.successor} --as ${actor}, then run hb deliver ${id} --as ${actor} again`
+            : `source run ${continued.run} stopped on a usage limit and was not continued: ${out.reason}; nothing was started`, state, { runs: [continued.run, ...(out.successor ? [out.successor] : [])], nextAction: out.successor ? `hb run --wait ${out.successor} --as ${actor}` : `hb run --handoff ${continued.run} --as ${actor}` });
+        }
         building();
         if (staleHistory) saySource(`hb: ${staleHistory}; continuing source run ${continued.run}`);
         try {

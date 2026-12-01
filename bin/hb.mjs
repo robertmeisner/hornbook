@@ -12,6 +12,7 @@ import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
+import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
@@ -497,7 +498,7 @@ try {
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
-    'give-up': { type: 'string' }, label: { type: 'string' },
+    'give-up': { type: 'string' }, label: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
@@ -1173,6 +1174,22 @@ const commands = {
     if (opts.profile !== undefined && ['cancel', 'retire', 'answer', 'wait', 'check', 'recover-launch', 'clear-route-hold', 'resume', 'adopt', 'digest', 'reconcile', 'close', 'reverify'].some(given)) {
       throw new Error('--profile selects the provider profile of a fresh run or its --preflight; it goes with no --check, --wait, --resume, --adopt, --cancel, --retire, --answer or --recover-launch');
     }
+    // Continue a quota-stopped run on the next allowed same-class profile (DH-1173). It is a fresh launch, so the ordinary actor,
+    // route and spend checks apply; --release-custody instead gives a held run back to its own recovery.
+    if (given('handoff')) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'cancel', 'answer', 'profile', 'require-step-boundary', 'message-file'].some(given)) {
+        throw new Error('--handoff takes only a run id, --as host:name and optionally --release-custody');
+      }
+      if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--handoff needs --as host:name');
+      if (opts['release-custody']) return show(releaseCustody(project, opts.handoff, actor));
+      await recoverRelease(project);
+      const out = await handoffRun(project, opts.handoff, { actor });
+      if (opts.json) return show(out);
+      console.log(`${out.state}: ${out.reason}${out.successor ? ` (run ${out.successor})` : ''}`);
+      if (out.state === 'held') process.exitCode = 1;
+      return;
+    }
+    if (opts['release-custody']) throw new Error('--release-custody goes with --handoff <run-id>');
     // Clearing a credits hold writes only the project state folder, so it needs neither an active release nor Archon.
     if (given('clear-route-hold')) {
       if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'reason', 'cancel', 'require-step-boundary'].some(given)) {

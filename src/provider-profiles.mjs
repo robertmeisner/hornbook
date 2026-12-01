@@ -5,7 +5,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { CLAUDE_STRIPPED, HB_VAR, claudeEnv } from './claude-config.mjs';
 import { DEEPSEEK, PROVIDER_SELECTION, deepseekRelease, parseNodes, providerProfileFacts } from './models.mjs';
 import { exists, sha256, writeFile } from './util.mjs';
@@ -18,20 +17,24 @@ export const supportsSelection = (roster) => roster?.runtime === PROVIDER_SELECT
 export const PROFILE_SOURCE_PREFIX = 'hb-profile-source-';
 export const isProfileSource = (origin) => typeof origin === 'string' && path.basename(origin).startsWith(PROFILE_SOURCE_PREFIX);
 
-// The account files a trusted resolver reads to establish which account a folder holds. A matching folder alone is not
-// an account: a login can change behind the same path, so the fingerprint of these bytes is the stable account identity.
-const ACCOUNT_FILES = {
-  claude: ['.credentials.json', 'credentials.json', '.claude.json', 'oauthAccount.json', 'account.json'],
-  codex: ['auth.json', '.credentials.json', 'account.json'],
-};
+// The stable account identifier a trusted resolver reads from a login folder. Whole files are never hashed: Claude Code
+// rewrites .claude.json at every start and both CLIs rewrite their token files on refresh, so only the account's own
+// identifier (Claude's oauthAccount.accountUuid; Codex's account id, or the id token's account claim) can be compared.
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
-const fingerprint = (dir, files) => {
-  const parts = [];
-  for (const name of files) {
-    const file = path.join(dir, name);
-    try { if (fs.statSync(file).isFile()) parts.push(`${name}\0${createHash('sha256').update(fs.readFileSync(file)).digest('hex')}`); } catch { /* absent */ }
-  }
-  return parts.length ? createHash('sha256').update(parts.sort().join('\n')).digest('hex') : null;
+const readJsonFile = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+const jwtClaims = (jwt) => { try { return JSON.parse(Buffer.from(String(jwt).split('.')[1], 'base64url').toString('utf8')); } catch { return null; } };
+const IDENTITY = {
+  claude: (dir) => readJsonFile(path.join(dir, '.claude.json'))?.oauthAccount?.accountUuid,
+  codex: (dir) => {
+    const t = readJsonFile(path.join(dir, 'auth.json'))?.tokens;
+    const claims = jwtClaims(t?.id_token);
+    return t?.account_id ?? claims?.['https://api.openai.com/auth']?.chatgpt_account_id ?? claims?.sub;
+  },
+};
+const IDENTITY_SOURCE = { claude: '.claude.json (oauthAccount.accountUuid)', codex: 'auth.json (tokens.account_id)' };
+const folderAccountId = (provider, dir) => {
+  const identity = IDENTITY[provider](dir);
+  return typeof identity === 'string' && identity ? sha256(`${provider}-account\0${identity}`) : null;
 };
 
 // The roster-only diagnostic both CLI forms share: a release carries a verified roster, but its launch host cannot use it.
@@ -41,7 +44,7 @@ const unavailable = (id, why) => new Error(`provider profile ${JSON.stringify(id
 export const PROTECTED_PROFILE_REFUSAL = 'a protected recheck uses its own dedicated account and takes no --profile; run it without the option';
 
 // Every account reference of one profile, resolved against the environment, as non-secret evidence: provider, route,
-// the reference (a folder path or a variable name) and a digest that changes when the same reference resolves to a
+// the reference (a folder path or a variable name) and an id that changes when the same reference resolves to a
 // different account. Throws, naming the reference but never a value, when a reference cannot be resolved.
 export function resolveAccounts(id, profile, env = process.env) {
   const accounts = [];
@@ -49,8 +52,8 @@ export function resolveAccounts(id, profile, env = process.env) {
   if (claude?.claudeConfigDir) {
     const dir = claude.claudeConfigDir;
     if (!isDir(dir)) throw unavailable(id, `its Claude account folder ${dir} does not exist`);
-    const accountId = fingerprint(dir, ACCOUNT_FILES.claude);
-    if (!accountId) throw unavailable(id, `its Claude account folder ${dir} holds no credential file (${ACCOUNT_FILES.claude.join(', ')}), so the account behind the folder cannot be established`);
+    const accountId = folderAccountId('claude', dir);
+    if (!accountId) throw unavailable(id, `its Claude account folder ${dir} names no account in ${IDENTITY_SOURCE.claude}, so the account behind the folder cannot be established`);
     accounts.push({ provider: 'claude', mode: 'config-dir', reference: dir, accountId });
   }
   if (claude?.apiKeyEnv?.anthropic) {
@@ -62,8 +65,8 @@ export function resolveAccounts(id, profile, env = process.env) {
   if (profile.accounts?.codex?.codexHome) {
     const home = profile.accounts.codex.codexHome;
     if (!isDir(home)) throw unavailable(id, `its Codex home ${home} does not exist`);
-    const accountId = fingerprint(home, ACCOUNT_FILES.codex);
-    if (!accountId) throw unavailable(id, `its Codex home ${home} holds no credential file (${ACCOUNT_FILES.codex.join(', ')}), so the account behind it cannot be established`);
+    const accountId = folderAccountId('codex', home);
+    if (!accountId) throw unavailable(id, `its Codex home ${home} names no account in ${IDENTITY_SOURCE.codex}, so the account behind it cannot be established`);
     accounts.push({ provider: 'codex', mode: 'config-dir', reference: home, accountId });
   }
   const vendors = Object.entries(profile.accounts?.pi?.apiKeyEnv ?? {});

@@ -12,10 +12,10 @@ export const BOUNDARY_WORKFLOW = 'hornbook-recheck';
 export const boundaryDotenv = (name) => /^\.env(?:\.|$)/.test(name);
 const provider = 'coleam00/Archon/plugins/provider-codex';
 const plugin = 'archon-provider-codex';
-const archonCommit = '4bc397da7dd503be5de8822a6d868f394cacc205';
-const archonHash = '5e5b3c7f5ce602381b477d2258e97b6541a529c9539d042c6b4f2f6da547720f';
-const providerHash = 'd991c5cd95cac924117a0981b683db6c118da63a24db26bb2fc7f25301f4f2c3';
-const pin = '0.17.1';
+const archonCommit = 'a6086a0e04f6be0bd73d596cb7923611f1cdea91';
+const archonHash = '27d9407438ae16061e3367e31b84ec5a48fdfdaf3cab4908b911a371352f68b3';
+const providerHash = 'ae0fe1b1ca6dc77052e8206cee8c423be2d98b6b9b3e8229546755ae35a64919';
+const pin = '0.17.2';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const cleanEnv = {

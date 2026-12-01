@@ -168,6 +168,48 @@ test('delivery continues an answered coordinator stop through the same run befor
   assert.deepEqual(f.calls, [], 'no fresh implementation or integration run starts');
 });
 
+// DH-1173: an answered stop whose source ended on a verified usage-limit stop and is held in hb custody is continued by a
+// handoff on the next allowed profile instead of the same run. The call's one typed admission covers that one launch.
+test('quota launch hold: delivery asks for one handoff with its own admission, never continues the held source, and never reuses a consumed admission', async () => {
+  const held = () => {
+    const f = fixture({ stage: 'REVIEW', deliveryRuns: [{ run: 'stopped', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'run-branch' } }],
+      resume: { run: 'stopped', verdict: 'passed', recorded: { delivery: { outcome: 'unchanged' } } } });
+    const handoffs = [], continued = [], admissions = [];
+    f.deps.continuation = () => ({ action: 'resume', run: 'stopped', reason: 'all exact items answered' });
+    f.deps.continueRun = async (_project, opts) => { continued.push(opts); return { started: { run: opts.runId } }; };
+    f.deps.quotaHeld = (_project, run) => (run === 'stopped' ? 'run stopped is held in hb custody after its quota stop' : null);
+    f.deps.handoff = async (_project, run, opts) => { handoffs.push([run, opts.actor]); return { state: 'started', successor: 'successor-run' }; };
+    f.deps.recordAdmission = (_project, entry) => admissions.push(entry);
+    f.deps.sayAdmission = () => {};
+    f.deps.admission = '';
+    return { f, handoffs, continued, admissions };
+  };
+  // Without an admission the call starts nothing: no handoff, no continuation of the held source, no admission record.
+  const none = held();
+  const refused = await deliver(none.f.project, 'DH-1', 'codex:worker', none.f.deps);
+  assert.equal(refused.outcome, 'blocked');
+  assert.match(refused.reason, /needs --admission/);
+  assert.deepEqual([none.handoffs, none.continued, none.admissions, none.f.calls], [[], [], [], []]);
+  // With its own admission the call requests exactly one handoff, records that one admission and continues nothing else.
+  const one = held();
+  const out = await deliver(one.f.project, 'DH-1', 'codex:worker', { ...one.f.deps, admission: 'the owner allows one more build' });
+  assert.deepEqual(one.handoffs, [['stopped', 'codex:worker']]);
+  assert.deepEqual(one.continued, []);
+  assert.equal(one.admissions.length, 1);
+  assert.match(out.reason, /continues as run successor-run/);
+  // The consumed admission does not authorize a second call: the next call with none starts nothing.
+  const again = await deliver(one.f.project, 'DH-1', 'codex:worker', one.f.deps);
+  assert.equal(again.outcome, 'blocked');
+  assert.equal(one.handoffs.length, 1);
+  assert.equal(one.admissions.length, 1);
+  // A held handoff reports its reason and nothing was started.
+  const stuck = held();
+  stuck.f.deps.handoff = async () => ({ state: 'held', reason: 'no later allowed profile can continue hornbook-task' });
+  const reported = await deliver(stuck.f.project, 'DH-1', 'codex:worker', { ...stuck.f.deps, admission: 'one more' });
+  assert.match(reported.reason, /was not continued: no later allowed profile.*nothing was started/);
+  assert.deepEqual(stuck.continued, []);
+});
+
 test('recorded non-passing resumed reviews hand open findings to delivery, not a new build', async () => {
   for (const continuation of [false, true]) {
     for (const [verdict, automatic] of [['blocked', false], ['failed', false], ['failed', true], ['passed', false], ['running', false], ['unavailable', false]]) {

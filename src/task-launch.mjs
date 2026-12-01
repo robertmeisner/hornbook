@@ -179,6 +179,18 @@ export function takeTaskLaunchLock(project, id, actor) {
   return () => record.release(lock);
 }
 
+// Activation shares the project launch reservation with every task launch and quota handoff (DH-1173): it holds it from
+// before its run scan through the switch of the active release and the cleanup of its pending state, so a launch that
+// revalidated the active release never starts on a release that is being replaced. A folder with no Git common directory has
+// no launch to exclude. A held reservation refuses the activation before anything is written.
+export function takeActivationLock(project, actor = 'activation') {
+  if (!commonDir(project)) return () => {};
+  try { return takeTaskLaunchLock(project, 'activation', actor); } catch (e) {
+    if (e.launchDeferred) throw new Error(`activation refused, nothing written: a task launch or another activation holds the project launch reservation (${e.message}); retry when it ends`);
+    throw e;
+  }
+}
+
 // The scoped read supplies attribution when the run's original checkout has gone. The all-projects read covers
 // registrations made from linked worktrees with a different Archon project ID.
 export function taskLaunchInventory(project, id, read, { scopedOnly = false } = {}) {

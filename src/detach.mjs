@@ -137,7 +137,8 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   const inventory = (timeout = () => undefined) => taskLaunchInventory(project, id, (dir, args) => archonJson(dir, args, timeout()));
   let release;
   try {
-    release = takeTaskLaunchLock(project, id, opts.actor);
+    // A handoff already holds the project launch reservation (DH-1173); it is the one this launch runs under.
+    release = opts.reserved === true ? () => {} : takeTaskLaunchLock(project, id, opts.actor);
     const guard = { id, inventory, release };
     guard.check = () => {
       const state = resolveTaskLaunch(project, id, opts.actor, inventory);
@@ -164,7 +165,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, actor: opts.actor,
     ...(prep.boundary ? { boundary: prep.boundary } : { args: [...prep.where, prep.message] }),
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, billing: prep.billing,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, billing: prep.billing, ...(opts.quotaSource && { quotaSource: opts.quotaSource }),
     // The profile selection is non-secret evidence: id, variant digest, source digest and account references only.
     ...(prep.profile && { profile: prep.profile }),
     ...(prep.deepseek && { deepseek: true }), log, timing,
@@ -178,7 +179,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
   // Host evidence written before the supervisor or Archon starts, bound to this launch id by a key of its own: a `launch`
   // key would match the launch-line lookup before Archon names the run and leave its `run` undefined. The supervisor's
   // launch line repeats the profile with `launch` and the run id, so the two correlate (DH-1170).
-  if (prep.profile) writeDeliveryLine(project, { launchPending: launch, workflow, profile: prep.profile, at: new Date().toISOString() });
+  if (prep.profile || opts.quotaSource) writeDeliveryLine(project, { launchPending: launch, workflow, ...(prep.profile && { profile: prep.profile }), ...(opts.quotaSource && { quotaSource: opts.quotaSource }), at: new Date().toISOString() });
   let child;
   let attempt;
   try {
@@ -513,7 +514,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // diagnostics.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, billing, deepseek, profile, messageDir, workflowSourceDir, timing, boundary, view, attempt, actor } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, billing, deepseek, profile, quotaSource, messageDir, workflowSourceDir, timing, boundary, view, attempt, actor } = spec;
   // The detached launcher created the run message folder and the per-run workflow source and hands them to this supervisor,
   // which removes them after Archon has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -592,7 +593,7 @@ export async function supervise() {
     runId = id;
     if (view) restoreBaseView(project, view, args?.[1]);
     appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore, ...(billing && { billing }), ...(deepseek && { deepseek: true }),
-      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }), ...(profile && { profile }),
+      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }), ...(profile && { profile }), ...(quotaSource && { quotaSource }),
       ...(boundary && { stepBoundary: boundary.dir }),
       ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
       at: new Date().toISOString() });

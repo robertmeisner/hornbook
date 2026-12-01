@@ -198,6 +198,7 @@ test('the Help view keeps its named sections, rerun command and checkout command
     assert.ok(pane.includes(`<dt><code>${command}`), `the pane lists ${command} with its line`);
   }
   assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
+  assert.match(pane, /pins each project's ledger revision at start, reads each view once, in the background, and answers from memory; long lists continue on further pages/, 'Help says each revision is read once, in the background, and lists are paged (DH-1285)');
   assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
   const words = pane.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
   // 550 since DH-1228: each registered view adds one Help sentence (DH-1256), so the budget grows with the views;

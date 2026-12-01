@@ -8,9 +8,10 @@
 //             records what it read on the project
 //   keepOnSwitch  optional: the project switcher stays on this view
 //   on        optional: the path ids that mark this view's nav link (default `[id]`)
-//   route     `({ project, parts, query, ctx, metrics, setup, named, views })` -> the view's HTML body (or a promise of
-//             it), or null when it does not own the path; `parts` is the decoded path (`['p', key, id, ...]`), `query`
-//             the URLSearchParams, `ctx` the page's console, clock and limits, `metrics` the page's `hb metrics --json`
+//   route     `({ project, parts, query, ctx, read, metrics, setup, named, views })` -> the view's HTML body (or a
+//             promise of it), or null when it does not own the path; `parts` is the decoded path (`['p', key, id, ...]`),
+//             `query` the URLSearchParams, `ctx` the page's console, clock and limits, `read` the page's kept
+//             `(project, args)` task-script read (src/ui-reads.mjs), `metrics` the page's `hb metrics --json`
 //             reader and `setup` its Setup readers (a test injects its own), `named` the --project values and `views`
 //             every view in order
 // To add a view: export its descriptor from its own module and add it to REGISTERED below.

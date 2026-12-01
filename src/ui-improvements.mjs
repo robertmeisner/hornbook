@@ -8,7 +8,7 @@ import path from 'node:path';
 import { statePath } from './names.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { badge, card, chip, escapeHtml as esc, problems, stableLink, taskLink } from './ui-components.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
+import { fromMemory } from './ui-reads.mjs';
 
 const MAX_ROWS = 50;
 const MAX_FILE = 1 << 20;
@@ -95,13 +95,18 @@ function readRun(project, run) {
   return out;
 }
 
+// The view's two pinned ledger reads, one argument list each so the page reads them once.
+const pinned = (project) => ['--ref', project.ledger, '--no-fetch'];
+const logArgs = (project) => ['optimise', 'list', ...pinned(project)];
+const allArgs = (project) => ['list', '--all', ...pinned(project)];
+
 // The shared context: the project's pinned ledger reads and its stable addresses.
 function context(project, { read }) {
   const key = encodeURIComponent(project.key);
   const text = (v) => (v === undefined || v === null ? '' : esc(typeof v === 'string' ? v : JSON.stringify(v)));
   const taskHref = (id) => `/p/${key}/task/${encodeURIComponent(id)}`;
   const link = (id) => (TASK_ID.test(String(id)) ? taskLink(project.key, id) : text(id));
-  return { read, key, text, taskHref, link, ref: ['--ref', project.ledger, '--no-fetch'] };
+  return { read, key, text, taskHref, link };
 }
 
 function evidenceLine(ctx, e, known) {
@@ -145,12 +150,12 @@ function runsSection(ctx, j, runs) {
 // One read of everything the view and the run detail share.
 function load(project, ctx) {
   const log = attempt('the optimisation log cannot be read', () => {
-    const out = ctx.read(['optimise', 'list', ...ctx.ref]);
+    const out = ctx.read(logArgs(project));
     if (!Array.isArray(out?.entries)) throw new Error('it answered no entries list');
     return out.entries;
   });
   const list = attempt('the task list cannot be read', () => {
-    const out = ctx.read(['list', '--all', ...ctx.ref]);
+    const out = ctx.read(allArgs(project));
     if (!Array.isArray(out?.tasks)) throw new Error('it answered no tasks list');
     return out.tasks;
   });
@@ -197,14 +202,13 @@ export const IMPROVEMENTS_VIEW = {
   id: 'improvements', label: 'Improvements', keepOnSwitch: true,
   icon: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
   help: '<strong>Improvements</strong> shows the optimisation log, open improvement tasks and run suggestions, read-only.',
-  route: ({ project, parts }) => {
+  route: async ({ project, parts, read }) => {
     if (parts[2] !== 'improvements') return null;
     const run = parts.length === 5 && parts[3] === 'run' && RUN_ID.test(parts[4]);
     if (parts.length !== 3 && !run) return null;
     if (project.error) return errorView(project, project.error);
-    const deps = { read: (args) => taskJson(project, args) };
-    if (run) return runView(project, parts[4], deps);
-    verifyScript(project);
-    return improvementsView(project, deps);
+    // A run's detail reads no ledger.
+    if (run) return runView(project, parts[4], { read: await fromMemory(project, read, []) });
+    return improvementsView(project, { read: await fromMemory(project, read, [logArgs(project), allArgs(project)]) });
   },
 };

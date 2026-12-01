@@ -1,6 +1,7 @@
 // One read-only local page with a shared shell, project selection and stable project-local links (DH-1226). It reads
 // each named project's ledger through that project's verified task script, pinned to one ledger revision
-// (src/ui-project.mjs), and answers each path with the first registered view that owns it (src/ui-views.mjs, DH-1256),
+// (src/ui-project.mjs); every read is made once, in the background right after the page listens or on its first
+// request, and kept in memory (src/ui-reads.mjs, DH-1285). It answers each path with the first registered view that owns it (src/ui-views.mjs, DH-1256),
 // inside the page frame (src/ui-shell.mjs). This file holds the server, the request handler and routing, the running
 // counter and the page and console start-up. The page records its own start in each named project's state folder
 // (ui-page.json) and removes it when it stops; Archon's console is a link, not a frame. Every URL stays on 127.0.0.1
@@ -16,6 +17,7 @@ import { LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-
 import { escapeHtml } from './ui-components.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { assignKeys, loadProject, resolveProjects } from './ui-project.mjs';
+import { pageReader, runScript } from './ui-reads.mjs';
 import { shell } from './ui-shell.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { buildViews } from './ui-views.mjs';
@@ -114,6 +116,19 @@ function runningCount(state) {
   return value;
 }
 
+// The views whose reads the page starts in the background right after it listens (DH-1285).
+const WARM = ['backlog', 'board', 'tasks', 'improvements', 'decisions'];
+
+// The first view whose route returns a body for the path: { view, body }, or null.
+async function answer(state, project, parts, query) {
+  const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
+  for (const view of state.views) {
+    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, setup: state.setup, named: state.named, views: state.views });
+    if (typeof body === 'string') return { view, body };
+  }
+  return null;
+}
+
 // The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/<view>...` is answered by
 // the first view whose route returns a body. No path is read from disk.
 function handler(state) {
@@ -133,12 +148,9 @@ function handler(state) {
       const project = byKey.get(parts[1]);
       if (!project) return send(res, 404, '<!doctype html><p>No such project.</p>', method);
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/backlog`);
-      const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
       const running = runningCount(state);
-      for (const view of state.views) {
-        const body = await view.route({ project, parts, query: url.searchParams, ctx, metrics: state.metrics, setup: state.setup, named: state.named, views: state.views });
-        if (typeof body === 'string') return send(res, 200, shell(projects, project, view.id, body, { consoleUrl: state.consoleUrl, views: state.views, pagePort: port, running: await running }), method);
-      }
+      const found = await answer(state, project, parts, url.searchParams);
+      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, { consoleUrl: state.consoleUrl, views: state.views, pagePort: port, running: await running }), method);
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
       const status = /task: no task|no task |no decision |^No such run\.$/.test(String(e.message)) ? 404 : 500;
@@ -156,7 +168,7 @@ export async function openUi(named = [], options = {}) {
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     consoleWaitMs = 5000, pollMs = 50, countMs = 500,
-    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {},
+    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
   // A bad or repeated view is refused before anything else starts.
@@ -172,7 +184,9 @@ export async function openUi(named = [], options = {}) {
   }
   if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null, setup, views };
+  // Stopping the page ends the task-script reads still running.
+  const reads = new AbortController();
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null, setup, views, read: pageReader(taskRead, reads.signal) };
   const started = [];
   const pageRecords = [];
   let page = null;
@@ -187,6 +201,7 @@ export async function openUi(named = [], options = {}) {
     if (ended) return;
     ended = true;
     off();
+    reads.abort();
     // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
     for (const file of pageRecords.splice(0)) {
       try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }
@@ -205,6 +220,8 @@ export async function openUi(named = [], options = {}) {
     page = http.createServer(handler(state));
     await bindPage(page, port);
     state.pagePort = page.address().port;
+    // The start reads run in the background; a request for a view whose read is still running waits for that read.
+    const warmed = Promise.all(projects.filter((p) => !p.error).flatMap((p) => WARM.map((id) => answer(state, p, ['p', p.key, id], new URLSearchParams()).catch(() => null))));
     // One record per named project, written before the URL is announced so a session that reads the line right after
     // this start sees the page; a project whose state folder cannot be written stops the start.
     for (const project of projects) {
@@ -242,6 +259,7 @@ export async function openUi(named = [], options = {}) {
     if (available) state.consoleUrl = consoleUrl;
     if (stopping) { await finish(); return 0; }
     say(`hb: ui: http://127.0.0.1:${state.pagePort}/`);
+    warmed.then(() => { if (!stopping && !ended) say('hb: ui start reads done; each view now answers from memory'); });
     await stoppedPromise;
     await finish();
     return 0;

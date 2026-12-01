@@ -3,9 +3,9 @@
 // page's pinned, read-only task read, and every card's creation date in one bounded `git grep` of the same pinned ledger
 // revision, never one process per task. A date read that fails leaves the cards without ages and names why.
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
-import { errorView } from './ui-backlog.mjs';
+import { errorView, listArgs } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, problems, taskLink } from './ui-components.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
+import { fromMemory } from './ui-reads.mjs';
 
 const DONE_SHOWN = 10;
 const DAY = 86400000;
@@ -64,7 +64,7 @@ const byOrdinalDesc = (a, b) => (b.ordinal ?? -Infinity) - (a.ordinal ?? -Infini
 // read once per page.
 export function boardView(project, { read, now, dates }) {
   const link = (id) => taskLink(project.key, id);
-  const tasks = read(['list', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
+  const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
   let problem = '';
   try { created = dates(); } catch (e) { problem = String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable'; }
@@ -94,10 +94,9 @@ export const BOARD_VIEW = {
   id: 'board', label: 'Board', keepOnSwitch: true, style: BOARD_STYLE,
   icon: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.25" width="3.5" height="11.5" rx="1"/><rect x="6.25" y="2.25" width="3.5" height="7.5" rx="1"/><rect x="10.75" y="2.25" width="3.5" height="9.5" rx="1"/></svg>',
   help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after a <strong>Needs you</strong> column; Done shows the 10 newest-created tasks and how many more.',
-  route: ({ project, parts, ctx }) => {
+  route: async ({ project, parts, ctx, read }) => {
     if (parts[2] !== 'board' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);
-    verifyScript(project);
-    return boardView(project, { read: (args) => taskJson(project, args), now: ctx.now, dates: () => readCreated(project) });
+    return boardView(project, { read: await fromMemory(project, read, [listArgs(project)]), now: ctx.now, dates: () => readCreated(project) });
   },
 };

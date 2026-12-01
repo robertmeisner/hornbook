@@ -3,8 +3,10 @@
 // page's pinned, read-only task read, and every card's creation date in one bounded `git grep` of the same pinned ledger
 // revision, never one process per task. A date read that fails leaves the cards without ages and names why.
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
+import { errorView } from './ui-backlog.mjs';
+import { badge, byStage, escapeHtml as esc, problems, taskLink } from './ui-components.mjs';
+import { taskJson, verifyScript } from './ui-project.mjs';
 
-const STAGES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 const DONE_SHOWN = 10;
 const DAY = 86400000;
 
@@ -58,11 +60,10 @@ export function age(created, now) {
 // The newest-created first (the highest ordinal), a task with no ordinal last.
 const byOrdinalDesc = (a, b) => (b.ordinal ?? -Infinity) - (a.ordinal ?? -Infinity);
 
-// project: { key, name, ledger, needsYou }; read: the pinned task read; esc: the page's escape; now: ms;
-// dates: () => Map of id -> created_date, read once per page.
-export function boardView(project, { read, esc, now, dates }) {
-  const key = encodeURIComponent(project.key);
-  const link = (id) => `<a class="task-link" href="/p/${key}/task/${encodeURIComponent(id)}">${esc(id)}</a>`;
+// project: { key, name, ledger, needsYou }; read: the pinned task read; now: ms; dates: () => Map of id -> created_date,
+// read once per page.
+export function boardView(project, { read, now, dates }) {
+  const link = (id) => taskLink(project.key, id);
   const tasks = read(['list', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
   let created = new Map();
   let problem = '';
@@ -72,12 +73,8 @@ export function boardView(project, { read, esc, now, dates }) {
     const tag = t.claimant ? `claimed by ${t.claimant}` : t.condition;
     return `<li class="stage-card"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
-  const column = (stage, label, count, items, more = '') => `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} <span class="badge">${count}</span></h2><ul class="stage-cards">${items}${more}</ul></section>`;
-  const groups = new Map(STAGES.map((s) => [s, []]));
-  for (const t of tasks) {
-    if (!groups.has(t.stage)) groups.set(t.stage, []);
-    groups.get(t.stage).push(t);
-  }
+  const column = (stage, label, count, items, more = '') => `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(count)}</h2><ul class="stage-cards">${items}${more}</ul></section>`;
+  const groups = byStage(tasks);
   const needs = project.needsYou ?? [];
   const needsCards = needs.map((n) => `<li class="stage-card">${link(n.id)}<span class="card-title"><strong>${esc(n.outcome ?? '')}</strong> ${esc(n.result ?? '')}</span></li>`).join('');
   const columns = [column('needs-you', 'Needs you', needs.length, needsCards)];
@@ -88,6 +85,19 @@ export function boardView(project, { read, esc, now, dates }) {
   }
   return `<h1>Board</h1>
 <p class="lead">Every task of ${esc(project.name)} in a column for its stage, at ledger ${esc(String(project.ledger).slice(0, 12))}, read when this page started. Done shows the 10 newest-created tasks; decisions happen in chat.</p>
-${problem ? `<ul class="source-problems" role="alert"><li class="source-problem"><strong>Ages not shown:</strong> the creation dates cannot be read: ${esc(problem)}</li></ul>` : ''}
+${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
 <div class="stage-board">${columns.join('')}</div>`;
 }
+
+// DH-1261: the stage-column Board; it reads the ledger through the page's verified task script.
+export const BOARD_VIEW = {
+  id: 'board', label: 'Board', keepOnSwitch: true, style: BOARD_STYLE,
+  icon: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.25" width="3.5" height="11.5" rx="1"/><rect x="6.25" y="2.25" width="3.5" height="7.5" rx="1"/><rect x="10.75" y="2.25" width="3.5" height="9.5" rx="1"/></svg>',
+  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after a <strong>Needs you</strong> column; Done shows the 10 newest-created tasks and how many more.',
+  route: ({ project, parts, ctx }) => {
+    if (parts[2] !== 'board' || parts.length !== 3) return null;
+    if (project.error) return errorView(project, project.error);
+    verifyScript(project);
+    return boardView(project, { read: (args) => taskJson(project, args), now: ctx.now, dates: () => readCreated(project) });
+  },
+};

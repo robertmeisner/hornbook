@@ -15,6 +15,7 @@ import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
 import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
+import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
@@ -470,7 +471,7 @@ function goalsOf(project, tasks, now) {
   const file = path.join(project, GOALS_FILE);
   const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(0, 8) : null;
   const known = !tasks.unavailable && tasks.every((t) => typeof t.goalFit === 'boolean');
-  const review = lines ? part(() => {
+  const review = lines && part(() => parseQuestions(fs.readFileSync(file, 'utf8')).length) ? part(() => {
     const g = taskJson(project, ['goals', 'show', '--json', '--no-fetch']);
     if (!g?.questions?.length) return null;
     const last = g.lastReview;

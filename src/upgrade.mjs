@@ -16,6 +16,7 @@ import { activate, install, needsStateReconciliation, readActive, releasePath } 
 import { exists, git, readJson, run } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 import { replayRuns, replayText } from './replay.mjs';
+import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 
@@ -116,9 +117,12 @@ function pushReadiness(project, setup) {
 }
 
 // The goal questions of docs/goals.md and their reviews, as the active task script's `goals show --json` prints them; null
-// when there is no task script or it is too old to have goals (it prints its usage). An unreadable ledger throws.
+// when there is no task script, docs/goals.md has no goal questions (the ledger is not read then) or the script is too
+// old to have goals (it prints its usage). An unreadable ledger throws.
 export function readGoals(project) {
   if (!exists(statePath(project, 'bin/task.mjs'))) return null;
+  const file = path.join(project, 'docs/goals.md');
+  if (!parseQuestions(exists(file) ? fs.readFileSync(file, 'utf8') : null).length) return null;
   let old = false;
   const exec = (...a) => { const r = run(...a); old = !r.ok && !r.stderr.trim() && String(r.stdout).startsWith('usage: task.mjs'); return r; };
   try { return taskScript(project, ['goals', 'show', '--json'], { exec }); } catch (e) {

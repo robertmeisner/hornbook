@@ -11,7 +11,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { manifestPath, statePath } from '../src/names.mjs';
-import { upgrade } from '../src/upgrade.mjs';
+import { readGoals, upgrade } from '../src/upgrade.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { setup, task, tmp } from './backlog-helpers.mjs';
 
@@ -116,6 +116,17 @@ test('brief shows the review age', () => {
   // A project without goal questions gets no line.
   writeFile(path.join(p, 'docs/goals.md'), '# Goals\n\n1. **G1 Speed.** Fast.\n');
   assert.doesNotMatch(briefText(brief(p, { fetch: false, now: NOW, archon })), /goal review:/);
+});
+
+test('a project without goal questions is not gated and its ledger is not read', () => {
+  // No Git repository and no origin: a ledger read would fail, so null proves none was attempted.
+  const p = tmp();
+  writeFile(statePath(p, 'bin/task.mjs'), 'process.exit(3);\n');
+  assert.equal(readGoals(p), null, 'no docs/goals.md');
+  writeFile(path.join(p, 'docs/goals.md'), '# Goals\n\n1. **G1 Speed.** Fast.\n');
+  assert.equal(readGoals(p), null, 'docs/goals.md without goal questions');
+  writeFile(path.join(p, 'docs/goals.md'), GOALS);
+  assert.throws(() => readGoals(p), /the goal reviews cannot be read/, 'with questions the ledger is read and its failure refuses');
 });
 
 // A copy of the source checkout with its first release installed, on main level with a local bare origin.

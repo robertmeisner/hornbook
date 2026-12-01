@@ -371,6 +371,35 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.deepEqual(verdictLines().map((l) => l.verdict), ['blocked']);
     assert.equal(JSON.parse(fs.readFileSync(runRecordOf(transcript), 'utf8')).run, UUID);
     assert.equal(calls('cancel').length, 0);
+    // An ordinary failure has no typed provider usage-limit event, so it records no quota stop (DH-1172).
+    assert.deepEqual(runsLines().filter((l) => l.quotaStop), []);
+    assert.equal(JSON.parse(fs.readFileSync(runRecordOf(transcript), 'utf8')).quotaStops, undefined);
+  });
+
+  test('a typed quota failure is recorded once by the supervisor, apart from the verdict (DH-1172)', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const transcript = path.join(STATE, 'archon with spaces', 'logs', `${UUID}.jsonl`);
+    const artifacts = artifactOf(transcript);
+    fs.mkdirSync(artifacts, { recursive: true });
+    fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+    const secret = 'sk-provider-secret-must-stay-out';
+    const at = '2026-12-01T09:00:00.000Z';
+    const events = [
+      { id: 'ev-1', workflow_run_id: UUID, event_type: 'node_failed', step_name: 'build', data: { provider_failure: { class: 'quota_exhausted', resetAt: '2026-12-01T14:00:00Z', evidence: secret } }, created_at: at },
+      { id: 'ev-2', workflow_run_id: UUID, event_type: 'workflow_failed', step_name: null, data: {}, created_at: at },
+    ];
+    const log = await finishDetached(r, { status: 'failed', transcript_path: transcript, working_path: p, checkout_baseline: { commit: baseline }, events,
+      nodes: [{ nodeId: 'build', state: 'failed', execution: { path: 'build', runId: UUID, binding: { provider: 'claude' } } }] });
+    await until(() => fs.existsSync(runRecordOf(transcript)) && verdictLines().length > 0, 'the supervisor to record the failed run');
+    const stops = runsLines().filter((l) => l.quotaStop);
+    assert.equal(stops.length, 1, log);
+    assert.equal(stops[0].quotaStop.occurrence, 'failed:ev-2');
+    assert.deepEqual(stops[0].quotaStop.steps.map((s) => [s.step, s.provider, s.reset]), [['build', 'claude', '2026-12-01T14:00:00.000Z']]);
+    assert.ok(!stops[0].verdict, 'the quota row is independent of the verdict row');
+    assert.deepEqual(verdictLines().map((l) => l.verdict), ['blocked']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(runRecordOf(transcript), 'utf8')).quotaStops, [stops[0].quotaStop]);
+    assert.ok(!JSON.stringify(runsLines()).includes(secret) && !log.includes(secret), 'no raw evidence text is copied');
   });
 
   for (const located of [false, true]) test(`a terminal failure says evidence is unavailable when ${located ? 'the retained files are missing' : 'its artifact location is missing'}`, async () => {

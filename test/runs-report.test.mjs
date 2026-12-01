@@ -63,6 +63,24 @@ test('UTC windows, coverage, first-time rules and malformed records', async () =
   for (const end of ['2026-02-30', 'bad']) assert.throws(() => calculateReport('', new Map(), { end }), new RegExp(end));
 });
 
+// DH-1277: a resumed step filled from its transcript makes the step sum complete where Archon's run total is token-unknown.
+test('a run Archon marks token-unknown takes its complete step sum, USD only when that sum has a number', async () => {
+  const { calculateReport } = await import('../src/runs.mjs');
+  const records = new Map(); const lines = [];
+  const add = (id, extra) => { lines.push(JSON.stringify({ run: id, workflow: 'hornbook-task', verdict: 'passed' })); records.set(id, { workflow: 'hornbook-task', startedAt: '2026-11-07T08:00:00Z', ...extra }); };
+  const total = (input, costUsd) => ({ input, cacheRead: 10, nonCached: input - 10, output: 5, costUsd, steps: { reported: 1, unknown: 0 } });
+  const unknownRun = (costUsd) => ({ input: null, cacheRead: null, output: null, costUsd, unknown: true });
+  add('sum', { tokens: { run: unknownRun(99), total: total(50, 2.5), nodes: [{ node: 'implement', use: 'reported', input: 50, cacheRead: 10, nonCached: 40, output: 5, costUsd: 2.5, via: 'transcript', includedIn: null }] }, costUsd: 99 });
+  add('no-usd', { tokens: { run: unknownRun(7), total: total(60, null) }, costUsd: 7 });
+  add('known', { tokens: { run: { input: 7, cacheRead: 0, output: 2, costUsd: 3 }, total: total(999, 9) }, costUsd: 3 });
+  const row = calculateReport(lines.join('\n'), records, { days: '1', end: '2026-11-07' }).rows.find((r) => r.workflow === 'hornbook-task');
+  assert.deepEqual(row.usd, { value: 12.5, count: 3 });
+  assert.deepEqual(row.input, { value: 117, count: 3 });
+  assert.deepEqual(row.cached, { value: 20, count: 3 });
+  assert.deepEqual(row.nonCached, { value: 97, count: 3 });
+  assert.deepEqual(row.output, { value: 12, count: 3 });
+});
+
 test('missing and corrupt records do not change project files or require Archon', async () => {
   const { report, formatReport } = await import('../src/runs.mjs');
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'empty-'));

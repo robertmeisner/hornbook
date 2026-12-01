@@ -12,12 +12,14 @@ import { buildBatch, checkRun, checkSpend, deepseekReader, deepseekSpend, render
 import { buildRelease, builderIdentity, capSteps } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { printDoctor } from '../src/doctor.mjs';
-import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendGapLine, spendLine, spendStop, stopNext, stopNotice } from '../src/limits.mjs';
+import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendGapLine, spendLine, spendStop, stopNext, stopNotice, weighedRunTokens } from '../src/limits.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { statePath } from '../src/names.mjs';
+import { transcriptFolder } from '../src/evidence.mjs';
+import { deepseekPrice } from '../src/deepseek.mjs';
 import { guideText } from './guide-text.mjs';
 import { preparedProviderReceipt, requirePrepared } from './archon-fixtures.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -111,9 +113,10 @@ const spendOf = (usd, tokens) => ({
   tokens: tokens == null ? { source: 'unavailable', reason: 'unsupported' } : { source: 'provider', value: { input: tokens - 10, output: 10, cacheRead: 0, cacheWrite: 1 } },
   costUsd: usd == null ? { source: 'unavailable', reason: 'unsupported' } : { source: 'provider', value: usd },
 });
-const node = (nodeId, kind, { usd, tokens, state = 'completed', start = 0, error, provider } = {}) => ({
-  nodeId, state, startedAt: new Date(Date.UTC(2026, 10, 5, 12, 0, start)).toISOString(), durationMs: 1000, ...(error && { error }),
-  execution: { node: { id: nodeId, kind }, ...(provider && { binding: { provider } }), spend: kind === 'exec' ? { tokens: NA, costUsd: NA } : spendOf(usd, tokens) },
+const node = (nodeId, kind, { usd, tokens, state = 'completed', start = 0, error, provider, model, origin, sessionIds, spend } = {}) => ({
+  nodeId, state, startedAt: new Date(Date.UTC(2026, 10, 5, 12, 0, start)).toISOString(), durationMs: 1000, ...(error && { error }), ...(sessionIds && { sessionIds }),
+  execution: { node: { id: nodeId, kind }, ...(provider && { binding: { provider, ...(model && { model: { requested: model } }), ...(origin && { sessionOrigin: origin }) } }),
+    spend: spend ?? (kind === 'exec' ? { tokens: NA, costUsd: NA } : spendOf(usd, tokens)) },
 });
 const agent = (id, usd, tokens, o = {}) => node(id, 'agent', { usd, tokens, ...o });
 const gate = { nodeId: 'gate', state: 'completed' };
@@ -159,6 +162,20 @@ describe('limits', () => {
       nodes: { plan: { usd: 2.25, tokens: 1000 }, review: { usd: 0, tokens: 500 }, implement: { usd: 1, tokens: 300 } },
     });
     assert.deepEqual(runSpend({ nodes: [node('a', 'exec'), { nodeId: 'b', state: 'failed' }] }), { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, nodes: {}, unmetered: [], last: null });
+  });
+
+  // DH-1277: a step whose figures come from its own session transcript counts as reported by the run and token limits.
+  test('runSpend and weighedRunTokens count a transcript-sourced node', () => {
+    const resumed = node('fix-r1', 'agent', { spend: {
+      tokens: { source: 'transcript', value: { input: 1000, cacheRead: 100, cacheWrite: 0, output: 50 } },
+      costUsd: { source: 'transcript', value: 1.5 },
+    } });
+    const s = runSpend({ nodes: [resumed] });
+    assert.deepEqual([s.usd, s.tokens, s.unmetered, s.last], [1.5, 1050, [], 'fix-r1']);
+    assert.deepEqual(s.nodes['fix-r1'], { usd: 1.5, tokens: 1050 });
+    const weighed = weighedRunTokens({ nodes: [resumed] });
+    assert.equal(weighed, 960);
+    assert.equal(overLimit({ run: s, weighed }, { ...DEFAULT_LIMITS, runTokens: 960 }), 'run limit 960 of 960 tokens reached after step fix-r1 (cache reads count 0.1; 1050 tokens in all)');
   });
 
   // DH-1180: a subscription run's provider USD is a list-price estimate; an API run's is a charge. `usd` stays the total.
@@ -995,6 +1012,99 @@ nodes:
         const limits = { ...DEFAULT_LIMITS, runUsd: 2, stepUsd: 2 };
         assert.equal(spendStop({ workflow: 'w', detail: deep, limits, final: true }), null);
         assert.equal(spendStop({ workflow: 'w', detail: deep, limits, final: true, priceDeepseek: false }), 'run limit $5.00 of $2.00 reached after step plan');
+      });
+    });
+
+    // DH-1277: a resumed Claude step Archon reports incomplete takes its own use from its session transcript: its last
+    // cost-state row minus its source's. The rows carry run deb9b57f's implement and fix-r1 numbers.
+    describe('a resumed step read from its transcript', () => {
+      const RESUMED_WORKFLOW = `name: w
+provider: claude
+model: test
+effort: high
+nodes:
+  - id: gate # hb:gate
+    bash: "true"
+  - id: implement
+    context: fresh
+    prompt: do it
+  - id: fix-r1
+    context: { resume: implement }
+    prompt: fix it
+`;
+      const IMPLEMENT = { 'deepseek-flash': { inputTokens: 316053, cacheReadInputTokens: 94734464, cacheCreationInputTokens: 0, outputTokens: 217677 } };
+      const FIX = { 'deepseek-flash': { inputTokens: 807753, cacheReadInputTokens: 102602880, cacheCreationInputTokens: 0, outputTokens: 224755 } };
+      const FIX_SPLIT = { input: 8360116, cacheRead: 7868416, output: 7078 };
+      const INCOMPLETE = { tokens: { source: 'unavailable', reason: 'incomplete' }, costUsd: { source: 'unavailable', reason: 'incomplete' } };
+      const costRow = (sessionId, modelUsage, totalCostUSD) => ({ type: 'cost-state', sessionId, totalCostUSD, modelUsage });
+      const implNode = (model) => node('implement', 'agent', { usd: 0.5, tokens: 100, provider: 'claude', model, origin: 'fresh', sessionIds: ['s-impl'] });
+      const fixNode = (model) => node('fix-r1', 'agent', { start: 5, provider: 'claude', model, origin: 'resumed', sessionIds: ['s-fix'], spend: INCOMPLETE });
+      const write = (folder, id, lines) => fs.writeFileSync(path.join(folder, `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+      const claudeDir = path.join(root, 'claude-config');
+      const claudeConfig = { dir: claudeDir, source: 'HB_CLAUDE_CONFIG_DIR' };
+      const folder = transcriptFolder(wt, claudeDir);
+      fs.mkdirSync(folder, { recursive: true });
+      write(folder, 's-impl', [{ type: 'user', sessionId: 's-impl', message: { content: 'SECRET implement prompt' } }, costRow('s-impl', IMPLEMENT, 54.389422)]);
+      write(folder, 's-fix', [costRow('s-impl', IMPLEMENT, 54.389422), { type: 'user', sessionId: 's-fix', message: { content: 'SECRET fix prompt' } }, costRow('s-fix', FIX, 60.95908)]);
+      // The run's launch line names the Claude config folder the transcripts live under, and a DeepSeek run's route.
+      const check = ({ deepseek = false } = {}) => {
+        useLimits(null, RESUMED_WORKFLOW);
+        fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: RUN, workflow: 'w', claudeConfig, ...(deepseek && { deepseek: true }) })}\n`);
+        provenance();
+        const model = deepseek ? 'deepseek-flash' : undefined;
+        // The gate is a bash step: it uses no model and adds nothing unknown to the counted steps.
+        put('final.json', { ...detail('completed', [implNode(model), fixNode(model), node('gate', 'exec')]), metadata: { total_tokens_unknown: true } });
+        const r = hb(['run', '--check', RUN, '--as', 'test:me', '--project', p], p);
+        assert.equal(r.status, 0, r.stderr);
+        return { r, record: readJson(path.join(ARTIFACTS, 'run-record.json')) };
+      };
+
+      test('hb run --check records it with via transcript, counts it, and the step table names it (from transcript)', () => {
+        const { r, record } = check();
+        const entry = record.tokens.nodes.find((n) => n.node === 'fix-r1');
+        assert.deepEqual(entry, { node: 'fix-r1', state: 'completed', use: 'reported', ...FIX_SPLIT, nonCached: 491700, costUsd: 6.569658, via: 'transcript', includedIn: null });
+        assert.deepEqual(record.spend.nodes['fix-r1'], { usd: 6.569658, tokens: 8367194 });
+        assert.deepEqual(record.spend.unmetered, []);
+        assert.equal(record.spend.usd, 0.5 + 6.569658);
+        assert.equal(record.tokens.total.steps.unknown, 0);
+        assert.equal(record.tokens.total.input, 90 + 8360116);
+        assert.equal(record.tokens.run.unknown, true);
+        assert.equal(record.stepUsage['fix-r1'].inputTokens, 8360116);
+        assert.equal(record.weighedTokens, 100 + weighedRunTokens({ nodes: [{ execution: { node: { kind: 'agent' }, spend: { tokens: { source: 'transcript', value: FIX_SPLIT } } } }] }));
+        assert.ok(record.weighedTokens > 1_000_000);
+        assert.match(r.stderr, /^fix-r1 \(from transcript\)\s+completed\s+8360116\s+7868416\s+491700\s+7078\s+\$6\.57$/m);
+        assert.doesNotMatch(r.stderr, /unmetered steps:.*fix-r1/);
+        // The record keeps no transcript text: the filled step's entries carry only numbers and where they came from.
+        const extra = Object.entries(entry).filter(([k]) => !['node', 'state', 'use', 'includedIn'].includes(k));
+        assert.ok(extra.every(([k, v]) => typeof v === 'number' || (k === 'via' && v === 'transcript')), JSON.stringify(entry));
+        assert.ok(Object.values(record.spend.nodes['fix-r1']).every((v) => typeof v === 'number'));
+        assert.doesNotMatch(JSON.stringify(record), /SECRET|prompt/);
+      });
+
+      test('a DeepSeek run charges it the table price of its split, keeps the transcript USD apart, and the day counts it', () => {
+        const { record } = check({ deepseek: true });
+        const priced = deepseekPrice(FIX_SPLIT, fixNode().startedAt);
+        assert.deepEqual(record.spend.nodes['fix-r1'], { usd: priced, tokens: 8367194, cliEstimateUsd: 6.569658 });
+        assert.equal(record.spend.tokens, 100 + 8367194);
+        // The journal verdict line carries the record's spend, and the day reads a finished DeepSeek run from it.
+        const verdict = runsLog().findLast((l) => l.run === RUN && l.verdict);
+        assert.deepEqual([verdict.usd, verdict.tokens], [record.spend.usd, record.spend.tokens]);
+        put('listing.json', { runs: [{ id: RUN, workflow_name: 'w', status: 'completed', started_at: new Date().toISOString(), metadata: { total_tokens_unknown: true } }] });
+        const day = todaySpend(p);
+        assert.deepEqual([day.usd, day.tokens, day.runs], [record.spend.usd, 100 + 8367194, 1]);
+        assert.ok(day.usd >= priced);
+      });
+
+      test('checkSpend counts its DeepSeek price toward the run limit and names the step', () => {
+        const priced = deepseekPrice(FIX_SPLIT, fixNode().startedAt);
+        const limits = { ...DEFAULT_LIMITS, runUsd: priced, stepUsd: priced };
+        useLimits({ runUsd: priced, stepUsd: priced }, RESUMED_WORKFLOW);
+        const reason = checkSpend(p, {
+          runId: RUN, workflow: 'w', limits, dayBefore: { usd: 0, tokens: 0 }, sessions: { implement: 'fresh', 'fix-r1': { resume: 'implement' } }, claudeConfig,
+          detail: { nodes: [implNode('deepseek-flash'), fixNode('deepseek-flash')], working_path: wt },
+        });
+        assert.match(reason ?? '', /^run limit \$[\d.]+ of \$[\d.]+ reached after step fix-r1$/);
+        assert.equal(runsLog().at(-1).stopped, reason);
       });
     });
 

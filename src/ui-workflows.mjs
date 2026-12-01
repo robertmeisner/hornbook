@@ -343,13 +343,13 @@ function summarize(drawn, ctx, record = null) {
 }
 
 // The table rows: active runs first (newest start first), then the journal's verdict rows (newest settled first).
-function activeRows(project, ctx, active, drawnById, journal) {
+export function activeRows(project, ctx, active, drawnById, journal) {
   return active.map((run) => {
     const drawn = drawnById.get(run.id);
     const started = stamp(run.started_at);
     return {
       run: run.id, attempt: null, task: journal.launches.get(run.id)?.task ?? /^Backlog task (\S+)/.exec(run.user_message ?? '')?.[1] ?? null,
-      workflow: run.workflow_name ?? null, roundStep: drawn?.summary.roundStep ?? 'not read', elapsed: started !== null ? duration(ctx.now - started) : null,
+      workflow: run.workflow_name ?? null, step: drawn?.summary.step ?? 'not read', roundStep: drawn?.summary.roundStep ?? 'not read', elapsed: started !== null ? duration(ctx.now - started) : null,
       verdict: run.status, tokens: drawn ? drawn.summary.tokens : 'not read', usd: drawn ? drawn.summary.usd : 'not read',
       sub: `started ${run.started_at ?? 'not recorded'} · Archon: ${run.status}`,
     };
@@ -388,16 +388,22 @@ function runPanel(project, { title, row, summary }) {
 <h3>Step timings</h3>${bars ? `<ul class="timings">${bars}</ul>` : '<p class="muted">No step timings: the step graph was not read.</p>'}</aside>`;
 }
 
-// The live reads both pages share: the journal rows, the console list, and the newest active runs drawn.
-async function readRuns(project, ctx) {
-  const journal = readJournal(project.dir);
-  const readRecord = runRecordReader(project.dir);
-  const recorded = journal.verdicts.slice(0, limits(ctx).recent).map((v) => recordedRow(v, journal, readRecord));
+// The console's list and its newest active runs drawn, bounded by LIMITS.drawn; the Overview reads only this.
+export async function readActive(project, ctx, journal) {
   const live = await liveRuns(project, ctx, journal);
   const active = live.runs.filter((x) => ACTIVE.has(x.status)).sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
   const cache = new Map();
   const drawn = live.reader ? await Promise.all(active.slice(0, limits(ctx).drawn).map((x) => drawRun(live, x, cache))) : [];
   const drawnById = new Map(drawn.map((d) => [d.run.id, { ...d, summary: summarize(d, ctx) }]));
+  return { live, active, cache, drawn, drawnById };
+}
+
+// The live reads both pages share: the journal rows, the console list, and the newest active runs drawn.
+async function readRuns(project, ctx) {
+  const journal = readJournal(project.dir);
+  const readRecord = runRecordReader(project.dir);
+  const recorded = journal.verdicts.slice(0, limits(ctx).recent).map((v) => recordedRow(v, journal, readRecord));
+  const { live, active, cache, drawn, drawnById } = await readActive(project, ctx, journal);
   const liveById = new Map(live.runs.map((x) => [x.id, x]));
   return { journal, readRecord, recorded, live, active, cache, drawn, drawnById, liveById };
 }

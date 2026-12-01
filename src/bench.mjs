@@ -269,8 +269,9 @@ function runEvidence(project, runIds) {
   evidence.usd = sumKnown(records.map((r) => r.costUsd));
   evidence.input = sumKnown(records.map((r) => r.tokens?.run?.input));
   evidence.output = sumKnown(records.map((r) => r.tokens?.run?.output));
+  // A step a run filled from its session transcript is not bench evidence, so bench reports the same nodes as before (DH-1277).
   evidence.nodes = records.flatMap((r) => (r.tokens?.nodes ?? [])
-    .filter((n) => typeof n?.node === 'string' && !n.includedIn && n.use === 'reported')
+    .filter((n) => typeof n?.node === 'string' && !n.includedIn && n.use === 'reported' && n.via !== 'transcript')
     .map(({ node, input, output, costUsd }) => ({ step: harnessStep(r.workflow, node), input, output, costUsd })));
   evidence.toolCalls = sumKnown(records.flatMap((r) => Object.values(r.stepUsage ?? {}).map((s) => (Number.isInteger(s?.toolCalls) ? s.toolCalls : null))));
   evidence.bindings = stepBindings(records);

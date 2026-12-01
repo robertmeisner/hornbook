@@ -481,11 +481,11 @@ export async function acquireHeavyCheck(options = {}) {
       const holders = holdersOf(dir, settings.limit, context.env);
       // A live holder ends with its check; a slot that cannot be proven free or held would block every build forever.
       if (holders.unverifiable) {
-        log(`still waiting after ${span(waited)}; ${holders.text}; running without a slot`);
+        log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
         return idleHolder(waited, true, log);
       }
-      log(`still waiting after ${span(waited)}; ${holders.text}; waiting until a slot is free`);
-      nextReport = waited + Math.max(waitLimitMs, pollMs);
+      log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free`);
+      nextReport += Math.max(waitLimitMs, pollMs);
     }
     await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, nextReport - waited)));
   }
@@ -521,11 +521,11 @@ export function acquireHeavyCheckSync(options = {}) {
       const holders = holdersOf(dir, settings.limit, context.env);
       // A live holder ends with its check; a slot that cannot be proven free or held would block every build forever.
       if (holders.unverifiable) {
-        log(`still waiting after ${span(waited)}; ${holders.text}; running without a slot`);
+        log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
         return idleHolder(waited, true, log);
       }
-      log(`still waiting after ${span(waited)}; ${holders.text}; waiting until a slot is free`);
-      nextReport = waited + Math.max(waitLimitMs, pollMs);
+      log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free`);
+      nextReport += Math.max(waitLimitMs, pollMs);
     }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(pollMs, nextReport - waited));
   }

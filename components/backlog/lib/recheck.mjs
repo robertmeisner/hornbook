@@ -3,7 +3,7 @@
 import { DIGEST, key } from './adjudicate.mjs';
 import { sha256 } from './format.mjs';
 import { git } from './ledger.mjs';
-import { activeClaim, countedReceipts } from './state.mjs';
+import { activeClaim, countedReceipts, liveBranch } from './state.mjs';
 import { workflowRef } from './remotes.mjs';
 
 export { DIGEST, key };
@@ -211,7 +211,7 @@ export function target(model, task, subject, { head, expectVersion, repo, covere
   const merges = mergesOf(repo, baseline, commit);
   if (!merges) throw new Error(`cannot list the merges of ${baseline}..${commit} for ${task.id}: git rev-list --merges failed; nothing is assumed covered`);
   const proof = coveredProof(valid, legacy, { baseline, head: commit, repo, captured: covered });
-  const integrationTip = model.refs?.get(workflowRef(model, task.meta.integration || model.hb?.integration || 'main')) ?? null;
+  const integrationTip = model.refs?.get(workflowRef(model, liveBranch(model.hb, task.meta.integration) || model.hb?.integration || 'main')) ?? null;
   const scope = coverage.uncovered && !findings.length ? mergeScopeOf(valid, legacy, { head: commit, repo, batchBaseline: baseline, integrationTip }) : null;
   return { id: task.id, subject, stage: derived.stage, condition, ledger: model.commit, head: commit, target: commit, batchBaseline: baseline, merges,
     covered: proof.covered, coveredReason: proof.reason, findings, mergeScope: scope, uncovered: coverage.uncovered, reason: coverage.reason,

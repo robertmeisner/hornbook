@@ -25,6 +25,7 @@ export const BOARD_STYLE = `
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn)}
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
 .stage-col .fold>summary{padding:4px 2px;font-size:12px}
+.stage-all{display:block;padding:4px 2px;font-size:12px}
 `;
 
 // Every task's created_date at the pinned revision, by task id, from one git grep over the ledger's task files. The
@@ -49,11 +50,14 @@ export function readCreated(project) {
 }
 
 // The newest-created first (the highest ordinal), a task with no ordinal last.
-const byOrdinalDesc = (a, b) => (b.ordinal ?? -Infinity) - (a.ordinal ?? -Infinity);
+export const byOrdinalDesc = (a, b) => (b.ordinal ?? -Infinity) - (a.ordinal ?? -Infinity);
+
+// DH-1342: a link to the whole list of `total` done tasks, after the FOLD_AT shown, as a list's last item.
+export const allDoneLink = (href, total) => `<li class="stage-more"><a class="stage-all" href="${esc(href)}?done=all">Show all ${total} done tasks (${total - FOLD_AT} not shown)</a></li>`;
 
 // project: { key, name, ledger, needsYou, agentQueue }; read: the pinned task read; now: ms; dates: () => Map of id ->
-// created_date, read once per page.
-export function boardView(project, { read, now, dates }) {
+// created_date, read once per page; allDone: render every DONE card (`?done=all`), else only the newest FOLD_AT and a link.
+export function boardView(project, { read, now, dates, allDone = false }) {
   const link = (id) => taskLink(project.key, id);
   const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
@@ -64,10 +68,12 @@ export function boardView(project, { read, now, dates }) {
     const tag = t.claimant ? `claimed by ${t.claimant}` : t.condition;
     return `<li class="stage-card"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
-  // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item.
-  const column = (stage, label, items) => {
-    const more = items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
-    return `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
+  // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item. A capped column (Done
+  // unless `allDone`) gets only the cards it shows and, past FOLD_AT of `total`, a link to the whole list instead.
+  const column = (stage, label, items, total = 0) => {
+    const more = total > FOLD_AT ? allDoneLink(`/p/${encodeURIComponent(project.key)}/board`, total)
+      : items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
+    return `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
   const groups = byStage(tasks);
   // DH-1318: a waiting card names whom it waits on and, when the report gives its start, how long it has waited.
@@ -76,7 +82,11 @@ export function boardView(project, { read, now, dates }) {
     return `<li class="stage-card"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(needsText(n))}</span></li>`;
   };
   const columns = [column('needs-you', 'Needs you', (project.needsYou ?? []).map(waiting)), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting))];
-  for (const [stage, list] of groups) columns.push(column(stage, stage, (stage === 'DONE' ? [...list].sort(byOrdinalDesc) : list).map(card)));
+  for (const [stage, list] of groups) {
+    if (stage !== 'DONE') { columns.push(column(stage, stage, list.map(card))); continue; }
+    const done = [...list].sort(byOrdinalDesc);
+    columns.push(allDone ? column(stage, stage, done.map(card)) : column(stage, stage, done.slice(0, FOLD_AT).map(card), done.length));
+  }
   return `<h1>Board</h1>
 <p class="lead">Every task of ${esc(project.name)} in a column for its stage, newest Done first; decisions happen in chat.</p>
 ${ledgerToggle(project)}
@@ -88,10 +98,10 @@ ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages no
 export const BOARD_VIEW = {
   id: 'board', label: 'Board', keepOnSwitch: true, style: BOARD_STYLE,
   icon: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.25" width="3.5" height="11.5" rx="1"/><rect x="6.25" y="2.25" width="3.5" height="7.5" rx="1"/><rect x="10.75" y="2.25" width="3.5" height="9.5" rx="1"/></svg>',
-  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, Done newest-created first.',
-  route: async ({ project, parts, ctx, read }) => {
+  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all.',
+  route: async ({ project, parts, query, ctx, read }) => {
     if (parts[2] !== 'board' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);
-    return boardView(project, { read: await fromMemory(project, read, [listArgs(project)]), now: ctx.now, dates: () => readCreated(project) });
+    return boardView(project, { read: await fromMemory(project, read, [listArgs(project)]), now: ctx.now, dates: () => readCreated(project), allDone: query?.get('done') === 'all' });
   },
 };

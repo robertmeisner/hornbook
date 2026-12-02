@@ -9,6 +9,8 @@ import { advance, makeReady, setup, sharedSnapshot, task, taskPath } from './bac
 import { TEST_TMP } from './temp-root.mjs';
 import { EventEmitter, MIN, T0, box, definition, eventsFor, install, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 import { openUi } from '../src/ui.mjs';
+import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
+import { outsideDetails } from './ui-page-helpers.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const DAY = 86400000;
@@ -152,4 +154,19 @@ test('Landed today lists the tasks accepted in the report window as id and title
   const none = section(await read(later.url, '/p/shop/overview'), 'ov-landed');
   assert.match(none, /Nothing landed today/);
   assert.deepEqual(rows(none), []);
+});
+
+test('Landed today shows its first 8 rows and folds the other 4 behind a closed "Show 4 more", with a badge of 12', async () => {
+  // In-process over a fake report and task read; with no console the Running now panel only notes it.
+  const done = Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 1}` }));
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir: path.join(TEST_TMP, 'ui-overview-none') };
+  const read = async () => ({ tasks: done.map((d) => ({ ...d, title: `Title ${d.id}` })) });
+  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 }, projects: [project], read });
+  const landed = section(body, 'ov-landed');
+  assert.match(landed, /<h2>Landed today <span class="badge">12<\/span><\/h2>/, 'the badge counts all 12');
+  assert.deepEqual(rows(outsideDetails(landed)).map((r) => text(r[0])), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7', 'DH-8'], 'the first 8 rows show');
+  const folded = /<details class="fold"><summary>Show 4 more<\/summary>([\s\S]*?)<\/details>/.exec(landed);
+  assert.ok(folded, 'a closed Show 4 more toggle');
+  assert.deepEqual(rows(folded[1]).map((r) => text(r[0])), ['DH-9', 'DH-10', 'DH-11', 'DH-12'], 'it holds the other 4');
+  assert.ok(!landed.includes('ov-split'), 'no two-column split');
 });

@@ -125,7 +125,7 @@ const WARM = ['backlog', 'board', 'tasks', 'improvements', 'decisions'];
 async function answer(state, project, parts, query) {
   const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
   for (const view of state.views) {
-    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, setup: state.setup, named: state.named, views: state.views });
+    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views });
     if (typeof body === 'string') return { view, body };
   }
   return null;
@@ -180,14 +180,15 @@ export async function openUi(named = [], options = {}) {
   // Read each project before any server starts. One unreadable project is reported in its views; the launch fails
   // only when no project can be read.
   let healthy = 0;
+  // Reads a view starts (at load or for a request) end when the page stops.
+  const reads = new AbortController();
   for (const project of projects) {
     try { loadProject(project); healthy += 1; } catch (e) { project.error = e.message; }
-    for (const view of views) view.load?.(project);
+    for (const view of views) view.load?.(project, { metrics, signal: reads.signal });
   }
-  if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
+  if (!healthy) { reads.abort(); throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n')); }
   const byKey = new Map(projects.map((project) => [project.key, project]));
   // Stopping the page ends the task-script reads still running and waits for them.
-  const reads = new AbortController();
   const inflight = new Set();
   const tracked = (project, args, opts) => {
     const read = taskRead(project, args, opts);
@@ -195,7 +196,7 @@ export async function openUi(named = [], options = {}) {
     read.then(() => inflight.delete(read), () => inflight.delete(read));
     return read;
   };
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null, setup, views, read: pageReader(tracked, reads.signal) };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read: pageReader(tracked, reads.signal) };
   const started = [];
   const pageRecords = [];
   let page = null;

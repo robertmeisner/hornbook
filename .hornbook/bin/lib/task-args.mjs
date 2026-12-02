@@ -1,5 +1,11 @@
 export function parseTaskArgs(argv) {
-  const opts = { _: [], stage: [], claim: [], image: [] };
+  const opts = parse(argv, {});
+  // Only goals takes --answer and --add-to many times; interpret --answer stays one value.
+  return opts._[0] === 'goals' ? parse(argv, { answer: [], addTo: [] }) : opts;
+}
+
+function parse(argv, lists) {
+  const opts = { _: [], stage: [], claim: [], image: [], ...lists };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
@@ -33,5 +39,6 @@ export function taskWritesWorkflowRefs(args) {
   if (cmd === 'optimise') return sub === 'add' || sub === 'confirm' || sub === 'archive';
   if (cmd === 'decision') return sub === 'record';
   if (cmd === 'docs') return sub === 'refresh';
+  if (cmd === 'goals') return sub === 'review';
   return LEDGER_WRITES.has(cmd);
 }

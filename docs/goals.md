@@ -13,3 +13,18 @@ The owner stated the goal on 2026-11-11 and corrects this list. Goal-fit lines w
 The PO and coordinator define these goals from the owner’s stated purpose and keep them current as the authorized outcome changes. The PO chooses demonstrated useful work, keeps scope proportionate, defines observable outcomes and critically assesses goal fit. The coordinator maintains practical authorized parallelism, removes blockers, integrates reviewed work in batches and completes exact-result verification, release and authorized owner acceptance.
 
 We evaluate accepted-result lead time, regressions, real per-release source-build outcomes, retries and interventions, and reported cost. Quality is co-equal with speed: use actual independent review and check evidence and report limitations honestly. A green self-test alone does not establish production reliability, and unknown usage is not zero.
+
+## Goal questions
+
+Each question is answered again at every goal review with `yes`, `partly` or `no` and its evidence (`hb task goals review`); the answers live on the backlog ledger, and `hb task goals show` lists them. Q0 questions serve the goal above, Q1 to Q5 the numbered goals.
+
+- Q0.1 Can a mid-level agent at medium reasoning effort coordinate a project with hb? (check: `hb metrics --view effort-ladder`, the build pass rate of the medium-effort cohort)
+- Q0.2 Does hb keep unnecessary human intervention to a minimum? (check: `hb metrics`, the interventions and waits on a person per task)
+- Q0.3 Can a person reach their objective without excessive complexity or training? (check: a stated inspection of docs/guide.md and the friction log for steps a newcomer could not follow)
+- Q0.4 Are the current workflows still aligned with the original product goals? (check: a stated inspection of the shipped workflows against the goal and G1 to G5 above)
+- Q0.5 Has any new feature added friction that conflicts with hb's core principles? (check: the friction log, the lessons and improvement ideas filed since the last review)
+- Q1.1 Is the time from a task to its accepted result falling or steady? (check: `hb metrics`, the lead time to acceptance)
+- Q2.1 Does each release keep a high build pass rate? (check: `hb runs report`, the build pass rate per release)
+- Q3.1 Do runs, grooms and integrations finish without waiting for a person? (check: `hb metrics`, the waits on a person)
+- Q4.1 Is the cost per accepted task falling or steady? (check: `hb runs report`, the cost per run and per accepted task)
+- Q5.1 Can a person see what hb does, which rules it sets and what is being worked on? (check: a stated inspection of `hb brief`)

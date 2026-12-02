@@ -58,12 +58,15 @@ export function fakeEnd(ended) {
   };
 }
 
+// The page's hb metrics reader for a test that injects none: it reads nothing, so no real `hb metrics` child starts.
+export const noMetrics = async () => { throw new Error('no metrics reader in this test'); };
+
 export function optionsFor(box, out, { signals, ended = [], cons = fakeConsole(), extra = {}, consolePort = async () => 6600 } = {}) {
   const health = extra.health ?? (async (port) => (port === (await consolePort()) ? { version: '0.14.0' } : null));
   return {
     port: 0, cwd: box.root, health, consoleSpawn: cons.spawn, endImpl: fakeEnd(ended), signals,
     consoleEnv: {}, archonHome: path.join(box.root, 'archon-home'), consolePort,
-    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, ...extra,
+    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, ...extra,
   };
 }
 
@@ -99,3 +102,32 @@ export async function readAt(url) {
   return readPage(new URL(url).toString());
 }
 
+// The markup outside every details element, nested ones included: what a person sees before opening a toggle.
+export function outsideDetails(html) {
+  let depth = 0, out = '';
+  for (const piece of html.split(/(<details\b[^>]*>|<\/details>)/)) {
+    if (piece.startsWith('<details')) depth += 1;
+    else if (piece === '</details>') depth -= 1;
+    else if (!depth) out += piece;
+  }
+  return out;
+}
+
+
+// Words of Help markup, counted as the reader sees them: tags dropped, the three escaped characters decoded.
+const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
+
+// DH-1297: the Help pane's budget is a fixed base for its own text plus a cap per view sentence, so a new view with
+// a normal sentence passes; returns one problem per sentence over the cap and one when the rest exceeds the base.
+export function helpWordProblems(pane, helps, { base = 400, cap = 40 } = {}) {
+  const problems = [];
+  let viewWords = 0;
+  for (const help of helps) {
+    const n = words(help);
+    viewWords += n;
+    if (n > cap) problems.push(`view sentence has ${n} words, over ${cap}: ${help}`);
+  }
+  const rest = words(pane) - viewWords;
+  if (rest > base) problems.push(`the pane has ${rest} words outside the view sentences, over ${base}`);
+  return problems;
+}

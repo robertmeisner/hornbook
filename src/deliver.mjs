@@ -628,6 +628,9 @@ export async function deliver(project, id, actor, {
         return { outcome: 'fast-lane-proposed', task: id, version: state.show.version, status: state.status, reasons: proposal.reasons, command: proposal.command,
           nextAction: `Inspect each criterion, then confirm with ${proposal.command}. To decline, run hb task fast-lane ${taskArg} --full --as ${as}, then hb deliver ${taskArg} --as ${as}.` };
       }
+      // A groom now would find the code a declared dependency adds missing (DH-1307); a hand-started groom is never held.
+      const waits = state.status.dependencyWaits ?? [];
+      if (waits.length) return stop(`${id} waits (${waits.join(', ')}); delivery starts its groom once each dependency is DONE or overridden with hb task override ${shellArg(id)} --dependency <id> --reason <why> --as ${shellArg(actor)}; nothing launched`, state);
       const refused = profileRefusal(state);
       if (refused) return refused;
       const fresh = await launchRows('hornbook-groom');

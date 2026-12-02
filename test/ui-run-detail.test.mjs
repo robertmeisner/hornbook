@@ -29,11 +29,11 @@ test('binding: each step shows its bound and reported provider, model and effort
   const impl = stepRow(f.detail, 'implement');
   assert.ok(impl.includes('<td>claude</td>'), 'an agreeing provider shows once');
   assert.ok(impl.includes('opus <span class="muted">(claude-opus-5-5)</span>'), 'the requested model with the model it resolved to');
-  assert.ok(impl.includes('<span class="pair">bound high</span><span class="pair">reported not recorded</span>'), 'an unrecorded effort is named');
+  assert.ok(impl.includes('<span class="pair">bound high</span><span class="pair">reported <span class="dash" title="the step reported no value">—</span></span>'), 'an unrecorded effort is a dash with its reason');
   assert.ok(!impl.includes('differs'), 'no difference without two recorded values');
   const review = stepRow(f.detail, 'review');
   assert.ok(review.includes('<span class="pair">bound gpt-6.2-sol</span><span class="pair">reported gpt-6.1</span> <span class="chip differs">differs</span>'));
-  assert.ok(review.includes('<span class="pair">bound xhigh</span><span class="pair">reported not recorded</span>'));
+  assert.ok(review.includes('<span class="pair">bound xhigh</span><span class="pair">reported <span class="dash" title="the step reported no value">—</span></span>'));
 });
 
 test('tools: per-step counts, failures and durations equal the extraction, with command lines, tool names and the differing recorded total', () => {
@@ -45,7 +45,7 @@ test('tools: per-step counts, failures and durations equal the extraction, with 
   const codex = stepDetail(f.detail, 'review');
   assert.ok(codex.includes('<tr data-tool="git"><td>git</td><td class="num">1</td><td class="num">0</td><td class="num">2.0 s</td><td class="num">—</td></tr>'));
   assert.ok(codex.includes('<tr data-tool="npm test"><td>npm test</td><td class="num">1</td><td class="num">1</td><td class="num">5.0 s</td>'));
-  assert.match(codex, /<td class="num">not measured<\/td><td class="num">1 not measured<\/td>/, 'the unterminated command has no duration');
+  assert.match(codex, /<td class="num"><span class="dash" title="no call of this tool was timed">—<\/span><\/td><td class="num">1 not measured<\/td>/, 'the unterminated command has no duration');
   for (const line of ['git status --short', 'npm test -- test/a.test.mjs', `cat ${f.main.art}/notes/plan.md`]) assert.ok(codex.includes(`<code>${line}</code>`), line);
   const claude = stepDetail(f.detail, 'implement');
   for (const name of ['Read', 'Skill', 'git', 'npm test']) assert.ok(claude.includes(`<tr data-tool="${name}">`), name);
@@ -93,7 +93,7 @@ test('components: hooks with their outcome, skills and plugins in the tool list 
 test('artifacts: listed with size and time, attached to the naming step, opened in their forms and escaped; a missing file is named', async () => {
   const list = section(f.detail, 'artifacts');
   const row = (rel) => list.match(new RegExp(`<tr data-file="${rel}"[^>]*>([\\s\\S]*?)</tr>`))?.[1] ?? '';
-  for (const rel of ['build.log', 'notes/plan.md', 'review.json', 'run-record.json', 'stray.txt']) assert.match(row(rel), /<td class="num">\d+(\.\d)? (B|KB)<\/td><td>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d<\/td>/, rel);
+  for (const rel of ['build.log', 'notes/plan.md', 'review.json', 'run-record.json', 'stray.txt']) assert.match(row(rel), /<td class="num">\d+(\.\d)? (B|KB)<\/td><td><span class="ago" title="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z">(just now|\d+ (min|h|d) ago)<\/span><\/td>/, rel);
   assert.ok(row('notes/plan.md').includes('<a href="#step-review">review</a>'), 'attached to the step whose command names it');
   assert.ok(row('stray.txt').includes('unattached'));
   assert.ok(row('missing-report.md').includes('missing') && row('missing-report.md').includes('#step-implement'), 'a named missing file');
@@ -140,4 +140,26 @@ test('boundaries: no write route, and another run, a foreign Archon home, anothe
   assert.ok(other.includes('Recorded sources are not read: its Archon workspace belongs to another checkout.'));
   assert.equal((await get(`${f.url}p/shop/workflows/run/${ID(4)}/artifact/other.txt`)).status, 404);
   assert.deepEqual(fs.readdirSync(f.ws, { recursive: true }).sort(), before, 'nothing written');
+});
+
+// DH-1322: the run page reads at a glance. `visible` is the text a person reads; `outsideDetails` drops every details element.
+const visible = (html) => html.replace(/<(style|script)\b[\s\S]*?<\/\1>/g, '').replace(/<[^>]*>/g, ' ');
+const outsideDetails = (html) => {
+  let prev;
+  do { prev = html; html = html.replace(/<details\b[^>]*>(?:(?!<details\b)[\s\S])*?<\/details>/g, ''); } while (html !== prev);
+  return html;
+};
+
+test('glance: no "not recorded" or "Archon: <status>" is shown, empty values are dashes with a reason, and the run id sits in a toggle', async () => {
+  for (const body of [f.detail, await page(f.url, `/p/shop/workflows/run/${ID(2)}`)]) {
+    const text = visible(body);
+    assert.ok(!text.includes('not recorded'), 'no "not recorded" is shown');
+    assert.ok(!/Archon: (running|completed|not listed)/.test(text), 'no "Archon: <status>" line is shown');
+  }
+  assert.match(f.detail, /<span class="dash" title="[^"]+">—<\/span>/, 'an empty value is a dash with its reason on hover');
+  assert.ok(!visible(outsideDetails(f.detail)).includes(ID(1)), 'the run id is not shown outside a details element');
+  assert.ok(f.detail.includes(`<code>${ID(1)}</code>`), 'the full run id is shown inside a toggle');
+  assert.ok(!/<p class="lead">Run /.test(f.detail), 'the lead no longer opens with the run id');
+  const lead = f.detail.slice(f.detail.indexOf('<p class="lead">')).split('</p>')[0];
+  assert.match(lead, /Verdict Passed/, 'the verdict is a plain word');
 });

@@ -170,6 +170,38 @@ function buildQuietFixture() {
   return p;
 }
 
+// DH-1317: a CLOSED and a DONE task that still hold an open material question, and four open tasks with one each,
+// whose owners are a person, an agent, a list of both and nobody. Every receipt is written at AT(6).
+function buildWaitsFixture() {
+  freeze(AT(6));
+  try {
+    const p = setup(6);
+    const { project } = p;
+    ask(project, 'DH-1', 'material: Question of the closed task?');
+    task(project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'Not needed now.'], { as: 'human:robert' });
+    // A DONE task with an open material question is a migrated one: its recorded stage stands over the READY gate.
+    makeReady(project, 'DH-2');
+    task(project, ['claim', 'DH-2'], { as: 'codex:w2' });
+    advance(project, 'DH-2', 'DONE');
+    const ledger = path.join(project, 'backlog');
+    const acceptance = receiptOf(project, 'DH-2', 'owner-decision');
+    const dir = path.dirname(path.join(ledger, task(project, ['history', '--task', 'DH-2', '--json', '--no-fetch']).history.find((r) => r.type === 'owner-decision').receipt));
+    fs.writeFileSync(path.join(dir, '29990101T000000000Z-migrated-00000000.json'), JSON.stringify({ ...acceptance, type: 'migrated', legacyStage: 'DONE', history: 'historical migration', actor: { ...acceptance.actor, id: 'claude:coord', kind: 'agent', host: 'claude' }, role: 'coordinator' }));
+    fs.appendFileSync(taskPath(project, 'DH-2'), '\n## Open Questions\n\n<!-- SECTION:HB_QUESTIONS:BEGIN -->\n- [ ] material: Question of the done task?\n<!-- SECTION:HB_QUESTIONS:END -->\n');
+    git(ledger, 'add', '-A');
+    git(ledger, 'commit', '-qm', 'fixture: a migrated DONE task with an open question');
+    git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+    refine(project, 'DH-4', 'human:robert', { owner: 'claude:coord' });
+    refine(project, 'DH-5', 'human:robert', { owner: "'human:robert, claude:coord'" });
+    refine(project, 'DH-6', 'human:robert', { owner: "''" });
+    for (const id of ['DH-3', 'DH-4', 'DH-5', 'DH-6']) ask(project, id, `material: Question of ${id}?`);
+    return p;
+  } finally { mock.timers.reset(); }
+}
+let waitsProject;
+const waits = () => (waitsProject ??= snapshot('report-waits', buildWaitsFixture));
+const ledgerReport = (project) => task(project, ['report', '--json', '--no-fetch', '--now', NOW(), '--since', SINCE()]);
+
 const fixture = () => snapshot('report', buildReportFixture);
 const quiet = () => snapshot('report-quiet', buildQuietFixture);
 let readOnlyProject;
@@ -204,9 +236,24 @@ test('needs you: a material question and a PO approval, in ordinal order', async
   const { project } = readOnlyFixture();
   const { needsYou } = await panel(project);
   assert.deepEqual(needsYou, [
-    { id: 'DH-2', outcome: 'Acceptance', result: 'Task 2' },
-    { id: 'DH-3', outcome: 'PO approval', result: 'Task 3' },
-    { id: 'DH-4', outcome: 'Decision', result: "Which path should ship first? — write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save DH-4 --as the owner or PO; no new version is made" },
+    { id: 'DH-2', outcome: 'Acceptance', result: 'Task 2', waitsOn: 'human:robert', person: true, since: AT(5) },
+    { id: 'DH-3', outcome: 'PO approval', result: 'Task 3', waitsOn: 'human:robert', person: true, since: AT(5) },
+    { id: 'DH-4', outcome: 'Decision', result: "Which path should ship first? — write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save DH-4 --as the owner or PO; no new version is made", waitsOn: 'human:robert', person: true, since: AT(5) },
+  ]);
+});
+
+test('needs you: a CLOSED or DONE task holds no item, an open task does (DH-1317)', () => {
+  const { needsYou } = ledgerReport(waits().project);
+  assert.deepEqual([...new Set(needsYou.map((i) => i.id))], ['DH-3', 'DH-4', 'DH-5', 'DH-6']);
+});
+
+test('needs you: each item names who it waits on, whether that is a person, and since when (DH-1317)', () => {
+  const { needsYou } = ledgerReport(waits().project);
+  assert.deepEqual(needsYou.map(({ id, outcome, waitsOn, person, since }) => ({ id, outcome, waitsOn, person, since })), [
+    { id: 'DH-3', outcome: 'Decision', waitsOn: 'human:robert', person: true, since: AT(6) },
+    { id: 'DH-4', outcome: 'Decision', waitsOn: 'claude:coord', person: false, since: AT(6) },
+    { id: 'DH-5', outcome: 'Decision', waitsOn: 'human:robert, claude:coord', person: true, since: AT(6) },
+    { id: 'DH-6', outcome: 'Decision', waitsOn: '', person: true, since: AT(6) },
   ]);
 });
 
@@ -322,7 +369,7 @@ test('numbers: the windowed runs and provider-native spend', async () => {
   const { project } = readOnlyFixture();
   const { numbers } = await panel(project);
   assert.deepEqual(numbers, [
-    { id: 'Runs', outcome: '7', result: '5 passed, 1 blocked, 1 paused' },
+    { id: 'Runs', outcome: '7', result: '5 passed, 1 blocked, 1 paused, 0 interrupted' },
     // DeepSeek runs happened but the key is not set: said as unavailable, with no request made.
     { id: 'unavailable', outcome: 'DeepSeek', result: 'DEEPSEEK_API_KEY is not set' },
     { id: 'Anthropic', outcome: '$0.75 partial', result: '3' },
@@ -396,18 +443,26 @@ test('numbers: --since includes and excludes a Done item and window runs', async
   const { project } = readOnlyFixture();
   const included = await panel(project, { since: AT(4) });
   assert.equal(included.done.length, 1);
-  assert.deepEqual(included.numbers[0], { id: 'Runs', outcome: '4', result: '3 passed, 0 blocked, 1 paused' });
+  assert.deepEqual(included.numbers[0], { id: 'Runs', outcome: '4', result: '3 passed, 0 blocked, 1 paused, 0 interrupted' });
   // A window that starts at --now holds neither the acceptance (before it) nor a run (all before it).
   const excluded = await panel(project, { since: NOW() });
   assert.deepEqual(excluded.done, []);
-  assert.deepEqual(excluded.numbers[0], { id: 'Runs', outcome: '0', result: '0 passed, 0 blocked, 0 paused' });
+  assert.deepEqual(excluded.numbers[0], { id: 'Runs', outcome: '0', result: '0 passed, 0 blocked, 0 paused, 0 interrupted' });
 });
 
 test('numbers: a paused run-log line with no at is outside every window', async () => {
   const { project } = readOnlyFixture();
   // The fixture's r-noat line is paused without an at; even a window past every dated line leaves it out.
   const { numbers } = await panel(project, { since: AT(-100) });
-  assert.deepEqual(numbers[0], { id: 'Runs', outcome: '8', result: '5 passed, 2 blocked, 1 paused' });
+  assert.deepEqual(numbers[0], { id: 'Runs', outcome: '8', result: '5 passed, 2 blocked, 1 paused, 0 interrupted' });
+});
+
+// DH-1201 A6: a run stopped from outside is counted apart in the Runs line.
+test('numbers: an interrupted run in the window is counted in the Runs line', async () => {
+  const { project } = fixture();
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: 'r-int', workflow: 'hornbook-task', verdict: 'interrupted', release: 'rel-an', at: AT(5) })}\n`);
+  const { numbers } = await panel(project);
+  assert.deepEqual(numbers[0], { id: 'Runs', outcome: '8', result: '5 passed, 1 blocked, 1 paused, 1 interrupted' });
 });
 
 test('numbers: a run list that may be short marks the joined spend partial', async () => {
@@ -541,7 +596,8 @@ test('json: the same object keys and item shapes as the panel, status without Ma
   assert.doesNotMatch(data.status, /\*\*/);
   for (const block of ['needsYou', 'done', 'running', 'next', 'numbers']) {
     assert.ok(Array.isArray(data[block]));
-    for (const item of data[block]) assert.deepEqual(Object.keys(item).sort(), ['id', 'outcome', 'result']);
+    // A Needs you item also names who it waits on, whether that is a person and since when (DH-1317).
+    for (const item of data[block]) assert.deepEqual(Object.keys(item).sort(), block === 'needsYou' ? ['id', 'outcome', 'person', 'result', 'since', 'waitsOn'] : ['id', 'outcome', 'result']);
   }
   // The text form is the same items in the same order, wrapped in the panel's Markdown.
   const text = render(data);
@@ -569,6 +625,27 @@ test('render: a cell escapes a pipe and folds a newline', () => {
     { id: 'A-1', outcome: 'a|b', result: 'one\ntwo' }, { id: 'A-2', outcome: 'c', result: 'two' }, { id: 'A-3', outcome: 'd', result: 'three' },
   ], done: [], running: [], next: [], numbers: [] });
   assert.ok(text.includes('| A-1 | a\\|b | one two |'));
+});
+
+const agentItem = (id, since) => ({ id, outcome: 'Decision', result: `question of ${id}`, waitsOn: 'claude:coord', person: false, since });
+
+test('status: items waiting on agents are not counted as needing you (DH-1317)', () => {
+  assert.equal(statusOf({ needsYou: [agentItem('DH-1', AT(0)), agentItem('DH-2', AT(1))], running: [], next: [] }), '0 running · 0 need you · 0 ready · 2 with agents');
+  // An item without a person flag counts as needing you.
+  assert.equal(statusOf({ needsYou: [{ id: 'DH-3', outcome: 'Acceptance', result: 'y' }], running: [], next: [] }), '0 running · 1 need you · 0 ready');
+});
+
+test('render: person items under Needs you, agent items under With agents with the oldest age (DH-1317)', () => {
+  const text = render({ status: 'x', now: NOW(), needsYou: [
+    { id: 'A-1', outcome: 'Acceptance', result: 'one', waitsOn: 'human:robert', person: true, since: AT(20) },
+    agentItem('A-2', AT(-24)), agentItem('A-3', AT(0)),
+  ], done: [], running: [], next: [], numbers: [] });
+  assert.deepEqual(blocks(text), ['Needs you', 'With agents']);
+  assert.ok(text.includes([
+    '### Needs you', '- A-1 — Acceptance: one (waits on human:robert)',
+    '### With agents', 'Oldest wait: 48h 00m (A-2)',
+    '- A-2 — Decision: question of A-2 (waits on claude:coord)', '- A-3 — Decision: question of A-3 (waits on claude:coord)',
+  ].join('\n')), text);
 });
 
 test('read only: the report leaves the ledger tip, the working tree and the cache alone', async () => {
@@ -672,6 +749,8 @@ test('skill and manifest: hb-report defines the four reports and Codex installs 
   assert.match(skill, /status-panel shape.*0 running · 0 need you · 0 ready.*### Numbers.*unavailable — Report: no backlog and no active harness in this project/s);
   assert.match(skill, /zero counts are placeholders, not observed state/);
   assert.match(skill, /\*\*0 running · 0 need you · 0 ready \(counts unknown\)\*\*/);
+  // DH-1317: Needs you holds open tasks only, names who each item waits on, and the agents' queue stays apart.
+  assert.match(skill, /Needs you lists open tasks only and names who each item waits on.*With agents block with its oldest wait/s);
   assert.ok(skill.includes('hb report'));
   const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles/default/hornbook.json'), 'utf8'));
   assert.ok(profile.components.delivery.codexSkills.includes('hb-report'));

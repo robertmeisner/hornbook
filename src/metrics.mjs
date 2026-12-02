@@ -80,7 +80,9 @@ const nonFinal = new Set(['queued', 'pending', 'running', 'starting', 'paused', 
 const final = new Set(['passed', 'blocked', 'launch-failed']);
 const contradicts = (a, b) => a != null && b != null && a !== b;
 
-export function readMetricSources(project, activation = readMetricActivations(project), { home } = {}) {
+// `since` (a nanosecond BigInt) skips, unopened, a run whose final verdict is dated before it unless a kept run names its task.
+// `progress(read, total)` is called once before the first run is read and after each one.
+export function readMetricSources(project, activation = readMetricActivations(project), { home, since, progress } = {}) {
   const journal = { status: 'readable', invalid: 0, unknownTimes: 0 };
   const runRecords = { missing: 0, invalid: 0, mismatched: 0 };
   let content;
@@ -135,7 +137,11 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   }
   const receipts = receiptLinks(project);
   const readRecord = runRecordReader(project);
-  const candidates = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed')
+  const finals = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed');
+  const tasksOf = entry => (launchTasksByRun.get(entry.run) ?? []).map(launch => launch.task);
+  const ended = entry => { const at = since === undefined ? null : timestamp(entry.at); return at !== null && at < since; };
+  const keptTasks = new Set(finals.filter(entry => !ended(entry)).flatMap(tasksOf));
+  const candidates = finals.filter(entry => !ended(entry) || tasksOf(entry).some(task => keptTasks.has(task)))
     .map(entry => ({ entry, ...readRecord(label(entry.artifacts)) }));
   const legacyBindings = new Map();
   for (const { record } of candidates) {
@@ -143,7 +149,9 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       legacyBindings.set(record, (legacyBindings.get(record) ?? 0) + 1);
     }
   }
+  let read = 0;
   for (const { entry, status, record } of candidates) {
+    progress?.(read++, candidates.length);
     if (status !== 'readable') {
       runRecords[status]++;
       continue;
@@ -192,6 +200,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.
       rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });
   }
+  progress?.(read, candidates.length);
   const evidence = summarizeProjectEvidence(runs);
   const ledger = readLedgerHistory(project);
   const reliability = readReliability(content, { timestamp, readRecord });

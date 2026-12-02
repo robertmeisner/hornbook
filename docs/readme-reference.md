@@ -845,7 +845,7 @@ A person who holds every role of a task (product owner, owner, coordinator and i
 
 The [guide](guide.md) is an index: its text sits in topic files under `docs/guide/`, and its topic list links each file and each section.
 
-Use `hb metrics --since 2026-11-01 --until 2026-11-08 --by day` to compare recorded runs with the preceding week. Add `--json` for machine-readable rows or repeat `--project <path>` to report on more local checkouts. [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
+Use `hb metrics --since 2026-11-01 --until 2026-11-08 --by day` to compare recorded runs with the preceding week. Add `--json` for machine-readable rows or repeat `--project <path>` to report on more local checkouts. It reads only the runs that finished since the start of the previous window (and the earlier runs of a task with a run read), writes its progress to stderr, never to stdout, and counts source coverage over those runs only; task rows of a task with no run in the windows may differ from a read of every run. [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
 
 Use `hb metrics --change release:<ID>`, `optimisation:O<n>` or `date:<UTC date or timestamp>` with optional `--window-days <n>` (default 7) to compare the same measures in the equal windows before and after a recorded release activation, an optimisation entry's first recorded date or an instant. Each side shows its sample size and coverage, and a difference (after minus before) appears only when both sides are complete. The report is observational. [Comparing before and after a recorded change](guide/runs.md#comparing-before-and-after-a-recorded-change)
 

@@ -161,7 +161,7 @@ test('person decisions show the said person, words, source and time with the rec
     assert.ok(approval.includes('<strong>human:ann</strong> said: <q>alpha approve &lt;i&gt;now&lt;/i&gt; &amp; go</q>'), 'the PO approval shows the person and exact words, escaped');
     assert.ok(approval.includes('source: chat 2026-11-27 (synthetic)'));
     assert.ok(approval.includes('recorded by claude:coord'), 'the recording actor is shown apart');
-    assert.match(approval, /<span class="who">20\d\d-\d\d-\d\dT[\d:.]+Z<\/span>/, 'the receipt time is shown');
+    assert.match(approval, /<span class="who"><time datetime="(20\d\d-\d\d-\d\dT[\d:.]+Z)" title="\1">[^<]+<\/time><\/span>/, 'the receipt time is shown as a relative time, the full time on hover');
     const accepted = rows['DH-2Owner acceptance'];
     assert.ok(accepted.includes('<strong>human:ann</strong> said: <q>alpha accepted, thank you</q>') && accepted.includes('recorded by claude:coord'));
     assert.ok(accepted.includes('2026-11-27T10:00:00.000Z'));
@@ -273,7 +273,7 @@ test('each receipt row is one summary line that opens to the words, source and t
       const [, summary, more] = m;
       assert.match(summary, /<span class="type">[^<]+<\/span>/, 'the summary names the kind');
       assert.match(summary, /href="\/p\/shop\/task\/DH-\d"/, 'the summary links the task');
-      assert.match(summary, /<span class="who">20\d\d-\d\d-\d\dT[\d:.]+Z<\/span>/, 'the summary shows the time');
+      assert.match(summary, /<span class="who"><time datetime="(20\d\d-\d\d-\d\dT[\d:.]+Z)" title="\1">[^<]+<\/time><\/span>/, 'the summary shows the time');
       assert.match(summary, /recorded by /, 'the summary names who recorded it');
       for (const text of Object.keys(hidden)) {
         assert.ok(!summary.includes(text), `the summary does not show ${text}`);
@@ -322,4 +322,37 @@ test('lead: one plain line with no read-when-started text, and the ledger revisi
   assert.ok(!html.includes('read when this page started'), 'no read-when-started text');
   assert.ok(!outsideDetails(html).includes('abc123def456'), 'no ledger hash outside a details element');
   assert.ok(html.includes('abc123def456'), 'the ledger revision stays inside the toggle');
+});
+
+// DH-1377: the list's row times read as relative times at the request time, the full time in the title.
+const NOW = Date.parse('2026-11-27T10:30:00.000Z');
+const listAt = (data, now) => DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: data }, parts: ['p', 'shop', 'decisions'], ctx: { now } });
+const summaries = (html) => [...section(html, 'Approvals, acceptances, rejections and answers').matchAll(/<summary><span class="type">[\s\S]*?<\/summary>/g)].map((m) => m[0]);
+
+test('DH-1377: each receipt row shows its time as N min ago with the full time on hover, never the bare ISO', async () => {
+  const data = { ...many(), rows: many().rows.slice(0, 3) };
+  const rows = summaries(await listAt(data, NOW));
+  assert.equal(rows.length, 3);
+  rows.forEach((summary, i) => {
+    const iso = data.rows[i].at;
+    assert.ok(summary.includes(`<time datetime="${iso}" title="${iso}">${30 - i} min ago</time>`), summary);
+    assert.ok(!summary.replace(/<[^>]*>/g, '').includes(iso), `no bare ISO is visible: ${summary}`);
+  });
+});
+
+test('DH-1377: a row with a missing or unreadable time shows the dash with its reason, not the raw value', async () => {
+  const [base] = many().rows;
+  const data = { ...many(), rows: [{ ...base, at: 'yesterday-ish' }, { ...base, at: undefined }] };
+  const [bad, missing] = summaries(await listAt(data, NOW));
+  assert.ok(bad.includes('<span class="dash" title="unreadable time yesterday-ish">—</span>'), bad);
+  assert.ok(!bad.replace(/<[^>]*>/g, '').includes('yesterday-ish'), 'the raw value is not shown as the time');
+  assert.ok(missing.includes('<span class="dash" title="no time recorded">—</span>'), missing);
+});
+
+test('DH-1377: the list fills the content width while the single decision keeps the capped .detail', async () => {
+  const html = await listAt(many(), NOW);
+  assert.ok(html.includes('<div class="detail full">'), 'the list wrapper is marked full');
+  assert.match(DECISIONS_VIEW.style, /\.detail\.full\{max-width:none\}/, 'the list wrapper is not capped at 960 px');
+  const one = await DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: many() }, parts: ['p', 'shop', 'decision', 'decision-1'], ctx: { now: NOW } });
+  assert.ok(one.includes('<div class="detail">') && !one.includes('detail full'), 'the single decision keeps the shared .detail');
 });

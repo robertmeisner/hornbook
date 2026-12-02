@@ -520,16 +520,24 @@ test('many active runs: every run is a row, five are read, each with its own det
   assert.equal(s.stub.requests.filter((r) => r.path === '/api/workflows').length, 1, 'the definition is read once for the page');
 });
 
-test('console down: the recorded history stays and the failing source is named', async (t) => {
+// DH-1373: no console started is not a fault, so the pages say it in one quiet line with the link that starts it.
+test('no console running: one quiet line with the console link, the recorded history stays, no warning', async (t) => {
   const s = await start(t, { up: false });
   writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
   const body = await page(s.url, '/p/shop/workflows');
-  assert.match(body, /Archon console is unavailable: no console is running; the sidebar&#39;s Archon console link starts it/);
-  assert.ok(body.includes(`data-run="${ID(1)}"`));
-  assert.equal(s.stub.requests.length, 0, 'an unreachable console is not read');
+  assert.match(body, /<p class="muted idle">No console is running, so live runs are not shown; recorded history is\. The <a href="\/p\/shop\/open\/console">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
+  assert.ok(!body.includes('class="unavailable"'), 'no warning box');
+  assert.ok(!body.includes('Live runs are unavailable'));
+  assert.ok(body.includes(`data-run="${ID(1)}"`), 'the journal run row is listed');
+  assert.equal(s.stub.requests.length, 0, 'an unstarted console is not read');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
-  assert.match(run, /passed/);
-  assert.match(run, /step graph is unavailable/);
+  assert.match(run, /Verdict Passed/, 'the recorded verdict stays');
+  assert.match(run, /<p class="muted idle">No console is running, so no step graph is drawn\. The <a href="\/p\/shop\/open\/console">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
+  // The run detail below keeps its own note on the fixture's artifacts folder; only the console text is checked here.
+  const graph = /<section class="graph-section">([\s\S]*?)<\/section>/.exec(run)?.[1] ?? '';
+  assert.match(graph, /No console is running, so no step graph is drawn/, 'the quiet line is the step graph section');
+  assert.ok(!graph.includes('class="unavailable"') && !run.includes('step graph is unavailable') && !run.includes('Archon console is unavailable'), 'no console warning on the run page');
+  assert.equal(s.stub.requests.length, 0);
 });
 
 for (const [name, opts, reads] of [
@@ -651,4 +659,17 @@ test('glance: a list of 30 runs shows 8 rows and folds the rest under "Show N mo
   const late = await page(s.url, `/p/shop/workflows/run/${ID(120)}`);
   assert.equal((outsideDetails(late).match(/<tr data-run=/g) ?? []).length, 8, 'the run page folds its list too');
   assert.match(late, /<details class="fold" open><summary>Show 17 more<\/summary>/, 'the fold holding the selected run is open');
+});
+
+// DH-1372: on a narrow screen the wide runs table scrolls sideways in its own box, so the page itself never does.
+test('narrow screens: every runs table, the fold included, sits directly in a sideways-scrolling box', async (t) => {
+  const s = await start(t);
+  writeJournal(s.dir, s.b, Array.from({ length: 10 }, (_, i) => ({ run: ID(200 + i), task: 'DH-1', verdict: 'passed', at: iso((20 - i) * MIN), cost: 1, usd: 1 })));
+  const body = await page(s.url, '/p/shop/workflows');
+  assert.match(body, /<details class="fold">/, 'nine or more rows show the fold');
+  const tables = body.split('<table class="runs">').length - 1;
+  assert.equal(tables, 2, 'the first rows and the fold each draw a runs table');
+  assert.equal(body.split('<div class="runs-scroll"><table class="runs">').length - 1, tables, 'each runs table is the direct child of the scroll box');
+  const style = [...body.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('');
+  assert.match(style, /\.runs-scroll\{[^}]*overflow-x:auto/, 'the scroll box scrolls sideways');
 });

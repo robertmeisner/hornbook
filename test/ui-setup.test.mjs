@@ -254,3 +254,65 @@ test('links case: each part links to a guide heading under /p/<project>/ that ex
     assert.match(text(models), /Guide “Choosing the model for each step”: docs\/guide\/models\.md is not in this project's committed documents/);
   });
 });
+
+// DH-1370: a doctor read the test settles by hand; the page must not wait for it.
+function deferredDoctor() {
+  const d = { calls: 0 };
+  d.read = () => { d.calls += 1; return new Promise((resolve, reject) => Object.assign(d, { resolve, reject })); };
+  return d;
+}
+// One event-loop turn: every promise the settled doctor read chains has run by then.
+const turn = () => new Promise((r) => setImmediate(r));
+const REFRESH_TAG = '<meta http-equiv="refresh"';
+
+test('pending doctor case: the view answers before hb doctor settles, notes each doctor place as being computed and refreshes itself, then shows the doctor values', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  const doctor = deferredDoctor();
+  await withPage(t, [shop], async ({ at }) => {
+    // shortcut: a page that waits for the doctor never answers, so the request is cut off rather than hanging the file.
+    const pending = await get(at('/p/shop/setup'), { signal: AbortSignal.timeout(30_000) });
+    assert.equal(pending.status, 200);
+    const body = main(pending.body);
+    assert.match(text(partOf(body, 'release')), /Release version 1\.4\.0/);
+    assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td><td>')), 'owner human:robert');
+    for (const id of ['release', 'components', 'accounts', 'models']) assert.match(text(partOf(body, id)), /being computed/, `the ${id} part notes the doctor part is being computed`);
+    assert.ok(body.includes(REFRESH_TAG), 'the pending view refreshes itself');
+    assert.match(text(rowOf(partOf(body, 'components'), '>rtk<')), /^rtk tool 1\.3\.0 being computed being computed being computed$/);
+    for (const value of ['signed in', 'signed out', 'rel-shop-6', '0.12.301', 'resets', 'claude: hook current']) assert.ok(!body.includes(value), `no doctor value is shown while it is pending (${value})`);
+
+    doctor.resolve(doctorOf('shop'));
+    await turn();
+    const settled = main((await get(at('/p/shop/setup'))).body);
+    assert.match(text(partOf(settled, 'release')), /Previous release rel-shop-6 hb reading it now 0\.12\.301/);
+    assert.match(text(rowOf(partOf(settled, 'components'), '>rtk<')), /^rtk tool 1\.3\.0 true claude: hook current 1\.3\.0, codex: hook installed —$/);
+    const accounts = partOf(settled, 'accounts');
+    assert.match(text(rowOf(accounts, '<strong>claude</strong>')), /^claude account signed in at its limit; resets 2026-12-01T18:00:00\.000Z$/);
+    assert.match(text(rowOf(accounts, '<strong>codex</strong>')), /^codex account signed out no recent limit reading$/);
+    assert.match(text(rowOf(accounts, 'profile thrifty')), /^profile thrifty key DEEPSEEK_API_KEY missing —$/);
+    assert.match(text(partOf(settled, 'models')), /Allowed: steady \(default\) thrifty/);
+    assert.ok(!settled.includes(REFRESH_TAG), 'a settled view does not refresh itself');
+    assert.ok(!settled.includes('being computed'), 'nothing is being computed once the doctor settles');
+    assert.equal(doctor.calls, 1, 'the doctor is read once');
+  }, { doctor: doctor.read });
+});
+
+test('failed doctor case: a doctor read that fails is named in each part that uses it, the refresh stops and the other parts render', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  const doctor = deferredDoctor();
+  await withPage(t, [shop], async ({ at }) => {
+    const pending = await get(at('/p/shop/setup'), { signal: AbortSignal.timeout(30_000) });
+    assert.ok(pending.body.includes(REFRESH_TAG));
+    doctor.reject(new Error('doctor exploded\nhb doctor stopped: no Archon home'));
+    await turn();
+    const body = main((await get(at('/p/shop/setup'))).body);
+    for (const id of ['release', 'components', 'accounts', 'models']) {
+      assert.match(text(partOf(body, id)), /hb doctor --json cannot be read: hb doctor stopped: no Archon home/, `the ${id} part names the failed doctor read`);
+    }
+    assert.ok(!body.includes(REFRESH_TAG), 'a failed doctor read stops the refresh');
+    assert.ok(!body.includes('being computed'));
+    assert.match(text(partOf(body, 'release')), /Release version 1\.4\.0/);
+    assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td><td>')), 'owner human:robert');
+    assert.match(text(rowOf(partOf(body, 'models'), '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
+    assert.equal(doctor.calls, 1);
+  }, { doctor: doctor.read });
+});

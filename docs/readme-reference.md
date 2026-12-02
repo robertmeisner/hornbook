@@ -382,9 +382,12 @@ hb task decision list
 hb task decision show decision-1
 hb task who
 hb task history --task APP-1
+hb task reads --no-fetch -- list --json -- who --json -- verify --json
 hb task lesson "The claim refused after a release" --task APP-1 --as claude:me
 hb task backfill-acceptance --as claude:me
 ```
+
+`hb task reads [--json] [--no-fetch] -- <read> [-- <read>]...` runs several reads (`list`, `who`, `verify`, `brief`, `start`, `goals show`, `history`, `show`, `status` and `report`) in one process on one ledger load, and prints `{"results": [{"args", "status", "stdout", "stderr"}]}` with each read's own answer, the same as that read run alone; `--no-fetch` adds `--no-fetch` to every read, and any other command is refused. `hb brief`, `hb doctor` and `hb report --flow` read the backlog this way, and run the reads one by one when the project's task script is older than `reads`.
 
 Create several tasks in one ledger commit with `hb task new --batch tasks.json --as claude:me --json`. The file is a nonempty JSON array of objects with a nonblank string `title` and optional string `description`; the returned `ids` array follows input order. Other creation flags cannot be combined with `--batch`. Invalid input writes nothing. A ledger write retries when the ledger moved since the write was built, whatever words git prints for the rejection, and when it moved on every attempt it ends with a plain sentence to run the command again (exit status 75); other refusals, such as a hook or permission, are reported as they are. Integration retries a confirmed ledger-only atomic push race after rechecking its gates and target, while other failures are reported.
 

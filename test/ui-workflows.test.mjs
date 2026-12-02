@@ -31,7 +31,8 @@ async function start(t, { pin = '0.17.1', version = '0.17.1', stub: spec = {}, e
   const signals = new EventEmitter();
   const promise = openUi([dir], { ...optionsFor(b, out, { signals, port: stub.port, version: up ? version : null, extra: { now: () => new Date(NOW), ...extra } }) });
   promise.catch(() => {});
-  t.after(() => signals.emit('SIGTERM'));
+  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
+  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const url = await pageUrl(out);
   return { b, dir, checkout, stub, cb, url, out, signals, promise, add: (run, events = [], defs) => { stub.runs.set(run.id, { run, events }); if (defs) stub.definitions.push(defs); } };
 }

@@ -49,7 +49,8 @@ async function start(t, projects, { now = T0, up = true, runs = [], definitions 
   const signals = new EventEmitter();
   const promise = openUi(dirs, optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(now) } }));
   promise.catch(() => {});
-  t.after(() => signals.emit('SIGTERM'));
+  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
+  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   return { url: await pageUrl(out), dirs, stub };
 }
 

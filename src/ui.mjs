@@ -17,7 +17,7 @@ import { LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-
 import { escapeHtml } from './ui-components.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { assignKeys, loadProject, resolveProjects } from './ui-project.mjs';
-import { pageReader, runScript } from './ui-reads.mjs';
+import { endReaders, pageReader, runScript } from './ui-reads.mjs';
 import { shell } from './ui-shell.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { buildViews } from './ui-views.mjs';
@@ -216,6 +216,7 @@ export async function openUi(named = [], options = {}) {
     off();
     reads.abort();
     await Promise.allSettled([...inflight]);
+    await endReaders(projects);
     // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
     for (const file of pageRecords.splice(0)) {
       try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }

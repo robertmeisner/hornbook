@@ -46,9 +46,11 @@ const WORKER = new URL('./ui-reader-worker.mjs', import.meta.url);
 // Starts the project's worker. `signal` (the page's stop) ends it; when it exits, every read it holds fails and the next
 // read starts a new one.
 function startWorker(project, fork, signal) {
-  const [, [script], options] = call(project, []);
-  const child = fork(WORKER, [script], { ...options, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true });
-  const worker = { child, pending: new Map(), next: 0 };
+  const [, [script], { cwd, env }] = call(project, []);
+  const options = { cwd, env, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] };
+  const child = fork ? fork(WORKER, [script], options) : forkProcess(WORKER, [script], { ...options, windowsHide: true });
+  const exited = new Promise((resolve) => { child.once('exit', resolve); child.once('error', resolve); });
+  const worker = { child, exited, pending: new Map(), next: 0 };
   const settle = (error) => {
     if (project.worker === worker) project.worker = null;
     for (const [, { reject }] of worker.pending) reject(error);
@@ -69,8 +71,8 @@ function startWorker(project, fork, signal) {
 
 // One page read, answered by the project's worker so a slow read never stops the page from answering others; reads are
 // answered one after another. An aborted read settles only once the worker has exited, so a stopped page leaves no read
-// running. `fork` is child_process.fork; a test passes a counting one.
-export function runScript(project, args, { signal, fork = forkProcess } = {}) {
+// running. `fork` replaces child_process.fork; a test passes a counting one.
+export function runScript(project, args, { signal, fork } = {}) {
   if (signal?.aborted) return Promise.reject(signal.reason);
   const worker = (project.worker ??= startWorker(project, fork, signal));
   return new Promise((resolve, reject) => {
@@ -78,6 +80,11 @@ export function runScript(project, args, { signal, fork = forkProcess } = {}) {
     worker.pending.set(id, { resolve, reject });
     worker.child.send({ id, args }, (e) => { if (e && worker.pending.delete(id)) reject(e); });
   });
+}
+
+// Ends each project's worker and waits for it to exit, so a stopped page leaves no reader running.
+export function endReaders(projects) {
+  return Promise.all(projects.map(({ worker }) => worker && (worker.child.kill(), worker.exited)));
 }
 
 // The same command, waited for: the start-time `report` read, which picks the page's pinned revision, uses it.

@@ -73,7 +73,8 @@ export function optionsFor(box, out, { signals, ended = [], cons = fakeConsole()
 export function startUi(t, named, options) {
   const promise = openUi(named, options);
   promise.catch(() => {});
-  t.after(() => options.signals.emit('SIGTERM'));
+  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
+  t.after(() => { options.signals.emit('SIGTERM'); return promise.catch(() => {}); });
   return promise;
 }
 

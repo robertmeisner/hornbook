@@ -16,8 +16,13 @@ function open(t) {
   const dir = install(fixture(), { name: 'reads' });
   const project = { dir, ledger: readProject(dir).ledger };
   const children = [];
-  const counting = (...args) => { const child = fork(...args); children.push(child); return child; };
-  t.after(() => { for (const child of children) child.kill(); });
+  const counting = (file, args, options) => { const child = fork(file, args, { ...options, windowsHide: true }); children.push(child); return child; };
+  t.after(() => Promise.all(children.map((child) => {
+    if (child.exitCode !== null || child.signalCode !== null) return null;
+    const exited = once(child, 'exit');
+    child.kill();
+    return exited;
+  })));
   const pin = (ref = project.ledger) => ['--ref', ref, '--no-fetch'];
   return { project, children, fork: counting, pin, read: (args) => runScript(project, args, { fork: counting }) };
 }

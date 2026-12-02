@@ -13,6 +13,9 @@ import { escapeHtml } from '../src/ui-components.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
+// DH-1314: the brand logo and page icon are the only embedded image; the asset checks read the page without them.
+const withoutBrand = (html) => html.replace(/<img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>|<link rel="icon" type="image\/png" href="data:image\/png;base64,[A-Za-z0-9+/]+=*">/g, '');
+
 const DAY = 86400000;
 const ORDER = ['needs-you', 'with-agents', 'IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 
@@ -86,7 +89,7 @@ test('the nav links Board, Help lists it, the Backlog keeps its address, and the
   const help = await readAt(new URL('/p/shop/help', url).toString());
   assert.match(help, /<strong>Board<\/strong> shows every task as a compact card in a column for its stage/, 'Help lists the Board');
   // One self-contained document: every address is local, and nothing is loaded from outside.
-  for (const page of [board, help]) {
+  for (const page of [board, help].map(withoutBrand)) {
     assert.equal((page.match(/<html/g) ?? []).length, 1);
     assert.ok(!/<link\b|<script\b[^>]*\ssrc=|<img\b|@import|url\(/i.test(page), 'no outside asset');
     for (const [, href] of page.matchAll(/(?:href|src)="([^"]*)"/g)) assert.match(href, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$)/, href);

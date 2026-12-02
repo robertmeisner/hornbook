@@ -1,16 +1,17 @@
 // The hb ui page frame (DH-1278): the base style, brand, project switcher, nav and `shell`. It follows the owner's
 // mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page address, Help and
 // the console link, and a top bar with the breadcrumb and live counters.
+import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { dash, escapeHtml as escape } from './ui-components.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 
-// DH-1017: the page's glyphs are drawn inline in code, so it fetches no asset and names no URL of its own. Each view's
-// own icon is in its descriptor.
+// DH-1017: the page's glyphs are drawn inline in code and the logo is embedded as a data address (DH-1314), so it
+// fetches no asset and names no URL of its own. Each view's own icon is in its descriptor.
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   board: '<svg class="icon glyph-board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10 2.75v10.5"/></svg>',
 };
-const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>Hornbook</span>';
+const BRAND = `<span class="brand"><img class="brand-mark" src="${BRAND_MARK}" alt="" width="24" height="24">Hornbook</span>`;
 
 // The MIT notice for the visual design this page reuses. It stays in the page source, as the Scope requires.
 const NOTICE = `<!--
@@ -33,8 +34,8 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 // The page style: the base rules, then each view's own `style`.
 const BASE_STYLE = `
-:root{color-scheme:light dark;--bg:#f5f6f8;--panel:#fff;--panel-2:#f3f4f6;--line:#e5e7eb;--text:#111827;--muted:#6b7280;--accent:#2563eb;--accent-soft:#eff6ff;--warn:#b45309;--warn-bg:#fef3c7;--radius:10px;--shadow:0 1px 2px rgba(16,24,40,.05);--lift:0 4px 12px rgba(16,24,40,.08);--dot:#64748b}
-@media (prefers-color-scheme: dark){:root{--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--warn:#fbbf6a;--warn-bg:#33270f;--shadow:0 1px 2px rgba(0,0,0,.5);--lift:0 6px 18px rgba(0,0,0,.45);--dot:#8b97a7}}
+:root{color-scheme:light dark;--bg:#f5f6f8;--panel:#fff;--panel-2:#f3f4f6;--line:#e5e7eb;--text:#111827;--muted:#6b7280;--accent:#2563eb;--accent-soft:#eff6ff;--brand:#1b2a41;--warn:#b45309;--warn-bg:#fef3c7;--radius:10px;--shadow:0 1px 2px rgba(16,24,40,.05);--lift:0 4px 12px rgba(16,24,40,.08);--dot:#64748b}
+@media (prefers-color-scheme: dark){:root{--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--brand:#b08d57;--warn:#fbbf6a;--warn-bg:#33270f;--shadow:0 1px 2px rgba(0,0,0,.5);--lift:0 6px 18px rgba(0,0,0,.45);--dot:#8b97a7}}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
@@ -42,8 +43,8 @@ a{color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
 .app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
 .sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
-.brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-size:17px;font-weight:700;letter-spacing:-.01em}
-.brand-mark{flex:none;width:24px;height:24px;color:var(--accent)}
+.brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--brand)}
+.brand-mark{flex:none;width:24px;height:24px}
 .project-switcher{display:flex;flex-direction:column;gap:5px;padding:0 4px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .project-switcher select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:13px;font-weight:500;text-transform:none;letter-spacing:0}
 .sections{display:flex;flex-direction:column;gap:2px}
@@ -184,6 +185,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Hornbook — ${all ? 'All projects' : escape(current.name)}</title>
+<link rel="icon" type="image/png" href="${BRAND_MARK}">
 ${NOTICE}
 <style>${BASE_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}</style></head>
 <body>

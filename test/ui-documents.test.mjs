@@ -113,6 +113,8 @@ function raw(base, target) {
 
 const article = (body) => body.slice(body.indexOf('<article class="doc">'), body.indexOf('</article>'));
 const hrefs = (html) => [...html.matchAll(/(?:href|src|action)="([^"]*)"/g)].map((m) => m[1]);
+// DH-1314: the brand logo and page icon are the only embedded image; the asset checks read the page without them.
+const withoutBrand = (html) => html.replace(/<img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>|<link rel="icon" type="image\/png" href="data:image\/png;base64,[A-Za-z0-9+/]+=*">/g, '');
 const docLinks = (body, key = 'shop') => hrefs(body).filter((h) => h.startsWith(`/p/${key}/docs/`)).map((h) => decodeURIComponent(h.slice(`/p/${key}/docs/`.length)));
 const box = () => fs.mkdtempSync(path.join(TEST_TMP, 'ui-docs-'));
 
@@ -264,13 +266,13 @@ test('raw HTML is escaped and no external address becomes a fetched resource or 
   assert.equal(res.status, 200);
   const doc = article(res.body);
   assert.ok(doc.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'), 'raw HTML is shown as text');
-  assert.ok(!/<(?:script|img|iframe)\b/i.test(res.body.replace(/<style>[\s\S]*?<\/style>/, '')), 'no script, image or frame element is emitted');
+  assert.ok(!/<(?:script|img|iframe)\b/i.test(withoutBrand(res.body).replace(/<style>[\s\S]*?<\/style>/, '')), 'no script, image or frame element is emitted');
   assert.ok(!/<[^>]* on\w+=/.test(doc), 'no event handler attribute is emitted');
   for (const found of hrefs(res.body)) assert.ok(!/evil\.example|javascript:|^\/\//i.test(found), `no external address in an attribute: ${found}`);
   assert.deepEqual(hrefs(doc), ['/p/shop/docs/docs/other.md'], 'the only link in the document is the indexed one');
   assert.ok(doc.includes('<span class="doc-unlinked">(https://evil.example/page)</span>'), 'an external address is inert text');
   assert.ok(doc.includes('[image: remote picture]') && doc.includes('[image: local picture]'), 'an image is never fetched');
-  for (const found of hrefs(res.body)) assert.match(found, /^(?:\/|#|http:\/\/127\.0\.0\.1:\d+\/$)/, `every link is local or loopback: ${found}`);
+  for (const found of hrefs(withoutBrand(res.body))) assert.match(found, /^(?:\/|#|http:\/\/127\.0\.0\.1:\d+\/$)/, `every link is local or loopback: ${found}`);
 });
 
 test('the index leaves out symlinks and submodules and refuses an address outside it without reading the worktree', async (t) => {

@@ -162,6 +162,14 @@ function releasePart(project, { release, doctor }) {
   return part(project, { id: 'release', title: 'Release and builder', sources: [release, doctor], body: `${facts(rows)}<p class="note">The pinned versions are shown; the update guide says how to look for newer ones.</p>` });
 }
 
+// DH-1391: the component's own texts from the release record, each under its label; an older record carries none.
+const ABOUT = [['description', 'What it is'], ['rationale', 'Why the harness uses it'], ['effect', 'What it changes']];
+const NO_ABOUT = '<span class="none">no description in this release</span>';
+function about(c) {
+  if (!ABOUT.some(([k]) => plain(c[k]))) return `<div class="about">${NO_ABOUT}</div>`;
+  return `<dl class="about">${ABOUT.map(([k, label]) => `<dt>${label}</dt><dd>${plain(c[k]) ? esc(plain(c[k])) : NO_ABOUT}</dd>`).join('')}</dl>`;
+}
+
 function componentsPart(project, { release, doctor }) {
   const r = obj(release.value);
   const rows = new Map(list(doctor.value?.components).filter((c) => plain(c?.id)).map((c) => [c.id, c]));
@@ -170,7 +178,7 @@ function componentsPart(project, { release, doctor }) {
     ? table(['Component', 'Kind', 'Pinned', 'Installed', 'Active and hooks', 'Signed in'], Object.entries(obj(r.components)).map(([id, c]) => {
       const d = rows.get(id);
       const pinned = obj(obj(r.tools)[id]).version ?? obj(c).version;
-      return [`<strong>${esc(id)}</strong>${obj(c).enabled === false ? ' <span class="state">disabled</span>' : ''}`, shown(obj(c).kind), `<code>${shown(pinned)}</code>`,
+      return [`<strong>${esc(id)}</strong>${obj(c).enabled === false ? ' <span class="state">disabled</span>' : ''}${about(obj(c))}`, shown(obj(c).kind), `<code>${shown(pinned)}</code>`,
         d ? shown(d.installed) : unread, d ? shown(d.active) : unread, d ? shown(d.authenticated) : unread];
     }))
     : '';
@@ -324,6 +332,9 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup .state.bad{background:var(--warn-bg);color:var(--warn)}
 .setup .none,.setup .from,.setup .note,.setup .source{color:var(--muted)}
 .setup .from{font-size:12px}
+.setup .about{min-width:260px;max-width:560px;margin:6px 0 0;font-size:12px;font-weight:400;white-space:normal}
+.setup .about dt{margin:4px 0 0;font-weight:600;color:var(--muted)}
+.setup .about dd{margin:0}
 .setup .note{margin:12px 0 0;font-size:13px}
 .setup .source{margin:14px 0 0;font-size:12px}
 `;

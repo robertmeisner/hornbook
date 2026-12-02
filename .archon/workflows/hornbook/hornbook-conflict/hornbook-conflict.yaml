@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.316 dc6605bba093792b009a3236ef805eb3619f296f33c294ac39b099cf272433c7
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.317 14184ebe92897991e42a831204d50b4dbbc0777bf98cc9869d8840be3c5c1ea1
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
 
   # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head and the conflicted files.
@@ -45,7 +45,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.316 dc6605bba093792b009a3236ef805eb3619f296f33c294ac39b099cf272433c7
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.317 14184ebe92897991e42a831204d50b4dbbc0777bf98cc9869d8840be3c5c1ea1
       node .archon/workflows/hornbook/.shared/gate.mjs conflict-finish "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"

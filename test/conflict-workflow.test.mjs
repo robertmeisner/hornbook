@@ -4,6 +4,7 @@
 // it commits the two-parent merge. Offline: origin is a local bare repository; the "agent" is the test writing files.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,6 +15,18 @@ const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
 const YAML = path.join(root, 'components/workflows/hornbook-conflict/hornbook-conflict.yaml');
 const SHARED = '.archon/workflows/hornbook/.shared';
 const ID = { name: 't', email: 't@t' };
+// The run worktree's release files, untracked as a run's generated folders are; each branch's tracked ledger lists them.
+// The afterFix check fails only on a resolution that writes BROKEN into a.txt; the quick tier must not be used when an
+// afterFix tier exists, so it always fails.
+const TIERS = JSON.stringify({
+  quick: { quick: 'node -e "process.exit(1)"' }, full: { test: 'node -e "process.exit(1)"' },
+  afterFix: { changed: `node -e "process.exit(/BROKEN/.test(require('fs').readFileSync('a.txt','utf8'))?1:0)"` }, singleTest: ['node', '{test}'],
+});
+const REF_LOCK = path.join(root, 'components/backlog/lib/ref-lock.mjs');
+// The gate's own file hash: latin1 text, LF line ends.
+const hash = (bytes) => createHash('sha256').update(Buffer.from(bytes).toString('latin1').replace(/\r\n/g, '\n')).digest('hex');
+const RELEASE_FILES = { [`${SHARED}/check-tiers.json`]: hash(TIERS), '.hornbook/bin/lib/ref-lock.mjs': hash(fs.readFileSync(REF_LOCK)) };
+const ledgerText = (release) => `${JSON.stringify({ release, files: RELEASE_FILES })}\n`;
 
 function gitIn(dir, ...a) {
   const r = spawnSync('git', ['-c', `user.name=${ID.name}`, '-c', `user.email=${ID.email}`, ...a], { cwd: dir, encoding: 'utf8', windowsHide: true });
@@ -22,7 +35,9 @@ function gitIn(dir, ...a) {
 }
 
 // origin holds main and two task branches cut from one base: hb/task/DH-1 changes a.txt and b.txt as main does
-// (a conflict), hb/task/DH-2 adds t.txt only (a clean merge). main also changes c.txt, which no task touches.
+// (a conflict), hb/task/DH-2 adds t.txt only (a clean merge). main also changes c.txt, which no task touches. The base
+// tracks a ledger naming harness rel-A and main moves it to rel-B, the active release, so both task branches are one
+// release behind.
 function build() {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-'));
   const seed = path.join(dir, 'seed');
@@ -31,6 +46,8 @@ function build() {
   const commit = (m) => { gitIn(seed, 'add', '-A'); gitIn(seed, 'commit', '-qm', m); return gitIn(seed, 'rev-parse', 'HEAD'); };
   gitIn(seed, 'init', '-q', '-b', 'main');
   for (const f of ['a.txt', 'b.txt', 'c.txt']) write(f, `${f} one\n${f} two\n`);
+  fs.mkdirSync(path.join(seed, '.hornbook'));
+  write('.hornbook/ledger.json', ledgerText('rel-A'));
   commit('base');
   gitIn(seed, 'checkout', '-q', '-b', 'hb/task/DH-1');
   write('a.txt', 'a.txt task\na.txt two\n');
@@ -43,6 +60,7 @@ function build() {
   write('a.txt', 'a.txt main\na.txt two\n');
   write('b.txt', 'b.txt main\nb.txt two\n');
   write('c.txt', 'c.txt main\nc.txt two\n');
+  write('.hornbook/ledger.json', ledgerText('rel-B'));
   commit('main work');
   const origin = path.join(dir, 'origin.git');
   gitIn(dir, 'clone', '-q', '--bare', seed, origin);
@@ -53,20 +71,16 @@ const template = build();
 
 // The run's worktree: a clone of origin on the task branch, with the gate's shared files and the state folder's
 // ref-lock helper excluded from git, as a run's generated folders are.
-function run(task, { check = 'process.exit(0)' } = {}) {
+function run(task) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-run-'));
   const repo = path.join(dir, 'repo');
   gitIn(dir, 'clone', '-q', template.origin, repo);
   gitIn(repo, 'checkout', '-q', '-b', 'hb/hornbook-conflict-1', `origin/hb/task/${task}`);
   fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.hornbook/\n');
   fs.mkdirSync(path.join(repo, SHARED), { recursive: true });
-  // The quick tier must not be used when an afterFix tier exists: it always fails.
-  fs.writeFileSync(path.join(repo, SHARED, 'check-tiers.json'), JSON.stringify({
-    quick: { quick: 'node -e "process.exit(1)"' }, full: { test: 'node -e "process.exit(1)"' },
-    afterFix: { changed: `node -e "${check}"` }, singleTest: ['node', '{test}'],
-  }));
+  fs.writeFileSync(path.join(repo, SHARED, 'check-tiers.json'), TIERS);
   fs.mkdirSync(path.join(repo, '.hornbook/bin/lib'), { recursive: true });
-  fs.copyFileSync(path.join(root, 'components/backlog/lib/ref-lock.mjs'), path.join(repo, '.hornbook/bin/lib/ref-lock.mjs'));
+  fs.copyFileSync(REF_LOCK, path.join(repo, '.hornbook/bin/lib/ref-lock.mjs'));
   const out = path.join(dir, 'artifacts');
   fs.mkdirSync(out);
   const head = gitIn(repo, 'rev-parse', 'HEAD');
@@ -90,6 +104,42 @@ test('the workflow runs the resolve step only when prepare reports a conflict', 
   assert.match(resolve, /when: "\$prepare\.output == 'conflict'"/);
   assert.match(yaml, /gate\.mjs conflict-prepare "\$ARTIFACTS_DIR" "\$ARGUMENTS"/);
   assert.match(yaml.slice(yaml.indexOf('- id: final-gate')), /trigger_rule: all_done[\s\S]*gate\.mjs conflict-finish "\$ARTIFACTS_DIR"[\s\S]*gate\.mjs commits "\$ARTIFACTS_DIR"/);
+});
+
+// DH-1364: the release check moves from the final gate's `verify` (which names the run's release, the stale branch's) to
+// conflict-finish, which checks the merged tree against the release origin/<integration> holds. The marker line tells
+// hb run's preflight that a behind branch's own workflow carries that check.
+test('the final gate checks the release only through conflict-finish; provenance still verifies the run release', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  assert.match(yaml, /^\s*# hb:conflict-merged-release-check$/m);
+  const provenance = yaml.slice(yaml.indexOf('- id: provenance'), yaml.indexOf('- id: prepare'));
+  assert.match(provenance, /gate\.mjs verify \{\{releaseId\}\} \{\{coreDigest\}\}/);
+  const finalGate = yaml.slice(yaml.indexOf('- id: final-gate'));
+  assert.doesNotMatch(finalGate.slice(0, finalGate.indexOf('conflict-finish')), /gate\.mjs verify/);
+});
+
+test('a task branch one release behind is merged onto the release origin/main holds, checked on the merged tree', () => {
+  const r = run('DH-2');
+  assert.equal(JSON.parse(r.git('show', 'HEAD:.hornbook/ledger.json')).release, 'rel-A');
+  assert.equal(r.prepare().stdout.trim(), 'clean');
+  const fin = r.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.match(fin.stdout, /merged tree holds harness rel-B/);
+  assert.equal(JSON.parse(r.git('show', 'HEAD:.hornbook/ledger.json')).release, 'rel-B');
+  assert.deepEqual(parents(r), [r.head, r.main]);
+});
+
+test('a release file that drifts from the merged ledger is refused with a hand-off and nothing committed', () => {
+  const r = run('DH-2');
+  assert.equal(r.prepare().stdout.trim(), 'clean');
+  fs.appendFileSync(path.join(r.repo, '.hornbook/bin/lib/ref-lock.mjs'), '// changed\n');
+  const fin = r.finish();
+  assert.equal(fin.status, 1, fin.stdout);
+  assert.match(fin.stderr, /harness surfaces drifted: \.hornbook\/bin\/lib\/ref-lock\.mjs/);
+  assert.equal(r.git('rev-parse', 'HEAD'), r.head, 'nothing was committed');
+  const handoff = r.handoff();
+  assert.match(handoff.reason, /drifted: \.hornbook\/bin\/lib\/ref-lock\.mjs/);
+  assert.equal(handoff.theirs, r.main);
 });
 
 test('clean merge: prepare reports clean and the finish gate commits a two-parent merge with no agent step', () => {
@@ -132,7 +182,7 @@ test('resolved: a resolution of the two conflicted files is committed as a merge
   assert.match(build.stderr, /merge commit/);
 });
 
-for (const [name, act, reason, check] of [
+for (const [name, act, reason] of [
   ['leaves conflict markers', (r) => r.write('b.txt', 'b.txt main\nb.txt two\n'), /conflict markers.*a\.txt/],
   ['edits a file git did not report as conflicted', (r) => {
     r.write('a.txt', 'a.txt task\na.txt main\na.txt two\n');
@@ -142,10 +192,10 @@ for (const [name, act, reason, check] of [
   ['fails the check command', (r) => {
     r.write('a.txt', 'a.txt BROKEN\na.txt two\n');
     r.write('b.txt', 'b.txt main\nb.txt two\n');
-  }, /check changed failed/, "process.exit(/BROKEN/.test(require('fs').readFileSync('a.txt','utf8'))?1:0)"],
+  }, /check changed failed/],
 ]) {
   test(`refused: a resolution that ${name} commits nothing and writes a coordinator hand-off`, () => {
-    const r = run('DH-1', check ? { check } : {});
+    const r = run('DH-1');
     assert.equal(r.prepare().stdout.trim(), 'conflict');
     act(r);
     const fin = r.finish();

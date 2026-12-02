@@ -10,7 +10,7 @@ import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import writes from './test-writes.cjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
-import { assertStoreSeparate, DIGEST_STATE, manifestName, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const SHARED = '.archon/workflows/hornbook/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -99,17 +99,23 @@ function coreDigest() {
   return sha256(entries.map(([name, file]) => `${name}\0${hashFile(file)}\n`).join(''));
 }
 
-function verify(release, digest) {
+// The worktree's ledger names `release` and no harness file drifts from it: a refusal reason, or null.
+function releaseProblem(release) {
   const ledgerFile = statePath('.', 'ledger.json');
-  if (!fs.existsSync(ledgerFile)) die(`no ${ledgerFile}; activation is not committed and pushed`);
+  if (!fs.existsSync(ledgerFile)) return `no ${ledgerFile}; activation is not committed and pushed`;
   const ledger = readJson(ledgerFile);
-  if (ledger.release !== release) die(`worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`);
+  if (ledger.release !== release) return `worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`;
   const drift = Object.entries({ ...ledger.files, ...ledger.preexisting }).filter(([f, h]) => !fs.existsSync(f) || hashFile(f) !== h).map(([f]) => f);
   const rulesDir = stateRel('.', 'rules');
   const roots = ['.archon/workflows/hornbook', stateRel('.', 'bin'), ...(fs.existsSync(rulesDir) ? fs.readdirSync(rulesDir).map((d) => `${rulesDir}/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
   roots.push(...new Set(Object.keys({ ...ledger.files, ...ledger.preexisting }).map((f) => f.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)?.[1]).filter(Boolean)));
   for (const root of roots) for (const f of walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
-  if (drift.length) die(`harness surfaces drifted: ${drift.join(', ')}`);
+  return drift.length ? `harness surfaces drifted: ${drift.join(', ')}` : null;
+}
+
+function verify(release, digest) {
+  const problem = releaseProblem(release);
+  if (problem) die(problem);
   if (coreDigest() !== digest) die('core digest differs from the digest built into this workflow');
   console.log(`harness ${release} verified`);
 }
@@ -3146,8 +3152,9 @@ const MARKER_LINE = /^(?:<{7}|>{7}|\|{7})(?: |$)|^={7}$/;
 const markerCount = (text) => (text ?? '').split(/\r?\n/).filter((l) => MARKER_LINE.test(l)).length;
 const blobText = (rev, file) => { const r = git('show', `${rev}:${file}`); return r.status === 0 ? r.stdout : null; };
 
-// The finish gate: refuses a resolution that leaves conflict markers, changes a file git did not report as conflicted or
-// fails the project's checks (the afterFix tier, else the quick tier), writing a coordinator hand-off and committing
+// The finish gate: refuses a resolution that leaves conflict markers, changes a file git did not report as conflicted,
+// leaves a merged tree whose release files do not match the release origin/<integration> holds (DH-1364) or fails the
+// project's checks (the afterFix tier, else the quick tier), writing a coordinator hand-off and committing
 // nothing; otherwise the merge is committed with parents [task head, integration head].
 async function conflictFinish(outDir) {
   if (!outDir) die('usage: conflict-finish <run artifacts folder>');
@@ -3185,6 +3192,14 @@ async function conflictFinish(outDir) {
   if (commit.status !== 0) refuse(`cannot commit the merge: ${(commit.stdout + commit.stderr).trim().split('\n').slice(-3).join(' ')}`);
   const parents = (gitOut('rev-list', '--parents', '-n', '1', 'HEAD') ?? '').split(' ').slice(1);
   if (parents.join(' ') !== `${c.head} ${c.theirs}`) refuse(`the merge commit has parents ${parents.join(' ')}, not ${c.head} ${c.theirs}`);
+  // DH-1364: the merged tree must hold the release the integration branch holds, which may be newer than the run's own.
+  let release = null;
+  try { release = JSON.parse(showState((spec) => git('show', spec), c.theirs, 'ledger.json').stdout).release; } catch { /* refused below */ }
+  if (typeof release !== 'string' || !release) refuse(`${c.ref} holds no readable ${stateRel('.', 'ledger.json')} with a release`);
+  let problem;
+  try { problem = releaseProblem(release); } catch (e) { problem = `cannot read the merged ledger: ${e.message}`; }
+  if (problem) refuse(`the merged tree fails the release check: ${problem}`);
+  console.log(`merged tree holds harness ${release}`);
   const failed = await conflictChecks(outDir, c);
   if (failed) refuse(failed);
   console.log(`merged ${c.ref} into hb/task/${c.task}: ${gitOut('rev-parse', 'HEAD')}${c.conflicted.length ? ` (resolved ${c.conflicted.join(', ')})` : ''}`);

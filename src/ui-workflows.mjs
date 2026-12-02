@@ -424,8 +424,10 @@ function runsTable(project, rows, selected) {
 <td>${cell(r.roundStep, r, 'no step recorded', String)}</td><td>${cell(r.elapsed, r, r.elapsedWhy, String)}</td><td>${verdictChip(r.verdict)}</td>
 <td class="num">${cell(r.tokens, r, 'no token count was recorded', number)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', money)}</td></tr>`;
   const rest = rows.slice(FOLD);
-  const more = rest.length ? `<details class="fold"${rest.some((r) => r.run === selected) ? ' open' : ''}><summary>Show ${rest.length} more</summary>${table('runs', HEADERS, rest.map(tr).join(''))}</details>` : '';
-  return `${table('runs', HEADERS, rows.slice(0, FOLD).map(tr).join(''))}${more}`;
+  // DH-1372: each table scrolls sideways in its own box, so a narrow screen never scrolls the page.
+  const box = (part) => `<div class="runs-scroll">${table('runs', HEADERS, part.map(tr).join(''))}</div>`;
+  const more = rest.length ? `<details class="fold"${rest.some((r) => r.run === selected) ? ' open' : ''}><summary>Show ${rest.length} more</summary>${box(rest)}</details>` : '';
+  return `${box(rows.slice(0, FOLD))}${more}`;
 }
 
 // The panel beside the table for the selected run, with one timing bar per step (width proportional to its duration).
@@ -587,7 +589,8 @@ const WORKFLOW_STYLE = `
 .muted{color:var(--muted);font-size:13px;font-weight:500}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 18px}
 .runs-main{flex:3 1 560px;min-width:0}
-table.runs{width:100%;border-collapse:separate;border-spacing:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);font-size:14px;box-shadow:var(--shadow)}
+.runs-scroll{overflow-x:auto;max-width:100%;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+table.runs{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
 table.runs th,table.runs td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
 table.runs th{font-size:13px;font-weight:650;color:var(--muted);white-space:nowrap}table.runs td{white-space:nowrap}table.runs td:nth-child(2){white-space:normal;min-width:220px}
 table.runs tr:last-child td{border-bottom:0}

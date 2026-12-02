@@ -16,6 +16,7 @@ import { activate, install, needsStateReconciliation, readActive, releasePath } 
 import { exists, git, readJson, run } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 import { replayRuns, replayText } from './replay.mjs';
+import { markUpgrade } from './upgrade-mark.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
@@ -188,6 +189,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
   const saved = saveReleaseFiles(project, own);
   let switched = false, switchedId = null, restorationAttempted = false;
   const restore = (err) => { restorationAttempted = true; restoreReleaseFiles(project, saved, err); };
+  const unmark = activateNow ? markUpgrade(project) : () => {};
   try {
     const { diff } = await lockProject(project, { refresh: !locked, only, locked });
     // Up to date means a release built now, under the active version number, would hold exactly the active content.
@@ -293,7 +295,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
   } catch (err) {
     if (restorationAttempted) throw err;
     releaseFailure(project, saved, switched, switchedId, err);
-  }
+  } finally { unmark(); }
 }
 
 // 1 when the upgrade stopped before activating: a failed validation or a replay difference.

@@ -20,6 +20,7 @@ import { exists, git, readJson, run, runAsync, sha256, writeJsonAtomic } from '.
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { sharedWorkflowFile, statePath } from './names.mjs';
+import { upgradeBuilding } from './upgrade-mark.mjs';
 
 const ACTOR = /^[a-z]+:\S+$/;
 // Word-level merging is for prose only: a word merge of code can compile and still be wrong.
@@ -272,6 +273,8 @@ export const ACTIVATION_NOT_COMMITTED = 'the activation is written but not commi
 // Builds or extends the lane. Nothing is pushed and nothing is written to the ledger. A lane prepared while the checkout
 // holds an activation HEAD does not would fail its check (hostRelease), so prep waits for that commit.
 export function lanePrep(project, tasks) {
+  const upgrading = upgradeBuilding(project);
+  if (upgrading) throw new Error(`an hb upgrade (process ${upgrading}) is running and will write an activation, treated as the same wait: ${ACTIVATION_NOT_COMMITTED}; run hb lane prep again once its activation is committed; nothing was prepared`);
   const drift = activeDrift(project);
   if (drift) throw new Error(`the checkout's active release (${drift.checkout}) differs from the one at HEAD (${drift.head}): ${ACTIVATION_NOT_COMMITTED}; commit and push it, then run hb lane prep again; nothing was prepared`);
   return locked(project, () => prepare(project, tasks));

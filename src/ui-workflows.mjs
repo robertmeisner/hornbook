@@ -21,6 +21,7 @@ export const NO_CODEBASE = 'no codebase is registered for this checkout';
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 const TASK = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ROUND = /^(.*)-r(\d+)$/;
+const CHECK = /-check-r\d+$/;
 const isObject = (x) => x && typeof x === 'object' && !Array.isArray(x);
 const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 
@@ -312,8 +313,9 @@ export function renderGraph(graph, link, chips = new Map()) {
     flush();
     const counts = {};
     for (const n of item.nodes) counts[n.state] = (counts[n.state] ?? 0) + 1;
-    const skipped = item.nodes.every((n) => n.state === 'skipped');
-    out.push(`<details class="round${skipped ? ' all-skipped' : ''}"${skipped ? '' : ' open'} data-round="${item.round}"><summary>Round ${item.round} ${chips.has(item.round) ? `${chip(chips.get(item.round).text, `chip round-chip v-${chips.get(item.round).state}`)} ` : ''}<span class="muted">${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}</span></summary><div class="round-body">${columns(item.nodes, level, link)}</div></details>`);
+    // A round did not run when all its steps were skipped but for a completed round check (`<loop>-check-r<N>`, all_done).
+    const skipped = counts.skipped > 0 && item.nodes.every((n) => n.state === 'skipped' || (n.state === 'completed' && CHECK.test(n.id)));
+    out.push(`<details class="round${skipped ? ' all-skipped' : ''}"${skipped ? '' : ' open'} data-round="${item.round}"><summary>${skipped ? `Round ${item.round} skipped, not needed` : `Round ${item.round} ${chips.has(item.round) ? `${chip(chips.get(item.round).text, `chip round-chip v-${chips.get(item.round).state}`)} ` : ''}<span class="muted">${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}</span>`}</summary><div class="round-body">${columns(item.nodes, level, link)}</div></details>`);
   }
   flush();
   return `<div class="graph">${out.join(ARROW)}</div>`;
@@ -446,10 +448,12 @@ function liveNote(ctx, live) {
   return live.unavailable.length && !live.runs.length ? '<p class="unavailable">Live runs are unavailable; see the notes above.</p>' : '';
 }
 
-// The table with one run selected, the panel beside it and the run's step graph under both.
+// The table with one run selected, the panel beside it and the run's step graph under both (the Workflows list page).
 function split(table, panel, graph) {
   return `<div class="runs-split"><div class="runs-main">${table}</div>${panel}</div>${graph}`;
 }
+// A run page: the run's step graph with its panel beside it first, then the runs table with the run selected.
+const runSplit = (table, panel, graph) => `<div class="runs-split"><div class="runs-main">${graph}</div>${panel}</div><section class="runs-section"><h2>Runs</h2>${table}</section>`;
 const graphSection = (drawn, summary, ctx, id, chips) => `<section class="graph-section"><h2>Step graph</h2>${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${drawn.events.length || drawn.definition ? renderGraph(summary.graph, { consoleUrl: ctx.consoleUrl, runId: id }, chips) : ''}
 <p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p></section>`;
 
@@ -498,7 +502,7 @@ async function runView(project, ctx, id, q) {
 <h1>${esc(workflow)}${status ? ` ${badge(word(status))}` : ''}</h1>
 <p class="lead">${first ? `Verdict ${esc(word(first.verdict))}, took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}, cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}. Task ${taskLink(project, first.task)}.` : 'Hornbook has recorded no verdict for this run.'}</p>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${stableLink(runHref(project, id))}</details>
-${notes(live)}${split(runsTable(project, rows, id), runPanel(project, { title, row: row ?? { run: id, workflow: found?.workflow_name, verdict: found?.status }, summary }), graph)}
+${notes(live)}${runSplit(runsTable(project, rows, id), runPanel(project, { title, row: row ?? { run: id, workflow: found?.workflow_name, verdict: found?.status }, summary }), graph)}
 ${runDetail(project, id, { row: verdictRow(journal, id), readRecord, q, now: ctx.now })}`;
 }
 
@@ -563,6 +567,7 @@ details.fold{margin:8px 0 0}details.fold>summary{cursor:pointer;color:var(--acce
 .bar .fill.st-completed{background:#60a5fa}.bar .fill.st-failed{background:#ef4444}
 .graph-section{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .graph-section h2{margin:0 0 12px;font-size:17px}
+.runs-section h2{margin:0 0 10px;font-size:17px}
 .graph,.round-body{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .arrow{color:var(--muted);font-size:18px}
 .level{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}

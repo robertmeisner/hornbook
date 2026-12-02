@@ -21,6 +21,8 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
 const older = Object.keys(WORKFLOW_RENAMES);
 const current = Object.values(WORKFLOW_RENAMES);
+// The shipped built-ins: the renamed ones and those that never had a pre-cutover name (DH-1360).
+const shipped = [...current, 'hornbook-conflict'];
 const [oldAdjudicate, oldGroom, , , , oldTask] = older;
 const gates = { [oldTask]: ['provenance', 'final-gate'], [oldGroom]: ['done', 'previous-final'] };
 
@@ -140,9 +142,9 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
   assert.equal(activated.activated, true);
   notices(formatUpgrade(activated));
   assert.deepEqual(activated.workflowMigrations, staged.workflowMigrations);
-  assert.deepEqual(Object.keys(readLedger(project).files).filter((f) => f.endsWith('.yaml')).sort(), newFiles);
+  assert.deepEqual(Object.keys(readLedger(project).files).filter((f) => f.endsWith('.yaml')).sort(), builtInPaths(WORKFLOW_LAYOUT, shipped));
   assert.deepEqual(walk(path.join(releasePath(project, activated.release), WORKFLOW_LAYOUT.release)).filter((f) => f.endsWith('.yaml')).sort(),
-    current.map((n) => `${n}/${n}.yaml`).sort());
+    shipped.map((n) => `${n}/${n}.yaml`).sort());
   assert.ok(oldFiles.every((f) => !fs.existsSync(path.join(project, f))));
   assert.equal(fs.existsSync(path.join(project, OLD_WORKFLOW_LAYOUT.installed, '.shared/stamp')), false);
   assert.equal(fs.readFileSync(path.join(project, '.archon/workflows/custom/keep.yaml'), 'utf8'), 'custom workflow\n');

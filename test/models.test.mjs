@@ -214,6 +214,7 @@ test('the mix set maps half of the AI nodes to Codex', () => {
   const opus = { provider: 'claude', model: 'opus', effort: manifest.archon.effort };
   assert.deepEqual(models, {
     'hornbook-adjudicate': { propose: sol('high') },
+    'hornbook-conflict': { resolve: opus },
     'hornbook-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...opus, effort: 'medium' } },
     'hornbook-integrate': {},
     'hornbook-recheck': { review: sol('high') },

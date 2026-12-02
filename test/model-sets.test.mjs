@@ -29,6 +29,7 @@ const sol = (effort) => ({ ...SOL, effort });
 // The mix set resolved against this repository's workflows; test/models.test.mjs checks the same object.
 const MIX = {
   'hornbook-adjudicate': { propose: sol('high') },
+  'hornbook-conflict': { resolve: repo(OPUS) },
   'hornbook-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...OPUS, effort: 'medium' } },
   'hornbook-integrate': {},
   'hornbook-recheck': { review: sol('high') },
@@ -120,6 +121,7 @@ test("each set resolves against this repository's workflows; mix gives the mix s
   const wc = (model, effort) => ({ provider: 'claude', model, effort });
   assert.deepEqual(resolve(readModelSet('work-claude')), {
     'hornbook-adjudicate': { propose: wc('claude-haiku-5-5', manifest.archon.effort) },
+    'hornbook-conflict': { resolve: wc('claude-sonnet-5-5', manifest.archon.effort) },
     'hornbook-groom': { draft: wc('claude-sonnet-5-5', manifest.archon.effort), 'grill-structure': wc('claude-sonnet-5-5', manifest.archon.effort), 'grill-risk': wc('claude-sonnet-5-5', manifest.archon.effort), synthesize: wc('claude-haiku-5-5', 'medium') },
     'hornbook-integrate': {},
     'hornbook-recheck': { review: wc('claude-opus-5-5', 'high') },
@@ -185,6 +187,7 @@ test('terra-sol-api builds shipped workflows like an independent file and record
   const sol = pi('6.2-sol', 'xhigh');
   assert.deepEqual(set.models, {
     'hornbook-adjudicate': { propose: sol },
+    'hornbook-conflict': { resolve: terra() },
     'hornbook-groom': { draft: terra(), 'grill-structure': sol, 'grill-risk': sol, synthesize: terra('medium') },
     'hornbook-integrate': {},
     'hornbook-recheck': { review: sol },

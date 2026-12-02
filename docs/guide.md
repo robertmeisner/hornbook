@@ -29,7 +29,7 @@ When setting up a project, `hb init` warns if an existing `origin` could expose 
 
 `--profile <id>` on `hb run`, `hb deliver` and `hb pump` selects an approved provider profile for fresh runs (omitted: the first allowed); give it on each invocation that needs a non-default one. See [provider profiles](guide/models.md#provider-profiles).
 
-For task, integrate, adjudicate and recheck workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
+For task, integrate, adjudicate, recheck and conflict workflows, use `--task APP-7`. If the flag is missing and a positional message starts with a task ID, both launch and `--preflight` point to that flag. Groom still accepts `hb run hornbook-groom APP-7`. See [launch checks](guide/runs.md#checking-a-runs-requirements-before-starting-it) and [troubleshooting for existing runs](workflows.md#hornbook-task-implement-and-review-a-task).
 
 When an unclaimed task would otherwise be groomed, `hb deliver` can offer the fast lane for confirmation or select it automatically if the project sets `fastLane.auto` to true. A PO-requested regrill takes precedence. See [Fast lane for small changes](guide/overview.md#fast-lane-for-small-changes) for the signs it checks.
 

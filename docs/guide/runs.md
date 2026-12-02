@@ -12,6 +12,7 @@ Outside a workflow node, do project work with the installed workflow that fits i
 - Writing or changing code, tests or docs, including review repairs: claim the task and run `hb run hornbook-task --task <id>`.
 - Weighing findings: for a task you deliver, `hb deliver <id> --as <actor>` runs the weighing and prints the proposal with the one command that confirms it; otherwise `hb run hornbook-adjudicate --task <id>`, or record the decision by hand as the fallback.
 - Rechecking a repaired task version or code head: `hb run hornbook-recheck --task <id> --subject task|code`, then inspect and confirm as above.
+- Merging the integration branch into a claimed task branch that conflicts with it: `hb run hornbook-conflict --task <id> --as <you>`; an agent resolves only the conflicted files, and a resolution that leaves markers, touches another file or fails the checks is handed back to the coordinator with nothing committed ([`hornbook-conflict`](../workflows.md#hornbook-conflict-merge-the-integration-branch-into-a-conflicting-task-branch)).
 - Integrating: `hornbook-integrate` where installed, otherwise the integration step (stage 9) by hand.
 - Building and activating a release: `harness-release` where installed, otherwise `hb upgrade`.
 

@@ -160,7 +160,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     check and land, waiting for the suite; it never accepts a task
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
-    pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate and hornbook-recheck
+    pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
+    and hornbook-conflict
     hornbook-groom also accepts a positional task ID (hb run hornbook-groom APP-3)
     --profile picks an allowed provider profile on a release that supports runtime selection (default: the first)
   run <workflow> --message-file <path> [same options]  message from a UTF-8 file, not words
@@ -199,6 +200,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   run --handoff <run-id> --as host:name [--release-custody] [--json]
     continue a quota-stopped run held in hb custody on the next allowed profile of the same class
     (only with failover: true); --release-custody gives the held run back to its own recovery
+  run hornbook-conflict --task ID --as host:name
+    merge the integration branch into a claimed task branch that conflicts with it; an agent
+    resolves only the conflicted files, the finish gate refuses markers, other files or failing
+    checks with a coordinator hand-off, and a passed run is delivered to hb/task/ID as a build is
   run hornbook-integrate --task ID --as host:name
     merge a VERIFY task in a worktree; the host checks it, updates
     the integration branch and records the verify receipt. Only the

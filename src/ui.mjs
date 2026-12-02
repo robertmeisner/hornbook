@@ -4,7 +4,8 @@
 // request, and kept in memory (src/ui-reads.mjs, DH-1285). It answers each path with the first registered view that owns it (src/ui-views.mjs, DH-1256),
 // inside the page frame (src/ui-shell.mjs). This file holds the server, the request handler and routing, the running
 // counter and the page start-up. The page records its own start in each named project's state folder (ui-page.json) and
-// removes it when it stops; Archon's console is a link, not a frame, and starts only when that link is opened (DH-1335). Every URL stays on 127.0.0.1
+// removes it when it stops; Archon's console and the Backlog.md board are links, not frames, and start only when their
+// link is opened (DH-1335, DH-1336). Every URL stays on 127.0.0.1
 // (DH-1012, DH-1037).
 import fs from 'node:fs';
 import http from 'node:http';
@@ -18,6 +19,7 @@ import { escapeHtml } from './ui-components.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { assignKeys, loadProject, resolveProjects } from './ui-project.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
+import { boardTarget } from './ui-open-board.mjs';
 import { pageReader, runScript } from './ui-reads.mjs';
 import { shell } from './ui-shell.mjs';
 import { pageRecordPath } from './ui-state.mjs';
@@ -161,7 +163,7 @@ function handler(state) {
 export async function openUi(named = [], options = {}) {
   const {
     port = 3090, cwd = process.cwd(), health = readUiHealth,
-    consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree,
+    consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree, boardSpawn, boardProbe, boardArchive, boardTmp, boardWaitMs,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000,
@@ -264,6 +266,8 @@ export async function openUi(named = [], options = {}) {
       },
       answers: async (address) => Boolean(await health(Number(new URL(address).port))),
     });
+    // DH-1336: each project's Backlog.md board, on a scratch copy of its pinned ledger, starts from its sidebar link.
+    state.open.board = boardTarget({ byKey, started, note, endImpl, spawnImpl: boardSpawn, probe: boardProbe, archive: boardArchive, tmp: boardTmp, waitMs: boardWaitMs });
     if (stopping) { await finish(); return 0; }
     say(`hb: ui: http://127.0.0.1:${state.pagePort}/`);
     warmed.then(() => { if (!stopping && !ended) say('hb: ui start reads done; each view now answers from memory'); });

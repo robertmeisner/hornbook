@@ -763,12 +763,26 @@ export function laneStatus(project) {
 
 // Read only, and without a fetch: what waits for the coordinator here, the open lane's stage since when it was reached
 // and every refused landing whose task has no finished one. hb brief and hb report show both.
+// The tasks a lane landed and recorded, from local records only: the open lane once recorded and each closed lane with
+// outcome `landed`, its steps up to landedSteps, without a given-up step. An unreadable lane.json counts as nothing.
+function laneLanded(project, state) {
+  if (!exists(home(project))) return [];
+  const closed = fs.readdirSync(home(project), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => {
+    try { return readJson(path.join(home(project), d.name, 'lane.json'), null); } catch { return null; }
+  });
+  const lanes = [...closed.filter((l) => l?.outcome === 'landed'), ...(state?.recorded ? [state] : [])];
+  return new Set(lanes.flatMap((l) => {
+    const given = new Set((l.givenUp ?? []).map((g) => g.task));
+    return (l.steps ?? []).slice(0, l.landedSteps ?? l.steps?.length).map((s) => s.task).filter((t) => !given.has(t));
+  }));
+}
+
 export function laneWaiting(project) {
   const all = journals(project);
-  const done = new Set(all.filter(({ j }) => j.phase === 'done').map(({ j }) => j.task));
+  const state = readJson(stateFile(project), null);
+  const done = new Set([...all.filter(({ j }) => j.phase === 'done').map(({ j }) => j.task), ...laneLanded(project, state)]);
   const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))
     .map(({ file, j }) => ({ task: j.task ?? null, code: j.refusal?.code ?? null, kind: j.refusal?.kind ?? null, since: j.refusal?.at ?? null, file }));
-  const state = readJson(stateFile(project), null);
   if (!state) return { lane: null, refused };
   const { checks, next } = laneStatus(project), r = state.result;
   // The lane records no push time: a pushed lane is dated by the checks that allowed the push.

@@ -9,12 +9,13 @@
 //             page's reader, ended through `signal`, which the page aborts when it stops
 //   keepOnSwitch  optional: the project switcher stays on this view
 //   on        optional: the path ids that mark this view's nav link (default `[id]`)
-//   route     `({ project, parts, query, ctx, read, metrics, signal, setup, named, views })` -> the view's HTML body (or a
-//             promise of it), or null when it does not own the path; `parts` is the decoded path (`['p', key, id, ...]`),
+//   route     `({ project, parts, query, ctx, read, metrics, signal, setup, named, views, projects })` -> the view's HTML
+//             body (or a promise of it), or null when it does not own the path; `parts` is the decoded path
+//             (`['p', key, id, ...]`, or `['overview']` for All projects, where `project` is the first named one),
 //             `query` the URLSearchParams, `ctx` the page's console, clock and limits, `read` the page's kept
 //             `(project, args)` task-script read (src/ui-reads.mjs), `metrics` the page's `hb metrics --json` reader,
 //             `signal` the page's stop signal for the reads it starts, `setup` its Setup readers (a test injects its
-//             own), `named` the --project values and `views` every view in order
+//             own), `named` the --project values, `views` every view in order and `projects` every named project
 // To add a view: export its descriptor from its own module and add it to REGISTERED below.
 import { BACKLOG_VIEW } from './ui-backlog.mjs';
 import { BOARD_VIEW } from './ui-board.mjs';
@@ -24,12 +25,13 @@ import { DOCUMENTS_VIEW } from './ui-documents.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { IMPROVEMENTS_VIEW } from './ui-improvements.mjs';
 import { METRICS_VIEW } from './ui-metrics.mjs';
+import { OVERVIEW_VIEW } from './ui-overview.mjs';
 import { SETUP_VIEW } from './ui-setup.mjs';
 import { TASKS_VIEW } from './ui-tasks.mjs';
 import { WORKFLOWS_VIEW } from './ui-workflows.mjs';
 
 // The order Help lists their sentences and the page joins their styles; the nav has its own order (src/ui-shell.mjs).
-export const REGISTERED = [BACKLOG_VIEW, BOARD_VIEW, TASKS_VIEW, CONNECTIONS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, HELP_VIEW];
+export const REGISTERED = [OVERVIEW_VIEW, BACKLOG_VIEW, BOARD_VIEW, TASKS_VIEW, CONNECTIONS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, HELP_VIEW];
 
 // Returns the registered views with `extra` (a caller's own, as a test passes) before Help, which stays last, refusing
 // a bad or repeated descriptor by id before any server starts. `reserved` holds the other path ids the page answers.

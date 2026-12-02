@@ -29,7 +29,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - see every task as a compact card in a column for its stage on the Board at `/p/<project>/board`, after a Needs you and a With agents column; Done shows its newest 8, `?done=all` all of them
   - on a phone, open the sidebar with its menu button and see the Board one stage at a time
   - see how tasks connect in the Connections view at `/p/<project>/connections`: parent, dependency and related links; pan, zoom, and a click highlights the whole path, fits it and labels it
-  - follow runs in the Workflows view: active and recorded runs in one table, and for each run its summary, step graph, models, tools, log and artifacts
+  - follow runs in the Workflows view: active and recorded runs in one table, paged and filtered by task, workflow and verdict, and for each run its summary, step graph, models, tools, log and artifacts
   - read the project's committed Markdown in a searchable, read-only Documents view at `/p/<project>/docs`
   - see the optimisation log in the Improvements view, one plain card per experiment with its before and after numbers and decision, then suggestions from runs and lessons on tasks
   - see the read-only Metrics view of `hb metrics` by model cohort: a dashboard for one cohort and the last 7, 14 or 30 days beside the previous period

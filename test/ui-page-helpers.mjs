@@ -114,6 +114,13 @@ export function outsideDetails(html) {
 }
 
 
+// DH-1342: a synthetic ledger of 1,300 tasks, 1,000 of them DONE, with titles as long as this repository's.
+export const bigLedger = () => Array.from({ length: 1300 }, (_, i) => ({
+  id: `DH-${i + 1}`, ordinal: i + 1, stage: i < 1000 ? 'DONE' : ['IDEA', 'READY', 'IMPLEMENTING'][i % 3],
+  title: `hb ui task ${i + 1}: keep each read-only page of the selected project small and fast to open for a person`,
+  ...(i >= 1000 && i % 3 === 2 ? { claimant: 'codex:dh-worker-1' } : {}),
+}));
+
 // Words of Help markup, counted as the reader sees them: tags dropped, the three escaped characters decoded.
 const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
 

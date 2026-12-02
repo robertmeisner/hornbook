@@ -9,8 +9,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
-import { tasksView } from '../src/ui-tasks.mjs';
+import { bigLedger, boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { TASKS_VIEW, tasksView } from '../src/ui-tasks.mjs';
 
 const QUESTION = `Long-Question-Start ${'which of the two layouts should the owner pick for the list and the pane '.repeat(3)}Long-Question-End`;
 
@@ -144,4 +144,44 @@ test('a stage group of the Tasks list shows its first 8 rows and folds the rest 
   assert.equal(rows(list).length, 12, 'every task keeps its row');
   assert.equal(rows(outsideDetails(list.replace(/^<details class="stage-group"[^>]*>|<\/details>$/g, ''))).length, 8, 'eight rows before the toggle');
   assert.match(list, /<details class="fold"><summary>Show 4 more<\/summary>/, 'the toggle is closed and names the rest');
+});
+
+// DH-1342: the Tasks route in-process over a fake pinned read; the pane reads find nothing, so it stays small.
+const SHOP = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], dir: TEST_TMP };
+const route = (tasks, parts, q = '') => TASKS_VIEW.route({ project: SHOP, parts: ['p', 'shop', ...parts], query: new URLSearchParams(q), ctx: {}, read: async (_, args) => (args[0] === 'list' ? { tasks } : {}) });
+const doneGroup = (body) => groups(listOf(body)).find((g) => g.stage === 'DONE');
+const doneTwelve = () => Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Task ${i + 1}`, stage: 'DONE', ordinal: i + 1 }));
+
+test('the Done group lists its newest 8 rows, counts all 12 and links ?done=all on the current path', async () => {
+  const plain = doneGroup(await route(doneTwelve(), ['tasks']));
+  assert.deepEqual(rows(plain.rows).map((r) => r.id), ['DH-12', 'DH-11', 'DH-10', 'DH-9', 'DH-8', 'DH-7', 'DH-6', 'DH-5'], 'the newest 8 DONE rows, newest first');
+  assert.equal(plain.count, 12, 'the badge counts every DONE task');
+  assert.ok(!plain.rows.includes('<details'), 'no folded DONE rows in the HTML');
+  assert.match(plain.rows, /<a class="stage-all" href="\/p\/shop\/tasks\?done=all">Show all 12 done tasks \(4 not shown\)<\/a>/);
+  // A selected older DONE task keeps its row, and the link stays on the task's own address.
+  const picked = doneGroup(await route(doneTwelve(), ['task', 'DH-2']));
+  assert.deepEqual(rows(picked.rows).map((r) => [r.id, r.selected]).filter(([, on]) => on), [['DH-2', true]], 'the selected older task has its row');
+  assert.equal(rows(picked.rows).length, 9, 'the newest 8 and the selected one');
+  assert.match(picked.rows, /href="\/p\/shop\/task\/DH-2\?done=all">Show all 12 done tasks/);
+  // ?done=all lists all 12, folded after 8 as before.
+  const all = await route(doneTwelve(), ['tasks'], 'done=all');
+  assert.equal(rows(listOf(all)).length, 12, 'every DONE task has its row');
+  assert.match(listOf(all), /<summary>Show 4 more<\/summary>/);
+  assert.ok(!listOf(all).includes('done=all'), 'no link once all are shown');
+});
+
+test('a CLOSED group is capped the same way, and an open-work group keeps every row', async () => {
+  const tasks = [...doneTwelve().map((t) => ({ ...t, stage: 'CLOSED' })), ...Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 21}`, title: `Task ${i + 21}`, stage: 'READY', ordinal: i + 21 }))];
+  const list = listOf(await route(tasks, ['tasks']));
+  const closed = groups(list).find((g) => g.stage === 'CLOSED');
+  assert.equal(rows(closed.rows).length, 8);
+  assert.equal(closed.count, 12);
+  assert.match(closed.rows, /Show all 12 done tasks/);
+  assert.equal(rows(list).filter((r) => r.chip === 'READY').length, 12, 'READY keeps all 12 rows');
+});
+
+test('the Tasks page of a 1,300-task ledger with 1,000 DONE stays at or under 300,000 bytes', () => {
+  const body = tasksView(SHOP, { read: () => ({ tasks: bigLedger() }), selected: null, ctx: {} });
+  const bytes = Buffer.byteLength(body);
+  assert.ok(bytes <= 300000, `the Tasks page is ${bytes} bytes`);
 });

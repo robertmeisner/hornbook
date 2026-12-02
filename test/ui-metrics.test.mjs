@@ -458,17 +458,62 @@ test('dashboard charts: a line chart with both periods and the five newest relea
     assert.match(line, /<path class="series previous" d="M[^"]+" stroke-dasharray="6 4"\/>/, 'the previous period is dashed');
     assert.match(top, /Median build time per day[\s\S]*Last 7 days[\s\S]*Previous 7 days/);
     assert.match(line, />Nov 24</);
-    const marks = [...line.matchAll(/<text class="release-label"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]);
-    assert.deepEqual(marks, ['Release 0.12.303', 'Release 0.12.304', 'Release 0.12.305', 'Release 0.12.306', 'Release 0.12.307']);
-    assert.match(top, /\+2 earlier releases/);
+    assert.ok(!line.includes('release-label'), 'no release text inside the chart');
+    assert.equal(line.match(/<line class="release"/g)?.length, 5, 'one marker line per release day');
+    const after = top.slice(top.indexOf('</svg>', top.indexOf('<svg class="line-chart"')));
+    const list = after.slice(after.indexOf('<ul class="release-list">'), after.indexOf('</ul>'));
+    assert.deepEqual([...list.matchAll(/<li>([^<]+)<\/li>/g)].map((m) => m[1]),
+      ['Release 0.12.303 · Nov 26', 'Release 0.12.304 · Nov 27', 'Release 0.12.305 · Nov 28', 'Release 0.12.306 · Nov 29', 'Release 0.12.307 · Nov 30'], 'the five newest, oldest first, under the chart');
+    assert.match(after, /\+2 earlier releases/);
     assert.ok(!top.includes('0.12.299'), 'a release of the previous window is not marked');
 
     const bars = top.slice(top.indexOf('<svg class="bar-chart"'), top.indexOf('</svg>', top.indexOf('<svg class="bar-chart"')));
     assert.match(top, /Median wall time per workflow step/);
     assert.equal(bars.match(/<rect class="bar"/g)?.length, 3, 'one bar per hornbook-task step row of the cohort');
-    const labels = [...bars.matchAll(/text-anchor="end">([^<]+)<\/text>/g)].map((m) => m[1]);
-    assert.deepEqual(labels, ['implement', 'review', 'fix'], 'longest first');
+    assert.ok(!bars.includes('text-anchor="end"'), 'no step name is end-anchored');
+    const labels = [...bars.matchAll(/<text class="axis" x="0"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]);
+    assert.deepEqual(labels, ['implement', 'review', 'fix'], 'longest first, start-anchored at the left edge');
     assert.deepEqual([...bars.matchAll(/<text class="value"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]), ['10 min', '2.0 min', '30 s']);
+  });
+});
+
+// The dashboard with its report changed by `edit` before it is served.
+const editedReader = (edit) => fakeReader((args) => (args.includes('--view') ? providerReport(args) : edit(dashReport())));
+const svgOf = (body, cls) => body.slice(body.indexOf(`<svg class="${cls}"`), body.indexOf('</svg>', body.indexOf(`<svg class="${cls}"`)));
+
+test('dashboard charts: two releases on one day draw one marker line at that day, and the list names both', async (t) => {
+  const reader = editedReader((report) => {
+    report.projects[0].releases = [{ release: 'hornbook-0.12.310', at: '2026-11-25T08:00:00.000Z' }, { release: 'hornbook-0.12.311', at: '2026-11-25T18:00:00.000Z' }];
+    return report;
+  });
+  await withPage(t, reader, async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const marks = [...svgOf(top, 'line-chart').matchAll(/<line class="release" x1="([^"]+)"/g)].map((m) => m[1]);
+    // Nov 25 is the second of seven days: 64 + (560 - 64 - 28) / 6.
+    assert.deepEqual(marks, ['142.0'], 'one line at the shared day');
+    const list = top.slice(top.indexOf('<ul class="release-list">'), top.indexOf('</ul>', top.indexOf('<ul class="release-list">')));
+    assert.deepEqual([...list.matchAll(/<li>([^<]+)<\/li>/g)].map((m) => m[1]), ['Release 0.12.310 · Nov 25', 'Release 0.12.311 · Nov 25']);
+    assert.ok(!top.includes('earlier releases'), 'two releases need no earlier line');
+  });
+});
+
+test('dashboard charts: a long step name is drawn whole, start-anchored above its bar, inside the chart height', async (t) => {
+  const name = 'implement-continue-check-and-decision-wait';
+  const reader = editedReader((report) => {
+    report.projects[0].current.rows.push(stepRow(OPUS, 300000, { workflow: 'hornbook-task', node: name }));
+    return report;
+  });
+  await withPage(t, reader, async ({ at }) => {
+    const bars = svgOf(dash((await settled(at('/p/shop/metrics'))).body), 'bar-chart');
+    assert.equal(bars.split(name).length - 1, 1, 'the name appears once, whole');
+    assert.ok(!bars.includes('text-anchor="end"'), 'no name is end-anchored');
+    const label = bars.match(new RegExp(`<text class="axis" x="0" y="([0-9.]+)"[^>]*>${name}</text><rect class="bar" x="[0-9.]+" y="([0-9.]+)"`));
+    assert.ok(label, 'the name is start-anchored at x="0", followed by its bar');
+    assert.ok(Number(label[1]) <= Number(label[2]), 'the name sits on a baseline above its bar');
+    const height = Number(bars.match(/viewBox="0 0 \d+ ([0-9.]+)"/)[1]);
+    const bottoms = [...bars.matchAll(/<rect class="bar" x="[^"]+" y="([0-9.]+)" width="[^"]+" height="([0-9.]+)"/g)].map((m) => Number(m[1]) + Number(m[2]));
+    assert.equal(bottoms.length, 4);
+    assert.ok(bottoms.every((b) => b <= height), `the viewBox height ${height} covers every row (${bottoms})`);
   });
 });
 

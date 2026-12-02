@@ -161,8 +161,8 @@ function logSection(ctx, log, known) {
   const cards = log.value.entries.map((e) => {
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
     const status = Object.hasOwn(DECISIONS, e.status) ? e.status : '';
-    return `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.text(e.option)}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
-<dl class="opt-facts"><dt>What we changed</dt><dd>${ctx.cell(e.option, 'No option recorded')}</dd><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${chip(status ? DECISIONS[status] : e.status, `opt-status${status ? ` ${status}` : ''}`)}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, log.value.halfLifeDays)}</dd></dl>
+    return `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.cell(e.option, 'No option recorded')}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
+<dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${chip(status ? DECISIONS[status] : e.status, `opt-status${status ? ` ${status}` : ''}`)}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, log.value.halfLifeDays)}</dd></dl>
 ${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details>` : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
   });
   return `<section class="entries"><h2>Optimisation log</h2>${cards.length ? fold(cards, (html) => `<div class="opt-cards">${html}</div>`) : '<p class="empty">No active entries.</p>'}</section>`;
@@ -231,9 +231,9 @@ const IMPROVEMENTS_STYLE = `
 .opt-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;align-items:start}
 .opt-entry{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .opt-title{display:inline;margin:0;font-size:16px}.opt-id{color:var(--muted);font-size:12px}
-.opt-facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:12px 0 8px;font-size:14px}.opt-facts dt{color:var(--muted);font-size:13px}.opt-facts dd{margin:0}
+.opt-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:12px 0 8px;font-size:14px}.opt-facts dt{color:var(--muted);font-size:13px;white-space:nowrap}.opt-facts dd{margin:0}
 .opt-evidence summary{cursor:pointer;color:var(--muted);font-size:13px}.opt-evidence .evidence{font-size:13px}
-.legend{color:var(--muted);font-size:13px;max-width:900px}
+.imp-legend{color:var(--muted);font-size:13px;max-width:900px}
 .opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
 .opt-status.works{background:var(--ok-bg);color:var(--ok)}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:var(--bad-bg);color:var(--bad)}
 .ba{list-style:none;margin:0;padding:0}.opt-entry .none{color:var(--muted);cursor:help}
@@ -269,7 +269,7 @@ export function improvementsView(project, deps) {
   const { log, list, j, runs, known } = load(project, ctx);
   return `<h1>Improvements</h1>
 <p class="lead">What the harness tried, measured and suggested. Everything here is recorded text shown as data; this view changes nothing and runs nothing.</p>
-<p class="legend">Each experiment is a change we tried to make delivery faster or cheaper. <strong>Decision</strong>: keep means the measurements show it works; drop means it made things worse; still measuring means the evidence is not clear yet. <strong>Next check</strong> is the day the experiment is due for a re-test: twice the log's half-life after it was last confirmed. After that day it is overdue, to be measured again or archived.</p>
+<p class="imp-legend">Each experiment is a change we tried to make delivery faster or cheaper. <strong>Decision</strong>: keep means the measurements show it works; drop means it made things worse; still measuring means the evidence is not clear yet. <strong>Next check</strong> is the day the experiment is due for a re-test: twice the log's half-life after it was last confirmed. After that day it is overdue, to be measured again or archived.</p>
 ${stableLink(`/p/${ctx.key}/improvements`)}
 <div class="detail wide">${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div></div>`;
 }

@@ -15,8 +15,8 @@ import { TASKS_VIEW, tasksView } from '../src/ui-tasks.mjs';
 
 const QUESTION = `Long-Question-Start ${'which of the two layouts should the owner pick for the list and the pane '.repeat(3)}Long-Question-End`;
 
-// Markdown in the detail task's text: a code span, a checked list line and raw HTML (DH-1288).
-const DESCRIPTION = 'Detail-Description-Marker uses `code-span-marker` here.\n\n- [x] Checked-Item-Marker\n\n<img src=x onerror=1>';
+// Markdown in the detail task's text: a code span, a checked list line and raw HTML (DH-1288, DH-1378).
+const DESCRIPTION = 'Detail-Description-Marker uses `code-span-marker` here.\n\n- [x] Checked-Item-Marker\n\n<img src=x onerror=1>\n\n<iframe src=x onload=1>';
 
 // Sets one material open question on a task and saves it, so the task waits for a person.
 function ask(project, id, text) {
@@ -117,7 +117,9 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   assert.ok(!pane.includes('`') && !pane.includes('- [x]'), 'no Markdown source is printed');
   assert.ok(pane.includes('Notes-Link-Marker see label'), 'the notes card shows the link label');
   assert.ok(!/<a [^>]*>label<\/a>/.test(pane) && !pane.includes('href="docs/x.md"'), 'a link in task text is not an anchor');
-  assert.ok(pane.includes('&lt;img src=x onerror=1&gt;') && !pane.includes('<img'), 'raw HTML in the description is escaped');
+  // DH-1378: a line-leading presentational tag such as img is left out; any other raw HTML stays escaped text.
+  assert.ok(pane.includes('&lt;iframe src=x onload=1&gt;') && !pane.includes('<iframe'), 'raw HTML in the description is escaped');
+  assert.ok(!pane.includes('<img') && !pane.includes('onerror'), 'a line-leading img tag is left out and never an element');
   assert.ok(pane.includes('It works'), 'the pane shows the criteria');
   assert.ok(pane.includes('Open-Finding-Marker'), 'the pane shows the open finding');
   assert.match(pane, /<section><h2>History<\/h2><ul class="history"><li class="history-row"><span class="type">/, 'the pane shows the receipt history');

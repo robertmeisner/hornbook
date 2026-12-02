@@ -7,6 +7,7 @@ import { archonProjects, protectedAdmission, runRoute, todaySpend } from './arch
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 import { boundaryLine } from './step-boundary.mjs';
+import { taskReads } from './task-reads.mjs';
 import { lfsEnv } from './integrate.mjs';
 import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
@@ -17,7 +18,7 @@ import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { POLICY_PARTS_FILE, builderIdentity, builderRoot } from './build.mjs';
-import { compareVersions, startEnv } from './identity.mjs';
+import { compareVersions } from './identity.mjs';
 import { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, originLine } from './cli-origin.mjs';
 
 // Doctor's callers keep importing these from here; the origin reader lives in cli-origin.mjs so activation can share it.
@@ -55,10 +56,11 @@ function backlogReport(project, { route, error } = routeOf(project)) {
   const unmarked = route.key && splitRoutingRefusal(statePath(project, 'bin/lib/remotes.mjs'), "the active release's task script");
   if (unmarked) return { state: 'unavailable', reason: unmarked.message };
   const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', route.ref('hb/backlog'), '--json']];
+  // One task-script process answers the three reads on one ledger load (DH-1369).
+  const answers = taskReads(project, calls, { env: { ...process.env, HB_PROJECT: path.resolve(project) } });
   const results = [];
-  for (const args of calls) {
-    const env = { ...process.env, HB_PROJECT: path.resolve(project) };
-    const result = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', env, ...startEnv(env), windowsHide: true });
+  for (const [i, args] of calls.entries()) {
+    const result = answers[i];
     const error = (result.stderr || result.error?.message || '').trim().split(/\r?\n/)[0];
     if (args[0] === 'list' && result.status !== 0 && /no ledger:/i.test(error)) return { state: 'no ledger' };
     if (result.error || (result.status !== 0 && args[0] !== 'verify')) return { state: 'unavailable', reason: error || `process failed: ${args[0]}` };

@@ -9,6 +9,7 @@ import { HELP_VIEW } from './ui-help.mjs';
 // fetches no asset and names no URL of its own. Each view's own icon is in its descriptor.
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
+  menu: '<svg class="icon glyph-menu" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>',
   board: '<svg class="icon glyph-board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10 2.75v10.5"/></svg>',
 };
 const BRAND = `<span class="brand"><img class="brand-mark" src="${BRAND_MARK}" alt="" width="24" height="24">Hornbook</span>`;
@@ -64,14 +65,16 @@ a{color:var(--accent)}
 .sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
 .brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--brand)}
 .brand-mark{flex:none;width:24px;height:24px}
-.project-switcher{display:flex;flex-direction:column;gap:5px;padding:0 4px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.side-body{display:contents}
+.menu-button{display:none;align-items:center;gap:6px;min-height:36px;padding:4px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-weight:600;cursor:pointer}
+.project-switcher{display:flex;flex-direction:column;gap:5px;padding:0 4px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .project-switcher select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:13px;font-weight:500;text-transform:none;letter-spacing:0}
 .sections{display:flex;flex-direction:column;gap:2px}
 .section-link{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:500}
 .section-link .icon{flex:none;width:16px;height:16px}
 a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .section-link.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
-.side-heading{margin:0 0 6px;padding:0 10px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.side-heading{margin:0 0 6px;padding:0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .menu{display:flex;flex-direction:column;gap:2px}
 .menu-link{padding:6px 10px;border-radius:8px;color:var(--accent);text-decoration:none;word-break:break-word}
 .menu-link:hover{background:var(--panel-2)}
@@ -167,7 +170,7 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .help dt{margin:12px 0 2px}
 .help dd{margin:0;color:var(--muted)}
 .help code{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:12px}.project-switcher{flex-direction:row;align-items:center;gap:8px}.sections{flex-direction:row;flex-wrap:wrap}.menu{flex-direction:row;flex-wrap:wrap}.side-foot{margin:0;border:0;padding:0;flex-direction:row;flex-wrap:wrap;align-items:center}.topbar{position:static;flex-wrap:wrap}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
+@media (max-width:760px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.menu-button{display:inline-flex}.side-body{display:none;flex:1 1 100%;flex-direction:column;gap:14px}.sidebar.open .side-body{display:flex}.side-foot{margin:0}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{position:static;flex-wrap:wrap}.main{padding:18px}.board{grid-template-columns:1fr}.help-inner{padding:16px}.doc{padding:16px}}
 `;
 
 // DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only, the
@@ -194,6 +197,8 @@ function nav(views, view, key, all) {
 
 const UNREAD = 'Active runs are not counted: the Archon console gave no readable answer. The next page load asks again';
 
+// DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
+// sidebar lays out as before.
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
 export function shell(projects, current, view, content, { views, pagePort, running, all = false }) {
   const key = encodeURIComponent(current.key);
@@ -218,6 +223,8 @@ ${THEME_SCRIPT}
 <div class="app">
 <aside class="sidebar">
 ${BRAND}
+<button class="menu-button" type="button" aria-expanded="false" aria-controls="side-body" onclick="this.setAttribute('aria-expanded',this.parentNode.classList.toggle('open'))">${ICONS.menu} Menu</button>
+<div class="side-body" id="side-body">
 ${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
 ${nav(views, view, key, all)}
@@ -229,6 +236,7 @@ ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : 
 ${consoleLink}
 ${boardLink}
 </footer>
+</div>
 </aside>
 <div class="content">
 <header class="topbar"><p class="breadcrumb">${all ? '<a href="/overview">All projects</a>' : `<a href="/p/${key}/backlog">${escape(current.name)}</a>`} / <span aria-current="page">${escape(here)}</span></p><div class="topbar-end"><div class="counters">${counters}</div>${THEME_SWITCH}</div></header>

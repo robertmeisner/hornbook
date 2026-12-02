@@ -87,7 +87,7 @@ const fact = (card, name) => card.match(new RegExp(`<dt>${name}</dt><dd>([\\s\\S
 const plain = (html) => html.replace(/<[^>]*>/g, '');
 const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
-test('log: one card per active entry with the option as its title, the id in small text, what was changed, why and the decision in words, under a legend', async (t) => {
+test('log: one card per active entry with the option as its title, the id in small text, why and the decision in words, under a legend', async (t) => {
   await withPage(t, fixture(), async ({ at }) => {
     const nav = await readPage(at('/p/shop/backlog'));
     assert.match(nav, /<a class="section-link" href="\/p\/shop\/improvements">[\s\S]*?Improvements<\/a>/, 'the navigation names the Improvements view');
@@ -98,17 +98,42 @@ test('log: one card per active entry with the option as its title, the id in sma
     const { O1: o1, O2: o2, O3: o3 } = cards;
     assert.match(head(o1), /<h3 class="opt-title">Groom with fewer rounds<\/h3> <small class="opt-id">O1<\/small>/);
     assert.match(head(o2), /<h3 class="opt-title">Cache the suite<\/h3> <small class="opt-id">O2<\/small>/);
-    assert.match(o1, /<dt>What we changed<\/dt><dd>Groom with fewer rounds<\/dd><dt>Why<\/dt><dd>Faster grooms<\/dd>/);
-    assert.match(o3, /<dt>What we changed<\/dt><dd>Compress context<\/dd><dt>Why<\/dt><dd>Cheaper runs<\/dd>/);
+    // DH-1374: the title states the experiment once; the facts start at Why.
+    for (const card of [o1, o2, o3]) {
+      assert.ok(!card.includes('What we changed'), 'no card repeats its option as a What we changed fact');
+      assert.ok(card.includes('<dl class="opt-facts"><dt>Why</dt>'), 'the facts start at Why');
+    }
+    assert.match(o1, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster grooms<\/dd>/);
+    assert.match(o3, /<dl class="opt-facts"><dt>Why<\/dt><dd>Cheaper runs<\/dd>/);
     // The decision in words, with the status colour class kept.
     assert.equal(fact(o2, 'Decision'), '<span class="opt-status works">keep</span>');
     assert.equal(fact(o3, 'Decision'), '<span class="opt-status fails">drop</span>');
     assert.equal(fact(o1, 'Decision'), '<span class="opt-status unclear">still measuring</span>');
     // The legend sits under the page lead, before the log, and explains the decision words and the check date.
-    const legend = body.match(/<p class="lead">[\s\S]*?<\/p>\s*<p class="legend">([\s\S]*?)<\/p>/)?.[1];
+    const legend = body.match(/<p class="lead">[\s\S]*?<\/p>\s*<p class="imp-legend">([\s\S]*?)<\/p>/)?.[1];
     assert.ok(legend, 'a legend follows the page lead');
-    assert.ok(body.indexOf('<p class="legend">') < body.indexOf('<h2>Optimisation log'));
+    assert.ok(body.indexOf('<p class="imp-legend">') < body.indexOf('<h2>Optimisation log'));
     for (const words of ['keep', 'drop', 'still measuring', 'Next check', 'overdue']) assert.ok(legend.includes(words), `the legend explains ${words}`);
+  });
+});
+
+// DH-1374: every rule of a style whose selector names a class, the inner rules of an @media block included.
+const rulesFor = (style, name) => [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  .filter(([, sel]) => new RegExp(`\\.${name}(?![\\w-])`).test(sel)).map(([, sel, rule]) => ({ sel: sel.trim(), rule }));
+
+test('layout: no other view\'s flex or grid rule reaches the legend sentence, and a card\'s label column fits its longest label without wrapping', async (t) => {
+  await withPage(t, fixture(), async ({ at }) => {
+    const body = await readPage(at('/p/shop/improvements'));
+    const styles = [...body.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
+    assert.equal(styles.length, 1, 'the page has one style');
+    const name = body.match(/<p class="lead">[\s\S]*?<\/p>\s*<p class="([\w-]+)">/)?.[1];
+    assert.ok(name, 'the legend paragraph has a class');
+    const legend = rulesFor(styles[0], name);
+    assert.ok(legend.length, `a rule styles .${name}`);
+    for (const r of legend) assert.doesNotMatch(r.rule, /display:\s*(flex|grid|inline-flex)\b/, `${r.sel} leaves the legend ordinary text`);
+    const facts = rulesFor(styles[0], 'opt-facts');
+    assert.ok(facts.some((r) => r.sel === '.opt-facts' && r.rule.includes('grid-template-columns:max-content minmax(0,1fr)')), 'the label column fits the longest label');
+    assert.ok(facts.some((r) => r.sel === '.opt-facts dt' && r.rule.includes('white-space:nowrap')), 'a label never wraps');
   });
 });
 
@@ -231,7 +256,7 @@ test('empty: no value reads not recorded; an empty value is a dash whose title g
   assert.ok(!body.includes('not recorded'), 'no value reads not recorded');
   const { O1: o1, O2: o2 } = logCards(body);
   const dash = (reason) => `<span class="none" title="${reason}">—</span>`;
-  assert.equal(fact(o1, 'What we changed'), dash('No option recorded'));
+  assert.equal(o1.match(/<h3 class="opt-title">([\s\S]*?)<\/h3>/)?.[1], dash('No option recorded'), 'no option is a dash in the title');
   assert.equal(fact(o1, 'Why'), dash('No effect recorded'));
   assert.equal(fact(o1, 'Next check'), dash('No date: the optimisation log gives no half-life.'));
   assert.ok(o1.includes(dash('No evidence recorded')), 'no evidence is a dash');

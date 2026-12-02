@@ -325,29 +325,30 @@ function lineChart(p, key) {
   const every = Math.ceil(days.length / 8);
   const xLabels = days.map((d, i) => (i % every ? '' : `<text class="axis" x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(dayLabel(d.day))}</text>`)).join('');
   const yLabels = [0, max / 2, max].map((v) => `<text class="axis" x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${esc(duration(v))}</text><line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>`).join('');
-  // Releases of the current window on the day they fall on: the five newest labelled, the older ones counted.
+  // Releases of the current window: one marker line per day of the five newest, named in a list under the chart (SVG
+  // text cannot wrap, so in-chart labels collide), the older ones counted.
   const [since, until] = [Date.parse(p.current.since), Date.parse(p.current.until)];
   const releases = (p.releases ?? []).filter((r) => Date.parse(r.at) >= since && Date.parse(r.at) < until);
   const first = days.length ? Date.parse(`${days[0].day}T00:00:00Z`) : since;
-  const marks = releases.slice(-5).map((r, k) => {
-    const at = x(Math.min(days.length - 1, Math.floor((Date.parse(r.at) - first) / DAY_MS))).toFixed(1);
-    const side = at > W / 2 ? 'dx="-3" text-anchor="end"' : 'dx="3"';
-    return `<line class="release" x1="${at}" x2="${at}" y1="${T}" y2="${H - B}" stroke-dasharray="3 3"/><text class="release-label" x="${at}" y="${T + 10 + k * 12}" ${side}>Release ${esc(r.release.replace(/^hornbook-/, ''))}</text>`;
-  }).join('');
+  const newest = releases.slice(-5);
+  const marks = [...new Set(newest.map((r) => Math.min(days.length - 1, Math.floor((Date.parse(r.at) - first) / DAY_MS))))]
+    .map((i) => `<line class="release" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${T}" y2="${H - B}" stroke-dasharray="3 3"/>`).join('');
+  const list = newest.length ? `<ul class="release-list">${newest.map((r) => `<li>Release ${esc(r.release.replace(/^hornbook-/, ''))} · ${esc(dayLabel(new Date(r.at).toISOString().slice(0, 10)))}</li>`).join('')}</ul>` : '';
   const earlier = releases.length > 5 ? `<p class="meta">+${releases.length - 5} earlier releases</p>` : '';
   const svg = `<svg class="line-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median build time per day">${yLabels}${xLabels}${marks}<path class="series previous" d="${series(pts(before))}" stroke-dasharray="6 4"/><path class="series current" d="${series(pts(days))}"/>${dots(before, 'previous')}${dots(days, 'current')}</svg>`;
-  return panel('line', 'Median build time per day', `${legend}${svg}${earlier}`);
+  return panel('line', 'Median build time per day', `${legend}${svg}${list}${earlier}`);
 }
 
 function barChart(p, key) {
   const rows = (p.current?.rows ?? []).filter((r) => r.measureId === 'timing.step.ms' && r.cohort === key && known(r.value) && r.dimensions?.workflow === 'hornbook-task'
     && Object.keys(r.dimensions).length === 2 && Object.hasOwn(r.dimensions, 'node')).sort((a, b) => b.value - a.value).slice(0, 6);
   if (!rows.length) return panel('bars', 'Median wall time per workflow step', '<p class="empty">No step time reported</p>');
-  const [W, L, V, gap] = [560, 120, 80, 30];
+  // Each step name on its own line above its bar, so a long name is never cut by a fixed label column.
+  const [W, V, gap] = [560, 80, 44];
   const max = rows[0].value || 1;
   const bars = rows.map((r, i) => {
-    const w = Math.max(1, ((W - L - V) * r.value) / max).toFixed(1);
-    return `<text class="axis" x="${L - 8}" y="${i * gap + 19}" text-anchor="end">${esc(r.dimensions.node)}</text><rect class="bar" x="${L}" y="${i * gap + 6}" width="${w}" height="18" rx="3"/><text class="value" x="${(L + Number(w) + 6).toFixed(1)}" y="${i * gap + 19}">${esc(duration(r.value))}</text>`;
+    const w = Math.max(1, ((W - V) * r.value) / max).toFixed(1);
+    return `<text class="axis" x="0" y="${i * gap + 14}">${esc(r.dimensions.node)}</text><rect class="bar" x="0" y="${i * gap + 20}" width="${w}" height="18" rx="3"/><text class="value" x="${(Number(w) + 6).toFixed(1)}" y="${i * gap + 33}">${esc(duration(r.value))}</text>`;
   }).join('');
   return panel('bars', 'Median wall time per workflow step', `<svg class="bar-chart" viewBox="0 0 ${W} ${rows.length * gap + 6}" role="img" aria-label="Median wall time per workflow step">${bars}</svg>`);
 }
@@ -458,7 +459,7 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .dash-panel{margin:0 0 14px}
 .dash-charts .dash-panel{margin:0}
 .dash-panel h3{margin:0 0 4px;font-size:15px}
-.dash-panel svg{width:100%;height:auto;font-size:11px}
+.dash-panel svg{width:100%;height:auto;font-size:12px}
 .dash-panel .subtitle{margin:4px 0 8px;font-size:13px;color:var(--muted)}
 .legend{display:flex;gap:16px;margin:0;font-size:12px;color:var(--muted)}
 .legend span::before{content:"";display:inline-block;width:18px;margin-right:6px;vertical-align:middle;border-top:2px solid var(--accent)}
@@ -470,7 +471,8 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .line-chart path.series.previous{fill:none}
 .line-chart .grid{stroke:var(--line)}
 .line-chart .release{stroke:var(--warn)}
-.line-chart .release-label{fill:var(--warn)}
+.release-list{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 0;padding:0;list-style:none;font-size:12px;color:var(--muted)}
+.release-list li::before{content:"";display:inline-block;width:12px;margin-right:6px;vertical-align:middle;border-top:2px dashed var(--warn)}
 .dash-panel .axis,.dash-panel .value{fill:var(--muted)}
 .bar-chart .bar{fill:var(--accent)}
 .all-measures{margin:22px 0 12px;font-size:18px}

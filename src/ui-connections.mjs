@@ -93,7 +93,8 @@ function diagram(key, name, nodes, edges, run) {
   const height = HEAD + Math.max(...columns.map(([, list]) => list.length)) * (H + GAP_Y);
   const markers = KINDS.map(([kind]) => `<marker id="arrow-${kind}" class="arrow-${kind}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>`).join('');
   return `<div class="conn-scroll"><svg class="conn-graph" role="group" aria-label="Connections of ${esc(name)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`
-    + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at)).join('')}</g>${cols.join('')}</svg></div>`;
+    + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at)).join('')}</g>${cols.join('')}</svg></div>`
+    + '<p class="conn-more" hidden>The diagram continues to the right: drag to pan.</p>';
 }
 
 // DH-1310: the controls the script shows; hidden, so a page without scripting is today's page.
@@ -102,8 +103,9 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
   + '<p class="conn-selection" aria-live="polite" hidden><span class="conn-name"></span> <a class="conn-open"></a></p></div>';
 
 // DH-1310: the page's one inline script. A drag (mouse, pen, one finger) pans and the wheel, a pinch and the buttons zoom
-// by rewriting the SVG viewBox, whose aspect stays the first one; the SVG keeps its own pixel size, clipped by the scroll
-// box, so the first view (m = 1) is full size however large the project. A click on a task without a drag selects it and
+// by rewriting the SVG viewBox, whose aspect stays the first one. DH-1379: the first view and Fit size the SVG to the box's
+// inner width, never below half size, and the box clips the rest with a note that the diagram continues; the height is
+// scaled alike, never fitted, so a project of hundreds of tasks stays readable. A click on a task without a drag selects it and
 // fades what is not tied to it. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
 const SCRIPT = `
 function tied(edges, id) {
@@ -119,13 +121,20 @@ function pan(box, dx, dy, scale) {
 }
 (() => {
   const q = (sel) => document.querySelector(sel);
-  const scroll = q('.conn-scroll'), svg = q('.conn-graph'), bar = q('.conn-bar'), selection = q('.conn-selection'), label = q('.conn-name'), open = q('.conn-open');
-  if (!scroll || !svg || !bar) return;
+  const scroll = q('.conn-scroll'), svg = q('.conn-graph'), bar = q('.conn-bar'), more = q('.conn-more'), selection = q('.conn-selection'), label = q('.conn-name'), open = q('.conn-open');
+  if (!scroll || !svg || !bar || !more) return;
   const first = svg.getAttribute('viewBox'), base = first.split(' ').map(Number);
   const nodes = Array.from(svg.querySelectorAll('.node'));
   const links = Array.from(svg.querySelectorAll('.edge'), (el) => ({ el, from: el.getAttribute('data-from'), to: el.getAttribute('data-to') }));
   const box = () => svg.getAttribute('viewBox').split(' ').map(Number);
   const set = (b) => svg.setAttribute('viewBox', b.join(' '));
+  // The natural size is the first viewBox's, never the attributes this rewrites; 34 is the box's padding and border.
+  const fitSize = () => {
+    const inner = scroll.getBoundingClientRect().width - 34, k = Math.min(1, Math.max(0.5, inner / base[2])), w = Math.round(base[2] * k);
+    svg.setAttribute('width', w);
+    svg.setAttribute('height', Math.round(base[3] * k));
+    more.hidden = w <= inner;
+  };
   // Diagram units per pixel, and the diagram point under a client point, as the default xMidYMid meet maps them.
   const scale = (b) => { const r = svg.getBoundingClientRect(); return Math.max(b[2] / r.width, b[3] / r.height); };
   const zoom = (factor, x, y) => {
@@ -174,7 +183,7 @@ function pan(box, dx, dy, scale) {
   for (const b of bar.querySelectorAll('.conn-zoom')) {
     b.addEventListener('click', () => {
       const v = b.getAttribute('data-zoom'), r = scroll.getBoundingClientRect();
-      if (v === 'fit') svg.setAttribute('viewBox', first);
+      if (v === 'fit') { svg.setAttribute('viewBox', first); fitSize(); }
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
@@ -201,6 +210,7 @@ function pan(box, dx, dy, scale) {
     pick(node);
   });
   scroll.classList.add('pannable');
+  fitSize();
   bar.hidden = false;
 })();
 `;
@@ -238,11 +248,11 @@ const CONNECTIONS_STYLE = `
 .conn-scroll{overflow:auto;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .conn-graph{display:block}
 .conn-graph text{fill:var(--text);font-size:12px}
-.conn-graph .column-head{fill:var(--muted);font-size:11px;font-weight:650;letter-spacing:.06em}
+.conn-graph .column-head{fill:var(--muted);font-size:12px;font-weight:650;letter-spacing:.06em}
 .node-box{fill:var(--panel);stroke:var(--line)}
 .node-mark,.node-stage{fill:var(--dot)}
 .conn-graph .node-id{font-weight:700}
-.conn-graph .node-stage{font-size:10.5px;font-weight:650;letter-spacing:.04em}
+.conn-graph .node-stage{font-size:12px;font-weight:650;letter-spacing:.04em}
 .conn-graph .node-condition{fill:var(--warn)}
 .conn-graph .node-run{fill:var(--accent);font-weight:600}
 .node:hover .node-box,.node:focus-visible .node-box{stroke:var(--accent);stroke-width:2}
@@ -252,6 +262,7 @@ const CONNECTIONS_STYLE = `
 .conn-scroll.pannable{overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;max-height:70vh}
 .conn-scroll.pannable:active{cursor:grabbing}
 .conn-scroll.pannable .conn-graph{overflow:visible}
+.conn-more{margin:8px 0 0;font-size:13px;color:var(--muted)}.conn-more[hidden]{display:none}
 .conn-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
 .conn-bar[hidden],.conn-selection[hidden]{display:none}
 .conn-zoom{padding:3px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);font:inherit;font-size:13px;font-weight:550;cursor:pointer}
@@ -264,7 +275,7 @@ const CONNECTIONS_STYLE = `
 .edge-dependency path,line.edge-dependency{stroke:var(--warn);stroke-dasharray:7 4}
 .edge-related path,line.edge-related{stroke:var(--accent);stroke-dasharray:2 4}
 .arrow-parent{fill:var(--muted)}.arrow-dependency{fill:var(--warn)}.arrow-related{fill:var(--accent)}
-.conn-graph .edge-end{fill:var(--warn);font-size:10px}
+.conn-graph .edge-end{fill:var(--warn);font-size:12px}
 `;
 
 // DH-1234: Connections draws the recorded links between tasks; it reads the ledger and the Workflows run list only.

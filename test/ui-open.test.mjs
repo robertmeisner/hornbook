@@ -82,7 +82,8 @@ test('before the route is opened the counter reads running unknown and Workflows
   const s = await start(t, { port: stub.port, before: (dir) => { stub.codebases.push({ id: 'cb1', name: 'o/shop', default_cwd: fs.realpathSync(dir) }); } });
   stub.runs.set('run-0001-shop', { run: runObject({ id: 'run-0001-shop', status: 'running', origin: fs.realpathSync(s.dir), codebase: stub.codebases[0] }), events: [] });
   const before = await page(s.url, '/p/shop/backlog');
-  assert.ok(topBar(before).includes('<span class="counter running unknown">running unknown</span>'), topBar(before));
+  // DH-1319: an unread count is a dash whose title says why.
+  assert.match(topBar(before), /<span class="counter running unread"><span class="dash" title="Active runs are not counted[^"]*">—<\/span> running<\/span>/, topBar(before));
   const workflows = await page(s.url, '/p/shop/workflows');
   assert.match(workflows, /Archon console is unavailable: no console is running; the sidebar&#39;s Archon console link starts it/);
   assert.equal(stub.requests.length, 0, 'no console is read before one runs');

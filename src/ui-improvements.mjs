@@ -9,7 +9,7 @@ import path from 'node:path';
 import { statePath } from './names.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc, problems, stableLink, taskLink } from './ui-components.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
+import { fromMemory } from './ui-reads.mjs';
 
 const MAX_ROWS = 50;
 const MAX_FILE = 1 << 20;
@@ -19,6 +19,11 @@ const ENDED = new Set(['DONE', 'CLOSED']);
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const NODE_FILE = /^[\w-]+\.json$/;
+
+// shortcut: local stand-ins for DH-1312 child 1's shared dash and fold helpers; switch to those once they land.
+const dash = (reason) => `<span class="none" title="${esc(reason)}">—</span>`;
+const fold = (items, wrap) => (items.length <= MAX_ITEMS ? wrap(items.join(''))
+  : `${wrap(items.slice(0, MAX_ITEMS).join(''))}<details class="fold"><summary>Show ${items.length - MAX_ITEMS} more</summary>${wrap(items.slice(MAX_ITEMS).join(''))}</details>`);
 
 const oneLine = (e) => String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable';
 
@@ -97,13 +102,19 @@ function readRun(project, run) {
   return out;
 }
 
+// The view's two pinned ledger reads, one argument list each so the page reads them once.
+const pinned = (project) => ['--ref', project.ledger, '--no-fetch'];
+const logArgs = (project) => ['optimise', 'list', ...pinned(project)];
+const allArgs = (project) => ['list', '--all', ...pinned(project)];
+
 // The shared context: the project's pinned ledger reads and its stable addresses.
 function context(project, { read }) {
   const key = encodeURIComponent(project.key);
   const text = (v) => (v === undefined || v === null ? '' : esc(typeof v === 'string' ? v : JSON.stringify(v)));
+  const cell = (v, reason) => (v === undefined || v === null || v === '' ? dash(reason) : text(v));
   const taskHref = (id) => `/p/${key}/task/${encodeURIComponent(id)}`;
   const link = (id) => (TASK_ID.test(String(id)) ? taskLink(project.key, id) : text(id));
-  return { read, key, text, taskHref, link, ref: ['--ref', project.ledger, '--no-fetch'] };
+  return { read, key, text, cell, taskHref, link, ref: pinned(project) };
 }
 
 function linkIds(ctx, text, known) {
@@ -116,13 +127,13 @@ function evidenceLine(ctx, e, known) {
 
 // Before → after as recorded text: for each pair, the newest evidence line that states it; nothing is computed.
 const PAIRS = [
-  ['Pass rate', /pass rate (\d+(?:\.\d+)?)\s*%\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*%/i, '%'],
-  ['Median wall time', /median wall time (\d+(?:\.\d+)?)\s*min\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*min/i, ' min'],
+  ['Pass rate', /pass rate (\d+(?:\.\d+)?)\s*%\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*%/i, '%', 'pass rate a% -> b%'],
+  ['Median wall time', /median wall time (\d+(?:\.\d+)?)\s*min\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*min/i, ' min', 'median wall time a min -> b min'],
 ];
 function beforeAfter(evidence) {
-  const found = PAIRS.map(([name, re, unit]) => [name, evidence.map((x) => String(x?.text ?? '').match(re)).filter(Boolean).at(-1), unit]);
+  const found = PAIRS.map(([name, re, unit, form]) => [name, evidence.map((x) => String(x?.text ?? '').match(re)).filter(Boolean).at(-1), unit, form]);
   if (!found.some(([, m]) => m)) return '<span class="none">No before/after numbers recorded yet</span>';
-  return `<ul class="ba">${found.map(([name, m, unit]) => `<li>${name} ${m ? esc(`${m[1]}${unit} → ${m[2]}${unit}`) : '<span class="none">not recorded</span>'}</li>`).join('')}</ul>`;
+  return `<ul class="ba">${found.map(([name, m, unit, form]) => `<li>${name} ${m ? esc(`${m[1]}${unit} → ${m[2]}${unit}`) : dash(`No evidence line states ${form}`)}</li>`).join('')}</ul>`;
 }
 
 const DECISIONS = { works: 'keep', fails: 'drop', unclear: 'still measuring' };
@@ -141,8 +152,8 @@ function nextCheck(ctx, e, halfLifeDays) {
   const due = usable ? dueDay(e.lastConfirmed, halfLifeDays) : null;
   const when = !usable ? NO_DATE : !due ? 'No date: the entry records no last confirmed day.' : null;
   const after = `${2 * halfLifeDays} days after it was last confirmed on ${ctx.text(e.lastConfirmed)}.`;
-  if (!e.flagged) return when ?? `${due}, ${after}`;
-  return `${chip('re-test or archive', 'stage-tag flag')} Overdue${when ? `. ${when}` : `: it was due on ${due}, ${after}`}`;
+  if (!e.flagged) return when ? dash(when) : `${due}, ${after}`;
+  return `${chip('re-test or archive', 'stage-tag flag')} Overdue${when ? ` ${dash(when)}` : `: it was due on ${due}, ${after}`}`;
 }
 
 function logSection(ctx, log, known) {
@@ -151,10 +162,10 @@ function logSection(ctx, log, known) {
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
     const status = Object.hasOwn(DECISIONS, e.status) ? e.status : '';
     return `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.text(e.option)}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
-<dl class="opt-facts"><dt>What we changed</dt><dd>${ctx.text(e.option)}</dd><dt>Why</dt><dd>${ctx.text(e.effect)}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${chip(status ? DECISIONS[status] : e.status, `opt-status${status ? ` ${status}` : ''}`)}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, log.value.halfLifeDays)}</dd></dl>
-<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details></article>`;
-  }).join('');
-  return `<section class="entries"><h2>Optimisation log</h2>${cards ? `<div class="opt-cards">${cards}</div>` : '<p class="empty">No active entries.</p>'}</section>`;
+<dl class="opt-facts"><dt>What we changed</dt><dd>${ctx.cell(e.option, 'No option recorded')}</dd><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${chip(status ? DECISIONS[status] : e.status, `opt-status${status ? ` ${status}` : ''}`)}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, log.value.halfLifeDays)}</dd></dl>
+${evidence.length ? `<details class="opt-evidence"><summary>Evidence</summary><ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul></details>` : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
+  });
+  return `<section class="entries"><h2>Optimisation log</h2>${cards.length ? fold(cards, (html) => `<div class="opt-cards">${html}</div>`) : '<p class="empty">No active entries.</p>'}</section>`;
 }
 
 // One item of a card: a bold one-line title, a short explanation and its links on the right.
@@ -201,9 +212,12 @@ function lessonOf(project, ctx, id) {
   return LESSONS.get(key);
 }
 
+// The open improvement and intake tasks whose newest lesson the card shows.
+const openImprovements = (tasks) => tasks.filter((t) => !ENDED.has(t.stage) && (t.labels ?? []).some((l) => LABELS.includes(l)));
+
 function lessonsCard(project, ctx, list) {
   if (list.problem) return `<section class="imp-card"><h2>Lessons on tasks</h2>${problems([list.problem])}</section>`;
-  const open = list.value.filter((t) => !ENDED.has(t.stage) && (t.labels ?? []).some((l) => LABELS.includes(l)));
+  const open = openImprovements(list.value);
   const items = open.slice(0, MAX_ITEMS).map((t) => {
     const read = attempt('the lesson cannot be read', () => lessonOf(project, ctx, t.id));
     const why = read.problem ? `<span class="source-problem"><strong>Not shown:</strong> ${esc(read.problem)}</span>` : ctx.text(read.value ?? 'No lesson recorded yet');
@@ -222,7 +236,8 @@ const IMPROVEMENTS_STYLE = `
 .legend{color:var(--muted);font-size:13px;max-width:900px}
 .opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:7px;font-size:12px;font-weight:650;background:var(--panel-2);color:var(--muted)}
 .opt-status.works{background:#dcfce7;color:#15803d}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:#fee2e2;color:#b91c1c}
-.ba{list-style:none;margin:0;padding:0}.opt-facts .none{color:var(--muted)}
+.ba{list-style:none;margin:0;padding:0}.opt-entry .none{color:var(--muted);cursor:help}
+.opt-evidence{margin:0;color:var(--muted);font-size:13px}.fold>summary{margin:12px 0;cursor:pointer;color:var(--muted);font-size:13px}
 .imp-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .imp-card{padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .imp-items{list-style:none;margin:0;padding:0}
@@ -236,12 +251,12 @@ const IMPROVEMENTS_STYLE = `
 // One read of everything the view and the run detail share.
 function load(project, ctx) {
   const log = attempt('the optimisation log cannot be read', () => {
-    const out = ctx.read(['optimise', 'list', ...ctx.ref]);
+    const out = ctx.read(logArgs(project));
     if (!Array.isArray(out?.entries)) throw new Error('it answered no entries list');
     return { entries: out.entries, halfLifeDays: out.halfLifeDays };
   });
   const list = attempt('the task list cannot be read', () => {
-    const out = ctx.read(['list', '--all', ...ctx.ref]);
+    const out = ctx.read(allArgs(project));
     if (!Array.isArray(out?.tasks)) throw new Error('it answered no tasks list');
     return out.tasks;
   });
@@ -289,14 +304,17 @@ export const IMPROVEMENTS_VIEW = {
   id: 'improvements', label: 'Improvements', keepOnSwitch: true, style: IMPROVEMENTS_STYLE,
   icon: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
   help: '<strong>Improvements</strong> shows the optimisation log, run suggestions and lessons on open improvement tasks, read-only.',
-  route: ({ project, parts }) => {
+  route: async ({ project, parts, read }) => {
     if (parts[2] !== 'improvements') return null;
     const run = parts.length === 5 && parts[3] === 'run' && RUN_ID.test(parts[4]);
     if (parts.length !== 3 && !run) return null;
     if (project.error) return errorView(project, project.error);
-    const deps = { read: (args) => taskJson(project, args) };
-    if (run) return runView(project, parts[4], deps);
-    verifyScript(project);
-    return improvementsView(project, deps);
+    // A run's detail reads no ledger.
+    if (run) return runView(project, parts[4], { read: await fromMemory(project, read, []) });
+    const lists = [logArgs(project), allArgs(project)];
+    const listed = await fromMemory(project, read, lists);
+    let shows = [];
+    try { shows = openImprovements(listed(allArgs(project))?.tasks ?? []).slice(0, MAX_ITEMS).map((t) => ['show', t.id, ...pinned(project)]); } catch { /* the view names the list's problem */ }
+    return improvementsView(project, { read: await fromMemory(project, read, [...lists, ...shows]) });
   },
 };

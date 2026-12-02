@@ -705,7 +705,7 @@ function pruneShared(folder) {
     if (Date.now() - at >= window) removeDir(dir);
   }
 }
-// Waits for a sibling's passing result or takes the lock. Each poll looks at the result, then at the lock; a groom that
+// Waits for a sibling's complete result or takes the lock. Each poll looks at the result, then at the lock; a groom that
 // takes the lock looks at the result once more, because the holder may have published and released in between. Returns
 // { sibling } to reuse, { lock } to run the checks and publish, or {} to run them alone (the wait ran out, or the folder
 // cannot be used).
@@ -781,7 +781,8 @@ async function groomBaseline(outDir) {
   fs.mkdirSync(dir, { recursive: true });
   const hash = (f) => sha256(fs.readFileSync(f));
   const manifestFile = path.join(dir, 'results.json');
-  // A complete passing list in the configured order, whose logs (and setup log) in dir still match their hashes.
+  // A complete list in the configured order, each check run to an exit code (red included, DH-1332) without a timeout, whose
+  // logs (and setup log) in dir still match their hashes; the setup proofs must have passed.
   const validSetup = (result, dir) => checkSetup
     ? result.checkSetup?.exitCode === 0 && !result.checkSetup.timedOut
       && JSON.stringify(result.checkSetup.command) === JSON.stringify(checkSetup)
@@ -789,9 +790,9 @@ async function groomBaseline(outDir) {
       && result.checkSetup.log === 'check-setup.log' && hash(path.join(dir, 'check-setup.log')) === result.checkSetup.sha256
     : !result.checkSetup;
   const validChecks = (result, dir) => validSetup(result, dir) && Array.isArray(result.checks) && result.checks.length === Object.keys(config).length
-    && result.checks.every((x, i) => x.name === Object.keys(config)[i] && typeof x.log === 'string' && /^[a-f0-9]{16}\.log$/.test(x.log) && hash(path.join(dir, x.log)) === x.sha256 && x.exitCode === 0 && !x.timedOut)
+    && result.checks.every((x, i) => x.name === Object.keys(config)[i] && typeof x.log === 'string' && /^[a-f0-9]{16}\.log$/.test(x.log) && hash(path.join(dir, x.log)) === x.sha256 && Number.isInteger(x.exitCode) && !x.timedOut)
     && (result.setup ? result.setup.exitCode === 0 && hash(path.join(dir, 'setup.log')) === result.setup.sha256 : true) && !!tiers?.baselineSetup === !!result.setup;
-  // A baseline-check node that completed and passed is evidence whatever the run's final status or verdict (DH-678);
+  // A baseline-check node that completed (green or red) is evidence whatever the run's final status or verdict (DH-678);
   // its record identity, contract, manifest digest, node output and log hashes still have to match.
   const readEvidence = (candidate) => {
     try {
@@ -886,7 +887,8 @@ async function groomBaseline(outDir) {
       checkout.remove(() => { result.error = 'cannot remove baseline worktree'; });
       releaseStop();
       if (handoff.lock) {
-        // Only a complete passing result is shared; the lock goes in every case.
+        // Only a complete result is shared, red included; a timeout, a check that cannot start or an error shares nothing.
+        // The lock goes in every case.
         try {
           if (!result.error && validChecks(result, dir)) handoff.lock.publish((tmp) => {
             for (const entry of result.checks) fs.copyFileSync(path.join(dir, entry.log), path.join(tmp, entry.log));

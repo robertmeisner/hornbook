@@ -13,7 +13,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { checkExecution, checksOf, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { exists, git, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -49,6 +49,8 @@ const outIn = (extra, cwd, ...args) => {
 };
 // A backlog read that is never answered from an earlier fetch.
 const fresh = (project, args) => taskScript(project, args, { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+// The branch a task integrates into now: a stored retired legacy branch reads as the project's integration branch (DH-1302).
+const integrationOf = (show) => show.liveIntegration ?? show.meta.integration;
 const isAncestor = (project, a, b) => git(project, 'merge-base', '--is-ancestor', a, b).status === 0;
 // The route a lane lands on is pinned when it is prepared; every later command resolves it again and refuses a change. A
 // lane from before DH-1075 names none and stays on origin.
@@ -217,7 +219,7 @@ function addTask(project, lane, task, lines, earlier = []) {
   const show = fresh(project, ['show', task, '--json']);
   const d = show.derived, rh = d.reviewedHead, base = head(lane), wt = lane.worktree;
   if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
-  if (show.meta.integration !== lane.integration) return skip(`it integrates into ${show.meta.integration || 'no branch'}, not ${lane.integration}`);
+  if (integrationOf(show) !== lane.integration) return skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
   if (d.fastLane && !d.fastLane.eligible) return skip(d.fastLane.reason);
   if (!rh || (rh !== d.inputs?.taskBranch && d.inputs?.refreshMerges?.[0] !== d.inputs?.taskBranch)) return skip(`the reviewed head ${short(rh)} is not the task branch head ${short(d.inputs?.taskBranch)}`);
   const open = openIntegration(project, task);
@@ -273,7 +275,7 @@ function prepare(project, tasks, earlier = [], start = null) {
   let lane = readJson(stateFile(project), null);
   if (!lane) {
     if (!tasks.length) throw new Error('usage: hb lane prep <task>...');
-    const integration = fresh(project, ['show', tasks[0], '--json']).meta.integration;
+    const integration = integrationOf(fresh(project, ['show', tasks[0], '--json']));
     if (!integration) throw new Error(`${tasks[0]} has no integration branch`);
     const route = routeOf(project);
     const base = start ?? targetTip(project, integration, route);
@@ -660,8 +662,8 @@ export function laneLand(project, { actor }) {
       for (let attempt = 0; ; attempt++) {
         if (attempt) shows = read();
         owed = steps.map((s, i) => ({ s, show: shows[i] })).filter((_, i) => !held[i]);
-        const faults = owed.map(({ s, show: { meta, derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
-          : meta.integration !== lane.integration ? `${s.task} integrates into ${meta.integration}, not ${lane.integration}`
+        const faults = owed.map(({ s, show, show: { derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
+          : integrationOf(show) !== lane.integration ? `${s.task} integrates into ${integrationOf(show)}, not ${lane.integration}`
             : d.reviewedHead !== s.reviewedHead ? `${s.task}: its reviewed head is now ${short(d.reviewedHead)}, the lane merged ${short(s.reviewedHead)}${pushed ? '' : '; remove the lane with hb lane drop and build it again'}`
               : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${d.fastLane.reason}` : null));
         if (!pushed && faults.some(Boolean)) throw new Error(faults.find(Boolean));
@@ -759,6 +761,22 @@ export function laneStatus(project) {
   };
 }
 
+// Read only, and without a fetch: what waits for the coordinator here, the open lane's stage since when it was reached
+// and every refused landing whose task has no finished one. hb brief and hb report show both.
+export function laneWaiting(project) {
+  const all = journals(project);
+  const done = new Set(all.filter(({ j }) => j.phase === 'done').map(({ j }) => j.task));
+  const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))
+    .map(({ file, j }) => ({ task: j.task ?? null, code: j.refusal?.code ?? null, kind: j.refusal?.kind ?? null, since: j.refusal?.at ?? null, file }));
+  const state = readJson(stateFile(project), null);
+  if (!state) return { lane: null, refused };
+  const { checks, next } = laneStatus(project), r = state.result;
+  // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
+  const [stage, since] = state.recorded ? ['landed', r?.at] : state.partial ? ['landed in part', state.partial.at] : state.pushed ? ['pushed', r?.at]
+    : !state.steps.length ? ['empty', state.at] : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', state.at];
+  return { lane: { id: state.id, stage, since: since ?? null, next }, refused };
+}
+
 // Removes a lane none of whose commits origin holds, a lane whose every task with a merge on origin holds its receipt or
 // was given up, or what a landed and recorded lane left. Nothing outside this machine changes.
 function drop(project, lane, { giveUp = null, actor = null } = {}) {
@@ -810,7 +828,7 @@ function giveUpTask(project, lane, task, actor, lines) {
   return { ok: true, lane: lane.id, lines: [...lines, `lane ${lane.id} ends landed in part; its record stays in ${folder(project, lane)}`] };
 }
 
-// Rebuilds a lane that was not pushed without the named tasks, or, with none named, with the first half of its tasks
+// Rebuilds a lane that was not pushed without the named tasks (naming every task drops it), or, with none named, with the first half of its tasks
 // (for a batch whose checks failed). The tasks left out wait for the next lane. The merges before the first task left out
 // are kept, so the rechecks recorded for them still count; the merges after it have a new first parent and are made again.
 export function laneSplit(project, without) {
@@ -823,6 +841,10 @@ export function laneSplit(project, without) {
     const unknown = without.filter((t) => !ids.includes(t));
     if (unknown.length) throw new Error(`${unknown.join(' ')} ${unknown.length === 1 ? 'is' : 'are'} not on the lane (${ids.join(' ') || 'no task'})`);
     const keep = without.length ? ids.filter((t) => !without.includes(t)) : ids.slice(0, Math.ceil(ids.length / 2));
+    if (!keep.length && ids.length) {
+      const dropped = drop(project, lane);
+      return { steps: [], left: ids, lines: [...pre, ...dropped.lines, `${ids.join(' ')} wait${ids.length === 1 ? 's' : ''} for the next lane: hb lane prep ${ids.join(' ')} once each is ready`] };
+    }
     if (!keep.length || keep.length === ids.length) throw new Error(`a split of ${ids.join(' ') || 'no task'} without ${without.join(' ') || 'a named task'} leaves ${keep.length ? 'every task' : 'no task'}; name other tasks, or remove the lane with hb lane drop`);
     const rest = ids.filter((t) => !keep.includes(t));
     const dropped = drop(project, lane);

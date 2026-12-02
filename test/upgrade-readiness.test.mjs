@@ -296,7 +296,9 @@ test('DH-1344 AC 2: a task not DONE, a live run in another home, a run no home h
   swept ??= await sweepOnce();
   const { jdir, before, text } = swept;
   for (const name of ['l1', 'l2', 'l3', 'l4', 'l5', 'l6']) assert.equal(fs.readFileSync(path.join(jdir, `${name}.json`), 'utf8'), before[`${name}.json`], `${name} is unchanged`);
-  for (const id of ['l1', 'l2', 'l3', 'l4']) assert.match(text, new RegExp(`integration journal ${id} is at running; left in place: finish it with hb run --check ${id} --as claude:old-coord\\.`));
+  // With the task read from the ledger, a run journal before intent also names the coordinator's --close command.
+  for (const id of ['l1', 'l2', 'l3']) assert.match(text, new RegExp(`integration journal ${id} is at running; left in place: finish it with hb run --check ${id} --as claude:old-coord\\. Once its run has ended, the task's coordinator or PO can close it: hb run --check ${id} --close --as claude:coord\\.$`, 'm'));
+  assert.match(text, /integration journal l4 is at running; left in place: finish it with hb run --check l4 --as claude:old-coord\.$/m);
   assert.match(text, /integration journal l5 is at intent; left in place: finish it with hb run --check l5 --as claude:old-coord\.$/m);
   assert.match(text, /integration journal l6 is at launching; left in place: finish it with hb run --recover-launch l6 --as claude:old-coord\.$/m);
 });

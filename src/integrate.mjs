@@ -12,7 +12,8 @@ import { configEnv, git as routeGit } from '../components/backlog/lib/ledger.mjs
 import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, routeId, runRoute, taskScript, verifyRun } from './archon.mjs';
+import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, routeId, runHomeFor, runRoute, taskScript, verifyRun, withRunHome } from './archon.mjs';
+import { withArchonHome } from './archon-home.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -205,6 +206,8 @@ const freshRead = (project, args, fail) => {
 const throwRefusal = (code, message) => { throw new Refusal(code, message); };
 // The branch a task integrates into now: a stored retired legacy branch reads as the project's integration branch (DH-1302).
 const integrationOf = (show) => show.liveIntegration ?? show.meta.integration;
+// The task's coordinator and PO actors from a `show --json` read, coordinators first; an older ledger has no roles.
+const rolesOf = (show) => (show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])]).filter((r) => r && r !== 'pool:agents');
 
 export const checksOf = (project, release) => readJson(sharedWorkflowFile(releasePath(project, release), 'checks.json'), {});
 export const setupOf = (project, release) => {
@@ -236,7 +239,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     const show = freshRead(project, ['show', task, '--json'], throwRefusal);
     const { meta, derived: d } = show;
     const integration = integrationOf(show);
-    const roles = (show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [meta.coordinator, meta.po, ...(show.coordinators ?? [])]).filter((r) => r && r !== 'pool:agents');
+    const roles = rolesOf(show);
     if (actor === 'pool:agents' || !roles.includes(actor)) throw new Refusal('not-authorized', `${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}`);
     if (d.stage !== 'VERIFY') throw new Refusal('wrong-stage', `${task} is at ${d.stage}, not VERIFY`);
     if (d.fastLane && !d.fastLane.eligible) throw new Refusal('fast-lane-ineligible', `${d.fastLane.reason}; use hb task fast-lane ${task} --full --as <coordinator-or-po> and hb deliver ${task} for the full route`);
@@ -897,19 +900,23 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
   });
 }
 
-// Closes an integration that has not reached its update intent, so a new launch of the task may start. The launch actor
-// closes it, and only once Archon shows the run has ended. Nothing outside this machine changes: no ref is moved, no
+// Closes an integration that has not reached its update intent, so a new launch of the task may start. The launch actor,
+// or the task's coordinator or PO as origin's ledger names them (DH-1344), closes it, and only once Archon, read through
+// the home that owns the run, shows the run has ended. Nothing outside this machine changes: no ref is moved, no
 // receipt is written, and the candidate and its evidence stay as they are. Once an intent exists the target may have
 // moved, so such an integration is finished or reconciled, never closed.
 export function closeIntegrate(project, runId, actor) {
-  const detail = archonJson(project, ['workflow', 'get', runId]);
+  const detail = withRunHome(project, runId, () => archonJson(project, ['workflow', 'get', runId]));
   const message = String(detail.user_message ?? '').trim();
   const first = loadJournal(project, runId, message);
   return withLock(targetLock(project, first.j.integration), () => {
     const at = { file: first.file, j: readJson(first.file) };
     const { j } = at;
     if (finished(j)) throw new Refusal('already-finished', `${runId} is already ${j.phase === 'done' ? 'done' : `closed for good (${j.refusal.code})`}; nothing to close`, at.file);
-    if (actor !== j.actor) throw new Refusal('wrong-actor', `${actor ?? 'nobody'} did not launch this integration; ${j.actor} closes it`, at.file);
+    if (actor !== j.actor) {
+      const show = freshRead(project, ['show', j.task, '--json'], (code, text) => { throw new Refusal(code, text, at.file); });
+      if (!rolesOf(show).includes(actor)) throw new Refusal('wrong-actor', `${actor ?? 'nobody'} did not launch this integration and is not the coordinator or PO of ${j.task}; ${j.actor} or they close it`, at.file);
+    }
     const from = j.phase === 'refused' ? j.refusal.from : j.phase;
     if (PHASES.indexOf(from) >= PHASES.indexOf('intent')) throw new Refusal('close-refused', `${runId} reached ${from}, so it may have moved ${j.integration}; finish it with hb run --check, or reconcile it, instead of closing it`, at.file);
     if (UNFINISHED_RUN.includes(detail.status)) throw new Refusal('run-active', `run ${runId} is still ${detail.status}; close it once it has ended`, at.file);
@@ -921,8 +928,10 @@ export function closeIntegrate(project, runId, actor) {
 // The readiness sweep an upgrade runs once it activated or found the release current: a refused integration that never
 // reached its update intent is closed, so it cannot block a new launch, and every other open journal is named with the
 // command that finishes it. An upgrade is not the launch actor, and a refusal before intent moved nothing, so the close
-// takes the target lock and reads the journal again rather than asking Archon. A journal it cannot read is named and
-// left in place. Each outcome is one line; nothing here fails the upgrade.
+// takes the target lock and reads the journal again rather than asking Archon. A journal an older release left before
+// intent is closed as abandoned only when the ledger shows its task DONE and the Archon home that owns its run shows the
+// run ended (DH-1344); one no home holds stays. A journal it cannot read is named and left in place. Each outcome is one
+// line; nothing here fails the upgrade.
 export function readyIntegrations(project) {
   const lines = [];
   for (const { file, j, error } of journalFiles(project)) {
@@ -956,7 +965,38 @@ export function readyIntegrations(project) {
           : `integration journal ${id} changed while it was read; it is left: check it with ${finish}.`);
       continue;
     }
+    if (j.run && !code && PHASES.indexOf(j.phase) >= 0 && PHASES.indexOf(j.phase) < PHASES.indexOf('intent')) {
+      const settled = abandoned(project, file, j);
+      if (settled.closed) { lines.push(`integration journal ${id} closed: ${settled.reason}; it was at ${j.phase}, before intent, so a new launch may start.`); continue; }
+      const by = settled.coordinator ? ` Once its run has ended, the task's coordinator or PO can close it: hb run --check ${j.run} --close --as ${settled.coordinator}.` : '';
+      lines.push(`integration journal ${id} is ${state}; left in place: finish it with ${finish}.${by}`);
+      continue;
+    }
     lines.push(`integration journal ${id} is ${state}; left in place: finish it with ${finish}.`);
   }
   return lines;
+}
+
+// Closes a journal before intent whose task the ledger shows DONE and whose run has ended in the Archon home that owns
+// it, under the target lock with the journal read again. Any failed read, or a run no known home holds, leaves it.
+// Returns { closed, reason, coordinator }: the coordinator the ledger names, for the advice on a journal left open.
+function abandoned(project, file, j) {
+  let show, status;
+  try { show = taskScript(project, ['show', j.task, '--json']); } catch { return {}; }
+  const coordinator = rolesOf(show)[0] ?? null;
+  if (show.derived?.stage !== 'DONE') return { coordinator };
+  try {
+    const home = runHomeFor(project, j.run);
+    status = home && withArchonHome(home, () => archonJson(project, ['workflow', 'get', j.run])).status;
+  } catch { return { coordinator }; }
+  if (typeof status !== 'string' || !status || UNFINISHED_RUN.includes(status)) return { coordinator };
+  const reason = `abandoned by hb upgrade: task ${j.task} is DONE and run ${j.run} is ${status}`;
+  try {
+    return withLock(targetLock(project, j.integration), () => {
+      const at = { file, j: readJson(file) };
+      if (at.j.run !== j.run || at.j.phase !== j.phase) return { coordinator };
+      mark('closed', reason, at);
+      return { closed: true, reason };
+    });
+  } catch { return { coordinator }; }
 }

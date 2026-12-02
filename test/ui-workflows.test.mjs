@@ -231,7 +231,7 @@ test('groom: three rounds are grouped, grills sit side by side, skipped and gate
   assert.match(body.slice(body.indexOf('data-node="synthesis-r3"') - 80, body.indexOf('data-node="synthesis-r3"')), /step st-failed hot/, 'the failing step is highlighted');
   assert.match(card('synthesis-r3'), /GATE FAILED: the proposal named no acceptance criteria/, 'with its reason');
   const grill = card('grill-structure-r2');
-  assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200');
+  assert.equal(hover(grill), 'duration 1m 00s · cost $0.1200 · AI step, gpt-6.2-sol-resolved');
   for (const want of ['<dt>duration</dt><dd>1m 00s</dd>', '<dt>cost</dt><dd>$0.1200</dd>', '<dd>codex</dd>', '<dd>gpt-6.2-sol-resolved</dd>', '<dd>xhigh</dd>', '<dd>in 50, out 7</dd>']) assert.ok(grill.includes(want), `a step shows ${want}`);
   assert.ok(grill.includes(`href="${s.stub.url}console/r/${ID(5)}?node=grill-structure-r2"`), 'a step links its transcript in Archon');
   assert.match(card('load', all), /<dt>tokens<\/dt><dd><span class="dash" title="the step reported no token counts">—<\/span><\/dd>/);
@@ -275,8 +275,8 @@ test('build: the implement loop shows its pass count and the review rounds; a ne
     assert.match(card(node), /<dt>duration<\/dt><dd>[^<]+<\/dd>/, `${node} has its duration in its details`);
     assert.match(card(node), /<dt>cost<\/dt><dd>/, `${node} has its cost in its details`);
   }
-  assert.equal(hover(card('review-r1')), 'duration 0s · cost $0.4321');
-  assert.equal(hover(card('fix-r2')), 'duration 0s · cost not recorded · its condition was false: $review-r2.output == &#39;fix&#39;');
+  assert.equal(hover(card('review-r1')), 'duration 0s · cost $0.4321 · AI step, sonnet-resolved');
+  assert.equal(hover(card('fix-r2')), 'duration 0s · cost not recorded · AI step · its condition was false: $review-r2.output == &#39;fix&#39;');
   assert.ok(!face(card('fix-r2')).includes('output =='), 'the raw skip condition is not in the card line');
   assert.ok(!body.includes('data-node="provenance"'), 'a completed script step that is no gate is hidden');
   const oddRun = runObject({ id: ID(8), workflow: 'fixture-flow', status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: oddDef.nodes.map((n) => n.id) });

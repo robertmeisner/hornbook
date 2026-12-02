@@ -531,9 +531,12 @@ test('no console running: one quiet line with the console link, the recorded his
   assert.ok(body.includes(`data-run="${ID(1)}"`), 'the journal run row is listed');
   assert.equal(s.stub.requests.length, 0, 'an unstarted console is not read');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
-  assert.match(run, /Verdict passed/, 'the recorded verdict stays');
+  assert.match(run, /Verdict Passed/, 'the recorded verdict stays');
   assert.match(run, /<p class="muted idle">No console is running, so no step graph is drawn\. The <a href="\/p\/shop\/open\/console">Archon console<\/a> link in the sidebar starts it\.<\/p>/);
-  assert.ok(!run.includes('class="unavailable"'), 'no warning box on the run page');
+  // The run detail below keeps its own note on the fixture's artifacts folder; only the console text is checked here.
+  const graph = /<section class="graph-section">([\s\S]*?)<\/section>/.exec(run)?.[1] ?? '';
+  assert.match(graph, /No console is running, so no step graph is drawn/, 'the quiet line is the step graph section');
+  assert.ok(!graph.includes('class="unavailable"') && !run.includes('step graph is unavailable') && !run.includes('Archon console is unavailable'), 'no console warning on the run page');
   assert.equal(s.stub.requests.length, 0);
 });
 

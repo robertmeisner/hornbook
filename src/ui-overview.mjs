@@ -5,21 +5,22 @@
 import { errorView, fold, listArgs } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc, problems, table, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
-import { NO_CODEBASE, activeRows, readActive, readJournal } from './ui-workflows.mjs';
+import { NO_CODEBASE, activeRows, idleLine, isIdle, readActive, readJournal } from './ui-workflows.mjs';
 
 // The report's Needs you kinds as one short action line.
 const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': 'Approve READY' };
 
 const needsCard = (p, item) => `<li class="ov-card">${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
 
-// One project's active runs as rows, or the reason the console could not say; no registered codebase means none run.
+// One project's active runs as rows, or the reason the console could not say; no registered codebase means none run, and
+// `idle` means no console was started (DH-1373), which is not a fault.
 async function running(p, ctx) {
   const journal = readJournal(p.dir);
   const { live, active, drawnById } = await readActive(p, ctx, journal);
   const notes = live.legacy ? [`${p.name}: the console is a 0.14.0 console, which this page does not read`]
-    : live.unavailable.filter((u) => u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`);
+    : live.unavailable.filter((u) => !u.idle && u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`);
   const rows = activeRows(p, ctx, active, drawnById, journal).map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td><td>${esc(r.workflow ?? 'not recorded')}</td><td>${esc(r.step)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
-  return { rows, notes };
+  return { rows, notes, idle: isIdle(live) };
 }
 
 // The report's accepted tasks, titled from the page's kept task list (the Backlog's start read); the list is read
@@ -41,7 +42,8 @@ async function overviewView(projects, ctx, all, read) {
   return `<h1>Overview</h1>
 <p class="lead">Decisions, active runs and landed work${all ? ' across projects' : ''}.</p>
 ${problems(unread)}<section class="ov-panel ov-needs"><h2>Needs you</h2>${needs.length ? `<ul class="ov-cards">${needs.join('')}</ul>` : '<p class="empty">Nothing needs you.</p>'}</section>
-<section class="ov-panel ov-running"><h2>Running now</h2>${problems(runs.flatMap((r) => r.notes))}${runRows.length ? table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join('')) : '<p class="empty">Nothing running.</p>'}</section>
+<section class="ov-panel ov-running"><h2>Running now</h2>${problems(runs.flatMap((r) => r.notes))}${runRows.length ? table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join(''))
+    : runs.some((r) => r.idle) ? idleLine(projects[0].key, 'active runs are not shown') : '<p class="empty">Nothing running.</p>'}</section>
 <section class="ov-panel ov-landed"><h2>Landed today ${badge(done.length)}</h2>${done.length ? fold(done, (html) => table('ov-table', ['Task', 'Title'], html)) : '<p class="empty">Nothing landed today.</p>'}</section>`;
 }
 

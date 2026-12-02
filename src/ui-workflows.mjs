@@ -103,7 +103,8 @@ const samePath = (a, b) => {
 export async function liveRuns(project, ctx, journal) {
   const live = { runs: [], omitted: [], other: 0, unavailable: [], legacy: false, codebases: [], reader: null };
   if (ctx.legacy) { live.legacy = true; return live; }
-  if (!ctx.consoleUrl) { live.unavailable.push({ source: 'Archon console', reason: "no console is running; the sidebar's Archon console link starts it" }); return live; }
+  // DH-1373: `idle` marks no console started (DH-1335 starts it on its link); it stays unavailable, so counts read unknown.
+  if (!ctx.consoleUrl) { live.unavailable.push({ source: 'Archon console', reason: "no console is running; the sidebar's Archon console link starts it", idle: true }); return live; }
   const reader = consoleReader(ctx.consoleUrl, ctx);
   live.reader = reader;
   const fail = (source, e) => { live.unavailable.push({ source, reason: e.message }); return live; };
@@ -344,8 +345,12 @@ const taskLink = (project, id) => (typeof id === 'string' && TASK.test(id) ? `<a
 const runHref = (project, id) => `/p/${encodeURIComponent(project.key)}/workflows/run/${encodeURIComponent(id)}`;
 const runLink = (project, id, text = id.slice(0, 8)) => `<a class="run-link" href="${runHref(project, id)}">${esc(text)}</a>`;
 
+// DH-1373: with no console started the pages say so in one quiet line, with the sidebar's link that starts it.
+export const isIdle = (live) => live.unavailable.some((u) => u.idle);
+export const idleLine = (key, what) => `<p class="muted idle">No console is running, so ${what}. The <a href="/p/${encodeURIComponent(key)}/open/console">Archon console</a> link in the sidebar starts it.</p>`;
+
 function notes(live) {
-  const items = live.unavailable.map((u) => `<li class="unavailable">${esc(u.source)} is unavailable: ${esc(u.reason)}. Recorded history is shown.</li>`);
+  const items = live.unavailable.filter((u) => !u.idle).map((u) => `<li class="unavailable">${esc(u.source)} is unavailable: ${esc(u.reason)}. Recorded history is shown.</li>`);
   if (live.omitted.length) items.push(`<li class="unavailable">${live.omitted.length} Archon run${live.omitted.length === 1 ? '' : 's'} could not be proved to belong to this checkout and ${live.omitted.length === 1 ? 'is' : 'are'} omitted: ${esc(live.omitted.map((id) => id.slice(0, 8)).join(', '))}.</li>`);
   return items.length ? `<ul class="notes">${items.join('')}</ul>` : '';
 }
@@ -464,7 +469,8 @@ async function readRuns(project, ctx) {
   return { journal, readRecord, recorded, live, active, cache, drawn, drawnById, liveById };
 }
 
-function liveNote(ctx, live) {
+function liveNote(project, ctx, live) {
+  if (isIdle(live)) return idleLine(project.key, 'live runs are not shown; recorded history is');
   if (live.legacy) return `<p class="unavailable">Live runs and step graphs are unavailable: the console is a 0.14.0 console, which this page does not read. ${archonLink(ctx)}</p>`;
   return live.unavailable.length && !live.runs.length ? '<p class="unavailable">Live runs are unavailable; see the notes above.</p>' : '';
 }
@@ -497,7 +503,7 @@ async function workflowsView(project, ctx) {
   const table = `${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${runsTable(project, rows, first?.run.id)}`;
   return `<h1>Workflows ${badge(project.name)}</h1>
 <p class="lead">Run progress, verdicts and resource use of this checkout, read when you load the page; reload to refresh. A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. ${archonLink(ctx)}</p>
-${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live)}${drawn.slice(1).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
+${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(project, ctx, live)}${drawn.slice(1).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
 ${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id, { href: runHref(project, first.run.id) })) : table}`;
 }
 
@@ -537,7 +543,7 @@ async function runView(project, ctx, id, q, all) {
   if (row && summary && row.roundStep === 'not read' && ACTIVE.has(found?.status)) Object.assign(row, { roundStep: summary.roundStep, tokens: summary.tokens, usd: summary.usd });
   const first = settled[0];
   const graph = live.legacy ? `<section class="graph-section"><h2>Step graph</h2><p class="unavailable">The step graph is unavailable: the console is a 0.14.0 console, which this page does not read. ${archonLink(ctx)}</p></section>`
-    : !found ? `<section class="graph-section"><h2>Step graph</h2>${live.unavailable.length ? '<p class="unavailable">The step graph is unavailable; see the notes above.</p>'
+    : !found ? `<section class="graph-section"><h2>Step graph</h2>${isIdle(live) ? idleLine(project.key, 'no step graph is drawn') : live.unavailable.length ? '<p class="unavailable">The step graph is unavailable; see the notes above.</p>'
       : '<p class="unavailable">Archon does not list this run for this checkout, so no step graph is drawn.</p>'}</section>`
       : graphSection(drawn, summary, ctx, id, { href: runHref(project, id), all, chips: roundChips(project, first, summary) });
   const workflow = first?.workflow ?? found?.workflow_name ?? 'Workflow run';

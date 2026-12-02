@@ -84,7 +84,8 @@ async function start(t, dirs, box) {
     say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics,
   });
   promise.catch(() => {});
-  t.after(() => signals.emit('SIGTERM'));
+  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
+  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const end = Date.now() + 10000;
   while (!said.some((l) => l.startsWith('hb: ui: '))) {
     if (Date.now() > end) throw new Error('timed out waiting for the page URL');

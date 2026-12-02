@@ -53,6 +53,7 @@ const WAITING = Symbol('waiting for hb');
 const CLAIM_CHANGED = Symbol('claim changed');
 const HELD = Symbol('competing launch');
 const QUOTA = Symbol('quota paced');
+const CONFLICT_RUN = 'hornbook-conflict';
 const REFUSED = Symbol('launch refused');
 
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
@@ -680,13 +681,36 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
   // (e) Under --land, one lane of the tasks at VERIFY, prepped, checked and landed beside the cycle: the landing is started
   // here and not awaited, so later cycles keep starting builds and grooms while the suite runs, and none starts a second
   // lane until it ends. An error its own steps do not catch is said once and ends only that landing.
+  if (land) await repairConflicts();
   if (land && !memo.landing) {
     memo.landing = landing().catch((e) => say(`landing stopped: ${e.message}`)).finally(() => { memo.landing = null; });
   }
   return memo.landing ? { builds: nb, grooms: ng, landing: memo.landing } : { builds: nb, grooms: ng };
 
+  // One hornbook-conflict run per conflict a lane recorded (DH-1361), keyed by the conflict's time: a run of the task
+  // started since then is that conflict's repair. A failed one is named once and never started again for it; a passed
+  // one leaves the recheck of the repaired head to the coordinator, and a later lane's conflict starts a new run.
+  async function repairConflicts() {
+    for (const [task, at] of memo.conflicts ?? []) {
+      const r = last(CONFLICT_RUN, task), key = `repair:${task}:${at}`;
+      if (r && r.started >= at) {
+        if (r.status === 'failed') need(key, `the ${CONFLICT_RUN} run ${r.id} of ${task} failed and is not started again for this conflict; its conflict-handoff.json says why: merge by hand or change the task, then recheck the new head with hb run hornbook-recheck --task ${task} --subject code`);
+        else if (r.status === 'completed') tell(`repaired:${r.id}`, `the ${CONFLICT_RUN} run ${r.id} of ${task} completed; its new head needs the code recheck hb run hornbook-recheck --task ${task} --subject code --as <reviewer> before it joins a lane`);
+        continue;
+      }
+      if (busy(task) || !once(key)) continue;
+      const result = await started('conflict repair', CONFLICT_RUN, task);
+      if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
+    }
+  }
+
   async function landing() {
     const quote = (e) => String(e.message).slice(0, 400);
+    // The tasks a lane left out with a conflict get their repair once origin holds what they conflict with: after the
+    // lane landed, or at once when no task joined it (the conflict is with origin itself).
+    const conflicted = (...results) => {
+      for (const c of results.flatMap((x) => x?.conflicts ?? [])) (memo.conflicts ??= new Map()).set(c.task, Date.parse(c.at) || now);
+    };
     // A merge whose patch differs from the reviewed one needs its independent recheck before land: after a prep (or a
     // refresh) that made one, hb lane recheck runs as a process of its own while the blocking check runs, and land
     // waits for both. Its lines say each task's recheck run; the rechecks' answer (null when none ran) goes back with the check.
@@ -750,7 +774,10 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       try { await io.lane('drop'); } catch (e) { need(`land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; this pump leaves the lane to you`); return false; }
       return true;
     };
-    if (!ids.length) { await drop('no task joined the lane'); return; }
+    if (!ids.length) {
+      if (await drop('no task joined the lane')) { conflicted(prep); await repairConflicts(); }
+      return;
+    }
     // Each recheck of a round is judged alone; true when every one is confirmed, otherwise one line per recheck left.
     const confirmRechecks = async (rechecked) => {
       if (!rechecked) return true;
@@ -785,11 +812,10 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     };
     if (!(await checked(prep))) return;
     const refused = (e) => need(`land:land:${e.message}`, `hb lane land of ${ids.join(' ')} was refused after the checks passed: ${quote(e)}; hb lane status prints the next step`);
-    let landed;
+    let landed, rebuilt;
     try { landed = await io.lane('land'); } catch (e) {
       if (!MOVED_ORIGIN.test(e.message)) { refused(e); return; }
       // The integration branch moved after the lane started: once per landing the lane is rebuilt on it, checked and landed.
-      let rebuilt;
       try { rebuilt = await io.lane('refresh'); } catch (r) { need(`land:refresh:${r.message}`, `hb lane land of ${ids.join(' ')} was refused because the integration branch moved (${quote(e)}), and hb lane refresh was refused: ${quote(r)}; the lane stays for you`); return; }
       say(`the integration branch moved after the lane of ${ids.join(' ')} started; hb lane refresh rebuilt the lane on it and the checks run again`);
       if (!(await checked(rebuilt))) return;
@@ -797,6 +823,8 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     }
     if (landed.ok === false) { need(`land:partial:${landed.lane ?? ids.join(' ')}`, `the lane of ${ids.join(' ')} landed in part: ${(landed.lines ?? []).join('; ').slice(0, 600)}`); return; }
     say(`landed ${(landed.tasks ?? ids).join(' ')} on ${landed.integration ?? 'the integration branch'} at ${String(landed.integrated ?? '').slice(0, 12)}; the pump accepts no task, acceptance stays with each task's owner`);
+    conflicted(prep, rebuilt);
+    await repairConflicts();
   }
 }
 

@@ -207,33 +207,38 @@ function engineUsed(project, home, version, listing) {
   return false;
 }
 
-// Every known engine home's run list, each with the binary that can read it. An uncreated home, or a home this project
-// never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run.
-// `list` (tests) answers for one home.
-export function engineListings(project, { limit = 1000, timeout = 120000, release, list } = {}) {
+// The homes one run-list read asks, each with the binary that can read it: the selected engine's home first, then every
+// other created home whose engine has a binary here.
+function listingEntries(project, release) {
   const rel = release !== undefined ? release : activeRelease(project);
   const version = rel?.tools?.archon?.version;
   const home = boundHome() ?? engineHome(version);
-  if (list) return [{ home, version, bin: boundBin() ?? archonBinFor(rel), selected: true, listing: list() }];
   const entries = [{ home, version, bin: boundBin() ?? archonBinFor(rel), selected: true }];
   for (const h of engineHomes()) {
     if (h.home === home) continue;
     const bin = engineBinFor(project, h.version);
     if (bin && exists(h.home)) entries.push({ ...h, bin, selected: false });
   }
-  const out = [];
-  for (const entry of entries) {
-    const listing = archonTry(entry.bin, project, ['workflow', 'runs', '--limit', String(limit), '--json'], timeout, { ...archonEnv(entry.version), ARCHON_HOME: entry.home });
-    if (!entry.selected && !engineUsed(project, entry.home, entry.version, listing)) continue;
-    out.push({ ...entry, listing });
-  }
-  return out;
+  return entries;
+}
+const listArgs = (limit) => ['workflow', 'runs', '--limit', String(limit), '--json'];
+const listEnv = (entry) => ({ ...archonEnv(entry.version), ARCHON_HOME: entry.home });
+// An uncreated home, or one this project never used, adds no rows; the selected engine's home always counts.
+const usedListings = (project, listed) => listed.filter((e) => e.selected || engineUsed(project, e.home, e.version, e.listing));
+// A run list is bounded: killed at this, which fails it.
+const LIST_MS = 120000;
+
+// Every known engine home's run list, each with the binary that can read it. An uncreated home, or a home this project
+// never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run.
+// `list` (tests) answers for one home.
+export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list } = {}) {
+  if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
+  return usedListings(project, listingEntries(project, release).map((entry) => ({ ...entry, listing: archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry)) })));
 }
 
-// Both known homes' complete run list as one, each row tagged with `_home`. null when a required home could not be read
-// or a list was short, so a caller that needs the whole inventory does not act on part of it.
-export function allRunsListing(project, { limit = 1000 } = {}) {
-  const listings = engineListings(project, { limit });
+// The listings of the homes as one, each row tagged with `_home`. null when a required home could not be read or a list
+// was short, so a caller that needs the whole inventory does not act on part of it.
+function mergeListings(listings) {
   let total = 0;
   const runs = [];
   for (const entry of listings) {
@@ -247,6 +252,57 @@ export function allRunsListing(project, { limit = 1000 } = {}) {
     runs.push(...listing.runs.map((r) => ({ ...r, _home: entry.home })));
   }
   return { runs, total };
+}
+
+// Both known homes' complete run list as one (mergeListings).
+export function allRunsListing(project, { limit = 1000 } = {}) {
+  return mergeListings(engineListings(project, { limit }));
+}
+
+// allRunsListing, read by children that start now, so the read goes on beside other work (DH-1386). Each home's list
+// runs in its own hb child (src/runs-list-child.mjs) that writes its answer to a file, so nothing waits on a pipe while
+// this process is blocked in a synchronous call. `wait()` awaits the children; `take()` waits for their files without
+// the event loop, for a synchronous caller. Both then apply the checks allRunsListing applies, and answer or throw as it
+// does; a failure to start is thrown by both.
+export function startRunsListing(project, { limit = 1000, timeout = LIST_MS } = {}) {
+  let entries, dir, children;
+  try {
+    entries = listingEntries(project);
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-runs-'));
+    children = entries.map((entry, i) => {
+      const out = path.join(dir, `${i}.json`);
+      const env = listEnv(entry);
+      const child = spawn(process.execPath, [path.join(builderRoot, 'src/runs-list-child.mjs'), JSON.stringify([entry.bin, listArgs(limit), timeout, out])], { cwd: project, env, ...startEnv(env), stdio: 'ignore', windowsHide: true });
+      return { out, closed: new Promise((resolve) => { child.on('close', resolve); child.on('error', resolve); }) };
+    });
+  } catch (error) {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    const fail = () => { throw error; };
+    return { take: fail, wait: async () => fail() };
+  }
+  let result = null;
+  const finish = () => {
+    if (!result) {
+      try {
+        // The child's answer read as archonTry reads one; a child that wrote none gives no answer.
+        const answer = (file) => { try { const r = JSON.parse(fs.readFileSync(file, 'utf8')); return tryAnswer(r, listArgs(limit)); } catch { return null; } };
+        result = { value: mergeListings(usedListings(project, entries.map((entry, i) => ({ ...entry, listing: answer(children[i].out) })))) };
+      } catch (error) { result = { error }; }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    if (result.error) throw result.error;
+    return result.value;
+  };
+  return {
+    async wait() { await Promise.all(children.map((c) => c.closed)); return finish(); },
+    take() {
+      // shortcut: a child that dies without writing is waited for until the bound; a crash of node itself is that rare.
+      const end = Date.now() + timeout + 15000;
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      for (const { out } of children) while (!exists(out) && Date.now() < end) Atomics.wait(pause, 0, 0, 20);
+      return finish();
+    },
+  };
 }
 
 // The same for a caller that hands an Archon-style argv (`workflow runs --limit <n>`).
@@ -311,7 +367,9 @@ export async function installTools(project, { exec = run, onProvider = () => {},
 // Archon calls added for stopping runs: never throw and never hang. null is no answer: a non-zero exit, a timeout,
 // a spawn error or invalid JSON. SIGKILL on timeout, so a call that ignores SIGTERM still ends.
 export function archonTry(bin, project, args, timeout, env = archonEnv()) {
-  const r = run(bin, args, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
+  return tryAnswer(run(bin, args, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' }), args);
+}
+function tryAnswer(r, args) {
   if (!r.ok) return null;
   if (!args.includes('--json')) return true;
   try { return JSON.parse(r.stdout); } catch { return null; }

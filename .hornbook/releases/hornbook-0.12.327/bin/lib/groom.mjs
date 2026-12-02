@@ -209,8 +209,11 @@ export const refuse = (message) => Object.assign(new Error(message), { refusal: 
 
 export const byOrdinal = (model) => [...model.tasks.values()].sort((a, b) => (a.meta.ordinal ?? 1e9) - (b.meta.ordinal ?? 1e9) || (a.id < b.id ? -1 : 1));
 
-// The claims that hold paths (the tasks in flight), as overlap holders, in ordinal order.
+// The claims that hold paths (the tasks in flight), as overlap holders, in ordinal order. Only a task with a claim
+// receipt, or a migrated receipt carrying a legacy claim, can hold one (activeClaim), so no other task is derived (DH-1386).
+const mayHoldClaim = (model, id) => (model.receipts.get(id) ?? []).some((r) => r.type === 'claim' || (r.type === 'migrated' && r.claim));
 export const pathHolders = (model) => byOrdinal(model).flatMap((t) => {
+  if (!mayHoldClaim(model, t.id)) return [];
   const c = pathClaim(model, t.id);
   return c ? [{ id: t.id, paths: c.paths ?? [], by: `claimed by ${c.actor.id}` }] : [];
 });

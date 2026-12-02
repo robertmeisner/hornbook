@@ -1527,6 +1527,7 @@ test('pump profile forwarding: the nested hb run of each fresh start names the c
   assert.deepEqual(startArgs('hornbook-task', 'DH-10', ACTOR, 'work'), ['run', 'hornbook-task', '--task', 'DH-10', '--as', ACTOR, '--profile', 'work']);
   assert.deepEqual(startArgs('hornbook-groom', 'DH-10', ACTOR, 'work'), ['run', 'hornbook-groom', '--task', 'DH-10', '--as', ACTOR, '--profile', 'work']);
   assert.deepEqual(startArgs('hornbook-adjudicate', 'DH-10', ACTOR, 'work'), ['run', 'hornbook-adjudicate', '--task', 'DH-10', '--as', ACTOR, '--subject', 'task', '--profile', 'work']);
+  assert.deepEqual(startArgs('hornbook-recheck', 'DH-10', ACTOR, 'work'), ['run', 'hornbook-recheck', '--task', 'DH-10', '--as', ACTOR, '--subject', 'code', '--profile', 'work']);
   // Without the option the request is the one the pump always made.
   assert.deepEqual(startArgs('hornbook-task', 'DH-10', ACTOR), ['run', 'hornbook-task', '--task', 'DH-10', '--as', ACTOR]);
 });
@@ -1631,13 +1632,20 @@ test('pump start result: the deferral line followed by the delivery-lock "next:"
 // DH-1361: under --land, a task a landed lane left out with a conflict gets one hornbook-conflict run from the pump. The
 // lane commands are fakes: prep answers `preps` in turn (DH-1 joins, DH-5 conflicts at the given time; once they are used
 // up DH-5 joins too), check and land pass. DH-1365: `conflicts` is the pump's read of the closed lanes, `verify` the tasks
-// at VERIFY and `runs` the runs it starts with.
-function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [] } = {}) {
-  const p = fake({ runs });
+// at VERIFY and `runs` the runs it starts with. DH-1384: `stages` overrides a task's stage (VERIFY by default), and a
+// recheck run's check answers a passed proposal on code with no finding unless `proposals` gives its fields.
+function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [], stages = {}, proposals = {} } = {}) {
+  const p = fake({ runs, brief: { settings: { pumpConfirm: { value: true, source: 'default' } } } });
   const heads = { 'DH-1': 'h1', 'DH-5': 'h5' };
   Object.assign(p.io, {
     ...(conflicts && { conflicts: () => { p.calls.push('conflicts'); return conflicts(); } }),
-    status: (id) => ({ stage: 'VERIFY', condition: null, reviewedHead: heads[id] }),
+    status: (id) => ({ stage: stages[id] ?? 'VERIFY', condition: null, reviewedHead: heads[id] }),
+    check(id) {
+      p.calls.push(`check ${id}`);
+      if (runs.find((r) => r.id === id)?.workflow !== 'hornbook-recheck') return { verdict: 'passed' };
+      return { verdict: 'passed', proposal: { text: JSON.stringify({ run: id, subject: 'code', selected: [], newFindings: [], ...proposals[id] }), digest: `sha-${id}` } };
+    },
+    confirm(id, digest) { p.calls.push(`confirm ${id} ${digest}`); },
     verifying: () => verify.map((id) => ({ id, condition: null })),
     lane(sub, tasks = []) {
       p.calls.push(`lane ${sub}`);
@@ -1659,7 +1667,8 @@ function conflictLanes(preps, { conflicts, verify = ['DH-1', 'DH-5'], runs = [] 
     await result.landing;
   };
   const repairs = () => p.calls.filter((c) => c === 'start hornbook-conflict DH-5');
-  return { p, runs, heads, cycle, repairs };
+  const rechecks = () => p.calls.filter((c) => c === 'start hornbook-recheck DH-5');
+  return { p, runs, heads, cycle, repairs, rechecks };
 }
 
 test('start: a task a landed lane left out with a conflict gets one hornbook-conflict run, and none more while it is live', async () => {
@@ -1739,6 +1748,77 @@ test('record: a hornbook-conflict run that ended recently is checked once like t
   await p.cycle(0, 0);
   await p.cycle(0, 0);
   assert.deepEqual(p.calls.filter((c) => c.startsWith('check ')), ['check repair-2']);
+});
+
+// DH-1384: the pump starts the code recheck of a repaired conflict's head and confirms a clean one under pumpConfirm.
+const finish = (r) => Object.assign(r, { status: 'completed', live: false });
+
+test('repaired: a completed hornbook-conflict run starts one code recheck of the task, built with --subject code, and a later cycle starts none', async () => {
+  const { p, runs, cycle, rechecks } = conflictLanes([at(20)]);
+  await cycle();
+  finish(runs.find((r) => r.workflow === 'hornbook-conflict'));
+  await cycle();
+  await cycle();
+  assert.equal(rechecks().length, 1, p.lines.join('\n'));
+  const started = p.profiles.filter(([workflow]) => workflow === 'hornbook-recheck').map(([workflow, task, profile]) => startArgs(workflow, task, ACTOR, profile));
+  assert.deepEqual(started, [['run', 'hornbook-recheck', '--task', 'DH-5', '--as', ACTOR, '--subject', 'code']]);
+});
+
+test('restart: a recheck started after the repair ended keeps a fresh pump from starting another; one started before it does not', async () => {
+  const repair = () => run('repair-1', 'conflict', 'DH-5', 'completed', 20);
+  const conflicts = () => [{ task: 'DH-5', at: at(30) }];
+  const after = conflictLanes([], { conflicts, runs: [repair(), run('recheck-1', 'recheck', 'DH-5', 'running', 10)] });
+  await after.cycle();
+  await after.cycle();
+  assert.equal(after.rechecks().length, 0, after.p.lines.join('\n'));
+
+  const before = conflictLanes([], { conflicts, runs: [repair(), run('recheck-0', 'recheck', 'DH-5', 'completed', 40)] });
+  await before.cycle();
+  await before.cycle();
+  assert.equal(before.rechecks().length, 1, before.p.lines.join('\n'));
+});
+
+test('restart: a repaired task at REVIEW, its head not yet rechecked, still gets its code recheck from a fresh pump', async () => {
+  const { p, cycle, rechecks } = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(30) }], verify: ['DH-1'], stages: { 'DH-5': 'REVIEW' }, runs: [run('repair-1', 'conflict', 'DH-5', 'completed', 20)] });
+  await cycle();
+  assert.equal(rechecks().length, 1, p.lines.join('\n'));
+});
+
+test('confirm: a clean recheck of the repaired head is confirmed by its digest; one with a new finding is named once and not confirmed', async () => {
+  const flow = async (proposals) => {
+    const lanes = conflictLanes([at(20)], { stages: { 'DH-5': 'REVIEW' }, proposals });
+    await lanes.cycle();
+    // The lane's own line that DH-5 was left out is not part of the repair's follow-up.
+    const said = lanes.p.needs().length;
+    finish(lanes.runs.find((r) => r.workflow === 'hornbook-conflict'));
+    await lanes.cycle();
+    const recheck = lanes.runs.find((r) => r.workflow === 'hornbook-recheck');
+    assert.ok(recheck, `no recheck of the repaired head was started:\n${lanes.p.lines.join('\n')}`);
+    finish(recheck);
+    await lanes.cycle();
+    await lanes.cycle();
+    return { ...lanes, recheck: recheck.id, needs: () => lanes.p.needs().slice(said), confirms: () => lanes.p.calls.filter((c) => c.startsWith('confirm ')) };
+  };
+  const clean = await flow({});
+  assert.deepEqual(clean.confirms(), [`confirm ${clean.recheck} sha-${clean.recheck}`], clean.p.lines.join('\n'));
+  assert.deepEqual(clean.needs(), []);
+
+  const found = await flow({ 'new-run-2': { newFindings: [{ id: 'N1', severity: 'blocker', text: 'the merge drops a check' }] } });
+  assert.equal(found.recheck, 'new-run-2');
+  assert.deepEqual(found.confirms(), []);
+  const named = found.needs();
+  assert.equal(named.length, 1, found.p.lines.join('\n'));
+  assert.match(named[0], /new-run-2 of DH-5.*0 selected and 1 new finding/);
+});
+
+test('restart: a recheck of the repaired head already confirmed (the task is back at VERIFY) is not confirmed again', async () => {
+  const runs = [run('repair-1', 'conflict', 'DH-5', 'completed', 20), run('recheck-1', 'recheck', 'DH-5', 'completed', 10)];
+  const { p, cycle, rechecks } = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(30) }], runs });
+  await cycle();
+  await cycle();
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('confirm ')), []);
+  assert.equal(rechecks().length, 0);
+  assert.deepEqual(p.needs(), [], p.lines.join('\n'));
 });
 
 // DH-1382: under --land and pumpConfirm the pump reads each po-approval task's status after the brief. A task the PO

@@ -683,6 +683,24 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     if (result === WAITING) memo.tried.delete(key);
   }
 
+  const quote = (e) => String(e.message).slice(0, 400);
+  // Under pumpConfirm a recheck whose passed proposal on code selects no finding and adds none needs no judgement: when
+  // this pump's actor is the task's coordinator or a coordinator delegate (the role confirm-recheck takes), it confirms
+  // the proposal by the digest of the read just made. True when confirmed; otherwise why not.
+  const confirmRecheck = async ({ task, run }) => {
+    if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
+    let roles;
+    try { roles = io.roles(task); } catch (e) { return `its roles could not be read: ${quote(e)}`; }
+    if (roles?.coordinator !== actor && !(roles?.coordinators ?? []).includes(actor)) return `${actor} is neither the coordinator of ${task} (${roles?.coordinator || 'none'}) nor a coordinator delegate`;
+    let out, proposal;
+    try { out = await io.check(run); } catch (e) { return `it could not be read: ${quote(e)}`; }
+    try { proposal = JSON.parse(out?.proposal?.text); } catch { return 'it has no readable proposal'; }
+    if (out.verdict !== 'passed' || proposal?.subject !== 'code' || !Array.isArray(proposal.selected) || !Array.isArray(proposal.newFindings)) return 'it has no passed proposal on code';
+    if (proposal.selected.length || proposal.newFindings.length) return `it has ${proposal.selected.length} selected and ${proposal.newFindings.length} new finding(s), which needs judgement`;
+    try { await io.confirm(run, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${quote(e)}`; }
+    say(`confirmed recheck ${run} of ${task} under pumpConfirm: it has no selected and no new finding`);
+    return true;
+  };
   // (e) Under --land, one lane of the tasks at VERIFY, prepped, checked and landed beside the cycle: the landing is started
   // here and not awaited, so later cycles keep starting builds and grooms while the suite runs, and none starts a second
   // lane until it ends. An error its own steps do not catch is said once and ends only that landing.
@@ -694,16 +712,18 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
 
   // One hornbook-conflict run per conflict a lane recorded (DH-1361), keyed by the conflict's time: a run of the task
   // started since then is that conflict's repair. A failed one is named once and never started again for it; a passed
-  // one leaves the recheck of the repaired head to the coordinator, and a later lane's conflict starts a new run.
+  // one gets the code recheck of its repaired head (DH-1384), and a later lane's conflict starts a new run.
   async function repairConflicts() {
     // A pump started again (after each activation) reads once what the closed lanes recorded, for the tasks still at
-    // VERIFY; a conflict this pump already holds at a later time stays. A read that fails is tried again next cycle.
+    // VERIFY and for a repaired task at REVIEW, whose pushed head waits for its recheck; a conflict this pump already holds
+    // at a later time stays. A read that fails is tried again next cycle.
     if (!memo.conflictsRead) {
       try {
         const verify = new Set(io.verifying().map((t) => t.id));
+        const repaired = (task, t) => last(CONFLICT_RUN, task)?.started >= t && last(CONFLICT_RUN, task).status === 'completed' && readStatus(task)?.stage === 'REVIEW';
         for (const c of io.conflicts?.() ?? []) {
           const t = Date.parse(c.at) || now;
-          if (verify.has(c.task) && !(memo.conflicts?.get(c.task) >= t)) (memo.conflicts ??= new Map()).set(c.task, t);
+          if ((verify.has(c.task) || repaired(c.task, t)) && !(memo.conflicts?.get(c.task) >= t)) (memo.conflicts ??= new Map()).set(c.task, t);
         }
         memo.conflictsRead = true;
       } catch (e) { tell(`conflicts:read:${e.message}`, `the conflicts of the closed lanes could not be read (${String(e.message).slice(0, 300)}); this pump starts no repair for them until a later cycle reads them`); }
@@ -712,7 +732,7 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       const r = last(CONFLICT_RUN, task), key = `repair:${task}:${at}`;
       if (r && r.started >= at) {
         if (r.status === 'failed') need(key, `the ${CONFLICT_RUN} run ${r.id} of ${task} failed and is not started again for this conflict; its conflict-handoff.json says why: merge by hand or change the task, then recheck the new head with hb run hornbook-recheck --task ${task} --subject code`);
-        else if (r.status === 'completed') tell(`repaired:${r.id}`, `the ${CONFLICT_RUN} run ${r.id} of ${task} completed; its new head needs the code recheck hb run hornbook-recheck --task ${task} --subject code --as <reviewer> before it joins a lane`);
+        else if (r.status === 'completed') await recheckRepaired(task, r);
         continue;
       }
       if (busy(task) || !once(key)) continue;
@@ -721,8 +741,30 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     }
   }
 
+  // The repaired head gets one code recheck per repair run, unless a recheck of the task started after the repair ended;
+  // under pumpConfirm a clean one is confirmed by the lane rechecks' rule, and anything else is the coordinator's.
+  async function recheckRepaired(task, r) {
+    const rc = last('hornbook-recheck', task), key = `repair-recheck:${r.id}`;
+    if (!rc || rc.started < r.ended) {
+      if (busy(task) || !mine(task, 'its recheck') || !once(key)) return;
+      const result = await started('code recheck', 'hornbook-recheck', task);
+      if (result === WAITING || result === QUOTA || result === HELD) memo.tried.delete(key);
+      return;
+    }
+    if (rc.status === 'failed') return need(`repair-recheck:${rc.id}`, `the recheck ${rc.id} of ${task} after the ${CONFLICT_RUN} run ${r.id} failed; inspect it with hb run --check ${rc.id} --as ${actor}, then recheck the head with hb run hornbook-recheck --task ${task} --subject code`);
+    const confirmKey = `repair-confirm:${rc.id}`;
+    if (rc.status !== 'completed' || memo.tried.has(confirmKey)) return;
+    // A task no longer at REVIEW has its head covered (its recheck was confirmed, perhaps before this pump started) or
+    // has moved on; either way its repair needs nothing more, as after a confirmation here.
+    const stage = readStatus(task)?.stage;
+    if (stage && stage !== 'REVIEW') { memo.conflicts.delete(task); return; }
+    once(confirmKey);
+    const why = await confirmRecheck({ task, run: rc.id });
+    if (why === true) memo.conflicts.delete(task);
+    else need(confirmKey, `the recheck ${rc.id} of ${task} is not confirmed by this pump: ${why}`);
+  }
+
   async function landing() {
-    const quote = (e) => String(e.message).slice(0, 400);
     // The tasks a lane left out with a conflict get their repair once origin holds what they conflict with: after the
     // lane landed, or at once when no task joined it (the conflict is with origin itself).
     const conflicted = (...results) => {
@@ -740,23 +782,6 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
       for (const l of rechecked?.lines ?? []) say(l);
       if (error) throw error;
       return { check, rechecked };
-    };
-    // Under pumpConfirm a recheck whose passed proposal on code selects no finding and adds none needs no judgement: when
-    // this pump's actor is the task's coordinator or a coordinator delegate (the role confirm-recheck takes), it confirms
-    // the proposal by the digest of the read just made. True when confirmed; otherwise why not.
-    const confirmRecheck = async ({ task, run }) => {
-      if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
-      let roles;
-      try { roles = io.roles(task); } catch (e) { return `its roles could not be read: ${quote(e)}`; }
-      if (roles?.coordinator !== actor && !(roles?.coordinators ?? []).includes(actor)) return `${actor} is neither the coordinator of ${task} (${roles?.coordinator || 'none'}) nor a coordinator delegate`;
-      let out, proposal;
-      try { out = await io.check(run); } catch (e) { return `it could not be read: ${quote(e)}`; }
-      try { proposal = JSON.parse(out?.proposal?.text); } catch { return 'it has no readable proposal'; }
-      if (out.verdict !== 'passed' || proposal?.subject !== 'code' || !Array.isArray(proposal.selected) || !Array.isArray(proposal.newFindings)) return 'it has no passed proposal on code';
-      if (proposal.selected.length || proposal.newFindings.length) return `it has ${proposal.selected.length} selected and ${proposal.newFindings.length} new finding(s), which needs judgement`;
-      try { await io.confirm(run, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${quote(e)}`; }
-      say(`confirmed recheck ${run} of ${task} under pumpConfirm: it has no selected and no new finding`);
-      return true;
     };
     let lane, verifying;
     try { lane = await io.lane('status'); verifying = io.verifying(); } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
@@ -940,7 +965,7 @@ export function decisionOf(detail, id, interpretations = []) {
 }
 
 // The hb run a fresh start is: an explicit profile is its own option, so the run selects it exactly as a hand launch would.
-export const startArgs = (workflow, task, actor, profile) => ['run', workflow, '--task', task, '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', 'task'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
+export const startArgs = (workflow, task, actor, profile) => ['run', workflow, '--task', task, '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
 
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.

@@ -13,7 +13,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { checkExecution, checksOf, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { exists, git, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -759,6 +759,22 @@ export function laneStatus(project) {
       ...(loadSensitive.length ? [loadSensitiveLine(loadSensitive)] : []), `next: ${next}`,
     ],
   };
+}
+
+// Read only, and without a fetch: what waits for the coordinator here, the open lane's stage since when it was reached
+// and every refused landing whose task has no finished one. hb brief and hb report show both.
+export function laneWaiting(project) {
+  const all = journals(project);
+  const done = new Set(all.filter(({ j }) => j.phase === 'done').map(({ j }) => j.task));
+  const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))
+    .map(({ file, j }) => ({ task: j.task ?? null, code: j.refusal?.code ?? null, kind: j.refusal?.kind ?? null, since: j.refusal?.at ?? null, file }));
+  const state = readJson(stateFile(project), null);
+  if (!state) return { lane: null, refused };
+  const { checks, next } = laneStatus(project), r = state.result;
+  // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
+  const [stage, since] = state.recorded ? ['landed', r?.at] : state.partial ? ['landed in part', state.partial.at] : state.pushed ? ['pushed', r?.at]
+    : !state.steps.length ? ['empty', state.at] : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', state.at];
+  return { lane: { id: state.id, stage, since: since ?? null, next }, refused };
 }
 
 // Removes a lane none of whose commits origin holds, a lane whose every task with a merge on origin holds its receipt or

@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.321",
+  "id": "hornbook-0.12.322",
   "name": "hornbook",
-  "version": "0.12.321",
-  "content": "9715657550683560766ba7d65fc7453715bac4b5f45680de3d204b76efccec0c",
+  "version": "0.12.322",
+  "content": "8042d7c64c2ef574cc9580af5bca5af00dd4357207edd28205941e799e9bceab",
   "lockFingerprint": "d1570b83f2dba78e689be78e83b15b79a40afd9d1ee06b964ad665156fe29fe4",
   "builder": {
-    "version": "0.12.321",
-    "fingerprint": "bae73eebd04e2cbdf158bffb574e643483b58377d2f70cf7c483aaf94120b0c0",
-    "hostFingerprint": "40f3d0d40fa8091f14cd4ef22da5d6b676cede034f24691145a1596d5ed280c9",
+    "version": "0.12.322",
+    "fingerprint": "35439969c1618996fe14709f4748c8c4faeb79e198e56cfa79dccf9700dbc938",
+    "hostFingerprint": "780eb81652178c5487ca4dc4f1b541fabf0f62e98dccdcaff669be0654a92988",
     "revision": null,
-    "sourceContent": "3cc181e7150878e859ca2f1c322dc0c1729ec039f817c9e39dc09fd4caaaa6ca",
-    "source": "files:3cc181e7150878e859ca2f1c322dc0c1729ec039f817c9e39dc09fd4caaaa6ca"
+    "sourceContent": "e1c50d332d5e79c353897c4771f5e1fe6ee29b9a9720a67ccd79282f23fe6dee",
+    "source": "files:e1c50d332d5e79c353897c4771f5e1fe6ee29b9a9720a67ccd79282f23fe6dee"
   },
   "components": {
     "archon": {
@@ -392,13 +392,13 @@
         "usd": null
       },
       "hornbook-task": {
-        "runs": 857,
-        "seconds": 1974,
+        "runs": 859,
+        "seconds": 1972,
         "usd": null
       },
       "hornbook-groom": {
-        "runs": 794,
-        "seconds": 783,
+        "runs": 795,
+        "seconds": 782,
         "usd": null
       },
       "hornbook-selftest": {
@@ -434,14 +434,14 @@
     },
     "classes": {
       "S": {
-        "tasks": 200,
+        "tasks": 202,
         "seconds": 2220,
-        "usd": 6.72
+        "usd": 6.65
       },
       "M": {
-        "tasks": 360,
-        "seconds": 3180,
-        "usd": 11.56
+        "tasks": 363,
+        "seconds": 3240,
+        "usd": 11.51
       },
       "L": {
         "tasks": 213,

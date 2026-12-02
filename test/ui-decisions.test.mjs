@@ -152,6 +152,25 @@ test('project decisions show their stored text escaped, link their task and pred
   });
 });
 
+// DH-1395: the fixture's PO approval, owner acceptance, rejection, decline and answers plus 101 more PO approvals, enough
+// for a second page under the old 100-row paging.
+test('DH-1395: the Decisions list shows the project decisions only, with a task link only from a decision\'s own task', async () => {
+  const p = ledgerFixture('alpha');
+  commitToLedger(p.project, Object.fromEntries(Array.from({ length: 101 }, (_, i) => handReceipt(receipt('DH-2', 'po-decision', new Date(Date.UTC(2026, 10, 28, 0, i)).toISOString(), ANN, { outcome: 'approve', taskVersion: VERSION, channel: `chat: paged-${i}` }), String(i).padStart(8, '0')))));
+  await withPage([install(p, 'shop')], async (read) => {
+    const html = await read('/p/shop/decisions');
+    assert.ok(!html.includes('Approvals, acceptances, rejections and answers'), 'no receipt section');
+    assert.ok(!html.includes('<li class="record'), 'no receipt row');
+    assert.ok(!hrefs(html).some((h) => h.includes('?page=')), 'no pager');
+    for (const words of ['alpha approve', 'alpha accepted, thank you', 'alpha not like this', 'alpha not yet', 'alpha which option?', 'alpha nothing more to do', 'paged-']) {
+      assert.ok(!html.includes(words), `no receipt text: ${words}`);
+    }
+    assert.equal(html.split('<li class="card decision-card"').length - 1, 2, 'both decision cards still show');
+    assert.ok(html.includes('alpha first &lt;b&gt;choice&lt;/b&gt;') && html.includes('alpha second &lt;b&gt;choice&lt;/b&gt;'));
+    assert.deepEqual(hrefs(html).filter((h) => h.startsWith('/p/shop/task/')), ['/p/shop/task/DH-1'], 'only decision-1 names a task; the taskless decision-2 links none');
+  });
+});
+
 test('person decisions show the said person, words, source and time with the recording actor kept apart', async () => {
   const p = ledgerFixture('alpha');
   await withPage([install(p, 'shop')], async (read) => {

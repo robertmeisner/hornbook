@@ -102,6 +102,13 @@ export async function readAt(url) {
   return readPage(new URL(url).toString());
 }
 
+// DH-1342: a synthetic ledger of 1,300 tasks, 1,000 of them DONE, with titles as long as this repository's.
+export const bigLedger = () => Array.from({ length: 1300 }, (_, i) => ({
+  id: `DH-${i + 1}`, ordinal: i + 1, stage: i < 1000 ? 'DONE' : ['IDEA', 'READY', 'IMPLEMENTING'][i % 3],
+  title: `hb ui task ${i + 1}: keep each read-only page of the selected project small and fast to open for a person`,
+  ...(i >= 1000 && i % 3 === 2 ? { claimant: 'codex:dh-worker-1' } : {}),
+}));
+
 // The markup outside every details element, nested ones included: what a person sees before opening a toggle.
 export function outsideDetails(html) {
   let depth = 0, out = '';

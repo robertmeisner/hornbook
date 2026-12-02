@@ -104,7 +104,8 @@ export function pageReader(run = runScript, signal) {
     const reads = (project.reads ??= new Map());
     let read = reads.get(key(args));
     if (!read) {
-      read = Promise.resolve().then(() => { verifyScript(project); return run(project, args, { signal }); });
+      // Started at once, so a read sent before the page's synchronous start report runs beside it (DH-1324).
+      read = (async () => { verifyScript(project); return run(project, args, { signal }); })();
       reads.set(key(args), read);
       read.catch(() => { if (reads.get(key(args)) === read) reads.delete(key(args)); });
     }

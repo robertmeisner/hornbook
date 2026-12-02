@@ -1,7 +1,7 @@
 // One read-only local page with a shared shell, project selection and stable project-local links (DH-1226). It reads
 // each named project's ledger through that project's verified task script, pinned to one ledger revision
-// (src/ui-project.mjs); every read is made once, in the background right after the page listens or on its first
-// request, and kept in memory (src/ui-reads.mjs, DH-1285). It answers each path with the first registered view that owns it (src/ui-views.mjs, DH-1256),
+// (src/ui-project.mjs); every read is made once, in the background (the Backlog's list while the page starts, DH-1324,
+// the others right after it listens) or on its first request, and kept in memory (src/ui-reads.mjs, DH-1285). It answers each path with the first registered view that owns it (src/ui-views.mjs, DH-1256),
 // inside the page frame (src/ui-shell.mjs). This file holds the server, the request handler and routing, the running
 // counter and the page start-up. The page records its own start in each named project's state folder (ui-page.json) and
 // removes it when it stops; Archon's console and the Backlog.md board are links, not frames, and start only when their
@@ -15,6 +15,7 @@ import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, uiLine } from './archon.mjs';
 import { LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
+import { listArgs } from './ui-backlog.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { assignKeys, loadProject, resolveProjects } from './ui-project.mjs';
@@ -180,12 +181,6 @@ export async function openUi(named = [], options = {}) {
   const now = options.now ?? (() => new Date());
   // Reads a view starts (at load or for a request) end when the page stops.
   const reads = new AbortController();
-  for (const project of projects) {
-    try { loadProject(project, now().toISOString()); healthy += 1; } catch (e) { project.error = e.message; }
-    for (const view of views) view.load?.(project, { metrics, signal: reads.signal });
-  }
-  if (!healthy) { reads.abort(); throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n')); }
-  const byKey = new Map(projects.map((project) => [project.key, project]));
   // Stopping the page ends the task-script reads still running and waits for them.
   const inflight = new Set();
   const tracked = (project, args, opts) => {
@@ -194,7 +189,21 @@ export async function openUi(named = [], options = {}) {
     read.then(() => inflight.delete(read), () => inflight.delete(read));
     return read;
   };
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read: pageReader(tracked, reads.signal) };
+  const read = pageReader(tracked, reads.signal);
+  for (const project of projects) {
+    // DH-1324: the Backlog's list read of the fetched tip goes to the reader while the start report runs, so the reader
+    // builds its model meanwhile; it is the Backlog's own read whenever the report pins that tip.
+    const fetched = (ledger) => { read(project, listArgs({ ledger })).catch(() => {}); };
+    try { loadProject(project, now().toISOString(), fetched); healthy += 1; } catch (e) { project.error = e.message; }
+    for (const view of views) view.load?.(project, { metrics, signal: reads.signal });
+  }
+  if (!healthy) {
+    reads.abort();
+    await endReaders(projects);
+    throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
+  }
+  const byKey = new Map(projects.map((project) => [project.key, project]));
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views, read };
   const started = [];
   const pageRecords = [];
   let page = null;

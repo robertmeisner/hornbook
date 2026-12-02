@@ -281,7 +281,7 @@ const ROW_ENTRIES = [
   { id: 'O2', option: LONG, status: 'unclear', lastConfirmed: '2026-11-29', flagged: false, evidence: [{ date: '2026-11-28', actor: 'a', text: 'pass rate 57% -> 64%; median wall time 49 min -> 41 min; queue 3 min -> 1 min' }, { date: '2026-11-29', actor: 'a', text: 'Still unclear on DH-12' }] },
   { id: 'O3', status: 'fails', lastConfirmed: '2026-11-28', flagged: false, evidence: [{ date: '2026-11-28', actor: 'a', text: 'Worse on DH-12, see the runs report' }] },
   { id: 'O4', option: 'Compress context (DH-12); measured weekly', status: 'unclear', lastConfirmed: '2026-10-01', flagged: true, evidence: [{ date: '2026-10-01', actor: 'a', text: 'grill time from 5 to 7 min' }] },
-  { id: 'O5', option: 'Land lanes of at most 5 tasks', status: 'works', lastConfirmed: '2026-10-02', flagged: true, evidence: [] },
+  { id: 'O5', option: "DH-12's lanes hold at most 5 tasks", status: 'works', lastConfirmed: '2026-10-02', flagged: true, evidence: [] },
   { id: 'O6', option: 'Something odd', status: 'retired', lastConfirmed: '2026-11-27', flagged: false, evidence: [] },
   { id: 'O7', option: 'Read-only loads use the stored cache', status: 'works', lastConfirmed: '2026-11-26', flagged: false, evidence: [] },
 ];
@@ -311,6 +311,7 @@ test('rows: each active entry is one closed row whose summary shows the short ti
   assert.equal(title('O2'), 'Run the groom grill on a smaller model and keep the larger ones for', 'a long option is cut at a word within 70 characters');
   assert.equal(title('O3'), '<span class="none" title="No option recorded">—</span>', 'no option is the dash');
   assert.equal(title('O4'), 'Compress context', 'cut at the first " ("');
+  assert.equal(title('O5'), 'lanes hold at most 5 tasks', 'an id goes with its possessive');
   for (const [id, row] of Object.entries(all)) {
     assert.ok(!row.summary.includes('task-link') && !row.summary.includes('DH-12'), `${id}: no task id in the row`);
   }

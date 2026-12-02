@@ -3,11 +3,10 @@
 // page's pinned, read-only task read, and every card's creation date in one bounded `git grep` of the same pinned ledger
 // revision, never one process per task. A date read that fails leaves the cards without ages and names why.
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
-import { errorView } from './ui-backlog.mjs';
+import { FOLD_AT, errorView, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, problems, taskLink } from './ui-components.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
+import { fromMemory } from './ui-reads.mjs';
 
-const DONE_SHOWN = 10;
 const DAY = 86400000;
 
 // The Board's own class names, so the Backlog's `.board`, `.stage` and `.card` rules stay as they are.
@@ -25,7 +24,7 @@ export const BOARD_STYLE = `
 .stage-card .card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .stage-card .card-tag{align-self:flex-start;padding:0 7px;border-radius:999px;background:var(--panel-2);font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn)}
-.stage-more{padding:4px 2px;color:var(--muted);font-size:12px}
+.stage-col .fold>summary{padding:4px 2px;font-size:12px}
 `;
 
 // Every task's created_date at the pinned revision, by task id, from one git grep over the ledger's task files. The
@@ -64,7 +63,7 @@ const byOrdinalDesc = (a, b) => (b.ordinal ?? -Infinity) - (a.ordinal ?? -Infini
 // read once per page.
 export function boardView(project, { read, now, dates }) {
   const link = (id) => taskLink(project.key, id);
-  const tasks = read(['list', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
+  const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
   let problem = '';
   try { created = dates(); } catch (e) { problem = String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable'; }
@@ -73,18 +72,18 @@ export function boardView(project, { read, now, dates }) {
     const tag = t.claimant ? `claimed by ${t.claimant}` : t.condition;
     return `<li class="stage-card"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
-  const column = (stage, label, count, items, more = '') => `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(count)}</h2><ul class="stage-cards">${items}${more}</ul></section>`;
+  // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item.
+  const column = (stage, label, items) => {
+    const more = items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
+    return `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
+  };
   const groups = byStage(tasks);
   const needs = project.needsYou ?? [];
-  const needsCards = needs.map((n) => `<li class="stage-card">${link(n.id)}<span class="card-title"><strong>${esc(n.outcome ?? '')}</strong> ${esc(n.result ?? '')}</span></li>`).join('');
-  const columns = [column('needs-you', 'Needs you', needs.length, needsCards)];
-  for (const [stage, list] of groups) {
-    const shown = stage === 'DONE' ? [...list].sort(byOrdinalDesc).slice(0, DONE_SHOWN) : list;
-    const rest = list.length - shown.length;
-    columns.push(column(stage, stage, list.length, shown.map(card).join(''), rest > 0 ? `<li class="stage-more">${rest} more</li>` : ''));
-  }
+  const columns = [column('needs-you', 'Needs you', needs.map((n) => `<li class="stage-card">${link(n.id)}<span class="card-title">${esc(needsText(n))}</span></li>`))];
+  for (const [stage, list] of groups) columns.push(column(stage, stage, (stage === 'DONE' ? [...list].sort(byOrdinalDesc) : list).map(card)));
   return `<h1>Board</h1>
-<p class="lead">Every task of ${esc(project.name)} in a column for its stage, at ledger ${esc(String(project.ledger).slice(0, 12))}, read when this page started. Done shows the 10 newest-created tasks; decisions happen in chat.</p>
+<p class="lead">Every task of ${esc(project.name)} in a column for its stage, newest Done first; decisions happen in chat.</p>
+${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
 <div class="stage-board">${columns.join('')}</div>`;
 }
@@ -93,11 +92,10 @@ ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages no
 export const BOARD_VIEW = {
   id: 'board', label: 'Board', keepOnSwitch: true, style: BOARD_STYLE,
   icon: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.25" width="3.5" height="11.5" rx="1"/><rect x="6.25" y="2.25" width="3.5" height="7.5" rx="1"/><rect x="10.75" y="2.25" width="3.5" height="9.5" rx="1"/></svg>',
-  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after a <strong>Needs you</strong> column; Done shows the 10 newest-created tasks and how many more.',
-  route: ({ project, parts, ctx }) => {
+  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after a <strong>Needs you</strong> column; each column shows 8 cards and folds the rest, Done newest-created first.',
+  route: async ({ project, parts, ctx, read }) => {
     if (parts[2] !== 'board' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);
-    verifyScript(project);
-    return boardView(project, { read: (args) => taskJson(project, args), now: ctx.now, dates: () => readCreated(project) });
+    return boardView(project, { read: await fromMemory(project, read, [listArgs(project)]), now: ctx.now, dates: () => readCreated(project) });
   },
 };

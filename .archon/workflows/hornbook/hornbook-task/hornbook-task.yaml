@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.308 d529bd66d423da9a2660b663fff738e19751f17fa55930579e0e2f8adc36deaf
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.311 c772fd5a4d1ba6594db86b4a915b89219636d12b52657aa0b689750ca8f4700d
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -62,6 +62,8 @@ nodes:
         Use the ponytail skill and the hb-engineering skill. When you write or change tests, follow the hb-testing skill, and run only the checks closest to your change, one at a time: the test files covering the files you changed, and any focused check for only those files, such as a lint or type check. Do not run the full project checks (npm test, a lint or build of the whole project, or node --test with no file argument) unless the project's own instructions explicitly require it; the checks gate runs the configured checks after a complete report and records the result. Implement the task with tests. Do not edit generated harness paths or the backlog/ folder.
 
         Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead.
+
+        Load rule: show that code is sensitive to a busy machine with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than your checks need; real load on a shared machine fails other projects' work.
 
         The policy rules that bind this step follow; they are part of this prompt on every try, so no file read is needed.
 
@@ -155,7 +157,7 @@ nodes:
         - Wait on an event instead of polling with new processes.
         - Split test files by concern. Share no state between files.
         - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
-        - No network, sleeps or wall-clock time. Inject clocks and fakes.
+        - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
         - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
         - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
@@ -304,7 +306,7 @@ nodes:
       - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
-      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
@@ -392,7 +394,7 @@ nodes:
             additionalProperties: false
       required: [policy, blockers, advice, coverage]
       additionalProperties: false
-    maxBudgetUsd: 2.28
+    maxBudgetUsd: 1.92
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You did not write this change.
@@ -501,7 +503,7 @@ nodes:
       - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
-      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
@@ -652,7 +654,7 @@ nodes:
       - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
-      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
@@ -842,7 +844,7 @@ nodes:
       - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
-      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
@@ -993,7 +995,7 @@ nodes:
       - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
-      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
@@ -1184,7 +1186,7 @@ nodes:
       - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
-      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
@@ -1335,7 +1337,7 @@ nodes:
       - Wait on an event instead of polling with new processes.
       - Split test files by concern. Share no state between files.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
-      - No network, sleeps or wall-clock time. Inject clocks and fakes.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
 
@@ -1377,7 +1379,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.308 d529bd66d423da9a2660b663fff738e19751f17fa55930579e0e2f8adc36deaf
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.311 c772fd5a4d1ba6594db86b4a915b89219636d12b52657aa0b689750ca8f4700d
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

@@ -16,7 +16,8 @@ const ONLY = 'no PO approval for the current version';
 // Each recheck round runs run-<task>-<round>; `proposals` overrides a task's recheck proposal, `recheck` maps a round's
 // results to what hb lane recheck answers (an Error is its refusal), and `confirmRefused` is the Error io.confirm throws.
 // Land refuses while a differing merge of the lane has no confirmed recheck of its latest round, as hb lane land does.
-function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null } = {}) {
+// `paused` names the tasks at VERIFY whose condition is PAUSED (DH-1338).
+function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [] } = {}) {
   const calls = [], lines = [], rechecks = [];
   const latest = new Map(), confirmed = new Set();
   let round = 0;
@@ -38,7 +39,7 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
     status,
     splitDrafts: (id) => (approval?.id === id ? approval.drafts ?? null : null),
     ready(id, version) { calls.push(`ready ${id} ${version.slice(0, 4)}`); readied = true; },
-    verifying: () => verify.map((id) => ({ id })),
+    verifying: () => verify.map((id) => ({ id, condition: paused.includes(id) ? 'PAUSED' : null })),
     lane(sub, tasks = []) {
       calls.push(['lane', sub, ...tasks].join(' '));
       if (sub === 'status') return { lane: current?.id ?? null, steps: current?.steps ?? [] };
@@ -90,6 +91,13 @@ test('landing: without land no lane command runs; with land: true the task at VE
   assert.deepEqual(on.lanes(), ['lane prep DH-1', 'lane check', 'lane land']);
   assert.equal(on.lines.filter((l) => l.startsWith('landed')).length, 1, on.lines.join('\n'));
   assert.deepEqual(on.needs(), []);
+});
+
+test('a paused task at VERIFY is left out of the lane; the other task at VERIFY is prepped, checked and landed', async () => {
+  const p = project({ verify: ['DH-1', 'DH-2'], paused: ['DH-1'] });
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-2', 'lane check', 'lane land']);
+  assert.deepEqual(p.needs(), []);
 });
 
 test('failed check: no land, the lane is dropped, one NEEDS COORDINATOR line, and the next cycle preps only the task not held', async () => {

@@ -9,9 +9,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { tasksView } from '../src/ui-tasks.mjs';
 
 const QUESTION = `Long-Question-Start ${'which of the two layouts should the owner pick for the list and the pane '.repeat(3)}Long-Question-End`;
+
+// Markdown in the detail task's text: a code span, a checked list line and raw HTML (DH-1288).
+const DESCRIPTION = 'Detail-Description-Marker uses `code-span-marker` here.\n\n- [x] Checked-Item-Marker\n\n<img src=x onerror=1>';
 
 // Sets one material open question on a task and saves it, so the task waits for a person.
 function ask(project, id, text) {
@@ -26,7 +30,8 @@ function ask(project, id, text) {
 const shopFixture = () => snapshot('ui-tasks-shop', () => {
   const p = setup(4);
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'ui-tasks-receipts-'));
-  refine(p.project, 'DH-1', 'claude:coord', { description: 'Detail-Description-Marker' });
+  refine(p.project, 'DH-1', 'claude:coord', { description: DESCRIPTION });
+  task(p.project, ['lesson', 'Notes-Link-Marker see [label](docs/x.md)', '--task', 'DH-1'], { as: 'claude:coord' });
   const grill = path.join(dir, 'g.json');
   fs.writeFileSync(grill, JSON.stringify({ findings: [{ id: 'F1', severity: 'blocker', text: 'Open-Finding-Marker' }] }));
   task(p.project, ['record', 'DH-1', 'grill', '--file', grill], { as: 'claude:reviewer' });
@@ -85,11 +90,11 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   assert.ok(reason, 'the task waiting on a material question shows a reason');
   assert.ok(reason.length <= 100, `the reason is at most 100 characters (${reason.length})`);
   assert.ok(reason.endsWith('…'), 'the cut reason ends in an ellipsis');
-  assert.match(reason, /^Decision: Long-Question-Start/, 'the reason is the Needs you outcome and result');
+  assert.match(reason, /^waits for a decision from the owner or PO: Long-Question-Start/, 'the reason is the Needs you item as one sentence');
   assert.ok(!list.includes('Long-Question-End'), "the question's full text is absent from the list");
   assert.equal(byId['DH-2'].reason, 'claimed by codex:w2', 'a task with no Needs you item names its claimant');
   assert.equal(byId['DH-3'].reason, null, 'a READY task that waits for nobody shows no reason');
-  assert.equal(byId['DH-4'].reason, 'PO approval: Task 4');
+  assert.equal(byId['DH-4'].reason, 'waits for PO approval: Task 4');
   // The default pane is the first task that needs a person, marked selected; a project with none shows a note.
   assert.deepEqual(all.filter((r) => r.selected).map((r) => r.id), ['DH-1'], 'the first Needs you task is selected');
   assert.match(paneOf(tasks), /<h1>DH-1 Task 1<\/h1>/, 'its pane opens beside the list');
@@ -105,12 +110,21 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   assert.match(detail, /<li class="task-row selected" aria-current="page"><a class="task-link" href="\/p\/shop\/task\/DH-1">/);
   const pane = paneOf(detail);
   assert.ok(pane.includes('Detail-Description-Marker'), 'the pane shows the description');
+  // DH-1288: the text cards render Markdown; links stay inert text and raw HTML is escaped.
+  assert.ok(pane.includes('<code>code-span-marker</code>'), 'a code span is rendered as code');
+  assert.ok(pane.includes('☑ Checked-Item-Marker'), 'a checked list line shows its checkbox mark');
+  assert.ok(!pane.includes('`') && !pane.includes('- [x]'), 'no Markdown source is printed');
+  assert.ok(pane.includes('Notes-Link-Marker see label'), 'the notes card shows the link label');
+  assert.ok(!/<a [^>]*>label<\/a>/.test(pane) && !pane.includes('href="docs/x.md"'), 'a link in task text is not an anchor');
+  assert.ok(pane.includes('&lt;img src=x onerror=1&gt;') && !pane.includes('<img'), 'raw HTML in the description is escaped');
   assert.ok(pane.includes('It works'), 'the pane shows the criteria');
   assert.ok(pane.includes('Open-Finding-Marker'), 'the pane shows the open finding');
   assert.match(pane, /<section><h2>History<\/h2><ul class="history"><li class="history-row"><span class="type">/, 'the pane shows the receipt history');
   assert.ok(pane.includes('grill'));
   assert.ok(pane.includes(QUESTION), 'the pane shows the full long question');
   assert.match(pane, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">\/p\/shop\/task\/DH-1<\/a>/, 'the stable link and its text stay');
+  // DH-1320: the instruction meant for agents is on neither Tasks page.
+  for (const page of [tasks, detail]) for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!page.includes(agentText), `no "${agentText}"`);
   const other = await at('/p/shop/task/DH-3');
   assert.deepEqual(rows(listOf(other)).filter((r) => r.selected).map((r) => r.id), ['DH-3'], 'the addressed task is the one selected');
   assert.ok(!paneOf(other).includes('Long-Question-End'), "another task's pane shows its own data");
@@ -122,4 +136,12 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   }
   signals.emit('SIGINT');
   assert.equal(await run, 0);
+});
+
+test('a stage group of the Tasks list shows its first 8 rows and folds the rest behind "Show N more"', () => {
+  const tasks = Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Task ${i + 1}`, stage: 'READY' }));
+  const list = listOf(tasksView({ key: 'shop', name: 'shop', ledger: 'abc', needsYou: [] }, { read: () => ({ tasks }), selected: null, ctx: {} }));
+  assert.equal(rows(list).length, 12, 'every task keeps its row');
+  assert.equal(rows(outsideDetails(list.replace(/^<details class="stage-group"[^>]*>|<\/details>$/g, ''))).length, 8, 'eight rows before the toggle');
+  assert.match(list, /<details class="fold"><summary>Show 4 more<\/summary>/, 'the toggle is closed and names the rest');
 });

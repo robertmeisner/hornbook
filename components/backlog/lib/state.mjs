@@ -1318,7 +1318,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     ...of('verify').filter((r) => r.reviewedHead).map((r) => ({ order: r.order, head: r.reviewedHead })),
   ].sort((a, b) => a.order - b.order))?.head ?? null;
   const taskHead = ledgerOnly ? runHead ?? last(reviewedHeads())?.head ?? null : historical ? historicalBranchHead() : gitSha(model, branchRef) || runHead;
-  const integrationBranch = task.meta.integration || model.hb?.integration || 'main';
+  const integrationBranch = liveBranch(model.hb, task.meta.integration) || model.hb?.integration || 'main';
   const integrationTip = historical ? null : integrationSha(model, ask, integrationBranch);
   inputs.taskBranch = taskHead;
   if (ok) {

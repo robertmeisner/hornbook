@@ -58,7 +58,6 @@ test('incomplete or invalid options', () => {
 
 test('out of scope', () => {
   const p = project();
-  refused(p, ['role-default', 'owner=claude:po2', ...said()], CO);
   refused(p, ['role-default', 'po', '--clear', ...said()], CO);
   refused(p, ['role-default', `po=${ANN}`, ...said()], CO);
 });

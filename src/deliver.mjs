@@ -11,7 +11,7 @@ import { handoffRun } from './quota-handoff.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive, shellArg } from './project.mjs';
-import { acquireDeliveryLock, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
+import { acquireDeliveryLock, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
 
@@ -194,7 +194,7 @@ export async function deliver(project, id, actor, {
       for (let limit = 1000; limit <= 100000; limit *= 10) {
         const res = runs(project, ['workflow', 'runs', '--limit', String(limit)]);
         if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length)
-          throw new Error('cannot establish complete Archon run inventory; nothing launched');
+          throw new Error(inventoryRefusal(res, id));
         if (res.runs.length === res.total) return res.runs;
         if (res.runs.length < limit) break;
       }

@@ -128,22 +128,43 @@ test('a shared result of another contract, with a wrong log hash or past the ret
   assert.ok(fs.existsSync(resultOf(other)));
 });
 
-test('a holder whose check fails or that is stopped shares nothing, releases the lock and the waiting groom runs the check itself', async () => {
-  for (const how of ['fails', 'stopped']) {
-    const c = gated(`holder-${how}`, { failFirst: how === 'fails' });
+test('a holder whose check fails shares its red result; the waiting groom takes it with the same warning and runs nothing', async () => {
+  const c = gated('holder-fails', { failFirst: true });
+  const before = count();
+  const a = start(c.config);
+  await until(() => fs.existsSync(c.seen));
+  const b = start(c.config);
+  await until(() => waits(b, a.id) >= 1);
+  c.release();
+  const [first, second] = [await settled(a), await settled(b)];
+  assert.equal(first.proc.status, 0, first.proc.stderr); assert.match(first.proc.stderr, /baseline warning: check at /);
+  assert.equal(second.proc.status, 0, second.proc.stderr); assert.match(second.proc.stderr, /baseline warning: check at /);
+  assert.equal(second.result.reusedSource, 'sibling'); assert.equal(second.result.reusedFrom, a.id);
+  assert.equal(count(), before + 1);
+  assert.deepEqual(second.result.red, ['check']); assert.deepEqual(first.result.red, ['check']);
+  assert.equal(second.result.checks[0].exitCode, 1);
+  assert.ok(logsMatch(second)); assert.deepEqual(second.result.checks.map((x) => x.sha256), first.result.checks.map((x) => x.sha256));
+  assert.equal(fs.existsSync(lockOf(c.config)), false);
+});
+
+test('a holder that is stopped or whose check times out shares nothing, releases the lock and the waiting groom runs the check itself', async () => {
+  for (const how of ['stopped', 'timeout']) {
+    // The timed-out first run is ended at the check limit; the waiting groom's own run of the check returns at once.
+    const seconds = how === 'timeout' ? 3 : 30;
+    const c = gated(`holder-${how}`);
     const before = count();
-    const a = start(c.config);
+    const a = start(c.config, { seconds });
     await until(() => fs.existsSync(c.seen));
-    const b = start(c.config);
+    const b = start(c.config, { seconds });
     await until(() => waits(b, a.id) >= 1);
-    if (how === 'fails') c.release(); else a.child.kill('SIGTERM');
+    if (how === 'stopped') a.child.kill('SIGTERM');
     const [first, second] = [await settled(a), await settled(b)];
-    if (how === 'fails') { assert.equal(first.proc.status, 0); assert.match(first.proc.stderr, /baseline warning/); }
-    else assert.notEqual(first.proc.status, 0);
+    assert.notEqual(first.proc.status, 0, how);
+    if (how === 'timeout') assert.equal(first.result.checks[0].timedOut, true);
     assert.equal(second.proc.status, 0, second.proc.stderr);
     assert.equal(second.result.reusedSource, undefined, how);
     assert.equal(count(), before + 2, how);
-    assert.equal(fs.existsSync(lockOf(c.config)), false);
+    assert.equal(fs.existsSync(lockOf(c.config, { seconds })), false);
   }
 });
 

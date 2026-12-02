@@ -170,20 +170,18 @@ function addStep(project, lane, { task, base, reviewedHead, how, files }, lines,
 
 // A conflict the lane cannot merge goes back to the task's builder, not to a coordinator's hand: this file holds both
 // sides of each conflicted file since the merge base, the lane commits (so the tasks) behind the other side, and the
-// commands of the post-run conflict merge the hb-delivery skill gives the claimant.
+// hornbook-conflict run that merges the integration branch into the task branch (DH-1360), then the recheck.
 function handOff(project, lane, { task, base, reviewedHead: rh, files }) {
   const g = (...a) => git(project, ...a).stdout.trimEnd();
   const mb = g('merge-base', base, rh);
   const branch = `hb/task/${task}`, r = remoteOf(lane);
-  const tmp = `"${path.join(os.tmpdir(), `hb-fix-${task}`).replace(/\\/g, '/')}"`;
   const file = path.join(folder(project, lane), `conflict-${task}.md`);
   fs.writeFileSync(file, `${[
     `# ${task}: integration conflict in ${files.join(', ')}`, '',
     `The lane for ${lane.integration} could not merge the reviewed head ${rh} of ${task} onto the lane at ${base} (merge base ${mb}): these files conflict and are not prose the lane merges word by word. The lane left ${task} out and went on with the other tasks; nothing of ${task} was pushed or recorded.`, '',
-    `Who acts: the claimant of ${task}, in a worktree of its own and under its own --as, once ${on(lane)} holds the lane commits listed under each file (hb lane status shows no lane once it has landed). From a checkout of the project:`, '',
-    `git fetch ${r}`, `git worktree add --detach ${tmp} ${r}/${branch}`, `git -C ${tmp} merge --no-edit ${r}/${lane.integration}`,
-    `# resolve only the files below, run the checks closest to them, then: git -C ${tmp} add <files> && git -C ${tmp} commit --no-edit`,
-    `git -C ${tmp} push ${r} HEAD:${branch}`, `git worktree remove ${tmp}`, '',
+    `Who acts: the claimant of ${task}, under its own --as, once ${on(lane)} holds the lane commits listed under each file (hb lane status shows no lane once it has landed); hb pump --land starts this run itself once the lane has landed. The run merges ${r}/${lane.integration} into ${branch} in a worktree of its own, an agent resolves only the conflicted files, and hb run publishes the merge:`, '',
+    `hb run hornbook-conflict --task ${task} --as <actor>`, '',
+    `A run that fails commits nothing; its conflict-handoff.json says why, and the conflict goes back to the coordinator.`, '',
     `Then a reviewer who is not the implementer rechecks the new head, covering the resolution (git show --remerge-diff <merge>): hb run hornbook-recheck --task ${task} --subject code --as <reviewer>. ${task} then joins the next lane. A resolution that would change what a task listed below does stops there and goes back to the coordinator.`,
     ...files.flatMap((f) => [
       '', `## ${f}`, '', `Lane commits that changed it (${short(mb)}..${short(base)}):`, g('log', '--first-parent', '--format=%h %s', `${mb}..${base}`, '--', f) || '(none)',
@@ -254,9 +252,10 @@ function addTask(project, lane, task, lines, earlier = []) {
       out(wt, 'merge', '--abort');
       clearAbortedMerge(lane, task);
       const record = handOff(project, lane, { task, base, reviewedHead: rh, files });
-      lane.conflicts = [...(lane.conflicts ?? []).filter((c) => c.task !== task), { task, files, record }];
+      // `at` is the pump's retry key: one hornbook-conflict run per recorded conflict (DH-1361).
+      lane.conflicts = [...(lane.conflicts ?? []).filter((c) => c.task !== task), { task, files, record, at: now() }];
       save(project, lane);
-      lines.push(`${task}: left out: ${left.join(', ')} conflict${left.length === 1 ? 's' : ''} with the lane. Its claimant resolves the conflict after this lane lands, as ${record} says`);
+      lines.push(`${task}: left out: ${left.join(', ')} conflict${left.length === 1 ? 's' : ''} with the lane. After this lane lands, hb run hornbook-conflict --task ${task} resolves it (hb pump --land starts it), as ${record} says`);
       return;
     }
     out(wt, 'add', '--', ...files);

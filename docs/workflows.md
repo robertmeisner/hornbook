@@ -648,7 +648,7 @@ Not yet measured: no `hornbook-recheck` run has been recorded in a release that 
 
 ### What it is for
 
-A claimed task branch can conflict with its integration branch when other work lands first, and a build may not merge the integration head itself. This workflow makes that one merge, in its own worktree cut from `hb/task/<ID>`: it merges `origin/<integration>`, has one fresh agent resolve only the files git left conflicted, and commits the merge when every check passes. A merge with no conflict is committed with no agent call. A passed run's head is delivered to `hb/task/<ID>` as a build's is. Run it when a task branch no longer merges cleanly with its integration branch. A recheck of the repaired head is a separate step: start `hornbook-recheck --subject code` yourself afterwards; this workflow does not.
+A claimed task branch can conflict with its integration branch when other work lands first, and a build may not merge the integration head itself. This workflow makes that one merge, in its own worktree cut from `hb/task/<ID>`: it merges `origin/<integration>`, has one fresh agent resolve only the files git left conflicted, and commits the merge when every check passes. A merge with no conflict is committed with no agent call. A passed run's head is delivered to `hb/task/<ID>` as a build's is. Run it when a task branch no longer merges cleanly with its integration branch; the hand-off of a task a lane left out with a conflict names it, and `hb pump --land` starts it for such a task once the lane has landed, once per recorded conflict. A recheck of the repaired head is a separate step: start `hornbook-recheck --subject code` yourself afterwards; this workflow does not.
 
 ### Commands
 

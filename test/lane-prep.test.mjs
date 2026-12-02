@@ -133,7 +133,11 @@ test('a conflict in a code file is never merged word by word: the task is left o
   assert.match(text, /^[0-9a-f]+ Integrate DH-1 \(/m);
   assert.match(text, /^\+.*one very long line/m);
   assert.match(text, /^\+.*do not touch/m);
-  assert.ok(text.includes('merge --no-edit origin/main') && text.includes('push origin HEAD:hb/task/DH-2') && text.includes('hb run hornbook-recheck --task DH-2 --subject code'), text);
+  // DH-1361: the route is the hornbook-conflict run, not a merge by hand; the recheck of the repaired head stays.
+  assert.ok(text.includes('hb run hornbook-conflict --task DH-2') && text.includes('hb run hornbook-recheck --task DH-2 --subject code'), text);
+  assert.doesNotMatch(text, /git worktree add/);
+  // The time the conflict was recorded is the pump's retry key.
+  assert.ok(Date.parse(prep.conflicts[0].at) > 0, prep.conflicts[0].at);
   // The lane holds DH-1 alone and nothing is left half merged.
   const status = laneStatus(p.project);
   assert.deepEqual([status.steps.map((s) => s.task), git(status.worktree, 'status', '--porcelain')], [['DH-1'], '']);

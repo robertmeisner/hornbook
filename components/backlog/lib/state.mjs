@@ -449,6 +449,21 @@ export function projectOwner(model) {
   return (model.projectOwner = fallback());
 }
 
+// The coordinator the latest accepted all-tasks (`*`) handover that moves the coordinator role names (DH-1363); null
+// when none counts. A `*` handover without the coordinator role is no candidate, so an earlier one still names it.
+export function starHandoverCoordinator(model) {
+  let latest = null;
+  for (const [id, list] of model.receipts) {
+    if (!model.tasks.has(id)) continue;
+    const candidates = list.filter((r) => r.type === 'handover' && r.selection?.requested?.length === 1 && r.selection.requested[0] === '*'
+      && (r.authorization?.roles ?? []).includes('coordinator') && (!latest || r.order > latest.order));
+    if (!candidates.length) continue;
+    const counted = new Set(countedReceipts(model, id).valid.map((x) => x.file));
+    for (const r of candidates) if (counted.has(r.file) && (!latest || r.order > latest.order)) latest = r;
+  }
+  return latest?.authorization.delegate ?? null;
+}
+
 export function roleProjection(receipts, task) {
   return Object.fromEntries(HANDOVER_ROLES.map((role) => {
     const holder = roleHolder(receipts, role, task);

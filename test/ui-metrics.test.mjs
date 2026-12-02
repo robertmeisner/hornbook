@@ -112,8 +112,9 @@ test('cohort case: each measure is shown per model cohort and no pooled total is
     const { status, body } = await fetchPage(at('/p/shop/metrics'));
     assert.equal(status, 200);
     assert.match(body, /<h1>Metrics<\/h1>/);
+    // DH-1390: the fold holds one cohort at a time, so each cohort is read at its own address.
     const opus = section(body, OPUS);
-    const sonnet = section(body, SONNET);
+    const sonnet = section((await fetchPage(at(`/p/shop/metrics?cohort=${encodeURIComponent(SONNET)}`))).body, SONNET);
     assert.match(opus, /claude\/claude-opus-5-5/);
     assert.match(opus, /effort high/);
     assert.match(opus, />frontier</);
@@ -123,7 +124,8 @@ test('cohort case: each measure is shown per model cohort and no pooled total is
     assert.match(rowOf(sonnet, 'First-pass build rate'), /<strong>0\.25<\/strong>/);
     assert.ok(!rowOf(sonnet, 'First-pass build rate').includes('<strong>0.5</strong>'), 'a cohort row never carries another cohort value');
     assert.ok(!body.includes('<strong>0.375</strong>'), 'no value pooled across the two cohorts is shown');
-    const none = section(body, 'none');
+    const noneBody = (await fetchPage(at('/p/shop/metrics?cohort=none'))).body;
+    const none = section(noneBody, 'none');
     assert.match(none, /No model cohort/);
     assert.match(none, /not a total of the cohorts/);
     assert.match(rowOf(none, 'Check execution time'), /<strong>61000<\/strong> <span class="unit">ms<\/span>/);
@@ -132,7 +134,7 @@ test('cohort case: each measure is shown per model cohort and no pooled total is
     assert.ok(!body.includes('Tool calls'), 'tool-call measures stay in hb metrics');
     assert.match(body, /runs\.jsonl and referenced run-record\.json files/, 'each measure names its source');
     assert.match(body, /<h3>Quality<\/h3>[\s\S]*<h3>Cost<\/h3>/);
-    assert.match(body, /<h3>Test time<\/h3>/);
+    assert.match(none, /<h3>Test time<\/h3>/);
   });
   assert.deepEqual(reader.calls, [[], COMPARE], 'the default read asks the command for its default period, once, and the request starts the comparison read');
 });
@@ -567,6 +569,10 @@ test('dashboard: a period with no real cohort says so', async (t) => {
     const { body } = await settled(at('/p/shop/metrics'));
     assert.match(body, /<p class="empty">No model cohort ran in this period<\/p>/);
     assert.ok(!body.includes('class="line-chart"'));
+    // DH-1390: the fold stays empty unless a group is asked for.
+    assert.ok(!body.includes('<section class="cohort"'), 'the fold holds no section');
+    const unknown = (await settled(at('/p/shop/metrics?cohort=unknown'))).body;
+    assert.deepEqual([...unknown.matchAll(/<section class="cohort" data-cohort="([^"]*)"/g)].map((m) => m[1]), ['unknown'], '?cohort=unknown shows that group');
   });
 });
 
@@ -576,6 +582,8 @@ const withCohorts = (keys) => () => {
   const report = dashReport();
   const extra = [{ key: GPT, workflow: 'hornbook-task', steps: [{ ...step('gpt-6.2-sol', 'high', 'frontier'), provider: 'codex' }] }, { key: 'none', workflow: 'hornbook-integrate', steps: [] }];
   report.projects[0].cohorts = [...report.projects[0].cohorts, ...extra].filter((c) => keys.includes(c.key));
+  // DH-1390: a cohort is offered only when it ran.
+  report.projects[0].current.rows.push(row('runs.count', GPT, 1));
   return report;
 };
 // The cohort toggles only: the page's About this page toggle (DH-1319) is not the picker's.
@@ -613,5 +621,101 @@ test('cohort picker: with one real cohort there is no Other cohorts toggle, and 
     assert.ok(!/\bopen\b/.test(key.attrs), 'the toggle is closed');
     assert.ok(key.inner.includes(`<p class="cohort-key"><code>${OPUS}</code></p>`), 'the key line is inside the toggle');
     assert.ok(!top.replace(/<details[^>]*>[\s\S]*?<\/details>/g, '').includes('class="cohort-key"'), 'and nowhere outside it');
+  });
+});
+
+// ---- DH-1390: the dashboard answers five questions; the measure tables fold, one cohort at a time ----------------------
+
+// Opus ran 5, Sonnet 3 and GPT 0 times; GPT still has a row of its own.
+const threeCohorts = () => {
+  const report = dashReport();
+  const p = report.projects[0];
+  p.cohorts.push({ key: GPT, workflow: 'hornbook-task', steps: [{ ...step('gpt-6.2-sol', 'high', 'frontier'), provider: 'codex' }] });
+  p.current.rows.push(row('runs.count', GPT, 0), row('quality.first_pass_builds', GPT, 0.9));
+  return report;
+};
+const threeReader = () => fakeReader((args) => (args.includes('--view') ? providerReport() : threeCohorts()));
+// The closed fold right under the Measures heading.
+const measuresFold = (body) => {
+  const got = body.slice(body.indexOf('<h2 class="all-measures">')).match(/^<h2 class="all-measures">Measures<\/h2>\s*<details([^>]*)>([\s\S]*?)<\/details>/);
+  assert.ok(got, 'a fold follows the Measures heading');
+  return { attrs: got[1], inner: got[2] };
+};
+const sections = (body) => [...body.matchAll(/<section class="cohort" data-cohort="([^"]*)"/g)].map((m) => m[1]);
+const panelOf = (body, cls) => {
+  const at = body.indexOf(`class="${cls}"`);
+  assert.ok(at >= 0, `the page has a ${cls}`);
+  return body.slice(body.lastIndexOf('<section', at), body.indexOf('</section>', at));
+};
+
+test('measures fold: one closed fold under the Measures heading holds the busiest cohort section only', async (t) => {
+  await withPage(t, threeReader(), async ({ at }) => {
+    const { body } = await settled(at('/p/shop/metrics'));
+    assert.deepEqual(sections(body), [OPUS], 'exactly one cohort section, the busiest');
+    const fold = measuresFold(body);
+    assert.ok(!/\bopen\b/.test(fold.attrs), 'the fold is closed');
+    assert.ok(fold.inner.includes(`<section class="cohort" data-cohort="${OPUS}"`), 'the section sits inside the fold');
+  });
+});
+
+test('measures fold: ?cohort= shows that cohort only; a cohort with no runs falls back to the busiest and gets no link or bar', async (t) => {
+  await withPage(t, threeReader(), async ({ at }) => {
+    const other = (await settled(at(`/p/shop/metrics?cohort=${encodeURIComponent(SONNET)}`))).body;
+    assert.deepEqual(sections(other), [SONNET]);
+    assert.ok(measuresFold(other).inner.includes(`data-cohort="${SONNET}"`));
+    const idle = (await settled(at(`/p/shop/metrics?cohort=${encodeURIComponent(GPT)}`))).body;
+    assert.deepEqual(sections(idle), [OPUS], 'a cohort with no runs falls back to the busiest');
+    assert.ok(!idle.includes(picked(GPT)), 'no picker link for the cohort with no runs');
+    assert.ok(!panelOf(idle, 'cohort-chart').includes('gpt-6.2-sol'), 'no bar for the cohort with no runs');
+    assert.ok(dash(idle).includes(picked(SONNET)), 'a cohort that ran keeps its link');
+  });
+});
+
+test('dashboard questions: three tiles ask their question above the figure and compare now with before in one word', async (t) => {
+  const reader = editedReader((report) => {
+    const p = report.projects[0];
+    p.current.rows.find((r) => r.measureId === 'quality.first_pass_builds' && r.cohort === OPUS && !Object.keys(r.dimensions).length).value = 0.25;
+    p.previous.rows.push(row('quality.first_pass_builds', OPUS, 0.5));
+    p.previous.headline[OPUS].leadTime = { value: 2.5 * HOUR, sampleSize: 2 };
+    p.current.headline[OPUS].usdPerTask = { value: null, sampleSize: 0 };
+    return report;
+  });
+  await withPage(t, reader, async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const box = (label) => {
+      const end = top.indexOf(`<span class="tile-label">${label}</span>`);
+      assert.ok(end >= 0, `the ${label} tile`);
+      return top.slice(top.lastIndexOf('<div class="tile">', end), top.indexOf('</div>', end));
+    };
+    for (const [label, question, finding] of [
+      ['First-pass build rate', 'Do more pass first time?', /25 %[^<]*now[^<]*50 %[^<]*before[^<]*\blower\b/],
+      ['Median lead time', 'Are builds faster?', /2\.5 h[^<]*now[^<]*2\.5 h[^<]*before[^<]*\bsame\b/],
+      ['Cost per task', 'Are they cheaper?', /missing[\s\S]*\$5\.00/],
+    ]) {
+      const tileHtml = box(label);
+      const q = tileHtml.indexOf(question);
+      assert.ok(q >= 0 && q < tileHtml.indexOf('class="tile-label"'), `${label} asks "${question}" above its label`);
+      const line = tileHtml.slice(tileHtml.indexOf('class="tile-value"')).match(/<span class="finding">([\s\S]*?)<\/span>$/)?.[1] ?? '';
+      assert.match(line, finding, `${label} has its finding below the figure`);
+    }
+    const missing = box('Cost per task').match(/<span class="finding">([\s\S]*)<\/span>$/)[1];
+    assert.ok(!/\b(lower|higher|same)\b/.test(missing), `a missing value has no direction word: ${missing}`);
+    assert.ok(!box('Median review rounds').includes('class="finding"'), 'the other tiles are not annotated');
+  });
+});
+
+test('dashboard questions: the cohort panel bars each cohort by its own runs and names the busiest; the step chart names its longest step', async (t) => {
+  await withPage(t, dashReader(), async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const panel = panelOf(top, 'cohort-chart');
+    assert.match(panel, /<h3>Which cohort did the work\?<\/h3>/);
+    assert.ok(top.indexOf('class="cohort-chart"') > top.indexOf('class="bar-chart"'), 'the panel follows the charts');
+    assert.equal(panel.match(/<rect class="cohort-bar"/g)?.length, 2, 'one bar per cohort that ran');
+    assert.deepEqual([...panel.matchAll(/<text class="value"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]), ['5', '3']);
+    assert.match(panel, /class="finding">[^<]*claude\/claude-opus-5-5 · effort high[^<]*most runs|class="finding">[^<]*most runs[^<]*claude\/claude-opus-5-5 · effort high/i);
+    assert.ok(!/\b8\b/.test(panel.replace(/<[^>]*>/g, ' ')), 'no total across cohorts');
+    const steps = panelOf(top, 'bar-chart');
+    assert.match(steps, /<h3>Median wall time per workflow step<\/h3><p class="question">Where does the time go\?<\/p>/);
+    assert.match(steps, /class="finding">[^<]*implement[^<]*10 min/);
   });
 });

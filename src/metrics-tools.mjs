@@ -22,6 +22,7 @@ const ALLOWED_COMMANDS = new Set([
 ]);
 const KNOWN_SKILL_PLUGINS = {
   'hb-delegate': 'hb-read-guard',
+  'hb-frames': 'hb-read-guard',
   ponytail: 'hb-ponytail',
   'ponytail-review': 'hb-ponytail',
 };

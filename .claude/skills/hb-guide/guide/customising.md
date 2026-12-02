@@ -58,7 +58,11 @@ Either Archon workflow marker closes approval and transport, even if its value i
 
 ### Guards in workflow steps
 
-The read guard refuses a Read without `offset` or `limit` of a text file above 2000 lines, the limit of Claude Code's own Read; `READ_GUARD_MIN_LINES` in the environment sets another limit. Images, PDFs and notebooks (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.pdf` and `.ipynb`) always pass, because Read shows them as media, not text.
+The read guard refuses a Read without `offset` or `limit` of a text file above 2000 lines, the limit of Claude Code's own Read; `READ_GUARD_MIN_LINES` in the environment sets another limit. PDFs, notebooks and `.bmp` files always pass, because Read shows them as media, not text.
+
+Images (`.png`, `.jpg`, `.jpeg`, `.gif` and `.webp`) are judged by size, not lines, and any number of them may be read in one step. An image over 3.5 MB, or over 2000 px on its longer side, is read as a JPEG copy of at most 1568 px on each side: the guard writes the copy with ffmpeg to `hb-read-guard/<content hash>.jpg` in the system temporary folder and points the Read at it. The guard takes the pixel size from `ffmpeg -i`; without ffmpeg on PATH it judges only bytes and refuses an image over 3.5 MB, naming the ffmpeg command that makes the copy. A Read of a `.gif` shows its first frame.
+
+A Read of a video (`.mp4`, `.webm` or `.mov`) is refused with the `hb-frames` command, which the plugin ships and which needs ffmpeg: `node .claude/skills/hb-read-guard/skills/hb-frames/frames.mjs <video> [--every <seconds>] [--max <n>]` prints the paths of up to 12 JPEG frames of at most 1000 px, spread over the video, for the agent to Read. It accepts an animated GIF too. Other video types (`.mkv`, `.avi`, `.m4v`) are treated as text files as before, and audio is ignored. Steps without the guard (see below) get none of this.
 
 Claude Code loads a project's plugins for a person working in it, but a workflow step is a separate Claude session that Archon starts, and Archon switches off every installed plugin the step does not name. A step that names none therefore runs with all of them off, `hb-read-guard` included. `archon.workflowPlugins` in `hornbook.json` lists the plugin components whose plugins the Claude steps name: The read-only Setup view of `hb ui` at `/p/<project>/setup` lists each plugin the release records, such as `read-guard`, with its pinned version and the state `hb doctor` reports for it.
 

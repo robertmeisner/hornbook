@@ -56,7 +56,7 @@ a.section-link:hover{background:var(--panel-2);color:var(--text)}
 .menu-link:hover{background:var(--panel-2)}
 .side-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:2px;font-size:13px}
 .address{padding:4px 10px;color:var(--muted);font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
-.foot-link,.console-link,.console-unavailable{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:500}
+.foot-link,.console-link{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:500}
 .foot-link:hover,.console-link:hover{background:var(--panel-2);color:var(--text)}
 .foot-link.on{background:var(--accent-soft);color:var(--accent)}
 .content{display:flex;flex-direction:column;min-width:0}
@@ -168,12 +168,11 @@ function nav(views, view, key, all) {
 const UNREAD = 'Active runs are not counted: the Archon console gave no readable answer. The next page load asks again';
 
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
-export function shell(projects, current, view, content, { consoleUrl, views, pagePort, running, all = false }) {
+export function shell(projects, current, view, content, { views, pagePort, running, all = false }) {
   const key = encodeURIComponent(current.key);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
-  const consoleLink = consoleUrl
-    ? `<a class="console-link" href="${escape(consoleUrl)}">${ICONS.console} Archon console</a>`
-    : `<span class="console-unavailable">${ICONS.console} Archon console unavailable</span>`;
+  // DH-1335: the open route starts the console on the first click or redirects to the one that runs.
+  const consoleLink = `<a class="console-link" href="/p/${key}/open/console">${ICONS.console} Archon console</a>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
   const needYou = projects.reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
   const counters = `${running === null ? `<span class="counter running unread">${dash(UNREAD)} running</span>` : `<span class="counter running">${running} running</span>`}<span class="counter amber">${needYou} need you</span>`;

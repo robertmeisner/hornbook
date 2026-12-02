@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,19 +123,71 @@ function stateFolder(project) {
   return has(join(project, state[1])) ? state[1] : state[0];
 }
 
+// The live backlog read, or null when the project has no task script.
+function brief(project, timeout) {
+  const script = join(project, stateFolder(project), 'bin/task.mjs');
+  if (!existsSync(script)) return null;
+  return spawnSync(process.execPath, [script, 'brief', '--no-fetch', '--short'], { cwd: project, encoding: 'utf8', timeout, windowsHide: true });
+}
+const linesOf = (res) => String(res.stdout ?? '').replace(/\r?\n$/, '').split('\n').slice(0, 25);
+
+// The last good summary, saved in the user store (never in project state) so a live read that times out on a busy machine
+// still shows one, with its age (DH-1345). A failed save, read or refresh never changes the hook's output or exit status.
+const REFRESH_GAP = 5 * 60000, REFRESH_CAP = 10 * 60000;
+function savedFile(project) {
+  const home = process.env.HB_HOME ?? homedir();
+  assertSeparate(project, home); // the home folder as the project, or a store inside project state: nothing is saved there
+  return join(storePath(home), 'brief', `${createHash('sha256').update(real(project)).digest('hex')}.json`);
+}
+function save(project, lines) {
+  let temp;
+  try {
+    const file = savedFile(project);
+    mkdirSync(dirname(file), { recursive: true });
+    temp = `${file}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify({ at: new Date().toISOString(), lines }));
+    renameSync(temp, file);
+  } catch { if (temp) rmSync(temp, { force: true }); }
+}
+function saved(project) {
+  try {
+    const { at, lines } = JSON.parse(readFileSync(savedFile(project), 'utf8'));
+    const age = Date.now() - Date.parse(at);
+    if (Number.isFinite(age) && Array.isArray(lines) && lines.every((line) => typeof line === 'string')) return { lines: lines.slice(0, 25), minutes: Math.max(0, Math.floor(age / 60000)) };
+  } catch { /* no saved summary */ }
+  return null;
+}
+// One detached refresh, so the next session finds a fresh summary; a stamp under 5 minutes old means one already started.
+function startRefresh(project) {
+  try {
+    const stamp = savedFile(project).replace(/\.json$/, '.refresh');
+    try { if (Date.now() - statSync(stamp).mtimeMs < REFRESH_GAP) return; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    mkdirSync(dirname(stamp), { recursive: true });
+    writeFileSync(stamp, '');
+    spawn(process.execPath, [fileURLToPath(import.meta.url), '--refresh'], { cwd: project, detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref();
+  } catch { /* the next timed-out session tries again */ }
+}
+
 // The compact backlog summary: one line per part, offline and time-bounded. A workflow node skips it, as the policy says.
 // It is { lines, tail }: the closing line always stays, whole lines are dropped from the end to fit the limit (bytes are never fewer than characters).
 function summary() {
   if (process.env.HB_READONLY !== undefined) return null; // before stateFolder: a node needs no summary, so no refusal either
   const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const script = join(project, stateFolder(project), 'bin/task.mjs');
-  if (!existsSync(script)) return null;
-  const res = spawnSync(process.execPath, [script, 'brief', '--no-fetch', '--short'], { cwd: project, encoding: 'utf8', timeout: 8000, windowsHide: true });
+  const res = brief(project, (process.env.NODE_TEST_CONTEXT && Number(process.env.HB_BRIEF_TIMEOUT_MS)) || 8000);
+  if (!res) return null;
   if (res.status === 0) {
-    const lines = String(res.stdout ?? '').replace(/\r?\n$/, '').split('\n').slice(0, 25);
+    const lines = linesOf(res);
+    save(project, lines);
     return { lines, tail: 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.' };
   }
   const reason = String(res.stderr ?? '').split('\n').find((line) => line.trim())?.trim() ?? res.error?.message ?? 'the script failed';
+  // A timeout or a spawn error falls back to the saved summary; a refusal the task script prints is shown as it is.
+  if (res.error) {
+    const timedOut = res.error.code === 'ETIMEDOUT';
+    if (timedOut) startRefresh(project);
+    const last = saved(project);
+    if (last) return { lines: last.lines, tail: `hb brief: the live read ${timedOut ? 'timed out' : 'failed'} (${reason}), so the lines above are the saved summary from ${last.minutes} min ago; run hb brief for the current state.` };
+  }
   return { lines: [], tail: `hb brief: summary unavailable (${reason}); run hb brief` };
 }
 
@@ -142,6 +195,16 @@ function withSummary(rules, { lines, tail }) {
   const compose = (kept) => `${rules}${rules && !rules.endsWith('\n') ? '\n' : ''}${[...kept, tail].join('\n')}`;
   for (let n = lines.length; n >= 0; n--) if (Buffer.byteLength(compose(lines.slice(0, n))) <= LIMIT) return compose(lines.slice(0, n));
   return rules;
+}
+
+// The background refresh startRefresh launches: the same read with a generous cap, saved for the next session, printing nothing.
+if (process.argv.includes('--refresh')) {
+  try {
+    const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+    const res = brief(project, REFRESH_CAP);
+    if (res?.status === 0) save(project, linesOf(res));
+  } catch { /* the next timed-out session tries again */ }
+  process.exit(0);
 }
 
 try {

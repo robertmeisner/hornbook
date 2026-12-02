@@ -106,7 +106,7 @@ test('Help lists the view sentence after Documents and before Help, and load ran
   const at = (text) => help.indexOf(text);
   assert.ok(at('<strong>Backlog</strong> lists') < at('<strong>Documents</strong> lists'), 'built-in sentences keep their order');
   assert.ok(at('<strong>Documents</strong> lists') < at(HELP) && at(HELP) < at('<strong>Help</strong> is this view.'), 'the fixture sentence sits between Documents and Help');
-  assert.ok(help.includes("<strong>Documents</strong> lists and searches the project's committed Markdown, read-only. "), 'the Documents sentence is unchanged');
+  assert.ok(help.includes("<strong>Documents</strong> lists the project's committed reference Markdown, leaving out task- and issue-bound documents, and searches all of it, read-only. "), 'the Documents sentence is unchanged (DH-1395 text)');
   assert.deepEqual(loaded, ['shop'], 'load ran once for the one project, at start');
   await page.get('/p/shop/fixture');
   await page.get('/p/shop/help');

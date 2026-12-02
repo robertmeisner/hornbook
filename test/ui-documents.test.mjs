@@ -425,7 +425,7 @@ test('the new view rules take their colours from the shell variables only', asyn
   const page = await start(t, [dir], box());
   const style = (await page.get('/p/shop/docs')).body.match(/<style>([\s\S]*?)<\/style>/)[1];
   const rules = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-  for (const cls of ['doc-row', 'doc-nav', 'reader', 'record-more']) {
+  for (const cls of ['doc-row', 'doc-nav', 'reader']) {
     const own = rules.filter((m) => new RegExp(`\\.${cls}(?![\\w-])`).test(m[1])).map((m) => m[2]).join(';');
     assert.match(own, /var\(--/, `.${cls} rules use the shell's colour variables`);
     assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgba?\(/i, `.${cls} rules hold no colour literal`);

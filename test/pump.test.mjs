@@ -1606,3 +1606,63 @@ test('pump start result: the deferral line followed by the delivery-lock "next:"
   assert.deepEqual(pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: launch deferred: ${why}\n${next}\n` }), { error: why, deferred: true });
   assert.notEqual(pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: launch deferred: ${why}\nhb: ${next}\n` }).deferred, true, 'an "hb: " hint would hide the deferral');
 });
+
+// DH-1361: under --land, a task a landed lane left out with a conflict gets one hornbook-conflict run from the pump. The
+// lane commands are fakes: prep answers `preps` in turn (DH-1 joins, DH-5 conflicts at the given time), check and land pass.
+function conflictLanes(preps) {
+  const runs = [];
+  const p = fake({ runs });
+  const heads = { 'DH-1': 'h1', 'DH-5': 'h5' };
+  const verify = ['DH-1', 'DH-5'];
+  Object.assign(p.io, {
+    status: (id) => ({ stage: 'VERIFY', condition: null, reviewedHead: heads[id] }),
+    verifying: () => verify.map((id) => ({ id, condition: null })),
+    lane(sub) {
+      p.calls.push(`lane ${sub}`);
+      if (sub === 'status') return { lane: null };
+      if (sub === 'prep') {
+        const conflictAt = preps.shift();
+        return { ok: false, steps: [{ task: 'DH-1', reviewedHead: heads['DH-1'] }], missing: ['DH-5'], conflicts: [{ task: 'DH-5', files: ['app.mjs'], record: '/lanes/conflict-DH-5.md', at: conflictAt }], lines: ['DH-5: left out: app.mjs conflicts with the lane'] };
+      }
+      if (sub === 'check') return { ok: true, lines: [] };
+      if (sub === 'land') return { ok: true, tasks: ['DH-1'], integration: 'main', integrated: 'f'.repeat(40), lines: [] };
+      throw new Error(`unknown lane command ${sub}`);
+    },
+  });
+  const memo = { said: new Set(), tried: new Set() };
+  const cycle = async () => {
+    const result = await pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, land: true, io: p.io, memo, now: NOW, say: (line) => p.lines.push(line) });
+    await result.landing;
+  };
+  const repairs = () => p.calls.filter((c) => c === 'start hornbook-conflict DH-5');
+  return { p, runs, heads, cycle, repairs };
+}
+
+test('start: a task a landed lane left out with a conflict gets one hornbook-conflict run, and none more while it is live', async () => {
+  const { p, cycle, repairs } = conflictLanes([at(20)]);
+  await cycle();
+  assert.deepEqual(p.calls.filter((c) => c.startsWith('lane ') && c !== 'lane status'), ['lane prep', 'lane check', 'lane land']);
+  assert.equal(repairs().length, 1, p.lines.join('\n'));
+  await cycle();
+  assert.equal(repairs().length, 1, p.lines.join('\n'));
+});
+
+test('failure: a failed repair run is named once and not started again; a later lane conflict of the task starts one new run', async () => {
+  const { p, runs, heads, cycle, repairs } = conflictLanes([at(20), at(5)]);
+  await cycle();
+  assert.equal(repairs().length, 1);
+  const repair = runs.find((r) => r.workflow === 'hornbook-conflict');
+  Object.assign(repair, { status: 'failed', live: false });
+  const before = p.needs().length;
+  await cycle();
+  await cycle();
+  const named = p.needs().slice(before);
+  assert.equal(named.length, 1, p.lines.join('\n'));
+  assert.match(named[0], /DH-5/);
+  assert.match(named[0], /hornbook-conflict/);
+  assert.equal(repairs().length, 1, p.lines.join('\n'));
+  // A new reviewed head lets DH-5 join the next lane, which records a new conflict after the failed run started.
+  heads['DH-5'] = 'h5b';
+  await cycle();
+  assert.equal(repairs().length, 2, p.lines.join('\n'));
+});

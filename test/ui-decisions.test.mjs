@@ -161,7 +161,7 @@ test('person decisions show the said person, words, source and time with the rec
     assert.ok(approval.includes('<strong>human:ann</strong> said: <q>alpha approve &lt;i&gt;now&lt;/i&gt; &amp; go</q>'), 'the PO approval shows the person and exact words, escaped');
     assert.ok(approval.includes('source: chat 2026-11-27 (synthetic)'));
     assert.ok(approval.includes('recorded by claude:coord'), 'the recording actor is shown apart');
-    assert.match(approval, /<span class="who">20\d\d-\d\d-\d\dT[\d:.]+Z<\/span>/, 'the receipt time is shown');
+    assert.match(approval, /<span class="who"><time datetime="(20\d\d-\d\d-\d\dT[\d:.]+Z)" title="\1">[^<]+<\/time><\/span>/, 'the receipt time is shown as a relative time, the full time on hover');
     const accepted = rows['DH-2Owner acceptance'];
     assert.ok(accepted.includes('<strong>human:ann</strong> said: <q>alpha accepted, thank you</q>') && accepted.includes('recorded by claude:coord'));
     assert.ok(accepted.includes('2026-11-27T10:00:00.000Z'));
@@ -273,7 +273,7 @@ test('each receipt row is one summary line that opens to the words, source and t
       const [, summary, more] = m;
       assert.match(summary, /<span class="type">[^<]+<\/span>/, 'the summary names the kind');
       assert.match(summary, /href="\/p\/shop\/task\/DH-\d"/, 'the summary links the task');
-      assert.match(summary, /<span class="who">20\d\d-\d\d-\d\dT[\d:.]+Z<\/span>/, 'the summary shows the time');
+      assert.match(summary, /<span class="who"><time datetime="(20\d\d-\d\d-\d\dT[\d:.]+Z)" title="\1">[^<]+<\/time><\/span>/, 'the summary shows the time');
       assert.match(summary, /recorded by /, 'the summary names who recorded it');
       for (const text of Object.keys(hidden)) {
         assert.ok(!summary.includes(text), `the summary does not show ${text}`);

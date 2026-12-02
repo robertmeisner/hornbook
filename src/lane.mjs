@@ -14,11 +14,11 @@ import { stripVTControlCharacters } from 'node:util';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { checkExecution, checksOf, journals, lfsEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
-import { readActive } from './project.mjs';
+import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
-import { statePath } from './names.mjs';
+import { sharedWorkflowFile, statePath } from './names.mjs';
 
 const ACTOR = /^[a-z]+:\S+$/;
 // Word-level merging is for prose only: a word merge of code can compile and still be wrong.
@@ -435,9 +435,19 @@ function rerunAlone(project, run, record, { results, singleTest, cwd, execution,
   return complete ? { ...record, exitCode: 0, suiteExitCode: record.exitCode, loadSensitive, reruns } : { ...record, reruns };
 }
 
+// The release's afterFix tier from check-tiers.json, as [name, command] pairs; none when it names none or is unreadable.
+function afterFixOf(project, release) {
+  try {
+    const map = readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {})?.afterFix;
+    return map && typeof map === 'object' ? Object.entries(map).filter(([, c]) => typeof c === 'string' && c.trim()) : [];
+  } catch { return []; }
+}
+
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
 // waits for a shared full-check slot and keeps the raw output, as an integration run does. A failed check that listed
-// failed test files reruns each alone before the lane fails (DH-1000).
+// failed test files reruns each alone before the lane fails (DH-1000). The release's afterFix commands (the tests of the
+// changed files, from the lane's first merge base) run first; when one still fails, the whole suite does not run and its
+// records are the lane result (DH-1357).
 export function laneCheck(project) {
   return locked(project, () => {
     const lane = load(project);
@@ -473,7 +483,7 @@ export function laneCheck(project) {
       }
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-')), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, added = false, setup = null, cleanupConfirmed = true;
+      let failure = null, changedFailed = false, added = false, setup = null, cleanupConfirmed = true;
       try {
         outIn(lfs, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
@@ -486,12 +496,12 @@ export function laneCheck(project) {
         }
         // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
-        for (const [name, command] of failure === null ? list : []) {
+        const check = (name, command, tier, extra = {}) => {
           fs.mkdirSync(hostFolder, { recursive: true });
-          const results = path.join(hostFolder, `results-${randomBytes(8).toString('hex')}.json`), notes = [];
+          const results = path.join(hostFolder, `results-${randomBytes(8).toString('hex')}.json`), notes = [], cmdEnv = { ...env, ...extra };
           let log = '';
           const r = keptHostCheck(project, lane.id, {
-            name, command, cwd: wt, candidate, execution, setup, env: { ...env, HB_TEST_RESULTS: results }, source: 'lane', release, results,
+            name, command, cwd: wt, candidate, execution, setup, env: { ...cmdEnv, HB_TEST_RESULTS: results }, source: 'lane', release, results, tier,
             settle: (rec) => {
               try {
                 log = fs.readFileSync(path.join(project, rec.output), 'utf8');
@@ -499,16 +509,25 @@ export function laneCheck(project) {
                 notes.push(`  cannot read retained check log ${rec.output}`);
                 return rec;
               }
-              return rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, env });
+              return rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, env: cmdEnv });
             },
           });
-          records.push(r);
-          lines.push(`${name}: exit ${r.suiteExitCode ?? r.exitCode} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`, ...notes);
+          lines.push(`${tier === 'afterFix' ? 'changed tier ' : ''}${name}: exit ${r.suiteExitCode ?? r.exitCode} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`, ...notes);
           if (r.exitCode !== 0) {
             failure = log;
             lines.push(...failure.split('\n').filter((l) => /^\s*(✖|not ok|FAIL|Error)/.test(l)).slice(0, 15).map((l) => `  ${l.trim()}`));
-            break;
           }
+          return r;
+        };
+        // A passed afterFix record is printed only: reuse and the verify receipts hold the whole-suite records alone.
+        const changed = [];
+        for (const [name, command] of failure === null ? afterFixOf(project, release) : []) {
+          changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: steps[0].base }));
+          if (failure !== null) { records.push(...changed); changedFailed = true; break; }
+        }
+        for (const [name, command] of failure === null ? list : []) {
+          records.push(check(name, command, 'full'));
+          if (failure !== null) break;
         }
       } finally {
         const removed = added && cleanupConfirmed ? git(project, 'worktree', 'remove', '--force', wt) : { ok: !added };
@@ -522,6 +541,7 @@ export function laneCheck(project) {
       const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
       const sensitive = loadSensitiveOf(records);
       if (sensitive.length) lines.push(loadSensitiveLine(sensitive));
+      if (changedFailed) lines.push('the changed tier (afterFix) failed, so the whole suite did not run');
       // The suspects: tasks whose own merged patch touches a file the failing output names.
       // shortcut: matches the repository-relative path as written in the output; a reporter that prints only base names
       // finds no suspect, and the batch is halved instead.

@@ -7,11 +7,13 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { makeReady, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
-import { BOARD_STYLE, age, boardView } from '../src/ui-board.mjs';
+import { age } from '../src/ui-backlog.mjs';
+import { BOARD_STYLE, boardView } from '../src/ui-board.mjs';
 import { escapeHtml } from '../src/ui-components.mjs';
+import { splitWaiting } from '../src/ui-project.mjs';
 
 const DAY = 86400000;
-const ORDER = ['needs-you', 'IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
+const ORDER = ['needs-you', 'with-agents', 'IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 
 // Sets one material open question on a task and saves it, so the task waits for a person.
 function ask(project, id, text) {
@@ -48,15 +50,16 @@ test('GET /p/<key>/board shows the stage columns in order, each task in its stag
   const body = await readAt(new URL('/p/shop/board', url).toString());
   const cols = columns(body);
   assert.deepEqual(cols.map((c) => c.stage), ORDER, 'one column per stage, Needs you first');
-  assert.deepEqual(cols.map((c) => c.label), ['Needs you', ...ORDER.slice(1)]);
+  assert.deepEqual(cols.map((c) => c.label), ['Needs you', 'With agents', ...ORDER.slice(2)]);
   const at = Object.fromEntries(cols.map((c) => [c.stage, c]));
   assert.deepEqual(at.IDEA.ids, ['DH-4']);
   assert.deepEqual(at.REFINING.ids, ['DH-1', 'DH-3']);
   assert.deepEqual(at.READY.ids, ['DH-2']);
-  for (const c of cols) assert.equal(c.count, c.stage === 'needs-you' ? c.cards.split('<li').length - 1 : c.ids.length, `the ${c.stage} count`);
+  for (const c of cols) assert.equal(c.count, ['needs-you', 'with-agents'].includes(c.stage) ? c.cards.split('<li').length - 1 : c.ids.length, `the ${c.stage} count`);
   assert.deepEqual(at['needs-you'].ids, ['DH-3'], 'the waiting task is in Needs you');
   assert.ok(at['needs-you'].cards.includes('href="/p/shop/task/DH-3"'), 'with its id link');
-  assert.match(at['needs-you'].cards, /<span class="card-title">waits for a decision from the owner or PO: Pick &lt;b&gt;one&lt;\/b&gt;\?<\/span>/, 'and its reason as one sentence, escaped');
+  assert.match(at['needs-you'].cards, /<span class="card-title">waits on human:robert for a decision: Pick &lt;b&gt;one&lt;\/b&gt;\?<\/span>/, 'and its reason as one sentence naming whom it waits on, escaped');
+  assert.deepEqual(at['with-agents'].ids, [], 'nothing waits on an agent');
   for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!body.includes(agentText), `the Board has no "${agentText}"`);
   assert.match(at.REFINING.cards, /href="\/p\/shop\/task\/DH-1">DH-1<\/a><span class="age">3d<\/span>/, 'the age comes from the ledger creation date');
   assert.ok(!body.includes('Ages not shown'), 'the date read succeeded');
@@ -101,16 +104,33 @@ test('the nav links Board, Help lists it, the Backlog keeps its address, and the
 
 // A fake pinned task read that counts its calls, and a fixed clock.
 const NOW = Date.parse('2026-12-01T12:00:00Z');
-function fake(tasks, created = new Map(), needsYou = [], ledger = 'abc123') {
+function fake(tasks, created = new Map(), needsYou = [], ledger = 'abc123', agentQueue = []) {
   const calls = { read: [], dates: 0 };
   const deps = {
     esc: escapeHtml, now: NOW,
     read: (args) => { calls.read.push(args); return { tasks }; },
     dates: () => { calls.dates += 1; if (created instanceof Error) throw created; return created; },
   };
-  const project = { key: 'shop', name: 'shop', ledger, needsYou };
+  const project = { key: 'shop', name: 'shop', ledger, needsYou, agentQueue };
   return { calls, body: () => boardView(project, deps) };
 }
+
+// DH-1318: a report's waiting items: one flagless (an older task script), one waiting on a person, two on an agent.
+const WAITING = [{ id: 'DH-1', outcome: 'Acceptance', result: 'One' },
+  { id: 'DH-2', outcome: 'PO approval', result: 'Two', waitsOn: 'human:robert', person: true, since: '2026-12-01T09:30:00Z' },
+  { id: 'DH-3', outcome: 'Decision', result: 'Pick one — write the decision on the question\'s line', waitsOn: 'claude:coord', person: false, since: '2026-11-28T08:00:00Z' },
+  { id: 'DH-4', outcome: 'PO approval', result: 'Four', waitsOn: 'claude:coord', person: false, since: '2026-12-01T11:55:00Z' }];
+
+test('Needs you holds the person items and a With agents column the agent items, each naming whom it waits on', () => {
+  const tasks = WAITING.map((w, i) => ({ id: w.id, title: w.result, stage: 'REFINING', ordinal: i + 1 }));
+  const { needsYou, agentQueue } = splitWaiting(WAITING);
+  const cols = columns(fake(tasks, new Map(), needsYou, 'abc123', agentQueue).body());
+  assert.deepEqual(cols.slice(0, 2).map((c) => [c.stage, c.label, c.count, c.ids]), [['needs-you', 'Needs you', 2, ['DH-1', 'DH-2']], ['with-agents', 'With agents', 2, ['DH-3', 'DH-4']]]);
+  assert.ok(cols[0].cards.includes('<span class="age">2h</span></div><span class="card-title">waits on human:robert for PO approval: Two</span>'), 'a person card names whom it waits on, with its age');
+  assert.ok(cols[1].cards.includes('<span class="age">3d</span></div><span class="card-title">waits on claude:coord for a decision: Pick one</span>'), 'an agent card names the agent');
+  assert.ok(cols[1].cards.includes('<span class="age">5m</span>'));
+  assert.deepEqual(cols.find((c) => c.stage === 'REFINING').ids, ['DH-1', 'DH-2', 'DH-3', 'DH-4'], 'every task stays in its stage column');
+});
 
 test('a card shows the id link, the escaped title, its age and tag, and no cost', () => {
   const tasks = [{ id: 'DH-7', title: 'Fix <script>alert(1)</script> & co', stage: 'IMPLEMENTING', claimant: 'codex:<w1>', ordinal: 7 }];
@@ -133,6 +153,8 @@ test('Needs you comes first with one card per waiting item, its id link and reas
   const cols = columns(fake(tasks, new Map(), needs).body());
   assert.equal(cols[0].stage, 'needs-you');
   assert.equal(cols[0].count, 2);
+  assert.equal(cols[1].stage, 'with-agents', 'With agents follows, empty');
+  assert.equal(cols[1].count, 0);
   assert.deepEqual(cols[0].ids, ['DH-2', 'DH-1']);
   assert.ok(cols[0].cards.includes('<span class="card-title">waits for a decision from the owner or PO: Pick &lt;i&gt;a&lt;/i&gt;</span>'), 'a decision card is one sentence');
   assert.ok(cols[0].cards.includes('<span class="card-title">waits for acceptance by the owner: One</span>'));

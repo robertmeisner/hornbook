@@ -18,18 +18,43 @@ export const fold = (items, wrap, open = false) => (items.length <= FOLD_AT ? wr
 // The ledger revision a page read, inside a toggle, so the lead stays one plain line.
 export const ledgerToggle = (project) => `<details class="ledger-more"><summary>Ledger</summary>Read at ledger revision ${escape(String(project.ledger).slice(0, 12))}, pinned until the page restarts.</details>`;
 
-// A Needs you item as one plain sentence after its task id: what is asked and of whom. The report's instruction for
-// agents (" — write the decision ... hb task save ...") is cut off; the report itself is unchanged.
+// A waiting item as one plain sentence after its task id: whom it waits on and for what. The report's instruction
+// for agents (" — write the decision ... hb task save ...") is cut off; the report itself is unchanged. An item from
+// an older task script names no `waitsOn` and reads by role.
 const ASKED = { Decision: 'a decision from the owner or PO', 'PO approval': 'PO approval', Acceptance: 'acceptance by the owner' };
-export function needsText({ outcome, result }) {
+const FOR = { Decision: 'a decision', 'PO approval': 'PO approval', Acceptance: 'acceptance' };
+export function needsText({ outcome, result, waitsOn }) {
   const what = String(result ?? '').split(' — write the decision')[0];
+  if (waitsOn) return `waits on ${waitsOn} for ${FOR[outcome] ?? outcome ?? 'something'}: ${what}`;
   return ASKED[outcome] ? `waits for ${ASKED[outcome]}: ${what}` : `${outcome ?? ''}: ${what}`;
+}
+
+const DAY = 86400000;
+
+// `YYYY-MM-DD`, the ledger's UTC `YYYY-MM-DD HH:MM` or an ISO time as an age: days, else hours, else minutes; null when
+// unreadable or later than now.
+export function age(created, now) {
+  const m = /^(\d{4}-\d\d-\d\d)(?:[ T](\d\d:\d\d))?/.exec(String(created ?? ''));
+  const ms = m ? now - Date.parse(`${m[1]}T${m[2] ?? '00:00'}:00Z`) : NaN;
+  if (!(ms >= 0)) return null;
+  return ms >= DAY ? `${Math.floor(ms / DAY)}d` : ms >= 3600000 ? `${Math.floor(ms / 3600000)}h` : `${Math.floor(ms / 60000)}m`;
+}
+
+// The agent item that has waited longest, with its age, or null when no item names a readable wait start.
+export function oldestWait(items, now) {
+  const first = items.filter((i) => Number.isFinite(Date.parse(i.since))).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))[0];
+  const when = first && age(first.since, now);
+  return when ? { id: first.id, age: when } : null;
 }
 
 const BACKLOG_STYLE = `
 .ledger-more{margin:-14px 0 18px;color:var(--muted);font-size:12px}
 .ledger-more>summary,.fold>summary{cursor:pointer;color:var(--muted)}
 .fold>summary{margin:8px 0;font-size:13px}
+.agent-queue{margin:-14px 0 28px;padding:10px 20px;color:var(--muted);font-size:13px}
+.agent-queue h2{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-size:14px;color:var(--muted)}
+.agent-queue .oldest{margin:0 0 4px}
+.agent-list{margin:0;padding-left:18px}
 `;
 
 export function errorView(project, message) {
@@ -38,12 +63,21 @@ export function errorView(project, message) {
 <div class="needs-you"><h2>Unreadable project</h2><p>${escape(project.name)} cannot be read: ${escape(message)}</p><p class="chat-note">Healthy projects stay served; switch to one in the sidebar.</p></div>`;
 }
 
+const needsLine = (project, item, cls) => `<li><a class="${cls}" href="/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(item.id)}">${escape(item.id)}</a> <span class="needs-text">${escape(needsText(item))}</span></li>`;
+
 function needsYouView(project) {
   const items = project.needsYou ?? [];
   if (!items.length) return `<section class="needs-you"><h2>Needs you</h2><p class="empty">Nothing needs a decision.</p></section>`;
-  const lines = items.map((item) => `<li><a class="needs-task" href="/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(item.id)}">${escape(item.id)}</a> <span class="needs-text">${escape(needsText(item))}</span></li>`).join('');
-  return `<section class="needs-you"><h2>Needs you</h2><ul class="needs-list">${lines}</ul>
+  return `<section class="needs-you"><h2>Needs you</h2><ul class="needs-list">${items.map((i) => needsLine(project, i, 'needs-task')).join('')}</ul>
 <p class="chat-note">Each item waits for a person. Decisions are made in chat, not on this page.</p></section>`;
+}
+
+// DH-1318: what waits on an agent, apart from Needs you and one line each, under its count and the oldest wait.
+function agentQueueView(project, now) {
+  const items = project.agentQueue ?? [];
+  if (!items.length) return '';
+  const oldest = oldestWait(items, now);
+  return `<section class="agent-queue"><h2>Waiting on agents ${badge(items.length)}</h2>${oldest ? `<p class="oldest">Oldest wait: ${oldest.age} (${escape(oldest.id)})</p>` : ''}<ul class="agent-list">${items.map((i) => needsLine(project, i, 'task-link')).join('')}</ul></section>`;
 }
 
 const taskCard = (project, task) => card({
@@ -56,7 +90,7 @@ function stageGroups(project, tasks) {
     `<section class="stage" data-stage="${escape(stage)}"><h2>${escape(stage)} ${badge(list.length)}</h2>${fold(list.map((t) => taskCard(project, t)), (html) => `<ul class="card-list">${html}</ul>`)}</section>`).join('');
 }
 
-async function backlogView(project, read) {
+async function backlogView(project, read, now) {
   if (project.error) return errorView(project, project.error);
   const list = await read(project, listArgs(project));
   const groups = stageGroups(project, list.tasks ?? []);
@@ -64,12 +98,13 @@ async function backlogView(project, read) {
 <p class="lead">What waits on you, then every task by stage.</p>
 ${ledgerToggle(project)}
 ${needsYouView(project)}
+${agentQueueView(project, now)}
 ${groups ? `<div class="board">${groups}</div>` : '<p class="empty">No tasks on the ledger.</p>'}`;
 }
 
 export const BACKLOG_VIEW = {
   id: 'backlog', label: 'Backlog', style: BACKLOG_STYLE,
   icon: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
-  help: "<strong>Backlog</strong> lists the selected project's tasks in native stage groups, with a <strong>Needs you</strong> section at the top.",
-  route: ({ project, parts, read }) => (parts[2] === 'backlog' && parts.length === 3 ? backlogView(project, read) : null),
+  help: "<strong>Backlog</strong> lists the selected project's tasks in native stage groups, with <strong>Needs you</strong> at the top for what waits on a person and <strong>Waiting on agents</strong> under it.",
+  route: ({ project, parts, ctx, read }) => (parts[2] === 'backlog' && parts.length === 3 ? backlogView(project, read, ctx.now) : null),
 };

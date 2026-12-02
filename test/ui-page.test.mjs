@@ -16,7 +16,7 @@ import { boxFor, fakeConsole, fakeEnd, helpWordProblems, install, optionsFor, ou
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
-import { readProject } from '../src/ui-project.mjs';
+import { readProject, splitWaiting } from '../src/ui-project.mjs';
 import { pageReader, runScript } from '../src/ui-reads.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
@@ -333,11 +333,12 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   const body = await readAt(new URL('/p/shop/backlog', url).toString());
   const needs = body.slice(body.indexOf('<section class="needs-you">'), body.indexOf('</section>', body.indexOf('<section class="needs-you">')));
   const needsText = needs.replace(/<[^>]+>/g, '');
-  assert.ok(needsText.includes('DH-2 waits for acceptance by the owner: Task 2'), 'the ACCEPTANCE task waits for acceptance');
-  assert.ok(needsText.includes('DH-3 waits for PO approval: Task 3'), 'the refined task waits for PO approval');
+  // DH-1318: each item names whom it waits on.
+  assert.ok(needsText.includes('DH-2 waits on human:robert for acceptance: Task 2'), 'the ACCEPTANCE task waits for acceptance');
+  assert.ok(needsText.includes('DH-3 waits on human:robert for PO approval: Task 3'), 'the refined task waits for PO approval');
   // DH-1320: a decision item is one sentence naming the task, the question and who answers it.
   const decision = /<li>(<a class="needs-task"[^>]*>DH-4<\/a>[\s\S]*?)<\/li>/.exec(needs)?.[1] ?? '';
-  assert.equal(decision.replace(/<[^>]+>/g, ''), 'DH-4 waits for a decision from the owner or PO: Material-Question-Marker', 'the decision card is one plain sentence');
+  assert.equal(decision.replace(/<[^>]+>/g, ''), 'DH-4 waits on human:robert for a decision: Material-Question-Marker', 'the decision card is one plain sentence');
   assert.match(needs, /Decisions are made in chat/, 'the page says decisions happen in chat');
   // DH-1320: the instruction meant for agents is not on the Backlog, Board or Tasks page.
   for (const route of ['/p/shop/backlog', '/p/shop/board', '/p/shop/tasks', '/p/shop/task/DH-4']) {
@@ -352,6 +353,54 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   assert.ok(detail.includes('Code-Advice-Marker'), 'the code-review advice renders');
   assert.ok(detail.includes('grill') && detail.includes('review'), 'the receipt history renders');
   assert.match(detail, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">\/p\/shop\/task\/DH-1<\/a>/, 'the detail links its stable address');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+// DH-1318: two items wait on a person (human:robert) and two on an agent (claude:coord): DH-1 and DH-2 hold a material
+// question for the owner, DH-3 and DH-4 wait for PO approval; DH-2's owner and DH-3's PO are the agent.
+const waitingFixture = () => snapshot('ui-waiting', () => {
+  const p = setup(4);
+  const project = p.project;
+  const clean = receiptFile(fs.mkdtempSync(path.join(TEST_TMP, 'ui-receipts-')), 'g.json', { findings: [] });
+  ask(project, 'DH-1', 'material: owner: Person-Question-Marker');
+  refine(project, 'DH-2', 'human:robert', { owner: 'claude:coord' });
+  ask(project, 'DH-2', 'material: owner: Agent-Question-Marker');
+  refine(project, 'DH-3', 'human:robert', { po: 'claude:coord' });
+  for (const id of ['DH-3', 'DH-4']) task(project, ['record', id, 'grill', '--file', clean], { as: 'claude:reviewer' });
+  return p;
+});
+
+test('the report items split once: a flagless or person item needs you, a person: false item joins the agent queue', () => {
+  const items = [{ id: 'DH-1', outcome: 'Acceptance', result: 'One' }, { id: 'DH-2', outcome: 'PO approval', result: 'Two', waitsOn: 'human:robert', person: true },
+    { id: 'DH-3', outcome: 'Decision', result: 'Three', waitsOn: 'claude:coord', person: false }, { id: 'DH-4', outcome: 'PO approval', result: 'Four', waitsOn: 'claude:coord', person: false }];
+  const { needsYou, agentQueue } = splitWaiting(items);
+  assert.deepEqual(needsYou.map((i) => i.id), ['DH-1', 'DH-2'], 'an item with no flag, from an older task script, still needs a person');
+  assert.deepEqual(agentQueue.map((i) => i.id), ['DH-3', 'DH-4']);
+});
+
+test('Needs you and the counter hold only what waits on a person; Waiting on agents lists the rest with the oldest age', async (t) => {
+  const box = boxFor('waiting');
+  const dir = install(waitingFixture(), { name: 'shop' });
+  const read = readProject(dir);
+  assert.deepEqual(read.needsYou.map((i) => i.id), ['DH-1', 'DH-4'], 'needsYou holds the person items');
+  assert.deepEqual(read.agentQueue?.map((i) => i.id), ['DH-2', 'DH-3'], 'agentQueue holds the agent items');
+  // Two days and an hour after the oldest agent wait began.
+  const oldest = task(dir, ['report', '--json']).needsYou.filter((i) => i.person === false).map((i) => Date.parse(i.since)).sort()[0];
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { now: () => new Date(oldest + 2 * 86400000 + 3600000) } }));
+  // The page opens on the Overview (DH-1284), so the Backlog is read at its own address.
+  const body = await readAt(new URL('/p/shop/backlog', await pageUrl(out)).toString());
+  const plain = (html) => html.replace(/<[^>]+>/g, '');
+  const items = (html) => [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => plain(m[1]));
+  const needs = /<section class="needs-you">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
+  assert.deepEqual(items(needs), ['DH-1 waits on human:robert for a decision: Person-Question-Marker', 'DH-4 waits on human:robert for PO approval: Task 4'], 'Needs you lists the person items, each naming who it waits on');
+  const agents = /<section class="agent-queue">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
+  assert.match(plain(agents), /^Waiting on agents 2/, 'a Waiting on agents section counts the agent items');
+  assert.match(plain(agents), /Oldest wait: 2d \(DH-2\)/, 'with the oldest age');
+  assert.deepEqual(items(agents), ['DH-2 waits on claude:coord for a decision: Agent-Question-Marker', 'DH-3 waits on claude:coord for PO approval: Task 3']);
+  assert.ok(body.includes('<span class="counter amber">2 need you</span>'), 'the sidebar counter counts person items');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });

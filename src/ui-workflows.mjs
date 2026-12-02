@@ -171,6 +171,10 @@ function skipWhy(d) {
   return d?.reason ? String(d.reason).replaceAll('_', ' ') : 'skipped';
 }
 
+// A settled or pending script step that is no gate is bookkeeping: hidden from the default graph (DH-1311).
+const SCRIPT = new Set(['exec', 'script', 'bash']);
+const QUIET = new Set(['completed', 'skipped', 'pending']);
+
 export function buildGraph({ definition, events, run, record, now }) {
   const meta = objectMeta(run);
   const defined = (Array.isArray(definition?.nodes) ? definition.nodes : []).filter((n) => isObject(n) && typeof n.id === 'string');
@@ -220,6 +224,8 @@ export function buildGraph({ definition, events, run, record, now }) {
     const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt);
     const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : null);
     const hot = ['failed', 'stopped', 'waiting'].includes(state);
+    const kind = d.node?.kind ?? def.kind ?? null;
+    const gate = gates.has(id) || def.kind === 'approval';
     const reason = state === 'failed' ? String(d.error ?? 'failed, with no error reported')
       : state === 'stopped' ? `the run ${run?.status}${cancel ? ` (${cancel})` : ''} while this step was running`
         : state === 'waiting' ? `waiting for an answer${def.wait?.attention ? ` (${def.wait.attention})` : ''}`
@@ -228,8 +234,7 @@ export function buildGraph({ definition, events, run, record, now }) {
       id, state, hot, reason: reason === null ? null : reason.slice(0, 600),
       round: ROUND.test(id) ? Number(id.match(ROUND)[2]) : null,
       deps: (Array.isArray(def.depends_on) ? def.depends_on : []).filter((x) => typeof x === 'string'),
-      trigger: def.trigger_rule ?? null, when: def.when ?? null, kind: d.node?.kind ?? def.kind ?? null,
-      gate: gates.has(id) || def.kind === 'approval', pass: s.pass ?? null, passDone: s.passDone ?? null, max: s.max ?? def.loop?.max_iterations ?? null,
+      trigger: def.trigger_rule ?? null, when: def.when ?? null, kind, gate, bookkeeping: SCRIPT.has(kind) && !gate && QUIET.has(state), pass: s.pass ?? null, passDone: s.passDone ?? null, max: s.max ?? def.loop?.max_iterations ?? null,
       provider: d.binding?.provider ?? d.provider ?? null,
       model: unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? null,
       effort: d.binding?.effort ?? d.effort ?? null, tokens: isObject(tokens) ? tokens : null,
@@ -239,8 +244,9 @@ export function buildGraph({ definition, events, run, record, now }) {
   return { nodes, differs: Boolean(planned && defined.length && defined.some((n) => !planned.includes(n.id))), fromEvents: !defined.length };
 }
 
-// Longest-path levels; round nodes (`<name>-r<N>`) are grouped by N. A new step or round needs no change here.
-export function layout(nodes) {
+// Longest-path levels over every node, so hidden steps keep the order; round nodes (`<name>-r<N>`) are grouped by N,
+// each group holding its shown `nodes` and `all` its nodes. A new step or round needs no change here.
+export function layout(nodes, shown = () => true) {
   const ids = new Set(nodes.map((n) => n.id));
   const level = new Map(nodes.map((n) => [n.id, 0]));
   for (let i = 0; i < nodes.length; i++) {
@@ -251,10 +257,11 @@ export function layout(nodes) {
   const rounds = new Map();
   const items = [];
   nodes.forEach((n, order) => {
-    if (n.round === null) return items.push({ level: level.get(n.id), order, nodes: [n] });
-    if (!rounds.has(n.round)) { rounds.set(n.round, { level: level.get(n.id), order, round: n.round, nodes: [] }); items.push(rounds.get(n.round)); }
+    if (n.round === null) return shown(n) && items.push({ level: level.get(n.id), order, nodes: [n] });
+    if (!rounds.has(n.round)) { rounds.set(n.round, { level: level.get(n.id), order, round: n.round, nodes: [], all: [] }); items.push(rounds.get(n.round)); }
     const g = rounds.get(n.round);
-    g.nodes.push(n);
+    g.all.push(n);
+    if (shown(n)) g.nodes.push(n);
     g.level = Math.min(g.level, level.get(n.id));
   });
   items.sort((a, b) => a.level - b.level || a.order - b.order);
@@ -278,10 +285,15 @@ const ICON = { completed: '✓', running: '◌', waiting: '⏸', failed: '✕', 
 const SHIELD = '<svg class="shield" viewBox="0 0 16 16" width="13" height="13" aria-label="gate" role="img" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.75 2.75 3.6v3.9c0 3.1 2.2 5.4 5.25 6.75 3.05-1.35 5.25-3.65 5.25-6.75V3.6z"/></svg>';
 const stateIcon = (state) => `<span class="s-icon i-${state}" title="${state}">${ICON[state] ?? '○'}</span>`;
 
-// One node card: status icon, name, duration and cost up front; the rest of the step's facts under `details`.
+// One node card, one line: status icon, name and gate shield, and the reason of a failed, stopped or waiting step.
+// Duration, cost and a quiet reason (a skip cause) are on hover and, with the rest of the step's facts, under `details`.
 function stepCard(n, { consoleUrl, runId }) {
+  const time = n.durationMs === null ? null : duration(n.durationMs);
+  const usd = money(n.cost);
+  const quiet = n.hot ? null : n.reason;
+  const hover = [`duration ${time ?? 'not recorded'}`, `cost ${usd ?? 'not recorded'}`, quiet].filter(Boolean).join(' · ');
   const tok = n.tokens ? esc(`in ${number(n.tokens.input ?? 0)}, out ${number(n.tokens.output ?? 0)}${n.tokens.cacheRead ? `, cache read ${number(n.tokens.cacheRead)}` : ''}`) : dash('the step reported no token counts');
-  const facts = [['provider', esc(n.provider ?? 'none')], ['model', esc(n.model ?? 'none')], ['effort', esc(n.effort ?? 'none')], ['tokens', tok]]
+  const facts = [['duration', time ? esc(time) : dash('the step reported no duration')], ['cost', usd ? esc(usd) : dash('the step reported no cost')], ['provider', esc(n.provider ?? 'none')], ['model', esc(n.model ?? 'none')], ['effort', esc(n.effort ?? 'none')], ['tokens', tok]]
     .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   const flow = [n.deps.length ? `after ${n.deps.join(', ')}` : null, n.trigger ? `trigger ${n.trigger}` : null, n.when ? `when ${n.when}` : null].filter(Boolean).join(' · ');
   const transcript = consoleUrl ? `<a class="transcript" href="${esc(new URL(`console/r/${encodeURIComponent(runId)}?node=${encodeURIComponent(n.id)}`, consoleUrl))}">transcript</a>` : '';
@@ -289,9 +301,9 @@ function stepCard(n, { consoleUrl, runId }) {
     const state = i + 1 <= (n.passDone ?? 0) ? 'completed' : n.state === 'running' ? 'running' : n.state;
     return `<span class="pass-row st-${state}">${stateIcon(state)} Pass ${i + 1}</span>`;
   }).join('')}</div>` : n.kind === 'loop' ? '<p class="pass">loop</p>' : '';
-  return `<li class="step st-${n.state}${n.hot ? ' hot' : ''}" data-node="${esc(n.id)}" data-state="${n.state}"><div class="step-head">${stateIcon(n.state)}<span class="step-name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}</div>
-<p class="step-meta"><span class="dur" title="duration">${n.durationMs === null ? dash('the step reported no duration') : esc(duration(n.durationMs))}</span><span class="cost" title="cost">${n.cost === null ? dash('the step reported no cost') : esc(money(n.cost))}</span></p>${passes}${n.reason ? `<p class="reason">${esc(n.reason)}</p>` : ''}
-<details class="more"><summary>${esc(n.state)}</summary><dl class="facts">${facts}</dl>${flow ? `<p class="flow">${esc(flow)}</p>` : ''}${transcript}</details></li>`;
+  return `<li class="step st-${n.state}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' bookkeeping' : ''}" data-node="${esc(n.id)}" data-state="${n.state}" title="${esc(hover)}"><div class="step-head">${stateIcon(n.state)}<span class="step-name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}</div>
+${passes}${n.hot ? `<p class="reason">${esc(n.reason)}</p>` : ''}
+<details class="more"><summary>${esc(n.state)}</summary><dl class="facts">${facts}</dl>${quiet ? `<p class="why">${esc(quiet)}</p>` : ''}${flow ? `<p class="flow">${esc(flow)}</p>` : ''}${transcript}</details></li>`;
 }
 
 // Steps of one dependency level are one column; columns read left to right with an arrow between them.
@@ -302,9 +314,10 @@ const columns = (nodes, level, link) => {
   return [...cols.entries()].sort((a, b) => a[0] - b[0]).map(([at, col]) => `<ul class="level" data-level="${at}">${col.map((n) => stepCard(n, link)).join('')}</ul>`).join(ARROW);
 };
 
-// `chips` maps a round number to its result chip ({ text, state }), shown in that round's header.
-export function renderGraph(graph, link, chips = new Map()) {
-  const { items, level } = layout(graph.nodes);
+// `chips` maps a round number to its result chip ({ text, state }), shown in that round's header. Bookkeeping steps are
+// drawn only with `all`; a round header counts the drawn steps.
+export function renderGraph(graph, link, chips = new Map(), all = false) {
+  const { items, level } = layout(graph.nodes, all ? undefined : (n) => !n.bookkeeping);
   const out = [];
   let run = [];
   const flush = () => { if (run.length) out.push(columns(run, level, link)); run = []; };
@@ -314,7 +327,7 @@ export function renderGraph(graph, link, chips = new Map()) {
     const counts = {};
     for (const n of item.nodes) counts[n.state] = (counts[n.state] ?? 0) + 1;
     // A round did not run when all its steps were skipped but for a completed round check (`<loop>-check-r<N>`, all_done).
-    const skipped = counts.skipped > 0 && item.nodes.every((n) => n.state === 'skipped' || (n.state === 'completed' && CHECK.test(n.id)));
+    const skipped = item.all.some((n) => n.state === 'skipped') && item.all.every((n) => n.state === 'skipped' || (n.state === 'completed' && CHECK.test(n.id)));
     out.push(`<details class="round${skipped ? ' all-skipped' : ''}"${skipped ? '' : ' open'} data-round="${item.round}"><summary>${skipped ? `Round ${item.round} skipped, not needed` : `Round ${item.round} ${chips.has(item.round) ? `${chip(chips.get(item.round).text, `chip round-chip v-${chips.get(item.round).state}`)} ` : ''}<span class="muted">${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}</span>`}</summary><div class="round-body">${columns(item.nodes, level, link)}</div></details>`);
   }
   flush();
@@ -454,8 +467,15 @@ function split(table, panel, graph) {
 }
 // A run page: the run's step graph with its panel beside it first, then the runs table with the run selected.
 const runSplit = (table, panel, graph) => `<div class="runs-split"><div class="runs-main">${graph}</div>${panel}</div><section class="runs-section"><h2>Runs</h2>${table}</section>`;
-const graphSection = (drawn, summary, ctx, id, chips) => `<section class="graph-section"><h2>Step graph</h2>${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${drawn.events.length || drawn.definition ? renderGraph(summary.graph, { consoleUrl: ctx.consoleUrl, runId: id }, chips) : ''}
+// `href` is the run's page; with `all` every step is drawn, else bookkeeping steps are hidden behind a link to `?steps=all`.
+const graphSection = (drawn, summary, ctx, id, { href, all = false, chips } = {}) => {
+  const shown = drawn.events.length || drawn.definition;
+  const hidden = shown ? summary.graph.nodes.filter((n) => n.bookkeeping).length : 0;
+  const line = !hidden ? '' : all ? `<p class="muted steps-line">All steps shown, the ${hidden} bookkeeping ${hidden === 1 ? 'step' : 'steps'} dashed · <a href="${href}">Hide bookkeeping steps</a></p>`
+    : `<p class="muted steps-line">${hidden} bookkeeping ${hidden === 1 ? 'step' : 'steps'} hidden · <a href="${href}?steps=all">Show all steps</a></p>`;
+  return `<section class="graph-section"><h2>Step graph</h2>${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${line}${shown ? renderGraph(summary.graph, { consoleUrl: ctx.consoleUrl, runId: id }, chips, all) : ''}
 <p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p></section>`;
+};
 
 async function workflowsView(project, ctx) {
   const { journal, recorded, live, active, drawn, drawnById, liveById } = await readRuns(project, ctx);
@@ -470,14 +490,14 @@ async function workflowsView(project, ctx) {
   return `<h1>Workflows ${badge(project.name)}</h1>
 <p class="lead">Run progress, verdicts and resource use of this checkout, read when you load the page; reload to refresh. A settled run's verdict, time, tokens and cost come from the project's run journal and run records; an active run's from Archon. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. ${archonLink(ctx)}</p>
 ${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live)}${drawn.slice(1).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
-${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id)) : table}`;
+${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(first, first.summary, ctx, first.run.id, { href: runHref(project, first.run.id) })) : table}`;
 }
 
 // The result chip of each drawn round, read once from the artifacts folder the run's journal row names (none: no chips).
 const roundChips = (project, row, summary) => (row?.artifacts && summary
   ? roundResults(path.resolve(project.dir, row.artifacts), summary.graph.nodes.map((n) => n.round).filter((n) => n !== null)) : new Map());
 
-async function runView(project, ctx, id, q) {
+async function runView(project, ctx, id, q, all) {
   if (!ID.test(id)) return null;
   const { journal, readRecord, recorded, live, active, cache, drawnById, liveById } = await readRuns(project, ctx);
   const settled = journal.verdicts.filter((v) => v.run === id).map((v) => recordedRow(v, journal, readRecord));
@@ -494,7 +514,7 @@ async function runView(project, ctx, id, q) {
   const graph = live.legacy ? `<section class="graph-section"><h2>Step graph</h2><p class="unavailable">The step graph is unavailable: the console is a 0.14.0 console, which this page does not read. ${archonLink(ctx)}</p></section>`
     : !found ? `<section class="graph-section"><h2>Step graph</h2>${live.unavailable.length ? '<p class="unavailable">The step graph is unavailable; see the notes above.</p>'
       : '<p class="unavailable">Archon does not list this run for this checkout, so no step graph is drawn.</p>'}</section>`
-      : graphSection(drawn, summary, ctx, id, roundChips(project, first, summary));
+      : graphSection(drawn, summary, ctx, id, { href: runHref(project, id), all, chips: roundChips(project, first, summary) });
   const workflow = first?.workflow ?? found?.workflow_name ?? 'Workflow run';
   const title = row?.task ?? first?.task ?? workflow;
   const status = first?.verdict ?? found?.status;
@@ -577,7 +597,7 @@ details.round.all-skipped{opacity:.55;border-style:dashed}details.round.all-skip
 .step{width:200px;padding:7px 10px;background:var(--panel);border:1px solid var(--line);border-radius:9px;font-size:12px}
 .step-head{display:flex;gap:6px;align-items:center}.step-name{font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;overflow-wrap:anywhere}
 .s-icon{flex:none;width:14px;text-align:center;font-weight:700}.gate{margin-left:auto;display:inline-flex;color:var(--muted)}
-.step-meta{display:flex;gap:12px;margin:3px 0 0 20px;color:var(--muted);white-space:nowrap}
+.step.bookkeeping{border-style:dashed}.steps-line{margin:0 0 10px}
 .st-completed.step{background:#f0fdf4;border-color:#bbf7d0}.st-completed>.s-icon,.i-completed{color:#15803d}
 .st-running.step,.st-waiting.step{background:var(--accent-soft);border-color:var(--accent)}.i-running,.i-waiting{color:var(--accent)}
 .st-skipped.step,.st-pending.step{opacity:.7}.i-failed,.i-stopped{color:#b91c1c}
@@ -587,7 +607,7 @@ details.round.all-skipped{opacity:.55;border-style:dashed}details.round.all-skip
 .more{margin:4px 0 0 20px}.more summary{cursor:pointer;color:var(--muted)}
 .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px;margin:6px 0 0}.facts div{min-width:0}
 .facts dt{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}
-.reason{margin:5px 0 0;font-weight:600;overflow-wrap:anywhere}.flow{margin:6px 0 0;color:var(--muted);font-size:11px}
+.reason{margin:5px 0 0;font-weight:600;overflow-wrap:anywhere}.flow,.why{margin:6px 0 0;color:var(--muted);font-size:11px}
 @media (prefers-color-scheme: dark){.v-passed,.v-completed{background:#12301e;color:#86efac}.v-blocked,.v-failed{background:#3a1616;color:#fca5a5}.st-completed.step{background:#11251a;border-color:#1f5133}.step.hot{background:#2a1414}}
 .task-runs{list-style:none;margin:0 0 8px;padding:0}.task-runs li{padding:4px 0}
 `;
@@ -604,7 +624,7 @@ export const WORKFLOWS_VIEW = {
     if (project.error) return errorView(project, project.error);
     const q = String(query?.get('q') ?? '').slice(0, 200);
     const body = parts.length === 3 ? await workflowsView(project, ctx)
-      : artifact ? runArtifact(project, parts[4], parts.slice(6), q, ctx.now) : await runView(project, ctx, parts[4], q);
+      : artifact ? runArtifact(project, parts[4], parts.slice(6), q, ctx.now) : await runView(project, ctx, parts[4], q, query?.get('steps') === 'all');
     if (body === null) throw new Error('No such run.');
     return body;
   },

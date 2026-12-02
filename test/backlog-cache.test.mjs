@@ -287,6 +287,22 @@ describe('ledger cache', () => {
     none(second.cmds, GATES);
   });
 
+  test('a report after a writing read answers its gate questions from the cache and changes no cache file (DH-1340)', () => {
+    const { project } = fixtures.at('DONE');
+    counted(project, ['status', 'DH-1', '--json', ...NOW]);
+    const files = () => Object.fromEntries(fs.readdirSync(cacheDir(project)).sort().map((f) => [f, fs.readFileSync(path.join(cacheDir(project), f), 'utf8')]));
+    const before = files();
+    const warm = counted(project, ['report', '--json', '--no-fetch', ...NOW]);
+    assert.deepEqual(warm.cmds.filter((c) => ['merge-base', 'patch-id'].includes(c)), []);
+    assert.deepEqual(files(), before);
+    // Without a cache the report asks git, prints the same and creates no cache folder.
+    fs.rmSync(cacheRoot(project), { recursive: true, force: true });
+    const cold = counted(project, ['report', '--json', '--no-fetch', ...NOW]);
+    assert.ok(cold.cmds.includes('merge-base'), cold.cmds.join(' '));
+    assert.equal(warm.out, cold.out);
+    assert.equal(fs.existsSync(cacheRoot(project)), false);
+  });
+
   test('an ancestry question that failed on a missing object is asked again once the object is present', () => {
     const { root, remote, project } = fixtures.at('VERIFY');
     // Another clone integrates and records verify; this clone has not fetched main, so it lacks the integrated commit.

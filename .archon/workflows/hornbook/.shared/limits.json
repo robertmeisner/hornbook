@@ -22,7 +22,7 @@
         "samples": 20
       },
       "grill-risk-r1": {
-        "usd": 0.64,
+        "usd": 0.67,
         "samples": 14
       },
       "synthesize-r1": {
@@ -89,7 +89,7 @@
     "hornbook-integrate": {},
     "hornbook-recheck": {
       "review": {
-        "usd": 1.19,
+        "usd": 1.17,
         "samples": 20
       }
     },

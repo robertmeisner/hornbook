@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.311 c772fd5a4d1ba6594db86b4a915b89219636d12b52657aa0b689750ca8f4700d
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.312 31b0d35676432e2b8e9bf10d943f60e87048483f8bc0eed0ee3b1db8dd1e1879
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-groom "$ARGUMENTS"
 
   - id: load
@@ -207,7 +207,7 @@ nodes:
           items: { type: string }
       required: [findings, observations, rechecked]
       additionalProperties: false
-    maxBudgetUsd: 0.64
+    maxBudgetUsd: 0.67
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
@@ -1119,7 +1119,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.311 c772fd5a4d1ba6594db86b4a915b89219636d12b52657aa0b689750ca8f4700d
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.312 31b0d35676432e2b8e9bf10d943f60e87048483f8bc0eed0ee3b1db8dd1e1879
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

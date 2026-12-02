@@ -2304,7 +2304,8 @@ function approved(outDir) {
 
 // DH-1247: every entry of test-changes.json is named in the advice of the latest review with `criterion #<n>` or a test
 // path (the path of a test file as `isTestPath` knows it, with or without :line); an unnamed entry is refused.
-// shortcut: an advice item names an entry when it holds the id as a word, not when it says the right thing; the reviewer judges that.
+// An advice item names an entry by its `id` field (DH-1343) or by holding the id as a word in its text.
+// shortcut: an advice item names an entry when it holds the id, not when it says the right thing; the reviewer judges that.
 function testChanges(outDir) {
   const file = path.join(outDir, 'test-changes.json');
   const findings = fs.existsSync(file) ? readJson(file).findings ?? [] : [];
@@ -2313,7 +2314,7 @@ function testChanges(outDir) {
   const last = fs.existsSync(dir) ? fs.readdirSync(dir).sort().pop() : null;
   const advice = last ? readJson(path.join(dir, last)).advice ?? [] : [];
   const covered = (text) => /criterion #\d+/i.test(text) || (text.match(/[\w@./-]+\.[\w]+|[\w@./-]+\//g) ?? []).some(isTestPath);
-  const missing = findings.filter((x) => !advice.some((a) => typeof a.text === 'string' && new RegExp(`(?<![\\w-])${x.id}(?![\\w-])`).test(a.text) && covered(a.text)));
+  const missing = findings.filter((x) => !advice.some((a) => typeof a.text === 'string' && (a.id === x.id || new RegExp(`(?<![\\w-])${x.id}(?![\\w-])`).test(a.text)) && covered(a.text)));
   if (missing.length) die(`test changes: ${missing.length} not named in the last review's advice with criterion #<n> or a test path: ${missing.map((x) => `${x.id} ${x.kind} ${x.path}:${x.line}`).join('; ')}`);
   console.log(`test changes: ${findings.length} named in the review advice`);
 }

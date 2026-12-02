@@ -2,7 +2,7 @@
 // (`/overview`): what needs a person, what runs now and what landed today. Needs you and Landed today come from the
 // `hb task report` read the page makes at start; Running now from the bounded console read and the run journal the
 // Workflows view uses. It shows no question text and offers no action: decisions are made in chat.
-import { errorView, listArgs } from './ui-backlog.mjs';
+import { errorView, fold, listArgs } from './ui-backlog.mjs';
 import { badge, chip, escapeHtml as esc, problems, table, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal } from './ui-workflows.mjs';
@@ -37,13 +37,12 @@ async function overviewView(projects, ctx, all, read) {
   const runs = await Promise.all(readable.map((p) => running(p, ctx)));
   const runRows = runs.flatMap((r) => r.rows);
   const done = (await Promise.all(readable.map((p) => landed(p, read)))).flat();
-  const half = Math.ceil(done.length / 2);
   const needs = readable.flatMap((p) => (p.needsYou ?? []).map((item) => needsCard(p, item)));
   return `<h1>Overview</h1>
 <p class="lead">Decisions, active runs and landed work${all ? ' across projects' : ''}.</p>
 ${problems(unread)}<section class="ov-panel ov-needs"><h2>Needs you</h2>${needs.length ? `<ul class="ov-cards">${needs.join('')}</ul>` : '<p class="empty">Nothing needs you.</p>'}</section>
 <section class="ov-panel ov-running"><h2>Running now</h2>${problems(runs.flatMap((r) => r.notes))}${runRows.length ? table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join('')) : '<p class="empty">Nothing running.</p>'}</section>
-<section class="ov-panel ov-landed"><h2>Landed today ${badge(done.length)}</h2>${done.length ? `<div class="ov-split">${[done.slice(0, half), done.slice(half)].filter((h) => h.length).map((h) => table('ov-table', ['Task', 'Title'], h.join(''))).join('')}</div>` : '<p class="empty">Nothing landed today.</p>'}</section>`;
+<section class="ov-panel ov-landed"><h2>Landed today ${badge(done.length)}</h2>${done.length ? fold(done, (html) => table('ov-table', ['Task', 'Title'], html)) : '<p class="empty">Nothing landed today.</p>'}</section>`;
 }
 
 const OVERVIEW_STYLE = `
@@ -53,7 +52,6 @@ const OVERVIEW_STYLE = `
 .ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .ov-tag{padding:1px 8px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600}
 .ov-card .task-link{font-size:15px;font-weight:700;text-decoration:none}
-.ov-split{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 24px}
 table.ov-table{width:100%;border-collapse:collapse;font-size:14px}
 table.ov-table th,table.ov-table td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}
 table.ov-table th{font-size:13px;font-weight:600;color:var(--muted)}
@@ -63,7 +61,7 @@ table.ov-table .task-link{font-weight:650;text-decoration:none}
 export const OVERVIEW_VIEW = {
   id: 'overview', label: 'Overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
   icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
-  help: '<strong>Overview</strong> shows waiting decisions, active runs and tasks landed today.',
+  help: '<strong>Overview</strong> shows waiting decisions, active runs and tasks landed today, the first 8 shown and the rest folded.',
   // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.
   route: ({ project, parts, ctx, projects, read }) => {
     if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read);

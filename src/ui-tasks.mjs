@@ -2,6 +2,7 @@
 // with its stable id link, title, stage chip and why it waits, beside one task's detail pane: the task a stable address
 // `/p/<project>/task/<id>` names, else the first task that needs a person. The list is one `list` read; the pane reads the
 // task with `show`, its code-subject findings and its receipt history, all at the page's pinned ledger revision.
+import { allDoneLink, byOrdinalDesc } from './ui-board.mjs';
 import { renderMarkdown } from './ui-documents.mjs';
 import { FOLD_AT, errorView, fold, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
@@ -87,9 +88,13 @@ ${taskRuns(project, show.id, ctx)}
 </div>`;
 }
 
+// The finished stages, whose groups show only their newest FOLD_AT rows unless the page asks for all (DH-1342).
+const FINISHED = new Set(['DONE', 'CLOSED']);
+
 // project: { key, name, ledger, needsYou }; read: the list and pane reads, from memory; selected: a task id or null (the
-// first task that needs a person); ctx: the page context the workflow-runs card reads.
-export function tasksView(project, { read, selected, ctx }) {
+// first task that needs a person); ctx: the page context the workflow-runs card reads; allDone: every finished row
+// (`?done=all`); here: the page's path, which the link to all finished rows extends.
+export function tasksView(project, { read, selected, ctx, allDone = false, here = `/p/${encodeURIComponent(project.key)}/tasks` }) {
   const needs = project.needsYou ?? [];
   const tasks = read(listArgs(project)).tasks ?? [];
   const id = selected ?? needs[0]?.id ?? null;
@@ -99,11 +104,18 @@ export function tasksView(project, { read, selected, ctx }) {
     const reason = cut(waitingReason(t, needs));
     return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${taskLink(project.key, t.id)}<span class="row-title">${esc(t.title ?? '')}</span><span class="stage-chip" data-stage="${esc(t.stage)}">${esc(t.stage)}</span>${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
+  // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
+  const rowsOf = (stage, items) => {
+    if (allDone || !FINISHED.has(stage) || items.length <= FOLD_AT) return fold(items.map(row), (html) => `<ul class="task-rows">${html}</ul>`, items.findIndex((t) => t.id === id) >= FOLD_AT);
+    const shown = items.filter((t, i) => i < FOLD_AT || t.id === id);
+    return `<ul class="task-rows">${shown.map(row).join('')}${allDoneLink(here, items.length)}</ul>`;
+  };
   // Done is folded unless it holds the selected task, so a long history does not push the open work away; inside a
   // group the rows past the first FOLD_AT fold too, open when they hold the selected task.
-  const list = [...groups].filter(([, items]) => items.length).map(([stage, items]) =>
-    `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${
-      fold(items.map(row), (html) => `<ul class="task-rows">${html}</ul>`, items.findIndex((t) => t.id === id) >= FOLD_AT)}</details>`).join('');
+  const list = [...groups].filter(([, items]) => items.length).map(([stage, all]) => {
+    const items = FINISHED.has(stage) ? [...all].sort(byOrdinalDesc) : all;
+    return `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
+  }).join('');
   const pane = id ? taskPane(project, id, read, ctx)
     : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
   return `<div class="tasks-view">
@@ -116,8 +128,8 @@ export function tasksView(project, { read, selected, ctx }) {
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> lists the selected project's tasks by stage, each with why it waits, beside one task's description, open questions, criteria, open findings, review advice and receipt history; a task's stable address opens it there.",
-  route: async ({ project, parts, ctx, read }) => {
+  help: "<strong>Tasks</strong> lists the selected project's tasks by stage, each with why it waits, beside one task's description, open questions, criteria, open findings, review advice and receipt history; Done shows its newest 8 rows with a link to all.",
+  route: async ({ project, parts, query, ctx, read }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const id = parts[2] === 'tasks' && parts.length === 3 ? null
       : parts[2] === 'task' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]) ? parts[3] : undefined;
@@ -126,6 +138,7 @@ export const TASKS_VIEW = {
     // No id selects the first task that needs a person.
     const shown = id ?? project.needsYou?.[0]?.id ?? null;
     const reads = [listArgs(project), ...(shown ? paneArgs(project, shown) : [])];
-    return tasksView(project, { read: await fromMemory(project, read, reads), selected: shown, ctx });
+    const here = `/p/${encodeURIComponent(project.key)}/${id ? `task/${encodeURIComponent(id)}` : 'tasks'}`;
+    return tasksView(project, { read: await fromMemory(project, read, reads), selected: shown, ctx, allDone: query?.get('done') === 'all', here });
   },
 };

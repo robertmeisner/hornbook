@@ -2,7 +2,7 @@
 // exact markup the views wrote by hand before, so the pages stay as they were.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { STAGES, badge, bar, byStage, card, chip, escapeHtml, problems, stableLink, table, taskLink } from '../src/ui-components.mjs';
+import { STAGES, ago, badge, bar, byStage, card, chip, dash, details, escapeHtml, fold, problems, stableLink, table, taskLink } from '../src/ui-components.mjs';
 
 const HOSTILE = '<script>"&';
 const SAFE = '&lt;script&gt;&quot;&amp;';
@@ -51,4 +51,34 @@ test('byStage groups tasks in stage order and keeps an unknown stage after the k
   assert.deepEqual([...groups.keys()], [...STAGES, 'ODD']);
   assert.deepEqual(groups.get('IDEA').map((t) => t.id), ['c']);
   assert.deepEqual(groups.get('READY'), []);
+});
+
+// DH-1319: the readability helpers the views share: relative times, a dash for an absent value and folded long lists.
+test('ago gives a relative time with the full ISO time in its title', () => {
+  const now = Date.parse('2026-12-01T12:00:00.000Z');
+  const at = (ms) => new Date(now - ms).toISOString();
+  for (const [ms, text] of [[5 * 60_000, '5 min ago'], [3 * 3_600_000, '3 h ago'], [2 * 86_400_000, '2 d ago']]) {
+    const iso = at(ms);
+    const html = ago(iso, now);
+    assert.match(html, new RegExp(`>${text}<`), `${ms} ms before now reads ${text}: ${html}`);
+    assert.ok(html.includes(`title="${iso}"`), `the title holds the full time: ${html}`);
+  }
+  assert.match(ago('not a time', now), /class="dash"/, 'an unreadable time is a dash');
+  escaped(ago(HOSTILE, now), 'ago');
+});
+
+test('dash holds its reason in the title, details is closed and fold shows 8 rows and the rest behind Show N more', () => {
+  assert.equal(dash('not recorded yet'), '<span class="dash" title="not recorded yet">—</span>');
+  escaped(dash(HOSTILE), 'dash');
+  assert.equal(details('More', '<p>x</p>'), '<details class="more"><summary>More</summary><p>x</p></details>');
+  escaped(details(HOSTILE, ''), 'details summary');
+  const items = Array.from({ length: 30 }, (_, n) => n);
+  const html = fold(items, (n) => `<li>row ${n}</li>`);
+  const open = html.slice(0, html.indexOf('<details'));
+  assert.equal(open.match(/<li>/g).length, 8, 'eight rows show');
+  assert.equal(html.match(/<details/g).length, 1, 'one details element');
+  const rest = html.slice(html.indexOf('<details'));
+  assert.ok(rest.includes('<summary>Show 22 more</summary>'), rest);
+  assert.equal(rest.match(/<li>/g).length, 22, 'the other 22 rows are inside it');
+  assert.equal(fold([1, 2], (n) => `<li>${n}</li>`), '<li>1</li><li>2</li>', 'a short list is not folded');
 });

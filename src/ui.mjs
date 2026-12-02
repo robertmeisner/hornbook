@@ -99,7 +99,7 @@ const send = (res, status, body, method) => {
 const PAGE_IDS = ['task', 'decision'];
 
 // DH-1259: the top bar's running counter: the active runs of every named project from one console read, bounded by
-// `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter reads `running unknown`, when
+// `countMs` and reused for 15 seconds so a page load stays fast. It is null, and the counter is a muted dash saying why, when
 // the console cannot be read, and that null is never reused (DH-1271); a project with no registered codebase counts none.
 const COUNT_REUSE_MS = 15000;
 function runningCount(state) {

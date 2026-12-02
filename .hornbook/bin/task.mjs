@@ -102,10 +102,27 @@ function load(opts) {
       throw new Error(`the requested ledger snapshot is outside the history of ${routeName()}/${BRANCH}`);
     }
   }
-  const [files, order] = ledgerFiles(readLedger(call.project, commit, cache()));
-  const model = buildModel(files, order);
+  const { files, model } = keptModel(commit) ?? built(commit);
   if (['list', 'status', 'next', 'claim'].includes(call.cmd) && model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
   return Object.assign(wrap(model, commit, opts), { files });
+}
+
+function built(commit) {
+  const [files, order] = ledgerFiles(readLedger(call.project, commit, cache()));
+  const base = { commit, project: call.project, route: call.route.key ?? null, files, model: buildModel(files, order) };
+  if (!keepsModel()) return base;
+  kept = base;
+  return { files, model: { ...base.model } };
+}
+
+// DH-1324: the hb ui reader worker passes keepModel, so its reads of one ledger commit build the model once. A write, any
+// other command or another commit, project or route builds afresh; each read wraps its own copy of the kept model.
+const PAGE_READS = new Set(['list', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show']);
+let kept = null;
+const keepsModel = () => !!call.keepModel && (PAGE_READS.has(call.cmd) || PAGE_READS.has(`${call.cmd} ${call.sub}`));
+function keptModel(commit) {
+  if (!keepsModel() || kept?.commit !== commit || kept.project !== call.project || kept.route !== (call.route.key ?? null)) return null;
+  return { files: kept.files, model: { ...kept.model } };
 }
 
 function wrap(model, commit, opts) {
@@ -4502,8 +4519,8 @@ function helpOf(sub) {
 
 // Starts a call: options give the project, the environment, the working directory and optional writers.
 // live: the tasks of the project's runs that have not ended, which hb passes in-process for direct; never read from the environment.
-function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live } = {}) {
-  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr }, status: 0, store: null, cmd: null, live };
+function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live, keepModel } = {}) {
+  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr }, status: 0, store: null, cmd: null, live, keepModel };
   setGitEnv(env);
   clearRefs();
 }
@@ -4516,6 +4533,7 @@ function prepare(args, sync) {
   if (opts.help) { out('stdout', `${helpOf(opts._[0]) ?? HELP}\n`); return null; }
   for (const k of ['file', 'out', 'proposal', 'artifacts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
   const cmd = call.cmd = opts._.shift();
+  call.sub = opts._[0];
   // help is asked for, not a mistake: it exits 0; help <command> prints that command alone.
   if (cmd === 'help') {
     const one = opts._[0] === undefined ? HELP : helpOf(opts._[0]);

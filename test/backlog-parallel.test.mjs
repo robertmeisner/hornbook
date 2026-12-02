@@ -190,9 +190,10 @@ describe('the task script', () => {
     assert.deepEqual(p.tasks[0].shared, ['docs/guide.md', 'README.md'].map((f) => ({ path: f, with: a })));
     // DH-1356: a task on the same source file as a claim in flight is skipped, like one on an exclusive file.
     const srcRefusal = `${src} paths overlap ${a}, claimed by codex:w1: src/a.mjs (${src}) and src/a.mjs (${a})`;
+    // Skipped tasks follow proposal order, where the smaller Src comes first.
     assert.deepEqual(p.skipped, [
-      { id: pkg, reason: `${pkg} paths overlap ${a}, claimed by codex:w1: package.json (${pkg}) and package.json (${a})` },
       { id: src, reason: srcRefusal },
+      { id: pkg, reason: `${pkg} paths overlap ${a}, claimed by codex:w1: package.json (${pkg}) and package.json (${a})` },
     ]);
     // The line gives why the task is proposed: its unblocks count, its priority (none here) and its run-text size in k.
     const k = (p.tasks[0].chars / 1000).toFixed(1);

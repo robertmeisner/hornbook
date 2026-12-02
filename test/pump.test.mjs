@@ -1617,12 +1617,13 @@ function conflictLanes(preps) {
   Object.assign(p.io, {
     status: (id) => ({ stage: 'VERIFY', condition: null, reviewedHead: heads[id] }),
     verifying: () => verify.map((id) => ({ id, condition: null })),
-    lane(sub) {
+    lane(sub, tasks = []) {
       p.calls.push(`lane ${sub}`);
       if (sub === 'status') return { lane: null };
       if (sub === 'prep') {
-        const conflictAt = preps.shift();
-        return { ok: false, steps: [{ task: 'DH-1', reviewedHead: heads['DH-1'] }], missing: ['DH-5'], conflicts: [{ task: 'DH-5', files: ['app.mjs'], record: '/lanes/conflict-DH-5.md', at: conflictAt }], lines: ['DH-5: left out: app.mjs conflicts with the lane'] };
+        const steps = [{ task: 'DH-1', reviewedHead: heads['DH-1'] }];
+        if (!tasks.includes('DH-5')) return { ok: true, steps, missing: [], conflicts: [], lines: [] };
+        return { ok: false, steps, missing: ['DH-5'], conflicts: [{ task: 'DH-5', files: ['app.mjs'], record: '/lanes/conflict-DH-5.md', at: preps.shift() }], lines: ['DH-5: left out: app.mjs conflicts with the lane'] };
       }
       if (sub === 'check') return { ok: true, lines: [] };
       if (sub === 'land') return { ok: true, tasks: ['DH-1'], integration: 'main', integrated: 'f'.repeat(40), lines: [] };
@@ -1643,6 +1644,7 @@ test('start: a task a landed lane left out with a conflict gets one hornbook-con
   await cycle();
   assert.deepEqual(p.calls.filter((c) => c.startsWith('lane ') && c !== 'lane status'), ['lane prep', 'lane check', 'lane land']);
   assert.equal(repairs().length, 1, p.lines.join('\n'));
+  await cycle();
   await cycle();
   assert.equal(repairs().length, 1, p.lines.join('\n'));
 });

@@ -30,9 +30,10 @@ const TASKS_STYLE = `
 @media (max-width:1100px){.tasks-view{grid-template-columns:1fr}.task-list{position:static;max-height:none}}
 `;
 
-// The Needs you item as one sentence when the task has one, else its condition, else its claimant.
-function waitingReason(task, needs) {
-  const item = needs.find((n) => n.id === task.id);
+// The waiting item as one sentence naming whom it waits on when the task has one (a person's or an agent's, DH-1318),
+// else its condition, else its claimant.
+function waitingReason(task, waiting) {
+  const item = waiting.find((n) => n.id === task.id);
   return item ? needsText(item) : task.condition || (task.claimant ? `claimed by ${task.claimant}` : '');
 }
 
@@ -74,16 +75,17 @@ ${taskRuns(project, show.id, ctx)}
 </div>`;
 }
 
-// project: { key, name, ledger, needsYou }; read: the page's pinned task read; selected: a task id or null (the first
-// task that needs a person); ctx: the page context the workflow-runs card reads.
+// project: { key, name, ledger, needsYou, agentQueue }; read: the page's pinned task read; selected: a task id or null
+// (the first task that needs a person, never an agent's); ctx: the page context the workflow-runs card reads.
 export function tasksView(project, { read, selected, ctx }) {
   const needs = project.needsYou ?? [];
+  const waiting = [...needs, ...(project.agentQueue ?? [])];
   const tasks = read(['list', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
   const id = selected ?? needs[0]?.id ?? null;
   const groups = byStage(tasks);
   const row = (t) => {
     const on = t.id === id;
-    const reason = cut(waitingReason(t, needs));
+    const reason = cut(waitingReason(t, waiting));
     return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${taskLink(project.key, t.id)}<span class="row-title">${esc(t.title ?? '')}</span><span class="stage-chip" data-stage="${esc(t.stage)}">${esc(t.stage)}</span>${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
   // Done is folded unless it holds the selected task, so a long history does not push the open work away; inside a

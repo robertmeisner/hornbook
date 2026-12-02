@@ -16,7 +16,7 @@ import { boxFor, fakeConsole, fakeEnd, helpWordProblems, install, optionsFor, ou
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
-import { readProject } from '../src/ui-project.mjs';
+import { readProject, splitWaiting } from '../src/ui-project.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
@@ -320,11 +320,12 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   const body = await readPage(url);
   const needs = body.slice(body.indexOf('<section class="needs-you">'), body.indexOf('</section>', body.indexOf('<section class="needs-you">')));
   const needsText = needs.replace(/<[^>]+>/g, '');
-  assert.ok(needsText.includes('DH-2 waits for acceptance by the owner: Task 2'), 'the ACCEPTANCE task waits for acceptance');
-  assert.ok(needsText.includes('DH-3 waits for PO approval: Task 3'), 'the refined task waits for PO approval');
+  // DH-1318: each item names whom it waits on.
+  assert.ok(needsText.includes('DH-2 waits on human:robert for acceptance: Task 2'), 'the ACCEPTANCE task waits for acceptance');
+  assert.ok(needsText.includes('DH-3 waits on human:robert for PO approval: Task 3'), 'the refined task waits for PO approval');
   // DH-1320: a decision item is one sentence naming the task, the question and who answers it.
   const decision = /<li>(<a class="needs-task"[^>]*>DH-4<\/a>[\s\S]*?)<\/li>/.exec(needs)?.[1] ?? '';
-  assert.equal(decision.replace(/<[^>]+>/g, ''), 'DH-4 waits for a decision from the owner or PO: Material-Question-Marker', 'the decision card is one plain sentence');
+  assert.equal(decision.replace(/<[^>]+>/g, ''), 'DH-4 waits on human:robert for a decision: Material-Question-Marker', 'the decision card is one plain sentence');
   assert.match(needs, /Decisions are made in chat/, 'the page says decisions happen in chat');
   // DH-1320: the instruction meant for agents is not on the Backlog, Board or Tasks page.
   for (const route of ['/p/shop/backlog', '/p/shop/board', '/p/shop/tasks', '/p/shop/task/DH-4']) {
@@ -355,6 +356,14 @@ const waitingFixture = () => snapshot('ui-waiting', () => {
   refine(project, 'DH-3', 'human:robert', { po: 'claude:coord' });
   for (const id of ['DH-3', 'DH-4']) task(project, ['record', id, 'grill', '--file', clean], { as: 'claude:reviewer' });
   return p;
+});
+
+test('the report items split once: a flagless or person item needs you, a person: false item joins the agent queue', () => {
+  const items = [{ id: 'DH-1', outcome: 'Acceptance', result: 'One' }, { id: 'DH-2', outcome: 'PO approval', result: 'Two', waitsOn: 'human:robert', person: true },
+    { id: 'DH-3', outcome: 'Decision', result: 'Three', waitsOn: 'claude:coord', person: false }, { id: 'DH-4', outcome: 'PO approval', result: 'Four', waitsOn: 'claude:coord', person: false }];
+  const { needsYou, agentQueue } = splitWaiting(items);
+  assert.deepEqual(needsYou.map((i) => i.id), ['DH-1', 'DH-2'], 'an item with no flag, from an older task script, still needs a person');
+  assert.deepEqual(agentQueue.map((i) => i.id), ['DH-3', 'DH-4']);
 });
 
 test('Needs you and the counter hold only what waits on a person; Waiting on agents lists the rest with the oldest age', async (t) => {

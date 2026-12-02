@@ -101,12 +101,18 @@ export function loadProject(project) {
   const report = taskJson(project, ['report']);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   project.ledger = report.ledger;
-  project.needsYou = report.needsYou ?? [];
+  Object.assign(project, splitWaiting(report.needsYou ?? []));
+}
+
+// DH-1318: the report's waiting items, split once for every view: `needsYou` holds what waits on a person (an item with
+// no `person` flag, from an older task script, counts as one), `agentQueue` what waits on an agent.
+export function splitWaiting(items) {
+  return { needsYou: items.filter((i) => i.person !== false), agentQueue: items.filter((i) => i.person === false) };
 }
 
 // The native selected-project read: the same verified script, refresh and pinned revision the page uses.
 export function readProject(project) {
   const one = { dir: project };
   loadProject(one);
-  return { ledger: one.ledger, needsYou: one.needsYou };
+  return { ledger: one.ledger, needsYou: one.needsYou, agentQueue: one.agentQueue };
 }

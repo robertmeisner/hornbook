@@ -10,7 +10,7 @@ import { idleLine, isIdle, taskRunStates } from './ui-workflows.mjs';
 
 const ORDER = [...STAGES, 'CLOSED'];
 const ENDED = new Set(['DONE', 'CLOSED']);
-const W = 230, H = 96, GAP_X = 90, GAP_Y = 14, HEAD = 34, LINE = 34;
+const W = 230, H = 96, GAP_X = 90, GAP_Y = 14, HEAD = 34, LINE = 34, EH = 48;
 const RUN = { running: 'run in progress', waiting: 'waits on a decision' };
 const KINDS = [['parent', 'Parent and child'], ['dependency', 'Depends on / blocks'], ['related', 'Related (references)']];
 // DH-1380: the link ends on one side of a card step down from its top in drawing order, so their labels never share a
@@ -21,7 +21,8 @@ const cut = (text, max = LINE) => (text.length > max ? `${text.slice(0, max - 1)
 
 // The nodes and edges `show` and `focus` keep, with the link targets that are not on the ledger named. `tasks` are list
 // rows; an edge runs from the task that records the link: child to parent, dependent to dependency, referrer to target.
-export function connections(tasks, { show = null, focus = null } = {}) {
+// DH-1394: with `finished`, `ended` holds the hidden tasks a selection could light and `endedEdges` the links they add.
+export function connections(tasks, { show = null, focus = null, finished = false } = {}) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const edges = [];
   const missing = [];
@@ -43,11 +44,25 @@ export function connections(tasks, { show = null, focus = null } = {}) {
     for (const e of edges) if (e.from === focus || e.to === focus) near.add(e.from === focus ? e.to : e.from);
     shown = new Set([...near].filter((id) => shown.has(id) || id === focus));
   }
+  // The tasks left out that a shown task links to either way, then onward over parent and dependency links among them.
+  const pool = new Set();
+  for (const todo = finished ? [...shown] : []; todo.length;) {
+    const id = todo.pop();
+    for (const e of edges) {
+      const other = e.from === id ? e.to : e.to === id ? e.from : null;
+      if (other === null || shown.has(other) || pool.has(other) || (e.kind === 'related' && !shown.has(id))) continue;
+      pool.add(other);
+      todo.push(other);
+    }
+  }
+  const drawn = (id) => shown.has(id) || pool.has(id);
   return {
     nodes: tasks.filter((t) => shown.has(t.id)),
     edges: edges.filter((e) => shown.has(e.from) && shown.has(e.to)),
     missing: missing.filter((m) => shown.has(m.from)).map((m) => m.text),
     problem,
+    ended: tasks.filter((t) => pool.has(t.id)),
+    endedEdges: edges.filter((e) => (pool.has(e.from) || pool.has(e.to)) && drawn(e.from) && drawn(e.to)),
   };
 }
 
@@ -65,9 +80,16 @@ function node(key, t, run, x, y) {
     + '</a>';
 }
 
+// DH-1394: a finished task's compact card, hidden until a selection lights it; no data-stage, so no stage hook keys on it.
+function endedCard(key, t, x, y) {
+  const name = `${t.id}: ${t.title ?? ''}`;
+  return `<a class="node ended" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(t.id)}" data-id="${esc(t.id)}" data-ended="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
+    + `<rect class="node-box" width="${W}" height="${EH}" rx="8"/><text class="node-id" x="14" y="20">${esc(t.id)}</text><text class="node-title" x="14" y="38">${esc(cut(t.title ?? ''))}</text></a>`;
+}
+
 // One edge between two placed nodes: a curve from side to side, its end labels for a dependency, and a title. `slot`
-// gives the next free height on one side of a card.
-function edge(e, at, slot) {
+// gives the next free height on one side of a card; `cls` adds a class.
+function edge(e, at, slot, cls = '') {
   const a = at.get(e.from), b = at.get(e.to);
   const same = a.x === b.x;
   const right = same || b.x > a.x;
@@ -78,26 +100,46 @@ function edge(e, at, slot) {
   const title = e.kind === 'parent' ? `${e.to} is the parent of ${e.from}` : e.kind === 'dependency' ? `${e.from} depends on ${e.to}; ${e.to} blocks ${e.from}` : `${e.from} references ${e.to}`;
   const label = (x, y, out, text) => `<text class="edge-end" x="${x + (out ? 4 : -4)}" y="${y - 5}" text-anchor="${out ? 'start' : 'end'}">${text}</text>`;
   const ends = e.kind === 'dependency' ? label(x1, y1, right, 'depends on') + label(x2, y2, same || !right, 'blocks') : '';
-  return `<g class="edge edge-${e.kind}" data-from="${esc(e.from)}" data-to="${esc(e.to)}"><title>${esc(title)}</title><path d="${d}" marker-end="url(#arrow-${e.kind})"/>${ends}</g>`;
+  return `<g class="edge edge-${e.kind}${cls}" data-from="${esc(e.from)}" data-to="${esc(e.to)}"><title>${esc(title)}</title><path d="${d}" marker-end="url(#arrow-${e.kind})"/>${ends}</g>`;
 }
 
 // The diagram: one column per stage that holds a shown node, nodes in list order, edges under the nodes.
-function diagram(key, name, nodes, edges, run) {
+function diagram(key, name, nodes, edges, run, ended = [], endedEdges = []) {
   const stages = [...ORDER, ...new Set(nodes.map((t) => t.stage).filter((s) => !ORDER.includes(s)))];
   const columns = stages.map((stage) => [stage, nodes.filter((t) => t.stage === stage)]).filter(([, list]) => list.length);
   const at = new Map();
   const cols = columns.map(([stage, list], c) => {
     const x = c * (W + GAP_X);
-    const placed = list.map((t, r) => { const y = HEAD + r * (H + GAP_Y); at.set(t.id, { x, y }); return node(key, t, run, x, y); }).join('');
+    const placed = list.map((t, r) => { const y = HEAD + r * (H + GAP_Y); at.set(t.id, { x, y, h: H }); return node(key, t, run, x, y); }).join('');
     return `<g class="stage-column" data-stage="${esc(stage)}"><text class="column-head" x="${x}" y="18">${esc(stage)} · ${list.length}</text>${placed}</g>`;
   });
   const width = columns.length * (W + GAP_X) - GAP_X + 70;
   const height = HEAD + Math.max(...columns.map(([, list]) => list.length)) * (H + GAP_Y);
+  // DH-1394: the finished cards, in one column right of the last and outside the width and height, are placed breadth-first
+  // from the open cards: at the mean height of their open neighbours, else of the card that reached them, then pushed down
+  // past every card placed before.
+  const ex = columns.length * (W + GAP_X), byId = new Map(ended.map((t) => [t.id, t])), queue = nodes.map((t) => t.id);
+  const reached = new Map(), tops = [], cards = [];
+  for (const id of queue) { // the loop also visits the ids pushed while it runs
+    if (byId.has(id)) {
+      const near = endedEdges.map((e) => (e.from === id ? e.to : e.to === id ? e.from : null)).filter((o) => o !== null && !byId.has(o));
+      let y = near.length ? near.reduce((sum, o) => sum + at.get(o).y, 0) / near.length : at.get(reached.get(id)).y;
+      for (let hit; (hit = tops.find((top) => Math.abs(top - y) < EH + GAP_Y)) !== undefined;) y = hit + EH + GAP_Y;
+      tops.push(y);
+      at.set(id, { x: ex, y, h: EH });
+      cards.push(endedCard(key, byId.get(id), ex, y));
+    }
+    for (const e of endedEdges) {
+      const other = e.from === id ? e.to : e.to === id ? e.from : null;
+      if (other !== null && byId.has(other) && !reached.has(other)) { reached.set(other, id); queue.push(other); }
+    }
+  }
   const used = new Map();
-  const slot = (id, right) => { const k = `${id} ${right}`, i = used.get(k) ?? 0; used.set(k, i + 1); return END(i); };
+  // A link end steps down the card's side, never below its last 8 units.
+  const slot = (id, right) => { const k = `${id} ${right}`, i = used.get(k) ?? 0; used.set(k, i + 1); return Math.min(END(i), at.get(id).h - 8); };
   const markers = KINDS.map(([kind]) => `<marker id="arrow-${kind}" class="arrow-${kind}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>`).join('');
   return `<div class="conn-scroll"><svg class="conn-graph" role="group" aria-label="Connections of ${esc(name)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`
-    + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at, slot)).join('')}</g>${cols.join('')}</svg></div>`
+    + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at, slot)).join('')}${endedEdges.map((e) => edge(e, at, slot, ' ended')).join('')}</g>${cols.join('')}${cards.join('')}</svg></div>`
     + '<p class="conn-more" hidden>The diagram continues to the right: drag to pan.</p>';
 }
 
@@ -252,21 +294,25 @@ export function connectionsView(project, { read, runs, show = null, focus = null
   const tasks = read(['list', '--all', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
   // Open work by default; ?show=all adds DONE and CLOSED, and a focused view keeps every neighbour unless ?show=open asks otherwise.
   const open = show === 'open' || (show !== 'all' && focus === null);
-  const graph = connections(tasks, { show: open ? 'open' : null, focus });
+  // DH-1394: the open-work view with no query also carries, hidden, the finished tasks a selection can light, and counts them all.
+  const finished = show === null && focus === null;
+  const graph = connections(tasks, { show: open ? 'open' : null, focus, finished });
+  const left = finished ? tasks.filter((t) => ENDED.has(t.stage)).length : 0;
   // DH-1387: no console started is the usual state; an idle read has an empty map, so cards carry no run text.
   const idle = isIdle(runs);
   const run = runs.unavailable.length && !idle ? null : runs.states;
   const base = `/p/${encodeURIComponent(project.key)}/connections`;
   const filter = (href, label, on) => `<a class="conn-filter${on ? ' on' : ''}" href="${esc(href)}"${on ? ' aria-current="page"' : ''}>${label}</a>`;
   const filters = `<nav class="conn-filters" aria-label="Filters">${filter(base, 'Open work', open && focus === null)}${filter(`${base}?show=all`, 'All tasks', !open && focus === null)}${focus !== null && !graph.problem.length ? `<span class="conn-filter on">Around ${esc(focus)}</span>` : ''}</nav>`;
+  const hidden = left ? `<p class="muted conn-hidden">${left} finished task${left === 1 ? ' is' : 's are'} hidden: select a task to show those on its path, or <a href="${esc(base)}?show=all">show all tasks</a>.</p>\n` : '';
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
   return `<h1>Connections</h1>
 <p class="lead">How tasks link and where each stands.</p>
 <details class="ledger-more"><summary>Ledger</summary>Read at ledger revision ${esc(String(project.ledger).slice(0, 12))}, pinned until the page restarts.</details>
 ${filters}
 ${problems(graph.problem, 'Focus')}${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${idle ? idleLine(project.key, 'run states are not shown') : ''}
-${legend()}
-${graph.nodes.length ? BAR + diagram(project.key, project.name, graph.nodes, graph.edges, run) + `<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
+${hidden}${legend()}
+${graph.nodes.length ? BAR + diagram(project.key, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges) + `<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
 
 const CONNECTIONS_STYLE = `
@@ -289,6 +335,8 @@ const CONNECTIONS_STYLE = `
 .node:hover .node-box,.node:focus-visible .node-box{stroke:var(--accent);stroke-width:2}
 .conn-graph .node,.conn-graph .edge{transition:opacity .15s}
 .conn-graph.has-selection .faded{opacity:.12}
+.conn-graph .ended{display:none}
+.conn-graph.has-selection .ended:not(.faded){display:inline}
 .node.selected .node-box{stroke:var(--accent);stroke-width:3}
 .conn-scroll.pannable{overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;max-height:70vh}
 .conn-scroll.pannable:active{cursor:grabbing}
@@ -314,7 +362,7 @@ const CONNECTIONS_STYLE = `
 export const CONNECTIONS_VIEW = {
   id: 'connections', label: 'Connections', keepOnSwitch: true, style: CONNECTIONS_STYLE,
   icon: '<svg class="icon connections" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="4" r="1.75"/><circle cx="12.5" cy="4" r="1.75"/><circle cx="8" cy="12.5" r="1.75"/><path d="M5.25 4h5.5M4.4 5.5l2.7 5.4M11.6 5.5l-2.7 5.4"/></svg>',
-  help: '<strong>Connections</strong> draws each task in its stage column with its condition, run state and parent, dependency and related links. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links.',
+  help: '<strong>Connections</strong> draws each task in its stage column with its condition, run state and parent, dependency and related links. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its whole path, the tasks it depends on and those that depend on it, and fit the view to them; the depends on and blocks labels show on its lit links. The finished tasks on its path show as compact cards in a group on the right; without a selection every finished task is hidden, and All tasks shows them all.',
   route: async ({ project, parts, query, ctx, read }) => {
     if (parts[2] !== 'connections' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

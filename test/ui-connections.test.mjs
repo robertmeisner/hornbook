@@ -501,7 +501,8 @@ test('the depends on and blocks labels are hidden without a selection and shown 
   const style = CONNECTIONS_VIEW.style;
   assert.match(style, /\.conn-graph \.edge-end\{[^}]*display:none[^}]*\}/, 'hidden by default');
   const shows = [...style.matchAll(/([^}]*)\{[^}]*display:inline[^}]*\}/g)].map((m) => m[1].trim());
-  assert.deepEqual(shows, ['.conn-graph.has-selection .edge:not(.faded) .edge-end'], 'one rule shows them: a lit link while a task is selected');
+  // DH-1394 adds the second rule, which shows a lit finished card or link.
+  assert.deepEqual(shows, ['.conn-graph.has-selection .ended:not(.faded)', '.conn-graph.has-selection .edge:not(.faded) .edge-end'], 'one rule shows them: a lit link while a task is selected');
   const { svg, node } = live();
   const shown = () => svg.querySelectorAll('.edge').filter((g) => g.querySelectorAll('.edge-end').length && svg.classList.contains('has-selection') && !g.classList.contains('faded'))
     .map((g) => `${g.getAttribute('data-from')}>${g.getAttribute('data-to')}`).sort();
@@ -585,7 +586,7 @@ test('DH-1394: the open-work view carries the finished tasks on open paths as hi
   const openEdges = (b) => b.match(/<g class="edge edge-\w+" data-from[\s\S]*?<\/g>/g);
   assert.deepEqual(openEdges(page), openEdges(openOnly), 'the open edges are drawn as before');
   const ended = [...page.matchAll(/<g class="edge edge-(\w+) ended" data-from="([^"]+)" data-to="([^"]+)">/g)].map((m) => `${m[1]} ${m[2]}>${m[3]}`);
-  assert.deepEqual(ended, ['dependency DH-3>DH-1', 'dependency DH-1>DH-2'], 'the finished links, marked ended');
+  assert.deepEqual(ended, ['dependency DH-1>DH-2', 'dependency DH-3>DH-1'], 'the finished links in list order, marked ended');
   assert.ok(page.lastIndexOf('<g class="edge edge-parent" data-from') < page.indexOf(' ended" data-from'), 'after every other link');
   assert.ok(!openOnly.includes('finished task'), 'no finished task: no line');
   assert.match(render(HISTORY.slice(1, 4)).body, /1 finished task is hidden:/, 'one: singular');
@@ -608,7 +609,7 @@ test('DH-1394: selecting a task shows the finished cards and links on its path a
   fire(node('DH-3'), 'click');
   assert.ok(!svg.classList.contains('has-selection'));
   assert.deepEqual(fadedOf(svg), [], 'cleared');
-  assert.match(CONNECTIONS_VIEW.style, /(?:^|\n|\})\.ended\{display:none\}/, 'a finished card or link is hidden');
+  assert.match(CONNECTIONS_VIEW.style, /\.conn-graph \.ended\{display:none\}/, 'a finished card or link is hidden');
   assert.match(CONNECTIONS_VIEW.style, /\.conn-graph\.has-selection \.ended:not\(\.faded\)\{display:inline\}/, 'and shown when lit by a selection');
 });
 

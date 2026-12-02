@@ -272,3 +272,25 @@ test('a landing whose launch throws leaves no delivery lock behind', async () =>
   await assert.rejects(deliver(project, 'DH-1', ACTOR, parts('DH-1', 'VERIFY', () => { throw new Error('the launch failed'); }, {}, true)), /the launch failed/);
   assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), []);
 });
+
+// DH-1346: a groom and a weighing launched by hb deliver give the project-wide lock back once Archon names their run, so
+// another task's launch takes it while they go on.
+for (const [workflow, status] of [['hornbook-groom', {}], ['hornbook-adjudicate', { open: { task: [{ finding: 'F1' }], code: [] } }]]) {
+  test(`once the ${workflow} run hb deliver launched is named, another task takes the project launch lock while it goes on`, async () => {
+    const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+    fs.mkdirSync(path.join(project, '.git'));
+    const locks = () => fs.readdirSync(path.join(project, '.git/hb')).sort();
+    const during = {};
+    const result = await deliver(project, 'DH-1', ACTOR, parts('DH-1', 'IDEA', async (launched) => {
+      during.workflow = launched;
+      during.named = locks();
+      try { takeTaskLaunchLock(project, 'DH-9', ACTOR)(); during.taken = true; } catch (e) { during.taken = e.message; }
+      return { verdict: 'failed' };
+    }, { claim: null, ...status }, true));
+    assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+    assert.equal(during.workflow, workflow);
+    assert.deepEqual(during.named, ['delivery-DH-1.lock']);
+    assert.equal(during.taken, true);
+    assert.deepEqual(locks(), []);
+  });
+}

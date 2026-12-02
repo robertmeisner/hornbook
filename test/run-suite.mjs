@@ -87,7 +87,10 @@ const QUICK_NAMES = [
   // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.
   'stand-in-binary', 'suggestions-split',
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
-  'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
+  'suite-agent-guard', 'suite-files',
+  // DH-1349's hook test starts the hook about 25 times on small stdin inputs; it ran in 1.4 s in node --test solo on 2026-12-02.
+  'suite-warning',
+  'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
   // DH-1012's ui-page test uses fake children, injected health and readiness answers and local remotes; it ran in 1.1 s solo on 2026-11-19.
   // DH-1227's ui-documents test starts the page on real Git fixtures (about 1 s each); it ran in 10.6 s solo on 2026-12-01.
   'ui-documents', 'ui-page', 'validate',

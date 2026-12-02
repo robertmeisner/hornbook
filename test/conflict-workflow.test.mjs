@@ -169,3 +169,32 @@ test('prepare refuses a task branch that already holds origin/main', () => {
   assert.equal(prep.status, 1);
   assert.match(prep.stderr, /already holds origin\/main; nothing to merge/);
 });
+
+// A passed run reaches hb/task/<id> only with the host launch proof `hb run` recorded for this task, run branch and route,
+// as a build's delivery does; a run started outside hb run has none, so nothing is pushed (DH-1360 review B1).
+test('delivery of a passed run refuses a missing, mismatched or rerouted host launch proof', async () => {
+  const { conflictDelivery } = await import('../src/archon.mjs');
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-deliver-'));
+  gitIn(project, 'init', '-q');
+  fs.mkdirSync(path.join(project, '.hornbook'));
+  const run = '00000000-0000-4000-8000-000000000001';
+  const branch = 'hb/hornbook-conflict-1';
+  const record = { run, verdict: 'passed', provenance: { task: 'DH-1', branch } };
+  const deliver = (...rows) => {
+    fs.writeFileSync(path.join(project, '.hornbook/runs.jsonl'), rows.map((r) => `${JSON.stringify({ run, workflow: 'hornbook-conflict', ...r })}\n`).join(''));
+    return conflictDelivery(project, record, 'DH-1').delivery;
+  };
+  for (const [name, rows] of [
+    ['no proof', []],
+    ['a proof for another branch', [{ deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-conflict-2' } }]],
+    ['a proof for another task', [{ deliveryLaunch: { task: 'DH-9', branch } }]],
+    ['a proof of another workflow', [{ workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch } }]],
+  ]) {
+    const d = deliver(...rows);
+    assert.equal(d.outcome, 'refused', name);
+    assert.match(d.reason, /run branch hb\/hornbook-conflict-1: missing or mismatched host launch proof/, name);
+  }
+  assert.match(deliver({ deliveryLaunch: { task: 'DH-1', branch, route: 'private-key' } }).reason, /workflow route changed since the run was launched/);
+  // The matching proof passes; this project has no run branch, which is the next refusal.
+  assert.match(deliver({ deliveryLaunch: { task: 'DH-1', branch } }).reason, /run branch is missing/);
+});

@@ -687,7 +687,7 @@ flowchart TD
 
 ### What it records
 
-No receipt. A passed run's head is pushed to `hb/task/<ID>`, fast-forward only and only while the task is claimed, as a build's is; the summary's `recorded.delivery` names the outcome. A failed run pushes nothing.
+No receipt. A passed run's head is pushed to `hb/task/<ID>`, fast-forward only and only while the task is claimed, as a build's is; the summary's `recorded.delivery` names the outcome. A failed run pushes nothing. As for a build, delivery needs the host launch proof `hb run` records for the task, run branch and workflow route, so a run started outside `hb run`, with `--branch`, or on a route the project no longer uses is refused with `missing or mismatched host launch proof` or the route change.
 
 ### How it can end
 

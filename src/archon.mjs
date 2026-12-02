@@ -1053,12 +1053,12 @@ export function writeDeliveryLine(project, line) {
 }
 
 // The delivery launch a managed run started with, from the state folder's runs.jsonl: the last line that names it.
-export function deliveryLaunchOf(project, runId) {
+export function deliveryLaunchOf(project, runId, workflow = 'hornbook-task') {
   const file = RUNS(project);
   if (!exists(file)) return null;
   let found = null;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    try { const row = JSON.parse(line); if (row.run === runId && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
+    try { const row = JSON.parse(line); if (row.run === runId && currentWorkflow(row.workflow) === workflow && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
   }
   return found;
 }
@@ -2767,7 +2767,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
     : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? (kind === 'hornbook-task' && task ? `${branchName(workflow)}${randomBytes(8).readBigUInt64BE()}` : branchName(workflow)), '--base', pre.base, ...(pre.baseTip ? ['--from', pre.baseTip] : [])];
   const readonly = readOnlyValue(project, route);
-  let deliveryLaunch = kind === 'hornbook-task' && task && !branch && !noWorktree
+  // A hornbook-conflict run is delivered to hb/task/<id> too, so it carries the same launch proof (DH-1360).
+  let deliveryLaunch = (kind === 'hornbook-task' || kind === CONFLICT) && task && !branch && !noWorktree
     ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }), ...(quotaSource && { quotaSource }) } : null;
   // The per-run workflow source: the selected profile's compiled variant and, for a task run, the card's effort override
   // composed into it. The installed tree and the release stay byte-identical; removing the folder belongs to the launcher
@@ -5119,20 +5120,23 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
 }
 
 // A passed hornbook-conflict run hands its merge to hb/task/<id> as a build's delivery does: fast-forward only, on the run's
-// route, while the task is claimed. It records no receipt; a failed run delivers nothing and its conflict-handoff.json
-// says why (DH-1360).
+// route, while the task is claimed, and only with the host launch proof `hb run` recorded for this task and run branch on
+// that route. It records no receipt; a failed run delivers nothing and its conflict-handoff.json says why (DH-1360).
 const CONFLICT_BRANCH = /^hb\/hornbook-conflict-\d+$/;
-function conflictDelivery(project, record, trustedId) {
+export function conflictDelivery(project, record, trustedId) {
   if (!trustedId) return { skipped: `${CONFLICT} run names no task; nothing delivered` };
   if (record.verdict !== 'passed') return { task: trustedId, skipped: `${CONFLICT} did not pass; nothing delivered${record.artifacts ? ` (see ${path.join(record.artifacts, 'conflict-handoff.json')})` : ''}` };
   const provenanceId = leadingTaskId(record.provenance?.task);
   const runBranch = record.provenance?.branch;
-  let cause = !record.provenance ? 'run has no provenance' : !runBranch ? 'provenance names no run branch' : !CONFLICT_BRANCH.test(runBranch) ? `run branch ${runBranch} is not a ${CONFLICT} run branch` : null;
+  const proof = deliveryLaunchOf(project, record.run, CONFLICT);
+  const route = runRoute(project);
+  let cause = !record.provenance ? 'run has no provenance' : !runBranch ? 'provenance names no run branch' : !CONFLICT_BRANCH.test(runBranch) ? `run branch ${runBranch} is not a ${CONFLICT} run branch`
+    : !proof || proof.task !== trustedId || proof.branch !== runBranch ? 'missing or mismatched host launch proof' : routeChange(route, proof);
   const resolved = cause ? null : git(project, 'rev-parse', '--verify', `refs/heads/${runBranch}^{commit}`);
   if (!cause && !resolved.ok) cause = 'run branch is missing';
   const head = cause ? null : resolved.stdout.trim();
-  const status = taskScript(project, ['status', trustedId, '--json']);
-  return { task: trustedId, delivery: deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause, runRoute(project)) };
+  const status = cause ? {} : taskScript(project, ['status', trustedId, '--json']);
+  return { task: trustedId, delivery: deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause, route) };
 }
 
 // trustedId is the task named by hb's own run message; only delivery depends on it.

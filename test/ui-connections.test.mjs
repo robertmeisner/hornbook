@@ -149,6 +149,18 @@ test('a failing run source leaves every node and edge, names the run state unava
   assert.match(body, /<strong>Run states not shown:<\/strong> the run source is unavailable: Archon run list \(answered 500\)/);
 });
 
+test('DH-1387: with no console started, one quiet line links the console and no card carries run text', () => {
+  const tasks = [{ id: 'DH-1', title: 'A', stage: 'READY' }, { id: 'DH-2', title: 'B', stage: 'IDEA', dependencies: ['DH-1'] }];
+  const runs = { states: new Map(), unavailable: [{ source: 'Archon console', reason: 'no console is running', idle: true }] };
+  const { body } = render(tasks, { runs });
+  assert.ok(!body.includes('Run states not shown'), 'no warning box');
+  const quiet = body.match(/<p class="muted idle">[\s\S]*?<\/p>/g) ?? [];
+  assert.equal(quiet.length, 1, 'one quiet line');
+  assert.match(quiet[0], /href="\/p\/shop\/open\/console"/);
+  assert.deepEqual(nodes(body).map((n) => [n.id, n.run ?? '']), [['DH-2', ''], ['DH-1', '']], 'no run text on any card');
+  assert.equal(edges(body).length, 1, 'the edge stays');
+});
+
 test('the run read gives each task its newest active run, waiting when paused, and names a console that fails', async (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(TEST_TMP, 'ui-conn-runs-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -167,7 +179,7 @@ test('the run read gives each task its newest active run, waiting when paused, a
   assert.deepEqual(failed.unavailable, [{ source: 'Archon run list', reason: 'answered 500' }]);
   assert.equal(failed.states.size, 0);
   const down = await taskRunStates({ dir }, { consoleUrl: null, legacy: false });
-  assert.deepEqual(down.unavailable.map((u) => u.source), ['Archon console']);
+  assert.deepEqual(down.unavailable.map((u) => [u.source, u.idle]), [['Archon console', true]], 'no console started reads as idle');
 });
 
 // DH-1 the parent of DH-2; DH-3 unlinked.

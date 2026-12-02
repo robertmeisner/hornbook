@@ -1,5 +1,5 @@
 name: hornbook-conflict
-description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted; only on a conflict does one fresh agent resolve those files. The finish gate refuses a resolution that leaves conflict markers, changes a file git did not report as conflicted or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off and commits nothing; otherwise it commits the two-parent merge, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
+description: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted; only on a conflict does one fresh agent resolve those files. The finish gate refuses a resolution that leaves conflict markers, changes a file git did not report as conflicted, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off and commits nothing; otherwise it commits the two-parent merge, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
 provider: codex
 model: gpt-6.2-sol
 effort: high
@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.317 14184ebe92897991e42a831204d50b4dbbc0777bf98cc9869d8840be3c5c1ea1
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.318 b1f1249c8baf3a637cadf2db6e0d178171c53cc63bf6e24e4d46d45639b87988
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
 
   # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head and the conflicted files.
@@ -40,12 +40,14 @@ nodes:
       End with a short summary: each conflicted file and how you resolved it, or why you left it.
 
   # Runs after a skipped resolve too (a clean merge). Commits the merge or refuses with conflict-handoff.json.
+  # conflict-finish checks the merged tree against the release origin/<integration> holds, not this run's release, so hb
+  # run starts this workflow on a task branch one release behind when the branch's own copy carries the line below.
+  # hb:conflict-merged-release-check
   - id: final-gate # hb:gate
     depends_on: [prepare, resolve]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.317 14184ebe92897991e42a831204d50b4dbbc0777bf98cc9869d8840be3c5c1ea1
       node .archon/workflows/hornbook/.shared/gate.mjs conflict-finish "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"

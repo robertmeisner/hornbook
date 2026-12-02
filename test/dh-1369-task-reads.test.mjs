@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { brief } from '../src/brief.mjs';
 import { doctor } from '../src/doctor.mjs';
 import { flowOf } from '../src/report.mjs';
+import { readsOnly } from '../src/session.mjs';
 import { makeReady, run, setup, snapshot, task } from './backlog-helpers.mjs';
 
 const HB = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
@@ -69,6 +70,8 @@ test('reads', () => {
   assert.match(refused.stderr, /^task: reads runs only list, who, verify, brief, start, goals show, history, show, status, report; refused: release DH-1/);
   assert.match(run(project, ['reads', '--', 'claim', 'DH-1', '--as', 'codex:w2']).stderr, /refused: claim DH-1/);
   assert.equal(task(project, ['who', '--json', '--no-fetch']).claims[0].actor.id, 'codex:w1');
+  // An agent session not yet oriented may run it, as every other read.
+  assert.equal(readsOnly('task', ['reads', '--', 'list']), true);
   assert.match(run(project, ['help', 'reads']).stdout, /^ {2}reads \[--json\] \[--no-fetch\] -- <read> \[-- <read>\]\.\.\.$/m);
 });
 

@@ -36,8 +36,11 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 // DH-1381: the two palettes. Every view colour that differs between them is a token here, so the theme switch's
 // `data-theme` (or, with none, the system setting) controls every view. The ok, bad and state tokens are the status
 // colours the Workflows, Setup and Improvements views use.
-const LIGHT = '--bg:#f5f6f8;--panel:#fff;--panel-2:#f3f4f6;--line:#e5e7eb;--text:#111827;--muted:#6b7280;--accent:#2563eb;--accent-soft:#eff6ff;--brand:#1b2a41;--warn:#b45309;--warn-bg:#fef3c7;--shadow:0 1px 2px rgba(16,24,40,.05);--lift:0 4px 12px rgba(16,24,40,.08);--dot:#64748b;--ok:#15803d;--ok-bg:#dcfce7;--bad:#b91c1c;--bad-bg:#fee2e2;--ok-step:#f0fdf4;--ok-step-line:#bbf7d0;--bad-step:#fef2f2;--state-ok:#17673a;--state-ok-bg:#e7f6ec';
-const DARK = '--bg:#0d1117;--panel:#161b22;--panel-2:#1e252e;--line:#2b333e;--text:#eef1f5;--muted:#a3adba;--accent:#82b1ff;--accent-soft:#1c2b4a;--brand:#b08d57;--warn:#fbbf6a;--warn-bg:#33270f;--shadow:0 1px 2px rgba(0,0,0,.5);--lift:0 6px 18px rgba(0,0,0,.45);--dot:#8b97a7;--ok:#86efac;--ok-bg:#12301e;--bad:#fca5a5;--bad-bg:#3a1616;--ok-step:#11251a;--ok-step-line:#1f5133;--bad-step:#2a1414;--state-ok:#86efac;--state-ok-bg:#12301e';
+// DH-1328: the green design system (docs/designs/ui-design-system.md, which test/ui-design-tokens.test.mjs keeps equal
+// to these tokens). Green leads, coral marks only trouble; COMMON holds the scheme-independent tokens and the old names.
+const COMMON = '--font-title:"Inter Tight",Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-text:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;--text-xs:12px;--text-sm:13px;--text-md:14px;--text-lg:17px;--text-xl:22px;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--radius-sm:6px;--radius:10px;--radius-lg:14px;--radius-pill:999px;--shadow:var(--elev-1);--lift:var(--elev-2);--ok:var(--done);--ok-bg:var(--done-bg);--bad:var(--trouble-text);--bad-bg:var(--trouble-bg);--state-ok:var(--done);--state-ok-bg:var(--done-bg)';
+const LIGHT = '--bg:#ffffff;--panel:#ffffff;--panel-2:#f2f6f4;--line:#dfe6e3;--text:#0d1f1b;--muted:#52645f;--accent:#00463c;--accent-soft:#e3efeb;--brand:#e6f5c8;--band:#00463c;--band-soft:#0d5c4f;--band-line:#1f6a5d;--band-text:#ffffff;--band-muted:#b4d3ca;--done:#2f5d12;--done-bg:#e6f5c8;--trouble:#d9452f;--trouble-text:#c03a25;--trouble-bg:#fdebe7;--warn:#8a5a00;--warn-bg:#fff3d6;--elev-1:0 1px 2px rgba(13,31,27,.06);--elev-2:0 4px 12px rgba(13,31,27,.1);--elev-3:0 12px 32px rgba(13,31,27,.16);--dot:#5f716c;--ok-step:#f3faea;--ok-step-line:#cfe8ad;--bad-step:#fdf1ee';
+const DARK = '--bg:#0b1714;--panel:#11211d;--panel-2:#172b26;--line:#24403a;--text:#e9f1ee;--muted:#9fb3ad;--accent:#2bb39a;--accent-soft:#12352e;--brand:#c9ec9a;--band:#0e3029;--band-soft:#174438;--band-line:#215548;--band-text:#e9f1ee;--band-muted:#9fc0b6;--done:#c9ec9a;--done-bg:#1e3a2c;--trouble:#ff8a76;--trouble-text:#ff8a76;--trouble-bg:#3a1a15;--warn:#f0c36a;--warn-bg:#33270f;--elev-1:0 1px 2px rgba(0,0,0,.5);--elev-2:0 6px 18px rgba(0,0,0,.45);--elev-3:0 16px 40px rgba(0,0,0,.55);--dot:#8fa39d;--ok-step:#14271f;--ok-step-line:#2c5a3a;--bad-step:#2a1512';
 
 // DH-1381: the theme switch. It runs in the head before the style, so the first paint already has the stored theme;
 // storage that is missing or throws leaves System. Clicks are delegated, as the buttons are parsed after it runs.
@@ -52,18 +55,21 @@ const THEME_SWITCH = `<div class="theme-switch" role="group" aria-label="Theme">
 
 // The page style: the base rules, then each view's own `style`.
 const BASE_STYLE = `
-:root{color-scheme:light dark;--radius:10px;${LIGHT}}
+:root{color-scheme:light dark;${COMMON};${LIGHT}}
 :root[data-theme=light]{color-scheme:light;${LIGHT}}
 :root[data-theme=dark]{color-scheme:dark;${DARK}}
 @media (prefers-color-scheme: dark){:root:not([data-theme]){${DARK}}}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
-body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+body{background:var(--bg);color:var(--text);font:var(--text-md)/1.5 var(--font-text);-webkit-font-smoothing:antialiased}
+h1,h2{font-family:var(--font-title)}
 a{color:var(--accent)}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+a:hover{text-decoration-thickness:2px}
+button:hover,select:hover{border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius-sm)}
 .app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
-.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
-.brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--brand)}
+.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--band);color:var(--band-text);color-scheme:dark;--text:var(--band-text);--muted:var(--band-muted);--accent:var(--band-text);--accent-soft:var(--band-soft);--panel:var(--band);--panel-2:var(--band-soft);--line:var(--band-line);border-right:1px solid var(--line);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
+.brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;letter-spacing:-.01em;color:var(--brand)}
 .brand-mark{flex:none;width:24px;height:24px}
 .side-body{display:contents}
 .menu-button{display:none;align-items:center;gap:6px;min-height:36px;padding:4px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-weight:600;cursor:pointer}
@@ -122,6 +128,10 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 10px}
 .needs-why{color:var(--muted);font-size:14px}
 .chat-note{margin:14px 0 0;font-size:13px;color:var(--muted)}
 .empty{color:var(--muted)}
+.empty-state{margin:0;padding:var(--space-6) var(--space-5);border:1px dashed var(--line);border-radius:var(--radius);background:var(--panel);color:var(--muted);text-align:center}
+.is-loading{opacity:.6;cursor:progress;pointer-events:none;animation:hb-loading 1.4s ease-in-out infinite}
+@keyframes hb-loading{50%{opacity:.35}}
+@media (prefers-reduced-motion: reduce){.is-loading{animation:none}}
 .board{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px;align-items:start}
 .stage{margin:0;padding:12px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--radius)}
 .stage h2{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.07em}

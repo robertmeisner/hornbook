@@ -43,7 +43,7 @@ const HEX = /^#[0-9a-f]{3}([0-9a-f]{3})?$/;
 const TEXT_PAIRS = [
   ...['text', 'muted', 'accent', 'warn', 'done', 'trouble-text'].flatMap((fg) => ['bg', 'panel', 'panel-2'].map((bg) => [fg, bg])),
   ['accent', 'accent-soft'], ['warn', 'warn-bg'], ['done', 'done-bg'], ['trouble-text', 'trouble-bg'],
-  ['band-text', 'band'], ['band-muted', 'band'], ['band-text', 'band-soft'], ['band-muted', 'band-soft'],
+  ['band-text', 'band'], ['brand', 'band'], ['band-muted', 'band'], ['band-text', 'band-soft'], ['band-muted', 'band-soft'],
 ];
 const MARK_PAIRS = [['trouble', 'bg']];
 

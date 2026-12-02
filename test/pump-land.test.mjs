@@ -13,8 +13,13 @@ const ONLY = 'no PO approval for the current version';
 
 // `lands` holds what each land answers in turn: an Error is thrown as its refusal, and once it is empty land succeeds.
 // `refresh`, when set, is the Error hb lane refresh throws. `differs` names the tasks whose merge differs (DH-1304).
-function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null } = {}) {
+// Each recheck round runs run-<task>-<round>; `proposals` overrides a task's recheck proposal, `recheck` maps a round's
+// results to what hb lane recheck answers (an Error is its refusal), and `confirmRefused` is the Error io.confirm throws.
+// Land refuses while a differing merge of the lane has no confirmed recheck of its latest round, as hb lane land does.
+function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null } = {}) {
   const calls = [], lines = [], rechecks = [];
+  const latest = new Map(), confirmed = new Set();
+  let round = 0;
   const heads = Object.fromEntries(verify.map((id) => [id, `${id}-head`]));
   let current = lane, readied = false;
   const status = (id) => (approval && id === approval.id
@@ -40,6 +45,10 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
       if (sub === 'prep') { current = { id: 'lane-1', steps: tasks.map((task) => ({ task, reviewedHead: heads[task], ...(differs.length && { samePatch: !differs.includes(task) }) })) }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
       // A recheck started beside the check settles only once the check has been called.
       if (sub === 'check') { for (const settle of rechecks.splice(0)) settle(); return checks.shift() ?? { ok: true, lines: [] }; }
+      if (sub === 'land') {
+        const owed = current.steps.find((s) => latest.has(s.task) && !confirmed.has(latest.get(s.task)));
+        if (owed) throw new Error(`${owed.task}: the integrated change differs from the reviewed one and has no recheck`);
+      }
       if (sub === 'land' && lands.length) throw lands.shift();
       if (sub === 'refresh') { if (refresh) throw refresh; return { ok: true, steps: current.steps, lines: ['lane head rebuilt; next: hb lane check'] }; }
       if (sub === 'land') { const ids = current.steps.map((s) => s.task); current = null; return { ok: true, tasks: ids, integration: 'main', integrated: 'f'.repeat(40), lines: [] }; }
@@ -48,13 +57,27 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
     },
     laneAsync(sub) {
       calls.push(`laneAsync ${sub}`);
-      const ids = differs.filter((id) => current?.steps.some((s) => s.task === id));
-      return new Promise((resolve) => rechecks.push(() => resolve({ ok: true, lines: ids.map((id) => `${id}: the recheck of its merge ran as run-${id}`) })));
+      round += 1;
+      const results = differs.filter((id) => current?.steps.some((s) => s.task === id)).map((id) => ({ task: id, merge: `${id}-merge`, result: 'done', run: `run-${id}-${round}`, digest: null }));
+      const out = recheck ? recheck(results) : { ok: true, results, lines: results.map((r) => `${r.task}: the recheck of its merge ran as ${r.run}`) };
+      for (const r of results) latest.set(r.task, out?.results?.find((x) => x.task === r.task && x.result === 'done')?.run ?? null);
+      return new Promise((resolve, reject) => rechecks.push(() => (out instanceof Error ? reject(out) : resolve(out))));
+    },
+    async check(run) {
+      calls.push(`check ${run}`);
+      const task = run.slice(4, run.lastIndexOf('-'));
+      return { verdict: 'passed', proposal: { text: JSON.stringify({ run, task, subject: 'code', head: `${task}-merge`, selected: [], newFindings: [], ...proposals[task] }), digest: `sha-${run}` } };
+    },
+    async confirm(run, digest) {
+      calls.push(`confirm ${run} ${digest}`);
+      if (confirmRefused) throw confirmRefused;
+      confirmed.add(run);
     },
   };
   const memo = { said: new Set(), tried: new Set() };
   const cycle = (land, actor = PO) => pumpCycle({ actor, builds: 0, grooms: 0, io, memo, now: NOW, say: (l) => lines.push(l), ...(land === undefined ? {} : { land }) });
-  return { calls, lines, cycle, lanes: () => calls.filter((c) => c.startsWith('lane ') && c !== 'lane status'), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
+  return { calls, lines, cycle, lanes: () => calls.filter((c) => c.startsWith('lane ') && c !== 'lane status'), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')),
+    flow: () => calls.filter((c) => /^(lane|confirm )/.test(c) && c !== 'lane status'), confirmedLines: () => lines.filter((l) => l.startsWith('confirmed recheck ')) };
 }
 
 test('landing: without land no lane command runs; with land: true the task at VERIFY is prepped, checked and landed in that order', async () => {
@@ -155,8 +178,10 @@ test('the pump rechecks while the lane is checked, and again after a refresh', a
   const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'], lands: [moved()] });
   await p.cycle(true);
   // Each recheck starts before its check and is still pending when the check runs; land comes after both.
-  assert.deepEqual(p.calls.filter((c) => /^lane/.test(c) && c !== 'lane status'), ['lane prep DH-1 DH-2', 'laneAsync recheck', 'lane check', 'lane land', 'lane refresh', 'laneAsync recheck', 'lane check', 'lane land']);
-  const ran = p.lines.map((l, i) => (l === 'DH-2: the recheck of its merge ran as run-DH-2' ? i : -1)).filter((i) => i >= 0);
+  // Each round's clean recheck is confirmed by the digest of its own read, after its check and before its land.
+  assert.deepEqual(p.flow(), ['lane prep DH-1 DH-2', 'laneAsync recheck', 'lane check', 'confirm run-DH-2-1 sha-run-DH-2-1', 'lane land', 'lane refresh', 'laneAsync recheck', 'lane check', 'confirm run-DH-2-2 sha-run-DH-2-2', 'lane land']);
+  assert.equal(p.confirmedLines().length, 2, p.lines.join('\n'));
+  const ran = p.lines.map((l, i) => (/^DH-2: the recheck of its merge ran as run-DH-2-\d$/.test(l) ? i : -1)).filter((i) => i >= 0);
   assert.equal(ran.length, 2, p.lines.join('\n'));
   assert.ok(ran[1] < p.lines.findIndex((l) => l.startsWith('landed')), p.lines.join('\n'));
   assert.equal(p.lines.filter((l) => l.startsWith('landed')).length, 1, p.lines.join('\n'));
@@ -165,6 +190,43 @@ test('the pump rechecks while the lane is checked, and again after a refresh', a
   const same = project({ verify: ['DH-1'], differs: ['DH-9'] });
   await same.cycle(true);
   assert.deepEqual(same.calls.filter((c) => c.startsWith('laneAsync')), []);
+});
+
+// DH-1337: under pumpConfirm the coordinator's pump confirms a recheck with no selected and no new finding, then lands.
+test('a clean recheck is confirmed by the digest of its read, after the check and before land, and the lane lands', async () => {
+  const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'] });
+  await p.cycle(true);
+  assert.deepEqual(p.flow(), ['lane prep DH-1 DH-2', 'laneAsync recheck', 'lane check', 'confirm run-DH-2-1 sha-run-DH-2-1', 'lane land']);
+  assert.equal(p.confirmedLines().length, 1, p.lines.join('\n'));
+  assert.match(p.confirmedLines()[0], /run-DH-2-1 of DH-2/);
+  assert.equal(p.lines.filter((l) => l.startsWith('landed')).length, 1, p.lines.join('\n'));
+  assert.deepEqual(p.needs(), []);
+});
+
+test('a recheck the pump may not confirm is left with one NEEDS COORDINATOR line and the lane is not landed', async () => {
+  const finding = { receipt: 'receipts/DH-2/review.json', finding: 'F1', severity: 'blocker' };
+  const failed = (rs) => ({ ok: false, results: rs.map((r) => ({ task: r.task, merge: r.merge, result: 'failed', reason: `run ${r.run}: ended failed` })), lines: ['DH-2: the recheck of its merge failed'] });
+  // [name, options, the reason the line must carry, the confirm calls, the confirmed recheck lines]
+  const cases = [
+    ['a selected finding', { proposals: { 'DH-2': { selected: [finding] } } }, /run-DH-2-1 of DH-2.*1 selected and 0 new finding/, [], 0],
+    ['a new finding', { proposals: { 'DH-2': { newFindings: [{ id: 'N1', severity: 'blocker', text: 'the merge drops a check' }] } } }, /run-DH-2-1 of DH-2.*0 selected and 1 new finding/, [], 0],
+    ['pumpConfirm off', { pumpConfirm: false }, /run-DH-2-1 of DH-2.*pumpConfirm is off/, [], 0],
+    ['a PO who is not the coordinator', { roles: { 'DH-2': { coordinator: 'claude:other' } } }, /run-DH-2-1 of DH-2.*neither the coordinator of DH-2 \(claude:other\) nor a coordinator delegate/, [], 0],
+    ['a failed recheck', { recheck: failed }, /DH-2.*failed: run run-DH-2-1: ended failed/, [], 0],
+    ['no results', { recheck: () => new Error('the lane lock is held') }, /hb lane recheck was refused: the lane lock is held/, [], 0],
+    ['a refused confirmation', { confirmRefused: new Error('the proposal of run run-DH-2-1 no longer has its digest') }, /run-DH-2-1 of DH-2.*confirmation was refused: the proposal of run run-DH-2-1 no longer has its digest/, ['confirm run-DH-2-1 sha-run-DH-2-1'], 0],
+    ['a mixed round', { differs: ['DH-1', 'DH-2'], proposals: { 'DH-2': { selected: [finding] } } }, /run-DH-2-1 of DH-2.*1 selected and 0 new finding/, ['confirm run-DH-1-1 sha-run-DH-1-1'], 1],
+  ];
+  for (const [name, options, reason, confirms, confirmedLines] of cases) {
+    const p = project({ verify: ['DH-1', 'DH-2'], differs: ['DH-2'], ...options });
+    await p.cycle(true);
+    const out = `${name}\n${p.lines.join('\n')}`;
+    assert.deepEqual(p.calls.filter((c) => c.startsWith('confirm ')), confirms, out);
+    assert.equal(p.confirmedLines().length, confirmedLines, out);
+    assert.equal(p.lines.some((l) => l.startsWith('landed')), false, out);
+    assert.equal(p.needs().length, 1, out);
+    assert.match(p.needs()[0], reason, out);
+  }
 });
 
 test('a moved-origin refusal is refreshed, checked and landed again', async () => {

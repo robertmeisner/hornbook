@@ -19,7 +19,7 @@ function helpPane({ named, views }) {
   return `<div class="help help-inner">
 <h1>Help</h1>
 <h2>What each view shows</h2>
-<p>${views.map((view) => view.help).join(' ')} The <strong>Archon console</strong> link opens the harness console, which starts on the first click; it is never embedded. The <strong>Backlog board</strong> link starts the Backlog.md board on a scratch copy of the pinned ledger at the first click; the page ends it when it stops.</p>
+<p>${views.map((view) => view.help).join(' ')} The <strong>Archon console</strong> and <strong>Backlog board</strong> (on a copy of the ledger) links start on the first click; neither is embedded.</p>
 <h2>Project selection and links</h2>
 <p>The page opens on the first named project's Backlog. The Project dropdown moves every view to the chosen project. Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. The project key is the manifest name made URL-safe.</p>
 <h2>How to read the backlog</h2>

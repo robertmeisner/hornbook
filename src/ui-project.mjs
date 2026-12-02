@@ -1,12 +1,12 @@
 // The hb ui page's project reading (DH-1278): each named project is resolved and refused by name before any server
 // starts, and its ledger is read through that project's verified task script, pinned to one ledger revision.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runRoute } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
-import { MANIFEST_NAMES, STATE_DIRS, assertStoreSeparate, manifestPath, statePath } from './names.mjs';
-import { readActive, verify } from './project.mjs';
+import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
+import { readActive } from './project.mjs';
+import { readSync, verifyScript } from './ui-reads.mjs';
 import { readJson, userHome } from './util.mjs';
 
 // DH-1024: a project's manifest may add entries to the page menu, each validated here before any server starts, so
@@ -71,42 +71,29 @@ export function assignKeys(projects) {
   }
 }
 
-const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
-
-// The page runs each project's installed task script after verifying it against the active release, as bin/hb.mjs does.
-const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
-
-export function verifyScript(project) {
-  const drift = verify(project.dir).filter(inStateScripts);
-  if (drift.length) throw new Error(`its task script differs from the active release: ${drift.join('; ')}`);
-}
-
-// One read-only task command, pinned to the project: it runs the project's verified script with HB_PROJECT set to the
-// selected checkout (never inherited) and returns its JSON answer.
-export function taskJson(project, args) {
-  const script = statePath(project.dir, 'bin/task.mjs');
-  const res = spawnSync(process.execPath, [script, ...args, '--json'], {
-    cwd: project.dir, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28,
-    env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' },
-  });
-  if (res.status !== 0) throw new Error(lastLine(res.stderr || res.stdout) || `${args[0]} exited ${res.status}`);
-  return JSON.parse(res.stdout);
-}
-
 // Refreshes the project's ledger and takes one pinned revision from `hb task report --json`; the views read that
-// revision through the same verified script. The first project's engine and home still choose the console.
-export function loadProject(project) {
+// revision through the same verified script (src/ui-reads.mjs). `now` (the page clock, ISO) sets the report's 24-hour window, whose
+// accepted tasks are the Overview's Landed today. The first project's engine and home still choose the console.
+// `fetched` (DH-1324) gets the fetched ledger tip before the report read, so the page's reader builds its model meanwhile.
+export function loadProject(project, now, fetched) {
   verifyScript(project);
-  fetchLedger(project.dir, runRoute(project.dir));
-  const report = taskJson(project, ['report']);
+  fetched?.(fetchLedger(project.dir, runRoute(project.dir)));
+  const report = readSync(project, ['report', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   project.ledger = report.ledger;
-  project.needsYou = report.needsYou ?? [];
+  Object.assign(project, splitWaiting(report.needsYou ?? []));
+  project.done = report.done ?? [];
+}
+
+// DH-1318: the report's waiting items, split once for every view: `needsYou` holds what waits on a person (an item with
+// no `person` flag, from an older task script, counts as one), `agentQueue` what waits on an agent.
+export function splitWaiting(items) {
+  return { needsYou: items.filter((i) => i.person !== false), agentQueue: items.filter((i) => i.person === false) };
 }
 
 // The native selected-project read: the same verified script, refresh and pinned revision the page uses.
 export function readProject(project) {
   const one = { dir: project };
   loadProject(one);
-  return { ledger: one.ledger, needsYou: one.needsYou };
+  return { ledger: one.ledger, needsYou: one.needsYou, agentQueue: one.agentQueue };
 }

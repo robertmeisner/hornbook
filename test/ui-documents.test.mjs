@@ -84,7 +84,8 @@ async function start(t, dirs, box) {
     say: (line) => said.push(line), note: () => {}, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics,
   });
   promise.catch(() => {});
-  t.after(() => signals.emit('SIGTERM'));
+  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
+  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const end = Date.now() + 10000;
   while (!said.some((l) => l.startsWith('hb: ui: '))) {
     if (Date.now() > end) throw new Error('timed out waiting for the page URL');
@@ -112,6 +113,8 @@ function raw(base, target) {
 
 const article = (body) => body.slice(body.indexOf('<article class="doc">'), body.indexOf('</article>'));
 const hrefs = (html) => [...html.matchAll(/(?:href|src|action)="([^"]*)"/g)].map((m) => m[1]);
+// DH-1314: the brand logo and page icon are the only embedded image; the asset checks read the page without them.
+const withoutBrand = (html) => html.replace(/<img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>|<link rel="icon" type="image\/png" href="data:image\/png;base64,[A-Za-z0-9+/]+=*">/g, '');
 const docLinks = (body, key = 'shop') => hrefs(body).filter((h) => h.startsWith(`/p/${key}/docs/`)).map((h) => decodeURIComponent(h.slice(`/p/${key}/docs/`.length)));
 const box = () => fs.mkdtempSync(path.join(TEST_TMP, 'ui-docs-'));
 
@@ -263,13 +266,55 @@ test('raw HTML is escaped and no external address becomes a fetched resource or 
   assert.equal(res.status, 200);
   const doc = article(res.body);
   assert.ok(doc.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'), 'raw HTML is shown as text');
-  assert.ok(!/<(?:script|img|iframe)\b/i.test(res.body.replace(/<style>[\s\S]*?<\/style>/, '')), 'no script, image or frame element is emitted');
+  assert.ok(!/<(?:script|img|iframe)\b/i.test(withoutBrand(res.body).replace(/<style>[\s\S]*?<\/style>/, '').replace(/<script id="theme-switch">[\s\S]*?<\/script>/, '')), 'no script, image or frame element is emitted');
   assert.ok(!/<[^>]* on\w+=/.test(doc), 'no event handler attribute is emitted');
   for (const found of hrefs(res.body)) assert.ok(!/evil\.example|javascript:|^\/\//i.test(found), `no external address in an attribute: ${found}`);
   assert.deepEqual(hrefs(doc), ['/p/shop/docs/docs/other.md'], 'the only link in the document is the indexed one');
   assert.ok(doc.includes('<span class="doc-unlinked">(https://evil.example/page)</span>'), 'an external address is inert text');
-  assert.ok(doc.includes('[image: remote picture]') && doc.includes('[image: local picture]'), 'an image is never fetched');
-  for (const found of hrefs(res.body)) assert.match(found, /^(?:\/|#|http:\/\/127\.0\.0\.1:\d+\/$)/, `every link is local or loopback: ${found}`);
+  assert.ok(doc.includes('<span class="doc-image">remote picture</span>') && doc.includes('<span class="doc-image">local picture</span>'), 'an image is never fetched');
+  for (const found of hrefs(withoutBrand(res.body))) assert.match(found, /^(?:\/|#|http:\/\/127\.0\.0\.1:\d+\/$)/, `every link is local or loopback: ${found}`);
+});
+
+// DH-1378: the README's top (comments, centred presentational tags, badges) reads as text, and the safety rules stay.
+test('comments and presentational tags are left out and an image shows as its description', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, {
+    'README.md': [
+      '<p align="center">', '  <img src="docs/assets/logo.png" alt="x">', '  <br>', '</p>',
+      '<p align="center"><em>Route text</em></p>', '',
+      '# Readme', '',
+      '<!-- One-line-comment -->', '',
+      'Before <!-- Inline-comment --> after.', '',
+      '<!-- Spanning-comment', '', 'still-hidden -->', '',
+      '<!-- note --> Visible text', '',
+      '`<!-- kept-in-span -->`', '',
+      '```', '<!-- kept-in-fence -->', '```', '',
+      '<script>alert("x")</script>', '',
+      '<a href="https://evil.example/r">raw anchor</a>', '',
+      '![ci](docs/pic.png) and ![](docs/pic.png)', '',
+      '[![build](https://evil.example/b.svg)](https://evil.example/run)', '',
+      '[![guide](https://evil.example/g.svg)](docs/other.md)', '',
+    ].join('\n'),
+    'docs/other.md': '# Other\n',
+  });
+  const page = await start(t, [dir], box());
+  const res = await page.get('/p/shop/docs/README.md');
+  assert.equal(res.status, 200);
+  const doc = article(res.body);
+  for (const hidden of ['One-line-comment', 'Inline-comment', 'Spanning-comment', 'still-hidden', 'note --&gt;']) {
+    assert.ok(!doc.includes(hidden), `a comment is left out: ${hidden}`);
+  }
+  assert.ok(doc.includes('<p>Visible text</p>') && doc.includes('<p>Before  after.</p>'), 'the text around a comment stays');
+  assert.ok(doc.includes('<code>&lt;!-- kept-in-span --&gt;</code>') && doc.includes('<pre><code>&lt;!-- kept-in-fence --&gt;</code></pre>'), 'a comment in code stays code');
+  assert.ok(doc.includes('<p>Route text</p>'), 'the presentational tags go and their text stays');
+  for (const tag of ['&lt;p', '&lt;img', '&lt;br', '&lt;em']) assert.ok(!doc.includes(tag), `no ${tag} text`);
+  assert.ok(doc.includes('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;'), 'a script tag stays escaped text');
+  assert.ok(doc.includes('&lt;a href=&quot;https://evil.example/r&quot;&gt;raw anchor&lt;/a&gt;'), 'an anchor tag stays escaped text');
+  assert.ok(doc.includes('<span class="doc-image">ci</span>'), 'an image shows as its description');
+  assert.ok(!doc.includes('[image:') && !doc.includes('<span class="doc-image"></span>') && !/<img\b/i.test(doc), 'no image prefix, empty chip or image element');
+  assert.ok(doc.includes('<span class="doc-image">build</span>') && !doc.includes('(https://evil.example'), 'an external badge is its chip alone');
+  assert.ok(doc.includes('<a href="/p/shop/docs/docs/other.md"><span class="doc-image">guide</span></a>'), 'an indexed badge target stays a link');
+  assert.deepEqual(hrefs(doc), ['/p/shop/docs/docs/other.md'], 'no external href');
 });
 
 test('the index leaves out symlinks and submodules and refuses an address outside it without reading the worktree', async (t) => {
@@ -303,6 +348,25 @@ test('the Documents view keeps serving the commit pinned when the page started',
   assert.ok(readme.body.includes('Pinned-Start-Text') && !readme.body.includes('Later-Commit-Text'), 'the start commit is served after a later commit');
   assert.deepEqual(docLinks((await page.get('/p/shop/docs')).body), ['README.md'], 'a later document is not listed');
   assert.equal((await page.get('/p/shop/docs/docs/late.md')).status, 404);
+});
+
+// DH-1319: the Documents index and a document lead with a one-line purpose; the commit, the start-time note and the
+// stable link sit in a closed details toggle under it.
+const outsideDetails = (html) => html.replace(/<details[\s\S]*?<\/details>/g, '');
+const inDetails = (html) => [...html.matchAll(/<details[\s\S]*?<\/details>/g)].map((m) => m[0]).join('');
+test('the Documents index and a document keep the commit, the start-time note and the stable link inside a details toggle', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, { 'README.md': '# Readme\n' });
+  const hash = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8', windowsHide: true }).trim().slice(0, 12);
+  const page = await start(t, [dir], box());
+  for (const route of ['/p/shop/docs', '/p/shop/docs/README.md']) {
+    const main = (await page.get(route)).body.match(/<main class="main">([\s\S]*)<\/main>/)[1];
+    const shown = outsideDetails(main);
+    assert.ok(!shown.includes('Stable link:') && !shown.includes('read when this page started'), `${route} leads with neither: ${shown.slice(0, 400)}`);
+    assert.ok(!shown.includes(hash), `${route} shows no commit hash outside the toggle`);
+    assert.ok(inDetails(main).includes(hash), `${route} holds the commit hash inside a details element`);
+  }
+  assert.ok(inDetails((await page.get('/p/shop/docs')).body).includes('read when this page started'), 'the start-time note moves into the toggle');
 });
 
 // DH-1266: the index is a list of document rows under the group headings, and a document opens in a reader beside a

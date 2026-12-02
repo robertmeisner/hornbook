@@ -11,10 +11,10 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
-import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
+import { commonDir, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -102,21 +102,40 @@ function load(opts) {
       throw new Error(`the requested ledger snapshot is outside the history of ${routeName()}/${BRANCH}`);
     }
   }
-  const [files, order] = ledgerFiles(readLedger(call.project, commit, cache()));
-  const model = buildModel(files, order);
+  const { files, model, memo } = keptModel(commit) ?? built(commit);
   if (['list', 'status', 'next', 'claim'].includes(call.cmd) && model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
-  return Object.assign(wrap(model, commit, opts), { files });
+  return Object.assign(wrap(model, commit, opts, memo), { files });
 }
 
-function wrap(model, commit, opts) {
-  const memo = new Map();
+function built(commit) {
+  const [files, order] = ledgerFiles(readLedger(call.project, commit, cache()));
+  const base = { commit, project: call.project, route: call.route.key ?? null, files, model: buildModel(files, order) };
+  if (!keepsModel()) return base;
+  kept = { ...base, memo: new Map() };
+  return { files, model: { ...base.model }, memo: batchMemo() };
+}
+
+// DH-1324: the hb ui reader worker passes keepModel, so its reads of one ledger commit build the model once. A write, any
+// other command or another commit, project or route builds afresh; each read wraps its own copy of the kept model.
+// DH-1369: the reads of a batch (`reads`) keep it too, and share its derived tasks, which the ledger commit and the
+// repository decide (not the time): the batch is one moment of the repository, while the ui worker's kept model outlives it.
+const KEPT_READS = new Set(['list', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show', 'who', 'verify', 'brief', 'start', 'goals show']);
+let kept = null;
+const keepsModel = () => !!call.keepModel && (KEPT_READS.has(call.cmd) || KEPT_READS.has(`${call.cmd} ${call.sub}`));
+function keptModel(commit) {
+  if (!keepsModel() || kept?.commit !== commit || kept.project !== call.project || kept.route !== (call.route.key ?? null)) return null;
+  return { files: kept.files, model: { ...kept.model }, memo: batchMemo() };
+}
+const batchMemo = () => (call.keepModel === 'reads' ? kept.memo : undefined);
+
+function wrap(model, commit, opts, memo = new Map()) {
   const now = opts.now ?? new Date().toISOString();
   model.commit = commit;
   model.now = now;
   model.route = call.route;
   model.refs = refs(call.project, call.route);
-  // A read-only load keeps no cache file: its answers live in memory for this call only.
-  model.ask = asker(call.project, opts.readOnly ? undefined : cache());
+  // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
+  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key) : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
   // A task's file and config.yml at a ledger commit, read from that commit alone: no snapshot of it is built (DH-811).
   model.point = pointReader(call.project);
@@ -134,7 +153,7 @@ function modelAt(files, order, opts) {
 // The size of a ledger task's run message against the ledger's budget.
 const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
 
-// The last fetched ledger, read without a fetch, a ref update or any cache file: the repository does not change.
+// The last fetched ledger, read without a fetch, a ref update or a cache write: the repository does not change.
 function loadLocal(opts) {
   const commit = tip(call.project, call.route);
   if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
@@ -272,7 +291,7 @@ function callerGroups(model) {
 
 // Whether the workflow remote's task branch or its integration branch holds `head`; a lane candidate dropped before it landed is held by neither.
 function workflowHolds(model, id, head) {
-  const integration = task(model, id).meta.integration || model.hb?.integration || 'main';
+  const integration = liveBranch(model.hb, task(model, id).meta.integration) || model.hb?.integration || 'main';
   return [`hb/task/${id}`, integration].some((b) => { const tip = model.refs.get(workflowRef(model, b)); return tip && git(call.project, ['merge-base', '--is-ancestor', head, tip], { allowFail: true }).ok; });
 }
 
@@ -1066,7 +1085,7 @@ function nextAction(model, t, d) {
     if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
-  if (d.stage === 'VERIFY') return `verify: integrate into ${t.meta.integration || 'main'} and record verify`;
+  if (d.stage === 'VERIFY') return `verify: integrate into ${liveBranch(model.hb, t.meta.integration) || 'main'} and record verify`;
   return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
 }
 
@@ -1271,10 +1290,10 @@ function stepView(model, id, actor) {
   const gate = (into) => d.gates.find((g) => g.into === into);
   // The evidence accept takes: the last verify receipt or direct record (hb task direct).
   const verify = valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
-  const integration = t.meta.integration || 'main';
+  const integration = liveBranch(model.hb, t.meta.integration) || 'main';
   // The other VERIFY tasks one lane can land with this one: same target, and the actor is coordinator or PO of each, as hb lane land requires.
   const peers = d.stage === 'VERIFY' && lead
-    ? openTasks(model).filter((o) => o.id !== id && !model.children.has(o.id) && (o.meta.integration || 'main') === integration
+    ? openTasks(model).filter((o) => o.id !== id && !model.children.has(o.id) && (liveBranch(model.hb, o.meta.integration) || 'main') === integration
       && (coordinatorFor(model, o, actor.id) || roleFor(model, o, 'po', actor.id)) && model.derived(o.id).stage === 'VERIFY').map((o) => o.id) : [];
   let nextReady = null;
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
@@ -1751,11 +1770,12 @@ const commands = {
   // product owner, pool:agents as implementer) while no role default exists, and, as that coordinator, the owner a
   // person names, with the person's words, while no owner is recorded. A person's name needs that person's words. An
   // agent becomes the owner on a person's own command or on a person's words (--channel), as often as a person says so.
-  // The coordinator default records the project's human owner's chat words (--person, --words, --source; DH-1249) to
-  // move the po, coordinator or implementer default to an agent.
+  // The coordinator default, or the coordinator the latest accepted `*` handover names (DH-1363), records the project's
+  // human owner's chat words (--person, --words, --source; DH-1249) to move the po, owner, coordinator or implementer
+  // default to an agent (owner: DH-1327).
   'role-default'(opts) {
     const actor = makeActor(opts, call.env);
-    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>; or, recording a person\'s chat words: <po|coordinator|implementer>=<host>:<name> --person human:<name> --words "<their exact words>" --source "<where and when>" --as <coordinator default>';
+    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>; or, recording a person\'s chat words: <po|owner|coordinator|implementer>=<host>:<name> [...] --person human:<name> --words "<their exact words>" --source "<where and when>" --as <coordinator default>';
     if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json', 'channel', 'person', 'words', 'source'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length) throw new Error(usage);
     const pairs = opts.clear ? (opts._.length === 1 ? [[opts._[0], null]] : null)
       : opts._.every((a) => a.includes('=')) ? opts._.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)])
@@ -1764,13 +1784,13 @@ const commands = {
     const channel = String(opts.channel ?? '').trim();
     const human = actor.kind === 'human' && /^human:\S+$/.test(actor.id);
     const said = chatWords(opts);
-    if (said && (opts.clear || pairs.some(([role, value]) => role === 'owner' || !/^[a-z][a-z0-9-]*:\S+$/.test(value) || /^human:/.test(value)))) {
-      throw refuse('a person\'s chat words move only the po, coordinator or implementer default to an agent (<host>:<name>); the owner default, --clear and a person\'s name take that person\'s own command; nothing was written');
+    if (said && (opts.clear || pairs.some(([role, value]) => (role === 'owner' && !agentOwner(value)) || !/^[a-z][a-z0-9-]*:\S+$/.test(value) || /^human:/.test(value)))) {
+      throw refuse('a person\'s chat words move only the po, owner, coordinator or implementer default to an agent (<host>:<name>; the owner not a pool); --clear and a person\'s name take that person\'s own command; nothing was written');
     }
     for (const [role, value] of pairs) {
       if (role === 'owner' && value !== null && !/^human:\S+$/.test(value)) {
         if (!agentOwner(value)) throw new Error(`the owner is one person or one agent, not ${value}`);
-        if (!human && !channel) throw new Error(`the owner is a person by default: role-default owner=human:<name>, not ${value}; ${agentOwnerHow()}`);
+        if (!human && !channel && !said) throw new Error(`the owner is a person by default: role-default owner=human:<name>, not ${value}; ${agentOwnerHow()}`);
       }
       // A person's name goes into a role only on that person's words; the commit message keeps them. A person recording
       // themself writes under their own name, so needs no quote.
@@ -1780,16 +1800,18 @@ const commands = {
       const defaults = roleDefaults(files);
       for (const [role, value] of pairs) {
         if (role !== 'owner' || !defaults.owner || defaults.owner === actor.id) continue;
-        // An agent becomes the owner on a person's words; a person takes the role over from an agent owner.
-        if ((agentOwner(value) && channel) || (human && !/^human:/.test(defaults.owner))) continue;
+        // An agent becomes the owner on a person's words (--channel, or chat words checked by limits (a) and (b) below);
+        // a person takes the role over from an agent owner.
+        if ((agentOwner(value) && (channel || said)) || (human && !/^human:/.test(defaults.owner))) continue;
         throw refuse(`the owner role changes hands only by the owner's own command: ${defaults.owner} runs hb task role-default owner=human:<name> --channel "<their words>" --as ${defaults.owner}; ${agentOwnerHow(defaults.owner)}`);
       }
       // A role default is a setting: the owner (an agent, or a ledger-wide owner delegate) changes po, coordinator and
       // implementer with --channel; the owner role itself keeps the rules below.
       // A person's chat words are the authority, checked before anything is written: (a) the recording agent is the
-      // coordinator default; (b) the person is the project's human owner (as hb task resume reads it).
+      // coordinator default or the coordinator the latest accepted `*` handover names (DH-1363); (b) the person is the project's human owner (as hb task resume reads it).
       if (said) {
-        if (actor.kind !== 'agent' || defaults.coordinator !== actor.id) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for a role default; only the coordinator default (${defaults.coordinator || 'none'}) may; nothing was written`);
+        const handedOver = starHandoverCoordinator(model);
+        if (actor.kind !== 'agent' || (defaults.coordinator !== actor.id && handedOver !== actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for a role default; only the coordinator default (${defaults.coordinator || 'none'}) or the coordinator the latest \`*\` handover names (${handedOver || 'none'}) may; nothing was written`);
         const owner = projectOwner(model);
         if (said.person !== owner) throw refuse(`limit (b): ${said.person} may not move a role default; only the project's human owner (${owner || 'none named'}) may; nothing was written`);
       }
@@ -1812,7 +1834,7 @@ const commands = {
           throw refuse(`${actor.id} may not set the owner: an owner was recorded on this ledger before, so only a person names or changes it, as themselves: hb task role-default owner=human:<name> --channel "<their words>" --as human:<name>; ${agentOwnerHow(defaults.owner)}`);
         }
         if (!firstSetup && !namesOwner && !toAgent) {
-          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : `roles are recorded here already (hb task who lists them), so they are changed by a person, the owner (${defaults.owner || 'none named'}) or a ledger-wide owner delegate:`} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<why>" --as <one of them>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded`);
+          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : `roles are recorded here already (hb task who lists them), so they are changed by a person, the owner (${defaults.owner || 'none named'}) or a ledger-wide owner delegate:`} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<why>" --as <one of them>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded, and records the project's human owner's chat words to move any of po, owner, coordinator and implementer to an agent: hb task role-default <role>=<host>:<name>... --person human:<name> --words "<their exact words>" --source "<where and when>" --as <the coordinator default>`);
         }
       }
       for (const [role, value] of pairs) if (value === null) delete defaults[role]; else defaults[role] = value;
@@ -3101,7 +3123,7 @@ const commands = {
     const model = load(opts);
     const t = task(model, id);
     const d = model.derived(id);
-    const integration = t.meta.integration || 'main';
+    const integration = liveBranch(model.hb, t.meta.integration) || 'main';
     const branch = `hb/task/${id}`;
     const reply = (outcome, data, text) => print(opts, { id, stage: d.stage, integration, outcome, ...data }, text);
 
@@ -3287,7 +3309,7 @@ const commands = {
         if (call.live.includes(id)) no('it is in a run that has not ended; let the run end or cancel it first');
         const named = [...new Set(built.split(','))];
         const implementers = new Set([...named, ...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id), ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
-        const integration = t.meta.integration || defaultBranch(model);
+        const integration = liveBranch(model.hb, t.meta.integration) || defaultBranch(model);
         if (!fetched.has(integration)) {
           const f = lockRetry(() => git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${integration}:refs/remotes/origin/${integration}`], { allowFail: true }));
           if (!f.ok) throw new Error(fetchFailure(integration, f.err));
@@ -3630,14 +3652,21 @@ const commands = {
     const needsYou = [], done = [], claims = [], next = [];
     const material = (text) => text.replace(/^material:\s*/i, '').replace(/^owner:\s*/i, '').replace(/\r?\n/g, ' ').trim();
     // AC #3: one item per reason, tasks in ordinal order and Decision before PO approval before Acceptance.
+    // DH-1317: ended tasks hold no item; each item names the role holder it waits on, whether that is a person (an
+    // empty holder too: someone must be named) and the newest receipt time as the wait's start.
     for (const t of byOrdinal(model)) {
       const d = model.derived(t.id);
-      for (const q of openQuestions(t).filter((x) => x.material)) needsYou.push({ id: t.id, outcome: 'Decision', result: `${material(q.text)} — ${settleLine(t.id)}` });
+      if (ended(d.stage)) continue;
+      const roles = effectiveRoles(model, t);
+      const since = (model.receipts.get(t.id) ?? []).map((r) => r.at).filter((at) => Number.isFinite(Date.parse(at)))
+        .reduce((a, b) => (a && Date.parse(a) >= Date.parse(b) ? a : b), null);
+      const item = (outcome, result, waitsOn) => needsYou.push({ id: t.id, outcome, result, waitsOn, person: !waitsOn || waitsOn.split(',').some((id) => id.trim().startsWith('human:')), since });
+      for (const q of openQuestions(t).filter((x) => x.material)) item('Decision', `${material(q.text)} — ${settleLine(t.id)}`, roles.owner.holder);
       if (d.stage === 'REFINING') {
         const ready = d.gates.find((g) => g.into === 'READY');
-        if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') needsYou.push({ id: t.id, outcome: 'PO approval', result: t.meta.title });
+        if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') item('PO approval', t.meta.title, roles.po.holder);
       }
-      if (d.stage === 'ACCEPTANCE') needsYou.push({ id: t.id, outcome: 'Acceptance', result: t.meta.title });
+      if (d.stage === 'ACCEPTANCE') item('Acceptance', t.meta.title, roles.owner.holder);
     }
     // AC #4: the latest owner acceptance in the window, with the count from the verify receipt it binds.
     for (const t of byOrdinal(model)) {
@@ -4343,6 +4372,10 @@ const HELP = `usage: task.mjs <command> [args]
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
   report [--json] [--since <iso>] [--now <iso>]
                                        read only: what needs you, what finished, active claims and what is ready, for hb report
+  reads [--json] [--no-fetch] -- <read> [-- <read>]...
+                                       read only: several reads (list, who, verify, brief, start, goals show, history, show,
+                                       status, report) in one process on one ledger model; prints {"results": [{args,
+                                       status, stdout, stderr}]}, each what that read alone prints; --no-fetch adds it to each
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record --example <type>              print a --file payload for one of the eleven record types; no ledger or actor needed
                                        (--out <file> writes it; a type with its own command is refused)
@@ -4414,6 +4447,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        for integration after VERIFY; declared: every new launch needs a typed --admission; opt out
                                        with hb task set admission declared; who may: as parallel.max
   role-default <role>=<value> --channel  the owner agent (or a ledger-wide owner delegate) changes and clears po, coordinator and implementer
+  role-default <role>=<host>:<name>... --person human:<name> --words "<their words>" --source "<where and when>"
+                                       the coordinator default records the project's human owner's chat words to move po,
+                                       owner, coordinator and implementer to agents, in one call (limits a and b)
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved
@@ -4489,8 +4525,8 @@ function helpOf(sub) {
 
 // Starts a call: options give the project, the environment, the working directory and optional writers.
 // live: the tasks of the project's runs that have not ended, which hb passes in-process for direct; never read from the environment.
-function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live } = {}) {
-  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr }, status: 0, store: null, cmd: null, live };
+function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live, keepModel } = {}) {
+  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr }, status: 0, store: null, cmd: null, live, keepModel };
   setGitEnv(env);
   clearRefs();
 }
@@ -4503,6 +4539,7 @@ function prepare(args, sync) {
   if (opts.help) { out('stdout', `${helpOf(opts._[0]) ?? HELP}\n`); return null; }
   for (const k of ['file', 'out', 'proposal', 'artifacts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
   const cmd = call.cmd = opts._.shift();
+  call.sub = opts._[0];
   // help is asked for, not a mistake: it exits 0; help <command> prints that command alone.
   if (cmd === 'help') {
     const one = opts._[0] === undefined ? HELP : helpOf(opts._[0]);
@@ -4554,9 +4591,38 @@ function end() {
 
 const BUSY = { stdout: '', stderr: 'task: another call is in progress\n', status: 1 };
 
+// reads: the read commands after each `--`, run one after another in this process. Each is its own call, so it prints what
+// it prints alone; the batch keeps one ledger model for their commit (DH-1369). A read that fails does not stop the others.
+const BATCH_READS = new Set(['list', 'who', 'verify', 'brief', 'start', 'goals show', 'history', 'show', 'status', 'report']);
+function reads(args, options = {}) {
+  const groups = [[]];
+  for (const a of args) if (a === '--') groups.push([]); else groups.at(-1).push(a);
+  const [own, ...batch] = groups;
+  let res;
+  try {
+    const opts = parseTaskArgs(own);
+    if (opts.help) res = { stdout: `${helpOf('reads')}\n`, stderr: '', status: 0 };
+    else {
+      if (opts._.length || !batch.length) throw new Error('usage: reads [--json] [--no-fetch] -- <read> [-- <read>]...');
+      for (const r of batch) {
+        const [cmd, sub] = parseTaskArgs(r)._;
+        if (!BATCH_READS.has(cmd) && !BATCH_READS.has(`${cmd} ${sub}`)) throw new Error(`reads runs only ${[...BATCH_READS].join(', ')}; refused: ${r.join(' ') || '(empty)'}`);
+      }
+      const { project, env, cwd, live } = options;
+      kept = null; // a batch starts from the ledger and repository as they are now
+      const results = batch.map((r) => ({ args: r, ...runSync(opts.noFetch && !r.includes('--no-fetch') ? [...r, '--no-fetch'] : r, { project, env, cwd, live, keepModel: 'reads' }) }));
+      res = { stdout: `${JSON.stringify({ results }, null, 2)}\n`, stderr: '', status: 0 };
+    }
+  } catch (e) { res = { stdout: '', stderr: `task: ${e.message}\n`, status: 1 }; }
+  if (res.stdout) options.stdout?.(res.stdout);
+  if (res.stderr) options.stderr?.(res.stderr);
+  return res;
+}
+
 // Runs one command in this process and returns { stdout, stderr, status }; every command except groom.
 export function runSync(args, options) {
   if (call) return { ...BUSY };
+  if (args[0] === 'reads') return reads(args.slice(1), options);
   begin(options);
   let res;
   // end() runs even when a writer throws, so the call's state never outlives it.
@@ -4567,6 +4633,7 @@ export function runSync(args, options) {
 // The same for every command, groom included. Calls do not overlap: one made while another runs is refused.
 export async function run(args, options) {
   if (call) return { ...BUSY };
+  if (args[0] === 'reads') return reads(args.slice(1), options);
   begin(options);
   let res;
   try { try { await prepare(args, false)?.(); } catch (e) { fail(e); } } finally { res = end(); }

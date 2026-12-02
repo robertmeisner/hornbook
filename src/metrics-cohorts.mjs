@@ -118,7 +118,7 @@ function merge(target, part, extra) {
 
 const cohortOfIncident = (c, incident) => c.ofRun(incident.run);
 // The ledger restricted to some tasks; coverage gaps stay whole because they describe the history, not a task.
-function ledgerOf(ledger, tasks) {
+export function ledgerOf(ledger, tasks) {
   const keep = (item) => tasks.has(item.task);
   const model = ledger.tipModel;
   return { ...ledger, completions: ledger.completions.filter(keep), regressions: (ledger.regressions ?? []).filter(keep),

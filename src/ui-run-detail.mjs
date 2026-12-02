@@ -17,7 +17,16 @@ export const DETAIL_LIMITS = { entries: 2000, text: 20000, files: 2000, fileByte
 const object = (x) => x && typeof x === 'object' && !Array.isArray(x);
 const label = (x) => (typeof x === 'string' && x.trim() ? x.trim() : null);
 const stampOf = (v) => { const ms = typeof v === 'number' ? v : Date.parse(v); return Number.isFinite(ms) ? ms : null; };
-const NR = 'not recorded';
+// DH-1322: an empty value is a dash with its reason on hover, and a time is relative with the full time on hover.
+// shortcut: local to the Workflows and run pages until DH-1319's shared helpers land in ui-components.mjs, then use those.
+export const dash = (reason) => `<span class="dash" title="${esc(reason)}">—</span>`;
+export function ago(at, nowMs) {
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) return dash('no time recorded');
+  const min = Math.max(0, Math.floor((nowMs - ms) / 60000));
+  const text = min < 1 ? 'just now' : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.floor(min / 60)} h ago` : `${Math.floor(min / 1440)} d ago`;
+  return `<span class="ago" title="${new Date(ms).toISOString()}">${text}</span>`;
+}
 
 // ---- the run's recorded sources ----
 
@@ -77,7 +86,7 @@ export function archonEntries(rows, record, fromTranscript = new Set()) {
       continue;
     }
     if (r.type === 'exec_output') {
-      out.push({ at, step, source: 'archon', kind: 'output', text: `exit ${r.exit_code ?? NR}`, output: clip(r.stdout_tail ?? ''), failed: Number.isInteger(r.exit_code) && r.exit_code !== 0 });
+      out.push({ at, step, source: 'archon', kind: 'output', text: Number.isInteger(r.exit_code) ? `exit ${r.exit_code}` : 'no exit code', output: clip(r.stdout_tail ?? ''), failed: Number.isInteger(r.exit_code) && r.exit_code !== 0 });
       continue;
     }
     if (r.type !== 'provider_event' || !object(r.event) || fromTranscript.has(step)) continue;
@@ -241,7 +250,8 @@ function namedArtifacts(detail, sources) {
 
 const size = (n) => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
 const took = (ms) => (!Number.isFinite(ms) ? 'not measured' : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
-const clock = (at) => (at === null ? 'no time' : new Date(at).toISOString().slice(11, 19));
+// A log row keeps its time of day (rows of one run sit minutes apart), with the full time on hover.
+const clock = (at) => (at === null ? 'no time' : `<span title="${new Date(at).toISOString()}">${new Date(at).toISOString().slice(11, 19)}</span>`);
 const runBase = (project, id) => `/p/${encodeURIComponent(project.key)}/workflows/run/${encodeURIComponent(id)}`;
 const artifactHref = (project, id, rel) => `${runBase(project, id)}/artifact/${rel.split('/').map(encodeURIComponent).join('/')}`;
 
@@ -250,7 +260,7 @@ const artifactHref = (project, id, rel) => `${runBase(project, id)}/artifact/${r
 function pair(bound, said, extra = '') {
   if (bound && said && bound === said) return `${esc(bound)}${extra}`;
   const differs = bound && said ? ` ${chip('differs', 'chip differs')}` : '';
-  return `<span class="pair">bound ${esc(bound ?? NR)}${extra}</span><span class="pair">reported ${esc(said ?? NR)}</span>${differs}`;
+  return `<span class="pair">bound ${bound ? esc(bound) : dash('the run record binds no value')}${extra}</span><span class="pair">reported ${said ? esc(said) : dash('the step reported no value')}</span>${differs}`;
 }
 
 function modelCell(b, s) {
@@ -298,7 +308,7 @@ function toolRows(ev) {
     if (c.durationMs === null) t.unmeasured++; else t.ms += c.durationMs;
     by.set(c.tool, t);
   }
-  const rows = [...by].map(([tool, t]) => `<tr data-tool="${esc(tool)}"><td>${esc(tool)}</td><td class="num">${t.calls}</td><td class="num">${t.failed}</td><td class="num">${esc(t.calls > t.unmeasured ? took(t.ms) : 'not measured')}</td><td class="num">${t.unmeasured ? `${t.unmeasured} not measured` : '—'}</td></tr>`).join('');
+  const rows = [...by].map(([tool, t]) => `<tr data-tool="${esc(tool)}"><td>${esc(tool)}</td><td class="num">${t.calls}</td><td class="num">${t.failed}</td><td class="num">${t.calls > t.unmeasured ? esc(took(t.ms)) : dash('no call of this tool was timed')}</td><td class="num">${t.unmeasured ? `${t.unmeasured} not measured` : '—'}</td></tr>`).join('');
   return rows ? table('detail-tools', ['Tool', 'Calls', 'Failed', 'Time', 'Unmeasured'], rows) : '<p class="muted">No tool calls.</p>';
 }
 
@@ -313,7 +323,7 @@ function componentRows(ev) {
   const skills = ev.loadedSkills ?? [];
   const plugins = ev.loadedPlugins ?? [];
   const loads = archon ? '<p class="muted">Loaded skills and plugins: unavailable in the Archon log. Block reasons and rewrites: unavailable, the Archon log records only the hook name, event, status and exit code.</p>'
-    : `<p class="loaded">Skills loaded: ${skills.length ? skills.map((s) => chip(s, 'chip skill')).join(' ') : `<span class="muted">${ev.componentLoadCoverage?.skills === 'unavailable' ? 'not recorded' : 'none'}</span>`}</p><p class="loaded">Plugins loaded: ${plugins.length ? plugins.map((s) => chip(s, 'chip plugin')).join(' ') : `<span class="muted">${ev.componentLoadCoverage?.plugins === 'unavailable' ? 'not recorded' : 'none'}</span>`}</p>`;
+    : `<p class="loaded">Skills loaded: ${skills.length ? skills.map((s) => chip(s, 'chip skill')).join(' ') : (ev.componentLoadCoverage?.skills === 'unavailable' ? dash('the transcript does not record loaded skills') : '<span class="muted">none</span>')}</p><p class="loaded">Plugins loaded: ${plugins.length ? plugins.map((s) => chip(s, 'chip plugin')).join(' ') : (ev.componentLoadCoverage?.plugins === 'unavailable' ? dash('the transcript does not record loaded plugins') : '<span class="muted">none</span>')}</p>`;
   return `${rows ? table('detail-components', ['Component', 'Kind', 'Fired / used', 'Allowed', 'Blocked', 'Rewrote', 'Failed'], rows) : ''}${loads}`;
 }
 
@@ -363,26 +373,26 @@ function logSection(detail, q) {
 <p class="muted">${esc(count + cut)}</p><ol class="log">${shown.map((e) => `<li class="e e-${esc(e.kind)}" data-step="${esc(e.step)}" data-kind="${esc(e.kind)}"><time>${clock(e.at)}</time><span class="e-step">${esc(e.step)}</span><div class="e-body">${entryBody(e)}</div></li>`).join('')}</ol></section>`;
 }
 
-function artifactsSection(project, id, listing, named) {
+function artifactsSection(project, id, listing, named, now) {
   const rows = [...listing.files.values()].map((f) => {
     const step = named.get(f.rel);
-    return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : esc(f.mtime.slice(0, 19).replace('T', ' '))}</td><td>${step ? `<a href="#step-${esc(step)}">${esc(step)}</a>` : '<span class="muted">unattached</span>'}</td></tr>`;
+    return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : ago(f.mtime, now)}</td><td>${step ? `<a href="#step-${esc(step)}">${esc(step)}</a>` : '<span class="muted">unattached</span>'}</td></tr>`;
   });
   for (const [rel, step] of named) if (!listing.files.has(rel)) rows.push(`<tr data-file="${esc(rel)}" class="missing"><td>${esc(rel)}</td><td class="num">missing</td><td></td><td><a href="#step-${esc(step)}">${esc(step)}</a></td></tr>`);
-  return `<section class="run-detail" id="artifacts"><h2>Artifacts</h2>${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}${rows.length ? table('detail-artifacts', ['File', 'Size', 'Modified (UTC)', 'Step'], rows.join('')) : '<p class="muted">The artifacts folder is empty.</p>'}</section>`;
+  return `<section class="run-detail" id="artifacts"><h2>Artifacts</h2>${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}${rows.length ? table('detail-artifacts', ['File', 'Size', 'Modified', 'Step'], rows.join('')) : '<p class="muted">The artifacts folder is empty.</p>'}</section>`;
 }
 
 // The detail sections under a run's page. `row` is the run's verdict row; `q` the log search.
-export function runDetail(project, id, { row, readRecord, q = '' }) {
+export function runDetail(project, id, { row, readRecord, q = '', now = Date.now() }) {
   const sources = runSources(project, id, row, readRecord);
   if (sources.refused) return `<section class="run-detail"><h2>Run detail</h2><p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p></section>`;
   const detail = readDetail(sources, id);
   const listing = listArtifacts(sources.dir);
   const named = namedArtifacts(detail, sources);
   const attached = [...named].filter(([rel]) => listing.files.has(rel));
-  const record = sources.record ? '' : `<p class="unavailable">The run record is ${esc(sources.recordStatus)}: steps, bindings and tool totals are not recorded.</p>`;
+  const record = sources.record ? '' : `<p class="unavailable">The run record is ${esc(sources.recordStatus)}: it holds no steps, bindings or tool totals.</p>`;
   return `<section class="run-detail" id="steps"><h2>Steps</h2>${record}${stepsTable(detail)}${totals(detail)}${stepSections(project, id, detail, attached)}</section>
-${logSection(detail, q)}${artifactsSection(project, id, listing, named)}`;
+${logSection(detail, q)}${artifactsSection(project, id, listing, named, now)}`;
 }
 
 // ---- the artifact viewer ----
@@ -438,7 +448,7 @@ function textView(text, q) {
 }
 
 // One artifact of the selected run, read-only. Null (the page answers 404) for a path outside the run's listed files.
-export function artifactView(project, id, rel, { row, readRecord, q = '' }) {
+export function artifactView(project, id, rel, { row, readRecord, q = '', now = Date.now() }) {
   if (!rel.length || !rel.every(bareFileName)) return null;
   const sources = runSources(project, id, row, readRecord);
   if (sources.refused) return null;
@@ -460,7 +470,7 @@ export function artifactView(project, id, rel, { row, readRecord, q = '' }) {
       cut = listed.size > n;
     } finally { fs.closeSync(fd); }
   } catch (e) { return `${head}<p class="unavailable">${esc(name)} is unreadable${e.code ? ` (${esc(e.code)})` : ''}.</p>`; }
-  const meta = `<p class="muted">${esc(size(listed.size))} · modified ${esc(listed.mtime.slice(0, 19).replace('T', ' '))} UTC · read-only${cut ? ` · first ${esc(size(DETAIL_LIMITS.fileBytes))} shown` : ''}</p>`;
+  const meta = `<p class="muted">${esc(size(listed.size))} · modified ${ago(listed.mtime, now)} · read-only${cut ? ` · first ${esc(size(DETAIL_LIMITS.fileBytes))} shown` : ''}</p>`;
   let body;
   if (/\.json$/i.test(name) && !cut) {
     try { body = `<div class="json">${jsonTree(JSON.parse(text))}</div>`; } catch { body = `<p class="unavailable">Not valid JSON; shown as text.</p>${textView(text, q)}`; }
@@ -474,7 +484,7 @@ export const DETAIL_STYLE = `
 table.detail-steps,table.detail-tools,table.detail-components,table.detail-artifacts{width:100%;border-collapse:collapse;font-size:13px;margin:0 0 10px}
 .run-detail th,.run-detail td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}.run-detail th{color:var(--muted);font-weight:650}
 .run-detail td.num{font-variant-numeric:tabular-nums}
-.pair{display:block}.chip.differs{background:var(--warn-bg);color:var(--warn)}.chip.skill,.chip.plugin{background:var(--accent-soft);color:var(--accent)}
+.pair{display:block}.dash{color:var(--muted);cursor:help}.chip.differs{background:var(--warn-bg);color:var(--warn)}.chip.skill,.chip.plugin{background:var(--accent-soft);color:var(--accent)}
 .totals{margin:6px 0 12px;font-size:13px}.unavailable-inline{color:var(--warn)}
 .step-detail{border-top:1px solid var(--line);padding:8px 0}.step-detail>summary{cursor:pointer;font-weight:650;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 .calls{margin:6px 0;padding-left:22px;font-size:12.5px}.calls li.failed code,.o-blocked,.o-failed{color:#b91c1c}.o-rewrote{color:var(--accent)}

@@ -10,8 +10,10 @@ import { TEST_TMP } from './temp-root.mjs';
 import { applyProject, printApply } from '../src/apply.mjs';
 import { localRemotePath } from '../src/edit.mjs';
 import { manifestName, manifestPath, statePath } from '../src/names.mjs';
-import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
+import { buildRelease } from '../src/build.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const HB = path.join(root, 'bin/hb.mjs');
@@ -224,4 +226,98 @@ test('AC 4: hb upgrade --json carries the readiness entries the summary prints',
   const summary = run();
   assert.equal(summary.status, 0, summary.stderr);
   for (const line of result.readiness) assert.ok(summary.stdout.includes(line), `${line}\n${summary.stdout}`);
+});
+
+// DH-1344 (GitHub issue #108): a journal an older release left before its intent, for a task the ledger shows DONE and a
+// run that has ended in the Archon home that owns it, is settled by the upgrade. Every other journal is left as it is.
+// The ledger is a stub task script in the project; each Archon home answers `workflow get` from its own runs.json
+// through a stand-in binary, and a second engine home holds the runs, so only an owning-home read finds them.
+const roles = { coordinator: { holder: 'claude:coord', actors: ['claude:coord'] }, po: { holder: 'claude:po', actors: ['claude:po'] } };
+const LEDGER = { 'DH-1': { id: 'DH-1', derived: { stage: 'DONE' }, roles }, 'DH-2': { id: 'DH-2', derived: { stage: 'IMPLEMENTING' }, roles } };
+const STAND_IN = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  let runs = {};
+  try { runs = JSON.parse(fs.readFileSync(path.join(process.env.ARCHON_HOME, 'runs.json'), 'utf8')); } catch {}
+  // node takes "workflow" as its script, so argv[1] is that path and argv[2] the subcommand.
+  const id = process.argv[3];
+  if (path.basename(process.argv[1] ?? '') === 'workflow' && process.argv[2] === 'get' && runs[id]) { fs.writeSync(1, JSON.stringify(runs[id])); process.exit(0); }
+  process.exit(1);
+}
+`;
+let swept;
+async function sweepOnce() {
+  const dir = fixture({ origin: 'local', integration: entry('claude:ready') });
+  saveSetup(dir, (await upgrade(dir, pass)).setup);
+  const base = process.env.ARCHON_HOME;
+  const other = path.join(base, 'hornbook-engines', '0.17.2');
+  for (const version of ['0.14.0', '0.17.2']) placeStandIn(path.join(storeDir(), 'tools/archon', version, 'archon-stand-in'));
+  writeJson(path.join(base, 'runs.json'), {});
+  const run = (id, status) => ({ id, status, workflow_name: 'hornbook-integrate' });
+  writeJson(path.join(other, 'runs.json'), { a1: run('a1', 'completed'), l1: run('l1', 'completed'), l2: run('l2', 'running'), l4: run('l4', 'completed'), l5: run('l5', 'completed') });
+  writeJson(statePath(dir, 'bin/tasks.json'), LEDGER);
+  writeFile(statePath(dir, 'bin/task.mjs'), `import fs from 'node:fs';
+const [command, id] = process.argv.slice(2);
+const tasks = JSON.parse(fs.readFileSync(new URL('./tasks.json', import.meta.url), 'utf8'));
+if (command !== 'show' || !tasks[id]) { console.error('the ledger cannot be read'); process.exit(1); }
+process.stdout.write(JSON.stringify(tasks[id]));
+`);
+  const jdir = statePath(dir, 'integration');
+  const journal = (name, data) => writeJson(path.join(jdir, `${name}.json`), { v: 1, integration: 'main', actor: 'claude:old-coord', task: 'DH-1', phase: 'running', ...data });
+  journal('a1', { run: 'a1' });
+  journal('l1', { run: 'l1', task: 'DH-2' });
+  journal('l2', { run: 'l2' });
+  journal('l3', { run: 'l3' });
+  journal('l4', { run: 'l4', task: 'DH-3' });
+  journal('l5', { run: 'l5', phase: 'intent' });
+  journal('l6', { launch: 'l6', phase: 'launching' });
+  const before = Object.fromEntries(fs.readdirSync(jdir).filter((f) => f.endsWith('.json')).map((f) => [f, fs.readFileSync(path.join(jdir, f), 'utf8')]));
+  const shim = path.join(TEST_TMP, 'upgrade-readiness-archon.cjs');
+  writeFile(shim, STAND_IN);
+  const saved = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  try {
+    const result = await upgrade(dir, pass);
+    return { dir, jdir, before, text: formatUpgrade(result) };
+  } finally {
+    if (saved === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = saved;
+  }
+}
+
+test('DH-1344 AC 1: an upgrade closes a pre-intent journal of a DONE task whose run has ended in its owning home', async () => {
+  swept ??= await sweepOnce();
+  const { jdir, text } = swept;
+  const j = readJson(path.join(jdir, 'a1.json'));
+  assert.deepEqual([j.phase, j.refusal?.code, j.refusal?.from], ['refused', 'closed', 'running'], text);
+  assert.equal(j.refusal.message, 'abandoned by hb upgrade: task DH-1 is DONE and run a1 is completed');
+  assert.match(text, /integration journal a1 closed: abandoned by hb upgrade: task DH-1 is DONE and run a1 is completed;/);
+});
+
+test('DH-1344 AC 2: a task not DONE, a live run in another home, a run no home holds, an unreadable ledger, intent and a launch journal stay open', async () => {
+  swept ??= await sweepOnce();
+  const { jdir, before, text } = swept;
+  for (const name of ['l1', 'l2', 'l3', 'l4', 'l5', 'l6']) assert.equal(fs.readFileSync(path.join(jdir, `${name}.json`), 'utf8'), before[`${name}.json`], `${name} is unchanged`);
+  // With the task read from the ledger, a run journal before intent also names the coordinator's --close command.
+  for (const id of ['l1', 'l2', 'l3']) assert.match(text, new RegExp(`integration journal ${id} is at running; left in place: finish it with hb run --check ${id} --as claude:old-coord\\. Once its run has ended, the task's coordinator or PO can close it: hb run --check ${id} --close --as claude:coord\\.$`, 'm'));
+  assert.match(text, /integration journal l4 is at running; left in place: finish it with hb run --check l4 --as claude:old-coord\.$/m);
+  assert.match(text, /integration journal l5 is at intent; left in place: finish it with hb run --check l5 --as claude:old-coord\.$/m);
+  assert.match(text, /integration journal l6 is at launching; left in place: finish it with hb run --recover-launch l6 --as claude:old-coord\.$/m);
+});
+
+test('DH-1344 AC 4: the line for a run journal left before intent names the ledger coordinator\'s --close command', async () => {
+  swept ??= await sweepOnce();
+  assert.match(swept.text, /integration journal l1 is at running; left in place: finish it with hb run --check l1 --as claude:old-coord\. .*hb run --check l1 --close --as claude:coord\./);
+});
+
+test('DH-1383 AC 3: an activating upgrade holds the mark with its pid while it builds and removes it however it ends', async () => {
+  const seen = [];
+  const build = (dir, opts) => { seen.push(readJson(statePath(dir, 'upgrade-building.json'), null)); return buildRelease(dir, opts); };
+  const done = fixture({ origin: null });
+  assert.equal((await upgrade(done, { ...pass, build })).activated, true);
+  assert.deepEqual(seen, [{ pid: process.pid }]);
+  assert.equal(fs.existsSync(statePath(done, 'upgrade-building.json')), false);
+  const failed = fixture({ origin: null });
+  await assert.rejects(upgrade(failed, { ...pass, build: (dir) => { seen.push(readJson(statePath(dir, 'upgrade-building.json'), null)); throw new Error('build broke'); } }), /build broke/);
+  assert.deepEqual(seen, [{ pid: process.pid }, { pid: process.pid }]);
+  assert.equal(fs.existsSync(statePath(failed, 'upgrade-building.json')), false);
 });

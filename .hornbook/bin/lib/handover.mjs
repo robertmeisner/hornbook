@@ -8,6 +8,29 @@ const actor = (x) => typeof x === 'string' && /^[a-z]+:[^\s*,]+$/.test(x);
 const taskId = (x) => typeof x === 'string' && /^[A-Za-z][A-Za-z0-9_-]*-\d+$/.test(x);
 const unique = (xs) => new Set(xs).size === xs.length;
 
+// A ledger read validates every handover receipt many times, and the receipts of one handover share a frozen selection of
+// up to every task id, so a list of task ids is checked once per list (by identity, then by content) and each id once (DH-1323).
+// A list holds no fact of the receipt that carries it. shortcut: a checked list is assumed unchanged; receipts are not mutated after reading.
+const ids = new Set(), lists = new WeakMap(), byContent = new Map(), requests = new Map();
+let listCount = 0;
+const isId = (x) => ids.has(x) || taskId(x) && !!ids.add(x);
+function idList(xs) {
+  if (!Array.isArray(xs)) return null;
+  let m = lists.get(xs);
+  if (m) return m;
+  // Lists with the same length and ends share a bucket; a list matches a remembered one only element by element.
+  const bucket = `${xs.length} ${xs[0]} ${xs.at(-1)}`, seen = byContent.get(bucket) ?? [];
+  m = seen.find((k) => k.list.every((x, i) => x === xs[i]));
+  if (!m) {
+    const set = new Set(xs);
+    m = { n: ++listCount, list: [...xs], set, unique: set.size === xs.length, ids: xs.every((x) => isId(x)), idsOrStar: xs.every((x) => x === '*' || isId(x)), sorted: canonical([...set].sort()) };
+    if (byContent.size >= 10000) byContent.clear();
+    byContent.set(bucket, [...seen, m]);
+  }
+  lists.set(xs, m);
+  return m;
+}
+
 export function authorizationProblems(a) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return ['authorization must be an object'];
   const problems = [];
@@ -15,26 +38,35 @@ export function authorizationProblems(a) {
   if (!actor(a.owner) || !a.owner.startsWith('human:')) problems.push('authorization owner must name a human');
   if (!actor(a.delegate) || ['human', 'pool'].includes(a.delegate.split(':')[0])) problems.push('authorization delegate must name one agent');
   if (!Array.isArray(a.roles) || !a.roles.length || !unique(a.roles) || a.roles.some((r) => !HANDOVER_ROLES.includes(r))) problems.push('authorization roles must be a nonempty unique list of po, owner, coordinator or implementer');
-  if (!Array.isArray(a.tasks) || !a.tasks.length || !unique(a.tasks) || !(a.tasks.length === 1 && a.tasks[0] === '*') && a.tasks.some((id) => !taskId(id))) problems.push('authorization tasks must be an explicit task list or ["*"]');
+  const tasks = idList(a.tasks);
+  if (!tasks || !a.tasks.length || !tasks.unique || !(a.tasks.length === 1 && a.tasks[0] === '*') && !tasks.ids) problems.push('authorization tasks must be an explicit task list or ["*"]');
   if (!text(a.words) || !text(a.source)) problems.push('authorization needs the human owner words and source');
   return problems;
 }
 
 export const authorizationStatement = (a) => sha256(canonical({ owner: a.owner, delegate: a.delegate, words: a.words.trim(), source: a.source.trim() }));
-export const handoverRequest = (authorization, requested) => sha256(canonical({
-  statement: authorizationStatement(authorization), roles: [...authorization.roles].sort(), tasks: [...authorization.tasks].sort(),
-  requested: [...new Set(requested)].sort(),
-}));
+// The hash of canonical({ statement, roles, tasks, requested }), built from the lists' remembered sorted forms and kept per
+// distinct authorization and selectors; each receipt's own request is still compared with it (DH-1323).
+export const handoverRequest = (authorization, requested) => {
+  const tasks = idList(authorization.tasks), selectors = idList(requested);
+  const statement = JSON.stringify(authorizationStatement(authorization)), roles = canonical([...authorization.roles].sort());
+  const key = `${tasks.n} ${selectors.n} ${statement} ${roles}`;
+  let hash = requests.get(key);
+  if (requests.size >= 10000) requests.clear();
+  if (!hash) requests.set(key, hash = sha256(`{"requested":${selectors.sorted},"roles":${roles},"statement":${statement},"tasks":${tasks.unique ? tasks.sorted : canonical([...authorization.tasks].sort())}}`));
+  return hash;
+};
 
 export function handoverProblems(r) {
   const problems = authorizationProblems(r.authorization);
-  const selection = r.selection;
+  const selection = r.selection, tasks = idList(selection?.tasks), requested = idList(selection?.requested);
   if (!taskId(r.task) || r.scope !== r.task) problems.push('handover must be bound to one task');
-  if (!selection || !/^[0-9a-f]{40,64}$/.test(selection.ledger ?? '') || !Array.isArray(selection.tasks) || !selection.tasks.length || !unique(selection.tasks) || selection.tasks.some((id) => !taskId(id)) || !selection.tasks.includes(r.task)) problems.push('handover needs a frozen task selection and ledger revision');
-  if (!Array.isArray(selection?.requested) || !selection.requested.length || selection.requested.some((id) => id !== '*' && !taskId(id)) || selection.requested.includes('*') && selection.requested.length !== 1) problems.push('handover needs its original selectors');
-  if (!problems.length && !selection.requested.includes('*') && canonical([...selection.tasks].sort()) !== canonical([...new Set(selection.requested)].sort())) problems.push('frozen selection does not match the explicit selectors');
+  if (!selection || !/^[0-9a-f]{40,64}$/.test(selection.ledger ?? '') || !tasks || !selection.tasks.length || !tasks.unique || !tasks.ids || !tasks.set.has(r.task)) problems.push('handover needs a frozen task selection and ledger revision');
+  if (!requested || !selection.requested.length || !requested.idsOrStar || requested.set.has('*') && selection.requested.length !== 1) problems.push('handover needs its original selectors');
+  if (!problems.length && !requested.set.has('*') && tasks.sorted !== requested.sorted) problems.push('frozen selection does not match the explicit selectors');
   if (!problems.length && r.request !== handoverRequest(r.authorization, selection.requested)) problems.push('handover request does not match its authorization and selectors');
-  if (!problems.length && selection.tasks.some((id) => !r.authorization.tasks.includes('*') && !r.authorization.tasks.includes(id))) problems.push('authorization does not cover the frozen selection');
+  const covered = !problems.length && idList(r.authorization.tasks).set;
+  if (covered && !covered.has('*') && selection.tasks.some((id) => !covered.has(id))) problems.push('authorization does not cover the frozen selection');
   if (r.actor?.kind !== 'agent' || r.actor?.id !== r.authorization?.delegate) problems.push('only the appointed agent records its own handover');
   return problems;
 }

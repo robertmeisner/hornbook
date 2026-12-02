@@ -2,7 +2,7 @@
 
 `<store>` is the [selected user store](guide/overview.md#user-store), separate from project state.
 
-The harness ships six workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
+The harness ships seven workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
 
 On a release compiled from a `providerProfiles` policy, a fresh run of a model-bearing workflow selects one approved account and model with `hb run <workflow> --profile <id>`; an omitted option takes the first allowed profile. The run executes that profile's compiled variant, and its settlement and continuation stay bound to it. A roster-only release, a model-free workflow and a protected recheck refuse an explicit profile. See [provider profiles](guide/models.md#provider-profiles).
 
@@ -258,7 +258,7 @@ A detached run (`--detach`) also leaves its supervisor's log, `.hornbook/last-ru
 
 Every verdict is written to the run's `run-record.json` through a temporary file, so a reader never sees half of it. The batch of receipts for a recorded run is written the same way, to `receipts-batch.json` in the run's artifacts, each time it is recorded; the record lock (`refs/hb/record/<run-id>`) makes the write and the `record-batch` call one step per run. The guide's [Starting a run in the background](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it) section says when a call reclaims a lock.
 
-To watch a run, start `hb ui` and open <http://localhost:3090>, then the Workflows view. Its runs table lists an active run with Archon's status, round, step, elapsed time, tokens and cost, and a finished one with Hornbook's verdict; the second line of a row names the run id, which starts with the `run` value `hb run` printed. Open the run for a panel with its step timings and its step graph, drawn left to right from the workflow definition and the run's events: steps of one dependency level share a column, each unrolled round is a group (closed and greyed when all its steps were skipped) whose header shows the round's result chip, `1 blocker` or `N blockers` when its review or synthesis found blockers and `approved` when it found none (a run with no recorded artifacts folder, such as a running one, shows none), a loop lists its passes, skipped steps give their reason, gates carry a shield and the failed or waiting step shows its reason; each step links to its transcript in Archon. Archon's own console holds each node's log, tools and output. See [The Workflows view in hb ui](guide/runs.md#the-workflows-view-in-hb-ui).
+To watch a run, start `hb ui` and open <http://localhost:3090>, then the Workflows view. Its runs table lists an active run with Archon's status, round, step, elapsed time, tokens and cost, and a finished one with Hornbook's verdict; the second line of a row names the run id, which starts with the `run` value `hb run` printed. Open the run: a one-line summary under its heading says what the run is for and where it stands (for example `Build of DH-1308: passed · round 2 · 7 of 10 steps done`, or `failed at <step>: <reason>` and `waiting for an answer at <step>` when a step failed or waits), then comes its step graph, with a panel of its step timings beside it and the runs table below them; the graph is drawn left to right from the workflow definition and the run's events: steps of one dependency level share a column, each unrolled round is a group (a round that did not run is one closed line, `Round N skipped, not needed`, also when its round check completed) whose header shows the round's result chip, `1 blocker` or `N blockers` when its review or synthesis found blockers and `approved` when it found none (a run with no recorded artifacts folder, such as a running one, shows none), a loop lists its passes, gates carry a shield and the failed or waiting step shows its reason in its card. Each step is a one-line card with its status icon and name; hover it for its duration, cost and a short sentence on what kind of step it is (`AI step, <model>`, `script`, `repeats, up to N passes` or `waits for a person's answer`, a gate adding `gate: the run stops if it fails`) with, for a skipped, failed, stopped or waiting step, why, all also in its details, which open with that sentence. Bookkeeping steps (a script step that is no gate and completed, was skipped or has not started) are hidden behind a `Show all steps` link, which opens the run page with `?steps=all` to draw every step; each step links to its transcript in Archon. Archon's own console holds each node's log, tools and output. See [The Workflows view in hb ui](guide/runs.md#the-workflows-view-in-hb-ui).
 
 ### The retrospective
 
@@ -289,6 +289,7 @@ Some steps use a full AI agent only to pick one answer from a few, such as wheth
 | `hornbook-task.review` | prose findings that the fixer repairs from | agent | prose |
 | `hornbook-task.fix` | code and commits | agent | prose and code |
 | `hornbook-recheck.review` | the recheck proposal the coordinator reads and confirms | agent | prose |
+| `hornbook-conflict.resolve` | edited conflicted files that the finish gate commits | agent | prose and code |
 | `hornbook-adjudicate.propose` | one disposition and its cited evidence references per finding | Jev | a choice and yes/no questions over handed evidence |
 | `coordinator.adjudication` | a disposition per open finding | Jev | choices over handed evidence |
 | `coordinator.acceptance` | met or not met per acceptance criterion | Jev | yes or no over the task, the summary and each criterion's evidence |
@@ -366,7 +367,7 @@ flowchart TD
 | `integrity` | gate | Runs even when an earlier node failed, so an unsettled run still proves what it recorded. Checks the harness files again, that the run did not change `backlog/` since its baseline, and that the worktree has no uncommitted files. |
 | `final-gate` | gate | Runs after `integrity`, even when an earlier node failed. Checks that the last round settled. |
 
-Fresh groom baselines first run optional `checkSetup`, then the tier's baseline setup and project checks, under the same check limit. `groom-baseline/results.json` records setup command, outcome, timing and digest; `groom-baseline/check-setup.log` retains output. Failed or timed-out setup blocks grooming before later commands. Reuse from a groom, sibling, integration or lane requires matching setup configuration and successful intact setup output, copied into the consuming groom.
+Fresh groom baselines first run optional `checkSetup`, then the tier's baseline setup and project checks, under the same check limit. `groom-baseline/results.json` records setup command, outcome, timing and digest; `groom-baseline/check-setup.log` retains output. Failed or timed-out setup blocks grooming before later commands. Reuse from a groom, sibling, integration or lane requires matching setup configuration and successful intact setup output, copied into the consuming groom. A groom or sibling result whose checks all ran to an exit code is shared and reused red or passing, and a reused red check prints the same `baseline warning` with its copied log; a check that timed out or cannot start, and a stopped holder, share nothing, so the next groom runs the checks itself. Integration and lane sources are reused only when they passed.
 
 
 The size counts the title line, Description, Scope, Excluded, paths, permissions, environment, dependencies, Acceptance Criteria, Definition of Done and Implementation Plan, with their labels and list numbering. Other fields, Open Questions and Notes do not count.
@@ -643,6 +644,73 @@ In the run's artifacts folder: `provenance.json`, `selection.json` (the captured
 
 Not yet measured: no `hornbook-recheck` run has been recorded in a release that contains it.
 
+## `hornbook-conflict`: Merge the integration branch into a conflicting task branch
+
+### What it is for
+
+A claimed task branch can conflict with its integration branch when other work lands first, and a build may not merge the integration head itself. This workflow makes that one merge, in its own worktree cut from `hb/task/<ID>`: it merges `origin/<integration>`, has one fresh agent resolve only the files git left conflicted, and commits the merge when every check passes. A merge with no conflict is committed with no agent call. A passed run's head is delivered to `hb/task/<ID>` as a build's is. Run it when a task branch no longer merges cleanly with its integration branch; the hand-off of a task a lane left out with a conflict names it, and `hb pump --land` starts it for such a task once the lane has landed, once per recorded conflict. A recheck of the repaired head is a separate step: start `hornbook-recheck --subject code` yourself afterwards; this workflow does not.
+
+### Commands
+
+```bash
+hb run hornbook-conflict --task APP-1 --as claude:me
+hb run --check <run-id> --as claude:me
+```
+
+- `--task <ID>` and `--as` are required.
+- `--no-worktree` is refused: the merge is made in a worktree cut from the task branch.
+
+### Checks before it starts
+
+- `hornbook-conflict needs --task`.
+- A closed or paused task is refused (`<ID> is closed; nothing to merge`, `<ID> is paused; nothing to merge`), and so is a task with no active claim (`<ID> has no active claim, so its task branch takes no merge; claim it first`).
+- The integration branch must exist on origin.
+- `hb/task/<ID>` holds the active harness release, or an older one when `origin/<integration>` holds the active release and the branch's own `hornbook-conflict.yaml` carries the line `# hb:conflict-merged-release-check`. Such a run keeps the release it started on (`provenance.json` names it), the merge brings the branch onto the active release, and `final-gate` checks that release on the merged tree. A merged-in harness release does not block the repair: a surface file that equals the integration commit's counts as merged in, while a surface file the run itself changed still blocks it. Any other branch on an older release, which includes every branch on a release from before this check, is refused as stale with the same message and fix routes as for `hornbook-task` (`hb task refresh <ID>` or the merge by hand), without the automatic refresh.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> prepare["prepare<br/>fetch, merge, list conflicts"]
+  prepare -->|"conflict"| resolve["resolve<br/>model, fresh"]
+  prepare -->|"clean"| final["final-gate<br/>gate"]
+  resolve --> final
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
+| `prepare` | script | Fetches `origin/<integration>`, refuses a dirty worktree or a task branch that already holds it (`the task branch already holds origin/<integration>; nothing to merge`), starts `git merge --no-ff --no-commit` and writes `conflict.json`: the task head, the integration head and the files git left conflicted. It prints exactly `clean` or `conflict`. |
+| `resolve` | model | Runs only when `prepare` printed `conflict`. One fresh agent edits the conflicted files so each keeps both sides' intent. It does not commit, stage or edit any other file. When a resolution would change what either side's task does, it leaves that file's markers so the finish gate hands the merge to the coordinator. |
+| `final-gate` | gate | Runs after a skipped `resolve` too. Stages the resolution and refuses it when it changes a file git did not report as conflicted or when a conflicted file still holds conflict markers that neither side had. It commits the merge with parents [task head, integration head] and then refuses it, going back to the task head, when the merged tree's ledger does not name the release `origin/<integration>` holds or a harness file drifts from that ledger, or when the project's checks fail on the merged tree: the `afterFix` tier when the check contract has one, else the `quick` tier, run with `HB_CHANGED_BASE` set to the integration head. Otherwise the merge stays committed. The branch-commits check then accepts that one merge for this workflow only, and the backlog and worktree checks follow. |
+
+### What it records
+
+No receipt. A passed run's head is pushed to `hb/task/<ID>`, fast-forward only and only while the task is claimed, as a build's is; the summary's `recorded.delivery` names the outcome. A failed run pushes nothing. As for a build, delivery needs the host launch proof `hb run` records for the task, run branch and workflow route, so a run started outside `hb run`, with `--branch`, or on a route the project no longer uses is refused with `missing or mismatched host launch proof` or the route change.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| Passed: clean merge | `prepare` printed `clean`, `resolve` was skipped, the merge was committed and delivered. | Have the head rechecked: `hb run hornbook-recheck --task <ID> --subject code --as <reviewer>`. |
+| Passed: resolved | `resolve` edited the conflicted files, the merge was committed and delivered. | Have the head rechecked as above; the recheck reads the resolution with `git show --remerge-diff`. |
+| Refused: conflict markers | `final-gate` failed with `GATE FAILED: coordinator: conflict markers remain in <files>`. | Nothing was committed. Read `conflict-handoff.json` and `conflict-resolution.diff`, then merge by hand or change the task. |
+| Refused: other files | `final-gate` failed with `GATE FAILED: coordinator: the resolution changes files git did not report as conflicted: <files>`. | As above. |
+| Refused: release check | `final-gate` failed with `GATE FAILED: coordinator: the merged tree fails the release check: <reason>`, for example `harness surfaces drifted: <files>`. | As above. |
+| Refused: checks failed | `final-gate` failed with `GATE FAILED: coordinator: check <name> failed on the merged tree; see conflict-check-<name>.log`. | As above; the log is in the run's artifacts. |
+| Nothing to merge | `prepare` failed with `the task branch already holds origin/<integration>; nothing to merge`. | Nothing to do. |
+| Failed Archon run | Status `failed` for another reason, such as a provider error. | Read the failed node's log in hb ui, fix the cause, and run again. |
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json`, `conflict.json`, `conflict-checks.json` and `conflict-check-<name>.log` when the checks ran, and on a refusal `conflict-handoff.json` (the reason, the task and integration heads, the conflicted files, the refused tree and a `next` line for the coordinator) with `conflict-resolution.diff`, the refused resolution against the task head. In hb ui, the run is listed as `hornbook-conflict`, with four nodes.
+
+### Time and tokens
+
+Not yet measured: no `hornbook-conflict` run has been recorded in a release that contains it.
+
 ## `hornbook-task`: Implement and review a task
 
 ### What it is for
@@ -753,7 +821,7 @@ It records at the end of `hb run --task`. A run with an actor has its supervisor
 | Blocked: checks mismatch | Problems `checks mismatch: the reused checks are for key <k>, but the final commit's key is <key or none>` or `checks mismatch: no completed gate node printed checks key <k>`. `hb run` recomputed the key from the final worktree and the release, and a reused result did not match it or was not printed by a completed `verify` or `final-gate` node. | A step wrote `checks.json` out of turn, or the final tree differs from the one checked, for example because of uncommitted files. Run again. |
 | Blocked: surface changed | Problems `surface changed in run: <file>`, usually with `final-gate` failed at `GATE FAILED: harness surfaces drifted: <file>`. A node changed a generated harness file. | Undo that change on the branch. Generated files are changed through their component source and a new release. Then run again. |
 | Blocked: reused copy | Problems `reused skill <folder>: your own copy changed or is missing; run hb apply`, one for each such copy. A skill the release reuses from `~/.agents/skills` or `~/.claude/skills` no longer matches your copy, or the copy is gone. `hb doctor` shows the same line as drift. | Run hb apply, commit what it writes and run again. |
-| Blocked: branch holds another branch's commit | `gate.mjs commits` failed, naming the short hash of a merge commit, of a commit from `origin/<integration>` that the branch contains (a rebase or fast-forward pull), or of a commit whose patch is already on `origin/<integration>` (a cherry-pick made since the run started). | Work only from the claim baseline: discard the merge, rebase, pull or cherry-pick and recommit the task's own work on the claim baseline. When the work needs something already integrated, stop and let the coordinator order it. There is no gate override; only step 6's post-run conflict merge, or the fix `hb run` prints when origin's task branch holds an older harness release, may merge the integration head. A branch you reset still exists on origin, and a new claim reuses it while it does, so to start the branch again release it, delete it and reclaim it: `hb task release <ID> --reason "branch holds another branch's commit" --as <actor>`, `git push origin --delete hb/task/<ID>`, `hb task claim <ID> --as <actor>`. |
+| Blocked: branch holds another branch's commit | `gate.mjs commits` failed, naming the short hash of a merge commit, of a commit from `origin/<integration>` that the branch contains (a rebase or fast-forward pull), or of a commit whose patch is already on `origin/<integration>` (a cherry-pick made since the run started). | Work only from the claim baseline: discard the merge, rebase, pull or cherry-pick and recommit the task's own work on the claim baseline. When the work needs something already integrated, stop and let the coordinator order it. There is no gate override; only step 6's post-run conflict merge, a `hornbook-conflict` run (whose branch-commits check accepts its one merge of the integration head), or the fix `hb run` prints when origin's task branch holds an older harness release, may merge the integration head. A branch you reset still exists on origin, and a new claim reuses it while it does, so to start the branch again release it, delete it and reclaim it: `hb task release <ID> --reason "branch holds another branch's commit" --as <actor>`, `git push origin --delete hb/task/<ID>`, `hb task claim <ID> --as <actor>`. |
 | Blocked: start commit | `gate.mjs commits` failed with `cannot read the run's start commit from <folder>/provenance.json: …`, or with `the run's start commit <sha> is no longer on this branch`. The verdict is blocked, paused runs included, with `provenance.json names start commit <sha>, but Archon recorded <sha>` or `Archon recorded no checkout baseline for this run`. | The start commit must still hold the run's commits and must be the one Archon recorded: do not reset, rebase or rewrite the branch during a run, and keep the run's own work on top of the start commit. A run whose start cannot be verified is run again from the claim. |
 | Blocked: the run has no integration branch | An existing run reached its gates. The early positional-ID refusal above has no run ID. For this outcome, `gate.mjs commits` failed with `HB_INTEGRATION_BRANCH is not set: …`, for a run started without `--task`, or with `cannot resolve origin/<integration>: …`. These carry no do-not-merge advice. | For a run started without `--task`, re-run with `--task <ID>`, or set `HB_INTEGRATION_BRANCH` in `hb run`'s environment; a value you set is kept when there is no task integration branch. An unresolved local ref needs a fetch when the branch exists remotely, an existing-authority push when it exists only locally, or the full [target-correction sequence](#correcting-the-integration-target) when the task names the wrong target. Then retry. |
 | Failed Archon run | Status `failed` because a node failed for a reason outside the checks, such as a provider error or a timeout. Problems list the gates that did not complete. The worktree and its uncommitted files are kept and nothing is abandoned for you. | Read the failed node's log in hb ui, fix the cause, then continue with `hb run --resume <run-id> --as <claimant>`; use `hb run --adopt <run-id> --as <claimant>` when a new run should work the same tree, or start over. See [Continuing a stopped `hornbook-task` run](#continuing-a-stopped-hornbook-task-run). |
@@ -847,7 +915,9 @@ The ledger's range check runs before the checks, so a candidate that needs a rec
 
 If the target already equals the candidate after an `intent` without durable confirmation, `hb run --check` refuses with `ambiguous-update` and records nothing. The launch actor can run `hb run --check <run-id> --as <launch actor> --reconcile` to settle that window once. The host re-reads the pins and permission, verifies the retained candidate and re-runs the checks before recording `reconciled: true`; this decision does not prove who pushed. A second reconciliation is refused with `reconciled-already`. If there is no matching intent and target-equality window, `--reconcile` is refused with `no-reconcile-window`.
 
-`--close` is the other way out of an integration that has not reached its update intent: a run that cannot finish, such as one whose check keeps failing on its release. Only the launch actor may close it (`wrong-actor` otherwise), only when Archon shows the run has ended (`run-active` otherwise), and only before the intent (`close-refused` otherwise, since the target may have moved then). A closed journal stays on disk as `refused` with code `closed`; `already-finished` refuses a second close. Closing does not touch origin, the candidate or the evidence, so a later launch of the task starts from the current target and must pass every gate again. `--close` cannot be combined with `--reconcile`.
+`--close` is the other way out of an integration that has not reached its update intent: a run that cannot finish, such as one whose check keeps failing on its release. The launch actor, or the task's coordinator or PO as origin's ledger names them, may close it (`wrong-actor` for anyone else, `ledger-unreadable` when a closer other than the launch actor cannot be checked against the ledger), only when Archon, read through the home that owns the run, shows the run has ended (`run-active` otherwise), and only before the intent (`close-refused` otherwise, since the target may have moved then). A closed journal stays on disk as `refused` with code `closed`; `already-finished` refuses a second close. Closing does not touch origin, the candidate or the evidence, so a later launch of the task starts from the current target and must pass every gate again. `--close` cannot be combined with `--reconcile`.
+
+`hb upgrade` settles a journal an older release left before its intent without a refusal, for example at `running`: when the ledger shows the task DONE and the Archon home that owns the run shows it ended (any status but `running`, `pending`, `queued` or `paused`), it closes the journal with the message `abandoned by hb upgrade: task <id> is DONE and run <id> is <status>`, under the target lock and without touching origin or writing a receipt. A task not DONE, a run still going, a run no known Archon home holds, or a ledger or Archon read that fails leaves the journal, and its line adds the `hb run --check <run> --close --as <coordinator>` command the task's coordinator may run once the run has ended.
 
 ### What it reads
 

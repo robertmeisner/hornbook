@@ -1,0 +1,77 @@
+// The hb ui Overview (DH-1284), the page's landing view for one project (`/p/<key>/overview`) or All projects
+// (`/overview`): what needs a person, what runs now and what landed today. Needs you and Landed today come from the
+// `hb task report` read the page makes at start; Running now from the bounded console read and the run journal the
+// Workflows view uses. It shows no question text and offers no action: decisions are made in chat.
+import { errorView, fold, listArgs } from './ui-backlog.mjs';
+import { badge, chip, escapeHtml as esc, problems, table, taskLink } from './ui-components.mjs';
+import { fromMemory } from './ui-reads.mjs';
+import { NO_CODEBASE, activeRows, idleLine, isIdle, readActive, readJournal } from './ui-workflows.mjs';
+
+// The report's Needs you kinds as one short action line.
+const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': 'Approve READY' };
+
+// DH-1388: each table scrolls sideways in its own box, as the Workflows table does (DH-1372), never the page.
+const scroll = (html) => `<div class="ov-scroll">${html}</div>`;
+
+const needsCard = (p, item) => `<li class="ov-card">${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
+
+// One project's active runs as rows, or the reason the console could not say; no registered codebase means none run, and
+// `idle` means no console was started (DH-1373), which is not a fault.
+async function running(p, ctx) {
+  const journal = readJournal(p.dir);
+  const { live, active, drawnById } = await readActive(p, ctx, journal);
+  const notes = live.legacy ? [`${p.name}: the console is a 0.14.0 console, which this page does not read`]
+    : live.unavailable.filter((u) => !u.idle && u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`);
+  const rows = activeRows(p, ctx, active, drawnById, journal).map((r) => `<tr><td>${r.task ? taskLink(p.key, r.task) : 'none recorded'}</td><td>${esc(r.workflow ?? 'not recorded')}</td><td>${esc(r.step)}</td><td>${esc(r.elapsed ?? 'not recorded')}</td></tr>`);
+  return { rows, notes, idle: isIdle(live) };
+}
+
+// The report's accepted tasks, titled from the page's kept task list (the Backlog's start read); the list is read
+// only when one landed.
+async function landed(p, read) {
+  if (!p.done?.length) return [];
+  const list = await fromMemory(p, read, [listArgs(p)]);
+  const titles = new Map((list(listArgs(p)).tasks ?? []).map((t) => [t.id, t.title]));
+  return p.done.map((d) => `<tr><td>${taskLink(p.key, d.id)}</td><td>${esc(titles.get(d.id) ?? '')}</td></tr>`);
+}
+
+async function overviewView(projects, ctx, all, read) {
+  const readable = projects.filter((p) => !p.error);
+  const unread = projects.filter((p) => p.error).map((p) => `${p.name} cannot be read (${p.error})`);
+  const runs = await Promise.all(readable.map((p) => running(p, ctx)));
+  const runRows = runs.flatMap((r) => r.rows);
+  const done = (await Promise.all(readable.map((p) => landed(p, read)))).flat();
+  const needs = readable.flatMap((p) => (p.needsYou ?? []).map((item) => needsCard(p, item)));
+  return `<h1>Overview</h1>
+<p class="lead">Decisions, active runs and landed work${all ? ' across projects' : ''}.</p>
+${problems(unread)}<section class="ov-panel ov-needs"><h2>Needs you</h2>${needs.length ? `<ul class="ov-cards">${needs.join('')}</ul>` : '<p class="empty">Nothing needs you.</p>'}</section>
+<section class="ov-panel ov-running"><h2>Running now</h2>${problems(runs.flatMap((r) => r.notes))}${runRows.length ? scroll(table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join('')))
+    : runs.some((r) => r.idle) ? idleLine(projects[0].key, 'active runs are not shown') : '<p class="empty">Nothing running.</p>'}</section>
+<section class="ov-panel ov-landed"><h2>Landed today ${badge(done.length)}</h2>${done.length ? fold(done, (html) => scroll(table('ov-table', ['Task', 'Title'], html))) : '<p class="empty">Nothing landed today.</p>'}</section>`;
+}
+
+const OVERVIEW_STYLE = `
+.ov-panel{margin:0 0 18px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.ov-panel h2{font-size:18px;margin:0 0 12px}
+.ov-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.ov-tag{padding:1px 8px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600}
+.ov-card .task-link{font-size:15px;font-weight:700;text-decoration:none}
+.ov-scroll{overflow-x:auto;max-width:100%}
+table.ov-table{width:100%;border-collapse:collapse;font-size:14px}
+table.ov-table th,table.ov-table td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}
+table.ov-table th{font-size:13px;font-weight:600;color:var(--muted)}
+table.ov-table .task-link{font-weight:650;text-decoration:none}
+`;
+
+export const OVERVIEW_VIEW = {
+  id: 'overview', label: 'Overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
+  icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
+  help: '<strong>Overview</strong> shows waiting decisions, active runs and tasks landed today, the first 8 shown and the rest folded.',
+  // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.
+  route: ({ project, parts, ctx, projects, read }) => {
+    if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read);
+    if (parts[2] !== 'overview' || parts.length !== 3) return null;
+    return project.error ? errorView(project, project.error) : overviewView([project], ctx, false, read);
+  },
+};

@@ -207,6 +207,17 @@ if (cmd === 'task') {
 }
 if (cmd === 'run') {
   const value = state();
+  // What the Claude config file in force (bench tests set HB_CLAUDE_CONFIG_DIR) holds for this project when a run starts.
+  if (process.env.HB_BENCH_FIXTURE_TRUST_LOG && argv[1] !== '--wait') {
+    let projects = null;
+    try { projects = JSON.parse(fs.readFileSync(path.join(process.env.HB_CLAUDE_CONFIG_DIR, '.claude.json'), 'utf8')).projects ?? null; } catch { /* no file */ }
+    fs.appendFileSync(process.env.HB_BENCH_FIXTURE_TRUST_LOG, JSON.stringify({ cwd: fs.realpathSync(cwd), workflow: argv[1], projects }) + '\\n');
+  }
+  // The refusal hb run prints when Claude did not load the workflow plugins in an untrusted folder.
+  if (process.env.HB_BENCH_FIXTURE_PLUGINS_REFUSED && argv[1] !== '--wait') {
+    process.stderr.write('workflow-plugins: Workflow plugins are not ready: read-guard (hb-read-guard@skills-dir) is missing, disabled or reports errors\\n');
+    process.exit(1);
+  }
   if (argv[1] === '--wait') {
     const run = value.runs?.[argv[2]];
     if (!run) { process.stderr.write('no run ' + argv[2] + '\\n'); process.exit(1); }
@@ -320,9 +331,14 @@ export function snapshot(dir) {
 export const calls = (log) => {
   try { return fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; }
 };
+// The Claude config folder of every bench test (DH-1178): bench writes its trust entry into this folder's .claude.json,
+// never the person's ~/.claude.json. HOME stays, so the arms' git commits keep the real git identity.
+export const CLAUDE_DIR = path.join(TMP, 'claude-config');
+fs.mkdirSync(CLAUDE_DIR, { recursive: true });
+const { CLAUDE_CONFIG_DIR: _ambient, ...BENCH_ENV } = process.env;
 export const cli = (args, { cwd = ROOT, pathPrefix = BIN, log, env = {} } = {}) => spawnSync(process.execPath, [CLI, ...args], {
   cwd, encoding: 'utf8', windowsHide: true,
-  env: { ...process.env, PATH: `${pathPrefix}${DELIM}${BASE_PATH}`, ...(log ? { HB_BENCH_FIXTURE_LOG: log } : {}), ...env },
+  env: { ...BENCH_ENV, HB_CLAUDE_CONFIG_DIR: CLAUDE_DIR, PATH: `${pathPrefix}${DELIM}${BASE_PATH}`, ...(log ? { HB_BENCH_FIXTURE_LOG: log } : {}), ...env },
 });
 export const argOf = (argv, name) => argv[argv.indexOf(name) + 1];
 

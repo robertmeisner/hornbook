@@ -16,6 +16,7 @@ import {
   task, taskPath, tmp, writeJsonFile,
 } from './backlog-helpers.mjs';
 import { guideText } from './guide-text.mjs';
+import { statePath } from '../src/names.mjs';
 
 // The task script reads the ledger on every call unless told otherwise; every backlog read here says --no-fetch, and the
 // fetch tests need a fetch to happen when one is asked for.
@@ -25,7 +26,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = '2000-01-01T00:00:00.000Z';
 const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
 const KEYS = ['ledger', 'now', 'settings', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
-const PART_KEYS = ['release', 'runs', 'staleBranches', 'backlog', 'changed', 'implementGuidance', 'spend', 'quota', 'rules', 'goals'];
+const PART_KEYS = ['release', 'runs', 'lane', 'staleBranches', 'backlog', 'changed', 'implementGuidance', 'spend', 'quota', 'rules', 'goals'];
 const POINTER = 'task: hb brief shows the current claims, runs and next steps';
 const CAP = 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.';
 
@@ -316,13 +317,14 @@ describe('hb brief: the whole project', () => {
     assert.deepEqual(Object.keys(result), PART_KEYS);
     assert.deepEqual(result.release, { unavailable: 'no active harness in this project' });
     assert.deepEqual(result.runs, { active: [], toRecord: [] });
+    assert.deepEqual(result.lane, { lane: null, refused: [] });
     assert.deepEqual(result.staleBranches, []);
     assert.equal(result.backlog.text, briefJson(project).text);
     assert.deepEqual(result.changed, { first: true });
     assert.deepEqual(result.spend, { unavailable: 'no docs/costs.md' });
     assert.deepEqual(result.rules, { agents: false, claude: false, policyAppend: 0, delegations: 0, where: 'hb task history', pointerMissing: [{ file: 'AGENTS.md', committed: false }] });
     const text = briefText(result);
-    const heads = ['release', 'implement guidance', 'runs in progress', 'runs to record', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
+    const heads = ['release', 'implement guidance', 'runs in progress', 'runs to record', 'lane:', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
     const positions = heads.map((h) => text.split('\n').indexOf(h));
     for (const [i, at] of positions.entries()) {
       assert.ok(at >= 0, heads[i]);
@@ -330,6 +332,7 @@ describe('hb brief: the whole project', () => {
     }
     assert.ok(text.includes(result.backlog.text));
     assert.match(text, /^release\nunavailable: no active harness in this project\nimplement guidance\nunavailable: no active release\nruns in progress\nnone\nruns to record\nnone$/m);
+    assert.match(text, /^runs to record\nnone\nlane:\n {2}no lane\n {2}no refused landing\ntask branches on another release$/m);
     assert.match(text, /changed\n {2}first brief in this checkout/);
     assert.match(text, /spend\nunavailable: no docs\/costs\.md/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.git', 'hb', 'brief.json'), 'utf8')).at, NOW);
@@ -511,6 +514,46 @@ describe('hb brief: the whole project', () => {
     assert.match(briefText(result), /runs in progress\n {2}run-deci hornbook-task DH-7 paused decision: coordinator: choose one; coordinator: confirm the path; next: hb run --check run-decision --as <you>/);
   });
 
+  test('the lane: section names the open lane with its stage, age and next command, and each refused landing with its code', () => {
+    const { project } = fixtures.ready();
+    const at = (minutes) => new Date(Date.parse(NOW) - minutes * 60000).toISOString();
+    const write = (rel, data) => { fs.mkdirSync(path.dirname(statePath(project, rel)), { recursive: true }); fs.writeFileSync(statePath(project, rel), `${JSON.stringify(data)}\n`); };
+    const merge = 'c'.repeat(40);
+    write('integration/lane/current.json', { v: 1, id: 'lane-7', integration: 'main', base: 'a'.repeat(40), worktree: path.join(project, 'wt'), conflicts: [], pushed: null, at: at(120),
+      steps: [{ task: 'DH-1', base: 'a'.repeat(40), merge, how: 'merge', samePatch: true }],
+      result: { head: merge, checks: { test: 'npm test' }, records: [{ name: 'test', exitCode: 0 }], at: at(65) } });
+    write('integration/run-x.json', { v: 1, task: 'DH-2', phase: 'refused', refusal: { code: 'check-failed', kind: 'retry', message: 'm', from: 'checks', at: at(30) } });
+    const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.deepEqual(result.lane, {
+      lane: { id: 'lane-7', stage: 'checks passed', since: at(65), next: 'hb lane land --as <coordinator>' },
+      refused: [{ task: 'DH-2', code: 'check-failed', kind: 'retry', since: at(30), file: statePath(project, 'integration/run-x.json') }],
+    });
+    const text = briefText(result, NOW);
+    assert.match(text, new RegExp(`^runs to record\\nnone\\nlane:\\n {2}lane lane-7: checks passed, waiting 1h 05m; next: hb lane land --as <coordinator>\\n {2}refused landing DH-2 \\[check-failed\\] retry, waiting 30m; journal ${statePath(project, 'integration/run-x.json').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\ntask branches on another release$`, 'm'));
+  });
+
+  test('an ended unrecorded run and a decision pause say how long they have waited, or that it is unknown', () => {
+    const { project } = fixtures.empty();
+    const ago = (minutes) => new Date(Date.parse(NOW) - minutes * 60000).toISOString();
+    const wait = (extra) => ({ wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ', ...extra } });
+    const result = brief(project, { fetch: false, now: NOW, archon: archon([
+      runRow('run-ended-aaaa', { completed_at: ago(95) }),
+      runRow('run-no-time-bbb'),
+      runRow('run-dec1', { status: 'paused', metadata: wait({ waitingSince: ago(12) }) }),
+      runRow('run-dec2', { status: 'paused', metadata: wait() }),
+    ]) });
+    assert.deepEqual(result.runs.toRecord, [
+      { kind: 'run', run: 'run-ended-aaaa', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-ended-aaaa --as <you>', since: ago(95) },
+      { kind: 'run', run: 'run-no-time-bbb', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-no-time-bbb --as <you>', since: null },
+    ]);
+    assert.deepEqual(result.runs.active.map((r) => r.since), [ago(12), null]);
+    const text = briefText(result, NOW);
+    assert.match(text, /\n {2}run-ende hornbook-task - record: hb run --check run-ended-aaaa --as <you> waiting 1h 35m\n/);
+    assert.match(text, /\n {2}run-no-t hornbook-task - record: hb run --check run-no-time-bbb --as <you> waiting unknown\n/);
+    assert.match(text, /\n {2}run-dec1 hornbook-task - paused decision: items not readable; next: hb run --check run-dec1 --as <you> waiting 12m\n/);
+    assert.match(text, /\n {2}run-dec2 hornbook-task - paused decision: items not readable; next: hb run --check run-dec2 --as <you> waiting unknown\n/);
+  });
+
   test('runs to record lists finished workflow runs, a checked adjudication, and ignores a paused or untimed check line', () => {
     const { project } = fixtures.claimed();
     task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'named.json', {
@@ -549,14 +592,14 @@ describe('hb brief: the whole project', () => {
     ] }), get: (id) => ({ transcript_path: id === 'run-adj' ? log : bare }) };
     const result = brief(project, { fetch: false, now: NOW, archon: client });
     assert.deepEqual(result.runs.toRecord, [
-      { kind: 'run', run: 'run-null', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-null --as <you>' },
-      { kind: 'run', run: 'run-untimed', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-untimed --as <you>' },
-      { kind: 'run', run: 'run-paused', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-paused --as <you>' },
-      { kind: 'run', run: 'run-launch', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-launch --as <you>' },
-      { kind: 'run', run: 'run-retired-partial', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-retired-partial --as <you>' },
-      { kind: 'run', run: 'run-groom', workflow: 'hornbook-groom', task: 'DH-1', status: 'failed', action: 'record: hb run --check run-groom --as <you>' },
-      { kind: 'run', run: 'run-cancelled', workflow: 'hornbook-task', task: null, status: 'cancelled', action: 'record: hb run --check run-cancelled --as <you>' },
-      { kind: 'adjudication', run: 'run-adj', workflow: 'hornbook-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' },
+      { kind: 'run', run: 'run-null', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-null --as <you>', since: null },
+      { kind: 'run', run: 'run-untimed', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-untimed --as <you>', since: null },
+      { kind: 'run', run: 'run-paused', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-paused --as <you>', since: null },
+      { kind: 'run', run: 'run-launch', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-launch --as <you>', since: null },
+      { kind: 'run', run: 'run-retired-partial', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-retired-partial --as <you>', since: null },
+      { kind: 'run', run: 'run-groom', workflow: 'hornbook-groom', task: 'DH-1', status: 'failed', action: 'record: hb run --check run-groom --as <you>', since: null },
+      { kind: 'run', run: 'run-cancelled', workflow: 'hornbook-task', task: null, status: 'cancelled', action: 'record: hb run --check run-cancelled --as <you>', since: null },
+      { kind: 'adjudication', run: 'run-adj', workflow: 'hornbook-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>', since: null },
     ]);
     assert.ok(!briefText(result).includes('run-named'));
     assert.ok(!briefText(result).includes('run-adj-none'));
@@ -841,7 +884,7 @@ test('an adjudication disappears when inspected or named by any receipt', () => 
   const options = { fetch: false, now: '2026-01-02T00:00:00Z', archon };
   writeBacklog([]);
   const inspected = brief(project, options);
-  assert.deepEqual(inspected.runs.toRecord, [{ kind: 'adjudication', run: 'run-adj', workflow: 'hornbook-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' }]);
+  assert.deepEqual(inspected.runs.toRecord, [{ kind: 'adjudication', run: 'run-adj', workflow: 'hornbook-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>', since: null }]);
   assert.match(briefText(inspected), /runs to record\n  run-adj hornbook-adjudicate DH-1 inspect:/);
   for (const entry of [{ run: 'run-adj', verdict: 'paused', at: NOW }, { run: 'run-adj', verdict: 'passed', at: null }]) {
     fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify(entry));
@@ -880,7 +923,7 @@ test('an unreadable adjudication is reported while other runs remain visible', (
     return value.runs.toRecord.unavailable[0];
   };
   assert.deepEqual(result.runs.toRecord, {
-    entries: [{ kind: 'run', run: 'run-task', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-task --as <you>' }],
+    entries: [{ kind: 'run', run: 'run-task', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-task --as <you>', since: null }],
     unavailable: [expectUnreadable(result), 'adjudication run-broken: detail unavailable', 'adjudication run-no-path: missing transcript_path'],
   });
   assert.match(briefText(result), /unavailable: adjudication run-broken: detail unavailable/);
@@ -905,7 +948,8 @@ test('runs of DONE or CLOSED tasks are one count line in runs to record; open, u
     runRow('run-open', { user_message: 'Backlog task DH-3' }),
     runRow('run-unnamed'),
   ];
-  const listed = (id, task, workflow = 'hornbook-task', status = 'completed') => ({ kind: 'run', run: id, workflow, task, status, action: `record: hb run --check ${id} --as <you>` });
+  // DH-1305 adds since (the run's end, null when the fixture records none) to each run waiting to be recorded.
+  const listed = (id, task, workflow = 'hornbook-task', status = 'completed') => ({ kind: 'run', run: id, workflow, task, status, action: `record: hb run --check ${id} --as <you>`, since: null });
   writeTask(false);
   const result = brief(project, { fetch: false, now: NOW, archon: archon(rows) });
   const summary = result.runs.toRecord.find((e) => e.kind === 'finished-task-runs');

@@ -47,7 +47,7 @@ test('the skill names each duty with its reason and the tools for it', () => {
   assert.match(skill, /^---\nname: hb-coordinator\ndescription: "Required: load this skill whenever you act as coordinator in a project that uses the Hornbook harness \(hb\), and read it again after every hb update\. [^\n"]*"\n---\n/, 'front matter with a one-line quoted description that opens with the required sentence');
   assert.match(skill, /A workflow step with one assignment does not act on it\./);
   const duties = skill.split('\n').filter((l) => l.startsWith('- **'));
-  assert.equal(duties.length, 13);
+  assert.equal(duties.length, 14);
   assert.ok(skill.includes('`hb projects` lists every project this hb has run in'));
   // The coordinator leads the person through the process visually, from the command that supplies the data.
   for (const phrase of ['show the person its steps once', "with the host's visualization tool where the host has one (a diagram), otherwise as a table, never as a paragraph",
@@ -87,4 +87,13 @@ test('the policy, hb-delivery and the agent guide point at the skill once and do
   const about = [start.split('\n').find((l) => l.includes('hb-coordinator')), read('docs/agent-guide.md').split('\n').find((l) => l.includes('hb-coordinator')),
     guideText().split("### The coordinator's duties")[1].split('\n### ')[0], read('docs/readme-reference.md').split('\n').find((l) => l.includes('`hb-coordinator` skill'))];
   for (const text of [line, ...about]) assert.doesNotMatch(text, /`hb /, text.slice(0, 60));
+});
+
+// DH-1348: the coordinator never runs the whole suite; a build runs the quick and changed tiers and only the lane the whole suite.
+test('the skill, the playbook and docs/testing.md say only the lane runs the whole suite', () => {
+  const rule = 'A coordinator never runs the whole suite; only the lane runs it.';
+  for (const f of [SOURCE, 'components/delivery/skills/hb-delivery/coordinator-playbook.md', 'docs/testing.md']) assert.ok(read(f).includes(rule), f);
+  const testing = read('docs/testing.md').split('\n').find((l) => l.includes(rule));
+  assert.match(testing, /quick and changed tiers of `checkTiers`/);
+  for (const f of [SOURCE, 'components/delivery/skills/hb-delivery/coordinator-playbook.md']) assert.match(read(f), /`acceptanceChecks`/, f);
 });

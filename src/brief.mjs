@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, todaySpend } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, operatorStopResult, operatorStops, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, todaySpend } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -10,12 +10,15 @@ import { parseNodes } from './models.mjs';
 import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel, workflowFile, currentWorkflow } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { startEnv } from './identity.mjs';
+import { laneWaiting } from './lane.mjs';
 import { uiStateText } from './ui-state.mjs';
 import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
 import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
+import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
+import { taskReads } from './task-reads.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -50,27 +53,50 @@ function backlogScript(project) {
 // What hb start says too when the project's release is older than the start screen (its task script prints usage).
 export const NO_START = 'the active release has no start screen; build and activate a release with this builder (hb upgrade --bump patch)';
 
-function taskJson(project, args, env) {
-  const res = run(process.execPath, [backlogScript(project), ...args], { cwd: project, allowFail: true, ...(env && { env }), ...startEnv(env) });
-  if (!res.ok && args[0] === 'start' && String(res.stdout).startsWith('usage: task.mjs')) throw new Error(NO_START);
-  if (!res.ok) throw new Error(firstLine(res.stderr) || `the backlog script exited ${res.status}`);
+// One read's answer: its JSON, or why it has none.
+function taskAnswer(args, res) {
+  const usage = res.status !== 0 && String(res.stdout).startsWith('usage: task.mjs');
+  if (usage && args[0] === 'start') throw new Error(NO_START);
+  if (usage && args[0] === 'goals') return null; // a task script older than goal questions
+  if (res.status !== 0) throw new Error(firstLine(res.stderr) || `the backlog script exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch { throw new Error('the backlog script printed no JSON'); }
 }
 
+function taskJson(project, args, env) {
+  return taskAnswer(args, run(process.execPath, [backlogScript(project), ...args], { cwd: project, allowFail: true, ...(env && { env }), ...startEnv(env) }));
+}
+
+// The task-script reads of one brief, made together in one process when the first is needed (DH-1369): a reader that
+// answers each as taskJson does. A read not in the list is its own process.
+function batchReader(project, reads, env) {
+  let results = null;
+  return (args) => {
+    const i = reads.findIndex((r) => r.join('\0') === args.join('\0'));
+    if (i < 0) return taskJson(project, args, env);
+    backlogScript(project);
+    results ??= taskReads(project, reads, { ...(env && { env }) });
+    return taskAnswer(args, results[i]);
+  };
+}
+
+const briefRead = (fetch, now) => ['brief', '--json', '--now', now, ...(fetch ? [] : ['--no-fetch'])];
+const LIST = ['list', '--json', '--no-fetch'];
+const LIST_ALL = ['list', '--all', '--json', '--no-fetch'];
+
 // The backlog part, exactly as the task script prints it.
-function backlogOf(project, { fetch, now }) {
-  const data = taskJson(project, ['brief', '--json', '--now', now, ...(fetch ? [] : ['--no-fetch'])]);
+export function backlogOf(project, { fetch, now, read = (args) => taskJson(project, args) }) {
+  const data = read(briefRead(fetch, now));
   if (!data || typeof data !== 'object') throw new Error('the backlog script printed no brief');
   return data;
 }
 
 // Every task's row, read once: the stages for the snapshot (the counts of the backlog part cannot tell which task
 // moved) and the goal-fit count.
-const tasksOf = (project) => taskJson(project, ['list', '--json', '--no-fetch']).tasks ?? [];
+const tasksOf = (read) => read(LIST).tasks ?? [];
 
 // The ids of DONE and CLOSED tasks, from list --all (a plain list leaves CLOSED out), or null when the read fails.
-const finishedTasks = (project) => {
-  const read = part(() => new Set((taskJson(project, ['list', '--all', '--json', '--no-fetch']).tasks ?? [])
+const finishedTasks = (taskRead) => {
+  const read = part(() => new Set((taskRead(LIST_ALL).tasks ?? [])
     .filter((t) => t.stage === 'DONE' || t.stage === 'CLOSED').map((t) => t.id)));
   return read.unavailable ? null : read;
 };
@@ -144,7 +170,7 @@ function implementGuidance(project) {
 
 // --- Archon runs ---
 
-function runList(client) {
+export function runList(client) {
   const raw = client.runs();
   // Archon answers for another scope when the folder is not one of its projects; the brief names the fix once.
   if (raw && raw.scopeFallback === true) throw Object.assign(new Error("Archon's run list fell back to another scope"), { unregistered: true });
@@ -160,7 +186,7 @@ function taskOf(run) {
   return message ? message.split(/\s+/)[0] : null;
 }
 
-function elapsed(start, now) {
+export function elapsed(start, now) {
   const [a, b] = [Date.parse(start), Date.parse(now)];
   if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
   const m = Math.floor((Math.max(0, b - a) + 30000) / 60000);
@@ -177,10 +203,10 @@ function decisionOf(r, client) {
   const wait = decisionWaitOf(detail);
   if (!wait) return {};
   const artifacts = runArtifactsOf(detail, r.id);
-  return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --check ${r.id} --as <you>` };
+  return { decision: true, items: artifacts ? decisionItems(artifacts) : [], next: `hb run --check ${r.id} --as <you>`, since: wait.waitingSince ?? null };
 }
 
-const activeRow = (r, now, client) => ({
+export const activeRow = (r, now, client) => ({
   id: String(r.id).slice(0, 8), workflow: r.workflow_name ?? null, task: taskOf(r), status: r.status,
   currentStep: r.current_step_name ?? null, elapsed: elapsed(r.started_at, now),
   ...decisionOf(r, client),
@@ -216,13 +242,15 @@ function hasProposal(project, row, client) {
 }
 
 const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run hornbook-groom --task <task id>';
+// Not a command for a claimed or READY task, hence "for a task still being refined" (DH-1326).
+export const registerHint = (id) => `Archon does not list this project yet; any first run registers it, for a task still being refined: hb run hornbook-groom --task ${id}`;
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
 
 // Finished runs not yet written down, and passing task runs whose head is not on the task branch (#8).
 // A run of a DONE or CLOSED task (`finished`, null when unread) owes no receipt, so it is counted, not listed as work.
-function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route = originRoute, finished = null }) {
+export function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route = originRoute, finished = null }) {
   const out = [];
   const done = [];
   const unavailable = [];
@@ -234,10 +262,10 @@ function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, rout
       if (!TERMINAL.has(r.status)) continue;
       if ((currentWorkflow(r.workflow_name) === 'hornbook-task' || currentWorkflow(r.workflow_name) === 'hornbook-groom') && !named.has(r.id) && !checked.has(r.id)) {
         if (finished?.has(taskOf(r))) done.push(r.id);
-        else out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>` });
+        else out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>`, since: r.completed_at ?? null });
       } else if (currentWorkflow(r.workflow_name) === 'hornbook-adjudicate' && r.status === 'completed' && !named.has(r.id) && !checked.has(r.id)) {
         try {
-          if (hasProposal(project, r, client)) out.push({ kind: 'adjudication', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `inspect: hb run --check ${r.id} --as <coordinator>` });
+          if (hasProposal(project, r, client)) out.push({ kind: 'adjudication', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `inspect: hb run --check ${r.id} --as <coordinator>`, since: r.completed_at ?? null });
         } catch (e) { unavailable.push(`adjudication ${r.id}: ${firstLine(e.message)}`); }
       }
     }
@@ -399,9 +427,11 @@ export const needsBlock = (missing) => missing.some((m) => m.file === 'AGENTS.md
 
 // The caller's roles from the ledger (the task script's start screen: the role fields of open tasks, claims and
 // ledger-wide delegations) and its next step. The ledger records no reviewer role, so a reviewer is told by a person.
-function youOf(project, as) {
-  // The caller resolved the name already (--as, else HB_ACTOR); an unnamed caller stays unnamed in the script too.
-  const s = taskJson(project, ['start', '--json', '--no-fetch', ...(as ? ['--as', as] : [])], { ...process.env, HB_ACTOR: '' });
+// The caller resolved the name already (--as, else HB_ACTOR); an unnamed caller stays unnamed in the script too, so the
+// reads of a brief run with HB_ACTOR empty.
+const startRead = (as) => ['start', '--json', '--no-fetch', ...(as ? ['--as', as] : [])];
+function youOf(read, as) {
+  const s = read(startRead(as));
   // required is null under a release whose script is older than this hb and names no role skills.
   return { actor: s.actor, roles: s.roles, named: s.named, noneNamed: s.noneNamed, next: s.next, required: s.required ?? null, missingSkills: s.missingSkills ?? [], changes: s.changes ?? null };
 }
@@ -461,17 +491,33 @@ function rulesOf(project, backlog) {
 
 // The project's goals: the first lines of docs/goals.md, and how many tasks not yet built say nothing about them.
 // missingFit is null when the list could not be read or its script is older than the goalFit field.
+// review (DH-1300) is the last goal review's age in days and its partly or no answers, { days: null } before any; it is
+// absent without goal questions or with a task script older than them.
 const GOALS_FILE = 'docs/goals.md';
-function goalsOf(project, tasks) {
+const GOALS_READ = ['goals', 'show', '--json', '--no-fetch'];
+// Whether the brief reads the last goal review: docs/goals.md holds goal questions, or cannot be parsed (which says why).
+const reviewsGoals = (file) => exists(file) && !!part(() => parseQuestions(fs.readFileSync(file, 'utf8')).length);
+function goalsOf(project, tasks, now, read) {
   const file = path.join(project, GOALS_FILE);
   const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(0, 8) : null;
   const known = !tasks.unavailable && tasks.every((t) => typeof t.goalFit === 'boolean');
-  return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null };
+  const review = reviewsGoals(file) ? part(() => {
+    const g = read(GOALS_READ);
+    if (!g?.questions?.length) return null;
+    const last = g.lastReview;
+    if (!last) return { days: null };
+    return { days: Math.max(0, Math.floor((Date.parse(now) - Date.parse(last.time)) / 86400000)), weak: g.questions.filter((q) => q.review === last.id && q.answer !== 'yes').length };
+  }) : null;
+  return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null, ...(review && { review }) };
 }
+
+const reviewLine = (r) => (r.unavailable ? `goal review: unavailable: ${r.unavailable}`
+  : r.days === null ? 'goal review: never' : `goal review: ${r.days === 0 ? 'today' : `${r.days} day${r.days === 1 ? '' : 's'} ago`}, ${r.weak} partly or no`);
 
 // --- the default Archon client ---
 
-function defaultArchon(project, limit = 100) {
+// `list` reads the run list; the default reads both known homes now (allRunsJson).
+export function defaultArchon(project, limit = 100, list = () => allRunsJson(project, ['workflow', 'runs', '--json', '--limit', String(limit)])) {
   const cache = { runRows: null, details: new Map() };
   // A project without an active release still gets a brief: the run list reports itself unavailable below.
   let release = null;
@@ -482,7 +528,7 @@ function defaultArchon(project, limit = 100) {
     runs() {
       if (cache.runRows) return cache.runRows;
       // Both known homes: work started on either engine is part of the project's state.
-      const data = allRunsJson(project, ['workflow', 'runs', '--json', '--limit', String(limit)]);
+      const data = list();
       if (!data) throw new Error("Archon's run list is unreadable");
       cache.runRows = data;
       return data;
@@ -496,6 +542,12 @@ function defaultArchon(project, limit = 100) {
       return cache.details.get(key);
     },
   };
+}
+
+// The default client, with its run list already being read beside whatever runs until brief() first needs it (DH-1386).
+export function prefetchedArchon(project, limit = 1000) {
+  const listing = startRunsListing(project, { limit });
+  return defaultArchon(project, limit, () => listing.take());
 }
 
 // --- the brief ---
@@ -524,7 +576,9 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   }
   // The same inventory hb doctor's today's-spend read uses, so the brief and the doctor never count different runs.
   const client = archon ?? defaultArchon(project, 1000);
-  const backlog = part(() => backlogOf(project, { fetch, now }));
+  const read = batchReader(project, [briefRead(fetch, now), LIST_ALL, LIST, ...(as === undefined ? [] : [startRead(as)]),
+    ...(reviewsGoals(path.join(project, GOALS_FILE)) ? [GOALS_READ] : [])], { ...process.env, HB_ACTOR: '' });
+  const backlog = part(() => backlogOf(project, { fetch, now, read }));
   const heldActions = new Map();
   for (const hold of operatorStops(project).values()) {
     if (!hold.task || hold.operatorStopResolution || heldActions.has(hold.task)) continue;
@@ -547,11 +601,13 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now, client)),
-    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished: finishedTasks(project) })),
+    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished: finishedTasks(read) })),
   };
+  // Local state only, so it reads the same with or without the fetch.
+  const lane = part(() => laneWaiting(project));
   let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active, route));
   if (fetchErr && Array.isArray(staleBranches)) staleBranches = { entries: staleBranches, unavailable: fetchErr };
-  const tasks = part(() => tasksOf(project));
+  const tasks = part(() => tasksOf(read));
   const stages = tasks.unavailable ? tasks : Object.fromEntries(tasks.map((t) => [t.id, t.stage]));
   const changed = part(() => changedOf(project, {
     at: now, ledger: backlog.unavailable ? null : backlog.ledger, stages: stages.unavailable ? null : stages,
@@ -560,11 +616,11 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   if (backlog.unavailable && !changed.unavailable) changed.ledgerUnavailable = `backlog ledger: ${backlog.unavailable}`;
   if (stages.unavailable && !changed.unavailable) changed.stagesUnavailable = `task stages: ${stages.unavailable}`;
   if (listErr && !changed.unavailable) changed.runsUnavailable = `Archon runs: ${listErr}`;
-  const you = as === undefined ? null : part(() => youOf(project, as));
+  const you = as === undefined ? null : part(() => youOf(read, as));
   const heldAction = heldActions.get(you?.next?.task);
   if (heldAction) you.next.lines = [heldAction];
   return {
-    release, runs, staleBranches, backlog, changed,
+    release, runs, lane, staleBranches, backlog, changed,
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendParts(project, { listing, listErr, get: (id) => client.get(id, { verbose: true }) })),
     quota: part(() => {
@@ -573,7 +629,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     }),
     ...profilesOf(project, env),
     rules: part(() => rulesOf(project, backlog)),
-    goals: part(() => goalsOf(project, tasks)),
+    goals: part(() => goalsOf(project, tasks, now, read)),
     ...(you && { you }),
     ...(ui && { uiState: ui }),
   };
@@ -588,8 +644,9 @@ const ASSESSED = ['hornbook-adjudicate', 'hornbook-recheck'];
 // Read only: it writes no brief snapshot. A part that cannot be read leaves its column empty and says why.
 export function recentRuns(project, { limit = 20, now = new Date().toISOString(), archon } = {}) {
   const listing = runList(archon ?? defaultArchon(project, 1000));
-  const backlog = part(() => backlogOf(project, { fetch: true, now }));
-  const tasks = part(() => new Map(taskJson(project, ['list', '--all', '--json', '--no-fetch']).tasks.map((t) => [t.id, t])));
+  const read = batchReader(project, [briefRead(true, now), LIST_ALL]);
+  const backlog = part(() => backlogOf(project, { fetch: true, now, read }));
+  const tasks = part(() => new Map(read(LIST_ALL).tasks.map((t) => [t.id, t])));
   const unavailable = [backlog, tasks].filter((p) => p.unavailable).map((p) => `backlog: ${p.unavailable}`).slice(0, 1);
   const verdicts = checkedRuns(project);
   // A run the ledger names has its receipts; an assessment is confirmed only that way, as its inspection writes a verdict too.
@@ -649,22 +706,32 @@ function releaseRows(release) {
     `  bases: ${release.bases?.unavailable ? `unavailable: ${release.bases.unavailable}` : release.bases?.length ? release.bases.map((b) => `${b.id} ${b.version}`).join(', ') : 'none pinned'}`];
 }
 
-function activeRows(active) {
+const waiting = (since, now) => ` waiting ${elapsed(since, now) ?? 'unknown'}`;
+
+function activeRows(active, now) {
   const unavailable = unavailableRows(active);
   if (unavailable) return active.fix ? [...unavailable, `  fix: ${active.fix}`] : unavailable;
   return active.map((r) => (r.decision
-    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}`
+    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}${waiting(r.since, now)}`
     : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`));
 }
 
-function toRecordRows(toRecord) {
+function toRecordRows(toRecord, now) {
   if (toRecord?.unavailable && !Array.isArray(toRecord.unavailable)) return unavailableRows(toRecord);
   const entries = Array.isArray(toRecord) ? toRecord : toRecord.entries;
   return [...(toRecord.unavailable || []).map((reason) => `unavailable: ${reason}`), ...entries.map((e) => (e.kind === 'task-run'
     ? `  ${e.task} ${e.note} ${e.run} ${e.head}`
     : e.kind === 'finished-task-runs'
     ? `  ${e.count} runs of DONE or CLOSED tasks are not listed (hb runs recent shows them): ${e.runs.map((id) => String(id).slice(0, 8)).join(' ')}`
-    : `  ${String(e.run).slice(0, 8)} ${e.workflow} ${e.task ?? '-'} ${e.action}`))];
+    : `  ${String(e.run).slice(0, 8)} ${e.workflow} ${e.task ?? '-'} ${e.action}${waiting(e.since, now)}`))];
+}
+
+function laneRows(waits, now) {
+  const unavailable = unavailableRows(waits);
+  if (unavailable) return unavailable;
+  const { lane, refused } = waits;
+  return [lane ? `  lane ${lane.id}: ${lane.stage},${waiting(lane.since, now)}; next: ${lane.next}` : '  no lane',
+    ...(refused.length ? refused.map((r) => `  refused landing ${r.task ?? '-'} [${r.code ?? 'unknown'}] ${r.kind ?? 'unknown'},${waiting(r.since, now)}; journal ${r.file}`) : ['  no refused landing'])];
 }
 
 function staleRows(stale) {
@@ -714,18 +781,21 @@ function goalsRows(goals) {
   const unavailable = unavailableRows(goals);
   if (unavailable) return unavailable;
   return [...(goals.lines ? goals.lines.map((l) => `  ${l}`) : [`  no ${goals.file}; write the project's goals there as a short numbered list`]),
-    `  tasks at REFINING or READY without a goal-fit record: ${goals.missingFit ?? 'unknown'}`];
+    `  tasks at REFINING or READY without a goal-fit record: ${goals.missingFit ?? 'unknown'}`,
+    ...(goals.review ? [`  ${reviewLine(goals.review)}`] : [])];
 }
 
-export function briefText(result) {
+// now: the time the brief was read at, from which every ` waiting <age>` is counted.
+export function briefText(result, now = new Date().toISOString()) {
   if (result.noHarness) return result.text;
   const lines = [];
   if (result.you) section(lines, 'you', youRows(result.you));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
   section(lines, 'release', releaseRows(result.release));
   section(lines, 'implement guidance', result.implementGuidance.unavailable ? unavailableRows(result.implementGuidance) : [`  ${result.implementGuidance.configuration.provider}/${result.implementGuidance.configuration.model} ${result.implementGuidance.configuration.effort}: ${result.implementGuidance.guidance.observation} Recommendation: ${result.implementGuidance.guidance.recommendation} Evidence: ${result.implementGuidance.guidance.evidence}`]);
-  section(lines, 'runs in progress', activeRows(result.runs.active));
-  section(lines, 'runs to record', toRecordRows(result.runs.toRecord));
+  section(lines, 'runs in progress', activeRows(result.runs.active, now));
+  section(lines, 'runs to record', toRecordRows(result.runs.toRecord, now));
+  if (result.lane) section(lines, 'lane:', laneRows(result.lane, now));
   section(lines, 'task branches on another release', staleRows(result.staleBranches));
   if (result.backlog?.unavailable) lines.push(`unavailable: ${result.backlog.unavailable}`);
   else lines.push(result.backlog?.text ?? 'unavailable: the backlog part is missing');

@@ -9,6 +9,7 @@ import { qualityCatalogue, qualityRows, readLaneEvidence } from './metrics-quali
 import { currentWorkflow, statePath } from './names.mjs';
 import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metrics-costs.mjs';
 import { cohortSummary, cohortWindow, observedKind, readCohorts, sliceWindow } from './metrics-cohorts.mjs';
+import { headline, releasesIn } from './metrics-headline.mjs';
 import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
 
@@ -79,7 +80,9 @@ const nonFinal = new Set(['queued', 'pending', 'running', 'starting', 'paused', 
 const final = new Set(['passed', 'blocked', 'launch-failed']);
 const contradicts = (a, b) => a != null && b != null && a !== b;
 
-export function readMetricSources(project, activation = readMetricActivations(project), { home } = {}) {
+// `since` (a nanosecond BigInt) skips, unopened, a run whose final verdict is dated before it unless a kept run names its task.
+// `progress(read, total)` is called once before the first run is read and after each one.
+export function readMetricSources(project, activation = readMetricActivations(project), { home, since, progress } = {}) {
   const journal = { status: 'readable', invalid: 0, unknownTimes: 0 };
   const runRecords = { missing: 0, invalid: 0, mismatched: 0 };
   let content;
@@ -134,7 +137,11 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   }
   const receipts = receiptLinks(project);
   const readRecord = runRecordReader(project);
-  const candidates = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed')
+  const finals = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed');
+  const tasksOf = entry => (launchTasksByRun.get(entry.run) ?? []).map(launch => launch.task);
+  const ended = entry => { const at = since === undefined ? null : timestamp(entry.at); return at !== null && at < since; };
+  const keptTasks = new Set(finals.filter(entry => !ended(entry)).flatMap(tasksOf));
+  const candidates = finals.filter(entry => !ended(entry) || tasksOf(entry).some(task => keptTasks.has(task)))
     .map(entry => ({ entry, ...readRecord(label(entry.artifacts)) }));
   const legacyBindings = new Map();
   for (const { record } of candidates) {
@@ -142,7 +149,9 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       legacyBindings.set(record, (legacyBindings.get(record) ?? 0) + 1);
     }
   }
+  let read = 0;
   for (const { entry, status, record } of candidates) {
+    progress?.(read++, candidates.length);
     if (status !== 'readable') {
       runRecords[status]++;
       continue;
@@ -191,6 +200,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.
       rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });
   }
+  progress?.(read, candidates.length);
   const evidence = summarizeProjectEvidence(runs);
   const ledger = readLedgerHistory(project);
   const reliability = readReliability(content, { timestamp, readRecord });
@@ -266,11 +276,14 @@ export function bucketKey(time, by) {
   return (by === 'day' ? utcDay : utcDay - ((utcDay + 3n) % 7n + 7n) % 7n) * DAY;
 }
 
+// Whether the run journal or a run record has a gap, so run counts and samples may be short.
+export const runGaps = (coverage) => coverage.journal.status !== 'readable' || coverage.journal.invalid > 0
+  || Object.values(coverage.runRecords).some(count => count > 0);
+
 export function countWindow(sources, [since, until], by) {
   const { runs, coverage } = sources;
   const entries = runs.filter(run => since <= run.startedAt && run.startedAt < until);
-  const gaps = coverage.journal.status !== 'readable' || coverage.journal.invalid > 0
-    || Object.values(coverage.runRecords).some(count => count > 0);
+  const gaps = runGaps(coverage);
   const groupKeyOf = (run) => {
     return by === 'release' ? run.release : bucketKey(run.startedAt, by);
   };
@@ -329,7 +342,11 @@ export function metricsReport(projects, windows, by) {
     [id, { name, definition, unit, source, observed: observedKind(id) }]));
   return { schemaVersion: 2, measures, projects: projects.map(({ project, sources }) => {
     const current = cohortWindow(sources, windows.current, by), previous = cohortWindow(sources, windows.previous, by);
-    return { project, coverage: sources.coverage, ...cohortSummary(sources, [previous, current]), current, previous };
+    // DH-1264: the dashboard's headline values, for every cohort either window holds, and the releases of both windows.
+    const keys = [...new Set([...current.cohorts, ...previous.cohorts])];
+    current.headline = headline(sources, windows.current, keys);
+    previous.headline = headline(sources, windows.previous, keys);
+    return { project, coverage: sources.coverage, ...cohortSummary(sources, [previous, current]), releases: releasesIn(sources.activations, [windows.previous[0], windows.current[1]]), current, previous };
   }) };
 }
 

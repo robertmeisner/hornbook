@@ -207,33 +207,38 @@ function engineUsed(project, home, version, listing) {
   return false;
 }
 
-// Every known engine home's run list, each with the binary that can read it. An uncreated home, or a home this project
-// never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run.
-// `list` (tests) answers for one home.
-export function engineListings(project, { limit = 1000, timeout = 120000, release, list } = {}) {
+// The homes one run-list read asks, each with the binary that can read it: the selected engine's home first, then every
+// other created home whose engine has a binary here.
+function listingEntries(project, release) {
   const rel = release !== undefined ? release : activeRelease(project);
   const version = rel?.tools?.archon?.version;
   const home = boundHome() ?? engineHome(version);
-  if (list) return [{ home, version, bin: boundBin() ?? archonBinFor(rel), selected: true, listing: list() }];
   const entries = [{ home, version, bin: boundBin() ?? archonBinFor(rel), selected: true }];
   for (const h of engineHomes()) {
     if (h.home === home) continue;
     const bin = engineBinFor(project, h.version);
     if (bin && exists(h.home)) entries.push({ ...h, bin, selected: false });
   }
-  const out = [];
-  for (const entry of entries) {
-    const listing = archonTry(entry.bin, project, ['workflow', 'runs', '--limit', String(limit), '--json'], timeout, { ...archonEnv(entry.version), ARCHON_HOME: entry.home });
-    if (!entry.selected && !engineUsed(project, entry.home, entry.version, listing)) continue;
-    out.push({ ...entry, listing });
-  }
-  return out;
+  return entries;
+}
+const listArgs = (limit) => ['workflow', 'runs', '--limit', String(limit), '--json'];
+const listEnv = (entry) => ({ ...archonEnv(entry.version), ARCHON_HOME: entry.home });
+// An uncreated home, or one this project never used, adds no rows; the selected engine's home always counts.
+const usedListings = (project, listed) => listed.filter((e) => e.selected || engineUsed(project, e.home, e.version, e.listing));
+// A run list is bounded: killed at this, which fails it.
+const LIST_MS = 120000;
+
+// Every known engine home's run list, each with the binary that can read it. An uncreated home, or a home this project
+// never used, is skipped and adds no rows; the selected engine's home is always asked, even before its first run.
+// `list` (tests) answers for one home.
+export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list } = {}) {
+  if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
+  return usedListings(project, listingEntries(project, release).map((entry) => ({ ...entry, listing: archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry)) })));
 }
 
-// Both known homes' complete run list as one, each row tagged with `_home`. null when a required home could not be read
-// or a list was short, so a caller that needs the whole inventory does not act on part of it.
-export function allRunsListing(project, { limit = 1000 } = {}) {
-  const listings = engineListings(project, { limit });
+// The listings of the homes as one, each row tagged with `_home`. null when a required home could not be read or a list
+// was short, so a caller that needs the whole inventory does not act on part of it.
+function mergeListings(listings) {
   let total = 0;
   const runs = [];
   for (const entry of listings) {
@@ -247,6 +252,57 @@ export function allRunsListing(project, { limit = 1000 } = {}) {
     runs.push(...listing.runs.map((r) => ({ ...r, _home: entry.home })));
   }
   return { runs, total };
+}
+
+// Both known homes' complete run list as one (mergeListings).
+export function allRunsListing(project, { limit = 1000 } = {}) {
+  return mergeListings(engineListings(project, { limit }));
+}
+
+// allRunsListing, read by children that start now, so the read goes on beside other work (DH-1386). Each home's list
+// runs in its own hb child (src/runs-list-child.mjs) that writes its answer to a file, so nothing waits on a pipe while
+// this process is blocked in a synchronous call. `wait()` awaits the children; `take()` waits for their files without
+// the event loop, for a synchronous caller. Both then apply the checks allRunsListing applies, and answer or throw as it
+// does; a failure to start is thrown by both.
+export function startRunsListing(project, { limit = 1000, timeout = LIST_MS } = {}) {
+  let entries, dir, children;
+  try {
+    entries = listingEntries(project);
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-runs-'));
+    children = entries.map((entry, i) => {
+      const out = path.join(dir, `${i}.json`);
+      const env = listEnv(entry);
+      const child = spawn(process.execPath, [path.join(builderRoot, 'src/runs-list-child.mjs'), JSON.stringify([entry.bin, listArgs(limit), timeout, out])], { cwd: project, env, ...startEnv(env), stdio: 'ignore', windowsHide: true });
+      return { out, closed: new Promise((resolve) => { child.on('close', resolve); child.on('error', resolve); }) };
+    });
+  } catch (error) {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    const fail = () => { throw error; };
+    return { take: fail, wait: async () => fail() };
+  }
+  let result = null;
+  const finish = () => {
+    if (!result) {
+      try {
+        // The child's answer read as archonTry reads one; a child that wrote none gives no answer.
+        const answer = (file) => { try { const r = JSON.parse(fs.readFileSync(file, 'utf8')); return tryAnswer(r, listArgs(limit)); } catch { return null; } };
+        result = { value: mergeListings(usedListings(project, entries.map((entry, i) => ({ ...entry, listing: answer(children[i].out) })))) };
+      } catch (error) { result = { error }; }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    if (result.error) throw result.error;
+    return result.value;
+  };
+  return {
+    async wait() { await Promise.all(children.map((c) => c.closed)); return finish(); },
+    take() {
+      // shortcut: a child that dies without writing is waited for until the bound; a crash of node itself is that rare.
+      const end = Date.now() + timeout + 15000;
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      for (const { out } of children) while (!exists(out) && Date.now() < end) Atomics.wait(pause, 0, 0, 20);
+      return finish();
+    },
+  };
 }
 
 // The same for a caller that hands an Archon-style argv (`workflow runs --limit <n>`).
@@ -311,7 +367,9 @@ export async function installTools(project, { exec = run, onProvider = () => {},
 // Archon calls added for stopping runs: never throw and never hang. null is no answer: a non-zero exit, a timeout,
 // a spawn error or invalid JSON. SIGKILL on timeout, so a call that ignores SIGTERM still ends.
 export function archonTry(bin, project, args, timeout, env = archonEnv()) {
-  const r = run(bin, args, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
+  return tryAnswer(run(bin, args, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' }), args);
+}
+function tryAnswer(r, args) {
   if (!r.ok) return null;
   if (!args.includes('--json')) return true;
   try { return JSON.parse(r.stdout); } catch { return null; }
@@ -706,6 +764,21 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
   } catch { return false; }
 }
 
+// A hornbook-conflict run merges the integration commit (`theirs` in the conflict.json its prepare gate wrote) into the task
+// branch, which brings in a newer release's surfaces: a surface file whose worktree content equals theirs's, or that is absent
+// in both, came in with the merge and is not the run's change (DH-1385). With no readable theirs nothing counts as merged.
+function mergedSurface(wt, artifacts) {
+  let theirs;
+  try { theirs = readJson(path.join(artifacts, 'conflict.json'), null)?.theirs; } catch { /* unreadable: nothing merged */ }
+  if (typeof theirs !== 'string' || !/^[0-9a-f]{40,64}$/.test(theirs) || !git(wt, 'cat-file', '-e', `${theirs}^{commit}`).ok) return () => false;
+  return (rel) => {
+    const at = git(wt, 'rev-parse', '--verify', '--quiet', `${theirs}:${rel}`);
+    if (!exists(path.join(wt, rel))) return !at.ok;
+    const blob = git(wt, 'hash-object', '--', rel);
+    return at.ok && blob.ok && blob.stdout.trim() === at.stdout.trim();
+  };
+}
+
 export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, actor, recovery, recordStops = false, deferVerdict } = {}) {
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   const detail = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
@@ -781,7 +854,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   if (release) {
     if (!required.length) problems.push('workflow has no declared gates');
     if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
-      for (const { rel } of surfaceDrift(wt, ledger)) problems.push(`surface changed in run: ${rel}`);
+      const merged = kind === CONFLICT ? mergedSurface(wt, artifacts) : () => false;
+      for (const { rel } of surfaceDrift(wt, ledger)) if (!merged(rel)) problems.push(`surface changed in run: ${rel}`);
     } else if (!passedBefore(artifacts, wt) && !(kind === 'hornbook-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
     // The reused skills are those of the folder the run recorded, not of this shell's environment.
     const recorded = claudeConfigOf(project, runId);
@@ -1053,12 +1127,12 @@ export function writeDeliveryLine(project, line) {
 }
 
 // The delivery launch a managed run started with, from the state folder's runs.jsonl: the last line that names it.
-export function deliveryLaunchOf(project, runId) {
+export function deliveryLaunchOf(project, runId, workflow = 'hornbook-task') {
   const file = RUNS(project);
   if (!exists(file)) return null;
   let found = null;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    try { const row = JSON.parse(line); if (row.run === runId && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
+    try { const row = JSON.parse(line); if (row.run === runId && currentWorkflow(row.workflow) === workflow && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
   }
   return found;
 }
@@ -1707,9 +1781,16 @@ function deliver(project, trustedId, provenanceId, status, head, runBranch, runI
 // A refusal the retrospective records under refusal:<code>; the message is unchanged.
 const refused = (msg, refusal) => Object.assign(new Error(msg), { refusal });
 
+// The line a hornbook-conflict workflow carries when its finish gate checks the merged tree against the release the
+// integration branch holds (DH-1364).
+const CONFLICT_RELEASE_MARKER = /^\s*# hb:conflict-merged-release-check\s*$/m;
+
 // A task branch made with another harness release fails the run's provenance check; refuse before any paid work.
-// Throws the user-facing message with a fix route, or returns when the task branch holds the active release.
-export function checkTaskBranch(project, id, { integration = 'main', actor, route = originRoute } = {}) {
+// Throws the user-facing message with a fix route, or returns when the task branch holds the active release. With
+// `behind: 'allow'` (hornbook-conflict only) it also returns `{ ref, release, behind: true }` for a branch on another
+// release when origin/<integration> holds the active one and the branch's own conflict workflow carries the marker line:
+// that run merges the integration branch and checks the merged tree, not the stale one.
+export function checkTaskBranch(project, id, { integration = 'main', actor, route = originRoute, behind } = {}) {
   const active = readActive(project).release;
   if (!active) throw new Error('no active harness in this project');
   const branch = `hb/task/${id}`;
@@ -1730,6 +1811,10 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
     const holds = main.invalid ? 'is not a valid refs/heads/ name' : main.missing ? 'does not exist' : main.error ? `cannot be read (${main.error})` : main.release ? `holds ${main.release}` : 'holds no readable ledger';
     throw stale([head, `${remote}/${integration} ${holds}, so merging it would not help.`,
       `Commit and push the activation of ${active} to ${integration}${route.key ? ` on ${remote}` : ''}, or bring this checkout to the release ${remote}/${integration} holds, then run again.`].join('\n'));
+  }
+  if (behind === 'allow') {
+    const shown = git(project, 'show', `${task.ref}:.archon/workflows/hornbook/${CONFLICT}/${CONFLICT}.yaml`);
+    if (shown.ok && CONFLICT_RELEASE_MARKER.test(shown.stdout)) return { ref: task.ref, release: task.release, behind: true };
   }
   const tmp = `"${path.join(os.tmpdir(), `hb-fix-${id}`).replace(/\\/g, '/')}"`;
   // One command does the merge alternative below (DH-644); the hand route stays as the fallback.
@@ -1966,8 +2051,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   const route = runRoute(project);
   // A hornbook-task run checks the task branch it is cut from and a --task groom its integration branch (DH-1127); any
   // other worktree run is cut from this checkout's commit.
-  const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom');
+  const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom' || kind === CONFLICT);
   if (!noWorktree && !ownBase) refuseUnsaved(project, 'HEAD');
+  if (kind === CONFLICT && !task) throw new Error(`${CONFLICT} needs --task`);
   let integration, sourceFacts, recovery, effortCard;
   const warnings = [];
   const originalMessage = message ?? '';
@@ -2066,6 +2152,22 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     let claimant;
     try { claimant = named ? taskScript(project, ['show', named, '--json']).derived?.claim?.actor?.id : undefined; } catch { /* an unknown task fails at load */ }
     if (claimant) throw refused(`${named} is claimed by ${claimant}, and a groom changes the task version that claim was made for. Release the claim first (hb task release ${named} --reason "<why>" --as <coordinator>), or have the task's coordinator or PO groom it as it is with --task ${named} --as <them> --claimed`, 'task-claimed');
+  }
+  else if (task && kind === CONFLICT) {
+    // The merge is cut from the claimed task branch, as a build is, and its passed head is delivered to that branch.
+    const show = taskScript(project, ['show', task, '--json']);
+    const status = show.derived;
+    if (status?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to merge`, 'task-closed');
+    if (status?.condition === 'PAUSED') throw refused(`${task} is paused; nothing to merge`, 'task-paused');
+    if (!status?.claim) throw refused(`${task} has no active claim, so its task branch takes no merge; claim it first`, 'claim-missing');
+    if (noWorktree) throw new Error(`${CONFLICT} runs in its own worktree cut from hb/task/${task}; drop --no-worktree`);
+    integration = show.liveIntegration || show.meta.integration || 'main';
+    if (show.liveIntegration || show.liveBaseline) warnings.push(retiredNote(show));
+    refuseOrigin(project, integration, task, route);
+    const { ref } = checkTaskBranch(project, task, { integration, actor, route, behind: 'allow' });
+    refuseUnsaved(project, ref);
+    base = `hb/task/${task}`;
+    message = task;
   }
   else if (task && kind !== ADJUDICATE && kind !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
@@ -2509,7 +2611,7 @@ const leadingTaskId = (message) => String(message ?? '').trim().match(/^([A-Za-z
 
 export function positionalTaskHint(workflow, message) {
   const kind = currentWorkflow(workflow);
-  if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK].includes(kind)) return null;
+  if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK, CONFLICT].includes(kind)) return null;
   const id = leadingTaskId(message);
   return id ? `Found a positional task ID for ${workflow}. Pass --task ${id}.` : null;
 }
@@ -2750,7 +2852,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
     : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? (kind === 'hornbook-task' && task ? `${branchName(workflow)}${randomBytes(8).readBigUInt64BE()}` : branchName(workflow)), '--base', pre.base, ...(pre.baseTip ? ['--from', pre.baseTip] : [])];
   const readonly = readOnlyValue(project, route);
-  let deliveryLaunch = kind === 'hornbook-task' && task && !branch && !noWorktree
+  // A hornbook-conflict run is delivered to hb/task/<id> too, so it carries the same launch proof (DH-1360).
+  let deliveryLaunch = (kind === 'hornbook-task' || kind === CONFLICT) && task && !branch && !noWorktree
     ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }), ...(quotaSource && { quotaSource }) } : null;
   // The per-run workflow source: the selected profile's compiled variant and, for a task run, the card's effort override
   // composed into it. The installed tree and the release stay byte-identical; removing the folder belongs to the launcher
@@ -3537,7 +3640,8 @@ export function checkSpend(project, { runId, workflow, detail, limits, dayBefore
 // One record lock per run. The git ref refs/hb/record/<run> holds a blob with the holder's host, pid, token and time. It
 // is created only when absent and deleted only while it still holds the caller's blob, so every change is a compare-and-
 // swap on the exact blob read. A holder on this machine whose process is gone is reclaimed that way; a live, other-host
-// or unreadable holder is never removed. A caller that waits longer than waitMs refuses, having recorded nothing.
+// or unreadable holder is never removed. A caller that waits longer than waitMs refuses, having recorded nothing; a live
+// local holder the caller's patient(holder) accepts is waited for up to patientMs instead.
 const recordRef = (runId) => `refs/hb/record/${runId}`;
 const NO_REF = '0'.repeat(40);
 // The locks this call chain holds, so a check that must re-read status under a lock can call the one recording path without
@@ -3552,14 +3656,16 @@ function holderOf(project, sha) {
   const r = git(project, 'cat-file', '-p', sha);
   try { return r.ok ? JSON.parse(r.stdout) : null; } catch { return null; }
 }
-export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollMs = 250, say = (m) => console.error(m) } = {}) {
+// The longer wait a caller may grant a holder it names as patient: hb run --wait grants it to the run's own supervisor.
+const PATIENT_MS = 30 * 60000;
+export async function withRecordLock(project, runId, fn, { waitMs = 60000, patient = null, patientMs = PATIENT_MS, pollMs = 250, say = (m) => console.error(m) } = {}) {
   const key = lockKey(project, runId);
   if (holdsRecordLock(key)) return fn();
   // A folder that is not a git repository has no backlog ledger to record into, so there is no record to lock.
   if (!git(project, 'rev-parse', '--git-dir').ok) return underRecordScope(key, fn);
   const ref = recordRef(runId);
   const mine = run('git', ['hash-object', '-w', '--stdin'], { cwd: project, input: `${JSON.stringify({ host: os.hostname(), pid: process.pid, token: randomBytes(8).toString('hex'), at: new Date().toISOString() })}\n` }).stdout.trim();
-  const deadline = Date.now() + waitMs;
+  const start = Date.now();
   let said = false;
   for (;;) {
     if (git(project, 'update-ref', ref, mine, NO_REF).ok) break;
@@ -3567,7 +3673,9 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollM
     const holder = held ? holderOf(project, held) : null;
     if (holder?.host === os.hostname() && gone(holder.pid) && git(project, 'update-ref', '-d', ref, held).ok) continue;
     const who = holder ? `process ${holder.pid} on ${holder.host}` : 'another process';
-    if (Date.now() >= deadline) throw new Error(`run ${runId} is being recorded by ${who}; waited 60 seconds; nothing recorded`);
+    // Only a live holder on this machine that the caller names is waited for past waitMs.
+    const longer = holder?.host === os.hostname() && !gone(holder.pid) && Boolean(patient?.(holder));
+    if (Date.now() - start >= (longer ? patientMs : waitMs)) throw new Error(`run ${runId} is being recorded by ${who}; waited ${longer ? '30 minutes for the run\'s own supervisor' : '60 seconds'}; nothing recorded`);
     if (!said) { say(`hb: waiting for the record lock of run ${runId}, held by ${who}`); said = true; }
     await new Promise((r) => setTimeout(r, pollMs));
   }
@@ -3787,7 +3895,8 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
       }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
-    const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
+    const trustedId = currentWorkflow(detail.workflow_name) === CONFLICT ? leadingTaskId(detail.user_message)
+      : String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
     return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail }) };
   }, lock);
   return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery) : settled.result;
@@ -4130,6 +4239,19 @@ export function supervisionOf(project, runId, { now = Date.now(), freshMs = SUPE
   return { state: 'supervised', spendEnforced: spend !== null && now - spend <= freshMs, reason: null };
 }
 
+// The pid of the supervisor that launched a run on its host, from its launch log, or null. archon.mjs cannot import
+// detach.mjs's reader without an import cycle, so the same pattern is read here.
+function supervisorOf(project, runId) {
+  const line = launchLine(project, (r) => r.run === runId);
+  if (!line) return null;
+  try { const pid = Number(fs.readFileSync(line.log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]); return pid ? { host: line.host, pid } : null; } catch { return null; }
+}
+// The record lock options of a wait: the run's own live supervisor may hold the lock while it records the ended run.
+const ownSupervisorLock = (project, runId, lock) => {
+  const own = supervisorOf(project, runId);
+  return { ...lock, patient: (h) => own !== null && h.host === own.host && h.pid === own.pid };
+};
+
 const progressLine = (runId, status, sup) => {
   const head = `hb: run ${runId} ${status ?? 'status not read'}`;
   if (sup.state === 'supervised') return `${head}; supervised, ${sup.spendEnforced ? 'spend limit enforced' : 'but its spend limit is NOT enforced (no recent spend check)'}`;
@@ -4143,6 +4265,8 @@ const progressLine = (runId, status, sup) => {
 // after a fast one stretches that one gap to LINE_MS plus the slow read, about 55 seconds with readMs at 30 seconds.
 export const LINE_MS = 25000;
 export const lineWait = (readTookMs, lineMs = LINE_MS) => Math.max(0, lineMs - readTookMs);
+// An unchanged progress line is printed again only after this long.
+export const PROGRESS_REPEAT_MS = 5 * 60000;
 // The report of a run Archon reports active whose owner process on this machine has gone, without the `hb: ` its
 // printers add; the advice says what workflow abandon removes. A stale run may live in another engine's home, so
 // without a bound route the owning one is found first: the checkpoint read sees the run and the command targets its home.
@@ -4163,7 +4287,8 @@ export async function waitRun(project, runId, actor, options = {}) {
   return found ? withArchonHome(found, () => waitRunBody(project, runId, actor, options)) : waitRunBody(project, runId, actor, options);
 }
 
-async function waitRunBody(project, runId, actor, { signals = process, readMs = 30000, lineMs = LINE_MS, onPause = () => {}, lock, say = (m) => console.error(m) } = {}) {
+async function waitRunBody(project, runId, actor, { signals = process, readMs = 30000, lineMs = LINE_MS, onPause = () => {}, lock,
+  clock = () => performance.now(), repeatMs = PROGRESS_REPEAT_MS, say = (m) => console.error(m) } = {}) {
   const launch = protectedLaunchOf(project, runId);
   if (launch) {
     while (!protectedControl(launch, runId).outcome) {
@@ -4171,7 +4296,7 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
       if (state.verdict !== 'running') return state;
       await new Promise((resolve) => setTimeout(resolve, Math.min(lineMs, 250)));
     }
-    return checkRun(project, runId, actor, { lock });
+    return checkRun(project, runId, actor, { lock: ownSupervisorLock(project, runId, lock) });
   }
   const bin = archonBin(project);
   const plain = archonEnv();
@@ -4185,6 +4310,8 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
     return { run: runId, status, verdict: 'interrupted', signal: stop, exitCode: 128 + os.constants.signals[stop], problems: [], recorded: null,
       message: `hb: ${stop} received; run ${runId} is ${status ?? 'not reported'} and keeps going; nothing cancelled; wait again with: hb run --wait ${runId} --as ${actor}` };
   };
+  let last = null;
+  let lastAt = 0;
   for (;;) {
     const started = performance.now();
     const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain);
@@ -4198,7 +4325,8 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
       return { run: runId, status, verdict: 'stale', problems: [], recorded: null, exitCode: 1,
         message: `hb: ${staleReport(project, runId, detail, { bin, env: plain, readMs })}` };
     }
-    say(progressLine(runId, status, supervisionOf(project, runId)));
+    const line = progressLine(runId, status, supervisionOf(project, runId));
+    if (line !== last || clock() - lastAt >= repeatMs) { say(line); last = line; lastAt = clock(); }
     const pause = lineWait(took, lineMs);
     onPause(pause);
     await new Promise((resolve) => { const t = setTimeout(resolve, pause); wake = () => { clearTimeout(t); resolve(); }; });
@@ -4206,7 +4334,7 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
     if (stop) return interrupted(status);
   }
   off();
-  return checkRun(project, runId, actor, { lock });
+  return checkRun(project, runId, actor, { lock: ownSupervisorLock(project, runId, lock) });
 }
 
 // The one place hb's answer route starts Archon. Archon's answer command runs the rest of the workflow itself, so the
@@ -4393,6 +4521,8 @@ export async function untilStarted(attempt, { runId, actor, limitMs = START_LIMI
 
 const ADJUDICATE = 'hornbook-adjudicate';
 const RECHECK = 'hornbook-recheck';
+// Merges the integration branch into a conflicting task branch (DH-1360); a passed run is delivered as a build is.
+const CONFLICT = 'hornbook-conflict';
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 // The exact bytes the coordinator reads; their digest is what a confirmation must name.
@@ -5074,6 +5204,26 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
   return { commit: git(wt, 'rev-parse', 'HEAD').stdout.trim(), files: files.slice(0, 20), ...(other.length && { path: wt, left: other.slice(0, 20) }) };
 }
 
+// A passed hornbook-conflict run hands its merge to hb/task/<id> as a build's delivery does: fast-forward only, on the run's
+// route, while the task is claimed, and only with the host launch proof `hb run` recorded for this task and run branch on
+// that route. It records no receipt; a failed run delivers nothing and its conflict-handoff.json says why (DH-1360).
+const CONFLICT_BRANCH = /^hb\/hornbook-conflict-\d+$/;
+export function conflictDelivery(project, record, trustedId) {
+  if (!trustedId) return { skipped: `${CONFLICT} run names no task; nothing delivered` };
+  if (record.verdict !== 'passed') return { task: trustedId, skipped: `${CONFLICT} did not pass; nothing delivered${record.artifacts ? ` (see ${path.join(record.artifacts, 'conflict-handoff.json')})` : ''}` };
+  const provenanceId = leadingTaskId(record.provenance?.task);
+  const runBranch = record.provenance?.branch;
+  const proof = deliveryLaunchOf(project, record.run, CONFLICT);
+  const route = runRoute(project);
+  let cause = !record.provenance ? 'run has no provenance' : !runBranch ? 'provenance names no run branch' : !CONFLICT_BRANCH.test(runBranch) ? `run branch ${runBranch} is not a ${CONFLICT} run branch`
+    : !proof || proof.task !== trustedId || proof.branch !== runBranch ? 'missing or mismatched host launch proof' : routeChange(route, proof);
+  const resolved = cause ? null : git(project, 'rev-parse', '--verify', `refs/heads/${runBranch}^{commit}`);
+  if (!cause && !resolved.ok) cause = 'run branch is missing';
+  const head = cause ? null : resolved.stdout.trim();
+  const status = cause ? {} : taskScript(project, ['status', trustedId, '--json']);
+  return { task: trustedId, delivery: deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause, route) };
+}
+
 // trustedId is the task named by hb's own run message; only delivery depends on it.
 function recordRun(project, record, actor, trustedId, message, recovery) {
   if (!actor) throw new Error('name the recording actor with --as');
@@ -5082,6 +5232,7 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
     if (currentWorkflow(record.workflow) === 'hornbook-task' && (trustedId || record.verdict === 'passed')) return { task: trustedId, delivery: deliver(project, trustedId, trustedId, {}, null, null, record.run, 'run has no artifacts or provenance') };
     return { skipped: 'run has no artifacts' };
   }
+  if (currentWorkflow(record.workflow) === CONFLICT) return conflictDelivery(project, record, trustedId);
   const namedId = batchTask(record.workflow, message);
   if (!namedId) {
     if (currentWorkflow(record.workflow) === 'hornbook-task' && record.verdict === 'passed') return { delivery: deliver(project, null, null, {}, null, record.provenance.branch, record.run) };

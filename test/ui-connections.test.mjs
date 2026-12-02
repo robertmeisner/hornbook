@@ -16,8 +16,6 @@ import { STAGES } from '../src/ui-components.mjs';
 import { CONNECTIONS_VIEW, connectionsView } from '../src/ui-connections.mjs';
 import { taskRunStates } from '../src/ui-workflows.mjs';
 
-const ROOT = path.resolve(import.meta.dirname, '..');
-
 const NINE = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'];
 const project = { key: 'shop', name: 'shop', ledger: 'abc123def4567890' };
 const LIVE = (states = {}) => ({ states: new Map(Object.entries(states)), unavailable: [] });
@@ -44,7 +42,7 @@ test('each node shows its id, cut title, stage label and colour hook, condition 
   Object.assign(tasks[1], { condition: 'PAUSED' });
   Object.assign(tasks[2], { claimant: 'codex:w1' });
   Object.assign(tasks[3], { condition: 'PAUSED', claimant: 'claude:<w2>' });
-  const { body, reads } = render(tasks, { runs: LIVE({ 'DH-4': 'running', 'DH-5': 'waiting' }) });
+  const { body, reads } = render(tasks, { runs: LIVE({ 'DH-4': 'running', 'DH-5': 'waiting' }), show: 'all' });
   assert.deepEqual(reads, [['list', '--all', '--ref', project.ledger, '--no-fetch']], 'one pinned list read of every task');
   assert.deepEqual(columns(body), NINE, 'one stage column per stage, CLOSED included');
   const at = byId(body);
@@ -104,18 +102,20 @@ const FOCUS_TASKS = [
   { id: 'DH-7', title: 'Alone', stage: 'IDEA' },
 ];
 
-test('the default shows every task, ?show=open hides DONE and CLOSED with their edges, ?focus keeps one task and its neighbours', () => {
+test('the default shows open work without DONE and CLOSED and their edges, ?show=all adds them, ?focus keeps one task and its neighbours', () => {
   const tasks = FOCUS_TASKS;
   const ids = (body) => nodes(body).map((n) => n.id).sort();
   const pairs = (body) => edges(body).map((e) => `${e.from}>${e.to}`).sort();
-  const all = render(tasks).body;
-  assert.deepEqual(ids(all), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7']);
-  assert.deepEqual(pairs(all), ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5']);
-  assert.match(all, /<a class="conn-filter on" href="\/p\/shop\/connections" aria-current="page">All tasks<\/a><a class="conn-filter" href="\/p\/shop\/connections\?show=open">Open work<\/a>/, 'the filters are stable links');
-  const open = render(tasks, { show: 'open' }).body;
-  assert.deepEqual(ids(open), ['DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7'], 'DONE and CLOSED nodes are hidden');
+  const open = render(tasks).body;
+  assert.deepEqual(ids(open), ['DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7'], 'no query: DONE and CLOSED nodes are hidden');
+  assert.ok(!/data-stage="(?:DONE|CLOSED)"/.test(open), 'no DONE or CLOSED node or column');
   assert.deepEqual(pairs(open), ['DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5'], 'and their edges');
   assert.deepEqual(columns(open), ['IDEA', 'REFINING', 'READY']);
+  assert.match(open, /<a class="conn-filter on" href="\/p\/shop\/connections" aria-current="page">Open work<\/a><a class="conn-filter" href="\/p\/shop\/connections\?show=all">All tasks<\/a>/, 'the filters are stable links, and the view offers ?show=all');
+  const all = render(tasks, { show: 'all' }).body;
+  assert.deepEqual(ids(all), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7'], '?show=all renders DONE and CLOSED');
+  assert.deepEqual(pairs(all), ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5']);
+  assert.match(all, /<a class="conn-filter" href="\/p\/shop\/connections">Open work<\/a><a class="conn-filter on" href="\/p\/shop\/connections\?show=all" aria-current="page">All tasks<\/a>/);
   const focused = render(tasks, { focus: 'DH-3' }).body;
   assert.deepEqual(ids(focused), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5'], 'the task, its dependency, child and references either way');
   assert.deepEqual(pairs(focused), ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4'], 'the edges among them, none to DH-6');
@@ -123,6 +123,20 @@ test('the default shows every task, ?show=open hides DONE and CLOSED with their 
   const unknown = render(tasks, { focus: 'DH-99' }).body;
   assert.match(unknown, /<strong>Focus:<\/strong> DH-99 is not on the ledger, so every task is shown/);
   assert.equal(nodes(unknown).length, 7);
+});
+
+test('the lead is one plain line with no read-when-started text, and the ledger revision only inside a details element', () => {
+  const { body } = render([{ id: 'DH-1', title: 'A', stage: 'READY' }]);
+  let depth = 0;
+  const outside = body.split(/(<details\b[^>]*>|<\/details>)/).filter((part) => {
+    if (part.startsWith('<details')) { depth += 1; return false; }
+    if (part === '</details>') { depth -= 1; return false; }
+    return depth === 0;
+  }).join('');
+  assert.match(body, /<p class="lead">[^<]*<\/p>/, 'the lead is one plain line');
+  assert.ok(!body.includes('read when this page started'));
+  assert.ok(!outside.includes('abc123def456'), 'no ledger hash outside a details element');
+  assert.ok(body.includes('abc123def456'), 'the ledger revision stays inside the toggle');
 });
 
 test('a failing run source leaves every node and edge, names the run state unavailable and the source once', () => {
@@ -133,6 +147,18 @@ test('a failing run source leaves every node and edge, names the run state unava
   assert.equal(edges(body).length, 1, 'the edge stays');
   assert.equal((body.match(/Archon run list/g) ?? []).length, 1, 'the source is named once');
   assert.match(body, /<strong>Run states not shown:<\/strong> the run source is unavailable: Archon run list \(answered 500\)/);
+});
+
+test('DH-1387: with no console started, one quiet line links the console and no card carries run text', () => {
+  const tasks = [{ id: 'DH-1', title: 'A', stage: 'READY' }, { id: 'DH-2', title: 'B', stage: 'IDEA', dependencies: ['DH-1'] }];
+  const runs = { states: new Map(), unavailable: [{ source: 'Archon console', reason: 'no console is running', idle: true }] };
+  const { body } = render(tasks, { runs });
+  assert.ok(!body.includes('Run states not shown'), 'no warning box');
+  const quiet = body.match(/<p class="muted idle">[\s\S]*?<\/p>/g) ?? [];
+  assert.equal(quiet.length, 1, 'one quiet line');
+  assert.match(quiet[0], /href="\/p\/shop\/open\/console"/);
+  assert.deepEqual(nodes(body).map((n) => [n.id, n.run ?? '']), [['DH-2', ''], ['DH-1', '']], 'no run text on any card');
+  assert.equal(edges(body).length, 1, 'the edge stays');
 });
 
 test('the run read gives each task its newest active run, waiting when paused, and names a console that fails', async (t) => {
@@ -153,7 +179,7 @@ test('the run read gives each task its newest active run, waiting when paused, a
   assert.deepEqual(failed.unavailable, [{ source: 'Archon run list', reason: 'answered 500' }]);
   assert.equal(failed.states.size, 0);
   const down = await taskRunStates({ dir }, { consoleUrl: null, legacy: false });
-  assert.deepEqual(down.unavailable.map((u) => u.source), ['Archon console']);
+  assert.deepEqual(down.unavailable.map((u) => [u.source, u.idle]), [['Archon console', true]], 'no console started reads as idle');
 });
 
 // DH-1 the parent of DH-2; DH-3 unlinked.
@@ -239,9 +265,10 @@ function fire(target, type, props = {}) {
   return prevented;
 }
 
-// The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers.
+// The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers. It draws
+// every task (?show=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them.
 function live(tasks = FOCUS_TASKS) {
-  const { body } = render(tasks);
+  const { body } = render(tasks, { show: 'all' });
   const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, 'one inline script');
   const doc = parse(body.replace(scripts[0][0], ''));
@@ -281,7 +308,8 @@ test('a drag of more than 4 pixels pans the viewBox by the distance in diagram u
   const { scroll, svg, node, box, first } = live();
   const b0 = box();
   const r = svg.getBoundingClientRect(), s = Math.max(b0[2] / r.width, b0[3] / r.height);
-  assert.equal(s, 1, 'the first view is full size: one diagram unit per pixel');
+  // DH-1379: five columns are 1580 units wide; the 466-pixel inner box fits them at the half-size floor, k = 0.5.
+  assert.equal(s, 2, 'the first view draws one diagram unit per k = 0.5 pixels');
   fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
   fire(scroll, 'pointermove', { clientX: 102, clientY: 103 });
   fire(scroll, 'pointerup', { clientX: 102, clientY: 103 });
@@ -320,8 +348,11 @@ test('wheel, Zoom in, Zoom out and a pinch zoom about their anchor, between 0.25
   near(m(), 4, 'zoom in stops at 4');
   for (let i = 0; i < 40; i++) fire(scroll, 'wheel', { deltaY: 50, clientX: 200, clientY: 200 });
   near(m(), 0.25, 'zoom out stops at 0.25');
+  const fitted = [svg.getAttribute('width'), svg.getAttribute('height')];
+  assert.deepEqual(fitted, [String(base[2] / 2), String(base[3] / 2)], 'the first view of five columns is the fitted half size');
   fire(button('fit'), 'click');
   assert.equal(svg.getAttribute('viewBox'), first, 'Fit restores the first viewBox exactly');
+  assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('height')], fitted, 'and the fitted pixel size, never shrunk again');
 });
 
 test('a large project starts at full size and zooms to 4 times it: the SVG keeps its pixel size and the box clips it', () => {
@@ -338,13 +369,53 @@ test('a large project starts at full size and zooms to 4 times it: the SVG keeps
   near(pixelsPerUnit(), 4, 'the largest zoom draws a node at 4 times full size');
 });
 
-test('clicking a task highlights it, its own links and their other ends and fades the rest; again or the background clears it', () => {
+// DH-1379: the first view fits the SVG's width to the box's inner width (the 500-pixel RECT less 34 of padding and
+// border), never below half size, and a note says the diagram continues when even half size is wider.
+const inColumns = (n) => NINE.slice(0, n).map((stage, i) => ({ id: `DH-${i + 1}`, title: `In ${stage}`, stage }));
+const size = (svg) => [Number(svg.getAttribute('width')), Number(svg.getAttribute('height'))];
+
+test('two columns shrink to the 466-pixel inner width of the box, and the continues note stays hidden', () => {
+  const { svg, first, doc } = live(inColumns(2));
+  const [, , w, h] = first.split(' ').map(Number);
+  assert.equal(w, 620, 'two columns are 620 units wide');
+  assert.deepEqual(size(svg), [466, Math.round(h * 466 / 620)], 'the SVG fits the inner width, its aspect kept');
+  assert.equal(svg.getAttribute('viewBox'), first, 'the viewBox is unchanged');
+  assert.equal(doc.querySelector('.conn-more')?.hidden, true);
+});
+
+test('seven columns stop at half size, and the note says the diagram continues to the right', () => {
+  const { svg, first, doc, body } = live(inColumns(7));
+  const [, , w, h] = first.split(' ').map(Number);
+  assert.equal(w, 2220, 'seven columns are 2220 units wide');
+  assert.deepEqual(size(svg), [1110, Math.round(h / 2)], 'half size is the floor');
+  const more = doc.querySelector('.conn-more') ?? {};
+  assert.equal(more.hidden, false, 'the note is shown');
+  assert.match(body, /<p class="conn-more" hidden>The diagram continues to the right: drag to pan\.<\/p>/, 'hidden without scripting');
+  assert.match(CONNECTIONS_VIEW.style, /\.conn-more\[hidden\]\{display:none\}/);
+});
+
+test('one column narrower than the box keeps its natural size, at the first view and after Fit', () => {
+  const { svg, first, doc, button } = live(inColumns(1));
+  const natural = first.split(' ').slice(2).map(Number);
+  assert.deepEqual(size(svg), natural, 'one column is narrower than the box: full size');
+  assert.equal(doc.querySelector('.conn-more')?.hidden, true);
+  fire(button('in'), 'click');
+  fire(button('fit'), 'click');
+  assert.deepEqual(size(svg), natural, 'Fit keeps it at full size');
+  assert.equal(doc.querySelector('.conn-more')?.hidden, true);
+});
+
+// The faded nodes (by id) and links (from>to) of a live page, sorted.
+const fadedOf = (svg) => [...svg.querySelectorAll('.node'), ...svg.querySelectorAll('.edge')].filter((x) => x.classList.contains('faded'))
+  .map((x) => x.getAttribute('data-id') ?? `${x.getAttribute('data-from')}>${x.getAttribute('data-to')}`).sort();
+
+test('clicking a task highlights its whole path up and down and its own related links, fades the rest; again or the background clears it', () => {
   const { svg, scroll, node, edge, selection } = live();
-  const faded = () => [...svg.querySelectorAll('.node'), ...svg.querySelectorAll('.edge')].filter((x) => x.classList.contains('faded'))
-    .map((x) => x.getAttribute('data-id') ?? `${x.getAttribute('data-from')}>${x.getAttribute('data-to')}`).sort();
+  const faded = () => fadedOf(svg);
   assert.equal(fire(node('DH-3'), 'click'), true);
-  assert.deepEqual(faded(), ['DH-5>DH-4', 'DH-6', 'DH-6>DH-5', 'DH-7'], 'only DH-6, DH-7 and the links that do not touch DH-3 fade');
-  for (const pair of ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3']) assert.ok(!edge(pair).classList.contains('faded'), `${pair} stays`);
+  // DH-1 up by a dependency; DH-4 (child), DH-5 (depends on DH-4) and DH-6 (child of DH-5) down; DH-2 by its reference.
+  assert.deepEqual(faded(), ['DH-7'], 'only DH-7 fades: every link is on the path or touches DH-3');
+  for (const pair of ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5']) assert.ok(!edge(pair).classList.contains('faded'), `${pair} stays`);
   assert.ok(svg.classList.contains('has-selection') && node('DH-3').classList.contains('selected'));
   assert.equal(selection.hidden, false);
   const opacity = /\.conn-graph\.has-selection \.faded\{opacity:([\d.]+)\}/.exec(CONNECTIONS_VIEW.style);
@@ -352,12 +423,14 @@ test('clicking a task highlights it, its own links and their other ends and fade
   fire(node('DH-3'), 'click');
   assert.deepEqual(faded(), [], 'clicking it again clears every fade');
   assert.ok(!svg.classList.contains('has-selection') && selection.hidden);
-  fire(node('DH-3'), 'click');
+  fire(node('DH-6'), 'click');
+  // Up from DH-6: DH-5, DH-4 (DH-5 depends on it), DH-3 (its parent), DH-1; the related DH-5>DH-3 is not followed.
+  assert.deepEqual(faded(), ['DH-2', 'DH-2>DH-3', 'DH-5>DH-3', 'DH-7'], 'DH-6 lights DH-5, DH-4, DH-3 and DH-1');
   fire(svg, 'click');
   assert.deepEqual(faded(), [], 'the background clears it');
   fire(node('DH-6'), 'click');
   fire(node('DH-3'), 'click');
-  assert.deepEqual(faded(), ['DH-5>DH-4', 'DH-6', 'DH-6>DH-5', 'DH-7'], 'another task moves the highlight');
+  assert.deepEqual(faded(), ['DH-7'], 'another task moves the highlight');
   fire(svg, 'click');
   fire(node('DH-3'), 'pointerdown', { clientX: 50, clientY: 50 });
   fire(node('DH-3'), 'pointermove', { clientX: 90, clientY: 50 });
@@ -365,6 +438,95 @@ test('clicking a task highlights it, its own links and their other ends and fade
   assert.equal(fire(scroll, 'click'), true, 'the click ending a drag neither navigates');
   assert.deepEqual(faded(), [], 'nor selects');
   assert.ok(!node('DH-3').classList.contains('selected'));
+});
+
+// The client point a diagram point is drawn at, the inverse of `at`; a node's place from its transform.
+function onScreen(box, x, y, r) {
+  const s = Math.max(box[2] / r.width, box[3] / r.height);
+  return [r.left + r.width / 2 + (x - box[0] - box[2] / 2) / s, r.top + r.height / 2 + (y - box[1] - box[3] / 2) / s];
+}
+const placeOf = (n) => n.getAttribute('transform').match(/-?[\d.]+/g).map(Number);
+const [NODE_W, NODE_H, MARGIN] = [230, 96, 40];
+
+// The lit nodes' box with the margin, in diagram units.
+function litBox(svg) {
+  const at = svg.querySelectorAll('.node').filter((n) => !n.classList.contains('faded')).map(placeOf);
+  const x = Math.min(...at.map((p) => p[0])) - MARGIN, y = Math.min(...at.map((p) => p[1])) - MARGIN;
+  return [x, y, Math.max(...at.map((p) => p[0])) + NODE_W + MARGIN - x, Math.max(...at.map((p) => p[1])) + NODE_H + MARGIN - y];
+}
+
+test('a selection centres its lit tasks in the scroll box at the largest scale up to full size; clearing keeps the view, Fit restores the first', () => {
+  const { svg, node, box, button, first } = live();
+  const r = svg.getBoundingClientRect();
+  assert.ok(r.width > RECT.width, 'the diagram is wider than the scroll box');
+  const centre = [RECT.left + RECT.width / 2, RECT.top + RECT.height / 2];
+  const fits = (what, scale) => {
+    const lit = svg.querySelectorAll('.node').filter((n) => !n.classList.contains('faded'));
+    for (const n of lit) {
+      const [x, y] = placeOf(n);
+      for (const [px, py] of [[x, y], [x + NODE_W, y + NODE_H]]) {
+        const [cx, cy] = onScreen(box(), px, py, r);
+        assert.ok(cx >= RECT.left && cx <= RECT.left + RECT.width && cy >= RECT.top && cy <= RECT.top + RECT.height, `${what}: ${n.getAttribute('data-id')} corner ${px},${py} is drawn at ${cx},${cy}, outside the scroll box`);
+      }
+    }
+    const b = litBox(svg);
+    nearAll(onScreen(box(), b[0] + b[2] / 2, b[1] + b[3] / 2, r), centre, `${what}: the lit box's centre is the scroll box's centre`);
+    near(r.width / box()[2], scale, `${what}: pixels per unit`);
+  };
+  fire(node('DH-6'), 'click');
+  const b = litBox(svg);
+  fits('DH-6', Math.min(1, RECT.width / b[2], RECT.height / b[3]));
+  assert.ok(r.width / box()[2] < 1, 'the chain is wider than the box, so the view zooms out');
+  fire(node('DH-7'), 'click');
+  fits('DH-7 alone', 1);
+  const kept = svg.getAttribute('viewBox');
+  fire(svg, 'click');
+  assert.equal(svg.getAttribute('viewBox'), kept, 'clearing the selection leaves the view');
+  fire(button('fit'), 'click');
+  assert.equal(svg.getAttribute('viewBox'), first, 'Fit restores the first view');
+});
+
+test('a chain too tall for the box at a quarter of full size is drawn at a quarter and still centred', () => {
+  const tasks = Array.from({ length: 30 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Step ${i + 1}`, stage: 'IDEA', dependencies: i ? [`DH-${i}`] : [] }));
+  const { svg, node, box } = live(tasks);
+  const r = svg.getBoundingClientRect();
+  fire(node('DH-15'), 'click');
+  assert.deepEqual(fadedOf(svg), [], 'the whole chain is lit');
+  near(r.width / box()[2], 0.25, 'the lower zoom limit wins');
+  const b = litBox(svg);
+  nearAll(onScreen(box(), b[0] + b[2] / 2, b[1] + b[3] / 2, r), [RECT.left + RECT.width / 2, RECT.top + RECT.height / 2], 'centred');
+});
+
+test('the depends on and blocks labels are hidden without a selection and shown only on lit links with one', () => {
+  const style = CONNECTIONS_VIEW.style;
+  assert.match(style, /\.conn-graph \.edge-end\{[^}]*display:none[^}]*\}/, 'hidden by default');
+  const shows = [...style.matchAll(/([^}]*)\{[^}]*display:inline[^}]*\}/g)].map((m) => m[1].trim());
+  assert.deepEqual(shows, ['.conn-graph.has-selection .edge:not(.faded) .edge-end'], 'one rule shows them: a lit link while a task is selected');
+  const { svg, node } = live();
+  const shown = () => svg.querySelectorAll('.edge').filter((g) => g.querySelectorAll('.edge-end').length && svg.classList.contains('has-selection') && !g.classList.contains('faded'))
+    .map((g) => `${g.getAttribute('data-from')}>${g.getAttribute('data-to')}`).sort();
+  assert.deepEqual(shown(), [], 'no selection: no label');
+  fire(node('DH-6'), 'click');
+  assert.deepEqual(shown(), ['DH-3>DH-1', 'DH-5>DH-4'], 'the lit dependency links show theirs');
+  fire(node('DH-2'), 'click');
+  assert.deepEqual(shown(), [], 'DH-2 lights only its related link, so both dependency links fade with their labels');
+  assert.match(render(FOCUS_TASKS, { show: 'all' }).body, /<title>DH-3 depends on DH-1; DH-1 blocks DH-3<\/title>/, 'the title keeps the direction in words');
+});
+
+test('the link ends on one side of a card take distinct heights at least 11 units apart, stepping down in drawing order', () => {
+  const tasks = [{ id: 'DH-1', title: 'Shared', stage: 'READY' }, ...[2, 3, 4, 5, 6, 7].map((i) => ({ id: `DH-${i}`, title: 'Dependent', stage: 'IDEA', dependencies: ['DH-1'] }))];
+  const { body } = render(tasks);
+  const top = Number(/data-id="DH-1"[^>]*transform="translate\([\d.]+ ([\d.]+)\)"/.exec(body)[1]);
+  const ends = [...body.matchAll(/<g class="edge edge-dependency" data-from="DH-\d" data-to="DH-1">[\s\S]*?<path d="M[^"]* ([-\d.]+) ([-\d.]+)"[\s\S]*?<\/g>/g)]
+    .map((m) => ({ x: Number(m[1]), y: Number(m[2]), labels: [...m[0].matchAll(/<text class="edge-end"[^>]*y="([-\d.]+)"[^>]*>blocks</g)].map((l) => Number(l[1])) }));
+  assert.equal(ends.length, 6, 'six dependency links meet DH-1');
+  assert.equal(new Set(ends.map((e) => e.x)).size, 1, 'all on one side of DH-1');
+  for (const [i, e] of ends.entries()) {
+    assert.ok(e.y > top && e.y < top + NODE_H, `end ${i} at ${e.y} is on the card's side`);
+    if (i) assert.ok(e.y - ends[i - 1].y >= 11, `end ${i} at ${e.y} is at least 11 below end ${i - 1} at ${ends[i - 1].y}`);
+    assert.equal(e.labels.length, 1, 'one blocks label at each end');
+  }
+  assert.equal(new Set(ends.map((e) => e.labels[0])).size, 6, 'so no two blocks labels share a height');
 });
 
 test('a plain click on a task is prevented and names it in the bar with its Open link; a modified or middle click is left alone', () => {
@@ -379,11 +541,12 @@ test('a plain click on a task is prevented and names it in the bar with its Open
   assert.equal(doc.querySelector('.conn-name').textContent, 'DH-3: Focus');
 });
 
-test('the guide, the README and Help describe moving, zooming and highlighting the Connections diagram', () => {
-  for (const file of ['docs/guide/runs.md', 'README.md']) {
-    const line = fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n').find((l) => l.includes('Connections'));
-    for (const word of ['drag', 'swipe', 'pan', 'wheel', 'pinch', 'zoom', 'Fit', 'highlight']) assert.ok(line.includes(word), `${file} names ${word}`);
-  }
+test('Help, the guide and the README describe moving, zooming and highlighting the whole path of the Connections diagram', () => {
   assert.match(CONNECTIONS_VIEW.help, /^<strong>Connections<\/strong> draws each task in its stage column/);
-  for (const word of ['Drag', 'pinch', 'Fit', 'highlight']) assert.ok(CONNECTIONS_VIEW.help.includes(word), `Help names ${word}`);
+  for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path']) assert.ok(CONNECTIONS_VIEW.help.includes(word), `Help names ${word}`);
+  for (const file of ['docs/guide/runs.md', 'README.md']) {
+    const lines = fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8').split('\n').filter((l) => l.includes('highlights the whole path'));
+    assert.equal(lines.length, 1, `${file} says once that a click highlights the whole path`);
+    assert.ok(lines[0].includes('Connections'), `${file}: on the Connections line`);
+  }
 });

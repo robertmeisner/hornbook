@@ -449,6 +449,21 @@ export function projectOwner(model) {
   return (model.projectOwner = fallback());
 }
 
+// The coordinator the latest accepted all-tasks (`*`) handover that moves the coordinator role names (DH-1363); null
+// when none counts. A `*` handover without the coordinator role is no candidate, so an earlier one still names it.
+export function starHandoverCoordinator(model) {
+  let latest = null;
+  for (const [id, list] of model.receipts) {
+    if (!model.tasks.has(id)) continue;
+    const candidates = list.filter((r) => r.type === 'handover' && r.selection?.requested?.length === 1 && r.selection.requested[0] === '*'
+      && (r.authorization?.roles ?? []).includes('coordinator') && (!latest || r.order > latest.order));
+    if (!candidates.length) continue;
+    const counted = new Set(countedReceipts(model, id).valid.map((x) => x.file));
+    for (const r of candidates) if (counted.has(r.file) && (!latest || r.order > latest.order)) latest = r;
+  }
+  return latest?.authorization.delegate ?? null;
+}
+
 export function roleProjection(receipts, task) {
   return Object.fromEntries(HANDOVER_ROLES.map((role) => {
     const holder = roleHolder(receipts, role, task);
@@ -1318,7 +1333,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     ...of('verify').filter((r) => r.reviewedHead).map((r) => ({ order: r.order, head: r.reviewedHead })),
   ].sort((a, b) => a.order - b.order))?.head ?? null;
   const taskHead = ledgerOnly ? runHead ?? last(reviewedHeads())?.head ?? null : historical ? historicalBranchHead() : gitSha(model, branchRef) || runHead;
-  const integrationBranch = task.meta.integration || model.hb?.integration || 'main';
+  const integrationBranch = liveBranch(model.hb, task.meta.integration) || model.hb?.integration || 'main';
   const integrationTip = historical ? null : integrationSha(model, ask, integrationBranch);
   inputs.taskBranch = taskHead;
   if (ok) {

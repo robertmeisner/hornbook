@@ -180,3 +180,15 @@ export function writeJournal(dir, b, rows) {
   fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
   fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
 }
+
+// DH-1335: the page starts no console by itself. A test that reads live runs opens the console route as the sidebar link
+// would: the first GET starts the console, a later GET redirects once it answers. Returns the console address.
+export async function openConsole(url, key = 'shop') {
+  for (let n = 0; n < 5; n++) {
+    const res = await fetch(new URL(`/p/${encodeURIComponent(key)}/open/console`, url), { redirect: 'manual' });
+    const body = await res.text();
+    if (res.status === 302) return res.headers.get('location');
+    if (res.status !== 200) throw new Error(`the console route answered ${res.status}: ${body.slice(0, 300)}`);
+  }
+  throw new Error('the console route never redirected to a console that answers');
+}

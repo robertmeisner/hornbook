@@ -6,6 +6,7 @@ description: Write and design fast, focused automated tests that prove the chang
 # Writing tests
 
 - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+- A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
 - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
 - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
 - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
@@ -15,6 +16,6 @@ description: Write and design fast, focused automated tests that prove the chang
 - Wait on an event instead of polling with new processes.
 - Split test files by concern. Share no state between files.
 - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
-- No network, sleeps or wall-clock time. Inject clocks and fakes.
+- No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
 - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
 - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.

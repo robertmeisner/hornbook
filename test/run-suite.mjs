@@ -87,7 +87,10 @@ const QUICK_NAMES = [
   // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.
   'stand-in-binary', 'suggestions-split',
   // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
-  'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
+  'suite-agent-guard', 'suite-files',
+  // DH-1349's hook test starts the hook about 25 times on small stdin inputs; it ran in 1.4 s in node --test solo on 2026-12-02.
+  'suite-warning',
+  'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
   // DH-1012's ui-page test uses fake children, injected health and readiness answers and local remotes; it ran in 1.1 s solo on 2026-11-19.
   // DH-1227's ui-documents test starts the page on real Git fixtures (about 1 s each); it ran in 10.6 s solo on 2026-12-01.
   'ui-documents', 'ui-page', 'validate',
@@ -149,11 +152,11 @@ const TEXT_READERS = [
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
   [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
   [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-schema-validation'],
-  ['README.md', 'groom-criteria-rule model-sets platform-support readme-quickstart step-cap trial-fixture uninstall-records'],
-  ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
-    'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning groom-criteria-rule groom-rounds ' +
+  ['README.md', 'dh-1293-doc-lines model-sets platform-support readme-quickstart step-cap trial-fixture uninstall-records'],
+  ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
+    'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning groom-rounds ' +
     'model-sets models next-step no-harness-guidance shipped-pins spend-limits step-cap suggestions uninstall-records'],
-  ['docs/workflows.md', 'check-setup dh-787-required-fields dh-996-backlog-thinning groom-criteria-rule groom-rounds integrate-runs model-sets models step-cap suggestions'],
+  ['docs/workflows.md', 'check-setup dh-787-required-fields dh-996-backlog-thinning groom-rounds integrate-runs model-sets models step-cap suggestions'],
   ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support spend-limits step-cap'],
   ['docs/agent-guide.md', 'dh-29-guide next-step'],
   ['docs/cold-start.md', 'next-step'],
@@ -161,8 +164,8 @@ const TEXT_READERS = [
   ['docs/findings.md', 'probe'],
   ['docs/goals.md', 'dh-1019-policy-vision'],
   ['docs/guide/models.md', 'dh-965-personal-instructions step-cap'],
-  ['docs/guide/runs.md', 'step-cap'],
-  ['docs/guide/tasks.md', 'groom-criteria-rule'],
+  ['docs/guide/parallel.md', 'dh-1293-doc-lines'],
+  ['docs/guide/runs.md', 'dh-1293-doc-lines step-cap'],
   ['SECURITY.md', 'dh-1029-security-md'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   ['AGENTS.md', 'dh-837-integration-main dh-996-backlog-thinning groom-facts'],
@@ -174,12 +177,12 @@ const TEXT_READERS = [
   ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning next-step start-changes'],
   ['components/delivery/skills/hb-delivery/SKILL.md', 'backlog-settings-owner backlog-skeleton check-reuse dh-51-brief next-step'],
   ['components/delivery/skills/hb-delivery/backlog.md', 'backlog-settings-owner dh-996-backlog-thinning'],
-  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-skeleton check-reuse dh-51-brief dh-996-backlog-thinning next-step'],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-skeleton check-reuse dh-1293-doc-lines dh-51-brief dh-996-backlog-thinning next-step'],
   ['components/delivery/skills/hb-owner/SKILL.md', 'backlog-settings-owner next-step'],
   [/^components\/delivery\/skills\/hb-(?:implementer|po)\/SKILL\.md$/, 'next-step'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],
-  ['components/workflows/.shared/task-fields.md', 'groom-criteria-rule groom-rounds run-suggestions'],
-  ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'backlog-builder check-tiers dh-996-backlog-thinning groom-baseline groom-criteria-rule ' +
+  ['components/workflows/.shared/task-fields.md', 'groom-rounds run-suggestions'],
+  ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'backlog-builder check-tiers dh-996-backlog-thinning groom-baseline ' +
     'groom-facts groom-restart groom-rounds groom-settle round-wiring task-size workflow-plugins'],
   ['components/workflows/hornbook-integrate/hornbook-integrate.yaml', 'integrate-workflow'],
   ['components/workflows/hornbook-recheck/hornbook-recheck.yaml', 'recheck'],

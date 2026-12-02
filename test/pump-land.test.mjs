@@ -21,7 +21,8 @@ const ONLY = 'no PO approval for the current version';
 // results to what hb lane recheck answers (an Error is its refusal), and `confirmRefused` is the Error io.confirm throws.
 // Land refuses while a differing merge of the lane has no confirmed recheck of its latest round, as hb lane land does.
 // `paused` names the tasks at VERIFY whose condition is PAUSED (DH-1338). With `held`, each check stays pending until
-// release() is called (DH-1362); `preps` holds what each prep answers in turn before the ordinary answer.
+// release() is called (DH-1362); `preps` holds what each prep answers in turn before the ordinary answer (an Error is
+// thrown as its refusal).
 function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [] } = {}) {
   const calls = [], lines = [], rechecks = [], pending = [];
   const latest = new Map(), confirmed = new Set();
@@ -49,7 +50,7 @@ function project({ verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: t
     lane(sub, tasks = []) {
       calls.push(['lane', sub, ...tasks].join(' '));
       if (sub === 'status') return { lane: current?.id ?? null, steps: current?.steps ?? [] };
-      if (sub === 'prep' && preps.length) return preps.shift();
+      if (sub === 'prep' && preps.length) { const next = preps.shift(); if (next instanceof Error) throw next; return next; }
       if (sub === 'prep') { current = { id: 'lane-1', steps: tasks.map((task) => ({ task, reviewedHead: heads[task], ...(differs.length && { samePatch: !differs.includes(task) }) })) }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
       // A recheck started beside the check settles only once the check has been called.
       if (sub === 'check') {
@@ -342,6 +343,19 @@ test('a landing that throws outside its own try blocks says one landing stopped 
   assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane prep DH-1', 'lane check', 'lane land']);
   assert.equal(p.lines.filter((l) => l.startsWith('landing stopped: ')).length, 1, p.lines.join('\n'));
   assert.equal(p.lines.filter((l) => l.startsWith('landed ')).length, 1, p.lines.join('\n'));
+});
+
+// DH-1367: hb lane prep refuses while an activation is written but not committed; the commit comes within minutes.
+test('a prep refused for an uncommitted activation is a wait: one plain line, no hold, and the next cycles prep again', async () => {
+  const refusal = () => new Error('the checkout\'s active release (next) differs from the one at HEAD (test): the activation is written but not committed; commit and push it, then prep again; nothing was prepared');
+  const p = project({ verify: ['DH-1', 'DH-2'], preps: [refusal(), refusal()] });
+  await p.cycle(true);
+  await p.cycle(true);
+  assert.deepEqual(p.needs(), [], p.lines.join('\n'));
+  assert.equal(p.lines.filter((l) => l.includes('not committed')).length, 1, p.lines.join('\n'));
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane prep DH-1 DH-2', 'lane prep DH-1 DH-2', 'lane check', 'lane land']);
+  assert.deepEqual(p.needs(), [], p.lines.join('\n'));
 });
 
 test('a pump that sees hb drift waits for the landing in flight before it re-executes', async () => {

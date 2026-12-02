@@ -9,7 +9,7 @@ import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
 import { handoffRun } from './quota-handoff.mjs';
 import { ON_BRANCH } from './limits.mjs';
-import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
+import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
 import { readActive, shellArg } from './project.mjs';
 import { acquireDeliveryLock, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
@@ -913,6 +913,19 @@ export async function deliver(project, id, actor, {
 
     }
 
+    // DH-1348: the test files the criteria name and one command each; the build ran the quick and changed tiers and the lane
+    // the whole suite, so acceptance runs only these files.
+    const acceptanceChecks = (criteria, release) => {
+      const text = Array.isArray(criteria) ? criteria.map((c) => c?.text ?? '').join('\n') : String(criteria ?? '');
+      const tokens = text.split(/[\s`'"()[\]{},;]+/).map((t) => t.replace(/[.:]+$/, ''));
+      const files = [...new Set(tokens.filter((t) => /\.(?:test|spec)\.|_test\.|^test_.*\./.test(path.posix.basename(t))))];
+      const argv = release ? singleTestOf(project, release) : null;
+      return {
+        files,
+        commands: argv ? files.map((file) => argv.map((x) => (x === '{test}' ? file : x)).map(shellArg).join(' ')) : [],
+        note: 'The build ran the quick and changed tiers and the lane ran the whole suite, so acceptance runs only the files named here; never run the whole suite again.',
+      };
+    };
     // The concrete packet the acting owner or delegate assesses. It names the evidence a bound decision must match.
     const packet = () => {
       const h = history();
@@ -935,15 +948,18 @@ export async function deliver(project, id, actor, {
       const authorityReceipt = show.roles?.owner?.via?.[actor] ?? delegation?.receipt ?? null;
       const version = show.version;
       const command = `hb task accept ${id} --expect-version ${version} --expect-verify ${verify.receipt} --expect-integrated ${verify.integrated} --channel "<your decision>" --as ${actor}`;
+      const release = (() => { try { return readActive(project).release ?? null; } catch { return null; } })();
+      const checks = acceptanceChecks(show.sections?.acceptance, release);
       return {
         task: { id, title: show.meta.title ?? null, version, stage: state.status.stage, owner },
-        release: (() => { try { return readActive(project).release ?? null; } catch { return null; } })(),
+        release,
         reviewedHead: verify.reviewedHead ?? null,
         integration: { branch: verify.integration ?? null, integrated: verify.integrated ?? null, range: verify.range ?? null },
         verify: { receipt: verify.receipt, run: verify.run ?? null, checks: (verify.checks ?? []).map((c) => ({ name: c.name ?? null, exitCode: c.exitCode ?? null })) },
         reviews,
         findings: { task: state.status.open?.task ?? [], code: state.status.open?.code ?? [] },
         criteria: show.sections?.acceptance ?? '',
+        acceptanceChecks: checks,
         interpretations: (() => {
           const review = rows.filter((r) => (r.type === 'review' || r.type === 'recheck') && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r)).filter((r) => (r.type === 'review' || r.subject === 'code') && r.head === verify.reviewedHead).at(-1);
           const source = rows.filter((r) => r.type === 'run' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r)).find((r) => r.run === review?.run);
@@ -956,7 +972,7 @@ export async function deliver(project, id, actor, {
         ],
         command: canDecide ? command : null,
         nextAction: canDecide
-          ? `Read the packet, assess the integrated result yourself, then record your own bound decision with: ${command}`
+          ? `Read the packet, assess the integrated result yourself (run only the test files in packet.acceptanceChecks, never the whole suite), then record your own bound decision with: ${command}`
           : `${actor} cannot decide ${id}; the owner (${owner ?? 'unset'}) or a delegate it recorded must assess the packet and record the decision.`,
       };
     };

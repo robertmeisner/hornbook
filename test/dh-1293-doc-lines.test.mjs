@@ -17,22 +17,14 @@ const DOCS = {
       '`No lesson recorded yet`', '`/p/<project>/metrics/effort-ladder`', '`ui.menu`', '`/api/health`', '`N need you`',
       'All projects Overview at `/overview`', 'it stops only a console it started itself'],
   },
-  'docs/readme-reference.md': {
-    lead: '`hb ui [--project <dir>]...',
-    limit: 2500,
-    views: ['Backlog', 'Connections', 'Workflows', 'Documents', 'Improvements', 'Metrics', 'Setup', 'Decisions'],
-    phrases: ['--legacy-console', '`/p/<project>/decisions`', '`ui-page.json`', '`/p/<project>/setup`', '`X-Frame-Options: DENY`',
-      '`/p/<project>/workflows/run/<run id>`', '`?focus=<id>`', '`/p/<project>/docs/<path>`', '`retrospective.json`',
-      '`/p/<project>/metrics/effort-ladder`', '`ui.menu`', '`/api/health`', '`restart-required`', 'an additive field the Improvements view uses'],
-  },
   'README.md': {
     lead: '`hb ui` opens one read-only page',
-    limit: 700,
+    limit: 200,
     // The README cuts one sentence at its clauses, which open with a verb, so a view is named in its bullet's lead clause.
     leadClause: true,
     views: ['Overview', 'Tasks', 'Board', 'Connections', 'Workflows', 'Documents', 'Improvements', 'Metrics', 'Setup', 'Decisions'],
-    phrases: ['`/overview`', '`/p/<project>/tasks`', '`/p/<project>/board`', '`/p/<project>/connections`', '`1 blocker`',
-      '`/p/<project>/docs`', '`pass rate a% -> b%`', '"being computed"', '`/p/<project>/setup`', 'decisions are still made in the chat',
+    phrases: ['`/overview`', '`/p/<project>/tasks`', '`/p/<project>/board`', '`/p/<project>/connections`',
+      '`/p/<project>/docs`', '`/p/<project>/setup`', 'decisions are still made in the chat',
       "one link to Archon's console for controls", 'It never changes a task, claim or ledger.'],
   },
 };

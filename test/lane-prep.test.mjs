@@ -65,6 +65,24 @@ test('two tasks at VERIFY are prepared, checked once and landed: origin holds th
   assert.equal(stageOf(p.project, 'DH-1'), 'REVIEW');
 });
 
+// DH-1367: hb upgrade writes the active record before the coordinator commits it; a lane prepared in that gap fails its check.
+test('prep refuses while the checkout holds an activation HEAD does not and writes nothing; once it is committed the same prep goes on', () => {
+  const p = fixture();
+  git(p.project, 'add', '-f', '.harness/active.json');
+  git(p.project, 'commit', '-qm', 'activate test');
+  fs.writeFileSync(path.join(p.project, '.harness/active.json'), JSON.stringify({ release: 'next' }));
+  const worktrees = git(p.project, 'worktree', 'list');
+  assert.match(message(() => lanePrep(p.project, ['DH-1', 'DH-2'])), /activation is written but not committed.*commit and push/);
+  assert.equal(laneStatus(p.project).lane, null);
+  assert.equal(fs.existsSync(path.join(p.project, '.harness/integration/lane')), false);
+  assert.equal(git(p.project, 'worktree', 'list'), worktrees);
+  git(p.project, 'commit', '-qam', 'activate next');
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  assert.deepEqual(prep.added, ['DH-1', 'DH-2']);
+  assert.equal(laneDrop(p.project).ok, true);
+});
+
 // DH-969: a build whose first verify ran the afterFix tier owes the whole suite to the lane. The lane reads no build evidence: with no
 // proof of its own on the lane head it runs the release's full checks, once. DH-1357: the afterFix command runs once before them, as a
 // quick stop, and never stands in for them; the quick command never runs.

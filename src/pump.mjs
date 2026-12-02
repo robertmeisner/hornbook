@@ -25,7 +25,7 @@ import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, task
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
-import { closedLaneConflicts, MOVED_ORIGIN } from './lane.mjs';
+import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 
@@ -775,7 +775,10 @@ export async function pumpCycle({ actor, builds, grooms, land = false, io, say, 
     }
     if (!set.length) return;
     let prep;
-    try { prep = await io.lane('prep', set); } catch (e) { need(`land:prep:${set.join(' ')}:${e.message}`, `hb lane prep ${set.join(' ')} was refused: ${quote(e)}; nothing was pushed`); return; }
+    try { prep = await io.lane('prep', set); } catch (e) {
+      // An activation that hb upgrade wrote is committed by the coordinator within minutes: wait for it, hold nothing.
+      if (String(e.message).includes(ACTIVATION_NOT_COMMITTED)) { tell(`land:activation:${e.message}`, `hb lane prep ${set.join(' ')} waits: ${quote(e)}; this pump tries again each cycle`); return; }
+      need(`land:prep:${set.join(' ')}:${e.message}`, `hb lane prep ${set.join(' ')} was refused: ${quote(e)}; nothing was pushed`); return; }
     const heads = new Map((prep.steps ?? []).map((s) => [s.task, s.reviewedHead]));
     const hold = (ids) => { for (const id of ids) holds.set(id, heads.get(id) ?? readStatus(id)?.reviewedHead ?? null); };
     const left = set.filter((id) => !heads.has(id));

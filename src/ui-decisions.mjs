@@ -9,6 +9,10 @@ import { badge, card, chip, escapeHtml as esc, stableLink, taskLink } from './ui
 const PAGE_ROWS = 100;
 const KINDS = ['po-decision', 'owner-decision', 'interpretation'];
 const LABELS = { approve: 'PO approval', decline: 'PO decline', accept: 'Owner acceptance', reject: 'Owner rejection' };
+const FOLD_AT = 8;
+// shortcut: local stand-in for DH-1312 child 1's shared fold helper; switch to it once it lands.
+const fold = (items, wrap) => (items.length <= FOLD_AT ? wrap(items.join(''))
+  : `${wrap(items.slice(0, FOLD_AT).join(''))}<details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary>${wrap(items.slice(FOLD_AT).join(''))}</details>`);
 const text = (value) => (typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value));
 
 // Every receipt file under a listed task's receipts/<task>/ folder at the pinned revision: `git ls-tree` names them and
@@ -136,14 +140,15 @@ function rowItem(project, data, row) {
 
 // `page` counts from 1; each page holds PAGE_ROWS receipt rows, newest first, and links the next one.
 function decisionsView(project, data, page) {
-  const cards = data.decisions.length ? `<ul class="card-list">${data.decisions.map((d) => decisionCard(project, data, d)).join('')}</ul>` : '<p class="empty">No decisions are recorded.</p>';
+  const cards = data.decisions.length ? fold(data.decisions.map((d) => decisionCard(project, data, d)), (html) => `<ul class="card-list">${html}</ul>`) : '<p class="empty">No decisions are recorded.</p>';
   const shown = data.rows.slice((page - 1) * PAGE_ROWS, page * PAGE_ROWS);
   const next = data.rows.length > page * PAGE_ROWS ? `<p class="pager"><a href="${pageBase(project)}/decisions?page=${page + 1}">Next ${PAGE_ROWS}</a></p>` : '';
-  const rows = shown.length ? `<ul class="records">${shown.map((r) => rowItem(project, data, r)).join('')}</ul>${next}`
+  const rows = shown.length ? `${fold(shown.map((r) => rowItem(project, data, r)), (html) => `<ul class="records">${html}</ul>`)}${next}`
     : data.rows.length ? '<p class="empty">No rows on this page.</p>' : '<p class="empty">No approvals, acceptances, rejections or answers are recorded.</p>';
   const notes = [...data.unavailable.map((u) => `<li>${esc(u)}</li>`), ...data.unreadable.map((u) => `<li><code>${esc(u.unreadable)}</code>: ${esc(u.reason)}</li>`)];
   return `<h1>Decisions ${badge(project.name)}</h1>
-<p class="lead">Recorded at ledger ${esc(String(project.ledger).slice(0, 12))}, read when this page started. Decisions are made in chat, not on this page.</p>
+<p class="lead">Recorded decisions and approvals; decisions are made in chat, not on this page.</p>
+<details class="ledger-more"><summary>Ledger</summary>Read at ledger revision ${esc(String(project.ledger).slice(0, 12))}, pinned until the page restarts.</details>
 <div class="detail">
 <section><h2>Project decisions</h2>${cards}</section>
 <section><h2>Approvals, acceptances, rejections and answers</h2>${rows}</section>
@@ -188,6 +193,8 @@ const DECISIONS_STYLE = `
 .record .type{padding:1px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600}
 .record .who,.decision-card .relation{color:var(--muted);font-size:12px}
 .decision-card .relation{order:5}
+.ledger-more{margin:-6px 0 14px;color:var(--muted);font-size:12px}.ledger-more summary,.fold>summary{cursor:pointer;color:var(--muted)}
+.fold>summary{margin:8px 0;font-size:13px}
 `;
 
 // DH-1228's Decisions view (DH-1256): it reads receipts through the page's verified task script. A missing decision

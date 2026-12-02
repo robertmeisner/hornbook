@@ -784,16 +784,34 @@ export function laneStatus(project) {
 // and every refused landing whose task has no finished one. hb brief and hb report show both.
 // The tasks a lane landed and recorded, from local records only: the open lane once recorded and each closed lane with
 // outcome `landed`, its steps up to landedSteps, without a given-up step. An unreadable lane.json counts as nothing.
-function laneLanded(project, state) {
+// The lane.json of each closed lane; an unreadable one is null.
+function closedLanes(project) {
   if (!exists(home(project))) return [];
-  const closed = fs.readdirSync(home(project), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => {
+  return fs.readdirSync(home(project), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => {
     try { return readJson(path.join(home(project), d.name, 'lane.json'), null); } catch { return null; }
   });
-  const lanes = [...closed.filter((l) => l?.outcome === 'landed'), ...(state?.recorded ? [state] : [])];
+}
+
+function laneLanded(project, state) {
+  const lanes = [...closedLanes(project).filter((l) => l?.outcome === 'landed'), ...(state?.recorded ? [state] : [])];
   return new Set(lanes.flatMap((l) => {
     const given = new Set((l.givenUp ?? []).map((g) => g.task));
     return (l.steps ?? []).slice(0, l.landedSteps ?? l.steps?.length).map((s) => s.task).filter((t) => !given.has(t));
   }));
+}
+
+// The conflicts a restarted hb pump --land repairs (DH-1365): [{ task, at }], the newest per task no older than windowMs,
+// from the closed lanes whose conflicts the live pump acts on: landed ones, and dropped ones no task joined.
+export function closedLaneConflicts(project, { now = Date.now(), windowMs = 24 * 60 * 60 * 1000 } = {}) {
+  const newest = new Map();
+  for (const l of closedLanes(project)) {
+    if (!(l?.outcome === 'landed' || (l?.outcome === 'dropped' && !l.steps?.length))) continue;
+    for (const c of Array.isArray(l.conflicts) ? l.conflicts : []) {
+      const t = Date.parse(c?.at);
+      if (typeof c?.task === 'string' && now - t <= windowMs && !(Date.parse(newest.get(c.task)) >= t)) newest.set(c.task, c.at);
+    }
+  }
+  return [...newest].map(([task, at]) => ({ task, at }));
 }
 
 export function laneWaiting(project) {

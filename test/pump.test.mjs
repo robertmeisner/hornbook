@@ -1686,11 +1686,12 @@ test('restart: a conflict read from the closed lanes starts one hornbook-conflic
 
 test('restart: a read of the closed lanes that throws is said once, starts nothing, and is tried again next cycle', async () => {
   let reads = 0;
-  const verify = ['DH-1'];
+  // No task at VERIFY, so no lane forms and the cycle calls the read once.
+  const verify = [];
   const { p, cycle, repairs } = conflictLanes([], { verify, conflicts: () => { if (++reads === 1) throw new Error('disk gone'); return [{ task: 'DH-5', at: at(20) }]; } });
   await cycle();
-  const said = p.lines.filter((l) => /disk gone/.test(l));
-  assert.equal(said.length, 1, p.lines.join('\n'));
+  assert.equal(p.lines.length, 1, p.lines.join('\n'));
+  assert.match(p.lines[0], /disk gone/);
   assert.equal(repairs().length, 0);
   verify.push('DH-5');
   await cycle();

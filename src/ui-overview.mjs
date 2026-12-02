@@ -10,6 +10,9 @@ import { NO_CODEBASE, activeRows, idleLine, isIdle, readActive, readJournal } fr
 // The report's Needs you kinds as one short action line.
 const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': 'Approve READY' };
 
+// DH-1388: each table scrolls sideways in its own box, as the Workflows table does (DH-1372), never the page.
+const scroll = (html) => `<div class="ov-scroll">${html}</div>`;
+
 const needsCard = (p, item) => `<li class="ov-card">${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
 
 // One project's active runs as rows, or the reason the console could not say; no registered codebase means none run, and
@@ -42,9 +45,9 @@ async function overviewView(projects, ctx, all, read) {
   return `<h1>Overview</h1>
 <p class="lead">Decisions, active runs and landed work${all ? ' across projects' : ''}.</p>
 ${problems(unread)}<section class="ov-panel ov-needs"><h2>Needs you</h2>${needs.length ? `<ul class="ov-cards">${needs.join('')}</ul>` : '<p class="empty">Nothing needs you.</p>'}</section>
-<section class="ov-panel ov-running"><h2>Running now</h2>${problems(runs.flatMap((r) => r.notes))}${runRows.length ? table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join(''))
+<section class="ov-panel ov-running"><h2>Running now</h2>${problems(runs.flatMap((r) => r.notes))}${runRows.length ? scroll(table('ov-table', ['Task', 'Workflow', 'Step', 'Elapsed'], runRows.join('')))
     : runs.some((r) => r.idle) ? idleLine(projects[0].key, 'active runs are not shown') : '<p class="empty">Nothing running.</p>'}</section>
-<section class="ov-panel ov-landed"><h2>Landed today ${badge(done.length)}</h2>${done.length ? fold(done, (html) => table('ov-table', ['Task', 'Title'], html)) : '<p class="empty">Nothing landed today.</p>'}</section>`;
+<section class="ov-panel ov-landed"><h2>Landed today ${badge(done.length)}</h2>${done.length ? fold(done, (html) => scroll(table('ov-table', ['Task', 'Title'], html))) : '<p class="empty">Nothing landed today.</p>'}</section>`;
 }
 
 const OVERVIEW_STYLE = `
@@ -54,6 +57,7 @@ const OVERVIEW_STYLE = `
 .ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .ov-tag{padding:1px 8px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600}
 .ov-card .task-link{font-size:15px;font-weight:700;text-decoration:none}
+.ov-scroll{overflow-x:auto;max-width:100%}
 table.ov-table{width:100%;border-collapse:collapse;font-size:14px}
 table.ov-table th,table.ov-table td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}
 table.ov-table th{font-size:13px;font-weight:600;color:var(--muted)}

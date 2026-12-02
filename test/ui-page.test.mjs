@@ -246,7 +246,7 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme\]\)\{[^}]*--brand:#b08d57[;}]/, 'the dark system brand colour is brass');
   assert.match(css, /\.brand\{[^}]*color:var\(--brand\)/, 'the brand word takes the brand colour');
   assert.match(css, /:focus-visible\{outline:2px solid var\(--accent\)/, 'keyboard focus is visible');
-  assert.match(css, /@media \(max-width:760px\)\{\.app\{grid-template-columns:1fr\}/, 'a narrow window lays the shell out as one column');
+  assert.match(css, /@media \(max-width:760px\)\{\.app\{grid-template-columns:1fr[;}]/, 'a narrow window lays the shell out as one column');
   assert.match(css, /\.help-inner\{max-width:78ch\}/, 'the Help column is capped near 78 characters');
   assert.match(css, /\.help p\{/, 'the Help paragraph rule targets the served pane');
   assert.match(css, /\.help h2\{/, 'the Help section rule targets the served headings');

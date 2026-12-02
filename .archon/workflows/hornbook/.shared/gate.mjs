@@ -753,7 +753,8 @@ async function groomBaseline(outDir) {
   const root = path.resolve(outDir), runs = path.dirname(root);
   const provenance = readJson(path.join(root, 'provenance.json'));
   const task = readJson(path.join(root, 'task.json'));
-  const ref = task.meta?.baseline;
+  // A task naming the retired branch is groomed on the project's integration branch (DH-1301).
+  const ref = task.liveBaseline ?? task.meta?.baseline;
   if (typeof ref !== 'string' || !ref.trim()) die('groom baseline is missing');
   let baseline;
   for (const revision of [routeRef(ref), ref, `refs/heads/${ref}`]) {
@@ -2525,7 +2526,7 @@ async function proposal(outDir, raw) {
   try { parsed = parseTask(text); } catch (e) { die(`proposal.md is not a task file: ${e.message}`); }
   // Fields the drafter left empty and the project can answer are filled before anyone reads the proposal (DH-729); a
   // value the drafter wrote stays. Paths and the four roles are never defaulted.
-  const fill = { baseline: task.meta?.baseline, integration: task.meta?.integration, environment: DEFAULT_ENVIRONMENT, permissions: DEFAULT_PERMISSIONS };
+  const fill = { baseline: task.liveBaseline ?? task.meta?.baseline, integration: task.liveIntegration ?? task.meta?.integration, environment: DEFAULT_ENVIRONMENT, permissions: DEFAULT_PERMISSIONS };
   const empty = Object.keys(fill).filter((k) => fill[k] && !String(parsed.meta[k] ?? '').trim());
   if (empty.length) {
     for (const k of empty) text = setField(text, k, fill[k]);

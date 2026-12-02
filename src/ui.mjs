@@ -116,8 +116,9 @@ function runningCount(state) {
   return value;
 }
 
-// The page's routes: `/` and `/p/<key>` open the first or named project's Backlog; `/p/<key>/<view>...` is answered by
-// the first view whose route returns a body. No path is read from disk.
+// The page's routes: `/` opens the Overview of All projects (of the project, when one is named) and `/p/<key>` the
+// project's Overview; `/overview` and `/p/<key>/<view>...` are answered by the first view whose route returns a body.
+// No path is read from disk.
 function handler(state) {
   const { projects, byKey } = state;
   return async (req, res) => {
@@ -130,16 +131,17 @@ function handler(state) {
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
       const parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
       const redirect = (to) => { res.writeHead(302, { ...HEADERS, location: to, 'content-length': 0 }); res.end(); };
-      if (!parts.length) return redirect(`/p/${encodeURIComponent(projects[0].key)}/backlog`);
-      if (parts[0] !== 'p' || parts.length < 2) return send(res, 404, '<!doctype html><p>Not found.</p>', method);
-      const project = byKey.get(parts[1]);
+      if (!parts.length) return redirect(projects.length > 1 ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`);
+      const all = parts.length === 1 && parts[0] === 'overview';
+      if (!all && (parts[0] !== 'p' || parts.length < 2)) return send(res, 404, '<!doctype html><p>Not found.</p>', method);
+      const project = all ? projects[0] : byKey.get(parts[1]);
       if (!project) return send(res, 404, '<!doctype html><p>No such project.</p>', method);
-      if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/backlog`);
+      if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/overview`);
       const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
       const running = runningCount(state);
       for (const view of state.views) {
-        const body = await view.route({ project, parts, query: url.searchParams, ctx, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views });
-        if (typeof body === 'string') return send(res, 200, shell(projects, project, view.id, body, { consoleUrl: state.consoleUrl, views: state.views, pagePort: port, running: await running }), method);
+        const body = await view.route({ project, parts, query: url.searchParams, ctx, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects });
+        if (typeof body === 'string') return send(res, 200, shell(projects, project, view.id, body, { consoleUrl: state.consoleUrl, views: state.views, pagePort: port, running: await running, all }), method);
       }
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
     } catch (e) {
@@ -168,15 +170,16 @@ export async function openUi(named = [], options = {}) {
   // Read each project before any server starts. One unreadable project is reported in its views; the launch fails
   // only when no project can be read.
   let healthy = 0;
+  const now = options.now ?? (() => new Date());
   // Reads a view starts (at load or for a request) end when the page stops.
   const reads = new AbortController();
   for (const project of projects) {
-    try { loadProject(project); healthy += 1; } catch (e) { project.error = e.message; }
+    try { loadProject(project, now().toISOString()); healthy += 1; } catch (e) { project.error = e.message; }
     for (const view of views) view.load?.(project, { metrics, signal: reads.signal });
   }
   if (!healthy) { reads.abort(); throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n')); }
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now: options.now ?? (() => new Date()), fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views };
   const started = [];
   const pageRecords = [];
   let page = null;

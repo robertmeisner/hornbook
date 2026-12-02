@@ -2,7 +2,7 @@
 // for its stage, and the links the ledger records between tasks are the edges: parent-child (`parent_task_id`),
 // dependency (`dependencies`) and related (`references`). One `list --all` read at the page's pinned ledger revision
 // gives the nodes and edges; the Workflows view's live run list gives each node's run state. `?show=open` hides DONE and
-// CLOSED, and `?focus=<id>` keeps one task with its direct neighbours.
+// CLOSED, and `?focus=<id>` keeps one task with its direct neighbours. DH-1310: an inline script pans, zooms and highlights.
 import { errorView } from './ui-backlog.mjs';
 import { STAGES, escapeHtml as esc, problems } from './ui-components.mjs';
 import { taskJson, verifyScript } from './ui-project.mjs';
@@ -96,6 +96,115 @@ function diagram(key, name, nodes, edges, run) {
     + `<defs>${markers}</defs><g class="edges">${edges.map((e) => edge(e, at)).join('')}</g>${cols.join('')}</svg></div>`;
 }
 
+// DH-1310: the controls the script shows; hidden, so a page without scripting is today's page.
+const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom" data-zoom="in">Zoom in</button>'
+  + '<button type="button" class="conn-zoom" data-zoom="out">Zoom out</button><button type="button" class="conn-zoom" data-zoom="fit">Fit</button>'
+  + '<p class="conn-selection" aria-live="polite" hidden><span class="conn-name"></span> <a class="conn-open"></a></p></div>';
+
+// DH-1310: the page's one inline script. A drag (mouse, pen, one finger) pans and the wheel, a pinch and the buttons zoom
+// by rewriting the SVG viewBox, whose aspect stays the first one; the SVG keeps its own pixel size, clipped by the scroll
+// box, so the first view (m = 1) is full size however large the project. A click on a task without a drag selects it and
+// fades what is not tied to it. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
+const SCRIPT = `
+function tied(edges, id) {
+  const own = edges.filter((e) => e.from === id || e.to === id);
+  return { ids: new Set([id, ...own.flatMap((e) => [e.from, e.to])]), edges: own };
+}
+function zoomAbout(box, factor, px, py, base) {
+  const w = Math.min(base[2] * 4, Math.max(base[2] / 4, box[2] / factor)), k = w / box[2];
+  return [px - (px - box[0]) * k, py - (py - box[1]) * k, w, box[3] * k];
+}
+function pan(box, dx, dy, scale) {
+  return [box[0] - dx * scale, box[1] - dy * scale, box[2], box[3]];
+}
+(() => {
+  const q = (sel) => document.querySelector(sel);
+  const scroll = q('.conn-scroll'), svg = q('.conn-graph'), bar = q('.conn-bar'), selection = q('.conn-selection'), label = q('.conn-name'), open = q('.conn-open');
+  if (!scroll || !svg || !bar) return;
+  const first = svg.getAttribute('viewBox'), base = first.split(' ').map(Number);
+  const nodes = Array.from(svg.querySelectorAll('.node'));
+  const links = Array.from(svg.querySelectorAll('.edge'), (el) => ({ el, from: el.getAttribute('data-from'), to: el.getAttribute('data-to') }));
+  const box = () => svg.getAttribute('viewBox').split(' ').map(Number);
+  const set = (b) => svg.setAttribute('viewBox', b.join(' '));
+  // Diagram units per pixel, and the diagram point under a client point, as the default xMidYMid meet maps them.
+  const scale = (b) => { const r = svg.getBoundingClientRect(); return Math.max(b[2] / r.width, b[3] / r.height); };
+  const zoom = (factor, x, y) => {
+    const b = box(), r = svg.getBoundingClientRect(), s = scale(b);
+    set(zoomAbout(b, factor, b[0] + b[2] / 2 + (x - r.left - r.width / 2) * s, b[1] + b[3] / 2 + (y - r.top - r.height / 2) * s, base));
+  };
+  const down = new Map();
+  let start = null, moved = false, spread = 0, chosen = null;
+  const pair = () => { const [a, b] = [...down.values()]; return [Math.hypot(a.x - b.x, a.y - b.y), (a.x + b.x) / 2, (a.y + b.y) / 2]; };
+  const restart = () => {
+    const [p] = down.values();
+    start = p ? { x: p.x, y: p.y, box: box() } : null;
+    if (down.size === 2) spread = pair()[0];
+  };
+  scroll.addEventListener('pointerdown', (e) => {
+    if (e.button > 0 || down.size >= 2) return;
+    if (!down.size) moved = false;
+    down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    restart();
+  });
+  scroll.addEventListener('pointermove', (e) => {
+    const p = down.get(e.pointerId);
+    if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (down.size === 2) {
+      const [d, x, y] = pair();
+      moved = true;
+      if (spread) zoom(d / spread, x, y);
+      spread = d;
+      return;
+    }
+    const dx = p.x - start.x, dy = p.y - start.y;
+    if (!moved && Math.hypot(dx, dy) <= 4) return;
+    if (!moved) { moved = true; scroll.setPointerCapture(e.pointerId); }
+    set(pan(start.box, dx, dy, scale(start.box)));
+  });
+  const up = (e) => { if (down.delete(e.pointerId)) restart(); };
+  scroll.addEventListener('pointerup', up);
+  scroll.addEventListener('pointercancel', up);
+  scroll.addEventListener('dragstart', (e) => e.preventDefault());
+  scroll.addEventListener('wheel', (e) => {
+    if (!e.deltaY) return;
+    e.preventDefault();
+    zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY);
+  }, { passive: false });
+  for (const b of bar.querySelectorAll('.conn-zoom')) {
+    b.addEventListener('click', () => {
+      const v = b.getAttribute('data-zoom'), r = scroll.getBoundingClientRect();
+      if (v === 'fit') svg.setAttribute('viewBox', first);
+      else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
+    });
+  }
+  // Selecting the chosen task again, or nothing, clears the highlight.
+  const pick = (node) => {
+    chosen = node && node !== chosen ? node : null;
+    const t = chosen && tied(links, chosen.getAttribute('data-id'));
+    svg.classList.toggle('has-selection', !!t);
+    for (const n of nodes) { n.classList.toggle('faded', !!t && !t.ids.has(n.getAttribute('data-id'))); n.classList.toggle('selected', n === chosen); }
+    for (const l of links) l.el.classList.toggle('faded', !!t && !t.edges.includes(l));
+    selection.hidden = !t;
+    if (!t) return;
+    label.textContent = chosen.getAttribute('aria-label');
+    open.setAttribute('href', chosen.getAttribute('href'));
+    open.textContent = 'Open ' + chosen.getAttribute('data-id');
+  };
+  scroll.addEventListener('click', (e) => {
+    const dragged = moved;
+    moved = false;
+    if (dragged) return e.preventDefault();
+    const node = e.target.closest('.node');
+    if (node && (e.ctrlKey || e.shiftKey || e.metaKey || e.button > 0)) return;
+    if (node) e.preventDefault();
+    pick(node);
+  });
+  scroll.classList.add('pannable');
+  bar.hidden = false;
+})();
+`;
+
 const legend = () => `<ul class="conn-legend" aria-label="Link kinds">${KINDS.map(([kind, label]) => `<li data-kind="${kind}"><svg width="34" height="10" aria-hidden="true"><line class="edge-${kind}" x1="1" y1="5" x2="33" y2="5"/></svg>${label}</li>`).join('')}</ul>`;
 
 // project: { key, name, ledger }; read: the pinned task read; runs: { states, unavailable } from the Workflows run read;
@@ -113,7 +222,7 @@ export function connectionsView(project, { read, runs, show = null, focus = null
 ${filters}
 ${problems(graph.problem, 'Focus')}${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}
 ${legend()}
-${graph.nodes.length ? diagram(project.key, project.name, graph.nodes, graph.edges, run) : '<p class="empty">No tasks to show.</p>'}`;
+${graph.nodes.length ? BAR + diagram(project.key, project.name, graph.nodes, graph.edges, run) + `<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
 
 const CONNECTIONS_STYLE = `
@@ -133,6 +242,19 @@ const CONNECTIONS_STYLE = `
 .conn-graph .node-condition{fill:var(--warn)}
 .conn-graph .node-run{fill:var(--accent);font-weight:600}
 .node:hover .node-box,.node:focus-visible .node-box{stroke:var(--accent);stroke-width:2}
+.conn-graph .node,.conn-graph .edge{transition:opacity .15s}
+.conn-graph.has-selection .faded{opacity:.12}
+.node.selected .node-box{stroke:var(--accent);stroke-width:3}
+.conn-scroll.pannable{overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;max-height:70vh}
+.conn-scroll.pannable:active{cursor:grabbing}
+.conn-scroll.pannable .conn-graph{overflow:visible}
+.conn-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
+.conn-bar[hidden],.conn-selection[hidden]{display:none}
+.conn-zoom{padding:3px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);font:inherit;font-size:13px;font-weight:550;cursor:pointer}
+.conn-zoom:hover{border-color:var(--accent);color:var(--accent)}
+.conn-zoom:focus-visible,.conn-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.conn-selection{margin:0 0 0 8px;font-size:13px;color:var(--muted)}
+.conn-open{font-weight:600;color:var(--accent)}
 .edge path,.conn-legend line{fill:none;stroke-width:1.6}
 .edge-parent path,line.edge-parent{stroke:var(--muted)}
 .edge-dependency path,line.edge-dependency{stroke:var(--warn);stroke-dasharray:7 4}
@@ -145,7 +267,7 @@ const CONNECTIONS_STYLE = `
 export const CONNECTIONS_VIEW = {
   id: 'connections', label: 'Connections', keepOnSwitch: true, style: CONNECTIONS_STYLE,
   icon: '<svg class="icon connections" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="4" r="1.75"/><circle cx="12.5" cy="4" r="1.75"/><circle cx="8" cy="12.5" r="1.75"/><path d="M5.25 4h5.5M4.4 5.5l2.7 5.4M11.6 5.5l-2.7 5.4"/></svg>',
-  help: '<strong>Connections</strong> draws each task in its stage column with its condition and run state, and the recorded parent, dependency and related links.',
+  help: '<strong>Connections</strong> draws each task in its stage column with its condition, run state and parent, dependency and related links. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its links.',
   route: async ({ project, parts, query, ctx }) => {
     if (parts[2] !== 'connections' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

@@ -2,7 +2,7 @@
 // with its stable id link, title, stage chip and why it waits, beside one task's detail pane: the task a stable address
 // `/p/<project>/task/<id>` names, else the first task that needs a person. The list is one `list` read; the pane reads the
 // task with `show`, its code-subject findings and its receipt history, all at the page's pinned ledger revision.
-import { errorView } from './ui-backlog.mjs';
+import { FOLD_AT, errorView, fold, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, stableLink, taskLink } from './ui-components.mjs';
 import { taskJson, verifyScript } from './ui-project.mjs';
 import { taskRuns } from './ui-workflows.mjs';
@@ -30,10 +30,10 @@ const TASKS_STYLE = `
 @media (max-width:1100px){.tasks-view{grid-template-columns:1fr}.task-list{position:static;max-height:none}}
 `;
 
-// The Needs you outcome and result when the task has one, else its condition, else its claimant.
+// The Needs you item as one sentence when the task has one, else its condition, else its claimant.
 function waitingReason(task, needs) {
   const item = needs.find((n) => n.id === task.id);
-  return item ? `${item.outcome}: ${item.result}` : task.condition || (task.claimant ? `claimed by ${task.claimant}` : '');
+  return item ? needsText(item) : task.condition || (task.claimant ? `claimed by ${task.claimant}` : '');
 }
 
 // At most `max` characters; a longer text is cut and ends in an ellipsis. The full text is only in the detail pane.
@@ -76,7 +76,7 @@ ${taskRuns(project, show.id, ctx)}
 
 // project: { key, name, ledger, needsYou }; read: the page's pinned task read; selected: a task id or null (the first
 // task that needs a person); ctx: the page context the workflow-runs card reads.
-function tasksView(project, { read, selected, ctx }) {
+export function tasksView(project, { read, selected, ctx }) {
   const needs = project.needsYou ?? [];
   const tasks = read(['list', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
   const id = selected ?? needs[0]?.id ?? null;
@@ -86,9 +86,11 @@ function tasksView(project, { read, selected, ctx }) {
     const reason = cut(waitingReason(t, needs));
     return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''}>${taskLink(project.key, t.id)}<span class="row-title">${esc(t.title ?? '')}</span><span class="stage-chip" data-stage="${esc(t.stage)}">${esc(t.stage)}</span>${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
-  // Done is folded unless it holds the selected task, so a long history does not push the open work away.
+  // Done is folded unless it holds the selected task, so a long history does not push the open work away; inside a
+  // group the rows past the first FOLD_AT fold too, open when they hold the selected task.
   const list = [...groups].filter(([, items]) => items.length).map(([stage, items]) =>
-    `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary><ul class="task-rows">${items.map(row).join('')}</ul></details>`).join('');
+    `<details class="stage-group" data-stage="${esc(stage)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${
+      fold(items.map(row), (html) => `<ul class="task-rows">${html}</ul>`, items.findIndex((t) => t.id === id) >= FOLD_AT)}</details>`).join('');
   const pane = id ? taskPane(project, id, read, ctx)
     : `<h1>Tasks</h1><p class="empty">No task needs a person. Choose a task in the list to see its detail.</p>`;
   return `<div class="tasks-view">

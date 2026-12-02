@@ -664,7 +664,8 @@ hb run --check <run-id> --as claude:me
 
 - `hornbook-conflict needs --task`.
 - A closed or paused task is refused (`<ID> is closed; nothing to merge`, `<ID> is paused; nothing to merge`), and so is a task with no active claim (`<ID> has no active claim, so its task branch takes no merge; claim it first`).
-- The integration branch must exist on origin, and `hb/task/<ID>` must hold the active harness release, as for `hornbook-task`.
+- The integration branch must exist on origin.
+- `hb/task/<ID>` holds the active harness release, or an older one when `origin/<integration>` holds the active release and the branch's own `hornbook-conflict.yaml` carries the line `# hb:conflict-merged-release-check`. Such a run keeps the release it started on (`provenance.json` names it), the merge brings the branch onto the active release, and `final-gate` checks that release on the merged tree. Any other branch on an older release, which includes every branch on a release from before this check, is refused as stale with the same message and fix routes as for `hornbook-task` (`hb task refresh <ID>` or the merge by hand), without the automatic refresh.
 
 ### Diagram
 
@@ -680,10 +681,10 @@ flowchart TD
 
 | Node | Kind | What it does |
 |---|---|---|
-| `provenance` | gate | Checks the harness files and writes `provenance.json`, as in `hornbook-groom`. |
+| `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
 | `prepare` | script | Fetches `origin/<integration>`, refuses a dirty worktree or a task branch that already holds it (`the task branch already holds origin/<integration>; nothing to merge`), starts `git merge --no-ff --no-commit` and writes `conflict.json`: the task head, the integration head and the files git left conflicted. It prints exactly `clean` or `conflict`. |
 | `resolve` | model | Runs only when `prepare` printed `conflict`. One fresh agent edits the conflicted files so each keeps both sides' intent. It does not commit, stage or edit any other file. When a resolution would change what either side's task does, it leaves that file's markers so the finish gate hands the merge to the coordinator. |
-| `final-gate` | gate | Runs after a skipped `resolve` too. Stages the resolution and refuses it when it changes a file git did not report as conflicted, when a conflicted file still holds conflict markers that neither side had, or when the project's checks fail on the merged tree: the `afterFix` tier when the check contract has one, else the `quick` tier, run with `HB_CHANGED_BASE` set to the integration head. Otherwise it commits the merge with parents [task head, integration head]. The branch-commits check then accepts that one merge for this workflow only, and the backlog and worktree checks follow. |
+| `final-gate` | gate | Runs after a skipped `resolve` too. Stages the resolution and refuses it when it changes a file git did not report as conflicted or when a conflicted file still holds conflict markers that neither side had. It commits the merge with parents [task head, integration head] and then refuses it, going back to the task head, when the merged tree's ledger does not name the release `origin/<integration>` holds or a harness file drifts from that ledger, or when the project's checks fail on the merged tree: the `afterFix` tier when the check contract has one, else the `quick` tier, run with `HB_CHANGED_BASE` set to the integration head. Otherwise the merge stays committed. The branch-commits check then accepts that one merge for this workflow only, and the backlog and worktree checks follow. |
 
 ### What it records
 
@@ -697,6 +698,7 @@ No receipt. A passed run's head is pushed to `hb/task/<ID>`, fast-forward only a
 | Passed: resolved | `resolve` edited the conflicted files, the merge was committed and delivered. | Have the head rechecked as above; the recheck reads the resolution with `git show --remerge-diff`. |
 | Refused: conflict markers | `final-gate` failed with `GATE FAILED: coordinator: conflict markers remain in <files>`. | Nothing was committed. Read `conflict-handoff.json` and `conflict-resolution.diff`, then merge by hand or change the task. |
 | Refused: other files | `final-gate` failed with `GATE FAILED: coordinator: the resolution changes files git did not report as conflicted: <files>`. | As above. |
+| Refused: release check | `final-gate` failed with `GATE FAILED: coordinator: the merged tree fails the release check: <reason>`, for example `harness surfaces drifted: <files>`. | As above. |
 | Refused: checks failed | `final-gate` failed with `GATE FAILED: coordinator: check <name> failed on the merged tree; see conflict-check-<name>.log`. | As above; the log is in the run's artifacts. |
 | Nothing to merge | `prepare` failed with `the task branch already holds origin/<integration>; nothing to merge`. | Nothing to do. |
 | Failed Archon run | Status `failed` for another reason, such as a provider error. | Read the failed node's log in hb ui, fix the cause, and run again. |

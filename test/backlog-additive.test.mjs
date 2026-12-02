@@ -15,6 +15,9 @@ test('an overlap that lies inside an additive entry is shared, whatever shape th
   assert.deepEqual(pathOverlap(['.'], ['CHANGELOG.md'], exclusive), { blocking: [], shared: ['.'] });
   // The path-ownership query a builder makes before it edits a file answers shared as well.
   assert.deepEqual(ownershipOverlap(['locales/pl.json'], ['locales/'], exclusive, 'linux'), { blocking: [], shared: ['locales/pl.json'] });
+  // DH-1356: the same source file inside an additive entry stays shared, while one outside every entry blocks.
+  assert.deepEqual(pathOverlap(['locales/en.json'], ['locales/en.json'], exclusive), { blocking: [], shared: ['locales/en.json'] });
+  assert.deepEqual(ownershipOverlap(['src/shared.mjs'], ['src/shared.mjs'], exclusive, 'linux'), { blocking: [['src/shared.mjs', 'src/shared.mjs']], shared: [] });
 });
 
 test('every other overlap keeps its rule', () => {

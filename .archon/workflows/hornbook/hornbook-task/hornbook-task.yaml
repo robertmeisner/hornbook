@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.315 90369d3f6302b09f18aecf38a947d2c13707b51821aed78289195d9fe7766bac
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.316 dc6605bba093792b009a3236ef805eb3619f296f33c294ac39b099cf272433c7
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -148,6 +148,7 @@ nodes:
         # Writing tests
 
         - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+        - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
         - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
         - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
         - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
@@ -297,6 +298,7 @@ nodes:
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
       - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
@@ -494,6 +496,7 @@ nodes:
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
       - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
@@ -645,6 +648,7 @@ nodes:
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
       - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
@@ -835,6 +839,7 @@ nodes:
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
       - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
@@ -986,6 +991,7 @@ nodes:
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
       - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
@@ -1177,6 +1183,7 @@ nodes:
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
       - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
@@ -1328,6 +1335,7 @@ nodes:
       # Writing tests
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
       - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end.
@@ -1379,7 +1387,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.315 90369d3f6302b09f18aecf38a947d2c13707b51821aed78289195d9fe7766bac
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.316 dc6605bba093792b009a3236ef805eb3619f296f33c294ac39b099cf272433c7
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

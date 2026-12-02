@@ -1,5 +1,6 @@
 // DH-1261: the read-only Board view of hb ui. Every task of the selected project is a compact card in a column for its
-// stage, after a first "Needs you" column and a "With agents" column (DH-1318), all in one horizontally scrolling row.
+// stage, after a first "Needs you" column and a "With agents" column (DH-1318), all in one horizontally scrolling row
+// (below 760 px one stage at a time, DH-1371).
 // It reads the task list through the page's pinned, read-only task read, and every card's creation date in one bounded
 // `git grep` of the same pinned ledger revision, never one process per task. A date read that fails leaves the cards
 // without ages and names why.
@@ -7,6 +8,10 @@ import { spawnGit } from '../components/backlog/lib/ledger.mjs';
 import { FOLD_AT, age, errorView, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, problems, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
+
+// DH-1371: below 760 px one stage at a time: the stage buttons mark the picked column `shown` and the board `picked`;
+// before a pick the first column, Needs you, shows.
+const PICK = "const b=event.target.closest('button');if(!b)return;for(const t of this.querySelectorAll('button'))t.setAttribute('aria-pressed',t===b);const s=this.nextElementSibling;s.classList.add('picked');for(const c of s.children)c.classList.toggle('shown',c.dataset.stage===b.dataset.stage)";
 
 // The Board's own class names, so the Backlog's `.board`, `.stage` and `.card` rules stay as they are.
 export const BOARD_STYLE = `
@@ -21,11 +26,13 @@ export const BOARD_STYLE = `
 .stage-card-head .task-link{font-weight:650;text-decoration:none}
 .stage-card .age{margin-left:auto;color:var(--muted);font-size:12px}
 .stage-card .card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
-.stage-card .card-tag{align-self:flex-start;padding:0 7px;border-radius:999px;background:var(--panel-2);font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.stage-card .card-tag{align-self:flex-start;padding:0 7px;border-radius:999px;background:var(--panel-2);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn)}
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
 .stage-col .fold>summary{padding:4px 2px;font-size:12px}
 .stage-all{display:block;padding:4px 2px;font-size:12px}
+.stage-tabs{display:none}
+@media (max-width:760px){.stage-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.stage-tabs button{min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);font:inherit;font-size:13px;cursor:pointer}.stage-tabs [aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-board:not(.picked)>.stage-col:first-child,.stage-col.shown{display:block}}
 `;
 
 // Every task's created_date at the pinned revision, by task id, from one git grep over the ledger's task files. The
@@ -70,7 +77,9 @@ export function boardView(project, { read, now, dates, allDone = false }) {
   };
   // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item. A capped column (Done
   // unless `allDone`) gets only the cards it shows and, past FOLD_AT of `total`, a link to the whole list instead.
+  const tabs = [];
   const column = (stage, label, items, total = 0) => {
+    tabs.push(`<button type="button" data-stage="${esc(stage)}" aria-pressed="${!tabs.length}">${esc(label)} ${total || items.length}</button>`);
     const more = total > FOLD_AT ? allDoneLink(`/p/${encodeURIComponent(project.key)}/board`, total)
       : items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
     return `<section class="stage-col" data-stage="${esc(stage)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
@@ -91,6 +100,7 @@ export function boardView(project, { read, now, dates, allDone = false }) {
 <p class="lead">Every task of ${esc(project.name)} in a column for its stage, newest Done first; decisions happen in chat.</p>
 ${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
+<nav class="stage-tabs" aria-label="Stages" onclick="${PICK}">${tabs.join('')}</nav>
 <div class="stage-board">${columns.join('')}</div>`;
 }
 
@@ -98,7 +108,7 @@ ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages no
 export const BOARD_VIEW = {
   id: 'board', label: 'Board', keepOnSwitch: true, style: BOARD_STYLE,
   icon: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.25" width="3.5" height="11.5" rx="1"/><rect x="6.25" y="2.25" width="3.5" height="7.5" rx="1"/><rect x="10.75" y="2.25" width="3.5" height="9.5" rx="1"/></svg>',
-  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all.',
+  help: '<strong>Board</strong> shows every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person and <strong>With agents</strong>; each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. On a narrow screen it shows one stage at a time, with a button per stage to move between them.',
   route: async ({ project, parts, query, ctx, read }) => {
     if (parts[2] !== 'board' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

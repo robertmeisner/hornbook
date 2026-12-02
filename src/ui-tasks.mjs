@@ -25,7 +25,7 @@ const TASKS_STYLE = `
 .task-row .task-link::after{content:"";position:absolute;inset:0;border-radius:8px}
 .row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row-reason{grid-column:2/-1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
-.stage-chip{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border-radius:999px;background:var(--panel-2);font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap}
+.stage-chip{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border-radius:999px;background:var(--panel-2);font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
 .stage-chip::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dot)}
 .task-pane{min-width:0}
 .task-pane .detail{max-width:none}

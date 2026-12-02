@@ -248,11 +248,11 @@ const CONNECTIONS_STYLE = `
 .conn-scroll{overflow:auto;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
 .conn-graph{display:block}
 .conn-graph text{fill:var(--text);font-size:12px}
-.conn-graph .column-head{fill:var(--muted);font-size:11px;font-weight:650;letter-spacing:.06em}
+.conn-graph .column-head{fill:var(--muted);font-size:12px;font-weight:650;letter-spacing:.06em}
 .node-box{fill:var(--panel);stroke:var(--line)}
 .node-mark,.node-stage{fill:var(--dot)}
 .conn-graph .node-id{font-weight:700}
-.conn-graph .node-stage{font-size:10.5px;font-weight:650;letter-spacing:.04em}
+.conn-graph .node-stage{font-size:12px;font-weight:650;letter-spacing:.04em}
 .conn-graph .node-condition{fill:var(--warn)}
 .conn-graph .node-run{fill:var(--accent);font-weight:600}
 .node:hover .node-box,.node:focus-visible .node-box{stroke:var(--accent);stroke-width:2}
@@ -275,7 +275,7 @@ const CONNECTIONS_STYLE = `
 .edge-dependency path,line.edge-dependency{stroke:var(--warn);stroke-dasharray:7 4}
 .edge-related path,line.edge-related{stroke:var(--accent);stroke-dasharray:2 4}
 .arrow-parent{fill:var(--muted)}.arrow-dependency{fill:var(--warn)}.arrow-related{fill:var(--accent)}
-.conn-graph .edge-end{fill:var(--warn);font-size:10px}
+.conn-graph .edge-end{fill:var(--warn);font-size:12px}
 `;
 
 // DH-1234: Connections draws the recorded links between tasks; it reads the ledger and the Workflows run list only.

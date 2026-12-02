@@ -1598,6 +1598,17 @@ function commits(outDir) {
     if (!own) die(`no commits on this branch since the run started at ${short}, and none of its own since the batch baseline ${sha(batch)}`);
     return console.log(`no commit since the run started at ${short}; the implementer reported the work complete and the branch holds ${own} commit(s) of its own since the batch baseline ${sha(batch)}`);
   }
+  // hornbook-conflict's one commit is the merge of the integration branch it was started for (DH-1360): HEAD's parents are
+  // the start commit and a commit of that branch. Every other workflow refuses any merge below.
+  let workflow = null;
+  try { workflow = readJson(path.join(outDir, 'provenance.json')).workflow; } catch {}
+  if (workflow === 'hornbook-conflict') {
+    const parents = (list('--parents', '-n', '1', 'HEAD')[0] ?? '').split(' ').slice(1);
+    const other = parents[1];
+    const onRef = other && spawnHidden('git', ['merge-base', '--is-ancestor', other, ref], { encoding: 'utf8' }).status === 0;
+    if (parents.length !== 2 || parents[0] !== start || !onRef) die(`hornbook-conflict commits exactly one merge of ${ref} on the run's start commit ${short}; HEAD has parents ${parents.map(sha).join(' ') || 'none'}`);
+    return console.log(`merge of ${ref} (${sha(other)}) on the run's start commit ${short}`);
+  }
   const merges = list('--merges', `${start}..HEAD`);
   if (merges.length) die(`this branch holds merge commit ${sha(merges[0])} since ${short}: another branch's commit came into this branch. ${DURING}`);
   const theirs = new Set(list(ref, '--not', start));
@@ -3096,6 +3107,131 @@ function integrateCandidate(message) {
   console.log(`candidate ${head} tree ${tree}`);
 }
 
+// hornbook-conflict (DH-1360): merges origin/<integration> into the task branch, in the run's worktree only. Nothing here
+// pushes, writes the backlog or judges authority; hb run publishes the passed run's head as it does a build's.
+const CONFLICT_FILE = 'conflict.json';
+const CONFLICT_HANDOFF = 'conflict-handoff.json';
+const CONFLICT_IDENTITY = { GIT_AUTHOR_NAME: 'hb-conflict', GIT_AUTHOR_EMAIL: 'hb-conflict@localhost', GIT_COMMITTER_NAME: 'hb-conflict', GIT_COMMITTER_EMAIL: 'hb-conflict@localhost' };
+
+// The prepare gate: fetches the integration branch, starts a merge of it with --no-commit and lists the files git left
+// conflicted in conflict.json. stdout is exactly `clean` or `conflict`, which the resolve step's `when:` compares.
+async function conflictPrepare(outDir, message) {
+  if (!outDir) die('usage: conflict-prepare <run artifacts folder> <message>');
+  const task = fullMessage(message).trim().split(/\s+/)[0];
+  if (!/^[A-Za-z][\w.-]*$/.test(task ?? '')) die('the run message does not start with a task id; start the run with hb run hornbook-conflict --task <ID> --as <actor>');
+  const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
+  if (!integration) die('HB_INTEGRATION_BRANCH is not set: start the run through hb run hornbook-conflict --task <ID> --as <actor>');
+  if (notClean()) die('the worktree is not clean');
+  await fetchRefs(`cannot fetch ${integration}`, `+refs/heads/${integration}:refs/remotes/origin/${integration}`, task);
+  const ref = routeRefs() ? routeRef(integration) : `origin/${integration}`;
+  const head = gitOut('rev-parse', 'HEAD');
+  const theirs = gitOut('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  if (!head || !theirs) die(`cannot resolve ${head ? ref : 'HEAD'}`);
+  if (git('merge-base', '--is-ancestor', theirs, head).status === 0) die(`the task branch already holds ${ref}; nothing to merge`);
+  const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-commit', '--no-verify', theirs],
+    { encoding: 'utf8', env: { ...process.env, ...CONFLICT_IDENTITY }, windowsHide: true });
+  const conflicted = (gitOut('diff', '--name-only', '--diff-filter=U') ?? '').split('\n').filter(Boolean).sort();
+  if (res.status !== 0 && !conflicted.length) {
+    git('merge', '--abort');
+    die(`merging ${ref} failed with no conflicted file: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);
+  }
+  const state = conflicted.length ? 'conflict' : 'clean';
+  writeJson(path.join(outDir, CONFLICT_FILE), { task, head, integration, ref, theirs, state, conflicted });
+  console.error(`merging ${ref} (${theirs.slice(0, 12)}) into ${head.slice(0, 12)}: ${conflicted.length ? `${conflicted.length} conflicted file(s): ${conflicted.join(', ')}` : 'no conflict'}`);
+  console.log(state);
+}
+
+// A line git writes as a conflict marker. A resolved file may hold no more of them than either side already did.
+const MARKER_LINE = /^(?:<{7}|>{7}|\|{7})(?: |$)|^={7}$/;
+const markerCount = (text) => (text ?? '').split(/\r?\n/).filter((l) => MARKER_LINE.test(l)).length;
+const blobText = (rev, file) => { const r = git('show', `${rev}:${file}`); return r.status === 0 ? r.stdout : null; };
+
+// The finish gate: refuses a resolution that leaves conflict markers, changes a file git did not report as conflicted or
+// fails the project's checks (the afterFix tier, else the quick tier), writing a coordinator hand-off and committing
+// nothing; otherwise the merge is committed with parents [task head, integration head].
+async function conflictFinish(outDir) {
+  if (!outDir) die('usage: conflict-finish <run artifacts folder>');
+  let c;
+  try { c = readJson(path.join(outDir, CONFLICT_FILE)); } catch { die(`${CONFLICT_FILE} is missing: the prepare step did not run`); }
+  let resolvedTree = null;
+  const refuse = (reason) => {
+    if (gitOut('rev-parse', 'HEAD') !== c.head) git('reset', '-q', '--soft', c.head);
+    // The refused resolution stays readable in the hand-off's diff; the worktree goes back to the task head.
+    const diff = resolvedTree ? git('diff', '--binary', c.head, resolvedTree) : null;
+    if (diff?.status === 0) fs.writeFileSync(path.join(outDir, 'conflict-resolution.diff'), diff.stdout);
+    git('reset', '-q', '--hard', c.head);
+    writeJson(path.join(outDir, CONFLICT_HANDOFF), {
+      reason, task: c.task, head: c.head, theirs: c.theirs, integration: c.integration, ref: c.ref, conflicted: c.conflicted, resolvedTree,
+      ...(diff?.status === 0 && { resolution: 'conflict-resolution.diff' }),
+      next: `coordinator: merge ${c.ref} into hb/task/${c.task} by hand or change the task; nothing was committed`,
+    });
+    die(`coordinator: ${reason}`);
+  };
+  if (gitOut('rev-parse', 'HEAD') !== c.head) die(`HEAD is not the task head ${c.head} the prepare step merged into`);
+  if (gitOut('rev-parse', '--verify', '--quiet', 'MERGE_HEAD') !== c.theirs) die(`no merge of ${c.theirs} is in progress`);
+  if (git('add', '-A').status !== 0) refuse('cannot stage the resolution');
+  resolvedTree = gitOut('write-tree');
+  if (!resolvedTree) refuse('the resolution cannot be written as a tree: a conflict is still unmerged');
+  // git's own merge result (markers included) is the reference: only the conflicted files may differ from it.
+  const merged = git('merge-tree', '--write-tree', c.head, c.theirs).stdout.split('\n')[0].trim();
+  const changed = (gitOut('diff', '--name-only', '--no-renames', merged, resolvedTree) ?? '').split('\n').filter(Boolean);
+  const outside = changed.filter((f) => !c.conflicted.includes(f));
+  if (outside.length) refuse(`the resolution changes files git did not report as conflicted: ${outside.join(', ')}`);
+  const marked = c.conflicted.filter((f) => markerCount(blobText(resolvedTree, f)) > Math.max(markerCount(blobText(c.head, f)), markerCount(blobText(c.theirs, f))));
+  if (marked.length) refuse(`conflict markers remain in ${marked.join(', ')}`);
+  const subject = `Merge ${c.ref} into hb/task/${c.task} (hornbook-conflict)`;
+  const commit = spawnSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', subject],
+    { encoding: 'utf8', env: { ...process.env, ...CONFLICT_IDENTITY }, windowsHide: true });
+  if (commit.status !== 0) refuse(`cannot commit the merge: ${(commit.stdout + commit.stderr).trim().split('\n').slice(-3).join(' ')}`);
+  const parents = (gitOut('rev-list', '--parents', '-n', '1', 'HEAD') ?? '').split(' ').slice(1);
+  if (parents.join(' ') !== `${c.head} ${c.theirs}`) refuse(`the merge commit has parents ${parents.join(' ')}, not ${c.head} ${c.theirs}`);
+  const failed = await conflictChecks(outDir, c);
+  if (failed) refuse(failed);
+  console.log(`merged ${c.ref} into hb/task/${c.task}: ${gitOut('rev-parse', 'HEAD')}${c.conflicted.length ? ` (resolved ${c.conflicted.join(', ')})` : ''}`);
+}
+
+// The project's checks on the committed merge: the afterFix tier when the contract has one, else the quick tier (or the
+// single checks list). The changed tier runs what changed since the integration head. Returns a refusal reason or null.
+async function conflictChecks(outDir, c) {
+  if (notApplicable(outDir, 'conflict-finish')) return null;
+  const tiers = tierConfig();
+  const config = tiers ? (tiers.afterFix ?? tiers.quick) : readJson(`${SHARED}/checks.json`);
+  const list = Object.entries(config ?? {});
+  if (!list.length) return `no check command is set in ${manifestName(process.cwd())}`;
+  let budget = {};
+  try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
+  const seconds = checkLimit(budget);
+  const env = { ...process.env, HB_CHANGED_BASE: c.theirs };
+  delete env.HB_FULL_PASS_HEAD;
+  delete env.HB_QUICK_PASS_TREE;
+  const stopHandlers = stoppable();
+  try {
+    const checkSetup = fs.existsSync(`${SHARED}/check-setup.json`) ? readJson(`${SHARED}/check-setup.json`) : null;
+    if (checkSetup) {
+      const res = await runCheck('check-setup', checkSetup, process.env, seconds);
+      fs.writeFileSync(path.join(outDir, 'conflict-check-setup.log'), `${res.stdout ?? ''}${res.stderr ?? ''}`);
+      if (res.status !== 0) return `check setup failed (${checkSetup.join(' ')}); see conflict-check-setup.log`;
+    }
+    const results = [];
+    let failed = null;
+    for (const [name, command] of list) {
+      const slot = await admitHeavyCheck(outDir);
+      const recorded = await runRecorded(name, command, env, seconds, path.join(outDir, `conflict-check-${name}.log`), { slot, exclusive: true, stopAware: true });
+      if (!recorded) return `check ${name} was stopped`;
+      const { res, durationMs, log, text } = recorded;
+      results.push({ name, command, exitCode: res.status, timedOut: !!res.timedOut, durationMs, log, head: gitOut('rev-parse', 'HEAD') });
+      console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
+      if (res.status !== 0) {
+        console.log(text.slice(-2000));
+        failed = `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}`;
+        break;
+      }
+    }
+    writeJson(path.join(outDir, 'conflict-checks.json'), results);
+    return failed;
+  } finally { stopHandlers(); }
+}
+
 // The Jev step, with the stop handlers in place while its launcher runs (DH-154).
 async function jevAdjudicate(outDir) {
   const release = stoppable();
@@ -3344,6 +3480,8 @@ else if (cmd === 'run-message') runMessage(...args);
 else if (cmd === 'untouched') untouched(...args);
 else if (cmd === 'integrate-merge') integrateMerge(args.join(' '));
 else if (cmd === 'integrate-candidate') integrateCandidate(args.join(' '));
+else if (cmd === 'conflict-prepare') await conflictPrepare(args[0], args.slice(1).join(' '));
+else if (cmd === 'conflict-finish') await conflictFinish(...args);
 else if (cmd === 'head') head(...args);
 else if (cmd === 'save-review') saveReview(...args);
 else if (cmd === 'fixed') fixed(...args);

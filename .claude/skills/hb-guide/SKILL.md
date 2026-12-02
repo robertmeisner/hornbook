@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.313`.
-- Lock fingerprint: `4558ed3a7bfc7e81bbaeff90678fc98974957a9786c6f5fbe4b0d6d7fc84dc36`.
-- Builder version: `0.12.313`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.316`.
+- Lock fingerprint: `d7950c0d26554d6acd1ed12f128524348ef88393e7daa8bc31fd37957eba46f2`.
+- Builder version: `0.12.316`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -85,19 +85,21 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `rtk`: tool, version 1.3.0, enabled.
 - `ponytail`: plugin, version 5.3.3, enabled.
 - `egm`: plugin, version 0.1.1, enabled.
-- `core`: plugin, version local-aaa339a58d7a, enabled.
+- `core`: plugin, version local-3a0edc5e1aca, enabled.
 - `read-guard`: plugin, version local-7f227a23c4c1, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-1950fc3a1343, enabled.
-- `backlog`: backlog, version local-593c7dd9f22c, enabled.
-- `delivery`: plugin, version local-5cccd360a712, enabled.
-- `workflows`: workflows, version local-a5405c900bff, enabled.
+- `backlog`: backlog, version local-2a5a422b38c1, enabled.
+- `delivery`: plugin, version local-c934135a83e2, enabled.
+- `workflows`: workflows, version local-45433753aa3e, enabled.
 - `authoring`: skills, version local-648d4ba280ae, enabled.
 
 ### Workflows
 
 - `hornbook-adjudicate`: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-adjudicate`.
+- `hornbook-conflict`: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge and lists the files git left conflicted; only on a conflict does one fresh agent resolve those files. The finish gate refuses a resolution that leaves conflict markers, changes a file git did not report as conflicted or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off and commits nothing; otherwise it commits the two-parent merge, and hb run publishes the branch as it does a build's. A clean merge is committed with no agent call. Message is "<task id>"; hb run sets it.
+  Gates: `provenance`, `final-gate`. Run: `hb run hornbook-conflict`.
 - `hornbook-groom`: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
   Gates: `provenance`, `baseline-check`, `split-state`, `integrity`, `final-gate`. Run: `hb run hornbook-groom`.
 - `hornbook-integrate`: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.

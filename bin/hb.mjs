@@ -32,7 +32,7 @@ import { report, formatReport } from '../src/runs.mjs';
 import { replayRuns, replayText } from '../src/replay.mjs';
 import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
 import { formatView, parseView, viewReport } from '../src/metrics-cohorts.mjs';
-import { formatMetrics, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
+import { formatMetrics, iso, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
 import { formatProfile, formatSince, profileSince, profileTask } from '../src/profile.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
@@ -934,7 +934,13 @@ const commands = {
       else console.log(formatChange(result));
       return;
     }
-    const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation) }));
+    // DH-1331: only runs finished since the previous window opened are read; progress goes to stderr, never stdout.
+    const since = windows.previous[0];
+    const progress = (read, total) => {
+      if (!read) console.error(`hb metrics: reading ${total} runs finished since ${iso(since)}`);
+      else if (read % 100 === 0) console.error(`hb metrics: read ${read} of ${total} runs`);
+    };
+    const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation, { since, progress }) }));
     if (spec) {
       const result = viewReport(sources, windows, spec);
       if (opts.json) show(result);

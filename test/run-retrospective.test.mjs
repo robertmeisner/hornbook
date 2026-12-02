@@ -395,7 +395,7 @@ function unlockedHb() {
   fs.copyFileSync(path.join(repo, 'hornbook.json'), path.join(root, 'harness.json'));
   const file = path.join(root, 'src/archon.mjs');
   const src = fs.readFileSync(file, 'utf8');
-  const head = 'export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollMs = 250, say = (m) => console.error(m) } = {}) {\n';
+  const head = 'export async function withRecordLock(project, runId, fn, { waitMs = 60000, patient = null, patientMs = PATIENT_MS, pollMs = 250, say = (m) => console.error(m) } = {}) {\n';
   assert.ok(src.includes(head), 'withRecordLock has the signature this copy expects');
   fs.writeFileSync(file, src.replace(head, `${head}  return underRecordLock(runId, fn);\n`));
   const files = walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));

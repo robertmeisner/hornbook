@@ -1,4 +1,4 @@
-// DH-1232 and DH-1265: the read-only Improvements view of hb ui: the optimisation log table, the Suggestions from runs and
+// DH-1232 and DH-1265: the read-only Improvements view of hb ui: the optimisation log as one card per entry (DH-1313), the Suggestions from runs and
 // Lessons on tasks cards, and each recent run's page with its suggestions and retrospective, all as escaped data. Fixtures are real harness projects whose installed
 // backlog script reads their own ledger; the console is a fake child process. No network and no real Archon.
 import assert from 'node:assert/strict';
@@ -76,59 +76,110 @@ function recordRun(dir, box, id, { suggestions, retrospective, provenance = `Bac
   return folder;
 }
 
-// The log table's rows by entry id: the row itself and the collapsed details row under it.
-function logRows(body) {
+// The log's cards by entry id, each from its `entry-<id>` anchor to the next card.
+function logCards(body) {
   const log = section(body, 'Optimisation log');
-  return Object.fromEntries(log.split('<tr class="opt-entry" ').slice(1).map((r) => [r.match(/^id="entry-(\w+)"/)[1], r]));
+  assert.ok(!log.includes('<table'), 'the log is no table.optlog');
+  return Object.fromEntries(log.split('<article class="opt-entry" ').slice(1).map((c) => [c.match(/^id="entry-(\w+)"/)[1], c]));
 }
+const head = (card) => card.slice(0, card.indexOf('</header>'));
+const fact = (card, name) => card.match(new RegExp(`<dt>${name}</dt><dd>([\\s\\S]*?)</dd>`))?.[1];
+const plain = (html) => html.replace(/<[^>]*>/g, '');
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
-test('log: the log is a table, one row per active entry with id and option, status chip, weight and newest evidence, and collapsed details', async (t) => {
+test('log: one card per active entry with the option as its title, the id in small text, what was changed, why and the decision in words, under a legend', async (t) => {
   await withPage(t, fixture(), async ({ at }) => {
     const nav = await readPage(at('/p/shop/backlog'));
     assert.match(nav, /<a class="section-link" href="\/p\/shop\/improvements">[\s\S]*?Improvements<\/a>/, 'the navigation names the Improvements view');
     const body = await readPage(at('/p/shop/improvements'));
     assert.match(body, /<a class="section-link on" href="\/p\/shop\/improvements">/);
-    const log = section(body, 'Optimisation log');
-    assert.deepEqual([...log.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['ID · Experiment', 'Status', 'Weight', 'Evidence', 'Before → After']);
-    const rows = logRows(body);
-    assert.deepEqual(Object.keys(rows).sort(), ['O1', 'O2', 'O3'], 'one row per active entry');
-    const { O1: o1, O2: o2, O3: o3 } = rows;
-    assert.match(o1, /<strong>O1 · Groom with fewer rounds<\/strong>/);
-    assert.match(o1, /<span class="opt-status unclear">unclear<\/span>/);
-    assert.match(o2, /<span class="opt-status works">works<\/span>/);
-    assert.match(o3, /<span class="opt-status fails">fails<\/span>/);
-    assert.match(o1, /<td class="num">0\.\d\d /, 'the weight has two decimals');
-    assert.match(o2, /<td class="num">1\.00<\/td>/);
-    assert.match(o1, /<td class="ev">Still slow on <a class="task-link" href="\/p\/shop\/task\/DH-3">DH-3<\/a> &lt;b&gt;raw&lt;\/b&gt;<\/td>/, 'the Evidence cell holds the newest line, escaped');
-    assert.match(o3, /<td class="ev">Still fails on <a class="task-link" href="\/p\/shop\/task\/DH-1">DH-1<\/a><\/td>/);
-    // The collapsed details under each row keep what DH-1232 showed.
-    assert.match(o1, /<tr class="opt-more"><td colspan="5"><details><summary>/);
-    assert.ok(!/<details open/.test(log), 'the details are collapsed');
-    assert.match(o1, /<dt>Effect<\/dt><dd>Faster grooms<\/dd>/);
-    assert.match(o1, /<dt>First seen<\/dt><dd>2026-01-01<\/dd><dt>Last confirmed<\/dt><dd>2026-01-02<\/dd>/);
-    assert.match(o1, /re-test or archive/, 'the entry below 0.25 carries the re-test flag');
-    assert.match(o1, /<dt>Re-test flag<\/dt><dd>yes/);
-    assert.match(o1, /2026-01-01<\/span> <span class="who">claude:first<\/span> Measured on <a class="task-link" href="\/p\/shop\/task\/DH-3">DH-3<\/a>/, 'the first evidence line has date, actor and text');
-    assert.match(o1, /2026-01-02<\/span> <span class="who">claude:coord<\/span> Still slow on <a class="task-link" href="\/p\/shop\/task\/DH-3">DH-3<\/a> &lt;b&gt;raw&lt;\/b&gt;/, 'the second evidence line is escaped');
-    assert.match(o2, /<dt>Re-test flag<\/dt><dd>no/);
-    assert.ok(!o2.includes('re-test or archive'));
-    assert.ok(o2.includes('<span class="who">claude:coord</span> Held on <a class="task-link" href="/p/shop/task/DH-2">DH-2</a>'), 'every evidence line stays in the details, its task linked');
-    assert.ok(!body.includes('<b>raw</b>'));
-    const opened = await readPage(at('/p/shop/task/DH-2'));
-    assert.match(opened, /<h1>DH-2 /, 'the link opens that task');
+    const cards = logCards(body);
+    assert.deepEqual(Object.keys(cards).sort(), ['O1', 'O2', 'O3'], 'one card per active entry');
+    const { O1: o1, O2: o2, O3: o3 } = cards;
+    assert.match(head(o1), /<h3 class="opt-title">Groom with fewer rounds<\/h3> <small class="opt-id">O1<\/small>/);
+    assert.match(head(o2), /<h3 class="opt-title">Cache the suite<\/h3> <small class="opt-id">O2<\/small>/);
+    assert.match(o1, /<dt>What we changed<\/dt><dd>Groom with fewer rounds<\/dd><dt>Why<\/dt><dd>Faster grooms<\/dd>/);
+    assert.match(o3, /<dt>What we changed<\/dt><dd>Compress context<\/dd><dt>Why<\/dt><dd>Cheaper runs<\/dd>/);
+    // The decision in words, with the status colour class kept.
+    assert.equal(fact(o2, 'Decision'), '<span class="opt-status works">keep</span>');
+    assert.equal(fact(o3, 'Decision'), '<span class="opt-status fails">drop</span>');
+    assert.equal(fact(o1, 'Decision'), '<span class="opt-status unclear">still measuring</span>');
+    // The legend sits under the page lead, before the log, and explains the decision words and the check date.
+    const legend = body.match(/<p class="lead">[\s\S]*?<\/p>\s*<p class="legend">([\s\S]*?)<\/p>/)?.[1];
+    assert.ok(legend, 'a legend follows the page lead');
+    assert.ok(body.indexOf('<p class="legend">') < body.indexOf('<h2>Optimisation log'));
+    for (const words of ['keep', 'drop', 'still measuring', 'Next check', 'overdue']) assert.ok(legend.includes(words), `the legend explains ${words}`);
   });
 });
 
-test('before-after: each pair comes from the newest evidence line that states it, the after value highlighted, else not recorded', async (t) => {
+test('before-after: Measured shows each pair from the newest evidence line that states it, else says no numbers are recorded', async (t) => {
   await withPage(t, fixture(), async ({ at }) => {
-    const rows = logRows(await readPage(at('/p/shop/improvements')));
-    const pairs = (row) => row.match(/<div class="ba">([\s\S]*?)<\/div>/)[1];
-    assert.equal(pairs(rows.O2), '<span>Pass rate</span><span>57% → <b class="after">64%</b></span><span>Median wall time</span><span>49 min → <b class="after">41 min</b></span>');
-    assert.equal(pairs(rows.O1), '<span>Pass rate</span><span><span class="none">not recorded</span></span><span>Median wall time</span><span><span class="none">not recorded</span></span>');
+    const cards = logCards(await readPage(at('/p/shop/improvements')));
+    assert.equal(fact(cards.O2, 'Measured'), '<ul class="ba"><li>Pass rate 57% → 64%</li><li>Median wall time 49 min → 41 min</li></ul>');
     // O3: the newest line states neither pair; the wall time comes from the line before it (written with →), the pass rate
     // from the oldest line.
-    assert.equal(pairs(rows.O3), '<span>Pass rate</span><span>62% → <b class="after">55%</b></span><span>Median wall time</span><span>42 min → <b class="after">60 min</b></span>');
+    assert.equal(plain(fact(cards.O3, 'Measured')), 'Pass rate 62% → 55%Median wall time 42 min → 60 min');
+    assert.equal(plain(fact(cards.O1, 'Measured')), 'No before/after numbers recorded yet');
   });
+});
+
+test('next-check: the date is two half-lives after the last confirmed day, and a flagged entry is overdue with its re-test flag', async (t) => {
+  const p = fixture();
+  const list = task(p.project, ['optimise', 'list', '--json']);
+  assert.equal(list.halfLifeDays, 7, 'the fixture runs with a 7-day half-life');
+  const last = Object.fromEntries(list.entries.map((e) => [e.id, e.lastConfirmed]));
+  await withPage(t, p, async ({ at }) => {
+    const cards = logCards(await readPage(at('/p/shop/improvements')));
+    const o2 = fact(cards.O2, 'Next check');
+    assert.equal(o2, `${addDays(last.O2, 14)}, 14 days after it was last confirmed on ${last.O2}.`);
+    assert.ok(!cards.O2.includes('re-test or archive'));
+    const o1 = fact(cards.O1, 'Next check');
+    assert.equal(o1, '<span class="stage-tag flag">re-test or archive</span> Overdue: it was due on 2026-01-16, 14 days after it was last confirmed on 2026-01-02.');
+  });
+});
+
+test('evidence: every line sits in a collapsed Evidence fold with date, actor, escaped text and task links, and none in the card head', async (t) => {
+  const p = fixture();
+  const entries = Object.fromEntries(task(p.project, ['optimise', 'list', '--json']).entries.map((e) => [e.id, e]));
+  await withPage(t, p, async ({ at }) => {
+    const body = await readPage(at('/p/shop/improvements'));
+    const cards = logCards(body);
+    assert.ok(!/<details open/.test(section(body, 'Optimisation log')), 'the evidence is collapsed');
+    for (const [id, card] of Object.entries(cards)) {
+      const fold = card.match(/<details class="opt-evidence"><summary>Evidence<\/summary><ul class="evidence">([\s\S]*?)<\/ul><\/details>/)?.[1];
+      assert.ok(fold, `${id} folds its evidence under Evidence`);
+      const lines = fold.split('<li>').slice(1);
+      assert.equal(lines.length, entries[id].evidence.length, `${id} shows every evidence line`);
+      entries[id].evidence.forEach((e, i) => {
+        assert.ok(lines[i].startsWith(`<span class="when">${e.date}</span> <span class="who">${e.actor}</span> `), `${id} line ${i + 1} has date and actor`);
+        const words = e.text.split(' ')[0];
+        assert.ok(!head(card).includes(words), `${id}: nothing from the evidence is in the card head`);
+      });
+    }
+    assert.ok(cards.O1.includes('2026-01-01</span> <span class="who">claude:first</span> Measured on <a class="task-link" href="/p/shop/task/DH-3">DH-3</a></li>'));
+    assert.ok(cards.O1.includes('2026-01-02</span> <span class="who">claude:coord</span> Still slow on <a class="task-link" href="/p/shop/task/DH-3">DH-3</a> &lt;b&gt;raw&lt;/b&gt;</li>'), 'the text is escaped');
+    assert.ok(cards.O2.includes('<span class="who">claude:coord</span> Held on <a class="task-link" href="/p/shop/task/DH-2">DH-2</a>'), 'an id on the ledger is a task link');
+    assert.ok(!body.includes('<b>raw</b>'));
+    assert.match(await readPage(at('/p/shop/task/DH-2')), /<h1>DH-2 /, 'the link opens that task');
+  });
+});
+
+// In-process: an `optimise list` answer whose half-life is missing or not a positive number gives no date and says so.
+test('next-check: without a usable half-life the card gives no date and says so', () => {
+  const entry = { id: 'O9', option: 'Try it', effect: 'Faster', status: 'works', firstSeen: '2026-11-01', lastConfirmed: '2026-11-30', weight: 0.9, flagged: false, evidence: [{ date: '2026-11-30', actor: 'a', text: 'Held' }] };
+  for (const halfLifeDays of [undefined, 0, -7, '7', Number.NaN]) {
+    const read = (args) => (args[0] === 'optimise' ? { halfLifeDays, entries: [entry, { ...entry, id: 'O8', flagged: true }] } : { tasks: [] });
+    const body = improvementsView({ key: 'shop', dir: path.join(TEST_TMP, 'no-such-project'), ledger: 'abc' }, { read });
+    const cards = logCards(body);
+    assert.equal(fact(cards.O9, 'Next check'), 'No date: the optimisation log gives no half-life.', `half-life ${halfLifeDays}`);
+    assert.equal(fact(cards.O8, 'Next check'), '<span class="stage-tag flag">re-test or archive</span> Overdue. No date: the optimisation log gives no half-life.');
+  }
+});
+
+test('docs: no document describes the log as a table', () => {
+  const root = path.join(import.meta.dirname, '..');
+  const files = ['README.md', 'docs/guide.md', 'docs/guide/roles.md', 'docs/guide/runs.md', 'docs/readme-reference.md'];
+  for (const f of files) assert.ok(!fs.readFileSync(path.join(root, f), 'utf8').includes('as a table (ID'), `${f} no longer describes the table`);
 });
 
 test('tasks: list --json carries labels and the Lessons card lists exactly the open improvement and intake tasks, each opening its task', async (t) => {

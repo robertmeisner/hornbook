@@ -15,6 +15,7 @@ import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
 import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
+import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
@@ -52,7 +53,9 @@ export const NO_START = 'the active release has no start screen; build and activ
 
 function taskJson(project, args, env) {
   const res = run(process.execPath, [backlogScript(project), ...args], { cwd: project, allowFail: true, ...(env && { env }), ...startEnv(env) });
-  if (!res.ok && args[0] === 'start' && String(res.stdout).startsWith('usage: task.mjs')) throw new Error(NO_START);
+  const usage = !res.ok && String(res.stdout).startsWith('usage: task.mjs');
+  if (usage && args[0] === 'start') throw new Error(NO_START);
+  if (usage && args[0] === 'goals') return null; // a task script older than goal questions
   if (!res.ok) throw new Error(firstLine(res.stderr) || `the backlog script exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch { throw new Error('the backlog script printed no JSON'); }
 }
@@ -67,6 +70,13 @@ function backlogOf(project, { fetch, now }) {
 // Every task's row, read once: the stages for the snapshot (the counts of the backlog part cannot tell which task
 // moved) and the goal-fit count.
 const tasksOf = (project) => taskJson(project, ['list', '--json', '--no-fetch']).tasks ?? [];
+
+// The ids of DONE and CLOSED tasks, from list --all (a plain list leaves CLOSED out), or null when the read fails.
+const finishedTasks = (project) => {
+  const read = part(() => new Set((taskJson(project, ['list', '--all', '--json', '--no-fetch']).tasks ?? [])
+    .filter((t) => t.stage === 'DONE' || t.stage === 'CLOSED').map((t) => t.id)));
+  return read.unavailable ? null : read;
+};
 
 // --- release ---
 
@@ -214,8 +224,10 @@ const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
 
 // Finished runs not yet written down, and passing task runs whose head is not on the task branch (#8).
-function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route = originRoute }) {
+// A run of a DONE or CLOSED task (`finished`, null when unread) owes no receipt, so it is counted, not listed as work.
+function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route = originRoute, finished = null }) {
   const out = [];
+  const done = [];
   const unavailable = [];
   if (!listErr) {
     const receipts = Array.isArray(backlog.runs) ? backlog.runs : [];
@@ -224,13 +236,15 @@ function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, rout
     for (const r of listing) {
       if (!TERMINAL.has(r.status)) continue;
       if ((currentWorkflow(r.workflow_name) === 'hornbook-task' || currentWorkflow(r.workflow_name) === 'hornbook-groom') && !named.has(r.id) && !checked.has(r.id)) {
-        out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>` });
+        if (finished?.has(taskOf(r))) done.push(r.id);
+        else out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>` });
       } else if (currentWorkflow(r.workflow_name) === 'hornbook-adjudicate' && r.status === 'completed' && !named.has(r.id) && !checked.has(r.id)) {
         try {
           if (hasProposal(project, r, client)) out.push({ kind: 'adjudication', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `inspect: hb run --check ${r.id} --as <coordinator>` });
         } catch (e) { unavailable.push(`adjudication ${r.id}: ${firstLine(e.message)}`); }
       }
     }
+    if (done.length) out.push({ kind: 'finished-task-runs', count: done.length, runs: done, note: 'runs of DONE or CLOSED tasks owe no record; hb runs recent shows them' });
   }
   if (!backlog.unavailable) {
     const receipts = Array.isArray(backlog.runs) ? backlog.runs : [];
@@ -450,13 +464,25 @@ function rulesOf(project, backlog) {
 
 // The project's goals: the first lines of docs/goals.md, and how many tasks not yet built say nothing about them.
 // missingFit is null when the list could not be read or its script is older than the goalFit field.
+// review (DH-1300) is the last goal review's age in days and its partly or no answers, { days: null } before any; it is
+// absent without goal questions or with a task script older than them.
 const GOALS_FILE = 'docs/goals.md';
-function goalsOf(project, tasks) {
+function goalsOf(project, tasks, now) {
   const file = path.join(project, GOALS_FILE);
   const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(0, 8) : null;
   const known = !tasks.unavailable && tasks.every((t) => typeof t.goalFit === 'boolean');
-  return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null };
+  const review = lines && part(() => parseQuestions(fs.readFileSync(file, 'utf8')).length) ? part(() => {
+    const g = taskJson(project, ['goals', 'show', '--json', '--no-fetch']);
+    if (!g?.questions?.length) return null;
+    const last = g.lastReview;
+    if (!last) return { days: null };
+    return { days: Math.max(0, Math.floor((Date.parse(now) - Date.parse(last.time)) / 86400000)), weak: g.questions.filter((q) => q.review === last.id && q.answer !== 'yes').length };
+  }) : null;
+  return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null, ...(review && { review }) };
 }
+
+const reviewLine = (r) => (r.unavailable ? `goal review: unavailable: ${r.unavailable}`
+  : r.days === null ? 'goal review: never' : `goal review: ${r.days === 0 ? 'today' : `${r.days} day${r.days === 1 ? '' : 's'} ago`}, ${r.weak} partly or no`);
 
 // --- the default Archon client ---
 
@@ -536,7 +562,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now, client)),
-    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route })),
+    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished: finishedTasks(project) })),
   };
   let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active, route));
   if (fetchErr && Array.isArray(staleBranches)) staleBranches = { entries: staleBranches, unavailable: fetchErr };
@@ -562,7 +588,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     }),
     ...profilesOf(project, env),
     rules: part(() => rulesOf(project, backlog)),
-    goals: part(() => goalsOf(project, tasks)),
+    goals: part(() => goalsOf(project, tasks, now)),
     ...(you && { you }),
     ...(ui && { uiState: ui }),
   };
@@ -651,6 +677,8 @@ function toRecordRows(toRecord) {
   const entries = Array.isArray(toRecord) ? toRecord : toRecord.entries;
   return [...(toRecord.unavailable || []).map((reason) => `unavailable: ${reason}`), ...entries.map((e) => (e.kind === 'task-run'
     ? `  ${e.task} ${e.note} ${e.run} ${e.head}`
+    : e.kind === 'finished-task-runs'
+    ? `  ${e.count} runs of DONE or CLOSED tasks are not listed (hb runs recent shows them): ${e.runs.map((id) => String(id).slice(0, 8)).join(' ')}`
     : `  ${String(e.run).slice(0, 8)} ${e.workflow} ${e.task ?? '-'} ${e.action}`))];
 }
 
@@ -701,7 +729,8 @@ function goalsRows(goals) {
   const unavailable = unavailableRows(goals);
   if (unavailable) return unavailable;
   return [...(goals.lines ? goals.lines.map((l) => `  ${l}`) : [`  no ${goals.file}; write the project's goals there as a short numbered list`]),
-    `  tasks at REFINING or READY without a goal-fit record: ${goals.missingFit ?? 'unknown'}`];
+    `  tasks at REFINING or READY without a goal-fit record: ${goals.missingFit ?? 'unknown'}`,
+    ...(goals.review ? [`  ${reviewLine(goals.review)}`] : [])];
 }
 
 export function briefText(result) {

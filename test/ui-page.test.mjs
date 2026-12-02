@@ -12,11 +12,12 @@ import test from 'node:test';
 import { advance, git, makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { runObject, stubArchon } from './ui-workflow-helpers.mjs';
-import { boxFor, fakeConsole, fakeEnd, install, optionsFor, output, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
+import { boxFor, fakeConsole, fakeEnd, helpWordProblems, install, optionsFor, output, outsideDetails, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
 import { readProject } from '../src/ui-project.mjs';
+import { REGISTERED } from '../src/ui-views.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -205,14 +206,24 @@ test('the Help view keeps its named sections, rerun command and checkout command
   }
   assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
   assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
-  const words = pane.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split(/\s+/).filter(Boolean).length;
-  // 550 since DH-1228: each registered view adds one Help sentence (DH-1256), so the budget grows with the views;
-  // 575 since DH-1231 adds the Setup view's sentence (21 words) beside DH-1262's Tasks sentence; 600 since DH-1234
-  // adds the Connections view's sentence (21 words); 615 since DH-1284 adds the Overview view's sentence (11 words).
-  assert.ok(words < 615, `the Help pane stays under 615 words (${words})`);
+  // The budget is a base of 400 words for the pane's own text plus at most 40 words per registered view sentence
+  // (DH-1297): each view adds one Help sentence (DH-1256), so a new view stays within budget by keeping its sentence
+  // to 40 words, and only growth of the fixed text past 400 words fails.
+  assert.deepEqual(helpWordProblems(pane, REGISTERED.map((view) => view.help)), [], 'the Help pane keeps within its word budget');
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
+});
+
+test('the Help word budget is a base plus a cap per view sentence', () => {
+  const sentence = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
+  const pane = (base, helps) => `<div class="help help-inner"><p>${helps.join(' ')}</p><p>${sentence(base)}</p>`;
+  const eleven = Array.from({ length: 11 }, () => `<strong>View</strong> ${sentence(19)}.`);
+  const twelve = [...eleven, sentence(40)];
+  assert.deepEqual(helpWordProblems(pane(400, twelve), twelve), [], 'a 12th view with a 40-word sentence passes');
+  const long = [...eleven, sentence(41)];
+  assert.deepEqual(helpWordProblems(pane(400, long), long), [`view sentence has 41 words, over 40: ${sentence(41)}`], 'a 41-word sentence is reported');
+  assert.deepEqual(helpWordProblems(pane(401, eleven), eleven), ['the pane has 401 words outside the view sentences, over 400'], '401 non-view words are reported');
 });
 
 test('the shell carries its light and dark palettes, visible focus and single-column narrow layout', async (t) => {
@@ -240,14 +251,14 @@ test('the shell carries its light and dark palettes, visible focus and single-co
   assert.equal(await run, 0);
 });
 
-test('the Backlog, Tasks, task and Help pages stay one self-contained document with no outside asset', async (t) => {
+test('the Backlog, Tasks, task, Connections and Help pages stay one self-contained document with no outside asset', async (t) => {
   const box = boxFor('selfcontained');
   const dir = install(backlogFixture(), { name: 'shop' });
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  for (const view of ['backlog', 'tasks', 'task/DH-1', 'decisions', 'workflows', 'help']) {
+  for (const view of ['backlog', 'tasks', 'task/DH-1', 'decisions', 'workflows', 'connections', 'help']) {
     const body = await readAt(new URL(`/p/shop/${view}`, url).toString());
     assert.ok(!/@import/.test(body), `${view}: no @import`);
     assert.ok(!/<link[^>]*rel=["']?stylesheet/i.test(body), `${view}: no linked stylesheet`);
@@ -314,10 +325,19 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   const url = await pageUrl(out);
   const body = await readAt(new URL('/p/shop/backlog', url).toString());
   const needs = body.slice(body.indexOf('<section class="needs-you">'), body.indexOf('</section>', body.indexOf('<section class="needs-you">')));
-  assert.ok(needs.includes('DH-2') && needs.includes('Acceptance'), 'the ACCEPTANCE task waits for acceptance');
-  assert.ok(needs.includes('DH-3') && needs.includes('PO approval'), 'the refined task waits for PO approval');
-  assert.ok(needs.includes('DH-4') && needs.includes('Decision') && needs.includes('Material-Question-Marker'), 'the material question names why it waits');
+  const needsText = needs.replace(/<[^>]+>/g, '');
+  assert.ok(needsText.includes('DH-2 waits for acceptance by the owner: Task 2'), 'the ACCEPTANCE task waits for acceptance');
+  assert.ok(needsText.includes('DH-3 waits for PO approval: Task 3'), 'the refined task waits for PO approval');
+  // DH-1320: a decision item is one sentence naming the task, the question and who answers it.
+  const decision = /<li>(<a class="needs-task"[^>]*>DH-4<\/a>[\s\S]*?)<\/li>/.exec(needs)?.[1] ?? '';
+  assert.equal(decision.replace(/<[^>]+>/g, ''), 'DH-4 waits for a decision from the owner or PO: Material-Question-Marker', 'the decision card is one plain sentence');
   assert.match(needs, /Decisions are made in chat/, 'the page says decisions happen in chat');
+  // DH-1320: the instruction meant for agents is not on the Backlog, Board or Tasks page.
+  for (const route of ['/p/shop/backlog', '/p/shop/board', '/p/shop/tasks', '/p/shop/task/DH-4']) {
+    const page = await readAt(new URL(route, url).toString());
+    assert.ok(page.includes('Material-Question-Marker'), `${route} shows the question`);
+    for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!page.includes(agentText), `${route} has no "${agentText}"`);
+  }
   const detail = await readAt(new URL('/p/shop/task/DH-1', url).toString());
   assert.ok(detail.includes('Detail-Description-Marker &lt;b&gt;bold&lt;/b&gt;'), 'the description is escaped');
   assert.ok(detail.includes('It works'), 'the acceptance criteria render');
@@ -325,6 +345,35 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   assert.ok(detail.includes('Code-Advice-Marker'), 'the code-review advice renders');
   assert.ok(detail.includes('grill') && detail.includes('review'), 'the receipt history renders');
   assert.match(detail, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">\/p\/shop\/task\/DH-1<\/a>/, 'the detail links its stable address');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+// DH-1320: 40 tasks in one stage (IDEA), for the fold of the Backlog's stage groups.
+const ideasFixture = () => snapshot('ui-ideas', () => {
+  const p = setup(0);
+  for (let i = 1; i <= 40; i++) task(p.project, ['new', `Idea ${i}`], { as: 'claude:coord' });
+  return p;
+});
+
+test('a Backlog stage of 40 tasks shows 8 cards and folds 32 behind a toggle, and the ledger hash sits in a toggle', async (t) => {
+  const box = boxFor('fold');
+  const dir = install(ideasFixture(), { name: 'shop' });
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals }));
+  // The page opens on the Overview (DH-1284), so the Backlog is read at its own address.
+  const body = await readAt(new URL('/p/shop/backlog', await pageUrl(out)).toString());
+  const group = /<section class="stage" data-stage="IDEA">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
+  const cards = (html) => (html.match(/<li class="card"/g) ?? []).length;
+  assert.equal(cards(group), 40, 'every task is still on the page');
+  assert.equal(cards(outsideDetails(group)), 8, 'at most 8 task cards show before a toggle');
+  assert.match(group, /<details[^>]*><summary>Show 32 more<\/summary>/, 'the rest fold behind "Show 32 more"');
+  const ledger = readProject(dir).ledger.slice(0, 12);
+  const visible = outsideDetails(body);
+  assert.ok(!visible.includes('Backlog at ledger'), 'the lead does not open with the ledger');
+  assert.ok(!visible.includes(ledger), 'the 12-character ledger hash is not shown outside a toggle');
+  assert.ok(body.includes(ledger), 'the ledger hash is still on the page, inside a toggle');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });

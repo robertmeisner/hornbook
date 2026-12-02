@@ -1,6 +1,9 @@
 // DH-1233: the read-only Metrics view of hb ui. The `hb metrics --json` reader is injected with fixture reports, so no run
 // journal, ledger walk or provider is read; the page itself is a real one over a real harness project, and the console is
-// a fake child process. No network, no browser and no real Archon.
+// a fake child process. No network, no browser and no real Archon. DH-1258: the default report is read at page start, a
+// pending read answers a self-refreshing notice, and each measure table shows five rows with a link to the whole table.
+// DH-1264: the page opens with a dashboard of one cohort, whose model comparison has a read of its own, started by the first
+// request for the dashboard.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
@@ -57,17 +60,37 @@ function fakeReader(answer) {
   return { calls, read };
 }
 
-async function withPage(t, reader, body) {
+async function withPage(t, reader, body, extra = {}) {
   const box = boxFor('metrics');
   const dir = install(fixture(), { name: 'shop' });
   const out = output();
   const signals = new EventEmitter();
-  const done = startUi(t, [dir], optionsFor(box, out, { signals, extra: { metrics: reader.read } }));
+  const done = startUi(t, [dir], optionsFor(box, out, { signals, extra: { metrics: reader.read, ...extra } }));
   const url = await pageUrl(out);
-  try { await body({ at: (rest) => new URL(rest, url).toString() }); } finally { signals.emit('SIGINT'); await done; }
+  try { await body({ at: (rest) => new URL(rest, url).toString(), signals, done }); } finally { signals.emit('SIGINT'); await done; }
 }
 
 const fetchPage = async (url) => { const res = await fetch(url); return { status: res.status, body: await res.text() }; };
+const NOTICE = 'The report is being computed';
+// The read of the dashboard's model comparison: the provider view of the build's implement step in the frontier class.
+const COMPARE = ['--view', 'provider', '--step', 'hornbook-task.implement', '--class', 'frontier'];
+// Requests the address again until its read has settled and the page no longer answers the notice.
+async function ready(url) {
+  for (let i = 0; i < 200; i++) {
+    const page = await fetchPage(url);
+    if (!page.body.includes(NOTICE)) return page;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`${url} still answers the notice`);
+}
+// A reader whose answer waits until the test releases it.
+function heldReader(answer) {
+  const calls = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const read = async (project, args, signal) => { calls.push({ args, signal }); await gate; return answer(args); };
+  return { calls, read, release: () => release() };
+}
 const section = (body, key) => {
   const at = body.indexOf(`<section class="cohort" data-cohort="${key}"`);
   assert.ok(at >= 0, `the view has a section for cohort ${key}`);
@@ -111,7 +134,7 @@ test('cohort case: each measure is shown per model cohort and no pooled total is
     assert.match(body, /<h3>Quality<\/h3>[\s\S]*<h3>Cost<\/h3>/);
     assert.match(body, /<h3>Test time<\/h3>/);
   });
-  assert.deepEqual(reader.calls, [[]], 'the default read asks the command for its default period, once');
+  assert.deepEqual(reader.calls, [[], COMPARE], 'the default read asks the command for its default period, once, and the request starts the comparison read');
 });
 
 test('period case: the current and previous windows sit side by side, named by their UTC bounds, and the address picks the period', async (t) => {
@@ -120,7 +143,9 @@ test('period case: the current and previous windows sit side by side, named by t
     previous: [row('quality.first_pass_builds', OPUS, 0.75)],
   }));
   await withPage(t, reader, async ({ at }) => {
-    const { body } = await fetchPage(at('/p/shop/metrics?since=2026-11-24&until=2026-12-01'));
+    const cold = await fetchPage(at('/p/shop/metrics?since=2026-11-24&until=2026-12-01'));
+    assert.match(cold.body, new RegExp(NOTICE), 'a period not read yet answers the notice first');
+    const { body } = await ready(at('/p/shop/metrics?since=2026-11-24&until=2026-12-01'));
     assert.match(body, /Current period<\/span><span class="period-range">2026-11-24T00:00:00\.000Z to 2026-12-01T00:00:00\.000Z</);
     assert.match(body, /Previous period<\/span><span class="period-range">2026-11-17T00:00:00\.000Z to 2026-11-24T00:00:00\.000Z</);
     const first = rowOf(section(body, OPUS), 'First-pass build rate');
@@ -131,7 +156,8 @@ test('period case: the current and previous windows sit side by side, named by t
     assert.deepEqual(reader.calls.at(-1), ['--since', '2026-11-24', '--until', '2026-12-01']);
     const bad = await fetchPage(at('/p/shop/metrics?since=yesterday'));
     assert.match(bad.body, /<strong>Not shown:<\/strong> since must be a UTC date/);
-    assert.equal(reader.calls.length, 1, 'a malformed period is named and never reaches the command');
+    assert.deepEqual(reader.calls.slice(0, 2), [[], [...COMPARE, '--since', '2026-11-24', '--until', '2026-12-01']], 'the comparison reads the same period');
+    assert.equal(reader.calls.length, 3, 'the start read, the comparison and the period read; a malformed period never reaches the command');
   });
 });
 
@@ -206,7 +232,7 @@ test('missing case: a measure absent or null in one window is named missing with
   });
 });
 
-test('the Metrics address renders for the selected project, escapes the report, names a failed read and keeps one read per address', async (t) => {
+test('the Metrics address renders for the selected project, escapes the report, names a failed read once and keeps one read per address', async (t) => {
   let fail = true;
   const evil = '<b>evil</b>';
   const reader = fakeReader(() => {
@@ -220,13 +246,107 @@ test('the Metrics address renders for the selected project, escapes the report, 
     assert.equal(first.status, 200);
     assert.match(first.body, /<strong>Not shown:<\/strong> hb metrics could not be read: hb metrics exploded/);
     assert.match(first.body, /href="\/p\/shop\/metrics" class="on"/, 'the shell navigation marks Metrics');
-    const second = await fetchPage(at('/p/shop/metrics'));
+    const retry = await fetchPage(at('/p/shop/metrics'));
+    assert.ok(retry.body.includes(NOTICE) && !retry.body.includes('could not be read'), 'a failure is named once; the next request reads again');
+    const second = await ready(at('/p/shop/metrics'));
     assert.ok(!second.body.includes('<b>evil</b>') && !second.body.includes('<i>p</i>'), 'report text is escaped');
     assert.match(second.body, /&lt;b&gt;evil&lt;\/b&gt;/);
     await fetchPage(at('/p/shop/metrics'));
-    assert.equal(reader.calls.length, 2, 'a failed read is retried and a good one is kept');
+    assert.deepEqual(reader.calls, [[], COMPARE, []], 'the failed start read is retried once and the good one is kept; the comparison is read once');
     assert.equal((await fetchPage(at('/p/shop/metrics/nonsense'))).status, 404);
     assert.equal((await fetch(at('/p/shop/metrics'), { method: 'POST' })).status, 405, 'the page offers no action');
+  });
+});
+
+// 1,999 Cost rows split by node and one whole-cohort row, given last, in one cohort; one row in another cohort.
+const bigReport = () => reportOf({
+  current: [
+    ...Array.from({ length: 1999 }, (_, n) => row('step.usd', OPUS, n, { dimensions: { workflow: 'hornbook-task', node: `node-${String(n).padStart(4, '0')}` } })),
+    row('step.usd', OPUS, 77.5),
+    row('quality.first_pass_builds', SONNET, 0.25),
+  ],
+  previous: [],
+});
+
+test('a long table shows five rows, whole-cohort first, says how many it holds and links the whole table', async (t) => {
+  const reader = fakeReader(bigReport);
+  await withPage(t, reader, async ({ at }) => {
+    const { status, body } = await ready(at('/p/shop/metrics'));
+    assert.equal(status, 200);
+    assert.ok(Buffer.byteLength(body) <= 300_000, `the page is at most 300 KB, not ${Buffer.byteLength(body)} bytes`);
+    const opus = section(body, OPUS);
+    const rows = [...opus.matchAll(/<tr><th scope="row">[\s\S]*?<\/tr>/g)].map((m) => m[0]);
+    assert.equal(rows.length, 5, 'the table shows five of its rows');
+    assert.match(rows[0], /<td>whole cohort<\/td><td><strong>77\.5<\/strong>/, 'the whole-cohort row comes first');
+    assert.match(rows[1], /node node-0000/, 'the rest follow in report order');
+    assert.match(opus, /showing 5 of 2000/);
+    assert.match(opus, /<a href="\/p\/shop\/metrics\?cohort=[^"]+&amp;group=Cost">/);
+  });
+});
+
+test('the whole-table link keeps the period and shows every row of that one table and no other cohort table', async (t) => {
+  const reader = fakeReader(bigReport);
+  await withPage(t, reader, async ({ at }) => {
+    const { body } = await ready(at('/p/shop/metrics?since=2026-11-24&until=2026-12-01'));
+    const href = section(body, OPUS).match(/showing 5 of 2000 · <a href="([^"]+)"/)?.[1].replaceAll('&amp;', '&');
+    assert.ok(href, 'the table links its whole table');
+    const link = new URL(href, at('/'));
+    assert.equal(link.searchParams.get('since'), '2026-11-24');
+    assert.equal(link.searchParams.get('until'), '2026-12-01');
+    assert.equal(link.searchParams.get('cohort'), OPUS);
+    assert.equal(link.searchParams.get('group'), 'Cost');
+    const full = await ready(link.toString());
+    assert.equal(full.status, 200);
+    assert.equal([...full.body.matchAll(/<tr><th scope="row">/g)].length, 2000, 'the whole table shows all 2,000 rows');
+    assert.ok(!full.body.includes(`data-cohort="${SONNET}"`), 'no other cohort table is shown');
+    assert.ok(!full.body.includes('showing 5 of'), 'the whole table is not cut');
+    assert.deepEqual(reader.calls, [[], [...COMPARE, '--since', '2026-11-24', '--until', '2026-12-01'], ['--since', '2026-11-24', '--until', '2026-12-01']],
+      'the whole table reuses the period read and starts no comparison read');
+  });
+});
+
+test('starting the page reads the default report once, and the first request shares that read', async (t) => {
+  const reader = fakeReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
+  await withPage(t, reader, async ({ at }) => {
+    assert.deepEqual(reader.calls, [[]], 'the page read the default address when it started');
+    const { body } = await ready(at('/p/shop/metrics'));
+    assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong>0\.5<\/strong>/);
+    assert.deepEqual(reader.calls, [[], COMPARE], 'the first request made no second default read; it started the comparison read');
+  });
+});
+
+test('a request while the read is pending answers at once with a self-refreshing notice, then the report', async (t) => {
+  const reader = heldReader(() => reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] }));
+  await withPage(t, reader, async ({ at }) => {
+    const waiting = await fetchPage(at('/p/shop/metrics'));
+    assert.equal(waiting.status, 200);
+    assert.match(waiting.body, new RegExp(NOTICE));
+    assert.match(waiting.body, /<meta http-equiv="refresh" content="5">/);
+    assert.ok(!waiting.body.includes('data-cohort='), 'no report is shown yet');
+    reader.release();
+    const { body } = await ready(at('/p/shop/metrics'));
+    assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong>0\.5<\/strong>/);
+    assert.deepEqual(reader.calls.map((c) => c.args), [[], COMPARE], 'one default read and the comparison read');
+  });
+});
+
+test('a reader that fails at start leaves the page serving, and the page aborts its reads when it stops', async (t) => {
+  let n = 0;
+  const handed = [];
+  const read = (project, args, signal) => {
+    handed.push(signal);
+    if (n++ === 0) throw new Error('hb metrics refused at start');
+    return reportOf({ current: [row('quality.first_pass_builds', OPUS, 0.5)], previous: [] });
+  };
+  await withPage(t, { read }, async ({ at, signals, done }) => {
+    assert.equal((await fetchPage(at('/p/shop/backlog'))).status, 200, 'the page started and serves');
+    assert.match((await fetchPage(at('/p/shop/metrics'))).body, /could not be read: hb metrics refused at start/);
+    await ready(at('/p/shop/metrics'));
+    assert.equal(handed.length, 3, 'the start read, the comparison read and the retried default read');
+    assert.ok(handed.every((s) => s instanceof AbortSignal && !s.aborted), 'each read gets the page signal, live while it serves');
+    signals.emit('SIGTERM');
+    await done;
+    assert.ok(handed.every((s) => s.aborted), 'the page aborts the signal it handed its reads when it stops');
   });
 });
 
@@ -237,4 +357,156 @@ test('the default reader runs hb metrics --json for the project checkout and nam
   assert.equal(report.projects[0].current.since, '2026-11-24T00:00:00.000Z');
   assert.ok(report.projects[0].previous.rows.every((r) => r.cohort !== undefined), 'rows come tagged by cohort');
   await assert.rejects(readMetrics({ dir }, ['--since', '2026-02-31']), /--since must be a UTC date/);
+  await assert.rejects(readMetrics({ dir }, [], AbortSignal.abort()), { name: 'AbortError' }, 'an aborted signal ends the child');
+});
+
+// ---- the dashboard (DH-1264) ----------------------------------------------------------------------------------------
+
+const HOUR = 3600000;
+const days = (first, values) => values.map((value, i) => ({ day: new Date(Date.parse(first) + i * 86400000).toISOString().slice(0, 10), value, sampleSize: value === null ? 0 : 2 }));
+const stepRow = (cohort, value, dimensions) => row('timing.step.ms', cohort, value, { dimensions });
+// Opus ran most, so it is the default cohort; Sonnet's first-pass row is null. Seven releases fall in the current window
+// and one in the previous one.
+function dashReport() {
+  const report = reportOf({
+    current: [
+      row('runs.count', OPUS, 5), row('runs.count', SONNET, 3), row('runs.count', 'none', 9),
+      row('quality.first_pass_builds', OPUS, 0.64), row('quality.first_pass_builds', OPUS, 0.1, { dimensions: { release: 'r' } }), row('quality.first_pass_builds', SONNET, null),
+      row('quality.review_rounds', OPUS, 1.1), row('quality.review_rounds', OPUS, 3, { dimensions: { release: 'r' } }),
+      row('timing.suite.ms', OPUS, 999000, { dimensions: { tier: 'full', check: 'test' } }), row('timing.suite.ms', 'none', 450000, { dimensions: { tier: 'full', check: 'test' } }),
+      stepRow(OPUS, 120000, { workflow: 'hornbook-task', node: 'review' }), stepRow(OPUS, 600000, { workflow: 'hornbook-task', node: 'implement' }),
+      stepRow(OPUS, 30000, { workflow: 'hornbook-task', node: 'fix' }), stepRow(OPUS, 9e6, { workflow: 'hornbook-groom', node: 'draft' }),
+      stepRow(OPUS, 8e6, { workflow: 'hornbook-task', node: 'implement', release: 'r' }), stepRow(SONNET, 7e6, { workflow: 'hornbook-task', node: 'verify' }),
+    ],
+    previous: [],
+  });
+  const p = report.projects[0];
+  p.current.headline = {
+    [OPUS]: { leadTime: { value: 2.5 * HOUR, sampleSize: 4 }, usdPerTask: { value: 7.1, sampleSize: 4 }, buildDays: days('2026-11-24', [300000, null, 420000, 360000, null, 900000, 480000]) },
+    [SONNET]: { leadTime: { value: null, sampleSize: 0 }, usdPerTask: { value: 3, sampleSize: 1 }, buildDays: days('2026-11-24', [null, null, null, null, null, null, null]) },
+  };
+  p.previous.headline = { [OPUS]: { leadTime: { value: HOUR, sampleSize: 2 }, usdPerTask: { value: 5, sampleSize: 2 }, buildDays: days('2026-11-17', [240000, 250000, null, 260000, 270000, 280000, 290000]) } };
+  p.releases = [{ release: 'hornbook-0.12.299', at: '2026-11-20T10:00:00.000Z' },
+    ...Array.from({ length: 7 }, (_, i) => ({ release: `hornbook-0.12.30${i + 1}`, at: `2026-11-${24 + i}T10:00:00.000Z` }))];
+  return report;
+}
+const provider = (model, effort, firstPass, extra = {}) => ({ ...column(`claude/${model} ${effort}`, firstPass), provider: 'claude', model, effort, ...extra });
+const providerReport = () => viewOf('provider', [
+  provider('claude-opus-5-5', 'high', 0.64, { tokens: { step: { input: { value: 1800000, sampleSize: 5 }, cacheRead: { value: 1, sampleSize: 5 }, output: { value: 60000, sampleSize: 5 } }, run: {} } }),
+  provider('claude-opus-4-9', 'high', 0.5),
+], { class: 'frontier' });
+const dashReader = (compare = providerReport) => fakeReader((args) => (args.includes('--view') ? compare(args) : dashReport()));
+const dash = (body) => body.slice(0, body.indexOf('<h2 class="all-measures">'));
+const tile = (body, label) => {
+  const at = body.indexOf(`<span class="tile-label">${label}</span>`);
+  assert.ok(at >= 0, `the dashboard has the ${label} tile`);
+  return body.slice(at, body.indexOf('</div>', at));
+};
+// Requests the address until neither the report nor the comparison is being computed.
+async function settled(url) {
+  for (let i = 0; i < 200; i++) {
+    const page = await fetchPage(url);
+    if (!page.body.includes('being computed')) return page;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`${url} is still being computed`);
+}
+
+test('dashboard tiles: five labelled tiles of the busiest cohort, each its report row in the stated format, a null as missing', async (t) => {
+  await withPage(t, dashReader(), async ({ at }) => {
+    const { body } = await settled(at('/p/shop/metrics'));
+    const top = dash(body);
+    assert.match(top, /<div class="picker dash-cohort"><span class="picker-name">Cohort<\/span><a [^>]*class="on" aria-current="true">claude\/claude-opus-5-5 · effort high<\/a>/, 'the cohort with the most runs is named');
+    const labels = [...top.matchAll(/<span class="tile-label">([^<]+)<\/span>/g)].map((m) => m[1]);
+    assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Suite time']);
+    const value = (label) => tile(top, label).match(/<span class="tile-value">(.*?)<\/span><span class="meta">/)[1];
+    assert.equal(value('Median lead time'), '2.5 h');
+    assert.equal(value('First-pass build rate'), '64 %', 'the whole-cohort row, not the release row');
+    assert.equal(value('Median review rounds'), '1.1');
+    assert.equal(value('Cost per task'), '$7.10');
+    assert.equal(value('Suite time'), '7.5 min', "the project's full-suite row, not the cohort's build-side one");
+    assert.match(tile(top, 'Suite time'), /the project&#39;s full-suite time/);
+
+    const other = dash((await settled(at(`/p/shop/metrics?cohort=${encodeURIComponent(SONNET)}`))).body);
+    assert.match(other, /class="on" aria-current="true">claude\/claude-sonnet-5-5 · effort medium<\/a>/, '?cohort= names the cohort shown');
+    assert.match(tile(other, 'First-pass build rate'), /<span class="tile-value"><span class="gap">missing<\/span><\/span>/, 'a null row reads missing');
+    assert.match(tile(other, 'Median lead time'), /<span class="gap">missing<\/span>/);
+    assert.ok(!/tile-value">0/.test(other), 'no missing value is shown as zero');
+  });
+});
+
+test('dashboard charts: a line chart with both periods and the five newest release markers, and a bar per build step, longest first', async (t) => {
+  await withPage(t, dashReader(), async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    assert.equal(top.match(/class="line-chart"/g)?.length, 1, 'one line chart');
+    const line = top.slice(top.indexOf('<svg class="line-chart"'), top.indexOf('</svg>', top.indexOf('<svg class="line-chart"')));
+    assert.match(line, /<path class="series current" d="M[^"]+ L[^"]+"\/>/, 'the current period is a solid line');
+    assert.match(line, /<path class="series previous" d="M[^"]+" stroke-dasharray="6 4"\/>/, 'the previous period is dashed');
+    assert.match(top, /Median build time per day[\s\S]*Last 7 days[\s\S]*Previous 7 days/);
+    assert.match(line, />Nov 24</);
+    const marks = [...line.matchAll(/<text class="release-label"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]);
+    assert.deepEqual(marks, ['Release 0.12.303', 'Release 0.12.304', 'Release 0.12.305', 'Release 0.12.306', 'Release 0.12.307']);
+    assert.match(top, /\+2 earlier releases/);
+    assert.ok(!top.includes('0.12.299'), 'a release of the previous window is not marked');
+
+    const bars = top.slice(top.indexOf('<svg class="bar-chart"'), top.indexOf('</svg>', top.indexOf('<svg class="bar-chart"')));
+    assert.match(top, /Median wall time per workflow step/);
+    assert.equal(bars.match(/<rect class="bar"/g)?.length, 3, 'one bar per hornbook-task step row of the cohort');
+    const labels = [...bars.matchAll(/text-anchor="end">([^<]+)<\/text>/g)].map((m) => m[1]);
+    assert.deepEqual(labels, ['implement', 'review', 'fix'], 'longest first');
+    assert.deepEqual([...bars.matchAll(/<text class="value"[^>]*>([^<]+)<\/text>/g)].map((m) => m[1]), ['10 min', '2.0 min', '30 s']);
+  });
+});
+
+test('dashboard comparison: the provider view by effort, a pending read leaves the rest rendered, a failed one reads missing', async (t) => {
+  await withPage(t, dashReader(), async ({ at }) => {
+    const top = dash((await settled(at('/p/shop/metrics'))).body);
+    const block = top.slice(top.indexOf('<section class="dash-panel compare">'));
+    assert.match(block, /<h3>Model comparison<\/h3><p class="subtitle">Frontier class · High effort<\/p>/);
+    assert.match(block, /<th>Model<\/th><th>Pass rate<\/th><th>Review rounds<\/th><th>Time<\/th><th>Tokens<\/th>/);
+    assert.match(block, /<th scope="row">claude\/claude-opus-5-5<\/th><td>64 %<\/td><td>2<\/td><td>2\.0 min<\/td><td>1,860,000<\/td>/);
+    assert.match(block, /claude\/claude-opus-4-9<\/th><td>50 %<\/td>/);
+  });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await withPage(t, dashReader(() => gate.then(providerReport)), async ({ at }) => {
+    const { body } = await ready(at('/p/shop/metrics'));
+    assert.match(body, /Model comparison<\/h3><meta http-equiv="refresh" content="5"><p class="empty">The comparison is being computed/);
+    assert.match(tile(body, 'Cost per task'), /\$7\.10/, 'the tiles render while the comparison is pending');
+    assert.match(body, /class="line-chart"/);
+    assert.match(body, /class="bar-chart"/);
+    release();
+  });
+  await withPage(t, dashReader(() => { throw new Error('hb metrics: provider view refused'); }), async ({ at }) => {
+    const { body } = await settled(at('/p/shop/metrics'));
+    assert.match(body, /Model comparison<\/h3><p class="empty"><span class="gap">missing<\/span> hb metrics could not be read: hb metrics: provider view refused/);
+    assert.match(tile(body, 'Median lead time'), /2\.5 h/, 'the rest of the dashboard stays');
+  });
+});
+
+test('period selector: 14 and 30 days read from the UTC date that many days before tomorrow, 7 is the default read, each read once', async (t) => {
+  const reader = dashReader();
+  await withPage(t, reader, async ({ at }) => {
+    const { body } = await settled(at('/p/shop/metrics?days=14'));
+    const period = ['--since', '2026-11-18', '--until', '2026-12-02'];
+    assert.deepEqual(reader.calls, [[], [...COMPARE, ...period], period], 'the default and the comparison read both get the period');
+    assert.match(body, /<span class="picker-name">Period<\/span><a href="\/p\/shop\/metrics\?days=7">Last 7 days<\/a><a href="\/p\/shop\/metrics\?days=14" class="on"/);
+    assert.match(body, /href="\/p\/shop\/metrics\/provider\?days=14"/, 'the tabs keep the period');
+    await settled(at('/p/shop/metrics?days=14'));
+    await settled(at('/p/shop/metrics?days=7'));
+    assert.deepEqual(reader.calls, [[], [...COMPARE, ...period], period, COMPARE], '7 days sends no period; a second request makes no second read');
+    const bad = await settled(at('/p/shop/metrics?days=9&since=2026-11-24'));
+    assert.match(bad.body, /<strong>Not shown:<\/strong> days must be 7, 14 or 30, not &quot;9&quot;/);
+    assert.match(bad.body, /<span class="on custom">Custom<\/span>/, 'since still works and the selector reads custom');
+    assert.deepEqual(reader.calls.at(-1), ['--since', '2026-11-24']);
+  }, { now: () => new Date('2026-12-01T15:00:00Z') });
+});
+
+test('dashboard: a period with no real cohort says so', async (t) => {
+  const reader = fakeReader((args) => (args.includes('--view') ? providerReport() : reportOf({ current: [row('runs.count', 'none', 2), row('runs.count', 'unknown', 4)], previous: [] })));
+  await withPage(t, reader, async ({ at }) => {
+    const { body } = await settled(at('/p/shop/metrics'));
+    assert.match(body, /<p class="empty">No model cohort ran in this period<\/p>/);
+    assert.ok(!body.includes('class="line-chart"'));
+  });
 });

@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import test from 'node:test';
 import { makeReady, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
-import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
 import { BOARD_STYLE, age, boardView } from '../src/ui-board.mjs';
 import { escapeHtml } from '../src/ui-components.mjs';
 
@@ -56,7 +56,8 @@ test('GET /p/<key>/board shows the stage columns in order, each task in its stag
   for (const c of cols) assert.equal(c.count, c.stage === 'needs-you' ? c.cards.split('<li').length - 1 : c.ids.length, `the ${c.stage} count`);
   assert.deepEqual(at['needs-you'].ids, ['DH-3'], 'the waiting task is in Needs you');
   assert.ok(at['needs-you'].cards.includes('href="/p/shop/task/DH-3"'), 'with its id link');
-  assert.match(at['needs-you'].cards, /<strong>Decision<\/strong> Pick &lt;b&gt;one&lt;\/b&gt;\?/, 'and its reason, escaped');
+  assert.match(at['needs-you'].cards, /<span class="card-title">waits for a decision from the owner or PO: Pick &lt;b&gt;one&lt;\/b&gt;\?<\/span>/, 'and its reason as one sentence, escaped');
+  for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!body.includes(agentText), `the Board has no "${agentText}"`);
   assert.match(at.REFINING.cards, /href="\/p\/shop\/task\/DH-1">DH-1<\/a><span class="age">3d<\/span>/, 'the age comes from the ledger creation date');
   assert.ok(!body.includes('Ages not shown'), 'the date read succeeded');
   signals.emit('SIGINT');
@@ -100,14 +101,14 @@ test('the nav links Board, Help lists it, the Backlog keeps its address, and the
 
 // A fake pinned task read that counts its calls, and a fixed clock.
 const NOW = Date.parse('2026-12-01T12:00:00Z');
-function fake(tasks, created = new Map(), needsYou = []) {
+function fake(tasks, created = new Map(), needsYou = [], ledger = 'abc123') {
   const calls = { read: [], dates: 0 };
   const deps = {
     esc: escapeHtml, now: NOW,
     read: (args) => { calls.read.push(args); return { tasks }; },
     dates: () => { calls.dates += 1; if (created instanceof Error) throw created; return created; },
   };
-  const project = { key: 'shop', name: 'shop', ledger: 'abc123', needsYou };
+  const project = { key: 'shop', name: 'shop', ledger, needsYou };
   return { calls, body: () => boardView(project, deps) };
 }
 
@@ -128,22 +129,41 @@ test('the age reads days, hours or minutes from the ledger date forms, and none 
 
 test('Needs you comes first with one card per waiting item, its id link and reason, and the task stays in its stage', () => {
   const tasks = [{ id: 'DH-1', title: 'One', stage: 'ACCEPTANCE', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'REFINING', ordinal: 2 }];
-  const needs = [{ id: 'DH-2', outcome: 'Decision', result: 'Pick <i>a</i> — settle it' }, { id: 'DH-1', outcome: 'Acceptance', result: 'One' }];
+  const needs = [{ id: 'DH-2', outcome: 'Decision', result: "Pick <i>a</i> — write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made" }, { id: 'DH-1', outcome: 'Acceptance', result: 'One' }];
   const cols = columns(fake(tasks, new Map(), needs).body());
   assert.equal(cols[0].stage, 'needs-you');
   assert.equal(cols[0].count, 2);
   assert.deepEqual(cols[0].ids, ['DH-2', 'DH-1']);
-  assert.ok(cols[0].cards.includes('<strong>Decision</strong> Pick &lt;i&gt;a&lt;/i&gt; — settle it'));
+  assert.ok(cols[0].cards.includes('<span class="card-title">waits for a decision from the owner or PO: Pick &lt;i&gt;a&lt;/i&gt;</span>'), 'a decision card is one sentence');
+  assert.ok(cols[0].cards.includes('<span class="card-title">waits for acceptance by the owner: One</span>'));
+  for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!cols[0].cards.includes(agentText), `no "${agentText}"`);
   assert.deepEqual(cols.find((c) => c.stage === 'ACCEPTANCE').ids, ['DH-1'], 'a waiting task stays in its stage column');
 });
 
-test('Done shows the 10 highest ordinals, newest first, with the total count and an "N more" line', () => {
+test('a column shows its first 8 cards and folds the rest behind "Show N more"; Done lists the highest ordinals first', () => {
   const done = Array.from({ length: 13 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Done ${i + 1}`, stage: 'DONE', ordinal: i + 1 }));
   done.push({ id: 'DH-99', title: 'No ordinal', stage: 'DONE', ordinal: null });
-  const col = columns(fake(done).body()).find((c) => c.stage === 'DONE');
-  assert.deepEqual(col.ids, ['DH-13', 'DH-12', 'DH-11', 'DH-10', 'DH-9', 'DH-8', 'DH-7', 'DH-6', 'DH-5', 'DH-4']);
+  const ready = Array.from({ length: 30 }, (_, i) => ({ id: `DH-${i + 101}`, title: `Ready ${i}`, stage: 'READY', ordinal: i + 101 }));
+  const cols = columns(fake([...done, ...ready]).body());
+  const col = cols.find((c) => c.stage === 'DONE');
+  const shown = (c) => [...outsideDetails(c.cards).matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]);
+  assert.deepEqual(shown(col), ['DH-13', 'DH-12', 'DH-11', 'DH-10', 'DH-9', 'DH-8', 'DH-7', 'DH-6']);
+  assert.deepEqual(col.ids, ['DH-13', 'DH-12', 'DH-11', 'DH-10', 'DH-9', 'DH-8', 'DH-7', 'DH-6', 'DH-5', 'DH-4', 'DH-3', 'DH-2', 'DH-1', 'DH-99'], 'the folded cards follow, newest first');
   assert.equal(col.count, 14, 'the badge counts every DONE task');
-  assert.match(col.cards, /<li class="stage-more">4 more<\/li>$/);
+  assert.match(col.cards, /<details[^>]*><summary>Show 6 more<\/summary>/);
+  const open = cols.find((c) => c.stage === 'READY');
+  assert.equal(shown(open).length, 8, 'an open-work column folds after 8 cards too');
+  assert.equal(open.ids.length, 30);
+  assert.match(open.cards, /<summary>Show 22 more<\/summary>/);
+});
+
+test('the Board lead is plain, with the ledger hash only inside a toggle', () => {
+  const ledger = '0123456789abcdef0123456789abcdef01234567';
+  const body = fake([{ id: 'DH-1', title: 'T', stage: 'IDEA', ordinal: 1 }], new Map(), [], ledger).body();
+  const visible = outsideDetails(body);
+  assert.ok(!visible.includes('Backlog at ledger') && !visible.includes('at ledger'), 'the lead does not name the ledger');
+  assert.ok(!visible.includes(ledger.slice(0, 12)), 'no 12-character ledger hash outside a toggle');
+  assert.ok(body.includes(ledger.slice(0, 12)), 'the hash is inside a toggle');
 });
 
 test('the board makes one task read and one date read for 3 or 30 tasks, and a failed date read leaves cards without ages', () => {

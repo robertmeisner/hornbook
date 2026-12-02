@@ -13,7 +13,11 @@ import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkRun, journalLines, verifyRun, launchEnv, prepareRecovery, prepareRun, runEnv, runWorkflow } from '../src/archon.mjs';
-import { claudeConfig } from '../src/claude-config.mjs';
+import * as claudeConfigModule from '../src/claude-config.mjs';
+
+const { claudeConfig, claudeConfigLine, claudeEnv, folderInForce } = claudeConfigModule;
+// Read through the namespace so the file loads before trustFolder exists (DH-1178's red state is a failing case).
+const trustFolder = (...args) => claudeConfigModule.trustFolder(...args);
 import { builderIdentity } from '../src/build.mjs';
 import { treeHash } from '../src/util.mjs';
 import { launchDetached, recoverRun } from '../src/detach.mjs';
@@ -138,6 +142,99 @@ describe('the folder resolver and the run environment', () => {
       assert.throws(() => runEnv(claudeRelease, { ...ENV, [HB]: value }), (e) => e.message.includes(HB) && e.message.includes(why) && /set HB_CLAUDE_CONFIG_DIR to an existing absolute folder, or unset it/.test(e.message));
     }
   });
+});
+
+// DH-1178: hb's own choice of the default folder leaves CLAUDE_CONFIG_DIR unset, so Claude reads ~/.claude.json, where the
+// person's trust lives; and hb bench trusts its throwaway project in the file Claude reads, then takes only that entry back.
+describe('the default folder and the bench trust entry', () => {
+  // os.homedir() follows HOME, so each case runs under a temporary home and never touches the person's ~/.claude.json.
+  const underHome = (fn) => {
+    const saved = process.env.HOME;
+    const tmpHome = fs.mkdtempSync(path.join(root, 'home-'));
+    fs.mkdirSync(path.join(tmpHome, '.claude'));
+    process.env.HOME = tmpHome;
+    try { return fn(tmpHome); } finally { process.env.HOME = saved; }
+  };
+  const readFile = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+  test('HB_CLAUDE_CONFIG_DIR at the default folder removes CLAUDE_CONFIG_DIR and the credentials; another folder is still set', () => underHome((tmpHome) => {
+    const dir = path.join(tmpHome, '.claude');
+    for (const env of [{ ...ENV, [HB]: dir }, { ...ENV, [HB]: `${dir}${path.sep}` }]) {
+      const config = claudeConfig(claudeRelease.archon, env);
+      assert.deepEqual(config, { dir: env[HB], source: HB });
+      const { env: out, removed } = claudeEnv(config, env);
+      assert.equal('CLAUDE_CONFIG_DIR' in out, false, 'the ambient CLAUDE_CONFIG_DIR is removed too');
+      for (const k of STRIPPED) assert.equal(k in out, false, k);
+      assert.deepEqual(removed, STRIPPED);
+      assert.match(claudeConfigLine(config, removed), new RegExp(`Claude config folder ${dir.replace(/[\\.]/g, '\\$&')}\\${path.sep}? \\(from ${HB}\\)`));
+    }
+    const other = claudeEnv({ dir: WORK, source: HB }, { ...ENV, [HB]: WORK });
+    assert.equal(other.env.CLAUDE_CONFIG_DIR, WORK);
+  }));
+
+  test('the trust entry is added beside the other keys, and the restore takes back only that entry', () => underHome((tmpHome) => {
+    const project = folder('trust-project');
+    const file = path.join(tmpHome, '.claude.json');
+    const before = { numStartups: 3, projects: { '/elsewhere': { hasTrustDialogAccepted: true } } };
+    fs.writeFileSync(file, JSON.stringify(before));
+    const restore = trustFolder({ dir: path.join(tmpHome, '.claude'), source: 'default' }, {}, project);
+    const trusted = readFile(file);
+    assert.equal(trusted.projects[fs.realpathSync(project)].hasTrustDialogAccepted, true);
+    assert.equal(trusted.numStartups, 3);
+    assert.deepEqual(trusted.projects['/elsewhere'], before.projects['/elsewhere']);
+    // Claude Code writes to the file while the arm runs; that write survives the restore.
+    fs.writeFileSync(file, JSON.stringify({ ...trusted, tipsHistory: { a: 1 } }));
+    restore();
+    assert.deepEqual(readFile(file), { ...before, tipsHistory: { a: 1 } });
+  }));
+
+  // The file holds the account, so Claude keeps it private; neither write may widen its mode, and a new one is private.
+  test('the trust and the restore keep the file mode, and a file the trust creates is private', { skip: process.platform === 'win32' }, () => underHome((tmpHome) => {
+    const file = path.join(tmpHome, '.claude.json');
+    const modeOf = () => fs.statSync(file).mode & 0o777;
+    const saved = process.umask(0o022);
+    try {
+      for (const mode of [0o600, 0o640]) {
+        fs.writeFileSync(file, JSON.stringify({ oauthAccount: {}, keep: true }));
+        fs.chmodSync(file, mode);
+        const restore = trustFolder(folderInForce({}), {}, folder(`trust-mode-${mode.toString(8)}`));
+        assert.equal(modeOf(), mode, 'after the trust');
+        restore();
+        assert.equal(modeOf(), mode, 'after the restore');
+      }
+      fs.rmSync(file);
+      trustFolder(folderInForce({}), {}, folder('trust-mode-new'));
+      assert.equal(modeOf(), 0o600, 'a created file');
+    } finally { process.umask(saved); }
+  }));
+
+  test('a file the trust created is deleted by the restore', () => underHome((tmpHome) => {
+    const project = folder('trust-created');
+    const file = path.join(tmpHome, '.claude.json');
+    const restore = trustFolder(folderInForce({}), {}, project);
+    assert.deepEqual(Object.keys(readFile(file).projects), [fs.realpathSync(project)]);
+    restore();
+    assert.equal(fs.existsSync(file), false);
+  }));
+
+  test('the trust is written to the file Claude reads under the arm environment', () => underHome((tmpHome) => {
+    const project = folder('trust-where');
+    const own = folder('trust-own');
+    const key = fs.realpathSync(project);
+    const cases = [
+      ['no folder variable', {}, path.join(tmpHome, '.claude.json')],
+      ['HB_CLAUDE_CONFIG_DIR at the default folder', { [HB]: path.join(tmpHome, '.claude') }, path.join(tmpHome, '.claude.json')],
+      ['HB_CLAUDE_CONFIG_DIR at another folder', { [HB]: own }, path.join(own, '.claude.json')],
+      ['an ambient CLAUDE_CONFIG_DIR', { CLAUDE_CONFIG_DIR: AMBIENT }, path.join(AMBIENT, '.claude.json')],
+    ];
+    for (const [name, env, file] of cases) {
+      const restore = trustFolder(claudeConfig(claudeRelease.archon, env), env, project);
+      assert.equal(readFile(file).projects[key].hasTrustDialogAccepted, true, name);
+      for (const [, , elsewhere] of cases) if (elsewhere !== file) assert.equal(fs.existsSync(elsewhere), false, `${name} wrote ${elsewhere}`);
+      restore();
+      assert.equal(fs.existsSync(file), false, name);
+    }
+  }));
 });
 
 // A project with a claimed DH-1 and an active release whose archon.provider is claude, with the stand-in Archon.

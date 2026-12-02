@@ -38,8 +38,9 @@ function timeOf(value) {
   return null;
 }
 
+// Only a number or a numeric string is a reading: Number() turns null, '', '  ' and false into 0, which would read as 0% used.
 const percent = (value) => {
-  const n = Number(value);
+  const n = typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
   return Number.isFinite(n) ? Math.round(Math.min(100, Math.max(0, n)) * 10) / 10 : null;
 };
 

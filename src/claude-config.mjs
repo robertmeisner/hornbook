@@ -1,7 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { deepseekRelease } from './models.mjs';
+import { readJson } from './util.mjs';
 
 // The one place that decides which Claude config folder (the whole user-level Claude configuration, not only the login)
 // a hb run uses. HB_CLAUDE_CONFIG_DIR is hb's own choice; the ambient CLAUDE_CONFIG_DIR is the person's, and is never
@@ -51,13 +53,53 @@ export function claudeConfig(archon, env) {
 }
 
 // The Archon environment for an applying release whose folder hb chose: that folder and none of CLAUDE_STRIPPED.
-// Any other folder source leaves the environment as it is, the same object.
+// Any other folder source leaves the environment as it is, the same object. hb's choice of the default folder sets no
+// CLAUDE_CONFIG_DIR (an ambient one is removed too): with it set, Claude reads <folder>/.claude.json, not the
+// ~/.claude.json that holds the person's trust, and loads no workflow plugin in an untrusted folder (DH-1178).
 export function claudeEnv(config, env) {
   if (config?.source !== HB_VAR) return { env, removed: [] };
   const out = { ...env, CLAUDE_CONFIG_DIR: config.dir };
+  if (path.resolve(config.dir) === path.join(os.homedir(), '.claude')) delete out.CLAUDE_CONFIG_DIR;
   const removed = CLAUDE_STRIPPED.filter((k) => k in out);
   for (const k of CLAUDE_STRIPPED) delete out[k];
   return { env: out, removed };
+}
+
+// Written whole and renamed over file, keeping its mode (0600 for a new one): the file holds the Claude account.
+function writePrivate(file, data) {
+  const mode = fs.existsSync(file) ? fs.statSync(file).mode & 0o777 : 0o600;
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode });
+  fs.chmodSync(tmp, mode); // the umask may have narrowed it
+  fs.renameSync(tmp, file);
+}
+
+// Marks folder trusted in the Claude config file Claude reads under env (<CLAUDE_CONFIG_DIR>/.claude.json when the run
+// environment sets the variable, else ~/.claude.json), for hb bench's own throwaway project only. Returns the restore:
+// it re-reads the file and takes back only that folder's entry, so what Claude Code wrote meanwhile survives, and it
+// deletes the file only when the trust created it and nothing else is left in it.
+export function trustFolder(config, env, folder) {
+  const dir = set(claudeEnv(config, env).env[AMBIENT_VAR]);
+  const file = path.join(dir ?? os.homedir(), '.claude.json');
+  const key = fs.realpathSync(folder);
+  const created = !fs.existsSync(file);
+  const data = readJson(file, {});
+  const hadProjects = Object.hasOwn(data, 'projects');
+  const had = hadProjects && Object.hasOwn(data.projects, key);
+  const previous = had ? data.projects[key] : undefined;
+  writePrivate(file, { ...data, projects: { ...data.projects, [key]: { ...previous, hasTrustDialogAccepted: true } } });
+  return () => {
+    if (!fs.existsSync(file)) return;
+    const now = readJson(file);
+    const projects = { ...now.projects };
+    if (had) projects[key] = previous;
+    else delete projects[key];
+    const rest = { ...now, projects };
+    if (!hadProjects && !Object.keys(projects).length) delete rest.projects;
+    if (created && !Object.keys(rest).length) fs.rmSync(file);
+    else writePrivate(file, rest);
+  };
 }
 
 // What to add to a missing-variable message when the Claude config folder removed the variable (claudeEnv's `removed`).

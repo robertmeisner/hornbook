@@ -34,7 +34,7 @@ A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats the
 
 - Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json` and stop on blocked or unknown; this is not a reservation.
 - A separate claimant, or a case `hb deliver` cannot handle, uses hb-delivery's fallback route, under actual actors.
-- Receipts are under `receipts/<id>/` on `hb/backlog`, run artifacts under `artifacts/runs/<run-id>/`. Do not edit them; `hb ui` Workflows shows runs and nodes.
+- Receipts are under `receipts/<id>/` on `hb/backlog`, run artifacts under `artifacts/runs/<run-id>/`. Do not edit them; `hb ui` Workflows shows runs and nodes, and a run's page shows its steps, tools, log and artifacts read-only.
 - Never edit generated paths: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/hornbook`, or the active project state folder and lock (normally `.hornbook/` and `hornbook.lock.json`).
 - Work by hand only in an emergency the harness cannot handle (a refusal the task itself must fix, a missing workflow, an outage), after `hb task lesson <text> --task <id> --as <you>` records the block.
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give its person steps to the person.
@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.305`.
-- Lock fingerprint: `1c03d0f2ae60a941cd08103f1ba5dcd751d4e15ca46c45f4800e878fabae69c7`.
-- Builder version: `0.12.305`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.308`.
+- Lock fingerprint: `70326a1a3bdc3903e93a1e2a2130197b7be136304786137bf7fdc9fe88d25355`.
+- Builder version: `0.12.308`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -89,9 +89,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-49aa0390029b, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-1950fc3a1343, enabled.
-- `backlog`: backlog, version local-c1987f2e73c2, enabled.
-- `delivery`: plugin, version local-31462362e348, enabled.
-- `workflows`: workflows, version local-6a376ecfcacc, enabled.
+- `backlog`: backlog, version local-ab396d99ce6b, enabled.
+- `delivery`: plugin, version local-887e4d7bf932, enabled.
+- `workflows`: workflows, version local-ba059dc22c7e, enabled.
 - `authoring`: skills, version local-648d4ba280ae, enabled.
 
 ### Workflows

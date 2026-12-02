@@ -140,7 +140,7 @@ function handler(state) {
       const ctx = { consoleUrl: state.consoleUrl, legacy: state.consoleLegacy, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits };
       const running = runningCount(state);
       for (const view of state.views) {
-        const body = await view.route({ project, parts, query: url.searchParams, ctx, metrics: state.metrics, setup: state.setup, named: state.named, views: state.views, projects });
+        const body = await view.route({ project, parts, query: url.searchParams, ctx, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects });
         if (typeof body === 'string') return send(res, 200, shell(projects, project, view.id, body, { consoleUrl: state.consoleUrl, views: state.views, pagePort: port, running: await running, all }), method);
       }
       return send(res, 404, '<!doctype html><p>Not found.</p>', method);
@@ -171,13 +171,15 @@ export async function openUi(named = [], options = {}) {
   // only when no project can be read.
   let healthy = 0;
   const now = options.now ?? (() => new Date());
+  // Reads a view starts (at load or for a request) end when the page stops.
+  const reads = new AbortController();
   for (const project of projects) {
     try { loadProject(project, now().toISOString()); healthy += 1; } catch (e) { project.error = e.message; }
-    for (const view of views) view.load?.(project);
+    for (const view of views) view.load?.(project, { metrics, signal: reads.signal });
   }
-  if (!healthy) throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
+  if (!healthy) { reads.abort(); throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n')); }
   const byKey = new Map(projects.map((project) => [project.key, project]));
-  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, countMs, running: null, setup, views };
+  const state = { projects, byKey, named, pagePort: 0, consoleUrl: null, consoleLegacy: false, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, countMs, running: null, setup, views };
   const started = [];
   const pageRecords = [];
   let page = null;
@@ -192,6 +194,7 @@ export async function openUi(named = [], options = {}) {
     if (ended) return;
     ended = true;
     off();
+    reads.abort();
     // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
     for (const file of pageRecords.splice(0)) {
       try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }

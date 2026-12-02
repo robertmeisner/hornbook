@@ -35,6 +35,7 @@ what we changed, why, the before → after pass rate and median wall time taken 
 - `hb brief` and `hb doctor` show each subscription account's quota used, remaining share and reset, warn at 80% and 95% used, and `hb pump` paces new runs to last until the reset. See [subscription quota](docs/guide.md#subscription-quota).
 - With provider profiles, `hb brief` and `hb doctor` also show which approved profiles are ready (ready, unavailable or unknown, from bounded local checks that never sign in or start a run) and when a route that reached its limit is expected back. `hb runs report` adds a table by recorded profile, and `docs/costs-profiles.md` can hold cost by release and profile. See [provider profiles](docs/guide/models.md).
 - `hb brief` and `hb report` show the open integration lane with its stage, each refused landing with its code, and how long each of them and each run waiting to be recorded has waited for the coordinator. See [runs](docs/guide/runs.md).
+- `hb watch --as <you>` waits until something new needs the coordinator (an ended run, a decision wait, a lane stage change or a refused landing), prints it as a `NEEDS COORDINATOR:` line and exits, so a host that wakes on a finished background command wakes the coordinator. See [runs](docs/guide/runs.md).
 - One command, `hb`, to set it up, run the work and keep the harness up to date.
 
 ## How work moves

@@ -74,9 +74,10 @@ export function assignKeys(projects) {
 // Refreshes the project's ledger and takes one pinned revision from `hb task report --json`; the views read that
 // revision through the same verified script (src/ui-reads.mjs). `now` (the page clock, ISO) sets the report's 24-hour window, whose
 // accepted tasks are the Overview's Landed today. The first project's engine and home still choose the console.
-export function loadProject(project, now) {
+// `fetched` (DH-1324) gets the fetched ledger tip before the report read, so the page's reader builds its model meanwhile.
+export function loadProject(project, now, fetched) {
   verifyScript(project);
-  fetchLedger(project.dir, runRoute(project.dir));
+  fetched?.(fetchLedger(project.dir, runRoute(project.dir)));
   const report = readSync(project, ['report', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   project.ledger = report.ledger;

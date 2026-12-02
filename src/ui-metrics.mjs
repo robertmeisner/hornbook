@@ -1,5 +1,6 @@
 // DH-1233: the read-only Metrics view of hb ui. It renders what `hb metrics --json` reports for the selected project and
-// computes nothing: every value, sample size, coverage and source is shown as the report gives it. Measures are grouped by
+// computes no measure: every value, sample size, coverage and source is shown as the report gives it. The one comparison it
+// makes (DH-1390) sets two reported values side by side for one direction word: lower, higher or same. Measures are grouped by
 // model cohort (provider, model, class and thinking effort) and never pooled across cohorts; the current window sits beside
 // the previous one. The three cross-cohort comparisons (`hb metrics --view ...`, DH-1176) are separate, labelled addresses.
 // A missing measure is named as missing with its coverage, never shown as zero. DH-1258: the default report is read in the
@@ -7,7 +8,9 @@
 // kept until the page restarts, and a page whose read is pending answers at once with a notice that refreshes itself.
 // A measure table shows at most five rows, with a link to the address that shows the whole table. DH-1264: the page opens
 // with a dashboard of one model cohort (a Period selector, five headline tiles, a build-time line chart, a step-time bar
-// chart and a model comparison) read from the same default report and `headline`, with every measure table below it.
+// chart and a model comparison) read from the same default report and `headline`. DH-1390: the dashboard answers five
+// questions (faster, cheaper, passing first time, where the time goes, which cohort did the work), and the measure tables
+// below it sit in one closed fold for the shown cohort only; a cohort with no runs in the period is left out.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { MODEL_CLASSES } from './model-classes.mjs';
@@ -120,6 +123,7 @@ const GROUPS = [
   ['Runs', (id) => id === 'runs.count'],
 ];
 
+const SPECIAL = ['unknown', 'mixed', 'none'];
 const scopeOf = (row) => {
   const dims = Object.entries(row.dimensions ?? {}).map(([k, v]) => `${k} ${v ?? 'unattributed'}`);
   if (row.size !== undefined) dims.push(`size ${row.size}`);
@@ -179,7 +183,7 @@ const sourcesLine = (coverage) => {
 
 // `params` is the address's period; with `only` ({ cohort, group }) the view shows that one table in full. `dashboard` is
 // the markup that opens the page above every measure table.
-function defaultView(project, report, params, only, dashboard = () => '') {
+function defaultView(project, report, params, only, dashboard = () => '', asked = null) {
   const p = report.projects?.[0];
   if (!p || !report.measures) return problems(['the report names no project or no measures']);
   const keys = [...new Set([...(p.current?.rows ?? []), ...(p.previous?.rows ?? [])].map((r) => r.cohort).filter((k) => k !== undefined))];
@@ -188,14 +192,15 @@ function defaultView(project, report, params, only, dashboard = () => '') {
     if (!keys.includes(only.cohort) || !GROUPS.some(([name]) => name === only.group)) return problems([`the report holds no ${only.group} table for cohort ${only.cohort}`]);
     return `<div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>${cohortSection(report, p, only.cohort, full, only.group)}`;
   }
-  const special = ['unknown', 'mixed', 'none'];
-  keys.sort((a, b) => special.includes(a) - special.includes(b) || special.indexOf(a) - special.indexOf(b) || (a < b ? -1 : 1));
+  // The fold shows the dashboard's cohort, or a group (none, unknown, mixed) the address asks for and the report holds.
+  const shown = SPECIAL.includes(asked) && keys.includes(asked) ? asked : dashCohort(p, asked);
   const change = p.cohortChange ?? {};
   const list = (items) => (items?.length ? items.map((k) => `<code>${esc(k)}</code>`).join(', ') : 'none');
-  return `${dashboard(p)}<h2 class="all-measures">All measures</h2><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
+  const title = shown ? cohortLabel(shown, p.cohorts?.find((c) => c.key === shown)).title : null;
+  return `${dashboard(p)}<h2 class="all-measures">Measures</h2><details class="measures-fold"><summary>${title ? `Measure tables for ${esc(title)}` : 'Measure tables'}</summary><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
 <p class="stable">Cohorts only in the current period: ${list(change.onlyCurrent)}. Only in the previous period: ${list(change.onlyPrevious)}.</p>
 ${sourcesLine(p.coverage)}
-${keys.map((k) => cohortSection(report, p, k, full)).join('') || '<p class="empty">Neither period holds a measure.</p>'}
+${shown ? cohortSection(report, p, shown, full) : '<p class="empty">No cohort ran in this period.</p>'}</details>
 <p class="chat-note">Tool-call and component measures are left to <code>hb metrics</code>.</p>`;
 }
 
@@ -282,28 +287,47 @@ const isWhole = (r) => !Object.keys(r.dimensions ?? {}).length && r.size === und
 const dayLabel = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const panel = (cls, title, body) => `<section class="dash-panel ${cls}"><h3>${esc(title)}</h3>${body}</section>`;
 
-// The address's cohort, else the real cohort with the most runs in the current window, ties by key order.
+// The real cohorts (those the report lists) that ran in the current window, most runs first, ties by key order, each with its whole-cohort
+// `runs.count` value (null when the report gives none). A cohort ran when the window holds a row for it and its
+// `runs.count` row is neither 0 nor null; a cohort with rows but no `runs.count` row counts as having run.
+function ranCohorts(p) {
+  const rows = p.current?.rows ?? [];
+  const keys = (p.cohorts ?? []).map((c) => c.key).filter((k) => !SPECIAL.includes(k) && rows.some((r) => r.cohort === k));
+  return keys.flatMap((key) => {
+    const count = rows.find((r) => r.measureId === 'runs.count' && r.cohort === key && isWhole(r));
+    return count && (count.value === 0 || count.value == null) ? [] : [{ key, runs: count?.value ?? null }];
+  }).sort((a, b) => (b.runs ?? 0) - (a.runs ?? 0) || (a.key < b.key ? -1 : 1));
+}
+
+// The address's cohort when it ran, else the cohort that ran most.
 function dashCohort(p, asked) {
-  if (asked && p.cohorts?.some((c) => c.key === asked)) return asked;
-  const counts = (p.current?.rows ?? []).filter((r) => r.measureId === 'runs.count' && isWhole(r) && r.cohort !== undefined && !['unknown', 'mixed', 'none'].includes(r.cohort));
-  counts.sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || (a.cohort < b.cohort ? -1 : 1));
-  return counts[0]?.cohort ?? null;
+  const ran = ranCohorts(p);
+  return ran.some((c) => c.key === asked) ? asked : ran[0]?.key ?? null;
+}
+
+// The one comparison the page makes: two reported values set side by side for one direction word.
+function finding(now, before, format) {
+  const [a, b] = [now?.value, before?.value];
+  const word = known(a) && known(b) ? (a < b ? 'lower' : a > b ? 'higher' : 'same') : null;
+  return `<span class="finding">${shown(a, format)} now, ${shown(b, format)} before${word ? ` · ${word}` : ''}</span>`;
 }
 
 function tiles(p, key) {
   const now = p.current ?? {};
   const h = now.headline?.[key] ?? {};
-  const row = (id) => (now.rows ?? []).find((r) => r.measureId === id && r.cohort === key && isWhole(r));
+  const was = p.previous?.headline?.[key] ?? {};
+  const row = (id, w = now) => (w.rows ?? []).find((r) => r.measureId === id && r.cohort === key && isWhole(r));
   // The project's own full-suite row (lane and integration runs), never a model cohort's build-side row.
   const suite = (now.rows ?? []).find((r) => r.measureId === 'timing.suite.ms' && r.cohort === 'none' && r.dimensions?.tier === 'full' && r.dimensions?.check === 'test' && Object.keys(r.dimensions).length === 2);
+  // [label, current, format, note, question, previous]: three tiles answer a question against the previous period.
   const list = [
-    ['Median lead time', h.leadTime, 'duration'],
-    ['First-pass build rate', row('quality.first_pass_builds'), 'rate'],
+    ['Median lead time', h.leadTime, 'duration', null, 'Are builds faster?', was.leadTime],
+    ['First-pass build rate', row('quality.first_pass_builds'), 'rate', null, 'Do more pass first time?', row('quality.first_pass_builds', p.previous ?? {})],
     ['Median review rounds', row('quality.review_rounds'), 'rounds'],
-    ['Cost per task', h.usdPerTask, 'usd'],
+    ['Cost per task', h.usdPerTask, 'usd', null, 'Are they cheaper?', was.usdPerTask],
     ['Suite time', suite, 'duration', suite ? "the project's full-suite time" : 'no full-suite run was recorded'],
   ];
-  return `<div class="dash-tiles">${list.map(([name, stat, format, note]) => `<div class="tile"><span class="tile-label">${esc(name)}</span><span class="tile-value">${shown(stat?.value, format)}</span><span class="meta">${esc(note ?? `sample ${stat?.sampleSize ?? 0}`)}</span></div>`).join('')}</div>`;
+  return `<div class="dash-tiles">${list.map(([name, stat, format, note, question, before]) => `<div class="tile">${question ? `<span class="tile-question">${esc(question)}</span>` : ''}<span class="tile-label">${esc(name)}</span><span class="tile-value">${shown(stat?.value, format)}</span><span class="meta">${esc(note ?? `sample ${stat?.sampleSize ?? 0}`)}</span>${question ? finding(stat, before, format) : ''}</div>`).join('')}</div>`;
 }
 
 // A series as path segments; a day without a value breaks the line.
@@ -342,7 +366,8 @@ function lineChart(p, key) {
 function barChart(p, key) {
   const rows = (p.current?.rows ?? []).filter((r) => r.measureId === 'timing.step.ms' && r.cohort === key && known(r.value) && r.dimensions?.workflow === 'hornbook-task'
     && Object.keys(r.dimensions).length === 2 && Object.hasOwn(r.dimensions, 'node')).sort((a, b) => b.value - a.value).slice(0, 6);
-  if (!rows.length) return panel('bars', 'Median wall time per workflow step', '<p class="empty">No step time reported</p>');
+  const question = '<p class="question">Where does the time go?</p>';
+  if (!rows.length) return panel('bars', 'Median wall time per workflow step', `${question}<p class="empty">No step time reported</p>`);
   // Each step name on its own line above its bar, so a long name is never cut by a fixed label column.
   const [W, V, gap] = [560, 80, 44];
   const max = rows[0].value || 1;
@@ -350,7 +375,23 @@ function barChart(p, key) {
     const w = Math.max(1, ((W - V) * r.value) / max).toFixed(1);
     return `<text class="axis" x="0" y="${i * gap + 14}">${esc(r.dimensions.node)}</text><rect class="bar" x="0" y="${i * gap + 20}" width="${w}" height="18" rx="3"/><text class="value" x="${(Number(w) + 6).toFixed(1)}" y="${i * gap + 33}">${esc(duration(r.value))}</text>`;
   }).join('');
-  return panel('bars', 'Median wall time per workflow step', `<svg class="bar-chart" viewBox="0 0 ${W} ${rows.length * gap + 6}" role="img" aria-label="Median wall time per workflow step">${bars}</svg>`);
+  const longest = `<p class="finding">Longest step: ${esc(rows[0].dimensions.node)}, ${esc(duration(rows[0].value))}.</p>`;
+  return panel('bars', 'Median wall time per workflow step', `${question}${longest}<svg class="bar-chart" viewBox="0 0 ${W} ${rows.length * gap + 6}" role="img" aria-label="Median wall time per workflow step">${bars}</svg>`);
+}
+
+// One bar per cohort that ran, each its own run count; no total across cohorts is drawn.
+function cohortChart(p) {
+  const ran = ranCohorts(p);
+  const name = (key) => cohortLabel(key, p.cohorts?.find((c) => c.key === key)).title;
+  const [W, V, gap] = [560, 80, 44];
+  const max = Math.max(1, ...ran.map((c) => c.runs ?? 0));
+  const bars = ran.map((c, i) => {
+    const w = Math.max(1, ((W - V) * (c.runs ?? 0)) / max).toFixed(1);
+    return `<text class="axis" x="0" y="${i * gap + 14}">${esc(name(c.key))}</text><rect class="cohort-bar" x="0" y="${i * gap + 20}" width="${w}" height="18" rx="3"/><text class="value" x="${(Number(w) + 6).toFixed(1)}" y="${i * gap + 33}">${c.runs === null ? 'missing' : esc(c.runs)}</text>`;
+  }).join('');
+  const top = ran[0];
+  const line = known(top?.runs) ? `<p class="finding">Most runs: ${esc(name(top.key))} (${esc(top.runs)}).</p>` : '<p class="finding">The report gives no run count.</p>';
+  return panel('cohorts', 'Which cohort did the work?', `${line}<svg class="cohort-chart" viewBox="0 0 ${W} ${ran.length * gap + 6}" role="img" aria-label="Runs per cohort">${bars}</svg>`);
 }
 
 // The `provider` view of the build's implement step in the frontier class, one table per effort, at most five rows each.
@@ -384,19 +425,19 @@ function dashboard(project, p, when, asked, compare) {
   if (!key) return `<p class="empty">No model cohort ran in this period</p>${compare}`;
   // The cohort shown is named; the other real cohorts the address can pick, and the raw key, wait behind a closed toggle.
   const link = (c) => `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}>${esc(cohortLabel(c.key, c).title)}</a>`;
-  const others = (p.cohorts ?? []).filter((c) => c.key !== key && !['unknown', 'mixed', 'none'].includes(c.key));
+  const others = ranCohorts(p).filter((c) => c.key !== key).map((c) => p.cohorts?.find((e) => e.key === c.key) ?? { key: c.key });
   const keyLine = `<p class="cohort-key"><code>${esc(key)}</code></p>`;
   const more = others.length
     ? `<details class="cohort-more"><summary>Other cohorts (${others.length})</summary><div class="cohort-links">${others.map(link).join('')}</div>${keyLine}</details>`
     : `<details class="cohort-more"><summary>Cohort key</summary>${keyLine}</details>`;
-  return `<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div>${tiles(p, key)}<div class="dash-charts">${lineChart(p, key)}${barChart(p, key)}</div>${compare}`;
+  return `<div class="picker dash-cohort"><span class="picker-name">Cohort</span>${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div>${tiles(p, key)}<div class="dash-charts">${lineChart(p, key)}${barChart(p, key)}</div>${cohortChart(p)}${compare}`;
 }
 
 async function metricsPage(project, query, read, signal, now) {
   const when = periodOf(query, now);
   const head = (body) => `<h1>Metrics</h1>
 <p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period.</p>
-${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes nothing.</p>
+${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same.</p>
 <p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. A report is read once and kept until the page restarts.</p>`)}
 ${tabs(project.key, when.params, '')}${periodPicker(project.key, when)}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
@@ -406,7 +447,7 @@ ${tabs(project.key, when.params, '')}${periodPicker(project.key, when)}${problem
   const entry = cached(project, read, when.args, signal);
   if (!entry.done) return head(`${REFRESH}<p class="empty">The report is being computed; this page refreshes itself.</p>`);
   const got = outcome(entry);
-  return head(got.problem ? problems([got.problem]) : defaultView(project, got.value, when.params, only, (p) => dashboard(project, p, when, query.get('cohort'), comparison(compare))));
+  return head(got.problem ? problems([got.problem]) : defaultView(project, got.value, when.params, only, (p) => dashboard(project, p, when, query.get('cohort'), comparison(compare)), query.get('cohort')));
 }
 
 const STYLE = `
@@ -476,6 +517,10 @@ p.source{margin:10px 0 0;font-size:12px;color:var(--muted)}
 .dash-panel .axis,.dash-panel .value{fill:var(--muted)}
 .bar-chart .bar{fill:var(--accent)}
 .all-measures{margin:22px 0 12px;font-size:18px}
+.measures-fold>summary{cursor:pointer;margin:0 0 12px;font-weight:600}
+.tile-question,.dash-panel .question{margin:0;font-size:14px;font-weight:650}
+.finding{margin:0;font-size:13px;color:var(--muted)}
+.cohort-chart .cohort-bar{fill:var(--accent)}
 table.metrics.compare{min-width:0;table-layout:auto}
 `;
 

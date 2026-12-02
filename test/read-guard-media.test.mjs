@@ -108,7 +108,7 @@ test('an image over 3.5 MB', { skip: noFfmpeg }, () => {
 });
 
 test('frames from a video', { skip: noFfmpeg }, () => {
-  const video = lavfi('clip.mp4', 'testsrc=size=1280x720:rate=10', '-t', '10', '-pix_fmt', 'yuv420p');
+  const video = lavfi('clip.mp4', 'color=c=green:size=1280x720:rate=2', '-t', '10', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast');
   const res = spawnSync(process.execPath, [frames, video], { encoding: 'utf8', windowsHide: true, env: { ...process.env, ...mediaEnv } });
   assert.equal(res.status, 0, res.stderr);
   const paths = res.stdout.trim().split('\n');

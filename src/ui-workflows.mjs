@@ -103,7 +103,7 @@ const samePath = (a, b) => {
 export async function liveRuns(project, ctx, journal) {
   const live = { runs: [], omitted: [], other: 0, unavailable: [], legacy: false, codebases: [], reader: null };
   if (ctx.legacy) { live.legacy = true; return live; }
-  if (!ctx.consoleUrl) { live.unavailable.push({ source: 'Archon console', reason: 'it did not answer when the page started' }); return live; }
+  if (!ctx.consoleUrl) { live.unavailable.push({ source: 'Archon console', reason: "no console is running; the sidebar's Archon console link starts it" }); return live; }
   const reader = consoleReader(ctx.consoleUrl, ctx);
   live.reader = reader;
   const fail = (source, e) => { live.unavailable.push({ source, reason: e.message }); return live; };

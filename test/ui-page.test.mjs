@@ -11,7 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { advance, git, makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { runObject, stubArchon } from './ui-workflow-helpers.mjs';
+import { openConsole, runObject, stubArchon } from './ui-workflow-helpers.mjs';
 import { boxFor, fakeConsole, fakeEnd, helpWordProblems, install, optionsFor, output, outsideDetails, pageUrl, readAt, readPage, startUi, until } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -97,7 +97,8 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   const ended = [];
   const cons = fakeConsole();
   const remoteBefore = git(p.remote, 'rev-parse', 'hb/backlog');
-  const run = startUi(t, [dir], optionsFor(box, out, { signals, ended, cons }));
+  // DH-1335: no console answers and none is started at page start.
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, ended, cons, extra: { health: async () => null } }));
   const url = await pageUrl(out);
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   const pagePort = Number(new URL(url).port);
@@ -117,7 +118,11 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
   // DH-1259: the nav reads Backlog, Documents and Metrics; Help moved to the sidebar footer. DH-1261 adds Board.
   assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/backlog"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/metrics">[^<]*<svg[\s\S]*Metrics<\/a>[\s\S]*<\/nav>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Backlog, Documents and Metrics, and Help follows it');
-  assert.ok(body.includes('http://127.0.0.1:6600/'), 'the Archon console is linked');
+  const shopBody = await readAt(new URL('/p/shop/backlog', url).toString());
+  assert.equal(cons.calls.length, 0, 'the page starts no Archon console by itself');
+  const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(shopBody)?.[1] ?? '';
+  assert.ok(foot.includes('href="/p/shop/open/console"'), 'the Archon console link is the open route');
+  assert.ok(!/unavailable/i.test(foot), 'the footer says nothing is unavailable');
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
   assert.match(body, /MIT License/i);
@@ -127,7 +132,7 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   assert.ok(!fs.existsSync(path.join(dir, 'backlog', 'unrelated-write')), 'nothing is written into the backlog checkout');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
-  assert.ok(ended.includes(cons.calls[0].child), 'the console this command started was ended');
+  assert.deepEqual(ended, [], 'no console was started, so none is ended');
   assert.equal(fs.existsSync(statePath(dir, 'ui-page.json')), false, 'the page start record goes when the command stops');
 });
 
@@ -426,7 +431,8 @@ test('the page serves when the console never answers, reports an unreadable ledg
   const run = startUi(t, [healthy, broken], optionsFor(box, out, { signals, extra: { health: async () => null } }));
   const url = await pageUrl(out);
   const landing = await readPage(url);
-  assert.ok(landing.includes('Archon console unavailable'), 'a console that never answers is named unavailable');
+  assert.ok(!/unavailable/i.test(/<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(landing)?.[1] ?? ''), 'the footer names nothing unavailable');
+  assert.ok(landing.includes('href="/p/shop/open/console"'), 'the console link is the open route');
   assert.ok(landing.includes('lab cannot be read'), 'the All projects Overview names the unreadable project');
   const body = await readAt(new URL('/p/shop/backlog', url).toString());
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the healthy project is served');
@@ -564,6 +570,8 @@ test('Ctrl+C closes the page, removes the start record and ends a console it sta
   const run = startUi(t, [dir], optionsFor(box, out, { signals, ended, cons }));
   const url = await pageUrl(out);
   await readPage(url);
+  assert.equal(cons.calls.length, 0, 'no console starts with the page');
+  assert.equal(await openConsole(url, 'solo'), 'http://127.0.0.1:6600/', 'the open route starts the console and redirects to it');
   assert.equal(cons.calls.length, 1, 'a console this command started is used');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -585,8 +593,8 @@ test('a live recorded console is linked, left running and reported stale', async
     archonHome, health: async (port) => (port === 6601 ? { version: '0.13.2' } : null),
   } }));
   const url = await pageUrl(out);
-  const body = await readPage(url);
-  assert.ok(body.includes('href="http://127.0.0.1:6601/"'), 'the recorded live console is linked');
+  await readPage(url);
+  assert.equal(await openConsole(url), 'http://127.0.0.1:6601/', 'the open route redirects to the recorded live console');
   assert.equal(cons.calls.length, 0, 'a live recorded console is not started again');
   assert.ok(out.noted.some((l) => /restart-required .*running Archon 0\.13\.2, pinned 0\.14\.0; restart required/.test(l)), out.noted.join('\n'));
   signals.emit('SIGTERM');
@@ -606,7 +614,10 @@ test('the console follows the selected engine home, records its identity and for
   const run = startUi(t, [first, second], optionsFor(box, out, { signals, cons, ended, consolePort: async () => 6604, extra: {
     archonHome: base, health: async (port) => (port === 6604 ? { version: '0.17.1' } : null),
   } }));
-  await readPage(await pageUrl(out));
+  const url = await pageUrl(out);
+  await readPage(url);
+  assert.equal(cons.calls.length, 0, 'no console starts with the page');
+  assert.equal(await openConsole(url, 'candidate'), 'http://127.0.0.1:6604/');
   assert.equal(cons.calls.length, 1);
   assert.equal(cons.calls[0].cmd, toolPath('archon', archonTool('0.17.1')), 'the active release pinned Archon binary starts');
   assert.deepEqual(cons.calls[0].args, ['serve', '--port', '6604']);
@@ -642,7 +653,9 @@ test('the legacy flag starts the legacy engine against the base home', async (t)
   const run = startUi(t, [dir], optionsFor(box, out, { signals, cons, consolePort: async () => 6608, extra: {
     archonHome: base, legacyConsole: true, health: async (port) => (port === 6608 ? { version: '0.14.0' } : null),
   } }));
-  await readPage(await pageUrl(out));
+  const url = await pageUrl(out);
+  await readPage(url);
+  assert.equal(await openConsole(url, 'candidate'), 'http://127.0.0.1:6608/');
   assert.equal(cons.calls[0].cmd, toolPath('archon', archonTool('0.14.0')), 'the legacy engine starts, not the selected one');
   assert.deepEqual(cons.calls[0].args, ['serve', '--port', '6608']);
   assert.equal(cons.calls[0].opts.env.ARCHON_HOME, base, '--legacy-console opens the base home');
@@ -662,8 +675,9 @@ test("Archon's own server.json names a live console when the project records non
   const run = startUi(t, [dir], optionsFor(box, out, { signals, ended, cons, extra: {
     archonHome, health: async (port) => (port === 6602 ? { version: '0.14.0' } : null),
   } }));
-  const body = await readPage(await pageUrl(out));
-  assert.ok(body.includes('href="http://127.0.0.1:6602/"'), "the server.json console is linked");
+  const url = await pageUrl(out);
+  await readPage(url);
+  assert.equal(await openConsole(url, 'server'), 'http://127.0.0.1:6602/', 'the open route redirects to the server.json console');
   assert.equal(cons.calls.length, 0, 'a live server.json console is not started again');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -684,11 +698,10 @@ test('a console recorded in the other engine home is not reused, and the legacy 
   const run = startUi(t, [dir], optionsFor(box, out, { signals, cons, ended, consolePort: async () => 6606, extra: {
     archonHome: base, health: async (port) => ([6605, 6606].includes(port) ? { version: '0.14.0' } : null),
   } }));
-  const body = await readPage(await pageUrl(out));
-  assert.ok(!body.includes('href="http://127.0.0.1:6605/"'), 'the console recorded in the legacy home is not the selected one');
+  const url = await pageUrl(out);
+  assert.equal(await openConsole(url, 'switched'), 'http://127.0.0.1:6606/', 'the console recorded in the legacy home is not the selected one; the started one is');
   assert.equal(cons.calls.length, 1, 'a console is started for the selected engine and home');
   assert.equal(cons.calls[0].opts.env.ARCHON_HOME, candidateHome);
-  assert.ok(body.includes('href="http://127.0.0.1:6606/"'), 'the page links the console it started');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
   assert.deepEqual(ended, [cons.calls[0].child]);
@@ -701,8 +714,7 @@ test('a console recorded in the other engine home is not reused, and the legacy 
   const legacyRun = startUi(t, [dir], optionsFor(box, legacyOut, { signals: legacySignals, cons: legacyCons, ended: legacyEnded, extra: {
     archonHome: base, legacyConsole: true, health: async (port) => (port === 6605 ? { version: '0.14.0' } : null),
   } }));
-  const legacyBody = await readPage(await pageUrl(legacyOut));
-  assert.ok(legacyBody.includes('href="http://127.0.0.1:6605/"'), 'the legacy console this project started is reused on request');
+  assert.equal(await openConsole(await pageUrl(legacyOut), 'switched'), 'http://127.0.0.1:6605/', 'the legacy console this project started is reused on request');
   assert.equal(legacyCons.calls.length, 0, 'no new console is started for the legacy route');
   legacySignals.emit('SIGINT');
   assert.equal(await legacyRun, 0);
@@ -854,6 +866,7 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   const live = async (port) => (port === stub.port ? { version: '0.17.1' } : null);
   const run = startUi(t, [a, b], optionsFor(box, out, { signals, consolePort: async () => stub.port, extra: { health: live, countMs: 30000 } }));
   const url = await pageUrl(out);
+  await openConsole(url);
   const board = await readAt(new URL('/p/shop/backlog', url).toString());
   const bar = section(board, /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');
   assert.equal(textOf(section(bar, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop / Backlog');
@@ -870,7 +883,10 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   const outDown = output();
   const signalsDown = new EventEmitter();
   const runDown = startUi(t, [a, b], optionsFor(box, outDown, { signals: signalsDown, consolePort: async () => stub.port, extra: { health: async () => null } }));
-  const down = await readPage(await pageUrl(outDown));
+  const downUrl = await pageUrl(outDown);
+  // DH-1335: the console is started from its route and never answers.
+  assert.match(await readAt(new URL('/p/shop/open/console', downUrl).toString()), /Starting the Archon console/);
+  const down = await readPage(downUrl);
   assert.match(down, /<header class="topbar">/, 'the page still serves');
   assert.ok(down.includes(UNREAD), 'a console that does not answer gives a muted dash whose title says why');
   assert.ok(down.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you stays');
@@ -990,6 +1006,7 @@ async function counterPage(t, name, stubState) {
   const live = async (port) => (port === stub.port ? { version: '0.17.1' } : null);
   const run = startUi(t, [dir], optionsFor(box, out, { signals, consolePort: async () => stub.port, extra: { health: live } }));
   const url = await pageUrl(out);
+  await openConsole(url);
   const bar = async () => section(await readAt(new URL('/p/shop/backlog', url).toString()), /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');
   const stop = async () => { signals.emit('SIGINT'); assert.equal(await run, 0); };
   return { stub, bar, stop };

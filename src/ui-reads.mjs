@@ -1,8 +1,9 @@
 // DH-1285: the hb ui page's reads of a project's task script. Each read runs the project's verified script with
 // HB_PROJECT set to the selected checkout (never inherited) and returns its JSON answer. The page keeps one read per
 // project and argument list in memory until it stops, so a view answers from memory once its reads are done; a failed
-// read is dropped, so the next request tries again.
-import { spawn, spawnSync } from 'node:child_process';
+// read is dropped, so the next request tries again. DH-1324: the reads go to one long-lived worker per project
+// (src/ui-reader-worker.mjs), so the ledger model of the pinned revision is built once.
+import { fork as forkProcess, spawn, spawnSync } from 'node:child_process';
 import { STATE_DIRS, statePath } from './names.mjs';
 import { verify } from './project.mjs';
 
@@ -21,9 +22,8 @@ const call = (project, args) => [process.execPath, [statePath(project.dir, 'bin/
 }];
 const failed = (args, stdout, stderr, code) => new Error(lastLine(stderr || stdout) || `${args[0]} exited ${code}`);
 
-// One read-only task command in a child process, so a slow read never stops the page from answering others. An aborted
-// read settles only once its process has exited, so a stopped page leaves no read running.
-export function runScript(project, args, { signal } = {}) {
+// One read-only task command in a child process of its own: the Setup view's `start` and `brief`, which the worker does not run.
+export function spawnScript(project, args, { signal } = {}) {
   const [file, argv, options] = call(project, args);
   return new Promise((resolve, reject) => {
     let stdout = '';
@@ -38,6 +38,45 @@ export function runScript(project, args, { signal } = {}) {
       if (code !== 0) return reject(failed(args, stdout, stderr, code));
       try { resolve(JSON.parse(stdout)); } catch (e) { reject(e); }
     });
+  });
+}
+
+const WORKER = new URL('./ui-reader-worker.mjs', import.meta.url);
+
+// Starts the project's worker. `signal` (the page's stop) ends it; when it exits, every read it holds fails and the next
+// read starts a new one.
+function startWorker(project, fork, signal) {
+  const [, [script], options] = call(project, []);
+  const child = fork(WORKER, [script], { ...options, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true });
+  const worker = { child, pending: new Map(), next: 0 };
+  const settle = (error) => {
+    if (project.worker === worker) project.worker = null;
+    for (const [, { reject }] of worker.pending) reject(error);
+    worker.pending.clear();
+  };
+  child.on('message', ({ id, stdout, error }) => {
+    const read = worker.pending.get(id);
+    if (!read) return;
+    worker.pending.delete(id);
+    if (error !== undefined) return read.reject(new Error(error));
+    try { read.resolve(JSON.parse(stdout)); } catch (e) { read.reject(e); }
+  });
+  child.once('error', (e) => { child.kill(); settle(e); });
+  child.once('exit', (code, sig) => settle(new Error(`the hb ui reader ended (${sig ?? `exit ${code}`})`)));
+  signal?.addEventListener('abort', () => child.kill(), { once: true });
+  return worker;
+}
+
+// One page read, answered by the project's worker so a slow read never stops the page from answering others; reads are
+// answered one after another. An aborted read settles only once the worker has exited, so a stopped page leaves no read
+// running. `fork` is child_process.fork; a test passes a counting one.
+export function runScript(project, args, { signal, fork = forkProcess } = {}) {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const worker = (project.worker ??= startWorker(project, fork, signal));
+  return new Promise((resolve, reject) => {
+    const id = worker.next++;
+    worker.pending.set(id, { resolve, reject });
+    worker.child.send({ id, args }, (e) => { if (e && worker.pending.delete(id)) reject(e); });
   });
 }
 

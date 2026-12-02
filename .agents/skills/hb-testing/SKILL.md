@@ -15,6 +15,6 @@ description: Write and design fast, focused automated tests that prove the chang
 - Wait on an event instead of polling with new processes.
 - Split test files by concern. Share no state between files.
 - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
-- No network, sleeps or wall-clock time. Inject clocks and fakes.
+- No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
 - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
 - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.

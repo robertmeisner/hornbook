@@ -1,8 +1,11 @@
 // The hb ui Backlog view (DH-1226): the selected project's tasks in native stage groups, with a Needs you section at the
 // top, read through the project's verified task script at the page's pinned ledger revision. It also holds the error
-// view every ledger-reading view shows for a project that cannot be read.
+// view every ledger-reading view shows for a project that cannot be read, and the task list read the Backlog, Board,
+// Tasks and Decisions views share.
 import { badge, byStage, card, chip, escapeHtml as escape, taskLink } from './ui-components.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
+
+// The pinned task list, one argument list for every view so the page reads it once.
+export const listArgs = (project) => ['list', '--ref', project.ledger, '--no-fetch'];
 
 // DH-1320: the cards a list shows before the rest fold away.
 export const FOLD_AT = 8;
@@ -87,10 +90,9 @@ function stageGroups(project, tasks) {
     `<section class="stage" data-stage="${escape(stage)}"><h2>${escape(stage)} ${badge(list.length)}</h2>${fold(list.map((t) => taskCard(project, t)), (html) => `<ul class="card-list">${html}</ul>`)}</section>`).join('');
 }
 
-function backlogView(project, now) {
+async function backlogView(project, read, now) {
   if (project.error) return errorView(project, project.error);
-  verifyScript(project);
-  const list = taskJson(project, ['list', '--ref', project.ledger, '--no-fetch']);
+  const list = await read(project, listArgs(project));
   const groups = stageGroups(project, list.tasks ?? []);
   return `<h1>${escape(project.name)} ${badge(project.release)}</h1>
 <p class="lead">What waits on you, then every task by stage.</p>
@@ -104,5 +106,5 @@ export const BACKLOG_VIEW = {
   id: 'backlog', label: 'Backlog', style: BACKLOG_STYLE,
   icon: '<svg class="icon backlog" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
   help: "<strong>Backlog</strong> lists the selected project's tasks in native stage groups, with <strong>Needs you</strong> at the top for what waits on a person and <strong>Waiting on agents</strong> under it.",
-  route: ({ project, parts, ctx }) => (parts[2] === 'backlog' && parts.length === 3 ? backlogView(project, ctx.now) : null),
+  route: ({ project, parts, ctx, read }) => (parts[2] === 'backlog' && parts.length === 3 ? backlogView(project, read, ctx.now) : null),
 };

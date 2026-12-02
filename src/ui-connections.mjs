@@ -1,11 +1,11 @@
 // DH-1234: the read-only Connections view of hb ui. Every task of the selected project is an inline-SVG node in a column
 // for its stage, and the links the ledger records between tasks are the edges: parent-child (`parent_task_id`),
 // dependency (`dependencies`) and related (`references`). One `list --all` read at the page's pinned ledger revision
-// gives the nodes and edges; the Workflows view's live run list gives each node's run state. `?show=open` hides DONE and
-// CLOSED, and `?focus=<id>` keeps one task with its direct neighbours. DH-1310: an inline script pans, zooms and highlights.
+// gives the nodes and edges; the Workflows view's live run list gives each node's run state. Open work is the default,
+// `?show=all` adds DONE and CLOSED, and `?focus=<id>` keeps one task with its direct neighbours. DH-1310: an inline script pans, zooms and highlights.
 import { errorView } from './ui-backlog.mjs';
 import { STAGES, escapeHtml as esc, problems } from './ui-components.mjs';
-import { taskJson, verifyScript } from './ui-project.mjs';
+import { fromMemory } from './ui-reads.mjs';
 import { taskRunStates } from './ui-workflows.mjs';
 
 const ORDER = [...STAGES, 'CLOSED'];
@@ -211,14 +211,17 @@ const legend = () => `<ul class="conn-legend" aria-label="Link kinds">${KINDS.ma
 // show and focus: the query's filters.
 export function connectionsView(project, { read, runs, show = null, focus = null }) {
   const tasks = read(['list', '--all', '--ref', project.ledger, '--no-fetch']).tasks ?? [];
-  const graph = connections(tasks, { show, focus });
+  // Open work by default; ?show=all adds DONE and CLOSED, and a focused view keeps every neighbour unless ?show=open asks otherwise.
+  const open = show === 'open' || (show !== 'all' && focus === null);
+  const graph = connections(tasks, { show: open ? 'open' : null, focus });
   const run = runs.unavailable.length ? null : runs.states;
   const base = `/p/${encodeURIComponent(project.key)}/connections`;
   const filter = (href, label, on) => `<a class="conn-filter${on ? ' on' : ''}" href="${esc(href)}"${on ? ' aria-current="page"' : ''}>${label}</a>`;
-  const filters = `<nav class="conn-filters" aria-label="Filters">${filter(base, 'All tasks', show !== 'open' && focus === null)}${filter(`${base}?show=open`, 'Open work', show === 'open' && focus === null)}${focus !== null && !graph.problem.length ? `<span class="conn-filter on">Around ${esc(focus)}</span>` : ''}</nav>`;
+  const filters = `<nav class="conn-filters" aria-label="Filters">${filter(base, 'Open work', open && focus === null)}${filter(`${base}?show=all`, 'All tasks', !open && focus === null)}${focus !== null && !graph.problem.length ? `<span class="conn-filter on">Around ${esc(focus)}</span>` : ''}</nav>`;
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
   return `<h1>Connections</h1>
-<p class="lead">How tasks link and where each stands, at ledger ${esc(String(project.ledger).slice(0, 12))}.</p>
+<p class="lead">How tasks link and where each stands.</p>
+<details class="ledger-more"><summary>Ledger</summary>Read at ledger revision ${esc(String(project.ledger).slice(0, 12))}, pinned until the page restarts.</details>
 ${filters}
 ${problems(graph.problem, 'Focus')}${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}
 ${legend()}
@@ -226,6 +229,7 @@ ${graph.nodes.length ? BAR + diagram(project.key, project.name, graph.nodes, gra
 }
 
 const CONNECTIONS_STYLE = `
+.ledger-more{margin:-6px 0 14px;color:var(--muted);font-size:12px}.ledger-more summary{cursor:pointer}
 .conn-filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
 .conn-filter{padding:3px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:13px;font-weight:550;color:var(--muted);text-decoration:none}
 .conn-filter.on{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
@@ -268,12 +272,13 @@ export const CONNECTIONS_VIEW = {
   id: 'connections', label: 'Connections', keepOnSwitch: true, style: CONNECTIONS_STYLE,
   icon: '<svg class="icon connections" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="4" r="1.75"/><circle cx="12.5" cy="4" r="1.75"/><circle cx="8" cy="12.5" r="1.75"/><path d="M5.25 4h5.5M4.4 5.5l2.7 5.4M11.6 5.5l-2.7 5.4"/></svg>',
   help: '<strong>Connections</strong> draws each task in its stage column with its condition, run state and parent, dependency and related links. Drag or swipe to pan, wheel or pinch to zoom, Fit to reset; click a task to highlight its links.',
-  route: async ({ project, parts, query, ctx }) => {
+  route: async ({ project, parts, query, ctx, read }) => {
     if (parts[2] !== 'connections' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);
-    verifyScript(project);
+    // The page's kept `list --all` read (the Improvements start read makes it); the script check runs before a read starts.
+    const pinned = await fromMemory(project, read, [['list', '--all', '--ref', project.ledger, '--no-fetch']]);
     let runs;
     try { runs = await taskRunStates(project, ctx); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
-    return connectionsView(project, { read: (args) => taskJson(project, args), runs, show: query.get('show'), focus: query.get('focus') || null });
+    return connectionsView(project, { read: pinned, runs, show: query.get('show'), focus: query.get('focus') || null });
   },
 };

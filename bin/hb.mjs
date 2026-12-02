@@ -16,6 +16,8 @@ import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
+import { watch } from '../src/waiting.mjs';
+import { makeActor } from '../components/backlog/lib/state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
@@ -242,6 +244,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only
+  watch --as host:name [--max <minutes>] [--every <seconds>]
+    waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
+    prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only
   start [--as host:name] [--json] [--no-fetch]
     one screen that starts work: the project's goal, your roles and your next command; read only
   help [<command> | task <command>]     one command's usage and an example
@@ -445,6 +450,7 @@ const HELP = {
   guide: 'hb guide',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
+  watch: 'hb watch --as host:name [--max <minutes>] [--every <seconds>]',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
   suggestions: 'hb suggestions [--json]',
@@ -493,6 +499,7 @@ const EXAMPLE = {
   guide: 'hb guide',
   ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090',
   brief: 'hb brief --as claude:coordinator',
+  watch: 'hb watch --as claude:coordinator --max 30 (run it in the background; the host wakes you when it exits)',
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
   suggestions: 'hb suggestions --json',
@@ -529,6 +536,7 @@ try {
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -1510,11 +1518,23 @@ const commands = {
   async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']) }); },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   async brief() {
-    const now = isoTime('--now', opts.now);
+    const now = isoTime('--now', opts.now) ?? new Date().toISOString();
     const ui = noHarnessProject(project) ? undefined : await uiState(project);
-    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }), as: opts.as ?? (process.env.HB_ACTOR || null), ui });
+    const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui });
     if (opts.json) show(result);
-    else console.log(briefText(result));
+    else console.log(briefText(result, now));
+  },
+  // Read only: waits for the next thing that needs the coordinator and exits, so a host waking on a finished command wakes it.
+  async watch() {
+    if (args.length) throw new Error(`usage: ${HELP.watch}`);
+    const actor = makeActor({ as: opts.as }).id;
+    const positive = (flag, fallback) => {
+      if (opts[flag] === undefined) return fallback;
+      const n = Number(opts[flag]);
+      if (!/^\d*\.?\d+$/.test(opts[flag]) || !(n > 0)) throw new Error(`--${flag} needs a positive number, not "${opts[flag]}"`);
+      return n;
+    };
+    process.exitCode = await watch(project, { actor, maxMinutes: positive('max', 30), everySeconds: positive('every', 60) });
   },
   // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
   start() {

@@ -17,6 +17,7 @@ import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
 import { readProject, splitWaiting } from '../src/ui-project.mjs';
+import { pageReader, runScript } from '../src/ui-reads.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
@@ -87,7 +88,7 @@ const backlogFixture = () => snapshot('ui-backlog', () => {
   return p;
 });
 
-test('one project opens on its Backlog with its Project switcher, on 127.0.0.1, and reads it without changing anything', async (t) => {
+test('one project opens on its Overview with its Project switcher, on 127.0.0.1, and reads it without changing anything', async (t) => {
   const box = boxFor('one');
   const p = shopFixture();
   const dir = install(p, { name: 'shop' });
@@ -107,8 +108,11 @@ test('one project opens on its Backlog with its Project switcher, on 127.0.0.1, 
   assert.equal(record.host, os.hostname());
   assert.match(record.startedAt, /^\d{4}-\d\d-\d\dT/);
   assert.match(HARNESS_GITIGNORE, /^ui-page\.json$/m, 'a project state folder ignores the page start record');
-  const body = await readPage(url);
-  assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the page opens on the project Backlog');
+  // DH-1284: the page opens on the Overview; the Backlog keeps its own address. DH-1271: one project has its switcher.
+  const landing = await readPage(url);
+  assert.match(landing, /<h1>Overview<\/h1>/, 'the page opens on the project Overview');
+  const body = await readAt(new URL('/p/shop/backlog', url).toString());
+  assert.match(body, /<h1>shop <span class="badge">rel-1<\/span><\/h1>/, 'the project Backlog keeps its address');
   assert.equal((body.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project has its Project switcher');
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the task card links its stable address');
   // DH-1259: the nav reads Backlog, Documents and Metrics; Help moved to the sidebar footer. DH-1261 adds Board.
@@ -117,7 +121,7 @@ test('one project opens on its Backlog with its Project switcher, on 127.0.0.1, 
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
   assert.match(body, /MIT License/i);
-  for (const found of linkTargets(body)) assert.match(found, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$|#)/, `every link is local or loopback: ${found}`);
+  for (const found of [...linkTargets(landing), ...linkTargets(body)]) assert.match(found, /^(?:\/|http:\/\/127\.0\.0\.1:\d+\/$|#)/, `every link is local or loopback: ${found}`);
   assert.equal(git(dir, 'status', '--porcelain', '--', 'backlog'), '', 'the page does not change the backlog checkout');
   assert.equal(git(p.remote, 'rev-parse', 'hb/backlog'), remoteBefore, 'the page does not move the remote ledger');
   assert.ok(!fs.existsSync(path.join(dir, 'backlog', 'unrelated-write')), 'nothing is written into the backlog checkout');
@@ -155,11 +159,14 @@ test('two projects show one switcher that moves every view to the chosen project
   const signals = new EventEmitter();
   const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  const first = await readPage(url);
+  // DH-1284: two projects open on the All projects Overview, and the switcher keeps the Overview for each project.
+  const landing = await readPage(url);
+  assert.match(landing, /<option value="\/overview" selected>All projects<\/option><option value="\/p\/shop-b\/overview">shop &amp; &lt;b&gt;<\/option><option value="\/p\/lab\/overview">lab<\/option>/);
+  const first = await readAt(new URL('/p/shop-b/backlog', url).toString());
   assert.equal((first.match(/id="project-switcher"/g) ?? []).length, 1, 'two projects show exactly one switcher');
   assert.match(first, /<option value="\/p\/shop-b\/backlog" selected>shop &amp; &lt;b&gt;<\/option>/);
   assert.ok(first.includes('<option value="/p/lab/backlog">lab</option>'));
-  assert.ok(!first.includes('<b>'), 'a manifest name is escaped');
+  assert.ok(!first.includes('<b>') && !landing.includes('<b>'), 'a manifest name is escaped');
   const help = await readAt(new URL('/p/lab/help', url).toString());
   assert.equal((help.match(/id="project-switcher"/g) ?? []).length, 1, 'the Help view keeps the switcher');
   assert.match(help, /<option value="\/p\/lab\/help" selected>lab<\/option>/, 'the switcher moves Help to its project');
@@ -199,6 +206,7 @@ test('the Help view keeps its named sections, rerun command and checkout command
     assert.ok(pane.includes(`<dt><code>${command}`), `the pane lists ${command} with its line`);
   }
   assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
+  assert.match(pane, /pins each project's ledger revision at start, reads each view once, in the background, and answers from memory; long lists continue on further pages/, 'Help says each revision is read once, in the background, and lists are paged (DH-1285)');
   assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
   // The budget is a base of 400 words for the pane's own text plus at most 40 words per registered view sentence
   // (DH-1297): each view adds one Help sentence (DH-1256), so a new view stays within budget by keeping its sentence
@@ -299,7 +307,7 @@ test('projects that share a manifest name get distinct URL-safe keys and read th
   const signals = new EventEmitter();
   const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  const body = await readPage(url);
+  const body = await readAt(new URL('/p/same-em/backlog', url).toString());
   assert.match(body, /<option value="\/p\/same-em\/backlog" selected>/);
   assert.match(body, /<option value="\/p\/same-em-2\/backlog">/);
   const one = await readAt(new URL('/p/same-em/task/DH-1', url).toString());
@@ -317,7 +325,7 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  const body = await readPage(url);
+  const body = await readAt(new URL('/p/shop/backlog', url).toString());
   const needs = body.slice(body.indexOf('<section class="needs-you">'), body.indexOf('</section>', body.indexOf('<section class="needs-you">')));
   const needsText = needs.replace(/<[^>]+>/g, '');
   // DH-1318: each item names whom it waits on.
@@ -377,7 +385,8 @@ test('Needs you and the counter hold only what waits on a person; Waiting on age
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { now: () => new Date(oldest + 2 * 86400000 + 3600000) } }));
-  const body = await readPage(await pageUrl(out));
+  // The page opens on the Overview (DH-1284), so the Backlog is read at its own address.
+  const body = await readAt(new URL('/p/shop/backlog', await pageUrl(out)).toString());
   const plain = (html) => html.replace(/<[^>]+>/g, '');
   const items = (html) => [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => plain(m[1]));
   const needs = /<section class="needs-you">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
@@ -404,7 +413,8 @@ test('a Backlog stage of 40 tasks shows 8 cards and folds 32 behind a toggle, an
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
-  const body = await readPage(await pageUrl(out));
+  // The page opens on the Overview (DH-1284), so the Backlog is read at its own address.
+  const body = await readAt(new URL('/p/shop/backlog', await pageUrl(out)).toString());
   const group = /<section class="stage" data-stage="IDEA">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
   const cards = (html) => (html.match(/<li class="card"/g) ?? []).length;
   assert.equal(cards(group), 40, 'every task is still on the page');
@@ -464,8 +474,10 @@ test('the page serves when the console never answers, reports an unreadable ledg
   const signals = new EventEmitter();
   const run = startUi(t, [healthy, broken], optionsFor(box, out, { signals, extra: { health: async () => null } }));
   const url = await pageUrl(out);
-  const body = await readPage(url);
-  assert.ok(body.includes('Archon console unavailable'), 'a console that never answers is named unavailable');
+  const landing = await readPage(url);
+  assert.ok(landing.includes('Archon console unavailable'), 'a console that never answers is named unavailable');
+  assert.ok(landing.includes('lab cannot be read'), 'the All projects Overview names the unreadable project');
+  const body = await readAt(new URL('/p/shop/backlog', url).toString());
   assert.ok(body.includes('/p/shop/task/DH-1'), 'the healthy project is served');
   const unreadable = await readAt(new URL('/p/lab/backlog', url).toString());
   assert.ok(unreadable.includes('lab cannot be read'), 'the unreadable project is named with its reason');
@@ -552,8 +564,10 @@ test('no --project carries the current folder', async (t) => {
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [], optionsFor(box, out, { signals, extra: { cwd: dir } }));
-  const body = await readPage(await pageUrl(out));
-  assert.ok(body.includes('<h1>cwd-project <span class="badge">rel-1</span></h1>'), 'the page opens on the current folder');
+  const url = await pageUrl(out);
+  assert.equal((await fetch(url, { redirect: 'manual' })).headers.get('location'), '/p/cwd-project/overview', 'the page opens on the current folder');
+  const body = await readAt(new URL('/p/cwd-project/backlog', url).toString());
+  assert.ok(body.includes('<h1>cwd-project <span class="badge">rel-1</span></h1>'), 'the current folder is the project');
   assert.ok(body.includes('/p/cwd-project/task/DH-1'));
   assert.equal(JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8')).project, dir, 'the current folder holds the page start record');
   signals.emit('SIGINT');
@@ -752,7 +766,7 @@ test('a newly fetched ledger commit appears on the next page', async (t) => {
     const out = output();
     const signals = new EventEmitter();
     const run = startUi(t, [dir], optionsFor(box, out, { signals, consolePort }));
-    const body = await readPage(await pageUrl(out));
+    const body = await readAt(new URL('/p/fresh/backlog', await pageUrl(out)).toString());
     signals.emit('SIGINT');
     assert.equal(await run, 0);
     return body;
@@ -806,7 +820,7 @@ test('the navigation names the Improvements view after Board, with Help in the f
 const textOf = (html) => html.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const section = (body, re, what) => { const found = re.exec(body); assert.ok(found, `the page has ${what}`); return found[1]; };
 
-test('the sidebar nav follows the mockup order with the Backlog current after Board, Overview inactive, and Help in the footer', async (t) => {
+test('the sidebar nav follows the mockup order with the Backlog current after Board, Overview a link, and Help in the footer', async (t) => {
   const box = boxFor('nav-order');
   const dir = install(shopFixture(), { name: 'shop' });
   const out = output();
@@ -820,7 +834,8 @@ test('the sidebar nav follows the mockup order with the Backlog current after Bo
   // DH-1234 adds Connections after it.
   assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Board', 'Backlog', 'Tasks', 'Connections', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'], 'the nav reads in the mockup order');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Backlog'], 'the Backlog is the current entry');
-  assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), ['Overview'], 'Overview is not a link yet');
+  assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), [], 'every entry is a link');
+  assert.match(nav, /<a class="section-link" href="\/p\/shop\/overview">/, 'Overview links its own view (DH-1284)');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/tasks">/, 'Tasks links its own view');
   assert.match(nav, /<a class="section-link on" href="\/p\/shop\/backlog">/, 'the Backlog keeps its address');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/board">/, 'Board links its own view');
@@ -859,14 +874,17 @@ test('the sidebar brand reads Hornbook with an inline book mark, and the labelle
   const two = await readPage(await pageUrl(out2));
   assert.equal((two.match(/<select id="project-switcher"/g) ?? []).length, 1, 'two projects give one switcher');
   const select = section(two, /<select id="project-switcher"[^>]*>([\s\S]*?)<\/select>/, 'a switcher');
-  const options = [...select.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map(([, attrs, label]) => ({ label, inactive: /\sdisabled/.test(attrs) }));
+  const options = [...select.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map(([, attrs, label]) => ({ label, inactive: /\sdisabled/.test(attrs), value: /value="([^"]*)"/.exec(attrs)?.[1] }));
   assert.match(two, /<label class="project-switcher"><span>Project<\/span><select id="project-switcher"/, 'the switcher sits in a label reading Project');
   assert.deepEqual(options.map((o) => o.label), ['All projects', 'shop', 'lab'], 'the switcher lists All projects and each project by name, with no release');
-  assert.deepEqual(options.filter((o) => o.inactive).map((o) => o.label), ['All projects'], 'All projects is inactive');
+  assert.deepEqual(options.filter((o) => o.inactive).map((o) => o.label), [], 'every option is active');
+  assert.equal(options[0].value, '/overview', 'All projects opens the All projects Overview (DH-1284)');
   signals2.emit('SIGINT');
   assert.equal(await run2, 0);
 });
 
+// DH-1319: an unread running count is a dash whose title says why, not the words "running unknown".
+const UNREAD = '<span class="counter running unread"><span class="dash" title="Active runs are not counted: the Archon console gave no readable answer. The next page load asks again">—</span> running</span>';
 test('the top bar shows the breadcrumb and the need-you and running counters summed over the named projects', async (t) => {
   const box = boxFor('topbar');
   const a = install(backlogFixture(), { name: 'shop', pin: '0.17.1' });
@@ -903,10 +921,109 @@ test('the top bar shows the breadcrumb and the need-you and running counters sum
   const runDown = startUi(t, [a, b], optionsFor(box, outDown, { signals: signalsDown, consolePort: async () => stub.port, extra: { health: async () => null } }));
   const down = await readPage(await pageUrl(outDown));
   assert.match(down, /<header class="topbar">/, 'the page still serves');
-  assert.ok(down.includes('<span class="counter running unknown">running unknown</span>'), 'a console that does not answer gives a muted running unknown');
+  assert.ok(down.includes(UNREAD), 'a console that does not answer gives a muted dash whose title says why');
   assert.ok(down.includes(`<span class="counter amber">${needYou} need you</span>`), 'need you stays');
   signalsDown.emit('SIGINT');
   assert.equal(await runDown, 0);
+});
+
+// DH-1285: a counting task-script reader the page takes as its `taskRead` option. It runs the project's installed script
+// the way the page does, passing the page's stop signal on, and records each argument list it is asked for.
+function countingReader() {
+  const calls = [];
+  return { calls, run: runScript, read: (project, args, opts) => { calls.push(args.join(' ')); return runScript(project, args, opts); } };
+}
+const START_READS = /^hb: ui start reads done/;
+const count = (calls, args) => calls.filter((c) => c === args).length;
+
+test('DH-1285: once the start reads are done, every view and a second task page answer without a task-script read', async (t) => {
+  const box = boxFor('reads');
+  const dir = install(backlogFixture(), { name: 'shop' });
+  const reader = countingReader();
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { taskRead: reader.read } }));
+  const url = await pageUrl(out);
+  await until(() => out.said.some((l) => START_READS.test(l)), 'the start reads', 30000);
+  const ledger = readProject(dir).ledger;
+  const pin = `--ref ${ledger} --no-fetch`;
+  for (const args of [`list ${pin}`, `list --all ${pin}`, `optimise list ${pin}`, `decision list ${pin}`]) {
+    assert.equal(count(reader.calls, args), 1, `the start reads ran ${args} once`);
+  }
+  assert.equal(new Set(reader.calls).size, reader.calls.length, 'no address is read twice');
+  const started = reader.calls.length;
+  const views = ['backlog', 'board', 'improvements', 'decisions'];
+  for (const view of views) assert.ok((await readAt(new URL(`/p/shop/${view}`, url).toString())).length > 0);
+  assert.deepEqual(reader.calls.slice(started), [], 'the first request of each view makes no read');
+  await readAt(new URL('/p/shop/task/DH-1', url).toString());
+  const opened = reader.calls.length;
+  for (const view of [...views, 'task/DH-1']) await readAt(new URL(`/p/shop/${view}`, url).toString());
+  assert.deepEqual(reader.calls.slice(opened), [], 'a second request of each view and of a task page makes no read');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test('DH-1285: a request during a pending start read waits for that read and never starts a second one', async (t) => {
+  const box = boxFor('pending');
+  const dir = install(shopFixture(), { name: 'shop' });
+  const reader = countingReader();
+  const held = [];
+  const taskRead = (project, args, opts) => {
+    if (args[0] !== 'list' || args[1] !== '--ref') return reader.read(project, args, opts);
+    reader.calls.push(args.join(' '));
+    return new Promise((resolve, reject) => { held.push(() => reader.run(project, args, opts).then(resolve, reject)); });
+  };
+  // The handler takes the clock once per request before it routes, so a clock read after the URL marks an arrived request.
+  let ticks = 0;
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { taskRead, now: () => { ticks += 1; return new Date(); } } }));
+  const url = await pageUrl(out);
+  await until(() => held.length === 1, 'the held start read', 30000);
+  const before = ticks;
+  const page = fetch(new URL('/p/shop/backlog', url));
+  await until(() => ticks > before, 'the request to reach the page');
+  assert.ok(!out.said.some((l) => START_READS.test(l)), 'the start reads are still running');
+  held[0]();
+  const res = await page;
+  assert.equal(res.status, 200);
+  assert.ok((await res.text()).includes('/p/shop/task/DH-1'), 'the waiting request answers from the read it waited for');
+  const list = reader.calls.filter((c) => c.startsWith('list --ref '));
+  assert.equal(list.length, 1, 'the list read was made once');
+  assert.equal(held.length, 1, 'the request started no second read');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test('DH-1285: Connections answers from the kept list --all read and never reads it again', async (t) => {
+  const box = boxFor('connections');
+  const dir = install(shopFixture(), { name: 'shop' });
+  const reader = countingReader();
+  // The kept read carries a marker title, so a Connections page drawn from any other read lacks it.
+  const taskRead = (project, args, opts) => reader.read(project, args, opts).then((answer) => (args[1] === '--all'
+    ? { ...answer, tasks: answer.tasks.map((row) => ({ ...row, title: `Kept-Read-Marker ${row.title}` })) } : answer));
+  const out = output();
+  const signals = new EventEmitter();
+  const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { taskRead } }));
+  const url = await pageUrl(out);
+  await until(() => out.said.some((l) => START_READS.test(l)), 'the start reads', 30000);
+  const started = reader.calls.length;
+  for (let i = 0; i < 2; i += 1) {
+    assert.ok((await readAt(new URL('/p/shop/connections', url).toString())).includes('Kept-Read-Marker'), 'Connections draws the kept read');
+  }
+  assert.deepEqual(reader.calls.slice(started), [], 'Connections makes no read of its own');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+test('DH-1285: a failed read is not kept, so the next request reads again, and a good one is kept', async () => {
+  const dir = install(shopFixture(), { name: 'shop' });
+  let runs = 0;
+  const read = pageReader(async () => { runs += 1; if (runs === 1) throw new Error('first read fails'); return { runs }; });
+  const project = { dir };
+  await assert.rejects(read(project, ['list']), /first read fails/);
+  assert.deepEqual(await read(project, ['list']), { runs: 2 }, 'the failed read was dropped');
+  assert.deepEqual(await read(project, ['list']), { runs: 2 }, 'the good read is kept');
 });
 
 // DH-1271: the counter's read outlasts a slow console, is never reused when it failed, and says so when it cannot read.
@@ -935,10 +1052,11 @@ test('a slow console still gives the running counter: each read answers after 40
   await stop();
 });
 
-test('a console that does not answer shows running unknown, and the next page load counts once it answers', async (t) => {
+test('a console that does not answer shows a running dash that says why on hover, and the next page load counts once it answers', async (t) => {
   const { stub, bar, stop } = await counterPage(t, 'silent-count', { silent: true });
   const first = await bar();
-  assert.ok(first.includes('<span class="counter running unknown">running unknown</span>'), `an unread console is said plainly: ${first}`);
+  assert.ok(!first.replace(/<[^>]*>/g, '').includes('running unknown'), `the top bar's text has no "running unknown": ${first}`);
+  assert.ok(first.includes(UNREAD), `an unread console is a dash counter with its reason in the title: ${first}`);
   stub.silent = false;
   const second = await bar();
   assert.ok(second.includes('<span class="counter running">1 running</span>'), `an unread count is not reused: ${second}`);

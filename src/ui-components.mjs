@@ -26,3 +26,18 @@ export const bar = (percent, cls) => `<span class="bar"><span class="fill ${esc(
 export const problems = (lines, label = 'Not shown') => (lines.length ? `<ul class="source-problems" role="alert">${lines.map((l) => `<li class="source-problem"><strong>${esc(label)}:</strong> ${esc(l)}</li>`).join('')}</ul>` : '');
 export const stableLink = (href) => `<p class="stable">Stable link: <a class="stable-link" href="${esc(href)}">${esc(href)}</a></p>`;
 export const taskLink = (key, id) => `<a class="task-link" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(id)}">${esc(id)}</a>`;
+
+// DH-1319: readability helpers. A value never recorded is a dash whose title says why, not words in the cell.
+export const dash = (reason) => `<span class="dash" title="${esc(reason)}">—</span>`;
+// A closed toggle: the summary is plain text, the body trusted markup.
+export const details = (summary, html) => `<details class="more"><summary>${esc(summary)}</summary>${html}</details>`;
+// The first `limit` rendered items, the rest behind "Show N more"; the caller supplies the container.
+export const fold = (items, render, limit = 8) => items.slice(0, limit).map(render).join('') + (items.length > limit ? details(`Show ${items.length - limit} more`, items.slice(limit).map(render).join('')) : '');
+// How long before `nowMs` the ISO time was ("5 min ago", "3 h ago", "2 d ago"), the full time in the title.
+export function ago(iso, nowMs) {
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return dash(iso ? `unreadable time ${iso}` : 'no time recorded');
+  const min = Math.max(0, Math.floor((nowMs - at) / 60000));
+  const text = min < 1 ? 'just now' : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.floor(min / 60)} h ago` : `${Math.floor(min / 1440)} d ago`;
+  return `<time datetime="${esc(iso)}" title="${esc(iso)}">${text}</time>`;
+}

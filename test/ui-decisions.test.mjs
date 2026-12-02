@@ -12,6 +12,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { noMetrics } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
+import { DECISIONS_VIEW } from '../src/ui-decisions.mjs';
 import { openUi } from '../src/ui.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
@@ -232,6 +233,30 @@ test('a receipt that cannot be parsed or lacks its fields is named from the pinn
   });
 });
 
+// DH-1285: 250 PO approvals, one a minute, so the newest-first order is known.
+const pagedFixture = () => snapshot('ui-decisions paged', () => {
+  const p = setup(1);
+  commitToLedger(p.project, Object.fromEntries(Array.from({ length: 250 }, (_, i) => handReceipt(receipt('DH-1', 'po-decision', new Date(Date.UTC(2026, 10, 27, 0, i)).toISOString(), ANN, { outcome: 'approve', taskVersion: VERSION, channel: `chat: paged-${i}` }), String(i).padStart(8, '0')))));
+  return p;
+});
+
+test('DH-1285: the Decisions list shows 100 receipt rows a page, newest first, with a link to the next page', async () => {
+  const p = pagedFixture();
+  await withPage([install(p, 'shop')], async (read) => {
+    const channels = (html) => [...section(html, 'Approvals, acceptances, rejections and answers').matchAll(/Channel: chat: paged-(\d+)/g)].map((m) => Number(m[1]));
+    const first = await read('/p/shop/decisions');
+    assert.ok(Buffer.byteLength(first) <= 300000, `the first page is at most 300 KB (${Buffer.byteLength(first)})`);
+    assert.deepEqual(channels(first), Array.from({ length: 100 }, (_, i) => 249 - i), 'the first page holds the 100 newest rows');
+    assert.ok(hrefs(first).includes('/p/shop/decisions?page=2'), 'the first page links the next');
+    const second = await read('/p/shop/decisions?page=2');
+    assert.deepEqual(channels(second), Array.from({ length: 100 }, (_, i) => 149 - i));
+    assert.ok(hrefs(second).includes('/p/shop/decisions?page=3'));
+    const third = await read('/p/shop/decisions?page=3');
+    assert.deepEqual(channels(third), Array.from({ length: 50 }, (_, i) => 49 - i), 'the last page holds the last 50 rows');
+    assert.ok(!hrefs(third).some((h) => h.includes('?page=')), 'the last page links no further page');
+  });
+});
+
 test('each receipt row is one summary line that opens to the words, source and task version', async () => {
   const p = ledgerFixture('alpha');
   await withPage([install(p, 'shop')], async (read) => {
@@ -257,4 +282,44 @@ test('each receipt row is one summary line that opens to the words, source and t
     }
     for (const [text, n] of Object.entries(hidden)) assert.ok(seen[text] >= n, `${text} shows in ${n} opened row(s), got ${seen[text]}`);
   });
+});
+
+// The HTML outside every details element, nested ones included: what shows before anything is opened.
+function outsideDetails(html) {
+  let depth = 0;
+  return html.split(/(<details\b[^>]*>|<\/details>)/).filter((part) => {
+    if (part.startsWith('<details')) { depth += 1; return false; }
+    if (part === '</details>') { depth -= 1; return false; }
+    return depth === 0;
+  }).join('');
+}
+
+// In-process: 30 decisions and 30 receipt rows, as readDecisionData gives them, at a known ledger revision.
+const many = () => ({
+  decisions: Array.from({ length: 30 }, (_, i) => ({ id: `decision-${i + 1}`, fields: { title: `Choice ${i + 1}`, status: 'accepted' }, sections: {} })),
+  rows: Array.from({ length: 30 }, (_, i) => ({ file: `receipts/DH-1/r${i}.json`, kind: 'po-decision', task: 'DH-1', at: `2026-11-27T10:${String(i).padStart(2, '0')}:00.000Z`, actor: CO, outcome: 'approve', channel: 'chat' })),
+  unreadable: [], unavailable: [], taskIds: new Set(['DH-1']),
+});
+// The list route over preloaded data: a folder with no state reads no task script and verifies no drift.
+const decisionsView = (data) => DECISIONS_VIEW.route({ project: { key: 'shop', name: 'shop', ledger: 'abc123def4567890', dir: path.join(TEST_TMP, 'ui-decisions-no-project'), decisionData: data }, parts: ['p', 'shop', 'decisions'] });
+
+test('fold: of 30 decisions and 30 receipt rows 8 of each show, the rest in a closed Show 22 more toggle', async () => {
+  const html = await decisionsView(many());
+  for (const [title, row] of [['Project decisions', '<li class="card decision-card"'], ['Approvals, acceptances, rejections and answers', '<li class="record ']]) {
+    const part = section(html, title);
+    assert.equal(outsideDetails(part).split(row).length - 1, 8, `${title}: at most 8 rows outside a details element`);
+    const fold = /<details class="fold"><summary>Show 22 more<\/summary>([\s\S]*)<\/details>$/.exec(part);
+    assert.ok(fold, `${title}: one Show 22 more toggle`);
+    assert.equal(fold[1].split(row).length - 1, 22, `${title}: the toggle holds the other 22`);
+  }
+  assert.ok(!html.includes('<details class="fold" open'), 'the toggles are closed');
+});
+
+test('lead: one plain line with no read-when-started text, and the ledger revision only inside a details element', async () => {
+  const html = await decisionsView(many());
+  const lead = /<p class="lead">([^<]*)<\/p>/.exec(html);
+  assert.ok(lead, 'the lead is one plain line');
+  assert.ok(!html.includes('read when this page started'), 'no read-when-started text');
+  assert.ok(!outsideDetails(html).includes('abc123def456'), 'no ledger hash outside a details element');
+  assert.ok(html.includes('abc123def456'), 'the ledger revision stays inside the toggle');
 });

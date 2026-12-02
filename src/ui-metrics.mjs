@@ -11,7 +11,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { MODEL_CLASSES } from './model-classes.mjs';
-import { chip, escapeHtml as esc, problems, table } from './ui-components.mjs';
+import { chip, details, escapeHtml as esc, problems, table } from './ui-components.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const READ_MS = 15 * 60 * 1000;
@@ -390,7 +390,9 @@ function dashboard(project, p, when, asked, compare) {
 async function metricsPage(project, query, read, signal, now) {
   const when = periodOf(query, now);
   const head = (body) => `<h1>Metrics</h1>
-<p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period. Read-only: it shows what <code>hb metrics</code> reports.</p>
+<p class="lead">How fast and how well delivery goes for one model cohort, beside the previous period.</p>
+${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes nothing.</p>
+<p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. A report is read once and kept until the page restarts.</p>`)}
 ${tabs(project.key, when.params, '')}${periodPicker(project.key, when)}${problems(when.notes)}${body}`;
   if (when.problems.length) return head(problems(when.problems));
   const only = query.get('cohort') && query.get('group') ? { cohort: query.get('cohort'), group: query.get('group') } : null;

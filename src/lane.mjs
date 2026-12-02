@@ -49,6 +49,8 @@ const outIn = (extra, cwd, ...args) => {
 };
 // A backlog read that is never answered from an earlier fetch.
 const fresh = (project, args) => taskScript(project, args, { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+// The branch a task integrates into now: a stored retired legacy branch reads as the project's integration branch (DH-1302).
+const integrationOf = (show) => show.liveIntegration ?? show.meta.integration;
 const isAncestor = (project, a, b) => git(project, 'merge-base', '--is-ancestor', a, b).status === 0;
 // The route a lane lands on is pinned when it is prepared; every later command resolves it again and refuses a change. A
 // lane from before DH-1075 names none and stays on origin.
@@ -217,7 +219,7 @@ function addTask(project, lane, task, lines, earlier = []) {
   const show = fresh(project, ['show', task, '--json']);
   const d = show.derived, rh = d.reviewedHead, base = head(lane), wt = lane.worktree;
   if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
-  if (show.meta.integration !== lane.integration) return skip(`it integrates into ${show.meta.integration || 'no branch'}, not ${lane.integration}`);
+  if (integrationOf(show) !== lane.integration) return skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
   if (d.fastLane && !d.fastLane.eligible) return skip(d.fastLane.reason);
   if (!rh || (rh !== d.inputs?.taskBranch && d.inputs?.refreshMerges?.[0] !== d.inputs?.taskBranch)) return skip(`the reviewed head ${short(rh)} is not the task branch head ${short(d.inputs?.taskBranch)}`);
   const open = openIntegration(project, task);
@@ -273,7 +275,7 @@ function prepare(project, tasks, earlier = [], start = null) {
   let lane = readJson(stateFile(project), null);
   if (!lane) {
     if (!tasks.length) throw new Error('usage: hb lane prep <task>...');
-    const integration = fresh(project, ['show', tasks[0], '--json']).meta.integration;
+    const integration = integrationOf(fresh(project, ['show', tasks[0], '--json']));
     if (!integration) throw new Error(`${tasks[0]} has no integration branch`);
     const route = routeOf(project);
     const base = start ?? targetTip(project, integration, route);
@@ -660,8 +662,8 @@ export function laneLand(project, { actor }) {
       for (let attempt = 0; ; attempt++) {
         if (attempt) shows = read();
         owed = steps.map((s, i) => ({ s, show: shows[i] })).filter((_, i) => !held[i]);
-        const faults = owed.map(({ s, show: { meta, derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
-          : meta.integration !== lane.integration ? `${s.task} integrates into ${meta.integration}, not ${lane.integration}`
+        const faults = owed.map(({ s, show, show: { derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
+          : integrationOf(show) !== lane.integration ? `${s.task} integrates into ${integrationOf(show)}, not ${lane.integration}`
             : d.reviewedHead !== s.reviewedHead ? `${s.task}: its reviewed head is now ${short(d.reviewedHead)}, the lane merged ${short(s.reviewedHead)}${pushed ? '' : '; remove the lane with hb lane drop and build it again'}`
               : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${d.fastLane.reason}` : null));
         if (!pushed && faults.some(Boolean)) throw new Error(faults.find(Boolean));

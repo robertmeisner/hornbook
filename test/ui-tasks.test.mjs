@@ -9,7 +9,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { boxFor, install, optionsFor, output, outsideDetails, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
+import { tasksView } from '../src/ui-tasks.mjs';
 
 const QUESTION = `Long-Question-Start ${'which of the two layouts should the owner pick for the list and the pane '.repeat(3)}Long-Question-End`;
 
@@ -89,11 +90,11 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   assert.ok(reason, 'the task waiting on a material question shows a reason');
   assert.ok(reason.length <= 100, `the reason is at most 100 characters (${reason.length})`);
   assert.ok(reason.endsWith('…'), 'the cut reason ends in an ellipsis');
-  assert.match(reason, /^Decision: Long-Question-Start/, 'the reason is the Needs you outcome and result');
+  assert.match(reason, /^waits for a decision from the owner or PO: Long-Question-Start/, 'the reason is the Needs you item as one sentence');
   assert.ok(!list.includes('Long-Question-End'), "the question's full text is absent from the list");
   assert.equal(byId['DH-2'].reason, 'claimed by codex:w2', 'a task with no Needs you item names its claimant');
   assert.equal(byId['DH-3'].reason, null, 'a READY task that waits for nobody shows no reason');
-  assert.equal(byId['DH-4'].reason, 'PO approval: Task 4');
+  assert.equal(byId['DH-4'].reason, 'waits for PO approval: Task 4');
   // The default pane is the first task that needs a person, marked selected; a project with none shows a note.
   assert.deepEqual(all.filter((r) => r.selected).map((r) => r.id), ['DH-1'], 'the first Needs you task is selected');
   assert.match(paneOf(tasks), /<h1>DH-1 Task 1<\/h1>/, 'its pane opens beside the list');
@@ -122,6 +123,8 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   assert.ok(pane.includes('grill'));
   assert.ok(pane.includes(QUESTION), 'the pane shows the full long question');
   assert.match(pane, /<a class="stable-link" href="\/p\/shop\/task\/DH-1">\/p\/shop\/task\/DH-1<\/a>/, 'the stable link and its text stay');
+  // DH-1320: the instruction meant for agents is on neither Tasks page.
+  for (const page of [tasks, detail]) for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!page.includes(agentText), `no "${agentText}"`);
   const other = await at('/p/shop/task/DH-3');
   assert.deepEqual(rows(listOf(other)).filter((r) => r.selected).map((r) => r.id), ['DH-3'], 'the addressed task is the one selected');
   assert.ok(!paneOf(other).includes('Long-Question-End'), "another task's pane shows its own data");
@@ -133,4 +136,12 @@ test('the Tasks view lists tasks by stage with links, chips and cut waiting reas
   }
   signals.emit('SIGINT');
   assert.equal(await run, 0);
+});
+
+test('a stage group of the Tasks list shows its first 8 rows and folds the rest behind "Show N more"', () => {
+  const tasks = Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Task ${i + 1}`, stage: 'READY' }));
+  const list = listOf(tasksView({ key: 'shop', name: 'shop', ledger: 'abc', needsYou: [] }, { read: () => ({ tasks }), selected: null, ctx: {} }));
+  assert.equal(rows(list).length, 12, 'every task keeps its row');
+  assert.equal(rows(outsideDetails(list.replace(/^<details class="stage-group"[^>]*>|<\/details>$/g, ''))).length, 8, 'eight rows before the toggle');
+  assert.match(list, /<details class="fold"><summary>Show 4 more<\/summary>/, 'the toggle is closed and names the rest');
 });

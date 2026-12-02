@@ -6,7 +6,7 @@
 import { errorView } from './ui-backlog.mjs';
 import { STAGES, escapeHtml as esc, problems } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
-import { taskRunStates } from './ui-workflows.mjs';
+import { idleLine, isIdle, taskRunStates } from './ui-workflows.mjs';
 
 const ORDER = [...STAGES, 'CLOSED'];
 const ENDED = new Set(['DONE', 'CLOSED']);
@@ -224,7 +224,9 @@ export function connectionsView(project, { read, runs, show = null, focus = null
   // Open work by default; ?show=all adds DONE and CLOSED, and a focused view keeps every neighbour unless ?show=open asks otherwise.
   const open = show === 'open' || (show !== 'all' && focus === null);
   const graph = connections(tasks, { show: open ? 'open' : null, focus });
-  const run = runs.unavailable.length ? null : runs.states;
+  // DH-1387: no console started is the usual state; an idle read has an empty map, so cards carry no run text.
+  const idle = isIdle(runs);
+  const run = runs.unavailable.length && !idle ? null : runs.states;
   const base = `/p/${encodeURIComponent(project.key)}/connections`;
   const filter = (href, label, on) => `<a class="conn-filter${on ? ' on' : ''}" href="${esc(href)}"${on ? ' aria-current="page"' : ''}>${label}</a>`;
   const filters = `<nav class="conn-filters" aria-label="Filters">${filter(base, 'Open work', open && focus === null)}${filter(`${base}?show=all`, 'All tasks', !open && focus === null)}${focus !== null && !graph.problem.length ? `<span class="conn-filter on">Around ${esc(focus)}</span>` : ''}</nav>`;
@@ -233,7 +235,7 @@ export function connectionsView(project, { read, runs, show = null, focus = null
 <p class="lead">How tasks link and where each stands.</p>
 <details class="ledger-more"><summary>Ledger</summary>Read at ledger revision ${esc(String(project.ledger).slice(0, 12))}, pinned until the page restarts.</details>
 ${filters}
-${problems(graph.problem, 'Focus')}${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}
+${problems(graph.problem, 'Focus')}${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${idle ? idleLine(project.key, 'run states are not shown') : ''}
 ${legend()}
 ${graph.nodes.length ? BAR + diagram(project.key, project.name, graph.nodes, graph.edges, run) + `<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
